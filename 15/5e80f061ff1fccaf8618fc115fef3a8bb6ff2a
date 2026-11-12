@@ -1,0 +1,48 @@
+apps/desktop/src/main/window.ts
+  h_23d60aac2fe72e 8
+apps/desktop/src/renderer/src/features/changes/code-theme.ts
+  h_23d60aac2fe72e 4,17,80-83
+apps/desktop/src/renderer/src/features/onboarding/feature-slides.tsx
+  h_23d60aac2fe72e 114-115,137,225,259,473
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  h_23d60aac2fe72e 1-47
+apps/desktop/src/renderer/src/features/settings/settings-page.tsx
+  h_23d60aac2fe72e 9,48
+apps/desktop/src/renderer/src/features/settings/settings-tabs.ts
+  h_23d60aac2fe72e 1,6-11
+apps/desktop/src/renderer/src/features/terminal/command-terminal.tsx
+  h_23d60aac2fe72e 7-8,114-117,134
+apps/desktop/src/renderer/src/features/terminal/terminal-view.tsx
+  h_23d60aac2fe72e 9,38-40,134
+apps/desktop/src/renderer/src/features/terminal/xterm-style.ts
+  h_23d60aac2fe72e 8,20,23-35
+apps/desktop/src/renderer/src/lib/code-style.ts
+  h_23d60aac2fe72e 14-22,24
+apps/desktop/src/renderer/src/lib/theme.ts
+  h_23d60aac2fe72e 1-2,4-52,54-82
+apps/desktop/src/renderer/src/styles/base.css
+  h_23d60aac2fe72e 38-40,44-47
+apps/desktop/src/renderer/src/styles/index.css
+  h_23d60aac2fe72e 10-11
+apps/desktop/src/renderer/src/styles/shadcn.css
+  h_23d60aac2fe72e 50-84,86-118
+apps/desktop/src/renderer/src/styles/themes/n8n-dark.css
+  h_23d60aac2fe72e 1-99
+apps/desktop/src/renderer/src/styles/themes/n8n-light.css
+  h_23d60aac2fe72e 1-99
+apps/desktop/src/renderer/src/styles/themes/n8n.css
+  h_23d60aac2fe72e 1,7,90,96-124
+apps/desktop/test/theme.test.ts
+  h_23d60aac2fe72e 1-166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "155e80f061ff1fccaf8618fc115fef3a8bb6ff2a",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}
