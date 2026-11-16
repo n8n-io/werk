@@ -1,0 +1,28 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_23d60aac2fe72e 1583-1589
+apps/desktop/src/renderer/src/features/changes/changes-page.tsx
+  h_23d60aac2fe72e 465
+apps/desktop/src/renderer/src/features/changes/diff-stat.tsx
+  h_23d60aac2fe72e 18,23,43-60
+apps/desktop/src/renderer/src/features/changes/guide-steps.ts
+  h_23d60aac2fe72e 1-26
+apps/desktop/src/renderer/src/features/changes/guide-view.tsx
+  h_23d60aac2fe72e 17-20,103,236,239-241,244-246,250-254,261-270,272-319
+apps/desktop/test/guide-steps.test.ts
+  h_23d60aac2fe72e 1-50
+packages/core/src/control/capabilities/app/app-tools.ts
+  h_23d60aac2fe72e 46
+packages/core/test/app/app-tools.test.ts
+  h_23d60aac2fe72e 1-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "39faceff6feebd182aa5a30159714b7d297b43c1",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}
