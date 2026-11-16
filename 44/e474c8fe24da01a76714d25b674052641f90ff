@@ -6,6 +6,7 @@ apps/desktop/src/renderer/src/components/virtual-rows.tsx
 apps/desktop/src/renderer/src/features/artifacts/project-tree.tsx
   s_cab7ea59478698::t_f2fdf3a699031e 13
   s_cab7ea59478698::t_2023a6283b1fe8 10,12,19-26,30-31,33,36-37,39,41-45,73,112-114,116-117,119-175,177,179-185,188,204-209,220
+  s_cab7ea59478698::t_01c1ab886c07f0 1-9,11,14-18,27-29,32,34-35,38,40,46-72,74-111,115,118,176,178,186-187,189-203,210-219,221-225
 apps/desktop/src/renderer/src/features/command-palette/explorer-commands.tsx
   s_cab7ea59478698::t_ca74d4a989e917 70-77,90,96-97,110,115-116,126,128,140-141,148,156,167,178,187-188,193,195-196
 apps/desktop/src/renderer/src/features/changes/index.ts
@@ -65,6 +66,7 @@ apps/desktop/src/renderer/src/app/app.tsx
   s_cab7ea59478698::t_205658171716cd 923,2108
   s_cab7ea59478698::t_1403a62ea48095 65
   s_cab7ea59478698::t_2e2063647396ae 1258
+  s_cab7ea59478698::t_3057b723232dd0 1620-1626
 packages/protocol/src/host-api/types.ts
   s_cab7ea59478698::t_c11161fedcb4db 428
   s_cab7ea59478698::t_46dc0aafb96022 410-427,429-431
