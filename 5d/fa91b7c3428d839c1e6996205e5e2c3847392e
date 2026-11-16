@@ -1,0 +1,23 @@
+packages/host/src/handlers/thread-handlers.ts
+  s_cab7ea59478698::t_c678d283d90f7d 3,497-505,893-894,896-899,902,905-914,920,925,934
+packages/host/src/thread-commit.ts
+  s_cab7ea59478698::t_fc4dc3b4ce0659 12,289,291-297
+packages/host/test/file-diffs.test.ts
+  s_cab7ea59478698::t_f345544d397175 26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5dfa91b7c3428d839c1e6996205e5e2c3847392e",
+  "prompts": {},
+  "sessions": {
+    "s_cab7ea59478698": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ee6b0c53-5708-4c30-ac60-0d7fbad1b455",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
