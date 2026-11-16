@@ -1,0 +1,14 @@
+apps/desktop/test/theme.test.ts
+  h_23d60aac2fe72e 15,80,85,91-92,114-119,137,139-143,157-158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "65b9a230a7955e4bddd8952be11c3e98b08836d2",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}
