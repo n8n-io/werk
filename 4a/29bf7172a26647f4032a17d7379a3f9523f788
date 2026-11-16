@@ -1,0 +1,52 @@
+packages/protocol/src/host-api/inputs.ts
+  s_6b827a190cb2f5::t_beb00112e68a32 61-66,77
+packages/host/src/handlers/project-handlers.ts
+  s_6b827a190cb2f5::t_4e9023adca89af 58-60,62-65
+  s_6b827a190cb2f5::t_7d8d8d4f5c0071 8,10,16,61,66
+packages/host/src/sources.ts
+  s_6b827a190cb2f5::t_7d8d8d4f5c0071 2,8,121-122,126-127
+  s_6b827a190cb2f5::t_4e9023adca89af 9,116-120,123-124,128-130
+  s_6b827a190cb2f5::t_5aab3e3b24a62a 125
+  s_6b827a190cb2f5::t_20d8a7ffedcbc9 131-132
+packages/host/test/sources.test.ts
+  s_6b827a190cb2f5::t_7d8d8d4f5c0071 2,9,119-120,122-127,130-132,135,139
+  s_6b827a190cb2f5::t_dc4903aba84be7 3-8,15,118,121,128-129,133-134,136-137
+  s_6b827a190cb2f5::t_89a81089488015 138,140
+apps/desktop/src/renderer/src/features/projects/sources.tsx
+  s_6b827a190cb2f5::t_6decbad969202a 44
+  s_6b827a190cb2f5::t_7d8d8d4f5c0071 40-42,50-51,53-54,59-63,72-73,75
+  s_6b827a190cb2f5::t_672f1eba8a59fe 7
+  s_6b827a190cb2f5::t_3ba52e8c28d9dd 8-15,17-23,27,35-36,38-39,43,46,55-56,58,64-67,71,74,76
+  s_6b827a190cb2f5::t_b2dd4380f72389 77
+packages/protocol/src/host-api/ipc.ts
+  s_6b827a190cb2f5::t_be08a4f9c7e942 49,136-139
+packages/protocol/src/host-api/ipc-channels.ts
+  s_6b827a190cb2f5::t_be08a4f9c7e942 22
+apps/desktop/src/renderer/src/features/projects/project-page.tsx
+  s_6b827a190cb2f5::t_7d8d8d4f5c0071 100,116,120,420,442,458,467,557,616,641,650,659-661,664,677
+  s_6b827a190cb2f5::t_0c23a899a70112 53,55,62,66,85,113,121-122,226,325,415,463-466,468,531,536-537,541-542,547,550-552,556,558-559,561,564,601-602,611,623-624,628-629,634-640,642-646,651-658,662-663,665-676,679-691
+  s_6b827a190cb2f5::t_6decbad969202a 78,86
+  s_6b827a190cb2f5::t_672f1eba8a59fe 56,619
+packages/protocol/src/host-api/capabilities.ts
+  s_6b827a190cb2f5::t_be08a4f9c7e942 16
+apps/desktop/src/renderer/src/app/app.tsx
+  s_6b827a190cb2f5::t_0c23a899a70112 1556
+packages/host/src/runtime.ts
+  s_6b827a190cb2f5::t_b5574805c1f313 114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4a29bf7172a26647f4032a17d7379a3f9523f788",
+  "prompts": {},
+  "sessions": {
+    "s_6b827a190cb2f5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e8dd930-54b4-4f2f-9875-0988907b288c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
