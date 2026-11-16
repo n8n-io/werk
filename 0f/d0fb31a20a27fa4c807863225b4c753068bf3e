@@ -1,0 +1,112 @@
+apps/desktop/src/renderer/src/features/tabs/tab-path.tsx
+  s_cab7ea59478698::t_0372870a38cfbf 38
+apps/desktop/src/renderer/src/components/virtual-rows.tsx
+  s_cab7ea59478698::t_53dab42df4ac1e 1-25,28,30-102
+  s_cab7ea59478698::t_92a89b6ae3cb7e 26-27,29
+apps/desktop/src/renderer/src/features/artifacts/project-tree.tsx
+  s_cab7ea59478698::t_f2fdf3a699031e 13
+  s_cab7ea59478698::t_2023a6283b1fe8 10,12,19-26,30-31,33,36-37,39,41-45,73,112-114,116-117,119-175,177,179-185,188,204-209,220
+apps/desktop/src/renderer/src/features/command-palette/explorer-commands.tsx
+  s_cab7ea59478698::t_ca74d4a989e917 70-77,90,96-97,110,115-116,126,128,140-141,148,156,167,178,187-188,193,195-196
+apps/desktop/src/renderer/src/features/changes/index.ts
+  s_cab7ea59478698::t_4c4a79ac43552d 3
+  s_cab7ea59478698::t_cae866c4e274f3 5
+apps/desktop/src/renderer/src/app/right-panel.tsx
+  s_cab7ea59478698::t_0f888ceb5cb06f 5,11-13,57-69
+  s_cab7ea59478698::t_02b7d832a9cec1 1,14-39,41-43,47,52
+  s_cab7ea59478698::t_884e97b0d9ba68 2-4,6-10,40,44-46,48-51,53-56,70,75-88
+  s_cab7ea59478698::t_ec5e46f1150040 71-74
+apps/desktop/src/renderer/src/app/window-bar.tsx
+  s_cab7ea59478698::t_18d149e414473c 88-89
+  s_cab7ea59478698::t_06cca12a0eceb7 40-41
+  s_cab7ea59478698::t_9605867862bf25 93-94
+  s_cab7ea59478698::t_78ff6377a87904 24-25,37-39,96
+  s_cab7ea59478698::t_f504bbb59ad6be 26
+  s_cab7ea59478698::t_5549b19b988f9f 90-92,95,97-107
+  s_cab7ea59478698::t_81145569e1410a 14
+apps/desktop/src/renderer/src/features/changes/file-changes.ts
+  s_cab7ea59478698::t_4c4a79ac43552d 1-2,22-34,36-37,39,53
+  s_cab7ea59478698::t_2b4a3ebe2b00d6 3-4
+  s_cab7ea59478698::t_ec2c7a6c77fbe8 35,38,40-46
+  s_cab7ea59478698::t_62a16870d15d02 49
+  s_cab7ea59478698::t_d48cca75d88dc3 47
+apps/desktop/test/perf-paths.test.ts
+  s_cab7ea59478698::t_66e8f1aef0c7d8 136,139
+  s_cab7ea59478698::t_1682372d35a1e9 149
+  s_cab7ea59478698::t_ec2c7a6c77fbe8 8,127-128,130-134,142-144,147,150-152,154-156,158-162,165
+  s_cab7ea59478698::t_e9c275b83883e8 129,135,137-138,140-141,145-146,148,153,157,163-164
+  s_cab7ea59478698::t_b80b35f255a040 166
+apps/desktop/src/renderer/src/features/artifacts/index.ts
+  s_cab7ea59478698::t_196b05428244df 13
+packages/host/test/thread-commit.test.ts
+  s_cab7ea59478698::t_d6d7a545aebe75 3-10,19,311-330
+  s_cab7ea59478698::t_6e113f3c628e49 331
+apps/desktop/src/renderer/src/features/changes/source-control.tsx
+  s_cab7ea59478698::t_c915491089ec8e 86
+  s_cab7ea59478698::t_431c80ac4530f7 11,20,33-36,77-78,122-126,163-166,202,204-205,209-214,237-242,244-246,258-262,295-298,310-314,345
+  s_cab7ea59478698::t_737d04058fa800 318-339,341-344,346-348
+  s_cab7ea59478698::t_8a4afbb5153d88 1-2,4-6,8-10,12-19,22-32,37-51,54-62,66-76,79,87-91,93-108,111-116,121,127,135,145-162,167-201,206-208,215-236,243,247-257,263-294,299-306,308-309,315-317,340,349-360,362-372,376
+  s_cab7ea59478698::t_bc650c05faa12b 3,7,21,52-53,63-65
+  s_cab7ea59478698::t_3fb864fc245bbb 92,110,117-120,128-134,136-144,203,361,373-375
+  s_cab7ea59478698::t_3b004f989fbacc 307
+  s_cab7ea59478698::t_62a16870d15d02 80-85,109
+apps/desktop/src/renderer/src/app/app.tsx
+  s_cab7ea59478698::t_92edc95ab3cf4e 64,279-280,1614-1615,1617-1622,2242-2246,2249-2262
+  s_cab7ea59478698::t_dd0b2c6093aa8f 10
+  s_cab7ea59478698::t_fd91f21758072c 148-154,336-337,1334-1339,1353,2222
+  s_cab7ea59478698::t_70f425bb799486 464-470,499-500,502-506,546,559,578,1281,1283-1291,1835,2106,2229,2233,2237
+  s_cab7ea59478698::t_0a42fe9d7f4997 335
+  s_cab7ea59478698::t_f2fdf3a699031e 501
+  s_cab7ea59478698::t_c03b314ee9f85c 27,323-334,1349-1352,1666,1678,2219-2221,2223-2228,2230-2232,2234-2236,2238-2241,2263-2265
+  s_cab7ea59478698::t_4c4a79ac43552d 584,2247-2248
+  s_cab7ea59478698::t_431c80ac4530f7 273
+  s_cab7ea59478698::t_c9765e94916120 507-514
+  s_cab7ea59478698::t_bca804cffc94e9 1251-1257
+  s_cab7ea59478698::t_205658171716cd 923,2102
+  s_cab7ea59478698::t_1403a62ea48095 65
+  s_cab7ea59478698::t_2e2063647396ae 1258
+packages/protocol/src/host-api/types.ts
+  s_cab7ea59478698::t_c11161fedcb4db 428
+  s_cab7ea59478698::t_46dc0aafb96022 410-427,429-431
+packages/host/src/thread-commit.ts
+  s_cab7ea59478698::t_b0bf21c5926153 476-477
+  s_cab7ea59478698::t_7a563c33671dea 457-471
+  s_cab7ea59478698::t_347055ee31020f 453-456,472-475,478-483
+packages/protocol/src/host-api/ipc-channels.ts
+  s_cab7ea59478698::t_46dc0aafb96022 73-74
+apps/desktop/src/renderer/src/features/sidebar/use-sidebar-width.tsx
+  s_cab7ea59478698::t_484f170b4292ad 14-19,21,30-32,45,50-53,58-62,64-65,78,92-94,100,104-105,110-112
+  s_cab7ea59478698::t_0f888ceb5cb06f 38-41
+  s_cab7ea59478698::t_3a38c4be57eca4 11-12,23
+packages/host/src/handlers/thread-handlers.ts
+  s_cab7ea59478698::t_737d04058fa800 785,797-801
+  s_cab7ea59478698::t_c11161fedcb4db 782-784,786-794,810
+  s_cab7ea59478698::t_a007b463792151 497
+  s_cab7ea59478698::t_7a563c33671dea 771-780,804-809,811-812
+  s_cab7ea59478698::t_382eca337a1cbf 28,47-54,59,105-106,477-496,498-509,766-770,781,795-796,802-803,813-818
+apps/desktop/src/renderer/src/components/icons.tsx
+  s_cab7ea59478698::t_7714c10534eb24 215-222
+apps/desktop/src/renderer/src/features/command-palette/app-commands.tsx
+  s_cab7ea59478698::t_ca74d4a989e917 24,46-47,257
+packages/protocol/src/host-api/ipc.ts
+  s_cab7ea59478698::t_46dc0aafb96022 80,323-324,326,328-329
+  s_cab7ea59478698::t_a007b463792151 325,327
+apps/desktop/src/renderer/src/features/changes/use-git-state.ts
+  s_cab7ea59478698::t_cae866c4e274f3 16,32-33,185-207,217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0fd0fb31a20a27fa4c807863225b4c753068bf3e",
+  "prompts": {},
+  "sessions": {
+    "s_cab7ea59478698": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ee6b0c53-5708-4c30-ac60-0d7fbad1b455",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
