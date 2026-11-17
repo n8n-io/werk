@@ -33,6 +33,7 @@ apps/desktop/src/renderer/src/features/artifacts/index.ts
 packages/host/test/thread-commit.test.ts
   s_cab7ea59478698::t_d6d7a545aebe75 3-4,6-11,20,313,353-371
   s_cab7ea59478698::t_6e113f3c628e49 372
+  s_cab7ea59478698::t_1ef7a4e9bca741 352
 apps/desktop/src/renderer/src/features/changes/source-control.tsx
   s_cab7ea59478698::t_c915491089ec8e 86
   s_cab7ea59478698::t_431c80ac4530f7 11,20,33-36,77-78,122-126,163-166,202,204-205,209-214,237-242,244-246,258-262,295-298,310-314,345
@@ -57,6 +58,7 @@ apps/desktop/src/renderer/src/app/app.tsx
   s_cab7ea59478698::t_205658171716cd 944,2140
   s_cab7ea59478698::t_2e2063647396ae 1279
   s_cab7ea59478698::t_3057b723232dd0 1641-1647
+  s_cab7ea59478698::t_4a4d3c6088150c 1870
 packages/protocol/src/host-api/types.ts
   s_cab7ea59478698::t_c11161fedcb4db 428
   s_cab7ea59478698::t_46dc0aafb96022 410-427,429-431
