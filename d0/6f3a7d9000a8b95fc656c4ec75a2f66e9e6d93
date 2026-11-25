@@ -1,0 +1,89 @@
+packages/core/src/control/loop/session-options.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 27,50-55
+packages/core/scripts/memory-classify-eval.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 6-7,21,169
+apps/desktop/src/renderer/src/features/tabs/tab-strip.tsx
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 5-13,15-22,24-26,31-35,45-46,164-191,223-291,305,319-322,330,341-348,351-352,359-361
+packages/host/scripts/memory-reflect-replay.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 9-10,22,33-37
+packages/core/src/intelligence/memory/prompts.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 90,164
+packages/host/src/composition/usage.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 60,72,75
+packages/host/test/model-price.test.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 138,189-198
+  s_c370d2f16ebe1f::t_b272f0f91eef75 199
+packages/core/src/index.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 45
+apps/desktop/src/renderer/src/app/app.tsx
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 29,686,1745-1763,1766-1767,1776-1783
+packages/core/src/intelligence/models/model-config.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 202-210
+  s_c370d2f16ebe1f::t_9e7d4cb13682d6 201
+packages/core/src/intelligence/memory/observer.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 293-294,296-301,303,381,583-585,591
+packages/host/src/handlers/file-handlers.ts
+  s_c370d2f16ebe1f::t_e41291570bca7c 19
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 34,37,290,292-293,384-415,740-743,749,752-757,834-846
+apps/desktop/src/renderer/src/features/transcript/transcript-view.tsx
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 1853,1855,1910-1911,1917-1926,1934-1938
+packages/mcp/src/catalog.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 142-152
+  s_c370d2f16ebe1f::t_84e6c6305e8afa 141
+packages/protocol/src/host-api/ipc.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 639-642,645,653-663,665
+  s_c370d2f16ebe1f::t_ff0bbe61635002 638,664
+apps/desktop/src/renderer/src/features/artifacts/file-drafts.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 107-123
+packages/protocol/src/host-api/preview.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 120-142
+apps/desktop/src/renderer/src/features/artifacts/index.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 10
+packages/core/test/models/thread-title.test.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 9,11,28,34,40-70,130
+packages/core/test/session/read-loop-guard.test.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 1-271
+packages/protocol/src/host-api/ipc-channels.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 141,143-144
+apps/desktop/src/renderer/src/components/file-link.tsx
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 24,113
+packages/host/test/file-handlers.test.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 14-15,22,28,30,37-39,47,53-65,78-85,88,187-262
+packages/core/src/control/loop/read-loop-guard.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 1-205
+apps/desktop/src/renderer/src/components/file-paths.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 42-49
+packages/core/src/intelligence/models/thread-title.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 8,25-27
+apps/desktop/src/renderer/src/features/transcript/transcript-reducer.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 121-122,869-870
+apps/desktop/test/preview.test.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 18,27-28,617-644
+  s_c370d2f16ebe1f::t_0c5c7f1fddd1ed 645
+packages/core/src/control/loop/memory-scheduler.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 70-82,438,442-476,478-484
+packages/protocol/src/host-api/capabilities.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 24,26-27
+packages/core/src/control/loop/session.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 94,369-370,693-700,769,771,774-776,792-798
+apps/desktop/src/renderer/src/features/tabs/index.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 7-12
+packages/core/test/session/memory.test.ts
+  s_c370d2f16ebe1f::t_d13a877b4d3b32 700-944,1004-1016,1451,1696,2233-2330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d06f3a7d9000a8b95fc656c4ec75a2f66e9e6d93",
+  "prompts": {},
+  "sessions": {
+    "s_c370d2f16ebe1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "72ea96bc-d405-4ddb-90a5-89855d53356f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
