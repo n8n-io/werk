@@ -1,0 +1,27 @@
+apps/desktop/src/renderer/src/features/ports/use-ports.ts
+  s_c370d2f16ebe1f::t_f3762ce4dcacfb 7
+apps/desktop/src/renderer/src/app/panel-shortcut.ts
+  s_c370d2f16ebe1f::t_f3762ce4dcacfb 8
+apps/desktop/src/renderer/src/features/changes/source-control-action.ts
+  s_c370d2f16ebe1f::t_f3762ce4dcacfb 17
+apps/desktop/src/renderer/src/features/ports/ports-panel.tsx
+  s_c370d2f16ebe1f::t_f3762ce4dcacfb 174
+packages/host/src/handlers/ports-handlers.ts
+  s_c370d2f16ebe1f::t_f3762ce4dcacfb 170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "52ea8568fc3e376ea2c525d2ddb43222847ef67d",
+  "prompts": {},
+  "sessions": {
+    "s_c370d2f16ebe1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "72ea96bc-d405-4ddb-90a5-89855d53356f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
