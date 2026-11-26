@@ -1,0 +1,51 @@
+packages/host/src/handlers/thread-handlers.ts
+  s_c370d2f16ebe1f::t_56c9c2f1bfa648 88-89,536-553
+  s_c370d2f16ebe1f::t_b4f6b185f69676 554
+packages/protocol/src/host-api/ipc-channels.ts
+  s_c370d2f16ebe1f::t_56c9c2f1bfa648 91-92,224
+apps/desktop/src/renderer/src/features/changes/source-control.tsx
+  s_c370d2f16ebe1f::t_9f137dc17e4bca 1235
+packages/host/test/file-watch.test.ts
+  s_c370d2f16ebe1f::t_71131162ce6399 4,133-134
+  s_c370d2f16ebe1f::t_161ef3a35deff2 2,90-91,117-119,123,125-130,137-144,151,157-158,167,172-176,182,186,192,196-197,202,205-206,210,214-215,220,224,229
+  s_c370d2f16ebe1f::t_5b1101db42d297 9,14,89,92-116,120-122,124,131-132,135-136,145-150,152-156,159-164,168-171,177-181,183-185,187-191,193-195,198-201,203-204,207-209,211-213,216-219,221-223,225-228,230
+  s_c370d2f16ebe1f::t_fcfd5aae34a8f4 165-166
+  s_c370d2f16ebe1f::t_51269d1facead7 231
+packages/protocol/src/host-api/ipc.ts
+  s_c370d2f16ebe1f::t_56c9c2f1bfa648 442-448,951-952
+packages/host/src/app-context.ts
+  s_c370d2f16ebe1f::t_d46b673b6902ad 49,125
+  s_c370d2f16ebe1f::t_56c9c2f1bfa648 124
+  s_c370d2f16ebe1f::t_161ef3a35deff2 264
+  s_c370d2f16ebe1f::t_ac35ea4c2e0ba5 265
+apps/desktop/src/renderer/src/features/changes/use-git-state.ts
+  s_c370d2f16ebe1f::t_9f137dc17e4bca 9,50,60-102,139,176-177,368
+packages/host/src/file-watch.ts
+  s_c370d2f16ebe1f::t_b38e0cc9eca2fd 112-113,115-126,131-132,134-143,145-147,150-152,157-161,165-171,174-176,178-184,186-187,189-190,192,194-197
+  s_c370d2f16ebe1f::t_161ef3a35deff2 2-4,114,144,148-149,153-156,172,177,185,188,191,193
+  s_c370d2f16ebe1f::t_7828089a1b51f9 45-67,129-130,133,162,173
+  s_c370d2f16ebe1f::t_5b1101db42d297 127-128
+  s_c370d2f16ebe1f::t_a6e22bc6814010 163-164
+packages/host/src/create-host.ts
+  s_c370d2f16ebe1f::t_56c9c2f1bfa648 141
+packages/protocol/src/host-api/capabilities.ts
+  s_c370d2f16ebe1f::t_56c9c2f1bfa648 70-71,89
+apps/desktop/src/renderer/src/features/changes/use-index.ts
+  s_c370d2f16ebe1f::t_014f11cc0f3f90 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dd24f0c80379107f35d0950178c63d45fa4e5efd",
+  "prompts": {},
+  "sessions": {
+    "s_c370d2f16ebe1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "72ea96bc-d405-4ddb-90a5-89855d53356f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
