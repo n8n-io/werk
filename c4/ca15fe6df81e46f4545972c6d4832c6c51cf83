@@ -1,0 +1,26 @@
+apps/desktop/src/main/browser.ts
+  h_a348dde7c02e89 240-241,278-279,319-322,330-335,430,902-904,908-909,911,917-918,920-921,997
+apps/desktop/src/main/ipc/browser-handlers.ts
+  h_a348dde7c02e89 13,26
+apps/desktop/src/main/window.ts
+  h_a348dde7c02e89 187,189,202,209-215
+apps/desktop/src/shared/main-calls.ts
+  h_a348dde7c02e89 24
+packages/protocol/src/host-api/capabilities.ts
+  h_a348dde7c02e89 37
+packages/protocol/src/host-api/ipc-channels.ts
+  h_a348dde7c02e89 186
+packages/protocol/src/host-api/ipc.ts
+  h_a348dde7c02e89 870-874,1092-1093,1100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c4ca15fe6df81e46f4545972c6d4832c6c51cf83",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
