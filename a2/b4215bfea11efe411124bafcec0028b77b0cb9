@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/components/ui/context-menu.tsx
+  h_a348dde7c02e89 5,7,42-124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a2b4215bfea11efe411124bafcec0028b77b0cb9",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
