@@ -1,0 +1,16 @@
+.agents/skills/verify-loop/features/README.md
+  h_a348dde7c02e89 25,29
+.agents/skills/verify-loop/features/tabs-and-panes.md
+  h_a348dde7c02e89 1-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1ef809a706f33e1ec2138e2654531d0fb7ac4efe",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
