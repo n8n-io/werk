@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/app/use-place.ts
+  h_a348dde7c02e89 155-159
+apps/desktop/src/renderer/src/features/artifacts/use-artifact-tabs.ts
+  h_a348dde7c02e89 35-39,41-42,45-47,69
+apps/desktop/src/renderer/src/features/browser/browser-tabs.ts
+  h_a348dde7c02e89 25-32,35-36,41-42,45-46,49-50,59,64-65,74-75,81-85,116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0e05317249c465d871739661ae7fbb58b82cf41c",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
