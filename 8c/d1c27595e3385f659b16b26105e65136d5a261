@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/tabs/tab-marks.ts
+  h_a348dde7c02e89 1-65
+apps/desktop/src/renderer/src/features/tabs/use-tab-marks.ts
+  h_a348dde7c02e89 1-76
+apps/desktop/test/tab-marks.test.ts
+  h_a348dde7c02e89 1-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8cd1c27595e3385f659b16b26105e65136d5a261",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
