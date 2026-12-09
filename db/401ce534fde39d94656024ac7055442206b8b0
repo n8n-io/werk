@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/lib/focus.ts
+  h_a348dde7c02e89 1-29,33-47,56-58,64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "db401ce534fde39d94656024ac7055442206b8b0",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
