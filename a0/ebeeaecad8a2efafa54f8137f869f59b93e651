@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_a348dde7c02e89 695-697,708-710,2546-2551,2561-2569,2571-2572,2583,2585-2586,2670-2688
+apps/desktop/src/renderer/src/features/tabs/tab-menu.tsx
+  h_a348dde7c02e89 46-47,161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a0ebeeaecad8a2efafa54f8137f869f59b93e651",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
