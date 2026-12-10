@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/panes/pane-frames.tsx
+  h_a348dde7c02e89 123,222,227-228,236-237,243,266,274,288-289,292
+apps/desktop/src/renderer/src/features/panes/use-pane-layout.ts
+  h_a348dde7c02e89 362-363
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e7d154e67b9dc5eec7fcd7f461360a31e95cf3ac",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
