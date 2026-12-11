@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/artifacts/artifact-view.tsx
+  h_a348dde7c02e89 1245,1247-1248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c5968c1de4bcc70c0fb0ae03db30a79d2e69009a",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+.agents/skills/verify-loop/features/tabs-and-panes.md
+  h_a348dde7c02e89 52
+.agents/skills/verify-loop/lib/ax.mjs
+  h_a348dde7c02e89 223-231
+.agents/skills/verify-loop/loopctl.mjs
+  h_a348dde7c02e89 156-160,372,382-383,389-402
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d1be9ba55160b413a542878472cea33e95a12b1e",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

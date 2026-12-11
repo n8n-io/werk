@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/panes/layout.ts
+  h_a348dde7c02e89 110-112,126,251-253,255-260,266-268,271-277,279-280,292-293,313,318,341,346,363,366-369,372,374,376
+apps/desktop/src/renderer/src/features/panes/use-pane-layout.ts
+  h_a348dde7c02e89 13,20,85-86,102,113-118,144-157,199-207,245-254,263-270,281,294,319-324,329,382
+apps/desktop/test/pane-layout.test.ts
+  h_a348dde7c02e89 152-185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4e3ea7e9320240203383c16bb50f8b2f1252018d",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
