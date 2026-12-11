@@ -1,0 +1,19 @@
+apps/desktop/src/renderer/src/features/panes/use-pane-layout.ts
+  s_27bb887d5cef63::t_8e9c5782063614 16,108-116,161,165,197,199-202,345,349,354-366,411-413
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b81597a988cc4f3d84b906e57bd30bbb9129f655",
+  "prompts": {},
+  "sessions": {
+    "s_27bb887d5cef63": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a3c6808d-f460-4adb-a1d3-e90358d64090",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
