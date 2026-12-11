@@ -1,0 +1,20 @@
+apps/desktop/src/renderer/src/features/sidebar/place-group.tsx
+  h_b48525a15b2d62 13,222,224,281-286
+apps/desktop/src/renderer/src/features/sidebar/project-column.tsx
+  h_b48525a15b2d62 48,403,405
+apps/desktop/src/renderer/src/features/sidebar/project-thread-row.tsx
+  h_b48525a15b2d62 1-40
+apps/desktop/src/renderer/src/features/sidebar/project-threads.tsx
+  h_b48525a15b2d62 38,423,425
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a4d6cd42b6ef43dac0520ebc7a41de69a0c53dd9",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
