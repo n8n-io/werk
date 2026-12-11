@@ -1,0 +1,22 @@
+.agents/skills/verify-loop/features/tabs-and-panes.md
+  h_a348dde7c02e89 23
+apps/desktop/src/renderer/src/app/app.tsx
+  h_a348dde7c02e89 1086
+apps/desktop/src/renderer/src/app/nav-history.ts
+  h_a348dde7c02e89 1-52
+apps/desktop/src/renderer/src/app/use-nav-history.ts
+  h_a348dde7c02e89 5,67,73,75-78,81-82,105-106,111-114
+apps/desktop/test/nav-history.test.ts
+  h_a348dde7c02e89 1-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "677e9c4d68de475511f76badd1f2efe03432a2ca",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}
