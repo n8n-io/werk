@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/sidebar/place-group.tsx
+  h_b48525a15b2d62 1,6,63-69,235-238
+apps/desktop/src/renderer/src/features/sidebar/thread-list-row.tsx
+  h_b48525a15b2d62 25-26,33,40,69-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "458fad90c13064f9410ace977dda26d7565bbc20",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
