@@ -11,7 +11,6 @@ import {
   appendBundledBinToPath,
   BindingBackend,
   type BrowserControl,
-  createHost,
   createRemoteStorage,
   type DesktopShell,
   type Host,
@@ -26,7 +25,7 @@ import {
   RemoteSyncWatcher,
   servePort,
   type Storage,
-} from '@n8n-loop/host';
+} from '@n8n-loop/host/desktop';
 import {
   isRpcMessage,
   RpcPeer,
@@ -124,17 +123,7 @@ const desktop: DesktopShell = {
   browser: {forThread: browserFor},
 };
 
-let starting = false;
-
-async function start(config: ServerStart): Promise<void> {
-  if (host || starting) return;
-  starting = true;
-  focused = config.focused;
-  appendBundledBinToPath(process.env);
-  // Packaged, the server starts from launchd's bare PATH like main does; the last launch's PATH is used meanwhile.
-  if (config.shellPathCache)
-    adoptLoginShellPath(process.env, config.shellPathCache);
-
+async function openServerStorage(config: ServerStart) {
   let storage: Storage;
   let remoteRaw: RemoteStorage | undefined;
 
@@ -166,6 +155,25 @@ async function start(config: ServerStart): Promise<void> {
 
     storage = opened.storage;
   }
+
+  return {storage, remoteRaw};
+}
+
+let starting = false;
+
+async function start(config: ServerStart): Promise<void> {
+  if (host || starting) return;
+  starting = true;
+  focused = config.focused;
+  appendBundledBinToPath(process.env);
+  // Packaged, the server starts from launchd's bare PATH like main does; the last launch's PATH is used meanwhile.
+  if (config.shellPathCache)
+    adoptLoginShellPath(process.env, config.shellPathCache);
+
+  const [{storage, remoteRaw}, {createHost}] = await Promise.all([
+    openServerStorage(config),
+    import('@n8n-loop/host/create-host'),
+  ]);
 
   const telemetryConfig = resolveNodeTelemetryConfig({
     isProduction: !process.env.ELECTRON_RENDERER_URL,

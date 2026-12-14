@@ -1,6 +1,6 @@
 import {join} from 'node:path';
 
-import {previewHandler} from '@n8n-loop/host';
+import {previewHandler} from '@n8n-loop/host/desktop';
 import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
 import {protocol} from 'electron';
 

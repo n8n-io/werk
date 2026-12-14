@@ -1,7 +1,7 @@
 import {existsSync, readFileSync, renameSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {PGlite} from '@electric-sql/pglite';
+import type {PGlite} from '@electric-sql/pglite';
 
 import {migrate} from './migrations';
 import {ServerSql} from './server-sql';
@@ -240,6 +240,7 @@ export async function migratePgliteCluster(
   }
 
   // Open legacy PGlite database. Use relaxedDurability so we don't waste fsyncs on a database we're retiring.
+  const {PGlite} = await import('@electric-sql/pglite');
   const pglite = new PGlite(pgDir, {relaxedDurability: true});
   await pglite.waitReady;
 

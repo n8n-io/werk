@@ -4,7 +4,7 @@ import {
   measureStorage as measureLocalStorage,
   openStorage,
   optimizeStorage as optimizeLocalStorage,
-} from '@n8n-loop/host';
+} from '@n8n-loop/host/desktop';
 import {callRemoteHost} from '@n8n-loop/protocol/host-api/http-transport';
 import type {
   AccountStatus,

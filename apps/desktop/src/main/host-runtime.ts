@@ -1,8 +1,8 @@
 import {join} from 'node:path';
 
+import type {createHost} from '@n8n-loop/host';
 import {
   BindingBackend,
-  createHost,
   createRemoteStorage,
   databaseInUse,
   type Handlers,
@@ -14,7 +14,7 @@ import {
   type RemoteStorage,
   RemoteSyncWatcher,
   type Storage,
-} from '@n8n-loop/host';
+} from '@n8n-loop/host/desktop';
 import {invokes, type InvokeName} from '@n8n-loop/protocol/host-api/ipc';
 import {remoteCloudProvider} from '@n8n-loop/sandbox';
 import type {WebContents} from 'electron';
@@ -245,6 +245,7 @@ export class HostRuntime {
       await this.filesBack();
     }
 
+    const {createHost} = await import('@n8n-loop/host/create-host');
     const built = await createHost({
       ...(storage && {storage}),
       env: {

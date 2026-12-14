@@ -1,7 +1,7 @@
 import type {Handlers} from '@n8n-loop/host';
 import type {ReleaseInfo, UpdateState} from '@n8n-loop/protocol/host-api/ipc';
 import {app, autoUpdater as nativeAutoUpdater, BrowserWindow} from 'electron';
-import {autoUpdater} from 'electron-updater';
+import type {AppUpdater} from 'electron-updater';
 
 import {getMainTelemetry} from './telemetry';
 
@@ -57,6 +57,7 @@ export class Updater {
   /** The version already downloaded and staged for install, so re-checks don't re-download it or drop it on error. */
   private readyVersion?: string;
   private checking = false;
+  private updater?: AppUpdater;
 
   constructor(
     private readonly onChange: (state: UpdateState) => void,
@@ -95,6 +96,18 @@ export class Updater {
     // Disabled builds (dev or outside /Applications) don't update, but still list recent releases.
     if (!feed) void this.refreshReleases();
     if (this.state.status === 'disabled') return;
+    setTimeout(
+      () => void this.check(),
+      Number(process.env.LOOP_UPDATE_FIRST_CHECK_MS) || FIRST_CHECK_MS,
+    ).unref();
+
+    setInterval(() => void this.check(), CHECK_EVERY_MS).unref();
+  }
+
+  private async loadUpdater(): Promise<AppUpdater> {
+    if (this.updater) return this.updater;
+    const {autoUpdater} = (await import('electron-updater')).default;
+    const feed = process.env.LOOP_UPDATE_FEED;
     if (feed) autoUpdater.setFeedURL({provider: 'generic', url: feed});
     // Check first, then download only when the release is newer than what's already staged.
     // Keep autoInstallOnAppQuit false so MacUpdater doesn't hand the first downloaded zip to Squirrel.Mac
@@ -130,12 +143,9 @@ export class Updater {
 
     autoUpdater.on('error', e => this.handleError(e));
 
-    setTimeout(
-      () => void this.check(),
-      Number(process.env.LOOP_UPDATE_FIRST_CHECK_MS) || FIRST_CHECK_MS,
-    ).unref();
+    this.updater = autoUpdater;
 
-    setInterval(() => void this.check(), CHECK_EVERY_MS).unref();
+    return autoUpdater;
   }
 
   private set(patch: Partial<UpdateState>): void {
@@ -187,7 +197,8 @@ export class Updater {
     this.checking = true;
 
     try {
-      await autoUpdater.checkForUpdates();
+      const updater = await this.loadUpdater();
+      await updater.checkForUpdates();
     } catch (e) {
       this.handleError(e as Error);
     } finally {
@@ -211,7 +222,7 @@ export class Updater {
       updateState: () => this.state,
       updateCheck: () => this.check(),
       updateInstall: async () => {
-        if (this.state.status !== 'ready') return;
+        if (this.state.status !== 'ready' || !this.updater) return;
         const nextVersion = this.readyVersion ?? this.state.next;
 
         if (nextVersion) {
@@ -239,7 +250,7 @@ export class Updater {
           armForceExit();
         }
 
-        autoUpdater.quitAndInstall();
+        this.updater.quitAndInstall();
       },
     };
   }

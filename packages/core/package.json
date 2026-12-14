@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./durable-file": "./src/shared/durable-file.ts",
+    "./history": "./src/control/loop/history.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

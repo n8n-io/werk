@@ -1,7 +1,7 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {hostId} from '@n8n-loop/host';
+import {hostId} from '@n8n-loop/host/desktop';
 import {
   createTelemetryClient,
   NoopTelemetryAdapter,

@@ -17,7 +17,7 @@ import {
   type SyncManifest,
   type SyncMeta,
   writeSyncBlob,
-} from '@n8n-loop/host';
+} from '@n8n-loop/host/desktop';
 import type {AccountSyncProgress} from '@n8n-loop/protocol/host-api/types';
 
 import {serverFlag} from '../server-flag';

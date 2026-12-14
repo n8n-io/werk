@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./create-host": "./src/create-host.ts",
+    "./desktop": "./src/desktop.ts",
     "./raw-loader": "./raw-loader.mjs"
   },
   "scripts": {

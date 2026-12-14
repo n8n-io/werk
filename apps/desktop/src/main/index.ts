@@ -19,7 +19,7 @@ import {
   type TerminalHandlers,
   subscribeBatched,
   threadAttachmentsDir,
-} from '@n8n-loop/host';
+} from '@n8n-loop/host/desktop';
 import {app, BrowserWindow, dialog, ipcMain} from 'electron';
 
 import {

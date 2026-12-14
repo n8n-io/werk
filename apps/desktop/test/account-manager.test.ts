@@ -44,7 +44,7 @@ mock.module('electron', {
   },
 });
 
-mock.module('@n8n-loop/host', {
+mock.module('@n8n-loop/host/desktop', {
   namedExports: {
     EAGER_BLOB_PREFIXES: ['themes', 'skills', 'bots'],
     SYNC_BLOB_BATCH_BYTES: 2 * 1024 * 1024,
@@ -52,6 +52,7 @@ mock.module('@n8n-loop/host', {
     SYNC_THREAD_BATCH_BYTES: 2 * 1024 * 1024,
     hostId: () => 'test-host-id',
     plainCipher: {encrypt: (s: string) => s, decrypt: (s: string) => s},
+    optimizeStorage: async () => {},
     openStorage: async () => {
       syncCalls.openCount += 1;
       await syncCalls.onOpen?.();

@@ -83,11 +83,13 @@ test('checks again while ready and replaces a staged update when a newer release
   );
 
   updater.start();
-  assert.equal(fakeUpdater.autoDownload, false);
-  assert.equal(fakeUpdater.autoInstallOnAppQuit, false);
+  assert.equal(fakeUpdater.listenerCount('update-available'), 0);
 
   // First check: 0.1.36 is available and downloads.
   fakeUpdater.onCheck = () => {
+    assert.equal(fakeUpdater.autoDownload, false);
+    assert.equal(fakeUpdater.autoInstallOnAppQuit, false);
+    assert.equal(fakeUpdater.listenerCount('update-available'), 1);
     fakeUpdater.emit('checking-for-update');
     fakeUpdater.emit('update-available', {version: '0.1.36'});
   };

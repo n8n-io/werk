@@ -1,7 +1,7 @@
 import {closeSync, fsyncSync, openSync, readFileSync, writeSync} from 'node:fs';
 
 // Lives in core so @n8n-loop/mcp, which can't import host, writes its files the same way.
-export {writeFileAtomic} from '@n8n-loop/core';
+export {writeFileAtomic} from '@n8n-loop/core/durable-file';
 
 /** Adds a line to a log file and flushes it to disk before returning. */
 export function appendLineDurable(path: string, line: string): void {

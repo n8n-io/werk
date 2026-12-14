@@ -9,7 +9,7 @@ import {
   type HostEnv,
   type ImageCodec,
   plainCipher,
-} from '@n8n-loop/host';
+} from '@n8n-loop/host/desktop';
 import {localSandboxes} from '@n8n-loop/sandbox';
 import {
   app,
