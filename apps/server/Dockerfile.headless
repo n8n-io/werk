@@ -1,0 +1,32 @@
+# Extractable runtime for Node 24 consumers, not a standalone container.
+FROM node:24.21.0-bookworm AS build
+WORKDIR /opt/loop
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY apps/server/package.json apps/server/
+COPY packages/config/package.json packages/config/
+COPY packages/core/package.json packages/core/
+COPY packages/host/package.json packages/host/
+COPY packages/mcp/package.json packages/mcp/
+COPY packages/protocol/package.json packages/protocol/
+COPY packages/sandbox/package.json packages/sandbox/
+COPY packages/telemetry/package.json packages/telemetry/
+# The adapter resolves tsx from the root and imports TS files by workspace path.
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    corepack pnpm --filter . --filter @n8n-loop/server... install --frozen-lockfile --ignore-scripts
+COPY apps/server/src apps/server/src
+COPY packages/core/src packages/core/src
+COPY packages/host/src packages/host/src
+COPY packages/host/skills packages/host/skills
+COPY packages/host/raw-*.mjs packages/host/
+COPY packages/mcp/src packages/mcp/src
+COPY packages/protocol/src packages/protocol/src
+COPY packages/sandbox/src packages/sandbox/src
+COPY packages/telemetry/src packages/telemetry/src
+
+FROM scratch
+ARG REVISION
+LABEL org.opencontainers.image.source="https://github.com/n8n-io/loop" \
+      org.opencontainers.image.revision="$REVISION"
+COPY --from=build /opt/loop /opt/loop
+WORKDIR /opt/loop
+CMD ["node", "--import", "tsx", "--import", "./packages/host/raw-loader.mjs", "apps/server/src/main.ts"]
