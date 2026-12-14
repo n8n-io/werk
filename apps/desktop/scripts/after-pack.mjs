@@ -235,10 +235,7 @@ export default async function afterPack(context) {
       for (const entry of readdirSync(prebuildsDir, {withFileTypes: true})) {
         if (!entry.isDirectory()) continue;
 
-        if (
-          entry.name.startsWith('darwin-') &&
-          entry.name !== `darwin-${nodeArch}`
-        ) {
+        if (entry.name !== `darwin-${nodeArch}`) {
           rmSync(join(prebuildsDir, entry.name), {
             recursive: true,
             force: true,

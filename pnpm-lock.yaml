@@ -44,9 +44,6 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.5.17
         version: 0.5.17
-      '@json-render/react':
-        specifier: 0.23.2
-        version: 0.23.2(react@19.3.0)(zod@4.6.5)
       '@vscode/ripgrep':
         specifier: ^1.18.0
         version: 1.18.0
@@ -72,6 +69,9 @@ importers:
       '@fontsource-variable/source-serif-4':
         specifier: ^5.3.0
         version: 5.3.0
+      '@json-render/react':
+        specifier: 0.23.2
+        version: 0.23.2(react@19.3.0)(zod@4.6.5)
       '@n8n-loop/config':
         specifier: workspace:*
         version: link:../../packages/config

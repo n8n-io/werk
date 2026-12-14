@@ -10,6 +10,8 @@ files:
   - out/preload/**
   - out/renderer/**
   - '!out/**/*.map'
+  - '!**/node_modules/**/*.map'
+  - '!**/node_modules/@electric-sql/pglite/dist/**/*.tar.gz'
   - resources/**
   - package.json
 # The skills shipped with the app (canvas, prototype…), as plain files the agent's shell can read: Resources/skills.

@@ -48,7 +48,7 @@ export default defineConfig({
   },
   // The preload runs sandboxed, where `require` only reaches Electron's own modules, so bundle everything.
   preload: {
-    build: {externalizeDeps: false},
+    build: {externalizeDeps: false, minify: true},
   },
   renderer: {
     define: {
