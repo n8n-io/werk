@@ -3,7 +3,7 @@ import type {
   UsageHourlyEntry,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {ChevronLeftIcon, CpuIcon, LayersIcon} from 'lucide-react';
+import {CpuIcon, LayersIcon} from 'lucide-react';
 import {type ReactNode, useMemo, useState} from 'react';
 
 import {Mascot} from '@/components/mascot';
@@ -184,11 +184,6 @@ export function UsagePage({entries, error, onClose, ...props}: UsageProps) {
         className="max-md:px-3.5 max-md:pt-3.5 max-md:pb-[calc(1.5rem+env(safe-area-inset-bottom))]"
         onKeyDown={e => e.key === 'Escape' && onClose?.()}
       >
-        {onClose && (
-          <div className="mb-1 flex items-center md:hidden">
-            <MobileBackButton onClose={onClose} />
-          </div>
-        )}
         <PageHeader>
           <PageTitle>Usage</PageTitle>
         </PageHeader>
@@ -204,20 +199,6 @@ export function UsagePage({entries, error, onClose, ...props}: UsageProps) {
   }
 
   return <Explorer entries={entries} onClose={onClose} {...props} />;
-}
-
-function MobileBackButton({onClose}: {onClose: () => void}) {
-  return (
-    <button
-      type="button"
-      onClick={onClose}
-      aria-label="Back"
-      className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-(--radius-control) border border-hairline-soft bg-surface-card pr-3 pl-2 type-small font-medium text-ink transition-colors hover:bg-floor-hover"
-    >
-      <ChevronLeftIcon size={15} className="text-muted-ink" />
-      Back
-    </button>
-  );
 }
 
 function Explorer({
@@ -237,6 +218,12 @@ function Explorer({
   const [selected, setSelected] = useState<string | null>(null);
   const [dimension, setDimension] = useState<BreakdownDimension>('models');
   const hourly = isHourlyRange(range);
+
+  const userProjects = useMemo(() => {
+    const botProjectIds = new Set(bots.map(b => b.projectId));
+
+    return workspace.projects.filter(p => !botProjectIds.has(p.id));
+  }, [workspace.projects, bots]);
 
   const lookup = useMemo(() => {
     const byId = new Map(bots.map(b => [b.id, b]));
@@ -665,9 +652,8 @@ function Explorer({
       onKeyDown={e => e.key === 'Escape' && onClose?.()}
       className="mx-auto flex w-full max-w-[1040px] min-w-0 animate-[rise-in_300ms_var(--ease-out)] flex-col gap-4 px-3.5 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-5 sm:pt-5 md:h-full md:flex-row md:gap-8 md:px-6 md:pt-[5vh] md:pb-8"
     >
-      {/* Mobile navigation & scope bar (< 768px): keeps Back + full scope switcher in reach when sidebar is closed. */}
-      <div className="flex min-w-0 items-center justify-between gap-2 md:hidden">
-        {onClose ? <MobileBackButton onClose={onClose} /> : <span />}
+      {/* Mobile scope bar (< 768px): keeps the full scope switcher in reach when the sidebar is closed; MobileShell provides Back. */}
+      <div className="flex min-w-0 items-center justify-end gap-2 md:hidden">
         <SettingsSelect
           aria-label="Usage scope"
           align="end"
@@ -840,7 +826,7 @@ function Explorer({
           <UsageFilterBar
             projects={navAll.projects}
             models={navAll.models}
-            workspaceProjects={workspace.projects}
+            workspaceProjects={userProjects}
             projectId={projectId}
             botId={botId}
             modelName={modelName}
