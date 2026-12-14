@@ -1,10 +1,18 @@
 import {addCosts, type UsageMeter} from '@n8n-loop/core';
 import type {CallCost, ModelPrice, UsageRecord} from '@n8n-loop/protocol';
-import type {ThreadSpend, UsageEntry} from '@n8n-loop/protocol/host-api/types';
+import type {
+  ThreadSpend,
+  UsageEntry,
+  UsageHourlyEntry,
+} from '@n8n-loop/protocol/host-api/types';
 
 import {FileDocuments, FileEntryLog} from './data/file-documents';
 import type {DocumentStore, EntryLog} from './data/storage';
 import {addUsage, dayKey, emptyUsage} from './usage';
+
+const HOUR_MS = 3_600_000;
+/** Keep recent hourly buckets in memory (72h covers Last 24h, Today across timezones, and clock skew). */
+export const HOURLY_RETENTION_HOURS = 72;
 
 /** Work no thread owns: it's shown on its own, not under whichever project's model it happened to run on. */
 const UNOWNED = new Set<UsageRecord['feature']>(['memory.dream', 'skills']);
@@ -29,13 +37,144 @@ function importMarker(text: string | undefined): {version?: number} | null {
   }
 }
 
+/** Bump when the monthly usage cache format changes. */
+const CACHE_VERSION = 2;
+
+interface MonthCache {
+  v: number;
+  streamVersion: number;
+  entries: UsageEntry[];
+  hourlyEntries: UsageHourlyEntry[];
+  spends: ThreadSpend[];
+}
+
+interface StreamBucket {
+  entries: Map<string, UsageEntry>;
+  hourlyEntries: Map<string, UsageHourlyEntry>;
+  spends: Map<string, ThreadSpend>;
+}
+
+function cacheNameFor(stream: string): string {
+  return stream
+    .replace(/^usage\//, 'usage-cache/')
+    .replace(/\.jsonl$/, '.json');
+}
+
+function scopeKeyOf(e: {
+  threadId?: string;
+  projectId?: string;
+  botId?: string;
+  feature: UsageRecord['feature'];
+  modelId: string;
+  approximate: boolean;
+}): string {
+  return [
+    e.threadId ?? '',
+    e.projectId ?? '',
+    e.botId ?? '',
+    e.feature,
+    e.modelId,
+    e.approximate ? 'a' : '',
+  ].join('\u0000');
+}
+
+function entryKey(e: {
+  day: string;
+  threadId?: string;
+  projectId?: string;
+  botId?: string;
+  feature: UsageRecord['feature'];
+  modelId: string;
+  approximate: boolean;
+}): string {
+  return `${e.day}\u0000${scopeKeyOf(e)}`;
+}
+
+function hourlyKey(e: {
+  hourStartMs: number;
+  threadId?: string;
+  projectId?: string;
+  botId?: string;
+  feature: UsageRecord['feature'];
+  modelId: string;
+  approximate: boolean;
+}): string {
+  return `${e.hourStartMs}\u0000${scopeKeyOf(e)}`;
+}
+
+function mergeEntryInto(
+  target: Map<string, UsageEntry>,
+  src: UsageEntry,
+): void {
+  const key = entryKey(src);
+  const existing = target.get(key);
+
+  if (!existing) {
+    target.set(key, {
+      ...src,
+      usage: {...src.usage},
+      cost: src.cost ? {...src.cost} : null,
+    });
+
+    return;
+  }
+
+  existing.calls += src.calls;
+  existing.unreported += src.unreported;
+  addUsage(existing.usage, src.usage);
+  existing.cost = addCosts([existing.cost, src.cost]);
+}
+
+function mergeHourlyInto(
+  target: Map<string, UsageHourlyEntry>,
+  src: UsageHourlyEntry,
+): void {
+  const key = hourlyKey(src);
+  const existing = target.get(key);
+
+  if (!existing) {
+    target.set(key, {
+      ...src,
+      usage: {...src.usage},
+      cost: src.cost ? {...src.cost} : null,
+    });
+
+    return;
+  }
+
+  existing.calls += src.calls;
+  existing.unreported += src.unreported;
+  addUsage(existing.usage, src.usage);
+  existing.cost = addCosts([existing.cost, src.cost]);
+}
+
+function mergeSpendInto(
+  target: Map<string, ThreadSpend>,
+  src: ThreadSpend,
+): void {
+  const existing = target.get(src.threadId);
+
+  if (!existing) {
+    target.set(src.threadId, {...src});
+
+    return;
+  }
+
+  existing.calls += src.calls;
+  existing.cost += src.cost;
+  existing.unpriced += src.unpriced;
+  existing.estimated ||= src.estimated;
+  existing.approximate ||= src.approximate;
+}
+
 /**
  * Every model call the app makes, one line each in `usage/YYYY-MM.jsonl`, written once when the call ends with the
  * price it was charged at. The usage page and each thread's spend are read from here alone, so they agree, and nothing
  * a thread does later (switching model, being forked or deleted) changes what was spent.
  *
  * It's read in full once, on first use, and kept summed by day, thread, feature and model; a month's file holds about
- * one line per model call.
+ * one line per model call. Monthly aggregates (including recent hourly buckets) are cached alongside each stream keyed
+ * by the stream's version so cold starts skip re-parsing unchanged JSONL files.
  */
 export class UsageLedger {
   private readonly docs: DocumentStore;
@@ -44,7 +183,11 @@ export class UsageLedger {
   private loading: Promise<void> | null = null;
   private pendingWrite: Promise<void> = Promise.resolve();
   private readonly entries = new Map<string, UsageEntry>();
+  private readonly hourlyEntries = new Map<string, UsageHourlyEntry>();
   private readonly spends = new Map<string, ThreadSpend>();
+  private readonly byStream = new Map<string, StreamBucket>();
+  private readonly dirtyStreams = new Set<string>();
+  private flushTimer: NodeJS.Timeout | undefined;
   private readonly listeners = new Set<(spend: ThreadSpend) => void>();
 
   constructor(
@@ -58,6 +201,8 @@ export class UsageLedger {
     private readonly bots?: () => BotOf,
     /** Where the ledger is kept; files in the data folder when absent. */
     storage?: {documents: DocumentStore; logs: EntryLog},
+    /** Wall clock in epoch ms, overridable for tests. */
+    private readonly now: () => number = Date.now,
   ) {
     this.docs = storage?.documents ?? new FileDocuments(dataDir);
     this.logs = storage?.logs ?? new FileEntryLog(dataDir);
@@ -72,15 +217,21 @@ export class UsageLedger {
 
   /** Adds a call to the ledger. Never throws: a call that can't be recorded is logged and left out. */
   record(record: UsageRecord): void {
+    const cutoff = this.hourlyCutoff();
     const r = this.withBot(normalized(record), this.bots?.());
-    this.add(r);
+    const stream = this.streamFor(r.at);
+    this.addTo(r, cutoff, this.entries, this.hourlyEntries, this.spends);
+    const bucket = this.streamBucket(stream);
+    this.addTo(r, cutoff, bucket.entries, bucket.hourlyEntries, bucket.spends);
+    this.pruneHourly(cutoff);
     if (r.threadId) this.emit(r.threadId);
 
     const next = this.pendingWrite.then(async () => {
       try {
         // Loaded first, so the import of threads' logs from before the ledger can't also count this call.
         await this.load();
-        await this.logs.append(this.streamFor(r.at), [r]);
+        await this.logs.append(stream, [r]);
+        this.scheduleFlush(stream);
       } catch (err) {
         console.warn(`Couldn't record a model call: ${(err as Error).message}`);
       }
@@ -98,6 +249,14 @@ export class UsageLedger {
     await this.load();
 
     return [...this.entries.values()];
+  }
+
+  /** Recent calls (within `HOURLY_RETENTION_HOURS`), summed by hour, thread, feature and model. */
+  async reportHourly(): Promise<UsageHourlyEntry[]> {
+    await this.load();
+    this.pruneHourly();
+
+    return [...this.hourlyEntries.values()];
   }
 
   /** What a thread's own calls cost so far; null when it made none. */
@@ -126,6 +285,104 @@ export class UsageLedger {
     return `usage/${dayKey(at).slice(0, 7)}.jsonl`;
   }
 
+  private streamBucket(stream: string): StreamBucket {
+    let bucket = this.byStream.get(stream);
+
+    if (!bucket) {
+      bucket = {
+        entries: new Map(),
+        hourlyEntries: new Map(),
+        spends: new Map(),
+      };
+
+      this.byStream.set(stream, bucket);
+    }
+
+    return bucket;
+  }
+
+  private hourlyCutoff(): number {
+    const currentHour = Math.floor(this.now() / HOUR_MS) * HOUR_MS;
+
+    return currentHour - HOURLY_RETENTION_HOURS * HOUR_MS;
+  }
+
+  private pruneHourly(cutoff = this.hourlyCutoff()): void {
+    for (const [key, entry] of this.hourlyEntries) {
+      if (entry.hourStartMs < cutoff) this.hourlyEntries.delete(key);
+    }
+
+    for (const bucket of this.byStream.values()) {
+      for (const [key, entry] of bucket.hourlyEntries) {
+        if (entry.hourStartMs < cutoff) bucket.hourlyEntries.delete(key);
+      }
+    }
+  }
+
+  private async readMonthCache(
+    stream: string,
+    streamVersion: number,
+  ): Promise<MonthCache | null> {
+    if (streamVersion <= 0) return null;
+
+    try {
+      const raw = await this.docs.read(cacheNameFor(stream));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<MonthCache>;
+      if (
+        parsed.v !== CACHE_VERSION ||
+        parsed.streamVersion !== streamVersion ||
+        !Array.isArray(parsed.entries) ||
+        !Array.isArray(parsed.hourlyEntries) ||
+        !Array.isArray(parsed.spends)
+      )
+        return null;
+
+      return parsed as MonthCache;
+    } catch {
+      return null;
+    }
+  }
+
+  private async writeMonthCache(stream: string): Promise<void> {
+    const streamVersion = await this.docs.version(stream);
+    if (streamVersion <= 0) return;
+    const bucket = this.byStream.get(stream);
+    if (!bucket) return;
+    const cutoff = this.hourlyCutoff();
+
+    for (const [key, entry] of bucket.hourlyEntries) {
+      if (entry.hourStartMs < cutoff) bucket.hourlyEntries.delete(key);
+    }
+
+    try {
+      const payload: MonthCache = {
+        v: CACHE_VERSION,
+        streamVersion,
+        entries: [...bucket.entries.values()],
+        hourlyEntries: [...bucket.hourlyEntries.values()],
+        spends: [...bucket.spends.values()],
+      };
+
+      await this.docs.write(cacheNameFor(stream), JSON.stringify(payload));
+    } catch {
+      // Cache persistence is best-effort.
+    }
+  }
+
+  private scheduleFlush(stream: string): void {
+    this.dirtyStreams.add(stream);
+    if (this.flushTimer) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = undefined;
+      const streams = [...this.dirtyStreams];
+      this.dirtyStreams.clear();
+      void Promise.all(streams.map(s => this.writeMonthCache(s)));
+    }, 5_000);
+
+    this.flushTimer.unref();
+  }
+
   async load(): Promise<void> {
     if (this.loaded) return;
 
@@ -141,13 +398,61 @@ export class UsageLedger {
   private async doLoad(): Promise<void> {
     await this.importLegacy();
     const botOf = this.bots?.();
+    const cutoff = this.hourlyCutoff();
 
     for (const stream of await this.logs.streams('usage/')) {
       if (!/^usage\/\d{4}-\d{2}\.jsonl$/.test(stream)) continue;
-      for (const r of await this.logs.read<UsageRecord>(stream))
-        if (r && r.v === 1) this.add(this.withBot(r, botOf));
+      const bucket = this.streamBucket(stream);
+      const streamVersion = await this.docs.version(stream);
+      const cached = await this.readMonthCache(stream, streamVersion);
+
+      if (cached) {
+        for (const entry of cached.entries) {
+          const stamped = this.withEntryBot(entry, botOf);
+          mergeEntryInto(bucket.entries, stamped);
+          mergeEntryInto(this.entries, stamped);
+        }
+
+        for (const hourly of cached.hourlyEntries) {
+          if (hourly.hourStartMs < cutoff) continue;
+          const stamped = this.withEntryBot(hourly, botOf);
+          mergeHourlyInto(bucket.hourlyEntries, stamped);
+          mergeHourlyInto(this.hourlyEntries, stamped);
+        }
+
+        for (const spend of cached.spends) {
+          mergeSpendInto(bucket.spends, spend);
+          mergeSpendInto(this.spends, spend);
+        }
+
+        continue;
+      }
+
+      for (const r of await this.logs.read<UsageRecord>(stream)) {
+        if (r && r.v === 1) {
+          const stamped = this.withBot(r, botOf);
+          this.addTo(
+            stamped,
+            cutoff,
+            bucket.entries,
+            bucket.hourlyEntries,
+            bucket.spends,
+          );
+
+          this.addTo(
+            stamped,
+            cutoff,
+            this.entries,
+            this.hourlyEntries,
+            this.spends,
+          );
+        }
+      }
+
+      await this.writeMonthCache(stream);
     }
 
+    this.pruneHourly(cutoff);
     this.loaded = true;
   }
 
@@ -202,21 +507,41 @@ export class UsageLedger {
     return botId ? {...r, botId} : r;
   }
 
-  private add(r: UsageRecord): void {
+  /** Re-stamps cached entries written before a bot id was known. Never throws. */
+  private withEntryBot<
+    T extends {botId?: string; threadId?: string; projectId?: string},
+  >(e: T, botOf: BotOf | undefined): T {
+    if (e.botId || !botOf || (!e.threadId && !e.projectId)) return e;
+    let botId: string | undefined;
+
+    try {
+      botId = botOf({threadId: e.threadId, projectId: e.projectId});
+    } catch {}
+
+    return botId ? {...e, botId} : e;
+  }
+
+  private addTo(
+    r: UsageRecord,
+    hourlyCutoff: number,
+    entries: Map<string, UsageEntry>,
+    hourlyEntries: Map<string, UsageHourlyEntry>,
+    spends: Map<string, ThreadSpend>,
+  ): void {
     const day = dayKey(r.at);
     const approximate = r.approximate ?? false;
-    const key = [
-      day,
-      r.threadId ?? '',
-      r.projectId ?? '',
-      r.botId ?? '',
-      r.feature,
-      r.modelId,
-      approximate ? 'a' : '',
-    ].join('\u0000');
+    const scopeKey = scopeKeyOf({
+      threadId: r.threadId,
+      projectId: r.projectId,
+      botId: r.botId,
+      feature: r.feature,
+      modelId: r.modelId,
+      approximate,
+    });
 
+    const key = `${day}\u0000${scopeKey}`;
     const calls = r.calls ?? 1;
-    let e = this.entries.get(key);
+    let e = entries.get(key);
 
     if (!e) {
       e = {
@@ -234,24 +559,40 @@ export class UsageLedger {
         approximate,
       };
 
-      this.entries.set(key, e);
+      entries.set(key, e);
     }
 
-    e.calls += calls;
-    if (!r.usage) e.unreported += calls;
-    else
-      addUsage(e.usage, {
-        inputTokens: r.usage.input,
-        outputTokens: r.usage.output,
-        cacheReadTokens: r.usage.cacheRead,
-        cacheWriteTokens: r.usage.cacheWrite,
-        ...(r.usage.reasoning ? {reasoningTokens: r.usage.reasoning} : {}),
-      });
+    accumulateCall(e, r, calls);
 
-    e.cost = addCosts([e.cost, r.cost]);
+    if (r.at >= hourlyCutoff) {
+      const hourStartMs = Math.floor(r.at / HOUR_MS) * HOUR_MS;
+      const hKey = `${hourStartMs}\u0000${scopeKey}`;
+      let he = hourlyEntries.get(hKey);
+
+      if (!he) {
+        he = {
+          hourStartMs,
+          ...(r.threadId ? {threadId: r.threadId} : {}),
+          ...(r.projectId ? {projectId: r.projectId} : {}),
+          ...(r.botId ? {botId: r.botId} : {}),
+          feature: r.feature,
+          modelId: r.modelId,
+          modelName: r.modelName,
+          usage: emptyUsage(),
+          cost: null,
+          calls: 0,
+          unreported: 0,
+          approximate,
+        };
+
+        hourlyEntries.set(hKey, he);
+      }
+
+      accumulateCall(he, r, calls);
+    }
 
     if (r.threadId) {
-      const s = this.spends.get(r.threadId) ?? {
+      const s = spends.get(r.threadId) ?? {
         threadId: r.threadId,
         cost: 0,
         calls: 0,
@@ -265,7 +606,7 @@ export class UsageLedger {
       else if (r.usage) s.unpriced += calls;
       s.estimated ||= r.cost?.estimated ?? false;
       s.approximate ||= approximate;
-      this.spends.set(r.threadId, s);
+      spends.set(r.threadId, s);
     }
   }
 
@@ -279,6 +620,26 @@ export class UsageLedger {
       } catch {}
     }
   }
+}
+
+/** Sums a call's tokens, cost, and unreported count into a daily or hourly ledger bucket. */
+function accumulateCall(
+  e: Pick<UsageEntry, 'calls' | 'unreported' | 'usage' | 'cost'>,
+  r: UsageRecord,
+  calls: number,
+): void {
+  e.calls += calls;
+  if (!r.usage) e.unreported += calls;
+  else
+    addUsage(e.usage, {
+      inputTokens: r.usage.input,
+      outputTokens: r.usage.output,
+      cacheReadTokens: r.usage.cacheRead,
+      cacheWriteTokens: r.usage.cacheWrite,
+      ...(r.usage.reasoning ? {reasoningTokens: r.usage.reasoning} : {}),
+    });
+
+  e.cost = addCosts([e.cost, r.cost]);
 }
 
 /** A record as the ledger keeps it: work no thread owns isn't any project's either. */

@@ -159,6 +159,7 @@ import type {
   ThreadContext,
   ToolTab,
   UnstagedChange,
+  UsageHourlyReport,
   UsageReport,
   Workspace,
   WorktreeResult,
@@ -831,6 +832,8 @@ export const invokes = {
   deletePath: returns()(z.tuple([z.string().min(1).max(4096)])),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
+  /** Recent token use across every thread, summed by hour (last 72 hours), for hourly usage views. */
+  getUsageHourly: returns<UsageHourlyReport>()(none),
   /**
    * What the app was left showing that's worth keeping across restarts and devices: unsent drafts, what each place
    * last showed, each project's place and side. Keyed by name; each value is the client's own JSON.

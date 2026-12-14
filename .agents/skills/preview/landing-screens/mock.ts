@@ -581,6 +581,7 @@ const api: Record<string, unknown> = {
   getWorkspace: () => later(workspace),
   getSession: () => later(current),
   getUsage: () => later(usage),
+  getUsageHourly: () => later({entries: []}),
   getWorktreeStatus: () => later(status),
   getTabs: () => later([]),
   getConflicts: () => later({checkouts: []}),

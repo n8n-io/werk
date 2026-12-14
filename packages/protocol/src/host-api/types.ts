@@ -796,8 +796,37 @@ export interface DevDataState {
   profiles: {id: string; name: string; createdAt: number; threads: number}[];
 }
 
+/**
+ * Recent model calls from the usage ledger summed by hour, thread, feature and model, so the usage page can scope to
+ * the last 24 hours or today without multiplying the full daily report.
+ */
+export interface UsageHourlyEntry {
+  /** Start of the hour (`Math.floor(at / 3_600_000) * 3_600_000`) the calls ended in, as epoch ms. */
+  hourStartMs: number;
+  /** Absent for work that isn't any thread's, such as dreaming or reviewing threads for memory. */
+  threadId?: string;
+  projectId?: string;
+  /** The bot it was for (see `UsageRecord.botId`); such calls count under the bot, not its thread's project. */
+  botId?: string;
+  feature: UsageFeature;
+  modelId: string;
+  modelName: string;
+  usage: StepUsage;
+  /** Null when the model has no listed prices; the calls' tokens are then left out of every total. */
+  cost: CallCost | null;
+  calls: number;
+  /** Of `calls`, the ones stopped or failed before their provider reported usage. */
+  unreported: number;
+  /** Imported from threads' logs from before the ledger: dated by turn or thread, priced at the thread's model. */
+  approximate: boolean;
+}
+
 export interface UsageReport {
   entries: UsageEntry[];
+}
+
+export interface UsageHourlyReport {
+  entries: UsageHourlyEntry[];
 }
 
 /**

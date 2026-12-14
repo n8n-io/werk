@@ -8,7 +8,11 @@ import {priceCall} from '@n8n-loop/core';
 import type {UsageRecord} from '@n8n-loop/protocol';
 
 import {botOwner} from '../src/composition/usage.ts';
-import {importedRecord, UsageLedger} from '../src/usage-ledger.ts';
+import {
+  HOURLY_RETENTION_HOURS,
+  importedRecord,
+  UsageLedger,
+} from '../src/usage-ledger.ts';
 
 const dataDir = () => mkdtempSync(path.join(tmpdir(), 'rokura-ledger-'));
 const at = new Date(2026, 10, 21, 10).getTime();
@@ -263,5 +267,274 @@ test('an import over several months keeps every call, each in its own month', as
   assert.equal(
     (await new UsageLedger(dir).report()).reduce((n, e) => n + e.calls, 0),
     500,
+  );
+});
+
+test('monthly aggregate cache avoids re-reading unchanged JSONL streams and preserves hourly buckets across cold restarts', async () => {
+  const docs = new Map<string, string>();
+  const streams = new Map<string, unknown[]>();
+  let streamVersion = 1000;
+  let logReads = 0;
+  const hourMs = 3_600_000;
+  let clock = new Date(2026, 10, 29, 14, 25).getTime();
+  const currentHour = Math.floor(clock / hourMs) * hourMs;
+
+  const storage = {
+    documents: {
+      read: async (name: string) => docs.get(name),
+      write: async (name: string, text: string) => {
+        docs.set(name, text);
+      },
+      version: async (name: string) => (streams.has(name) ? streamVersion : 0),
+      setAside: async () => {},
+    },
+    logs: {
+      append: async (stream: string, entries: readonly unknown[]) => {
+        const list = streams.get(stream) ?? [];
+        list.push(...entries);
+        streams.set(stream, list);
+        streamVersion += 1;
+      },
+      replace: async (stream: string, entries: readonly unknown[]) => {
+        streams.set(stream, [...entries]);
+        streamVersion += 1;
+      },
+      read: async <T>(stream: string): Promise<T[]> => {
+        logReads += 1;
+
+        return (streams.get(stream) ?? []) as T[];
+      },
+      streams: async (prefix: string) =>
+        [...streams.keys()].filter(k => k.startsWith(prefix)).sort(),
+    },
+  };
+
+  // Seed recent records (plus one right on the 72h boundary) before first load.
+  await storage.logs.append('usage/2026-11.jsonl', [
+    call({
+      at: currentHour - HOURLY_RETENTION_HOURS * hourMs + 5 * 60_000,
+      threadId: 'boundary',
+    }),
+    call({at: currentHour - 2 * hourMs + 10_000, threadId: 't1'}),
+    call({at: currentHour + 5_000, threadId: 't1'}),
+  ]);
+
+  const first = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => clock,
+  );
+
+  assert.equal(
+    (await first.report()).reduce((n, e) => n + e.calls, 0),
+    3,
+  );
+
+  assert.equal((await first.spend('t1'))!.calls, 2);
+  assert.equal((await first.reportHourly()).length, 3);
+  assert.equal(logReads, 1);
+  assert.equal(docs.has('usage-cache/2026-11.json'), true);
+
+  // Cold restart with unchanged streamVersion hits usage-cache with 0 log reads and preserves reportHourly().
+  logReads = 0;
+  const second = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => clock,
+  );
+
+  assert.equal((await second.spend('t1'))!.calls, 2);
+  assert.deepEqual(
+    (await second.reportHourly())
+      .filter(e => e.threadId === 't1')
+      .map(e => [e.hourStartMs, e.calls, e.cost?.total])
+      .sort((a, b) => Number(a[0]) - Number(b[0])),
+    [
+      [currentHour - 2 * hourMs, 1, 4.5],
+      [currentHour, 1, 4.5],
+    ],
+  );
+
+  assert.equal(
+    (await second.reportHourly()).some(e => e.threadId === 'boundary'),
+    true,
+  );
+
+  assert.equal(logReads, 0);
+
+  // Advancing the clock past 72h on another cold restart still hits the cache and prunes stale hourly buckets.
+  clock += hourMs;
+  const afterExpiry = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => clock,
+  );
+
+  assert.equal(
+    (await afterExpiry.reportHourly()).some(e => e.threadId === 'boundary'),
+    false,
+  );
+
+  assert.equal(
+    (await afterExpiry.reportHourly())
+      .filter(e => e.threadId === 't1')
+      .reduce((n, e) => n + e.calls, 0),
+    2,
+  );
+
+  assert.equal(logReads, 0);
+
+  // An older v1 cache lacking hourlyEntries falls back to re-reading the JSONL stream so hourly charts aren't blank.
+  docs.set(
+    'usage-cache/2026-11.json',
+    JSON.stringify({
+      v: 1,
+      streamVersion,
+      entries: await second.report(),
+      spends: [await second.spend('t1')],
+    }),
+  );
+
+  const upgraded = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => clock,
+  );
+
+  assert.equal(
+    (await upgraded.reportHourly())
+      .filter(e => e.threadId === 't1')
+      .reduce((n, e) => n + e.calls, 0),
+    2,
+  );
+
+  assert.equal(logReads, 1);
+
+  // Appending to the stream bumps its version, invalidating the cache.
+  logReads = 0;
+  await storage.logs.append('usage/2026-11.jsonl', [
+    call({at: currentHour + hourMs + 1_000, threadId: 't1'}),
+  ]);
+
+  const third = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => clock,
+  );
+
+  assert.equal((await third.spend('t1'))!.calls, 3);
+  assert.equal(
+    (await third.reportHourly())
+      .filter(e => e.threadId === 't1')
+      .reduce((n, e) => n + e.calls, 0),
+    3,
+  );
+
+  assert.equal(logReads, 1);
+});
+
+test('hourly report buckets recent calls by hour without bloating daily entries and prunes past 72h', async () => {
+  const dir = dataDir();
+  const hourMs = 3_600_000;
+  let clock = new Date(2026, 10, 29, 14, 25).getTime();
+  const currentHour = Math.floor(clock / hourMs) * hourMs;
+
+  const ledger = new UsageLedger(
+    dir,
+    undefined,
+    undefined,
+    undefined,
+    () => clock,
+  );
+
+  // Historical call 10 days ago: counted in daily report(), excluded from reportHourly().
+  ledger.record(
+    call({
+      at: currentHour - 10 * 24 * hourMs,
+      threadId: 'old-thread',
+    }),
+  );
+
+  // Call right at the 72h retention boundary: kept initially, then pruned once the clock advances an hour.
+  ledger.record(
+    call({
+      at: currentHour - HOURLY_RETENTION_HOURS * hourMs + 5 * 60_000,
+      threadId: 'boundary',
+    }),
+  );
+
+  // Two calls in the same hour for t1 sum into one hourly bucket; another hour stays separate.
+  ledger.record(call({at: currentHour - 2 * hourMs + 10_000, threadId: 't1'}));
+  ledger.record(call({at: currentHour - 2 * hourMs + 50_000, threadId: 't1'}));
+  ledger.record(call({at: currentHour + 5_000, threadId: 't1'}));
+  await ledger.flush();
+
+  // Daily report merges same-day calls across hours into a single daily entry per thread.
+  const dailyT1 = (await ledger.report()).filter(e => e.threadId === 't1');
+  assert.equal(dailyT1.length, 1);
+  assert.equal(dailyT1[0]!.calls, 3);
+  assert.equal(
+    (await ledger.report()).some(e => e.threadId === 'old-thread'),
+    true,
+  );
+
+  // Hourly report keeps only recent buckets and splits t1 across its two hours.
+  const hourly = await ledger.reportHourly();
+  assert.equal(
+    hourly.some(e => e.threadId === 'old-thread'),
+    false,
+  );
+
+  assert.equal(
+    hourly.some(e => e.threadId === 'boundary'),
+    true,
+  );
+
+  assert.deepEqual(
+    hourly
+      .filter(e => e.threadId === 't1')
+      .map(e => [e.hourStartMs, e.calls, e.cost?.total])
+      .sort((a, b) => Number(a[0]) - Number(b[0])),
+    [
+      [currentHour - 2 * hourMs, 2, 9],
+      [currentHour, 1, 4.5],
+    ],
+  );
+
+  // Advance clock by 1 hour: the 73h-old boundary bucket is pruned on reportHourly() and on fresh load().
+  clock += hourMs;
+  assert.equal(
+    (await ledger.reportHourly()).some(e => e.threadId === 'boundary'),
+    false,
+  );
+
+  const reloaded = new UsageLedger(
+    dir,
+    undefined,
+    undefined,
+    undefined,
+    () => clock,
+  );
+
+  assert.equal(
+    (await reloaded.reportHourly()).some(e => e.threadId === 'boundary'),
+    false,
+  );
+
+  assert.equal(
+    (await reloaded.reportHourly())
+      .filter(e => e.threadId === 't1')
+      .reduce((n, e) => n + e.calls, 0),
+    3,
   );
 });

@@ -179,6 +179,7 @@ export const invokeChannels = {
   watchFiles: 'file:watch',
   unwatchFiles: 'file:unwatch',
   getUsage: 'usage:get',
+  getUsageHourly: 'usage:get-hourly',
   getViewState: 'view:get-state',
   setViewState: 'view:set-state',
   getTabs: 'tabs:list',
