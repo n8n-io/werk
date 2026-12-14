@@ -236,6 +236,7 @@ export interface Transcript {
 export type Action =
   /** Replaces the transcript with one rebuilt from a thread's saved events. */
   | {type: 'load'; events: CoreEvent[]}
+  | {type: 'restore'; transcript: Transcript}
   | {type: 'event'; event: CoreEvent}
   /** Events that arrived within one frame, applied together so a fast stream renders once per frame. */
   | {type: 'events'; events: CoreEvent[]}
@@ -338,6 +339,9 @@ function rebuildBatchIndex(b: BatchState, items: readonly Item[]): void {
 
 /** Applies events in order; the item and step lists are copied at most once, however many events change them. */
 function applyBatch(state: Transcript, events: CoreEvent[]): Transcript {
+  const merged = coalesce(events);
+  if (merged.length < 2) return merged.reduce(applyEvent, state);
+
   const b: BatchState = {
     items: null,
     steps: null,
@@ -352,7 +356,7 @@ function applyBatch(state: Transcript, events: CoreEvent[]): Transcript {
   batch = b;
 
   try {
-    return coalesce(events).reduce(applyEvent, state);
+    return merged.reduce(applyEvent, state);
   } finally {
     batch = null;
   }
@@ -427,6 +431,8 @@ function appendStep(
 
 export function reduce(state: Transcript, action: Action): Transcript {
   switch (action.type) {
+    case 'restore':
+      return action.transcript;
     case 'load':
       return applyBatch(emptyTranscript, action.events);
     case 'error':

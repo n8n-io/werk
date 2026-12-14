@@ -107,10 +107,16 @@ export function groupItems(items: Item[], finishedBefore = 0): Grouped[] {
 export const startsTurn = (i: Item) => i.kind === 'user' && !i.steered;
 
 export interface GroupCache {
+  group: typeof groupItems;
   prefix: Item[];
   grouped: Grouped[];
   finished: number;
 }
+
+const byTranscript = new WeakMap<
+  Item[],
+  {prefix: GroupCache; rows: Grouped[]}
+>();
 
 /**
  * Groups `items` like groupItems, but reuses the groups of every turn before the last one when those items haven't
@@ -122,6 +128,14 @@ export function groupItemsCached(
   cache: {current: GroupCache | null},
   group: (items: Item[], finishedBefore?: number) => Grouped[] = groupItems,
 ): Grouped[] {
+  const hit = byTranscript.get(items);
+
+  if (hit?.prefix.group === group) {
+    cache.current = hit.prefix;
+
+    return hit.rows;
+  }
+
   const start = items.findLastIndex(startsTurn);
 
   if (start <= 0) {
@@ -131,13 +145,14 @@ export function groupItemsCached(
   }
 
   const prev = cache.current;
-  let reuse = prev !== null && prev.prefix.length === start;
+  let reuse = prev?.group === group && prev.prefix.length === start;
   for (let i = 0; reuse && i < start; i++)
     if (prev!.prefix[i] !== items[i]) reuse = false;
 
   if (!reuse) {
     const prefix = items.slice(0, start);
     cache.current = {
+      group,
       prefix,
       // Turns after each prefix turn are counted from the whole thread: the prefix is followed by one more.
       grouped: group(prefix).map(g =>
@@ -149,7 +164,10 @@ export function groupItemsCached(
 
   const c = cache.current!;
 
-  return [...c.grouped, ...group(items.slice(start), c.finished)];
+  const rows = [...c.grouped, ...group(items.slice(start), c.finished)];
+  byTranscript.set(items, {prefix: c, rows});
+
+  return rows;
 }
 
 function foldTurn(

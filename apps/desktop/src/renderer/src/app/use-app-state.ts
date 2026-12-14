@@ -31,6 +31,7 @@ import {
 } from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+import {SessionCache} from './session-cache';
 import {shareStructure} from './share-structure';
 import {onlyProgress, onlyStreams, TranscriptStore} from './transcript-store';
 
@@ -178,47 +179,16 @@ export function useAppState(callbacks: Callbacks) {
       frame = 0;
       const events = pending;
       pending = [];
-      if (events.length) dispatch({type: 'events', events});
+      const first = events[0];
+      if (!first) return;
+      const previous = store.get();
+      dispatch({type: 'events', events});
+      sessionCache.get(first.sessionId)?.applied(previous, store.get());
     };
 
     // Recently viewed threads stay in memory so switching back is instant instead of blanking while the host reloads.
     // Bounded by both session count and total cached events so long threads don't grow renderer memory unboundedly.
-    const MAX_CACHED_SESSIONS = 6;
-    const MAX_CACHED_EVENTS = 12_000;
-    const sessionCache = new Map<
-      string,
-      {info: SessionInfo; events: CoreEvent[]}
-    >();
-
-    const totalCachedEvents = () => {
-      let total = 0;
-
-      for (const v of sessionCache.values()) total += v.events.length;
-
-      return total;
-    };
-
-    const cacheSession = (
-      id: string,
-      info: SessionInfo,
-      events: CoreEvent[],
-    ) => {
-      sessionCache.delete(id);
-      sessionCache.set(id, {info, events: events.slice()});
-
-      let cachedEvents = totalCachedEvents();
-
-      for (const [k, v] of sessionCache) {
-        if (
-          sessionCache.size <= MAX_CACHED_SESSIONS &&
-          cachedEvents <= MAX_CACHED_EVENTS
-        )
-          break;
-        if (k === id) continue;
-        sessionCache.delete(k);
-        cachedEvents -= v.events.length;
-      }
-    };
+    const sessionCache = new SessionCache();
 
     const showSession = (
       info: SessionInfo,
@@ -260,13 +230,9 @@ export function useAppState(callbacks: Callbacks) {
         dispatch({type: 'load', events: info.events});
       }
 
-      if (info.threadId) {
-        cacheSession(info.threadId, info, info.events);
-      }
-
       lastSeq = incomingLastSeq;
       catchingUp = null;
-      turns.current = info.events.filter(e => e.type === 'turn.started').length;
+      turns.current = sessionCache.save(info, store.get());
       latest.current.onSessionShown(info, !first && navigated, replaced);
 
       if (restoreOnShow.current) {
@@ -404,6 +370,12 @@ export function useAppState(callbacks: Callbacks) {
             frame = 0;
             pending = [];
             dispatch({type: 'load', events});
+            const cached = sessionCache.get(threadId);
+            if (cached)
+              turns.current = sessionCache.save(
+                {...cached.info, events},
+                store.get(),
+              );
             lastSeq = events.at(-1)?.seq ?? -1;
           } else for (const e of events) apply(e);
 
@@ -436,10 +408,7 @@ export function useAppState(callbacks: Callbacks) {
       lastSeq = event.seq;
       pending.push(event);
 
-      if (openThread.current) {
-        const cached = sessionCache.get(openThread.current);
-        if (cached) cached.events.push(event);
-      }
+      if (openThread.current) sessionCache.append(openThread.current, event);
 
       // Turn boundaries apply at once, so status changes aren't a frame late; deltas wait for the frame.
       if (event.type === 'turn.started' || event.type === 'turn.finished') {
@@ -528,6 +497,21 @@ export function useAppState(callbacks: Callbacks) {
     // big workspace) and then everything but the sidebar jumping at once. The session fills it in when it comes.
     let fallback: ReturnType<typeof setTimeout> | undefined;
 
+    const restoreThread = (id: string) => {
+      const cached = sessionCache.get(id);
+      lastSeq = cached?.events.at(-1)?.seq ?? -1;
+      turns.current = cached?.turns ?? 0;
+      setQueued(cached?.info.queued ?? []);
+      setBotQueueState({
+        paused: Boolean(cached?.info.botQueuePaused),
+        reason: cached?.info.botQueuePauseReason,
+      });
+
+      dispatch(cached?.restore() ?? {type: 'load', events: []});
+
+      return cached;
+    };
+
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       const ws = lastWorkspace.current;
@@ -536,12 +520,18 @@ export function useAppState(callbacks: Callbacks) {
 
       const was = openThread.current;
       const now = shownSession.current;
-      const cached = sessionCache.get(id);
-      const cachedEvents = cached?.events ?? [];
-      const cachedLastSeq = cachedEvents.at(-1)?.seq ?? -1;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pending = [];
+      catchingUp = null;
+      openThread.current = id;
+      openProject.current = t.projectId;
+      openOverview.current = false;
+      openBoard.current = false;
+      const cached = restoreThread(id);
       // Until the session comes, show the cached thread right away (or keep the old one's settings if uncached).
       const info: SessionInfo | null = cached
-        ? {...cached.info, events: cachedEvents}
+        ? {...cached.info, events: cached.events}
         : now && {
             ...now,
             threadId: id,
@@ -554,27 +544,6 @@ export function useAppState(callbacks: Callbacks) {
           };
 
       if (info) setSession(info);
-
-      cancelAnimationFrame(frame);
-      frame = 0;
-      pending = [];
-      catchingUp = null;
-      lastSeq = cached ? cachedLastSeq : -1;
-      turns.current = cached
-        ? cachedEvents.filter(ev => ev.type === 'turn.started').length
-        : 0;
-
-      openThread.current = id;
-      openProject.current = t.projectId;
-      openOverview.current = false;
-      openBoard.current = false;
-      setQueued(cached?.info.queued ?? []);
-      setBotQueueState({
-        paused: Boolean(cached?.info.botQueuePaused),
-        reason: cached?.info.botQueuePauseReason,
-      });
-
-      dispatch({type: 'load', events: cachedEvents});
 
       const placeOf: Workspace = {
         ...ws,
@@ -593,8 +562,8 @@ export function useAppState(callbacks: Callbacks) {
         ? {
             thread: id,
             placeOf,
-            cachedCount: cachedEvents.length,
-            cachedLastSeq,
+            cachedCount: cached.events.length,
+            cachedLastSeq: lastSeq,
           }
         : {thread: id, placeOf};
 
@@ -775,7 +744,7 @@ export function useAppState(callbacks: Callbacks) {
       offBots();
       offSettings();
     };
-  }, [dispatch]);
+  }, [dispatch, store]);
 
   /**
    * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages

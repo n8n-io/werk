@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
+import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
 
+import {SessionCache} from '../src/renderer/src/app/session-cache.ts';
 import {shareStructure} from '../src/renderer/src/app/share-structure.ts';
 import {endsInOpenFence} from '../src/renderer/src/components/markdown-blocks.ts';
+import {groupBotItems} from '../src/renderer/src/features/transcript/bot-turns.ts';
 import {
   type GroupCache,
   groupItems,
@@ -149,6 +152,13 @@ test('cached grouping matches grouping the whole thread, and reuses earlier turn
 
   const first = groupItemsCached(state.items, cache);
   assert.deepEqual(first, groupItems(state.items));
+  assert.equal(groupItemsCached(state.items, {current: null}), first);
+  assert.deepEqual(
+    groupItemsCached(state.items, cache, groupBotItems),
+    groupBotItems(state.items),
+  );
+
+  assert.deepEqual(groupItemsCached(state.items, cache), first);
 
   state = reduce(state, {
     type: 'events',
@@ -204,4 +214,94 @@ test('endsInOpenFence', () => {
   assert.equal(endsInOpenFence('text\n```js\nconst a'), true);
   assert.equal(endsInOpenFence('```js\nconst a\n```'), false);
   assert.equal(endsInOpenFence('plain'), false);
+});
+
+test('a cached thread keeps its transcript until new events arrive or the host replaces it', () => {
+  const cache = new SessionCache();
+  const events = turn('first', ['one']);
+  const info = {threadId: 't1', events} as SessionInfo;
+  const initial = reduce(emptyTranscript, {type: 'load', events});
+  cache.save(info, initial);
+  const other = reduce(emptyTranscript, {
+    type: 'load',
+    events: turn('second', ['two']),
+  });
+
+  const reopen = () => {
+    const cached = cache.get('t1');
+    assert.ok(cached);
+
+    return reduce(other, cached.restore());
+  };
+
+  assert.equal(reopen(), initial);
+
+  const streamed = turn('follow-up', ['A', 'B']);
+  for (const event of streamed) cache.append('t1', event);
+  assert.equal(cache.get('t1')?.turns, 2);
+  assert.deepEqual(
+    strip(reopen()),
+    strip(
+      reduce(emptyTranscript, {
+        type: 'load',
+        events: [...events, ...streamed],
+      }),
+    ),
+  );
+
+  assert.deepEqual(
+    strip(initial),
+    strip(reduce(emptyTranscript, {type: 'load', events})),
+  );
+
+  const next = reduce(initial, {type: 'events', events: streamed});
+  cache.get('t1')?.applied(initial, next);
+  assert.equal(reopen(), next);
+
+  const replacement = turn('recovered', ['done']);
+  const recovered = reduce(emptyTranscript, {
+    type: 'load',
+    events: replacement,
+  });
+
+  cache.save({...info, events: replacement}, recovered);
+  assert.equal(reopen(), recovered);
+  assert.equal(cache.get('t1')?.turns, 1);
+});
+
+test('one frame of reply text preserves prior items and matches a replay', () => {
+  const events = turn('first', ['one']).slice(0, -1);
+  const start = reduce(emptyTranscript, {type: 'load', events});
+  const batch = ['two', 'three'].map(text =>
+    ev({type: 'assistant.delta', text}),
+  );
+
+  const next = reduce(start, {type: 'events', events: batch});
+  assert.deepEqual(
+    strip(next),
+    strip(
+      reduce(emptyTranscript, {type: 'load', events: [...events, ...batch]}),
+    ),
+  );
+
+  assert.deepEqual(
+    strip(start),
+    strip(reduce(emptyTranscript, {type: 'load', events})),
+  );
+});
+
+test('streaming evicts older transcripts while keeping the current thread available', () => {
+  const cache = new SessionCache();
+  const events = turn('first', ['one']);
+  const snapshot = reduce(emptyTranscript, {type: 'load', events});
+  cache.save({threadId: 'older', events} as SessionInfo, snapshot);
+  cache.save(
+    {threadId: 'current', events: []} as unknown as SessionInfo,
+    emptyTranscript,
+  );
+
+  const delta = ev({type: 'assistant.delta', text: 'a'});
+  for (let i = 0; i < 15000; i++) cache.append('current', delta);
+  assert.equal(cache.get('older'), undefined);
+  assert.equal(cache.get('current')?.events.length, 15000);
 });
