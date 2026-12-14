@@ -127,6 +127,14 @@ const RECENT_PAGE = 15;
 const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
   b.updatedAt - a.updatedAt;
 
+function useProjectThreads(project: Project, all: ThreadSummary[]) {
+  return useMemo(() => {
+    const threads = sidebarThreads(all, project.id);
+
+    return {threads, signature: placesSignature(project, threads)};
+  }, [project, all]);
+}
+
 /**
  * The project column for one project: its name and menu, then its threads. In a git project they're listed under the
  * place each works in, Local and then its worktrees (+ makes one), with the branch actions places always had
@@ -153,18 +161,11 @@ export function ProjectColumn({
   onOpenTerminal?: (place: Place) => void;
   onOpenCloudSettings?: () => void;
 }): ReactNode {
-  const own = useMemo(
-    () => sidebarThreads(workspace, project.id).sort(byRecent),
-    [workspace, project.id],
-  );
+  const {threads, signature} = useProjectThreads(project, workspace.threads);
+  const own = useMemo(() => [...threads].sort(byRecent), [threads]);
 
   const home = homePlacement(workspace);
-  const local = useWorktreeStatus(
-    project.id,
-    true,
-    placesSignature(project, own),
-    home,
-  );
+  const local = useWorktreeStatus(project.id, true, signature, home);
 
   const plain = isPlainProject(local[0], project);
   // Archiving the open thread opens the row below it, as the list reads: by place in a git project.
@@ -237,7 +238,7 @@ export function ProjectColumn({
 
   const hasLocalDraft = useHasDraft(newThreadKey(project.id, null, 'local'));
 
-  const allIds = sidebarThreads(workspace, project.id).map(t => t.id);
+  const allIds = useMemo(() => threads.map(t => t.id), [threads]);
   const boardAttention = useMemo(
     () =>
       own.filter(
@@ -368,6 +369,8 @@ export function ProjectColumn({
         )}
         {!plain ? (
           <ProjectThreads
+            threads={threads}
+            signature={signature}
             project={project}
             workspace={workspace}
             open
@@ -793,15 +796,12 @@ export function HiddenPlaces({
   project: Project;
   workspace: Workspace;
 }): ReactNode {
-  const own = useMemo(
-    () => sidebarThreads(workspace, project.id),
-    [workspace, project.id],
-  );
+  const {threads, signature} = useProjectThreads(project, workspace.threads);
 
   const home = useWorktreeStatus(
     project.id,
     true,
-    placesSignature(project, own),
+    signature,
     homePlacement(workspace),
   );
 
@@ -810,6 +810,8 @@ export function HiddenPlaces({
   return (
     <div hidden>
       <ProjectThreads
+        threads={threads}
+        signature={signature}
         project={project}
         workspace={workspace}
         open

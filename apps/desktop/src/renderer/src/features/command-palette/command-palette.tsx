@@ -1,6 +1,15 @@
 import {cn} from 'cn';
 import {ChevronDownIcon, ChevronRightIcon} from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   CommandFooter,
@@ -71,8 +80,7 @@ export const paletteFooterClass = 'bg-black/[0.03] dark:bg-white/[0.03]';
  * Subsequence match, scored so prefix and word-start hits rank first. Returns -1 for no match. `whole` drops the
  * subsequence fallback: only a match of what's typed as one piece counts.
  */
-function score(query: string, text: string, whole = false): number {
-  const q = query.toLowerCase().trim();
+function score(q: string, text: string, whole = false): number {
   if (!q) return 0;
   const t = text.toLowerCase();
   const at = t.indexOf(q);
@@ -91,18 +99,40 @@ function score(query: string, text: string, whole = false): number {
   return i === q.length ? s : -1;
 }
 
+export interface PaletteHandle {
+  open(): void;
+  close(): void;
+  toggle(startAt?: string): void;
+}
+
 export function CommandPalette({
-  open,
-  onOpenChange,
+  ref,
   commands,
-  startAt,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  ref: Ref<PaletteHandle>;
   commands: () => PaletteCommand[];
-  /** A row with `items` to open on, e.g. "Threads…" for its own shortcut; esc goes up to the whole palette. */
-  startAt?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const [startAt, setStartAt] = useState<string>();
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      open() {
+        setStartAt(undefined);
+        setOpen(true);
+      },
+      close() {
+        setOpen(false);
+      },
+      toggle(page) {
+        setStartAt(page);
+        setOpen(value => !value);
+      },
+    }),
+    [],
+  );
+
   const [query, setQuery] = useState('');
   const [stack, setStack] = useState<PaletteCommand[]>([]);
   const [active, setActive] = useState(0);
@@ -222,10 +252,11 @@ export function CommandPalette({
   const shown = useMemo(() => {
     if (!term) return source.filter(c => !c.searchOnly);
 
+    const needle = term.toLowerCase();
     const ranked = source
       .map(c => ({
         c,
-        s: score(term, `${c.label} ${c.keywords ?? ''}`, c.wholeWords),
+        s: score(needle, `${c.label} ${c.keywords ?? ''}`, c.wholeWords),
       }))
       .filter(x => x.s >= 0)
       .sort((a, b) => b.s - a.s)
@@ -296,7 +327,7 @@ export function CommandPalette({
     }
 
     isOpen.current = false;
-    onOpenChange(false);
+    setOpen(false);
     c.run?.();
   };
 
@@ -363,7 +394,7 @@ export function CommandPalette({
   // Group headers only when not searching, where the filtered rows are one ranked list; search results keep theirs.
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
         flush
         showCloseButton={false}
@@ -397,6 +428,7 @@ export function CommandPalette({
           onChange={e => {
             reselect.current = undefined;
             rescroll.current = undefined;
+            if (list.current) list.current.scrollTop = 0;
             setQuery(e.target.value);
           }}
           placeholder={parent?.placeholder ?? 'Search commands and workspaces…'}
@@ -418,41 +450,50 @@ export function CommandPalette({
 
             const meta = term ? (c.searchMeta ?? c.meta) : c.meta;
 
-            return (
-              <div key={c.id}>
-                {header && <CommandLabel>{header}</CommandLabel>}
-                <div className="relative">
-                  <CommandItem
-                    data-index={i}
-                    active={i === active}
-                    className={cn(
-                      paletteItemClass,
-                      c.detail && 'h-auto py-1.5',
-                      c.expand && 'pr-9',
-                    )}
-                    onMouseMove={() => setActive(i)}
-                    // Focus stays in the search box, so typing still filters after a click opens or leaves a list.
-                    onMouseDown={e => e.preventDefault()}
-                    onClick={() => choose(c)}
-                  >
-                    {c.icon}
-                    <span className="flex min-w-0 flex-1 flex-col text-left">
-                      <span className={cn('truncate', c.labelClassName)}>
-                        {c.label}
-                      </span>
-                      {c.detail && (
-                        <span className="truncate text-xs text-muted-ink">
-                          {c.detail}
-                        </span>
-                      )}
+            const item = (
+              <CommandItem
+                data-index={i}
+                active={i === active}
+                className={cn(
+                  paletteItemClass,
+                  c.detail && 'h-auto py-1.5',
+                  c.expand && 'pr-9',
+                )}
+                onMouseMove={() => setActive(i)}
+                // Focus stays in the search box, so typing still filters after a click opens or leaves a list.
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => choose(c)}
+              >
+                {c.icon}
+                {c.detail ? (
+                  <span className="flex min-w-0 flex-1 flex-col text-left">
+                    <span className={cn('truncate', c.labelClassName)}>
+                      {c.label}
                     </span>
-                    {meta && <CommandMeta>{meta}</CommandMeta>}
-                    {c.items && (
-                      <ChevronRightIcon className="size-3.5 text-muted-ink" />
-                    )}
-                  </CommandItem>
-                  {c.expand && (
-                    // Beside the row, not in it: a button can't hold another. Tab does the same from the keyboard.
+                    <span className="truncate text-xs text-muted-ink">
+                      {c.detail}
+                    </span>
+                  </span>
+                ) : (
+                  <span
+                    className={cn('min-w-0 flex-1 truncate', c.labelClassName)}
+                  >
+                    {c.label}
+                  </span>
+                )}
+                {meta && <CommandMeta>{meta}</CommandMeta>}
+                {c.items && (
+                  <ChevronRightIcon className="size-3.5 text-muted-ink" />
+                )}
+              </CommandItem>
+            );
+
+            return (
+              <Fragment key={c.id}>
+                {header && <CommandLabel>{header}</CommandLabel>}
+                {c.expand ? (
+                  <div className="relative">
+                    {item}
                     <button
                       type="button"
                       tabIndex={-1}
@@ -468,15 +509,17 @@ export function CommandPalette({
                         )}
                       />
                     </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  item
+                )}
                 {expanded.has(c.id) && (
                   // Edge to edge: out past the list's padding to the palette's sides.
                   <div className="-mx-1 mt-1 mb-1">
                     {details.get(c.id) ?? <CommandNote>Loading…</CommandNote>}
                   </div>
                 )}
-              </div>
+              </Fragment>
             );
           })}
           {searching && <CommandNote>Searching files…</CommandNote>}

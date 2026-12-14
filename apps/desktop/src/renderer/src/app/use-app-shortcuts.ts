@@ -1,7 +1,8 @@
 import type {LocalApi} from '@n8n-loop/protocol/host-api/ipc';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {THREADS_PAGE} from '@/features/command-palette/app-commands';
+import type {PaletteHandle} from '@/features/command-palette/command-palette';
 import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {useLatest} from '@/lib/hooks';
 
@@ -58,9 +59,7 @@ export function useAppShortcuts({
   onCycleTab,
   onPickTab,
 }: Options) {
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  // The palette row whose list the palette opened on: "Threads…" for Cmd+E, none for Cmd+K.
-  const [paletteStart, setPaletteStart] = useState<string | undefined>();
+  const palette = useRef<PaletteHandle>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const closeKey = useLatest(onCloseKey);
   const newKey = useLatest(onNewKey);
@@ -94,7 +93,7 @@ export function useAppShortcuts({
   useEffect(
     () =>
       local?.onSettingsKey(() => {
-        setPaletteOpen(false);
+        palette.current?.close();
         setQuickOpen(false);
         settingsKey.current();
       }),
@@ -105,7 +104,7 @@ export function useAppShortcuts({
     if (!isSettingsShortcut(e, isMac())) return;
     e.preventDefault();
     e.stopPropagation();
-    setPaletteOpen(false);
+    palette.current?.close();
     setQuickOpen(false);
     settingsKey.current();
   }, !local);
@@ -163,8 +162,7 @@ export function useAppShortcuts({
     if ((e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();
     e.stopPropagation();
-    setPaletteStart(undefined);
-    setPaletteOpen(open => !open);
+    palette.current?.toggle();
   });
 
   // Cmd+E (Ctrl+E elsewhere) opens the palette on every thread, to switch by typing part of a title or place.
@@ -176,8 +174,7 @@ export function useAppShortcuts({
     e.preventDefault();
     e.stopPropagation();
     setQuickOpen(false);
-    setPaletteStart(THREADS_PAGE);
-    setPaletteOpen(open => !open);
+    palette.current?.toggle(THREADS_PAGE);
   });
 
   // The right panel's keys. Capture phase, like Cmd+K, so a focused control doesn't take them.
@@ -195,14 +192,12 @@ export function useAppShortcuts({
     if ((e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();
     e.stopPropagation();
-    setPaletteOpen(false);
+    palette.current?.close();
     setQuickOpen(open => !open);
   }, canQuickOpen);
 
   return {
-    paletteOpen,
-    setPaletteOpen,
-    paletteStart,
+    palette,
     quickOpen: canQuickOpen && quickOpen,
     setQuickOpen,
   };

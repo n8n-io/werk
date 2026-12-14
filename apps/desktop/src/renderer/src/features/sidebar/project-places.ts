@@ -11,10 +11,10 @@ import type {
  * and a bot's own threads are opened from its conversation.
  */
 export const sidebarThreads = (
-  workspace: Workspace,
+  threads: readonly ThreadSummary[],
   projectId: string,
 ): ThreadSummary[] =>
-  workspace.threads.filter(
+  threads.filter(
     t =>
       t.projectId === projectId &&
       !t.archivedAt &&

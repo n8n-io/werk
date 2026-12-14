@@ -32,8 +32,6 @@ import {
   cloudSidebarView,
   hasProjectCloudGit,
   homePlacement,
-  placesSignature,
-  sidebarThreads,
 } from './project-places';
 import {ProjectThreadRow} from './project-thread-row';
 import {useGitActions} from './use-git-actions';
@@ -63,6 +61,8 @@ const nextTurn = () => ++turns;
 export function ProjectThreads({
   project,
   workspace,
+  threads,
+  signature,
   open,
   home,
   onOpenThread,
@@ -71,6 +71,8 @@ export function ProjectThreads({
 }: {
   project: Project;
   workspace: Workspace;
+  threads: ThreadSummary[];
+  signature: string;
   open: boolean;
   /**
    * The git state of the project's own checkout and a way to read it again, read by the project's row so it knows
@@ -93,7 +95,6 @@ export function ProjectThreads({
     : undefined;
 
   const active = workspace.activeProjectId === project.id;
-  const threads = sidebarThreads(workspace, project.id);
 
   // The place a new thread is being started in: 'local', 'cloud' or a worktree's id. While a thread is open, its own
   // row is the lit one, so no place is.
@@ -106,7 +107,6 @@ export function ProjectThreads({
         (workspace.activePlacement === 'cloud' ? 'cloud' : 'local'))
       : null;
 
-  const signature = placesSignature(project, threads);
   // On a cloud-only server the project's own checkout is Cloud's: there is no Local to list or switch to.
   const cloudHome = homePlacement(workspace) === 'cloud';
   const [localStatus, reloadLocal] = cloudHome ? NO_STATUS : home;

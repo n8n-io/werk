@@ -1,4 +1,9 @@
-import type {ComponentProps, ReactNode} from 'react';
+import {
+  type ComponentProps,
+  createContext,
+  type ReactNode,
+  useContext,
+} from 'react';
 
 import {
   ChevronLeftIcon,
@@ -10,6 +15,21 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
 import {panelShortcutLabel} from './panel-shortcut';
+import {useNavHistory} from './use-nav-history';
+
+const History = createContext<ReturnType<typeof useNavHistory> | null>(null);
+
+export function Navigation({
+  params,
+  children,
+}: {
+  params: Parameters<typeof useNavHistory>;
+  children: ReactNode;
+}): ReactNode {
+  const history = useNavHistory(...params);
+
+  return <History.Provider value={history}>{children}</History.Provider>;
+}
 
 const MAC = navigator.platform.startsWith('Mac');
 
@@ -20,10 +40,6 @@ const MAC = navigator.platform.startsWith('Mac');
 export function WindowBar({
   sidebarOpen,
   onToggleSidebar,
-  canGoBack,
-  canGoForward,
-  onBack,
-  onForward,
   panelOpen,
   onTogglePanel,
   panelNeed,
@@ -31,10 +47,6 @@ export function WindowBar({
 }: {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  onBack: () => void;
-  onForward: () => void;
   panelOpen: boolean;
   /** Absent when the page has no right panel. */
   onTogglePanel?: () => void;
@@ -46,6 +58,7 @@ export function WindowBar({
   /** Where you are: the breadcrumb and the thread's tabs. */
   children?: ReactNode;
 }) {
+  const history = useContext(History);
   const need =
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
 
@@ -73,16 +86,16 @@ export function WindowBar({
           <SidebarIcon size={15} />
         </BarButton>
         <BarButton
-          onClick={onBack}
-          disabled={!canGoBack}
+          onClick={history?.back}
+          disabled={!history?.canGoBack}
           title="Back"
           aria-label="Back"
         >
           <ChevronLeftIcon size={15} />
         </BarButton>
         <BarButton
-          onClick={onForward}
-          disabled={!canGoForward}
+          onClick={history?.forward}
+          disabled={!history?.canGoForward}
           title="Forward"
           aria-label="Forward"
         >
