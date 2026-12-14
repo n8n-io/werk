@@ -39,6 +39,7 @@ import {
   subscribeTheme,
   themeMode,
 } from '@/lib/theme';
+import {linkTarget, setLinkTarget} from '@/lib/transcript-links';
 import {cn} from '@/lib/utils';
 import {markExplicitWebSignOut} from '@/lib/web-session';
 import {
@@ -53,6 +54,12 @@ const options = [
   {value: 'system', label: 'System', icon: <MonitorIcon size={12} />},
   {value: 'light', label: 'Light', icon: <SunIcon size={12} />},
   {value: 'dark', label: 'Dark', icon: <MoonIcon size={12} />},
+];
+
+const linkOptions = [
+  {value: 'system', label: 'System browser'},
+  {value: 'tab', label: 'Loop — new tab'},
+  {value: 'side', label: 'Loop — side by side'},
 ];
 
 const sendKeyOptions = () => {
@@ -368,6 +375,7 @@ export function EditorTab({
   const themes = useSyncExternalStore(subscribeTheme, getUserThemes);
   const picked = themes.find(t => t.id === themeId);
   const fixed = picked ? themeMode(picked.css) : null;
+  const [links, setLinks] = useState(linkTarget);
   const words = useWorkingWords();
   const chosenWords = wordOptions.find(option => option.value === words);
   const sendKey = useSendKey();
@@ -437,9 +445,30 @@ export function EditorTab({
 
       <SettingsSection
         title="Transcript"
-        hint="What a thread shows while the agent is working."
+        hint="How messages look and behave in a thread."
       >
         <SettingsCard>
+          {local() && (
+            <SettingsRow
+              title="Open web links in"
+              description={`Side by side keeps chat on the left and browser tabs on the right. ${navigator.platform.startsWith('Mac') ? 'Cmd' : 'Ctrl'}-click to use your default browser.`}
+            >
+              <SettingsSelect
+                aria-label="Open web links in"
+                label={
+                  linkOptions.find(option => option.value === links)?.label
+                }
+                value={links}
+                options={linkOptions}
+                onValueChange={value => {
+                  if (value !== 'system' && value !== 'tab' && value !== 'side')
+                    return;
+                  setLinkTarget(value);
+                  setLinks(value);
+                }}
+              />
+            </SettingsRow>
+          )}
           <SettingsRow
             title="Working status"
             description={

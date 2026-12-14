@@ -3,6 +3,7 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useLatest} from '@/lib/hooks';
 
 import {
+  besideChat,
   canSplit,
   CHAT,
   closeTab,
@@ -22,6 +23,7 @@ import {
 } from './layout';
 
 const KEY = 'rokura.panes';
+const CHAT_SHARE = 'rokura.browserSplit.chatShare';
 
 /** How many threads' layouts are kept; the oldest kept drop out first. */
 const MAX_KEYS = 100;
@@ -75,6 +77,7 @@ interface Options {
   select: (tab: string | null) => void;
   /** Off where there's no room to split (a phone): everything shows in one pane, and what's kept is left alone. */
   enabled: boolean;
+  isBrowser: (id: string) => boolean;
   /** Tabs that take the place of one of their kind that's gone: files, which the file tree replaces. */
   swaps?: (id: string) => boolean;
   /**
@@ -97,6 +100,7 @@ export function usePaneLayout({
   viewTab,
   select,
   enabled,
+  isBrowser,
   swaps,
   gone,
   listed,
@@ -292,6 +296,15 @@ export function usePaneLayout({
     [now, commit, focusOn],
   );
 
+  const openBesideChat = useCallback(
+    (tab: string) => {
+      if (now.current.key !== key || !enabled) return;
+      const share = Number(localStorage.getItem(CHAT_SHARE));
+      commit(besideChat(now.current.resolved, tab, isBrowser, share));
+    },
+    [now, key, enabled, commit, isBrowser],
+  );
+
   /** Moves a tab to another pane. */
   const moveTo = useCallback(
     (tab: string, pane: string) =>
@@ -378,10 +391,22 @@ export function usePaneLayout({
   /** Ends a divider's drag, keeping where it was let go. */
   const endResize = useCallback(
     (at: PaneResize | null) => {
-      if (at) commit(resizeSplit(now.current.resolved.layout, at));
+      const {layout, panes} = now.current.resolved;
+
+      if (at) {
+        if (
+          panes.length === 2 &&
+          panes[0]?.front === CHAT &&
+          panes[1]?.rect.x &&
+          isBrowser(panes[1].front)
+        )
+          localStorage.setItem(CHAT_SHARE, String(at.share));
+        commit(resizeSplit(layout, at));
+      }
+
       setDragged(null);
     },
-    [now, commit],
+    [now, commit, isBrowser],
   );
 
   /** Says whose + was pressed: what's picked from the page it opened is for that pane, until the page is left (null). */
@@ -448,6 +473,7 @@ export function usePaneLayout({
     canSplit: (tab: string, beside: string) =>
       canSplit(resolved.layout, tab, beside, isOpen),
     focusOn,
+    openBesideChat,
     moveTo,
     splitOff,
     close,

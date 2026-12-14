@@ -302,6 +302,49 @@ function attach(layout: PaneLayout, tab: string, to: string): PaneLayout {
   return {...layout, panes: {...layout.panes, [to]: {tabs, front: tab}}};
 }
 
+/** A link can arrive before or after its browser tab appears in the open tabs list. */
+export function besideChat(
+  {layout, panes, chatPane}: Resolved,
+  tab: string,
+  isBrowser: (id: string) => boolean,
+  share: number,
+): PaneLayout {
+  const chat = panes.find(p => p.id === chatPane)!;
+  const right = panes.find(
+    p =>
+      p.rect.x > chat.rect.x &&
+      p.rect.y === chat.rect.y &&
+      p.tabs.some(id => id !== tab && isBrowser(id)),
+  );
+
+  const open = (id: string) => panes.some(p => p.tabs.includes(id));
+  const base = detach(layout, tab, open);
+  if (right) return attach(base, tab, right.id);
+
+  const id = freshId(base, 'p');
+  const root = withPaneBeside(
+    base.root,
+    chatPane,
+    id,
+    'right',
+    freshId(base, 's'),
+  );
+
+  if (
+    base.root.kind === 'pane' &&
+    root.kind === 'split' &&
+    share > 0 &&
+    share < 1
+  )
+    root.sizes = [share, 1 - share];
+
+  return {
+    ...base,
+    root,
+    panes: {...base.panes, [id]: {tabs: [tab], front: tab}},
+  };
+}
+
 /** Moves a tab to another pane, where it comes to the front. */
 export function moveTab(
   layout: PaneLayout,

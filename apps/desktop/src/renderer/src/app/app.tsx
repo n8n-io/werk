@@ -53,6 +53,7 @@ import {
   useBots,
 } from '@/features/bots';
 import {BrowserPeek} from '@/features/browser/browser-peek';
+import {isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
   ChangesBar,
@@ -192,6 +193,7 @@ import {
   samePlace,
 } from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
+import {transcriptLink} from '@/lib/transcript-links';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
 
@@ -758,6 +760,7 @@ export function App() {
     enabled: !isMobile,
     swaps: isFileTabId,
     gone: tabs.gone,
+    isBrowser: isBrowserTabId,
     // As the strips list them: the chat, the pinned tabs, then the rest.
     listed: ids =>
       pinnedFirst(ids, id => id === CHAT || Boolean(marks.of(id)?.pinned)),
@@ -1307,14 +1310,16 @@ export function App() {
 
   /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
   const openBrowserTab = browserTabs.open;
+  const openBesideChat = panes.openBesideChat;
   const openInBrowserTab = useCallback(
-    async (url: string) => {
+    async (url: string, side = false) => {
       const id = local ? await openBrowserTab() : null;
       if (!id || !local) return void window.open(url, '_blank');
+      if (side) openBesideChat(id);
       selectTab(id);
       await local.browserNavigate(id, url);
     },
-    [local, openBrowserTab, selectTab],
+    [local, openBrowserTab, openBesideChat, selectTab],
   );
 
   const panelBadges = useMemo<Partial<Record<PanelTab, number>>>(
@@ -2803,8 +2808,16 @@ export function App() {
               className="pointer-events-none absolute inset-0"
             />
             <BackdropHostContext.Provider value={backdropHost}>
+              {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- Delegated anchor clicks include keyboard activation; main itself isn't interactive. */}
               <main
                 ref={pageRef}
+                onClick={event => {
+                  if (mainKind !== 'transcript' || !local) return;
+                  const link = transcriptLink(event);
+                  if (!link) return;
+                  event.preventDefault();
+                  void openInBrowserTab(link.url, link.target === 'side');
+                }}
                 style={pageFade}
                 className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]"
               >

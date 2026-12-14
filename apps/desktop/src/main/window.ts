@@ -133,7 +133,7 @@ export class MainWindow {
       },
     });
 
-    // Links in agent output open in the system browser, never inside the app.
+    // Web links not handled by the renderer open in the system browser.
     win.webContents.setWindowOpenHandler(({url}) => {
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);
       else if (url.startsWith('file:')) openViewableFile(url);

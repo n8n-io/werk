@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+  besideChat,
   CHAT,
   closeTab,
   focusFront,
@@ -31,6 +32,20 @@ const drawn = (
   );
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9);
+
+test('links share a right pane whether the tab arrives before or after placement', () => {
+  const browser = (id: string) => id.startsWith('web');
+  const first = besideChat(resolve(undefined, [], null), 'web1', browser, 0.6);
+  const next = resolve(first, ['web1', 'web2'], null);
+  const both = besideChat(next, 'web2', browser, 0.5);
+  const shown = resolve(both, ['web1', 'web2'], 'web2');
+  assert.deepEqual(drawn(both, ['web1', 'web2'], 'web2'), [
+    '[chat]',
+    'web1 [web2]',
+  ]);
+
+  near(shown.panes[0]!.rect.w, 0.6);
+});
 
 test('a thread starts as one pane: the chat, then its tabs in the order they opened', () => {
   const r = resolve(undefined, ['a', 'b'], null);
