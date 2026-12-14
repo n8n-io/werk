@@ -186,6 +186,8 @@ export class UsageLedger {
   private readonly hourlyEntries = new Map<string, UsageHourlyEntry>();
   private readonly spends = new Map<string, ThreadSpend>();
   private readonly byStream = new Map<string, StreamBucket>();
+  private readonly streamVersions = new Map<string, number>();
+  private readonly divergedStreams = new Set<string>();
   private readonly dirtyStreams = new Set<string>();
   private flushTimer: NodeJS.Timeout | undefined;
   private readonly listeners = new Set<(spend: ThreadSpend) => void>();
@@ -230,9 +232,30 @@ export class UsageLedger {
       try {
         // Loaded first, so the import of threads' logs from before the ledger can't also count this call.
         await this.load();
+        const knownPrev = this.streamVersions.get(stream);
+
+        if (knownPrev !== undefined) {
+          const currentBefore = await this.docs.version(stream);
+
+          if (currentBefore !== knownPrev) {
+            this.divergedStreams.add(stream);
+            this.streamVersions.delete(stream);
+          }
+        }
+
         await this.logs.append(stream, [r]);
-        this.scheduleFlush(stream);
+
+        if (!this.divergedStreams.has(stream)) {
+          const versionAfter = await this.docs.version(stream);
+
+          if (versionAfter > 0) {
+            this.streamVersions.set(stream, versionAfter);
+            this.scheduleFlush(stream);
+          }
+        }
       } catch (err) {
+        this.divergedStreams.add(stream);
+        this.streamVersions.delete(stream);
         console.warn(`Couldn't record a model call: ${(err as Error).message}`);
       }
     });
@@ -344,9 +367,22 @@ export class UsageLedger {
     }
   }
 
-  private async writeMonthCache(stream: string): Promise<void> {
+  private async writeMonthCache(
+    stream: string,
+    expectedVersion?: number,
+  ): Promise<void> {
+    if (this.divergedStreams.has(stream)) return;
+    const knownVersion = expectedVersion ?? this.streamVersions.get(stream);
+    if (!knownVersion || knownVersion <= 0) return;
     const streamVersion = await this.docs.version(stream);
-    if (streamVersion <= 0) return;
+
+    if (streamVersion !== knownVersion) {
+      this.divergedStreams.add(stream);
+      this.streamVersions.delete(stream);
+
+      return;
+    }
+
     const bucket = this.byStream.get(stream);
     if (!bucket) return;
     const cutoff = this.hourlyCutoff();
@@ -407,6 +443,8 @@ export class UsageLedger {
       const cached = await this.readMonthCache(stream, streamVersion);
 
       if (cached) {
+        this.streamVersions.set(stream, streamVersion);
+
         for (const entry of cached.entries) {
           const stamped = this.withEntryBot(entry, botOf);
           mergeEntryInto(bucket.entries, stamped);
@@ -449,7 +487,12 @@ export class UsageLedger {
         }
       }
 
-      await this.writeMonthCache(stream);
+      const versionAfter = await this.docs.version(stream);
+
+      if (versionAfter === streamVersion && !this.divergedStreams.has(stream)) {
+        this.streamVersions.set(stream, versionAfter);
+        await this.writeMonthCache(stream, versionAfter);
+      }
     }
 
     this.pruneHourly(cutoff);

@@ -27,6 +27,7 @@ export function useUsage(workspace: Workspace | null, active = false) {
   );
 
   const [error, setError] = useState<string | null>(null);
+  const [hourlyError, setHourlyError] = useState<string | null>(null);
   const lastFetchedAt = useRef(0);
   const wasHourlyOpen = useRef(false);
   // Key on `threads` rather than the whole workspace object so switching threads doesn't refetch the full ledger.
@@ -47,10 +48,10 @@ export function useUsage(workspace: Workspace | null, active = false) {
         : Math.max(250, BACKGROUND_REFRESH_MS - elapsed);
 
     const timer = setTimeout(() => {
+      lastFetchedAt.current = Date.now();
       host.getUsage().then(
         r => {
           if (!live) return;
-          lastFetchedAt.current = Date.now();
           setReport(r);
           setError(null);
         },
@@ -80,8 +81,9 @@ export function useUsage(workspace: Workspace | null, active = false) {
         r => {
           if (!live) return;
           setHourlyReport(r);
+          setHourlyError(null);
         },
-        (err: Error) => live && setError(err.message),
+        (err: Error) => live && setHourlyError(err.message),
       );
     };
 
@@ -111,5 +113,5 @@ export function useUsage(workspace: Workspace | null, active = false) {
     [hourlyReport],
   );
 
-  return {entries, hourlyEntries, error};
+  return {entries, hourlyEntries, error, hourlyError};
 }

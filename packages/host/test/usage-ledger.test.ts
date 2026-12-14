@@ -538,3 +538,82 @@ test('hourly report buckets recent calls by hour without bloating daily entries 
     3,
   );
 });
+
+test('month cache is not written after a failed append so phantom calls cannot persist across restarts', async () => {
+  const docs = new Map<string, string>();
+  const streams = new Map<string, unknown[]>();
+  const versions = new Map<string, number>();
+  let failNextAppend = true;
+
+  const storage = {
+    documents: {
+      async read(name: string) {
+        return docs.get(name);
+      },
+      async write(name: string, body: string) {
+        docs.set(name, body);
+      },
+      async remove(name: string) {
+        docs.delete(name);
+      },
+      async setAside() {},
+      async list(prefix: string) {
+        return [...docs.keys()].filter(k => k.startsWith(prefix));
+      },
+      async version(name: string) {
+        return versions.get(name) ?? 0;
+      },
+    },
+    logs: {
+      async append(name: string, entries: readonly unknown[]) {
+        if (failNextAppend) {
+          failNextAppend = false;
+          throw new Error('disk full');
+        }
+
+        const list = streams.get(name) ?? [];
+        list.push(...entries);
+        streams.set(name, list);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+      async read<T>(name: string) {
+        return (streams.get(name) ?? []) as T[];
+      },
+      async streams(prefix: string) {
+        return [...streams.keys()].filter(k => k.startsWith(prefix));
+      },
+      async replace(name: string, entries: readonly unknown[]) {
+        streams.set(name, [...entries]);
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+      },
+    },
+  };
+
+  const at = new Date(2026, 10, 29, 14, 25).getTime();
+  const ledger = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  // First append fails; second succeeds.
+  ledger.record(call({at, threadId: 't1'}));
+  ledger.record(call({at: at + 1_000, threadId: 't1'}));
+  await ledger.flush();
+
+  // Cache must not have been written for the diverged stream.
+  assert.equal(docs.has('usage-cache/2026-11.json'), false);
+
+  // Cold restart reads the log directly and sees only the 1 persisted call.
+  const restarted = new UsageLedger(
+    '/unused',
+    undefined,
+    undefined,
+    storage,
+    () => at,
+  );
+
+  assert.equal((await restarted.spend('t1'))!.calls, 1);
+});

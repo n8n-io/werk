@@ -164,6 +164,7 @@ interface UsageProps {
   entries: PricedEntry[] | null;
   hourlyEntries?: readonly UsageHourlyEntry[] | null;
   error: string | null;
+  hourlyError?: string | null;
   workspace: Workspace;
   bots: readonly Bot[];
   onClose?: () => void;
@@ -204,6 +205,7 @@ export function UsagePage({entries, error, onClose, ...props}: UsageProps) {
 function Explorer({
   entries,
   hourlyEntries,
+  hourlyError,
   workspace,
   bots,
   onClose,
@@ -903,6 +905,12 @@ function Explorer({
             }
           />
         </section>
+
+        {hourly && hourlyError && (
+          <p role="alert" className="type-caption text-error-ink">
+            Hourly usage is unavailable: {hourlyError}
+          </p>
+        )}
 
         <SpendChart
           buckets={buckets}
