@@ -6,6 +6,10 @@ import {
   createTelemetryClient,
 } from '../src/client.ts';
 import {
+  type BrowserClient,
+  createPostHogBrowserAdapter,
+} from '../src/posthog-browser.ts';
+import {
   CompositeTelemetryAdapter,
   type TelemetryAdapter,
 } from '../src/types.ts';
@@ -223,5 +227,51 @@ describe('TelemetryClient', () => {
 
     assert.equal(mem.events.length, 1);
     assert.equal(mem.events[0]?.distinctId, 'host_abc');
+  });
+});
+
+describe('Browser telemetry', () => {
+  it('cancels startup and queued events if consent changes during the import', async () => {
+    const log: string[] = [];
+    const adapter = createPostHogBrowserAdapter(
+      {apiKey: 'test', host: 'https://example.invalid', optOutByDefault: true},
+      async () => {
+        log.push('load');
+
+        return {
+          init: () => {
+            log.push('init');
+          },
+          opt_in_capturing: () => log.push('in'),
+          opt_out_capturing: () => log.push('out'),
+          identify: () => log.push('identify'),
+          capture: (event: string) => {
+            log.push(event);
+          },
+        } as unknown as BrowserClient;
+      },
+    );
+
+    adapter.capture('disabled', {});
+    assert.deepEqual(log, []);
+    adapter.setEnabled(true);
+    adapter.capture('cancelled', {});
+    adapter.setEnabled(false);
+    adapter.setEnabled(true);
+    adapter.identify('test');
+    adapter.capture('allowed', {});
+    await adapter.flush();
+    assert.deepEqual(log, [
+      'load',
+      'load',
+      'init',
+      'in',
+      'identify',
+      'allowed',
+    ]);
+
+    adapter.setEnabled(false);
+    adapter.capture('disabled', {});
+    assert.equal(log.at(-1), 'out');
   });
 });
