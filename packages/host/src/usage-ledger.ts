@@ -492,6 +492,9 @@ export class UsageLedger {
       if (versionAfter === streamVersion && !this.divergedStreams.has(stream)) {
         this.streamVersions.set(stream, versionAfter);
         await this.writeMonthCache(stream, versionAfter);
+      } else {
+        this.divergedStreams.add(stream);
+        this.streamVersions.delete(stream);
       }
     }
 
