@@ -232,15 +232,12 @@ export class UsageLedger {
       try {
         // Loaded first, so the import of threads' logs from before the ledger can't also count this call.
         await this.load();
-        const knownPrev = this.streamVersions.get(stream);
+        const knownPrev = this.streamVersions.get(stream) ?? 0;
+        const currentBefore = await this.docs.version(stream);
 
-        if (knownPrev !== undefined) {
-          const currentBefore = await this.docs.version(stream);
-
-          if (currentBefore !== knownPrev) {
-            this.divergedStreams.add(stream);
-            this.streamVersions.delete(stream);
-          }
+        if (currentBefore !== knownPrev) {
+          this.divergedStreams.add(stream);
+          this.streamVersions.delete(stream);
         }
 
         await this.logs.append(stream, [r]);
