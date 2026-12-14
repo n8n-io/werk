@@ -8,7 +8,9 @@ export function transcriptLink(event: MouseEvent) {
     event.ctrlKey ||
     event.shiftKey ||
     event.altKey ||
-    !(event.target instanceof Element)
+    !(event.target instanceof Element) ||
+    // React also bubbles clicks from dialogs rendered in portals outside the transcript.
+    !event.currentTarget.contains(event.target)
   )
     return;
 

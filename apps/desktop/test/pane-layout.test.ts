@@ -47,6 +47,24 @@ test('links share a right pane whether the tab arrives before or after placement
   near(shown.panes[0]!.rect.w, 0.6);
 });
 
+test('a terminal above chat does not prevent reuse of the full-height browser on the right', () => {
+  const right = splitTab(start('term', 'web1'), 'web1', 'p1', 'right', all);
+  const stacked = splitTab(right, 'term', 'p1', 'top', all);
+  const ids = ['term', 'web1', 'web2'];
+  const next = besideChat(
+    resolve(stacked, ids, null),
+    'web2',
+    id => id.startsWith('web'),
+    0.5,
+  );
+
+  assert.deepEqual(drawn(next, ids, 'web2'), [
+    '[term]',
+    '[chat]',
+    'web1 [web2]',
+  ]);
+});
+
 test('a thread starts as one pane: the chat, then its tabs in the order they opened', () => {
   const r = resolve(undefined, ['a', 'b'], null);
 

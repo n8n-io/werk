@@ -313,7 +313,8 @@ export function besideChat(
   const right = panes.find(
     p =>
       p.rect.x > chat.rect.x &&
-      p.rect.y === chat.rect.y &&
+      p.rect.y < chat.rect.y + chat.rect.h &&
+      chat.rect.y < p.rect.y + p.rect.h &&
       p.tabs.some(id => id !== tab && isBrowser(id)),
   );
 
