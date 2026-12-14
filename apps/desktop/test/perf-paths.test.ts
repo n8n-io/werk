@@ -304,4 +304,12 @@ test('streaming evicts older transcripts while keeping the current thread availa
   for (let i = 0; i < 15000; i++) cache.append('current', delta);
   assert.equal(cache.get('older'), undefined);
   assert.equal(cache.get('current')?.events.length, 15000);
+
+  // Streaming into an earlier-cached thread evicts other threads rather than itself.
+  const reused = new SessionCache();
+  reused.save({threadId: 'first', events} as SessionInfo, snapshot);
+  reused.save({threadId: 'second', events} as SessionInfo, snapshot);
+  for (let i = 0; i < 15000; i++) reused.append('first', delta);
+  assert.equal(reused.get('second'), undefined);
+  assert.equal(reused.get('first')?.events.length, events.length + 15000);
 });

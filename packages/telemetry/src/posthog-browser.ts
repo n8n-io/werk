@@ -35,6 +35,7 @@ export function createPostHogBrowserAdapter(
   let client: BrowserClient | undefined;
   let pending: Promise<void> | undefined;
   let enabled = !options.optOutByDefault;
+  let optedIn = false;
   let bootstrapDistinctId = options.bootstrapDistinctId;
   let pendingSuperProperties: TelemetrySuperProperties = {};
 
@@ -73,9 +74,9 @@ export function createPostHogBrowserAdapter(
     }
   };
 
-  const start = (optIn: boolean) => {
+  const start = () => {
     if (client) {
-      if (optIn) client.opt_in_capturing();
+      if (optedIn) client.opt_in_capturing();
 
       return;
     }
@@ -86,7 +87,7 @@ export function createPostHogBrowserAdapter(
         if (pending !== request || !enabled) return;
         init(posthog);
         client = posthog;
-        if (optIn) client.opt_in_capturing();
+        if (optedIn) client.opt_in_capturing();
       })
       .catch(() => {
         if (pending === request) pending = undefined;
@@ -104,6 +105,7 @@ export function createPostHogBrowserAdapter(
       return;
     }
 
+    if (!pending) start();
     const request = pending;
     void request
       ?.then(() => {
@@ -112,7 +114,7 @@ export function createPostHogBrowserAdapter(
       .catch(() => {});
   };
 
-  if (enabled) start(false);
+  if (enabled) start();
 
   return {
     name: 'posthog-browser',
@@ -153,9 +155,10 @@ export function createPostHogBrowserAdapter(
 
     setEnabled(next: boolean): void {
       enabled = next;
+      optedIn = next;
 
       if (next) {
-        start(true);
+        start();
       } else {
         pending = undefined;
         client?.opt_out_capturing();

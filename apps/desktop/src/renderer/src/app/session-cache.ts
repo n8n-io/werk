@@ -61,7 +61,7 @@ export class SessionCache {
     this.remove(id);
     this.sessions.set(id, current);
     this.eventCount += current.events.length;
-    this.trim();
+    this.trim(id);
 
     return current.turns;
   }
@@ -71,7 +71,7 @@ export class SessionCache {
     if (!entry) return;
     entry.append(event);
     this.eventCount++;
-    this.trim();
+    this.trim(id);
   }
 
   private remove(id: string): void {
@@ -81,7 +81,7 @@ export class SessionCache {
     this.sessions.delete(id);
   }
 
-  private trim(): void {
+  private trim(keepId?: string): void {
     for (const id of this.sessions.keys()) {
       if (
         this.sessions.size <= 1 ||
@@ -89,6 +89,7 @@ export class SessionCache {
           this.eventCount <= MAX_CACHED_EVENTS)
       )
         return;
+      if (id === keepId) continue;
       this.remove(id);
     }
   }

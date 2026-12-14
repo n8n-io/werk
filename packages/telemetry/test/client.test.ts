@@ -274,4 +274,34 @@ describe('Browser telemetry', () => {
     adapter.capture('disabled', {});
     assert.equal(log.at(-1), 'out');
   });
+
+  it('retries loading on subsequent events after an import failure', async () => {
+    const log: string[] = [];
+    let attempts = 0;
+    const adapter = createPostHogBrowserAdapter(
+      {apiKey: 'test', host: 'https://example.invalid', optOutByDefault: true},
+      async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('chunk load failed');
+        log.push('load');
+
+        return {
+          init: () => log.push('init'),
+          opt_in_capturing: () => log.push('in'),
+          opt_out_capturing: () => log.push('out'),
+          capture: (event: string) => log.push(event),
+        } as unknown as BrowserClient;
+      },
+    );
+
+    adapter.setEnabled(true);
+    await adapter.flush();
+    assert.equal(attempts, 1);
+    assert.deepEqual(log, []);
+
+    adapter.capture('recovered', {});
+    await adapter.flush();
+    assert.equal(attempts, 2);
+    assert.deepEqual(log, ['load', 'init', 'in', 'recovered']);
+  });
 });
