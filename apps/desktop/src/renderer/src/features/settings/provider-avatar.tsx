@@ -3,7 +3,7 @@ import {cn} from '@/lib/utils';
 // Monochrome SVGs from models.dev (scripts/update-provider-logos.mjs), bundled so they show offline.
 const LOGOS = import.meta.glob<string>('../../assets/provider-logos/*.svg', {
   eager: true,
-  query: '?url',
+  query: '?url&no-inline',
   import: 'default',
 });
 

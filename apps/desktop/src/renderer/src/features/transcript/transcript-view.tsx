@@ -1,7 +1,7 @@
 import type {MemoryLearned, RecalledEntry} from '@n8n-loop/protocol';
 import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
 import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/views';
+import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
 import {
   ArrowDownIcon,
   BotIcon,
@@ -35,9 +35,9 @@ import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
 import {StartedThreadsCard} from '@/features/threads/started-card';
-import {ViewCard} from '@/features/views/view-card';
 import {parseCommentsMessage} from '@/lib/comments-message';
 import {totalCost} from '@/lib/cost';
+import {deferred} from '@/lib/deferred';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
@@ -109,6 +109,10 @@ import {
   viewTop,
 } from './use-transcript-scroll';
 import {UserMessageText} from './user-message-text';
+
+const ViewCard = deferred(() =>
+  import('@/features/views/view-card').then(m => m.ViewCard),
+);
 
 /** What the working row says while the agent runs, rotated so a long turn feels alive. */
 const WORKING_LINES = [

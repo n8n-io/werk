@@ -9,7 +9,7 @@ import {
 import {ARTIFACT_TOOLS} from '@n8n-loop/protocol/host-api/artifacts';
 import {SHOW_CANVAS, SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
 import {SHOW_PREVIEW} from '@n8n-loop/protocol/host-api/preview';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/views';
+import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
 
 import {JOB_TOOLS, jobOfCall} from './job-refs';
 import type {Item} from './transcript-reducer';

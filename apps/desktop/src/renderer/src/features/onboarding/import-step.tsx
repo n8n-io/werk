@@ -49,7 +49,7 @@ const ICONS: Record<ImportKind, LucideIcon> = {
 // Codex has no simple-icons mark, so it borrows OpenAI's from the bundled provider logos.
 const OPENAI_LOGO = import.meta.glob<string>(
   '../../assets/provider-logos/openai.svg',
-  {eager: true, query: '?url', import: 'default'},
+  {eager: true, query: '?url&no-inline', import: 'default'},
 )['../../assets/provider-logos/openai.svg'];
 
 const APP_ICONS: Partial<Record<ImportAppId, SimpleIcon>> = {

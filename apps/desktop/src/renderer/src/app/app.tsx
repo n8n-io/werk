@@ -117,7 +117,6 @@ import {
   MentionDirectoryContext,
   useMentionApps,
 } from '@/features/mentions';
-import {MobileShell} from '@/features/mobile/mobile-shell';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
@@ -173,6 +172,7 @@ import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
+import {deferred} from '@/lib/deferred';
 import {focusComposerIn, paneContentOf} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
 import {
@@ -234,6 +234,10 @@ import {useThreadTabs} from './use-thread-tabs';
 import {useUpdateNotice} from './use-update-notice';
 import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
 import {WindowBar} from './window-bar';
+
+const MobileShell = deferred(() =>
+  import('@/features/mobile/mobile-shell').then(m => m.MobileShell),
+);
 
 const EMPTY_WORKTREES: {id: string; name: string}[] = [];
 

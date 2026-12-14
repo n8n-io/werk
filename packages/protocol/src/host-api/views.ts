@@ -4,12 +4,7 @@ import {z} from 'zod';
 
 import {displayText} from '../schema.ts';
 
-/**
- * The tool that shows a view in the transcript: a small card the agent describes as JSON (a json-render spec) from
- * the components below, which the app draws with its own React components in the subagent card's look. Quick to
- * write, the same look every time, and its buttons can answer back into the conversation.
- */
-export const SHOW_VIEW = 'show_view';
+export {SHOW_VIEW} from './view-tool.ts';
 
 /** Icons a view may name: the card's header, a row's mark, a tile, a day's weather. */
 export const VIEW_ICONS = [

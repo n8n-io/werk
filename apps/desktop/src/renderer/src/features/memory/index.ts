@@ -1,3 +1,8 @@
+import {deferred} from '@/lib/deferred';
+
 export {MemoryNav} from './memory-nav';
-export {MemoryPage} from './memory-page';
 export {type MemoryView, useMemory} from './use-memory';
+
+export const MemoryPage = deferred(() =>
+  import('./memory-page').then(m => m.MemoryPage),
+);

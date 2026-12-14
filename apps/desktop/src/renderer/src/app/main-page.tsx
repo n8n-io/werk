@@ -11,7 +11,6 @@ import type {
 import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
 
 import {type Artifacts, versionAt} from '@/features/artifacts';
-import {BoardPage} from '@/features/board/board-page';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {botLook} from '@/features/bots/bot-look';
 import {routineBusyReason, runRoutineNow} from '@/features/bots/run-routine';
@@ -46,6 +45,7 @@ import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {type KeyFix, KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
+import {deferred} from '@/lib/deferred';
 import {host} from '@/lib/host';
 import {RESOLVE_CONFLICTS_PROMPT} from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
@@ -55,6 +55,10 @@ import type {TranscriptStore} from './transcript-store';
 import type {usePlace} from './use-place';
 import type {ThreadTabs} from './use-thread-tabs';
 import type {Cover, ThreadPage} from './use-view';
+
+const BoardPage = deferred(() =>
+  import('@/features/board/board-page').then(m => m.BoardPage),
+);
 
 /** What the page under the window bar shows, from the view and what the open thread has. */
 export type MainPageKind =

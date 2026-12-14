@@ -46,7 +46,9 @@ import {
 } from '@/features/bots/run-routine';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
+import {MemoryPage} from '@/features/memory';
 import {ProjectTile} from '@/features/projects';
+import {SettingsPage} from '@/features/settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
@@ -472,6 +474,8 @@ export function AppRail({
               : undefined
           }
           active={view.kind === 'memory'}
+          onPointerEnter={MemoryPage.preload}
+          onFocus={MemoryPage.preload}
           onClick={onMemory}
           dot={memorySuggestions ? NEED_DOT.waiting : null}
         >
@@ -481,6 +485,8 @@ export function AppRail({
           label="Settings"
           shortcut={SETTINGS_KEY}
           active={view.kind === 'settings'}
+          onPointerEnter={SettingsPage.preload}
+          onFocus={SettingsPage.preload}
           onClick={onSettings}
         >
           <SettingsIcon size={17} />
