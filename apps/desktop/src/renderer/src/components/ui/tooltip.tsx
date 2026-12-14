@@ -30,18 +30,20 @@ function TooltipContent({
   sideOffset = 6,
   align = "center",
   alignOffset = 0,
+  collisionPadding = 10,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props &
   Pick<
     TooltipPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset"
+    "align" | "alignOffset" | "collisionPadding" | "side" | "sideOffset"
   >) {
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
+        collisionPadding={collisionPadding}
         side={side}
         sideOffset={sideOffset}
         // A tooltip only shows text: clicks go through it, so while it slides in over its own small trigger
