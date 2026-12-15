@@ -130,7 +130,7 @@ export function AppRail({
             className={cn(
               'flex shrink-0 flex-col pt-1.5 pb-3 [background:transparent]',
               'w-(--rail-width)',
-              showNames ? 'items-stretch px-2.5' : 'items-center',
+              showNames ? 'items-stretch' : 'items-center',
             )}
           />
         }
@@ -138,7 +138,7 @@ export function AppRail({
         <span
           className={cn(
             'mb-3 flex h-9 items-center justify-center select-none',
-            showNames && 'w-9 self-start',
+            showNames && 'ml-2.5 w-9 self-start',
           )}
         >
           {share ? <ShareLogo size={18} /> : <Logo size={15} />}
@@ -147,7 +147,7 @@ export function AppRail({
         <div
           className={cn(
             'flex min-h-0 w-full flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]',
-            showNames ? 'items-stretch' : 'items-center',
+            showNames ? 'items-stretch px-2.5' : 'items-center',
           )}
         >
           <div className="relative">
@@ -329,7 +329,7 @@ export function AppRail({
         <div
           className={cn(
             'flex flex-col gap-1 pt-2',
-            showNames ? 'items-stretch' : 'items-center',
+            showNames ? 'items-stretch px-2.5' : 'items-center',
           )}
         >
           {todosOn && (
