@@ -18,6 +18,14 @@ const COMPACT_SIG_MAX_TOOLS = 15;
 // Use the same order after a reconnect, including when the list has a limit.
 const toolOrder = new Intl.Collator('en', {numeric: true});
 
+function compareToolNames(a: string, b: string): number {
+  const order = toolOrder.compare(a, b);
+  if (order !== 0 || a === b) return order;
+
+  // Numeric order treats names such as t1 and t01 as equal.
+  return a < b ? -1 : 1;
+}
+
 function compactType(prop: Record<string, unknown>): string {
   if (
     Array.isArray(prop.enum) &&
@@ -73,7 +81,7 @@ export function catalogContext(namespaces: readonly CatalogEntry[]): string {
 
   const body = namespaces
     .map(ns => {
-      const names = Object.keys(ns.tools).sort(toolOrder.compare);
+      const names = Object.keys(ns.tools).sort(compareToolNames);
       const shown = names.slice(0, MAX_CATALOG_TOOLS_PER_NAMESPACE);
       const extra = names.length - shown.length;
       const showSigs = names.length <= COMPACT_SIG_MAX_TOOLS;

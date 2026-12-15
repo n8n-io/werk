@@ -11,10 +11,12 @@ import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {type ExtraTools, Session} from '../../src/index.ts';
+import {catalogContext} from '../../src/intelligence/context/catalog.ts';
 import {
   buildContext,
   renderContext,
   renderReminder,
+  renderWorkspace,
   stateOf,
 } from '../../src/intelligence/context/context-block.ts';
 import {promptSizes} from '../../src/intelligence/context/context-breakdown.ts';
@@ -26,6 +28,31 @@ import {
 const tmp = () => mkdtempSync(path.join(tmpdir(), 'rokura-prompt-'));
 const sandboxIn = (dir: string) =>
   new LocalSandbox({root: dir, isolation: 'none'});
+
+test('a reload keeps the same catalog preview when two names have the same numeric value', () => {
+  const names = Array.from({length: 24}, (_, i) => 'a' + i);
+  const preview = (last: string[]) =>
+    catalogContext([
+      {
+        name: 'service',
+        tools: Object.fromEntries([...names, ...last].map(name => [name, {}])),
+      },
+    ]);
+
+  const before = preview(['t1', 't01']);
+  assert.equal(preview(['t01', 't1']), before);
+  assert.match(before, /t01, … \+1 more/);
+});
+
+test('running jobs stay after the shared workspace instructions', () => {
+  const {text, prefixChars} = renderWorkspace([
+    {title: 'Project instructions', body: 'Use the project tools.'},
+    {title: 'Background commands', body: 'Job 42'},
+  ]);
+
+  assert.match(text.slice(0, prefixChars), /Use the project tools\.$/);
+  assert.match(text.slice(prefixChars), /# Background commands\nJob 42/);
+});
 
 test('the system prompt holds fixed guidance in a fixed order, and nothing about the project', () => {
   const prompt = buildSystemPrompt(
