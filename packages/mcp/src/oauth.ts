@@ -125,6 +125,7 @@ export class OAuthProvider implements OAuthClientProvider {
     private readonly redirect: string,
     private readonly onAuthorize?: (url: URL) => void,
     private readonly preset?: PresetClient,
+    private readonly signal?: AbortSignal,
   ) {
     if (preset?.anyResource) this.validateResourceURL = async () => undefined;
   }
@@ -171,6 +172,7 @@ export class OAuthProvider implements OAuthClientProvider {
 
   saveClientInformation(client: OAuthClientInformationMixed): void {
     // A preset client is never registered; the SDK only stamps it with its server, which it doesn't need kept.
+    this.signal?.throwIfAborted();
     if (this.preset) return;
     this.save({...this.load(), client, redirectUrl: this.redirect});
   }
@@ -180,6 +182,7 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   saveTokens(tokens: OAuthTokens): void {
+    this.signal?.throwIfAborted();
     this.save({
       ...this.load(),
       tokens,
@@ -295,12 +298,26 @@ export function tokenProxyFetch(
   };
 }
 
+const cancelledError = () => new Error('Sign-in cancelled.');
+
+/** Makes every request of `baseFetch` fail once `signal` aborts. */
+export function abortableFetch(
+  signal: AbortSignal,
+  baseFetch: typeof fetch = fetch,
+): typeof fetch {
+  return (input, init) =>
+    baseFetch(input, {
+      ...init,
+      signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
+    });
+}
+
 /** Where the user's browser returns after signing in to an MCP server, carrying the authorization code. */
 export interface OAuthCallback {
   /** The redirect URI registered with the OAuth server. */
   url(): Promise<string>;
   /** Resolves with the authorization code for the sign-in started with `state`. */
-  wait(state: string, timeoutMs: number): Promise<string>;
+  wait(state: string, timeoutMs: number, signal?: AbortSignal): Promise<string>;
   /** Cancels any pending sign-ins and releases resources. */
   close(): void;
 }
@@ -321,20 +338,37 @@ export class ExternalOAuthCallback implements OAuthCallback {
     return this.redirectUrl;
   }
 
-  wait(state: string, timeoutMs: number): Promise<string> {
+  wait(
+    state: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(cancelledError());
+
+      const onAbort = () => {
+        clearTimeout(timer);
+        this.waiting.delete(state);
+        reject(cancelledError());
+      };
+
       const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
         this.waiting.delete(state);
         reject(new Error('Sign-in timed out. Try again.'));
       }, timeoutMs);
 
+      signal?.addEventListener('abort', onAbort, {once: true});
+
       this.waiting.set(state, {
         resolve: code => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
           resolve(code);
         },
         reject: err => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
           reject(err);
         },
       });
@@ -403,20 +437,37 @@ export class OAuthCallbackServer implements OAuthCallback {
   }
 
   /** Resolves with the code for the sign-in started with `state`. */
-  wait(state: string, timeoutMs: number): Promise<string> {
+  wait(
+    state: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(cancelledError());
+
+      const onAbort = () => {
+        clearTimeout(timer);
+        this.finish(state);
+        reject(cancelledError());
+      };
+
       const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
         this.finish(state);
         reject(new Error('Sign-in timed out. Try again.'));
       }, timeoutMs);
 
+      signal?.addEventListener('abort', onAbort, {once: true});
+
       this.waiting.set(state, {
         resolve: code => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
           resolve(code);
         },
         reject: err => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
           reject(err);
         },
       });
