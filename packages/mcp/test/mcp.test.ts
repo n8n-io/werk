@@ -1374,6 +1374,26 @@ test('cancelling during the token exchange saves no tokens and never connects', 
   assert.equal(service.server('gated')?.state, 'needs-auth');
 });
 
+test('signing in again stops the earlier attempt, so cancelling leaves neither able to save tokens or connect', async () => {
+  const {oauth, auth, service, opened} = await oauthSetup();
+  const registration = oauth.hold('/register');
+  const earlier = assert.rejects(service.signIn('gated'), /cancelled/);
+  await registration.reached;
+
+  const later = assert.rejects(service.signIn('gated'), /cancelled/);
+  await until(() => opened.length > 0);
+  await cancelGated(service);
+  await later;
+
+  registration.release();
+  await earlier;
+
+  assert.equal(opened.length, 1);
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), false);
+  assert.equal(oauth.authenticatedRequests, 0);
+  assert.equal(service.server('gated')?.state, 'needs-auth');
+});
+
 test('the loopback callback refuses a sign-in that was cancelled', async () => {
   const callback = new OAuthCallbackServer();
 

@@ -579,7 +579,9 @@ export class McpService {
     const abort = new AbortController();
     const {signal} = abort;
     const state: SignIn = {pending: true, abort};
+    const previous = this.signIns.get(plan.key);
     this.signIns.set(plan.key, state);
+    previous?.abort?.abort(new Error('Sign-in cancelled.'));
     this.onChange();
     let reservation: OAuthCallbackReservation | undefined;
 
