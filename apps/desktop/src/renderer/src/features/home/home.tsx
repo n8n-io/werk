@@ -178,10 +178,7 @@ function homeAction(
     case 'error':
       return {label: 'Retry', request: {type: 'mcp.restart', name: s.name}};
     case 'authorizing':
-      return {
-        label: 'Cancel',
-        request: {type: 'mcp.cancelSignIn', name: s.name},
-      };
+      return {label: 'Signing in…', busy: true};
     case 'starting':
       return {label: 'Connecting…', busy: true};
     default:
@@ -299,6 +296,26 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
                 needsAction={Boolean(request || openSettings)}
                 label={label}
               />
+              {s.state === 'authorizing' && (
+                // A span, since the row is itself a button and buttons can't nest.
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={e => {
+                    e.stopPropagation();
+                    void run({type: 'mcp.cancelSignIn', name: s.name});
+                  }}
+                  onKeyDown={e => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void run({type: 'mcp.cancelSignIn', name: s.name});
+                  }}
+                  className="inline-flex h-6 shrink-0 items-center rounded-md border border-hairline bg-surface px-2 text-[11.5px] font-medium text-ink transition-colors hover:border-hairline-strong"
+                >
+                  Cancel
+                </span>
+              )}
             </ListRow>
           );
         })}
