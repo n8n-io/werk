@@ -21,6 +21,7 @@ const IGNORED_DIRS = new Set([
 export const listFiles = toolFromDef({
   description:
     "List files in the workspace, respecting .gitignore. Optionally filter with a glob like '**/*.ts', and paginate with offset/limit.",
+  readOnly: true,
   concurrent: true,
   schema: z.object({
     path: z

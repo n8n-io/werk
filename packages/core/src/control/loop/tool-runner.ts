@@ -230,6 +230,7 @@ export class ToolRunner {
     usage: Usage,
   ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> {
     const {toolCallId, toolName} = call;
+    const def = this.tool(toolName);
     const emit = (event: CoreEventInput) => this.host.emit(event);
     const reply = (
       output: ToolResultPart['output'],
@@ -273,10 +274,25 @@ export class ToolRunner {
           : {}),
       });
 
-      return reply(await this.toolOutput(finalResult), finalResult.meta);
+      const result = reply(
+        await this.toolOutput(finalResult),
+        finalResult.meta,
+      );
+
+      // Save the decision with this result. The tool catalog can change between turns.
+      if (
+        r.ok &&
+        !r.images?.length &&
+        !r.meta?.fileEdits?.length &&
+        !def?.policy.writes &&
+        (def?.policy.readOnly || r.meta?.readOnly)
+      ) {
+        result.part.providerOptions = {rokura: {readOnly: true}};
+      }
+
+      return result;
     };
 
-    const def = this.tool(toolName);
     const shown = call.error ? undefined : def?.policy.display?.(call.input);
     emit({
       type: 'tool.started',
@@ -373,13 +389,14 @@ export class ToolRunner {
    * each rather than its bytes; a model that doesn't take images, or a session that can't store them, gets a note.
    */
   private async toolOutput(r: ToolResult): Promise<ToolResultPart['output']> {
+    const output = (r.modelPrefix ?? '') + r.output;
     const images = r.images ?? [];
-    if (!images.length) return {type: OUTPUT.text, value: r.output};
+    if (!images.length) return {type: OUTPUT.text, value: output};
     const save = this.host.opts.saveImage;
     const inputs = this.host.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
     const note = (why: string) => ({
       type: OUTPUT.text,
-      value: `${r.output}\n\n[${images.length === 1 ? 'An image' : `${images.length} images`} left out: ${why}.]`,
+      value: `${output}\n\n[${images.length === 1 ? 'An image' : `${images.length} images`} left out: ${why}.]`,
     });
 
     if (!inputs.image) return note("this model doesn't take images");
@@ -388,7 +405,7 @@ export class ToolRunner {
     try {
       const saved = await Promise.all(images.map(image => save(image)));
 
-      return toolImageOutput(r.output, saved);
+      return toolImageOutput(output, saved);
     } catch (err) {
       return note(`it couldn't be stored (${errorMessage(err)})`);
     }

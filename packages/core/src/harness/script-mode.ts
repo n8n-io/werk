@@ -2,8 +2,11 @@ import type {ToolProvider} from '../control/capabilities/providers.ts';
 import {runScriptTool} from '../control/capabilities/tools/run-script.ts';
 import type {ToolNamespace} from '../control/capabilities/tools/tool-catalog.ts';
 
-const SCRIPT_MODE_BODY =
-  'Use `run_script` for all file reads, listings, searches, edits, image viewing (`fs.readImage`), shell commands, and multi-step MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.readImage`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.batchEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.';
+const SCRIPT_MODE_BODY = [
+  'Use `run_script` (always with a short `title`) for file operations, image viewing (`fs.readImage`), shell commands, and multi-step MCP tasks. Use `Promise.all` for independent reads.',
+  'For MCP lists, filters, counts, and calculations, fetch the data inside `run_script` with `await call(namespace, tool, args)`, even for one page. Use `call_tool` for a small direct lookup.',
+  'Keep raw results in `state`. Inspect the actual fields before calculating. A missing field is not an empty list. Follow cursors only for the requested records. Reuse pages you already fetched. Return only the requested answer or relevant excerpts.',
+].join('\n');
 
 /**
  * Script mode: `run_script` in place of the built-in file and command tools, with its guidance. `namespaces` are the

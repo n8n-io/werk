@@ -16,6 +16,7 @@ import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-cata
 import {Session} from '../../src/control/loop/session.ts';
 import {decideMcp} from '../../src/control/policy/approval-policy.ts';
 import {Jobs} from '../../src/execution/jobs.ts';
+import {harnessTools} from '../../src/harness/tools.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 function makeNamespace(onMutate: () => void): ToolNamespace {
@@ -58,6 +59,77 @@ function makeNamespace(onMutate: () => void): ToolNamespace {
     },
   };
 }
+
+test('Script mode can calculate a total without sending the source rows to the model', async t => {
+  const {dir, sandbox} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const ns = makeNamespace(() => {});
+  const pages: number[] = [];
+  ns.tools.list = toolFromDef({
+    readOnly: true,
+    description: 'List entries by page',
+    schema: z.object({page: z.number()}),
+    async run({page}) {
+      pages.push(page);
+      const items = [{value: page * 10, note: 'unneeded detail'}];
+
+      return ok(JSON.stringify({items, next: page === 1 ? 2 : null}), 'page');
+    },
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep([
+        'run_script',
+        {
+          title: 'Add the values on both pages',
+          code: `
+              let page = 1, total = 0;
+              while (page) {
+                const data = await call('demo', 'list', {page});
+                for (const row of data.items) total += row.value;
+                page = data.next;
+              }
+              return total;
+            `,
+        },
+        'total',
+      ]),
+      textStep('30'),
+    ],
+  });
+
+  let output: string | undefined;
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'read-only',
+    watchWorkspace: false,
+    onEvent: event => {
+      if (event.type === 'tool.finished' && event.callId === 'total')
+        output = event.output;
+    },
+    loadTools: () =>
+      harnessTools({
+        skills: {projectDirs: [dir], home: dir, appDir: dir},
+        services: {provider: {tools: {}, deferred: [ns]}, namespaces: [ns]},
+        scriptMode: true,
+      }),
+  });
+
+  t.after(() => session.dispose());
+  assert.equal((await session.run('Sum all the entries.')).status, 'completed');
+  assert.deepEqual(pages, [1, 2]);
+  const request = JSON.stringify(model.doStreamCalls[1]?.prompt);
+  assert.match(request, /MCP lists.*run_script/);
+  assert.doesNotMatch(
+    request,
+    /call it directly with call_tool|unneeded detail/,
+  );
+
+  assert.ok(output);
+  assert.equal(JSON.parse(output).result, 30);
+});
 
 test('run_script enforces ApprovalFlow for gated catalog tools (reject blocks execution)', async () => {
   const {dir, sandbox} = tempSandbox();
@@ -424,6 +496,18 @@ test('run_script blocks fs.edit and sh under read-only policy', async () => {
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('a read-only file tool still needs session authorization in a script', async t => {
+  const {dir, sandbox} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const result = await runScriptTool().run(
+    {title: 'List files', code: 'return await fs.list(".");'},
+    {sandbox, signal: new AbortController().signal, onOutput: () => {}},
+  );
+
+  assert.equal(result.ok, false);
+  assert.match(result.output, /list_files requires approval/);
 });
 
 test('run_script returns partial logs on timeout, spills large outputs, and supports background scripts', async () => {

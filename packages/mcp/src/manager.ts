@@ -31,6 +31,11 @@ import {
 import {type JSONSchema7, jsonSchema} from 'ai';
 
 import {OAuthProvider, tokenProxyFetch} from './oauth.ts';
+import {
+  checkToolResponse,
+  TemporaryToolError,
+  withReadRetries,
+} from './read-retry.ts';
 
 const CONNECT_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 10 * 60_000;
@@ -391,7 +396,10 @@ const briefRefusals: typeof fetch = async (input, init) => {
   if (res.status < 400) return res;
   const text = await res.text().catch(() => '');
 
-  return new Response(describeRefusal(res, text), {
+  const message = describeRefusal(res, text);
+  checkToolResponse(res, init?.body, message);
+
+  return new Response(message, {
     status: res.status,
     statusText: res.statusText,
     headers: res.headers,
@@ -531,7 +539,10 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         };
       },
     },
-    run: (input, {signal, callId, subagent, askApproval, approvalScope}) =>
+    run: (
+      input,
+      {signal, callId, subagent, askApproval, approvalScope, steered},
+    ) =>
       callTool(
         conn,
         info.name,
@@ -541,6 +552,7 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         subagent,
         askApproval,
         approvalScope,
+        steered,
       ),
   };
 }
@@ -559,6 +571,7 @@ export async function callTool(
   subagent?: boolean,
   askApproval?: AskApprovalFn,
   approvalScope?: string,
+  steered?: () => boolean,
 ): Promise<ToolResult> {
   const active = conn.current?.() ?? conn;
   let client = active.client;
@@ -653,8 +666,17 @@ export async function callTool(
   let result: CallToolResult;
 
   try {
-    result = await invoke(client);
+    result = await withReadRetries(
+      active,
+      client,
+      tool,
+      signal,
+      invoke,
+      steered,
+    );
   } catch (err) {
+    // A parallel reconnect must not replay a failed write or reset the retry limit.
+    if (err instanceof TemporaryToolError || signal.aborted) throw err;
     const outcome = await recover(err);
     if (!outcome.ok) return outcome.failed;
     result = outcome.result;
@@ -716,8 +738,16 @@ export async function callToolRaw(
   let result: CallToolResult;
 
   try {
-    result = await invoke(client);
+    result = await withReadRetries(active, client, tool, signal, invoke);
   } catch (err) {
+    if (err instanceof TemporaryToolError || signal?.aborted) {
+      return {
+        ok: false,
+        text: '',
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+
     if ((active.state as Connection['state']) === 'needs-auth') {
       return {
         ok: false,

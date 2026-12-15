@@ -371,6 +371,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             }
           } else if (
             requireWriteAuth ||
+            // A read can still require approval for a path outside the workspace.
+            tool.policy.paths ||
             tool.policy.approval ||
             !tool.policy.readOnly
           ) {

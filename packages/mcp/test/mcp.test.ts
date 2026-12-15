@@ -12,7 +12,7 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {after, test} from 'node:test';
+import {after, test, type TestContext} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
 import {catalogTools, Session} from '@n8n-loop/core';
@@ -24,7 +24,7 @@ import {MockLanguageModelV4} from 'ai/test';
 import {expandConfig, readMcpFile, updateMcpFile} from '../src/config.ts';
 import {iconLinks, siteOf} from '../src/icons.ts';
 import {McpService, type SecretStore} from '../src/index.ts';
-import {callTool} from '../src/manager.ts';
+import {callTool, connectionTools} from '../src/manager.ts';
 import {
   abortableFetch,
   authKey,
@@ -381,12 +381,13 @@ const call = (toolName: string, input: object, id: string) =>
     },
   ]);
 
-const done = step([
-  {type: 'text-start', id: 't'},
-  {type: 'text-delta', id: 't', delta: 'Done.'},
-  {type: 'text-end', id: 't'},
-  {type: 'finish', usage, finishReason: {unified: 'stop', raw: 'end_turn'}},
-]);
+const done = () =>
+  step([
+    {type: 'text-start', id: 't'},
+    {type: 'text-delta', id: 't', delta: 'Done.'},
+    {type: 'text-end', id: 't'},
+    {type: 'finish', usage, finishReason: {unified: 'stop', raw: 'end_turn'}},
+  ]);
 
 test("a session reaches MCP tools through call_tool and asks before running ones that aren't read-only", async () => {
   const {dir, globalFile, service} = setup();
@@ -404,7 +405,7 @@ test("a session reaches MCP tools through call_tool and asks before running ones
         {namespace: 'fx', tool: 'mcp__fx__shout', arguments: '{"text":"b"}'},
         'c2',
       ),
-      done,
+      done(),
     ],
   });
 
@@ -466,6 +467,56 @@ test("a session reaches MCP tools through call_tool and asks before running ones
     ['mcp__fx__echo', {text: 'a'}],
     ['mcp__fx__shout', {text: 'b'}],
   ]);
+});
+
+test('only repeated reads from the same MCP server get a reference', async t => {
+  const {dir, globalFile, service} = setup();
+  writeJson(globalFile, {mcpServers: {a: server(), b: server()}});
+  const text = 'RECORD '.repeat(400);
+  const request = (namespace: string, tool: string, id: string) =>
+    call('call_tool', {namespace, tool, arguments: {text}}, id);
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      request('a', 'echo', 'first'),
+      request('b', 'echo', 'other'),
+      request('a', 'echo', 'again'),
+      request('a', 'shout', 'unmarked'),
+      request('a', 'shout', 'repeat'),
+      done(),
+    ],
+  });
+
+  const outputs: string[] = [];
+  const session = new Session({
+    model,
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: () => service.forSession(),
+    onEvent: e => {
+      if (e.type === 'tool.finished' && e.output) outputs.push(e.output);
+    },
+  });
+
+  t.after(() => session.dispose());
+  assert.equal((await session.run('Run the tools.')).status, 'completed');
+  assert.deepEqual(outputs, Array(5).fill(text));
+  const results = model.doStreamCalls
+    .at(-1)
+    ?.prompt.flatMap(m => (m.role === 'tool' ? m.content : []));
+
+  assert.equal(results?.length, 5);
+
+  for (const part of results ?? []) {
+    assert.equal(part.type, 'tool-result');
+    assert.equal(part.output.type, 'text');
+
+    if (part.toolCallId === 'again') {
+      assert.match(part.output.value, /toolCallId="first"/);
+    } else {
+      assert.equal(part.output.value, text);
+    }
+  }
 });
 
 test("find_tools gives schemas and the server's instructions once, and suggests names for unknown tools", async () => {
@@ -649,6 +700,206 @@ test('MCP image content blocks are passed through on ToolResult.images', async (
     assert.deepEqual(Buffer.from(result.images![0]!.data), pngBytes);
   } finally {
     http.close();
+  }
+});
+
+/** Use the real HTTP transport. The server fails the first calls for each key. */
+async function retryServer(t: TestContext, onFailure?: (key: string) => void) {
+  const calls = new Map<string, number>();
+  const http = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body || '{}');
+    if (msg.id === undefined) return res.writeHead(202).end();
+    let result: unknown;
+
+    if (msg.method === 'initialize') {
+      result = {
+        protocolVersion: '2025-06-18',
+        capabilities: {tools: {}},
+        serverInfo: {name: 'records', version: '1'},
+      };
+    } else if (msg.method === 'tools/list') {
+      result = {
+        tools: [
+          {name: 'read', annotations: {readOnlyHint: true}},
+          {name: 'write', annotations: {readOnlyHint: false}},
+          {name: 'unknown'},
+          {
+            name: 'conflict',
+            annotations: {readOnlyHint: true, destructiveHint: true},
+          },
+        ].map(tool => ({...tool, inputSchema: {type: 'object'}})),
+      };
+    } else {
+      const {key, failures, retryAfter} = msg.params.arguments;
+      const count = calls.get(key) ?? 0;
+      calls.set(key, count + 1);
+      const status = failures[count];
+
+      if (typeof status === 'number') {
+        if (retryAfter !== undefined) res.setHeader('Retry-After', retryAfter);
+        onFailure?.(key);
+
+        return res.writeHead(status).end('Temporary error');
+      }
+
+      const isError = status === 'text';
+      result = {
+        isError,
+        content: [{type: 'text', text: isError ? 'HTTP 503' : key}],
+      };
+    }
+
+    res
+      .writeHead(200, {'content-type': 'application/json'})
+      .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    http.close();
+  });
+
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+  const {globalFile, service} = setup();
+  writeJson(globalFile, {mcpServers: {records: {url}}});
+  const [conn] = await service.connections();
+  assert.ok(conn);
+
+  return {conn, service, calls};
+}
+
+test('agent and direct reads recover from temporary HTTP errors', async t => {
+  const {service, calls} = await retryServer(t);
+  const tools = catalogTools((await service.forSession()).deferred ?? []);
+  const call = tools.call_tool;
+  assert.ok(call);
+  const result = await call.run(
+    {
+      namespace: 'records',
+      tool: 'read',
+      arguments: {key: 'A', failures: [503, 502]},
+    },
+    {
+      sandbox: null as never,
+      signal: AbortSignal.timeout(5000),
+      onOutput: () => {},
+    },
+  );
+
+  assert.ok(result.ok);
+  assert.match(result.output, /A/);
+  assert.equal(calls.get('A'), 3);
+  const raw = await service.callToolRaw('records', 'read', {
+    key: 'B',
+    failures: [408, 504],
+  });
+
+  assert.equal(raw.text, 'B');
+  assert.equal(calls.get('B'), 3);
+});
+
+test('do not repeat writes, unmarked calls, permission errors or tool error text', async t => {
+  const {service, calls} = await retryServer(t);
+
+  for (const tool of ['write', 'unknown', 'conflict']) {
+    const result = await service.callToolRaw('records', tool, {
+      key: tool,
+      failures: [504],
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(calls.get(tool), 1);
+  }
+
+  for (const error of [403, 'text']) {
+    const key = String(error);
+    const result = await service.callToolRaw('records', 'read', {
+      key,
+      failures: [error],
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(calls.get(key), 1);
+  }
+});
+
+test('honor short server delays and stop on long, invalid or missing rate limits', async t => {
+  const {service, calls} = await retryServer(t);
+  const start = Date.now();
+  const ok = await service.callToolRaw('records', 'read', {
+    key: 'short',
+    failures: [429],
+    retryAfter: '1',
+  });
+
+  assert.equal(ok.text, 'short');
+  assert.ok(Date.now() - start >= 990);
+
+  for (const [status, retryAfter] of [
+    [429, '120'],
+    [429, 'bad'],
+    [429, undefined],
+    [503, '30'],
+  ] as const) {
+    const key = String(retryAfter);
+    const result = await service.callToolRaw('records', 'read', {
+      key,
+      failures: [status],
+      retryAfter,
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(calls.get(key), 1);
+  }
+});
+
+test('parallel reads share the retry limit and a new turn has a fresh limit', async t => {
+  const {conn, calls} = await retryServer(t);
+  const signal = AbortSignal.timeout(5000);
+  const read = (key: string) =>
+    callTool(conn, 'read', {key, failures: [503, 503, 503]}, signal);
+
+  const results = await Promise.allSettled([read('A'), read('B')]);
+  assert.ok(results.every(r => r.status === 'rejected'));
+  assert.deepEqual([...calls.values()].sort(), [2, 3]);
+  const result = await callTool(
+    conn,
+    'read',
+    {key: 'C', failures: [503]},
+    AbortSignal.timeout(5000),
+  );
+
+  assert.equal(result.output, 'C');
+});
+
+test('a cancellation or a new instruction stops the retry', async t => {
+  const controller = new AbortController();
+  let steered = false;
+  const {conn, calls} = await retryServer(t, key => {
+    if (key === 'cancel') controller.abort();
+    else steered = true;
+  });
+
+  const tools = connectionTools(conn);
+  const read = tools.read;
+  assert.ok(read);
+
+  for (const key of ['cancel', 'steer']) {
+    const pending = read.run(
+      {key, failures: [503]},
+      {
+        sandbox: null as never,
+        signal:
+          key === 'cancel' ? controller.signal : AbortSignal.timeout(5000),
+        onOutput: () => {},
+        steered: () => steered,
+      },
+    );
+
+    await assert.rejects(pending);
+    assert.equal(calls.get(key), 1);
   }
 });
 

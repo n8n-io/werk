@@ -26,14 +26,8 @@ import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
 import type {ApprovalItem} from './group-items';
+import {type Draft, type Row, rowsOf} from './question-rows';
 import type {Answer} from './transcript-reducer';
-
-/** What the user has filled in for one question so far. */
-interface Draft {
-  choices: string[];
-  text: string;
-  yes?: boolean;
-}
 
 const initialDraft = (q: Question): Draft => ({
   choices: [],
@@ -84,66 +78,6 @@ export function QuestionCard({
 
 /** How long a picked answer stays in view before the next question opens. */
 const ADVANCE_MS = 500;
-
-/** One row of the menu. */
-interface Row {
-  /**
-   * option: one of the question's options. yes, no: a confirm's two answers. own: the "Add …" row made from what's
-   * typed into the filter. added: the user's own answer to a pick-any question, once added.
-   */
-  kind: 'option' | 'yes' | 'no' | 'own' | 'added';
-  /** The option or the typed answer itself. */
-  value: string;
-  label: string;
-  description?: string;
-  recommended?: boolean;
-  selected: boolean;
-}
-
-/** A question's rows: its options narrowed by the filter, then the user's own answer, added or to add. */
-function rowsOf(q: Question, d: Draft, query: string): Row[] {
-  if (q.type === 'confirm')
-    return [true, false].map(yes => {
-      const label = q.labels?.[yes ? 0 : 1] ?? (yes ? 'Yes' : 'No');
-
-      return {
-        kind: yes ? 'yes' : 'no',
-        value: label,
-        label,
-        selected: d.yes === yes,
-      };
-    });
-  if (q.type !== 'choice') return [];
-
-  const typed = query.trim();
-  const lower = typed.toLowerCase();
-  const options = q.options ?? [];
-  const rows: Row[] = options
-    .filter(o => o.label.toLowerCase().includes(lower))
-    .map(o => ({
-      kind: 'option',
-      value: o.label,
-      label: o.label,
-      description: o.description,
-      recommended: o.label === q.recommended,
-      selected: d.choices.includes(o.label),
-    }));
-
-  const added = d.text.trim();
-
-  if (q.multiple && added)
-    rows.push({kind: 'added', value: added, label: added, selected: true});
-
-  if (typed && !options.some(o => o.label.toLowerCase() === lower))
-    rows.push({
-      kind: 'own',
-      value: typed,
-      label: `Add “${typed}”`,
-      selected: false,
-    });
-
-  return rows;
-}
 
 /** The description below the current row's label, else a quiet tag at its end. */
 function rowMeta(row: Row, current: boolean): string {
@@ -253,8 +187,9 @@ function Pending({
   const choose = (row: Row) => {
     if (row.kind === 'yes' || row.kind === 'no')
       return picked({yes: row.kind === 'yes'});
-    if (row.kind === 'added') return update(step, {text: ''});
+    if (row.kind === 'added' && many) return update(step, {text: ''});
     setQuery('');
+    if (row.kind === 'added') return picked({text: row.value, choices: []});
     if (row.kind === 'own')
       return many
         ? update(step, {text: row.value})

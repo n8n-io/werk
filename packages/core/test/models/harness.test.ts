@@ -5,6 +5,7 @@ import {STEERED} from '@n8n-loop/protocol';
 import type {ModelMessage, ToolSet} from 'ai';
 
 import {modelHarnessFor} from '../../src/index.ts';
+import {withContextState} from '../../src/intelligence/context/context-block.ts';
 import {
   composeModelHarness,
   type ModelHarnessLayer,
@@ -44,6 +45,67 @@ test('the base layer adds the cache key without overriding one already set', () 
       openai: {promptCacheKey: 'x', reasoningEffort: 'low'},
     },
   );
+});
+
+test('only supported OpenAI models get a workspace cache point', () => {
+  const prefix = '<context>\nProject rules';
+  const rest = '\n\nCurrent files\n</context>';
+  const user: ModelMessage = {
+    role: 'user',
+    content: [{type: 'text', text: prefix + rest}],
+  };
+
+  const history = [withContextState(user, {}, true, prefix.length)];
+  const original = structuredClone(history);
+  const openai = {adapter: 'openai', providerId: 'openai'} as const;
+
+  for (const modelId of ['gpt-5.6', 'gpt-5.10', 'gpt-6-mini']) {
+    const harness = modelHarnessFor({...openai, modelId});
+    const marked = harness.messages(history, call);
+    assert.deepEqual(marked[0]?.content, [
+      {
+        type: 'text',
+        text: prefix,
+        providerOptions: {openai: {promptCacheBreakpoint: {mode: 'explicit'}}},
+      },
+      {type: 'text', text: rest},
+    ]);
+
+    assert.deepEqual(harness.messages(marked, call), marked);
+    assert.deepEqual(history, original);
+  }
+
+  for (const config of [
+    {...openai, modelId: 'gpt-5.5'},
+    {...openai, modelId: 'unknown'},
+    {...openai, providerId: 'custom', modelId: 'gpt-6'},
+    {adapter: 'openai-compatible', providerId: 'bifrost', modelId: 'gpt-6'},
+  ] as const) {
+    assert.deepEqual(modelHarnessFor(config).messages(history, call), original);
+  }
+});
+
+test('the workspace cache ignores user markup and old or invalid history', () => {
+  const harness = modelHarnessFor({
+    adapter: 'anthropic',
+    providerId: 'anthropic',
+    modelId: 'claude',
+  });
+
+  const user: ModelMessage = {
+    role: 'user',
+    content: [{type: 'text', text: '<context>\nSome text\n</context>'}],
+  };
+
+  for (const first of [
+    user,
+    withContextState(user, {}, true),
+    withContextState(user, {}, false, 15),
+    withContextState(user, {}, true, 500),
+  ]) {
+    const history = [first];
+    assert.equal(harness.messages(history, call), history);
+  }
 });
 
 test('the memory policy runs through the layers', () => {

@@ -47,13 +47,21 @@ export interface ContextInputs {
   sections?: readonly PromptSection[];
   /** The tool catalog's namespaces; without them (e.g. for subagents) there's no catalog. */
   namespaces?: readonly CatalogEntry[];
+  hasRunScript?: boolean;
   /** The thread's commands running in the background; listed so the agent always has their ids. */
   jobs?: readonly Job[];
 }
 
 /** The context as it stands. Snapshots are only gathered when asked for, since they take a moment (git). */
 export async function buildContext(
-  {sandbox, policy, sections = [], namespaces, jobs = []}: ContextInputs,
+  {
+    sandbox,
+    policy,
+    sections = [],
+    namespaces,
+    hasRunScript,
+    jobs = [],
+  }: ContextInputs,
   {snapshots}: {snapshots: boolean},
 ): Promise<ContextSection[]> {
   const mounts = sandbox.mounts;
@@ -125,7 +133,7 @@ export async function buildContext(
   if (namespaces)
     out.push({
       title: TITLES.catalog,
-      body: catalogContext(namespaces),
+      body: catalogContext(namespaces, hasRunScript),
       kind: 'mcp',
     });
   const instructions = folders
@@ -153,7 +161,28 @@ export async function buildContext(
 
 const render = (s: {title: string; body: string}) => `# ${s.title}\n${s.body}`;
 
-/** The block that starts the first user message: everything, snapshots included. */
+/** Put the workspace rules and catalog before file lists, Git status and running jobs. */
+export function renderWorkspace(sections: readonly ContextSection[]): {
+  text: string;
+  prefixChars: number;
+} {
+  const shared: string[] = [];
+  const current: string[] = [];
+
+  for (const section of sections) {
+    const target =
+      section.snapshot || section.title === TITLES.jobs ? current : shared;
+
+    target.push(render(section));
+  }
+
+  const prefix = `<context>\n${shared.join('\n\n')}`;
+  const text = `${[prefix, ...current].join('\n\n')}\n</context>`;
+
+  return {text, prefixChars: prefix.length};
+}
+
+/** Include all sections and snapshots in their original order. */
 export function renderContext(sections: readonly ContextSection[]): string {
   return `<context>\n${sections.map(render).join('\n\n')}\n</context>`;
 }
@@ -270,13 +299,14 @@ export function stateOf(sections: readonly ContextSection[]): ContextState {
 }
 
 /**
- * Marks a user message as carrying the context as of `state`, alongside other marks (e.g. steering); `full` when it
- * told the whole context rather than a reminder of what changed.
+ * Keep the full context in one text part for history. Save its prefix length so
+ * request adapters can split it without parsing project files or user text.
  */
 export function withContextState(
   message: ModelMessage,
   state: ContextState,
   full = false,
+  prefixChars?: number,
 ): ModelMessage {
   const options = (message.providerOptions ?? {}) as Record<
     string,
@@ -291,6 +321,7 @@ export function withContextState(
         ...options.rokura,
         context: state,
         ...(full ? {contextFull: true} : {}),
+        ...(prefixChars ? {contextPrefixChars: prefixChars} : {}),
       },
     },
   } as ModelMessage;

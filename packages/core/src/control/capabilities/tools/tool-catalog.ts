@@ -104,6 +104,7 @@ export function catalogTools(
 - query, optionally with namespace: the tools that best match the keywords, e.g. "list open issues", best first.
 - pattern, optionally with namespace: tools whose name or description matches the regular expression (case-insensitive).
 A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The first lookup on a namespace also gives its instructions, when it has any.`,
+    readOnly: true,
     concurrent: true,
     schema: z.object({
       namespace: z
@@ -378,6 +379,11 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
           output: `${result.output}\n${schemaOf(target.tool)}`,
         });
       }
+
+      // Only the tool that ran can say if this call was a read.
+      const {readOnly, writes} = target.tool.policy;
+      if (readOnly && !writes)
+        return {...result, meta: {...result.meta, readOnly: true}};
 
       return result;
     },

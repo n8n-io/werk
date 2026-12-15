@@ -8,7 +8,7 @@ export interface ModelHarnessMatch {
   adapter?: ModelConfig['adapter'];
   providerId?: string;
   /** Tested against the model id sent to the provider, e.g. /^claude-/. */
-  model?: RegExp;
+  model?: RegExp | ((id: string) => boolean);
 }
 
 /** What a per-call hook knows about the call it shapes. */
@@ -133,6 +133,7 @@ export function matches(
 ): boolean {
   if (rule.adapter && rule.adapter !== config.adapter) return false;
   if (rule.providerId && rule.providerId !== config.providerId) return false;
+  if (typeof rule.model === 'function') return rule.model(config.modelId);
   if (rule.model && !rule.model.test(config.modelId)) return false;
 
   return true;

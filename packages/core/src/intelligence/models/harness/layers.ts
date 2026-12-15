@@ -2,6 +2,7 @@ import type {JSONObject} from '@ai-sdk/provider';
 
 import type {ModelConfig} from '../model-config.ts';
 import type {ModelHarnessLayer} from './harness.ts';
+import {markWorkspace} from './prompt-cache.ts';
 import {splitSteeredTurns} from './steer-turns.ts';
 import {wrapToolTextAsJson} from './tool-json.ts';
 import {moveToolMedia} from './tool-media.ts';
@@ -60,7 +61,10 @@ export const anthropic: ModelHarnessLayer = {
   }),
   // Keep steered user messages in their own `user` turn instead of letting @ai-sdk/anthropic merge them into the
   // preceding `tool_result` block, which causes Claude to skip replying and emit more silent tool calls.
-  messages: messages => splitSteeredTurns(messages),
+  messages: messages =>
+    markWorkspace(splitSteeredTurns(messages), {
+      anthropic: {cacheControl: {type: 'ephemeral'}},
+    }),
   // The tools and system prompt rarely change, so they get a cache point of their own that lasts an hour: after a
   // break longer than the conversation's 5 minutes, only the conversation is cached again. Hour-long points must come
   // before 5-minute ones, which the request-level point at the end always does.
@@ -83,6 +87,27 @@ export const openai: ModelHarnessLayer = {
     reasoning?.via === 'effort' && effort
       ? {...prev, openai: {...prev.openai, reasoningEffort: effort}}
       : prev,
+};
+
+// The native OpenAI API accepts explicit cache points from GPT-5.6.
+// https://developers.openai.com/api/docs/guides/prompt-caching/
+export const openaiWorkspace: ModelHarnessLayer = {
+  name: 'openai-workspace',
+  match: {
+    adapter: 'openai',
+    providerId: 'openai',
+    model(id) {
+      const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/.exec(id);
+      if (!version) return false;
+      const major = Number(version[1]);
+
+      return major > 5 || (major === 5 && Number(version[2]) >= 6);
+    },
+  },
+  messages: messages =>
+    markWorkspace(messages, {
+      openai: {promptCacheBreakpoint: {mode: 'explicit'}},
+    }),
 };
 
 export const google: ModelHarnessLayer = {

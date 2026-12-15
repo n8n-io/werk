@@ -25,6 +25,7 @@ import {
   type AgentRecord,
   type AgentToolsOptions,
   agentTools,
+  modelHarnessFor,
   Session,
 } from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
@@ -42,6 +43,7 @@ function setup(
     parentJobs?: Jobs;
     longRunning?: boolean;
     chooseModel?: AgentToolsOptions['chooseModel'];
+    modelHarness?: AgentToolsOptions['modelHarness'];
   } = {},
 ) {
   const {dir, sandbox: baseSandbox} = tempSandbox();
@@ -62,6 +64,7 @@ function setup(
   const session = new Session({
     id: 'thread-1',
     model,
+    modelHarness: extra.modelHarness,
     sandbox,
     ...(policy ? {policy} : {}),
     ...(parentJobs ? {jobs: parentJobs} : {}),
@@ -116,7 +119,17 @@ test('a subagent works in its own context and only its report reaches the parent
 
   // The parent's next call sees the report, not the file the child read.
   const parentPrompt = JSON.stringify(model.doStreamCalls[3]!.prompt);
+  assert.match(parentPrompt, /For follow-ups, use resume: \\"call-1\\"/);
   assert.match(parentPrompt, /login is defined at auth.ts:1/);
+  const report = events.find(
+    e => e.type === 'tool.finished' && e.callId === 'call-1',
+  );
+
+  assert.equal(
+    report?.type === 'tool.finished' && report.output,
+    'login is defined at auth.ts:1.',
+  );
+
   assert.doesNotMatch(parentPrompt, /export function login/);
 
   const types = events.map(e => e.type);
@@ -152,6 +165,92 @@ test('a subagent works in its own context and only its report reaches the parent
   assert.equal(record?.report, 'login is defined at auth.ts:1.');
   assert.equal(record?.model, 'Test Model');
   assert.ok(record && record.events.length > 0 && record.history.length === 4);
+});
+
+test('siblings reuse workspace rules and get their own file list and task', async () => {
+  const tasks = [
+    'Find login',
+    'Find logout',
+    'Find routes',
+    'Check login again',
+  ];
+
+  const {session, dir, store, model} = setup(
+    tasks.flatMap((task, i) => [
+      spawn('call-' + i, {task, ...(i === 3 ? {resume: 'call-0'} : {})}),
+      textStep('Report'),
+      textStep('Done'),
+    ]),
+    new MemoryAgentStore(),
+    undefined,
+    {
+      modelHarness: modelHarnessFor({
+        adapter: 'anthropic',
+        providerId: 'anthropic',
+        modelId: 'claude',
+      }),
+    },
+  );
+
+  const rules = path.join(dir, 'AGENTS.md');
+  writeFileSync(rules, 'Use the old routes.');
+
+  function parts(index: number) {
+    const user = model.doStreamCalls
+      .at(index)
+      ?.prompt.find(m => m.role === 'user');
+
+    assert.ok(user);
+
+    return user.content.map(part => {
+      assert.equal(part.type, 'text');
+
+      return part;
+    });
+  }
+
+  const children = [];
+
+  for (const [i, text] of tasks.entries()) {
+    if (i === 1) writeFileSync(path.join(dir, 'logout.ts'), '');
+    if (i === 2) writeFileSync(rules, 'Use the new routes.');
+    await session.handle({type: 'session.message', text});
+    // Each child makes one call before the parent replies.
+    const [prefix, snapshot, brief] = parts(-2);
+    assert.ok(prefix && snapshot && brief);
+    children.push({prefix, snapshot, brief});
+  }
+
+  const parent = parts(0);
+  assert.equal(parent.length, 2);
+  assert.equal(parent[0]?.providerOptions?.anthropic, undefined);
+  const [first, second, third, resumed] = children;
+  assert.ok(first && second && third && resumed);
+  assert.deepEqual(first.prefix.providerOptions?.anthropic, {
+    cacheControl: {type: 'ephemeral'},
+  });
+
+  assert.deepEqual(first.prefix, second.prefix);
+  assert.match(first.prefix.text, /Use the old routes/);
+  assert.doesNotMatch(first.prefix.text, /Top-level entries|Find login/);
+  assert.doesNotMatch(first.snapshot.text, /logout.ts/);
+  assert.match(second.snapshot.text, /logout.ts/);
+  assert.match(second.brief.text, /Find logout/);
+  assert.match(third.prefix.text, /Use the new routes/);
+  assert.doesNotMatch(third.prefix.text, /Use the old routes/);
+  assert.deepEqual(resumed, first);
+  assert.match(
+    JSON.stringify(model.doStreamCalls.at(-2)?.prompt.slice(2)),
+    /Use the new routes/,
+  );
+
+  const saved = store.load('call-0')?.history[0];
+  assert.ok(saved?.role === 'user' && Array.isArray(saved.content));
+  assert.equal(saved.content.length, 2);
+  assert.equal(saved.content[0]?.type, 'text');
+  assert.equal(saved.content[0].text, first.prefix.text + first.snapshot.text);
+  assert.equal(saved.content[0].providerOptions, undefined);
+  session.dispose();
 });
 
 test("a subagent asked to run on another model gets that model, effort and context window; the rest stay the thread's", async () => {
@@ -212,13 +311,31 @@ test('resuming a subagent that already finished returns its saved report without
   await session.handle({type: 'session.message', text: 'continue'});
 
   assert.equal(model.doStreamCalls.length, 2);
-  assert.match(
-    JSON.stringify(model.doStreamCalls[1]!.prompt),
-    /Saved findings\./,
-  );
+  const prompt = JSON.stringify(model.doStreamCalls[1]?.prompt);
+  assert.match(prompt, /Saved findings\./);
+  assert.match(prompt, /For follow-ups, use resume: \\"call-1\\"/);
 
   const started = events.find(e => e.type === 'agent.started');
   assert.equal(started?.type === 'agent.started' && started.resumed, true);
+});
+
+test('an unknown resume id tells the parent how to retry without starting a child', async () => {
+  const {model, events, session} = setup([
+    spawn('call-2', {task: 'Check logout', resume: 'PLACEHOLDER'}),
+    textStep('Done.'),
+  ]);
+
+  await session.handle({type: 'session.message', text: 'follow up'});
+
+  assert.equal(
+    events.some(e => e.type === 'agent.started'),
+    false,
+  );
+
+  assert.match(
+    JSON.stringify(model.doStreamCalls[1]?.prompt),
+    /no saved subagent .*PLACEHOLDER.*omit resume/,
+  );
 });
 
 test('an interrupted subagent resumes from its saved history', async () => {
@@ -977,6 +1094,11 @@ test('resuming a completed subagent with a new follow-up task runs against saved
   assert.equal(saved?.description, 'Check logout');
   assert.equal(saved?.report, 'No logout function exists in auth.ts.');
   assert.ok((saved?.history.length ?? 0) >= 4);
+
+  assert.match(
+    JSON.stringify(model.doStreamCalls[2]?.prompt),
+    /For follow-ups, use resume: \\"call-1\\"/,
+  );
 
   // Calling resume again with the same normalized follow-up task returns the updated cached report without running the child.
   await session.handle({type: 'session.message', text: 'repeat follow up'});

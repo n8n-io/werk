@@ -24,6 +24,7 @@ export const readFile = toolFromDef({
     'Read a file from the workspace. Text comes back as lines prefixed with 1-based line numbers; use offset/limit to ' +
     'page through large files. Images (PNG, JPEG, GIF, WebP) come back as the image itself, for you to look at. ' +
     'Other binary files are refused: inspect them with run_command instead.',
+  readOnly: true,
   concurrent: true,
   schema: z.object({
     path: z.string().describe('Workspace path of the file'),
