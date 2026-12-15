@@ -129,7 +129,8 @@ export function AppRail({
             aria-label="Workspaces"
             className={cn(
               'flex shrink-0 flex-col pt-1.5 pb-3 [background:transparent]',
-              showNames ? 'w-52 items-stretch px-2.5' : 'w-14 items-center',
+              'w-(--rail-width)',
+              showNames ? 'items-stretch px-2.5' : 'items-center',
             )}
           />
         }
