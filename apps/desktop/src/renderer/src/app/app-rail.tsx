@@ -501,30 +501,51 @@ function RailButton({
           </>
         )}
       </TooltipTrigger>
-      {(!showLabel || shortcut || status) && (
-        <TooltipContent
-          side="right"
-          sideOffset={8}
-          className="flex-col items-start gap-0.5 text-left"
-        >
-          {(!showLabel || shortcut) && (
-            <div className="flex items-center gap-2">
-              {!showLabel && <span>{label}</span>}
-              {shortcut && (
-                <kbd className="rounded-[3px] border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft">
-                  {shortcut}
-                </kbd>
-              )}
-            </div>
-          )}
-          {status && (
-            <div className="flex items-center gap-1.5 text-[11px] leading-3.5 font-normal text-muted-soft">
-              {dot && <span aria-hidden className={cn('shrink-0', dot)} />}
-              <span>{status}</span>
-            </div>
-          )}
-        </TooltipContent>
-      )}
+      <RailTooltip
+        label={showLabel ? undefined : label}
+        shortcut={shortcut}
+        status={status}
+        dot={dot}
+      />
     </Tooltip>
+  );
+}
+
+function RailTooltip({
+  label,
+  shortcut,
+  status,
+  dot,
+}: {
+  label?: string;
+  shortcut?: string;
+  status?: string;
+  dot?: string | null;
+}) {
+  if (!label && !shortcut && !status) return null;
+
+  return (
+    <TooltipContent
+      side="right"
+      sideOffset={8}
+      className="flex-col items-start gap-0.5 text-left"
+    >
+      {(label || shortcut) && (
+        <div className="flex items-center gap-2">
+          {label && <span>{label}</span>}
+          {shortcut && (
+            <kbd className="rounded-[3px] border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft">
+              {shortcut}
+            </kbd>
+          )}
+        </div>
+      )}
+      {status && (
+        <div className="flex items-center gap-1.5 text-[11px] leading-3.5 font-normal text-muted-soft">
+          {dot && <span aria-hidden className={cn('shrink-0', dot)} />}
+          <span>{status}</span>
+        </div>
+      )}
+    </TooltipContent>
   );
 }
