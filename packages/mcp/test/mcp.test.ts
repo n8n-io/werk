@@ -1392,29 +1392,37 @@ test('signing in again after a cancel before the sign-in page opens completes an
 
 test('the loopback callback refuses a sign-in that was cancelled', async () => {
   const callback = new OAuthCallbackServer();
-  const {redirectUrl: redirect} = await callback.reserve();
-  const other = callback.wait('other-state', 5_000);
-  const controller = new AbortController();
-  const waiting = assert.rejects(
-    callback.wait('cancelled-state', 5_000, controller.signal),
-    /cancelled/,
-  );
 
-  controller.abort();
-  await waiting;
-  assert.equal(
-    (await fetch(`${redirect}?state=cancelled-state&code=x`)).status,
-    404,
-  );
+  try {
+    const {redirectUrl: redirect} = await callback.reserve();
+    const closed = assert.rejects(
+      callback.wait('other-state', 5_000),
+      /cancelled/,
+    );
 
-  await assert.rejects(
-    callback.wait('late-state', 5_000, AbortSignal.abort()),
-    /cancelled/,
-  );
+    const controller = new AbortController();
+    const waiting = assert.rejects(
+      callback.wait('cancelled-state', 5_000, controller.signal),
+      /cancelled/,
+    );
 
-  const closed = assert.rejects(other, /cancelled/);
-  callback.close();
-  await closed;
+    controller.abort();
+    await waiting;
+    assert.equal(
+      (await fetch(`${redirect}?state=cancelled-state&code=x`)).status,
+      404,
+    );
+
+    await assert.rejects(
+      callback.wait('late-state', 5_000, AbortSignal.abort()),
+      /cancelled/,
+    );
+
+    callback.close();
+    await closed;
+  } finally {
+    callback.close();
+  }
 });
 
 test("cancelling one server's sign-in leaves another server's sign-in able to finish", async () => {
