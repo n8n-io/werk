@@ -15,6 +15,16 @@ export const gzipAsync = promisify(gzip);
 
 const SIGN_IN_TIMEOUT_MS = 3 * 60 * 1000;
 
+export class SignInCancelledError extends Error {
+  readonly byUser: boolean;
+
+  constructor(byUser = false) {
+    super('Sign-in cancelled.');
+    this.name = 'SignInCancelledError';
+    this.byUser = byUser;
+  }
+}
+
 export function base64url(buf: Buffer): string {
   return buf
     .toString('base64')
@@ -103,7 +113,9 @@ export function readGhToken(): Promise<string | null> {
 export function runLoopbackAuth(
   base: string,
   challenge: string,
-  onCancelHandle: (handle: {cancel: () => void} | undefined) => void,
+  onCancelHandle: (
+    handle: {cancel: (byUser?: boolean) => void} | undefined,
+  ) => void,
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     let settled = false;
@@ -151,7 +163,7 @@ export function runLoopbackAuth(
     }, SIGN_IN_TIMEOUT_MS);
 
     onCancelHandle({
-      cancel: () => finish(() => reject(new Error('Sign-in cancelled.'))),
+      cancel: byUser => finish(() => reject(new SignInCancelledError(byUser))),
     });
 
     server.on('error', err => finish(() => reject(err)));

@@ -79,6 +79,19 @@ export function UnexpectedSignOutDialog(): React.JSX.Element | null {
     }
   };
 
+  const cancelSignIn = async () => {
+    const api = local();
+    if (!api) return;
+    setError(null);
+
+    try {
+      const next = await api.accountCancelSignIn();
+      setAccountStatus(next);
+    } catch (err) {
+      setError(formatAccountError(err));
+    }
+  };
+
   const signInAgain = async () => {
     setBusy(true);
     setError(null);
@@ -173,6 +186,11 @@ export function UnexpectedSignOutDialog(): React.JSX.Element | null {
               }}
             >
               Go to sign-in
+            </Button>
+          )}
+          {isDesktop && accountStatus?.busy === 'signing-in' && (
+            <Button variant="outline" onClick={() => void cancelSignIn()}>
+              Cancel
             </Button>
           )}
           <Button disabled={busy} onClick={() => void signInAgain()}>

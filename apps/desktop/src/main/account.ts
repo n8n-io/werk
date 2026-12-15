@@ -20,6 +20,7 @@ import {
   readGhToken,
   runLoopbackAuth,
   sha256Hex,
+  SignInCancelledError,
 } from './account/oauth';
 import {
   clearPendingSync as clearPendingSyncFile,
@@ -73,7 +74,7 @@ export class AccountManager {
   private busy: AccountStatus['busy'] | undefined;
   private syncProgress: AccountSyncProgress | undefined;
   private error: string | undefined;
-  private activeSignIn: {cancel: () => void} | undefined;
+  private activeSignIn: {cancel: (byUser?: boolean) => void} | undefined;
   private authSyncAbort: AbortController | null = null;
   private bgSyncAbort: AbortController | null = null;
   private bgSyncPromise: Promise<void> | null = null;
@@ -367,6 +368,19 @@ export class AccountManager {
     return this.status();
   }
 
+  /** Cancels a sign-in that is waiting for the browser; does nothing when none is waiting. */
+  cancelSignIn(): AccountStatus {
+    const active = this.activeSignIn;
+    if (!active) return this.status();
+
+    this.busy = undefined;
+    this.error = undefined;
+    this.emit();
+    active.cancel(true);
+
+    return this.status();
+  }
+
   /** Measures the current size of local synced blob storage on disk. */
   async storageUsage(): Promise<StorageUsage> {
     return measureLocalStorage(this.dataDir());
@@ -510,6 +524,14 @@ export class AccountManager {
     } catch (err) {
       this.busy = undefined;
       this.syncProgress = undefined;
+
+      if (err instanceof SignInCancelledError && err.byUser) {
+        this.error = undefined;
+        this.emit();
+
+        return this.status();
+      }
+
       this.error = err instanceof Error ? err.message : String(err);
       this.emit();
       throw err;

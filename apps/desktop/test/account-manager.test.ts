@@ -973,3 +973,181 @@ test('handleUnauthorized ignores 500s and only signs out + sets unexpectedSignOu
     await srv.close();
   }
 });
+
+test('cancelSignIn while waiting for the browser resolves signIn signed out with no busy or error', async () => {
+  const {AccountManager} = await loadAccount();
+  const dir = makeTempDir();
+  const events: AccountStatus[] = [];
+  let opened = false;
+  let tokenCalls = 0;
+
+  const srv = await startFakeServer((req, res) => {
+    if (req.url === '/auth/token') tokenCalls += 1;
+    res.writeHead(200, {'content-type': 'application/json'});
+    res.end(JSON.stringify({ok: true}));
+  });
+
+  syncCalls.onOpenExternal = () => {
+    opened = true;
+  };
+
+  try {
+    const manager = new AccountManager(
+      () => dir,
+      s => events.push(s),
+    );
+
+    let onSignedInCalls = 0;
+    const signInPromise = manager.signIn(srv.url, {
+      beforeExportLocal: async () => {},
+      onSignedIn: async () => {
+        onSignedInCalls += 1;
+      },
+    });
+
+    await waitFor(() => opened);
+    assert.equal(manager.status().busy, 'signing-in');
+
+    const cancelled = manager.cancelSignIn();
+    assert.equal(cancelled.busy, undefined);
+    assert.equal(cancelled.error, undefined);
+    assert.equal(cancelled.signedIn, false);
+
+    const result = await signInPromise;
+    assert.equal(result.signedIn, false);
+    assert.equal(result.busy, undefined);
+    assert.equal(result.error, undefined);
+    assert.equal(manager.status().busy, undefined);
+    assert.equal(manager.status().error, undefined);
+    assert.equal(events.at(-1)?.busy, undefined);
+    assert.equal(events.at(-1)?.error, undefined);
+    assert.equal(onSignedInCalls, 0);
+    assert.equal(tokenCalls, 0);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('cancelSignIn when no sign-in is active changes nothing', async () => {
+  const {AccountManager} = await loadAccount();
+  const dir = makeTempDir();
+  const events: AccountStatus[] = [];
+
+  const manager = new AccountManager(
+    () => dir,
+    s => events.push(s),
+  );
+
+  const before = manager.status();
+  const result = manager.cancelSignIn();
+
+  assert.deepEqual(result, before);
+  assert.equal(events.length, 0);
+});
+
+test('signing in again after a cancel completes', async () => {
+  const {AccountManager} = await loadAccount();
+  const dir = makeTempDir();
+  let attempt = 0;
+
+  const srv = await startFakeServer((req, res) => {
+    res.writeHead(200, {'content-type': 'application/json'});
+
+    if (req.url === '/auth/token') {
+      res.end(
+        JSON.stringify({
+          token: 'tok-new',
+          account: {id: 'acc-2', email: 'new@example.com'},
+          session: {id: 'sess-2'},
+        }),
+      );
+
+      return;
+    }
+
+    res.end(JSON.stringify({ok: true}));
+  });
+
+  syncCalls.onOpenExternal = startUrl => {
+    attempt += 1;
+    if (attempt === 1) return;
+    const redirect = new URL(startUrl).searchParams.get('redirect');
+    assert.ok(redirect);
+    void fetch(`${redirect}?code=auth-code-123`).catch(() => {});
+  };
+
+  try {
+    const manager = new AccountManager(
+      () => dir,
+      () => {},
+    );
+
+    const hooks = {
+      beforeExportLocal: async () => {},
+      onSignedIn: async () => {},
+    };
+
+    const first = manager.signIn(srv.url, hooks);
+    await waitFor(() => attempt === 1);
+    manager.cancelSignIn();
+    assert.equal((await first).signedIn, false);
+
+    const second = await manager.signIn(srv.url, hooks);
+    assert.equal(second.signedIn, true);
+    assert.equal(second.account?.email, 'new@example.com');
+    assert.equal(second.error, undefined);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('a newer signIn replacing a waiting one still rejects the older attempt', async () => {
+  const {AccountManager} = await loadAccount();
+  const dir = makeTempDir();
+  let attempt = 0;
+
+  const srv = await startFakeServer((req, res) => {
+    res.writeHead(200, {'content-type': 'application/json'});
+    res.end(
+      JSON.stringify({
+        token: 'tok-new',
+        account: {id: 'acc-2', email: 'new@example.com'},
+        session: {id: 'sess-2'},
+      }),
+    );
+  });
+
+  syncCalls.onOpenExternal = startUrl => {
+    attempt += 1;
+    if (attempt === 1) return;
+    const redirect = new URL(startUrl).searchParams.get('redirect');
+    assert.ok(redirect);
+    void fetch(`${redirect}?code=auth-code-123`).catch(() => {});
+  };
+
+  try {
+    const manager = new AccountManager(
+      () => dir,
+      () => {},
+    );
+
+    const hooks = {
+      beforeExportLocal: async () => {},
+      onSignedIn: async () => {},
+    };
+
+    const first = manager.signIn(srv.url, hooks);
+    const firstOutcome = first.then(
+      () => 'resolved',
+      (err: Error) => err.message,
+    );
+
+    await waitFor(() => attempt === 1);
+
+    const second = await manager.signIn(srv.url, hooks);
+    assert.equal(second.signedIn, true);
+    assert.equal(await firstOutcome, 'Sign-in cancelled.');
+  } finally {
+    await srv.close();
+  }
+});

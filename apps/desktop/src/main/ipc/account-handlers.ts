@@ -13,6 +13,7 @@ type AccountHandlers = Pick<
   | 'accountSyncUpload'
   | 'accountSyncDownload'
   | 'accountCancelSync'
+  | 'accountCancelSignIn'
   | 'accountStorageUsage'
   | 'accountOptimizeStorage'
   | 'syncGhToken'
@@ -77,6 +78,10 @@ export function accountHandlers(
 
     accountCancelSync() {
       return account.cancelSync();
+    },
+
+    accountCancelSignIn() {
+      return account.cancelSignIn();
     },
 
     accountStorageUsage() {

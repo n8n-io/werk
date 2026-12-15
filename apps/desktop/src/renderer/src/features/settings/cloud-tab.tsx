@@ -340,6 +340,19 @@ function DesktopAccountSection() {
     }
   };
 
+  const cancelSignIn = async () => {
+    const api = local();
+    if (!api) return;
+    setError(null);
+
+    try {
+      const next = await api.accountCancelSignIn();
+      setAccountStatus(next);
+    } catch (err) {
+      setError(formatAccountError(err));
+    }
+  };
+
   const optimizeStorage = async () => {
     const api = local();
     if (!api) return;
@@ -595,6 +608,16 @@ function DesktopAccountSection() {
                 <Loader2Icon size={13} className="animate-spin" />
                 {status.busy === 'signing-in' ? 'Waiting…' : 'Syncing…'}
               </span>
+              {status.busy === 'signing-in' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-3"
+                  onClick={() => void cancelSignIn()}
+                >
+                  Cancel
+                </Button>
+              )}
               {status.busy === 'uploading' && (
                 <Button
                   size="sm"
