@@ -148,6 +148,7 @@ import type {
   DevDataState,
   FileDiff,
   GhTokenSyncResult,
+  TerminalAppearance,
   StorageOptimizeResult,
   StorageUsage,
   GitJobOutcome,
@@ -914,6 +915,7 @@ export const invokes = {
   ),
   /** Font families installed on this machine, with monospace ones flagged. */
   listInstalledFonts: returns<InstalledFont[]>()(none),
+  terminalAppearance: returns<TerminalAppearance | null>()(none),
   /** Every built-in browser tab open, in every thread, with its page. */
   browserTabs: returns<BrowserTab[]>()(none),
   /** Opens an empty browser tab in a thread and returns it. */

@@ -38,3 +38,5 @@ export {
   writeSyncBlob,
 } from './data/sync.ts';
 export {EAGER_BLOB_PREFIXES} from './data/blob-sync.ts';
+export {parseJsonc} from './import-sources.ts';
+export {parse as parseToml} from 'smol-toml';

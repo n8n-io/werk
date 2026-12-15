@@ -1,6 +1,8 @@
 import type {IMarker, Terminal} from '@xterm/xterm';
 import {useSyncExternalStore} from 'react';
 
+import {getTerminalSettings} from '../../lib/terminal-settings';
+
 /** Max decoded clipboard write size accepted from OSC 52 (256 KB). */
 const MAX_OSC52_BYTES = 256 * 1024;
 
@@ -120,6 +122,7 @@ export function registerTerminalOscHandlers(
   const markers: IMarker[] = [];
 
   const off52 = terminal.parser.registerOscHandler(52, data => {
+    if (!getTerminalSettings().allowOsc52) return true;
     const text = parseOsc52(data);
 
     if (text !== null && navigator.clipboard?.writeText) {
@@ -171,8 +174,10 @@ export function registerTerminalOscHandlers(
       if (direction < 0) {
         // Jump to the nearest prompt strictly above the current viewport top.
         for (let i = lines.length - 1; i >= 0; i--) {
-          if (lines[i]! < currentTop) {
-            terminal.scrollToLine(lines[i]!);
+          const line = lines[i];
+
+          if (line !== undefined && line < currentTop) {
+            terminal.scrollToLine(line);
 
             return true;
           }
@@ -182,9 +187,9 @@ export function registerTerminalOscHandlers(
       }
 
       // Jump to the nearest prompt strictly below the current viewport top.
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i]! > currentTop) {
-          terminal.scrollToLine(lines[i]!);
+      for (const line of lines) {
+        if (line > currentTop) {
+          terminal.scrollToLine(line);
 
           return true;
         }

@@ -1,28 +1,30 @@
 import {HOST_TERMINAL_PREFIX} from '@n8n-loop/protocol/host-api/capabilities';
 import type {TerminalSnapshot} from '@n8n-loop/protocol/host-api/types';
 import {FitAddon} from '@xterm/addon-fit';
-import {ImageAddon} from '@xterm/addon-image';
-import {LigaturesAddon} from '@xterm/addon-ligatures';
 import {SearchAddon} from '@xterm/addon-search';
 import {Unicode11Addon} from '@xterm/addon-unicode11';
 import {WebLinksAddon} from '@xterm/addon-web-links';
-import {WebglAddon} from '@xterm/addon-webgl';
 
 import '@xterm/xterm/css/xterm.css';
 import {Terminal} from '@xterm/xterm';
-import {useEffect, useRef, useState, useLayoutEffect} from 'react';
+import {
+  type ReactElement,
+  useEffect,
+  useRef,
+  useState,
+  useLayoutEffect,
+} from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';
 import {host as rokura, terminals} from '@/lib/host';
-import {
-  getTerminalSettings,
-  subscribeTerminalSettings,
-} from '@/lib/terminal-settings';
+import {subscribeTerminalSettings} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
+import {installTerminalInteraction} from './terminal-interaction';
 import {createFileLinkProvider, openTerminalUrl} from './terminal-links';
 import {registerTerminalOscHandlers} from './terminal-osc';
+import {installTerminalRendering} from './terminal-rendering';
 import {TerminalSearchBar} from './terminal-search';
 import {terminalOptions} from './xterm-style';
 
@@ -54,7 +56,8 @@ export function TerminalView({
   active: boolean;
   /** It has the keyboard too: with the thread area split, a terminal in another pane doesn't. */
   focused: boolean;
-}) {
+}): ReactElement {
+  const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const {openFile} = useArtifacts();
@@ -69,12 +72,13 @@ export function TerminalView({
 
   useEffect(() => {
     const el = host.current;
+    const surface = frame.current;
     // The host's shells are on cloud machines; the rest are this computer's, which only the desktop app has.
     const api = terminals(
       id.startsWith(HOST_TERMINAL_PREFIX) ? 'cloud' : 'local',
     );
 
-    if (!el || !api) return;
+    if (!el || !surface || !api) return;
     const mac = isMacPlatform();
     const t = new Terminal(terminalOptions());
 
@@ -96,57 +100,9 @@ export function TerminalView({
     t.loadAddon(search);
     setSearchAddon(search);
 
-    // Inline Sixel and iTerm2 images with bounded memory limits.
-    try {
-      const image = new ImageAddon({
-        storageLimit: 64,
-        pixelLimit: 4096 * 4096,
-      });
-
-      t.loadAddon(image);
-    } catch {
-      // Non-fatal if image addon fails in restricted environments.
-    }
-
     t.open(el);
-
-    // Load ligatures before WebGL so fontFeatureSettings applies to the WebGL glyph atlas.
-    let ligaturesAddon: LigaturesAddon | null = null;
-    let ligaturesEnabled = getTerminalSettings().ligatures;
-
-    const loadLigatures = () => {
-      try {
-        const addon = new LigaturesAddon();
-        t.loadAddon(addon);
-        ligaturesAddon = addon;
-      } catch {
-        ligaturesAddon = null;
-      }
-    };
-
-    if (ligaturesEnabled) loadLigatures();
-
-    // Drawn on the GPU: the default DOM renderer lays out every changed row as elements, which a busy shell makes the
-    // most expensive thing on screen. A browser allows only a few GL contexts at once, so it falls back to the DOM
-    // renderer when this one's taken away or can't be made.
-    let webgl: WebglAddon | null = null;
-
-    const mountWebgl = () => {
-      try {
-        const addon = new WebglAddon();
-        addon.onContextLoss(() => {
-          addon.dispose();
-          if (webgl === addon) webgl = null;
-        });
-
-        t.loadAddon(addon);
-        webgl = addon;
-      } catch {
-        webgl = null;
-      }
-    };
-
-    mountWebgl();
+    const rendering = installTerminalRendering(t, surface);
+    const offInteraction = installTerminalInteraction(t, el);
 
     const fileLinkDisposable = t.registerLinkProvider(
       createFileLinkProvider(t, mac, path => openFileRef.current?.(path)),
@@ -156,20 +112,6 @@ export function TerminalView({
 
     term.current = t;
     let disposed = false;
-
-    const flushGlyphAtlas = () => {
-      if (disposed) return;
-      webgl?.clearTextureAtlas();
-      if (t.rows > 0) t.refresh(0, t.rows - 1);
-    };
-
-    // Bundled Symbols Nerd Font Mono loads asynchronously on first paint; flush the WebGL glyph atlas once ready.
-    const fonts = document.fonts;
-
-    if (fonts) {
-      void fonts.ready.then(flushGlyphAtlas);
-      fonts.addEventListener('loadingdone', flushGlyphAtlas);
-    }
 
     // Nothing is written until the screen has its real size: output is laid out for the width the shell was told,
     // and replaying it at xterm's default 80 columns wraps it differently. zsh's missing-newline mark (an inverted
@@ -214,37 +156,18 @@ export function TerminalView({
     const applyLook = () => {
       if (disposed) return;
       const next = terminalOptions();
-      const nextLigatures = getTerminalSettings().ligatures;
       const metricsChanged =
         t.options.fontFamily !== next.fontFamily ||
         t.options.fontSize !== next.fontSize ||
+        t.options.fontWeight !== next.fontWeight ||
+        t.options.fontWeightBold !== next.fontWeightBold ||
         t.options.lineHeight !== next.lineHeight;
 
-      t.options.theme = next.theme;
-      t.options.fontFamily = next.fontFamily;
-      t.options.fontSize = next.fontSize;
-      t.options.lineHeight = next.lineHeight;
-      t.options.cursorStyle = next.cursorStyle;
-      t.options.cursorBlink = next.cursorBlink;
-      t.options.macOptionIsMeta = next.macOptionIsMeta;
-      t.options.scrollback = next.scrollback;
-
-      if (nextLigatures !== ligaturesEnabled) {
-        ligaturesEnabled = nextLigatures;
-        ligaturesAddon?.dispose();
-        ligaturesAddon = null;
-        if (ligaturesEnabled) loadLigatures();
-
-        // Reactivate WebGL so the updated fontFeatureSettings takes effect in the texture atlas.
-        if (webgl) {
-          webgl.dispose();
-          webgl = null;
-          mountWebgl();
-        }
-      }
+      t.options = next;
+      rendering.update();
 
       if (metricsChanged) {
-        webgl?.clearTextureAtlas();
+        rendering.refresh();
         resize();
       }
     };
@@ -335,7 +258,8 @@ export function TerminalView({
 
     return () => {
       disposed = true;
-      fonts?.removeEventListener('loadingdone', flushGlyphAtlas);
+      offInteraction();
+      rendering.dispose();
       observer.disconnect();
       offTheme();
       offSettings();
@@ -354,17 +278,16 @@ export function TerminalView({
     if (focused) term.current?.focus();
   }, [focused]);
 
-  // The padding lines the text up with the title bar's breadcrumb. It sits on an outer box: the fit addon sizes the
-  // terminal to its parent's full box, padding included, so padding on the host would make it overflow, bring up the
-  // window's scrollbar, refit, and flicker.
+  // Keep padding outside the host. The fit add-on uses the full size of the host.
   return (
     <div
-      className={cn(
-        'absolute inset-0 bg-code-bg pt-1 pr-3 pb-3 pl-5',
-        !active && 'hidden',
-      )}
+      ref={frame}
+      className={cn('absolute inset-0 bg-code-bg', !active && 'hidden')}
     >
-      <div ref={host} className="size-full overflow-hidden" />
+      <div
+        ref={host}
+        className="size-full overflow-hidden data-hide-pointer:cursor-none data-hide-pointer:**:cursor-none!"
+      />
       <TerminalSearchBar
         addon={searchAddon}
         open={searchOpen}

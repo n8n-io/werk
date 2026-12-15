@@ -31,6 +31,7 @@ const LOCAL_ONLY_INVOKES = [
   'terminalShellConfig',
   'setTerminalShellConfig',
   'listInstalledFonts',
+  'terminalAppearance',
   'browserTabs',
   'browserOpen',
   'browserClose',

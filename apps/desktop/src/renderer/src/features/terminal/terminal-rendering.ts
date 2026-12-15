@@ -1,0 +1,113 @@
+import {ImageAddon} from '@xterm/addon-image';
+import {LigaturesAddon} from '@xterm/addon-ligatures';
+import {WebglAddon} from '@xterm/addon-webgl';
+import type {Terminal} from '@xterm/xterm';
+
+import {
+  getTerminalSettings,
+  type TerminalSettings,
+} from '@/lib/terminal-settings';
+
+interface TerminalRendering {
+  update: () => void;
+  refresh: () => void;
+  dispose: () => void;
+}
+
+/** The preview and terminal tabs use the same fonts, padding and renderer. */
+export function installTerminalRendering(
+  terminal: Terminal,
+  frame: HTMLElement,
+  preview = false,
+): TerminalRendering {
+  let previous: TerminalSettings | undefined;
+  let ligatures: LigaturesAddon | undefined;
+  let webgl: WebglAddon | undefined;
+  let images: ImageAddon | undefined;
+  let disposed = false;
+
+  const refresh = () => {
+    if (disposed) return;
+    webgl?.clearTextureAtlas();
+    if (terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
+  };
+
+  const update = () => {
+    const next = getTerminalSettings();
+    frame.style.backgroundColor = terminal.options.theme?.background ?? '';
+    frame.style.padding = `${next.paddingY}px ${next.paddingX}px`;
+
+    // Load ligatures before WebGL builds its glyph cache. Keep the DOM renderer if WebGL fails.
+    if (
+      previous?.ligatures !== next.ligatures ||
+      previous?.gpuAcceleration !== next.gpuAcceleration
+    ) {
+      webgl?.dispose();
+      webgl = undefined;
+      ligatures?.dispose();
+      ligatures = undefined;
+
+      if (next.ligatures) {
+        try {
+          const addon = new LigaturesAddon();
+          terminal.loadAddon(addon);
+          ligatures = addon;
+        } catch {
+          // The font can still display separate characters.
+        }
+      }
+
+      if (next.gpuAcceleration) {
+        try {
+          const addon = new WebglAddon();
+          addon.onContextLoss(() => {
+            addon.dispose();
+            if (webgl === addon) webgl = undefined;
+          });
+
+          terminal.loadAddon(addon);
+          webgl = addon;
+        } catch {
+          // A window can have a limited number of WebGL contexts.
+        }
+      }
+    }
+
+    if (!preview && previous?.inlineImages !== next.inlineImages) {
+      images?.dispose();
+      images = undefined;
+
+      if (next.inlineImages) {
+        try {
+          const addon = new ImageAddon({
+            storageLimit: 64,
+            pixelLimit: 4096 * 4096,
+          });
+
+          terminal.loadAddon(addon);
+          images = addon;
+        } catch {
+          // A restricted renderer can still display text.
+        }
+      }
+    }
+
+    previous = next;
+  };
+
+  update();
+  // The first prompt can appear before the bundled Nerd Font is ready.
+  const fonts = document.fonts;
+  void fonts?.ready.then(refresh);
+  fonts?.addEventListener('loadingdone', refresh);
+
+  return {
+    update,
+    refresh,
+    dispose() {
+      disposed = true;
+      fonts?.removeEventListener('loadingdone', refresh);
+      // Terminal.dispose() also disposes the active add-ons.
+    },
+  };
+}

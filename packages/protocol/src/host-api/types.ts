@@ -958,6 +958,22 @@ export interface InstalledFont {
   monospace: boolean;
 }
 
+/** Local terminal appearance. Do not send commands or profile contents to the renderer. */
+export interface TerminalAppearance {
+  source?: string;
+  paddingX?: number;
+  paddingY?: number;
+  fontWeight?: number;
+  minimumContrastRatio?: number;
+  hidePointer?: boolean;
+  fontFamily?: string;
+  fontSize?: number;
+  lineHeight?: number;
+  cursorStyle?: 'bar' | 'block' | 'underline';
+  cursorBlink?: boolean;
+  colors?: Record<string, string>;
+}
+
 /** Local shell configuration for desktop terminal tabs, persisted on this machine. */
 export interface TerminalShellConfig {
   /** Shell executable path; empty string uses the system default ($SHELL / COMSPEC). */

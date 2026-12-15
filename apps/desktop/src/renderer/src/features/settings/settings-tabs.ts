@@ -31,10 +31,9 @@ export const SETTINGS_TABS = [
     id: 'terminal',
     label: 'Terminal',
     icon: TerminalIcon,
-    blurb:
-      'Fonts, cursor, shell, and startup environment for embedded terminal tabs.',
+    blurb: 'Colors, fonts, rendering, and shell settings for terminal tabs.',
     keywords:
-      'terminal font nerd font family size line height cursor blink shell zsh bash fish startup command env environment scrollback option meta',
+      'terminal automatic ghostty iterm2 kitty alacritty wezterm theme colors padding contrast rendering bold weight gpu images clipboard copy paste osc 52 mouse pointer scrolling font nerd font family size line height cursor blink shell zsh bash fish startup command env environment scrollback option meta',
   },
   {
     id: 'models',

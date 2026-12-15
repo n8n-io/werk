@@ -1,10 +1,16 @@
 import type {ITerminalOptions, ITheme} from '@xterm/xterm';
 
-import {cssColor, terminalFont} from '@/lib/code-style';
+import {
+  presetColors,
+  isLightTerminal,
+  type TerminalTheme,
+} from '../../../../shared/terminal-themes';
+import {cssColor, terminalFont} from '../../lib/code-style';
 import {
   getTerminalSettings,
   resolveTerminalFontFamily,
-} from '@/lib/terminal-settings';
+} from '../../lib/terminal-settings';
+import {getColorMode} from '../../lib/theme';
 
 /**
  * The code surface's colours, so the terminal reads like the app's other code views. Opaque on purpose: xterm's
@@ -40,19 +46,21 @@ function codeTerminalTheme(): ITheme {
   };
 }
 
-/**
- * The look every xterm in the app shares, the Terminal tab and the transcript's run_command calls alike: the active
- * theme's terminal/code tokens with any user overrides from Settings -> Terminal layered on top.
- */
-export function terminalLook(): Pick<
-  ITerminalOptions,
-  | 'allowProposedApi'
-  | 'fontFamily'
-  | 'fontSize'
-  | 'lineHeight'
-  | 'minimumContrastRatio'
-  | 'theme'
-> {
+type TerminalLook = Required<
+  Pick<
+    ITerminalOptions,
+    | 'allowProposedApi'
+    | 'fontFamily'
+    | 'fontSize'
+    | 'fontWeight'
+    | 'lineHeight'
+    | 'minimumContrastRatio'
+    | 'theme'
+  >
+>;
+
+/** Command output in chat follows the code theme. Terminal tabs can use it too. */
+export function terminalLook(): TerminalLook {
   const theme = terminalFont();
   const user = getTerminalSettings();
 
@@ -60,37 +68,72 @@ export function terminalLook(): Pick<
     allowProposedApi: true,
     fontFamily: resolveTerminalFontFamily(user.fontFamily, theme.family),
     fontSize: user.fontSize ?? theme.size,
+    fontWeight: 'normal',
     lineHeight: user.lineHeight ?? theme.lineHeight / theme.size,
     minimumContrastRatio: 4.5,
     theme: codeTerminalTheme(),
   };
 }
 
-/** Full xterm options for interactive Terminal tabs: `terminalLook()` plus cursor and behavior preferences. */
-export function terminalOptions(): Pick<
-  ITerminalOptions,
-  | 'allowProposedApi'
-  | 'fontFamily'
-  | 'fontSize'
-  | 'lineHeight'
-  | 'minimumContrastRatio'
-  | 'theme'
-  | 'cursorStyle'
-  | 'cursorBlink'
-  | 'macOptionClickForcesSelection'
-  | 'macOptionIsMeta'
-  | 'scrollOnUserInput'
-  | 'scrollback'
-> {
+const TERMINAL_FONTS =
+  '"SF Mono", Menlo, Monaco, "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono", "Symbols Nerd Font Mono", "MesloLGS Nerd Font", "JetBrainsMono Nerd Font", "Hack Nerd Font", monospace';
+
+function terminalPreset(name: Exclude<TerminalTheme, 'loop'>): TerminalLook {
   const user = getTerminalSettings();
+  const theme = presetColors(name, user.colors);
 
   return {
-    ...terminalLook(),
+    allowProposedApi: true,
+    fontFamily: resolveTerminalFontFamily(user.fontFamily, TERMINAL_FONTS),
+    fontSize: user.fontSize ?? 14,
+    fontWeight: 500,
+    lineHeight: user.lineHeight ?? 1,
+    minimumContrastRatio: isLightTerminal(theme.background) ? 4.5 : 3,
+    theme,
+  };
+}
+
+type TerminalOptions = TerminalLook &
+  Required<
+    Pick<
+      ITerminalOptions,
+      | 'fontWeightBold'
+      | 'drawBoldTextInBrightColors'
+      | 'scrollSensitivity'
+      | 'fastScrollSensitivity'
+      | 'cursorStyle'
+      | 'cursorBlink'
+      | 'macOptionClickForcesSelection'
+      | 'macOptionIsMeta'
+      | 'scrollOnUserInput'
+      | 'scrollback'
+    >
+  >;
+
+export function terminalOptions(): TerminalOptions {
+  const user = getTerminalSettings();
+
+  const name =
+    user.lightTheme && getColorMode() === 'light'
+      ? user.lightTheme
+      : user.theme;
+
+  const look = name === 'loop' ? terminalLook() : terminalPreset(name);
+
+  return {
+    ...look,
+    fontWeight: user.fontWeight ?? look.fontWeight,
+    fontWeightBold: user.fontWeightBold,
+    drawBoldTextInBrightColors: user.drawBoldTextInBrightColors,
+    minimumContrastRatio:
+      user.minimumContrastRatio ?? look.minimumContrastRatio,
     cursorStyle: user.cursorStyle,
     cursorBlink: user.cursorBlink,
     macOptionClickForcesSelection: true,
     macOptionIsMeta: user.macOptionIsMeta,
-    scrollOnUserInput: true,
+    scrollSensitivity: user.scrollSensitivity,
+    fastScrollSensitivity: user.fastScrollSensitivity,
+    scrollOnUserInput: user.scrollOnUserInput,
     scrollback: user.scrollback,
   };
 }

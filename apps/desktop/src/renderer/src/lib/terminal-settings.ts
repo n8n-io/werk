@@ -1,9 +1,35 @@
+import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
 import {useSyncExternalStore} from 'react';
+
+import {
+  GHOSTTY_DARK,
+  isTerminalTheme,
+  type TerminalTheme,
+} from '../../../shared/terminal-themes';
 
 export type TerminalCursorStyle = 'bar' | 'block' | 'underline';
 
+function normalizeColors(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const colors: Record<string, string> = {};
+
+  for (const [name, value] of Object.entries(raw)) {
+    if (
+      Object.hasOwn(GHOSTTY_DARK, name) &&
+      typeof value === 'string' &&
+      /^#[0-9a-f]{6}$/i.test(value)
+    )
+      colors[name] = value;
+  }
+
+  return Object.keys(colors).length ? colors : null;
+}
+
 /** Device-local appearance and behavior settings for embedded xterm terminals. */
 export interface TerminalSettings {
+  theme: TerminalTheme;
+  lightTheme: TerminalTheme | null;
+  colors: Record<string, string> | null;
   /** Custom font family (e.g. a Nerd Font); empty string follows the active theme. */
   fontFamily: string;
   /** Font size in px; null follows the active theme. */
@@ -12,6 +38,22 @@ export interface TerminalSettings {
   lineHeight: number | null;
   /** Enable OpenType coding ligatures (e.g. =>, !==) when the chosen font supports them. */
   ligatures: boolean;
+  fontWeight: number | null;
+  fontWeightBold: number;
+  paddingX: number;
+  paddingY: number;
+  minimumContrastRatio: number | null;
+  drawBoldTextInBrightColors: boolean;
+  gpuAcceleration: boolean;
+  inlineImages: boolean;
+  copyOnSelect: boolean;
+  trimGutter: boolean;
+  rightClickPaste: boolean;
+  allowOsc52: boolean;
+  hidePointer: boolean;
+  scrollOnUserInput: boolean;
+  scrollSensitivity: number;
+  fastScrollSensitivity: number;
   cursorStyle: TerminalCursorStyle;
   cursorBlink: boolean;
   macOptionIsMeta: boolean;
@@ -19,10 +61,29 @@ export interface TerminalSettings {
 }
 
 const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
+  theme: 'auto',
+  lightTheme: null,
+  colors: null,
   fontFamily: '',
   fontSize: null,
   lineHeight: null,
   ligatures: true,
+  fontWeight: null,
+  fontWeightBold: 700,
+  paddingX: 16,
+  paddingY: 12,
+  minimumContrastRatio: null,
+  drawBoldTextInBrightColors: true,
+  gpuAcceleration: true,
+  inlineImages: true,
+  copyOnSelect: false,
+  trimGutter: true,
+  rightClickPaste: false,
+  allowOsc52: true,
+  hidePointer: false,
+  scrollOnUserInput: true,
+  scrollSensitivity: 1.15,
+  fastScrollSensitivity: 5,
   cursorStyle: 'block',
   cursorBlink: true,
   macOptionIsMeta: true,
@@ -93,74 +154,146 @@ export function resolveTerminalFontFamily(
   return appendNerdFontFallback(`"${escaped}", ${fallback}`);
 }
 
-function clamp(n: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, n));
+function numberInRange<T extends number | null>(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: T,
+  precision = 1,
+): number | T {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+
+  return (
+    Math.round(Math.min(max, Math.max(min, value)) * precision) / precision
+  );
 }
 
 export function normalizeTerminalSettings(
   raw: Record<string, unknown>,
 ): TerminalSettings {
-  const fontFamily =
-    typeof raw.fontFamily === 'string'
-      ? raw.fontFamily.trim().slice(0, 300)
-      : DEFAULT_TERMINAL_SETTINGS.fontFamily;
+  const defaults = DEFAULT_TERMINAL_SETTINGS;
+  const colors = normalizeColors(raw.colors);
 
-  const fontSize =
-    typeof raw.fontSize === 'number' && Number.isFinite(raw.fontSize)
-      ? Math.round(clamp(raw.fontSize, 10, 24))
-      : null;
-
-  const lineHeight =
-    typeof raw.lineHeight === 'number' && Number.isFinite(raw.lineHeight)
-      ? Math.round(clamp(raw.lineHeight, 1.0, 2.2) * 100) / 100
-      : null;
-
-  const ligatures =
-    typeof raw.ligatures === 'boolean'
-      ? raw.ligatures
-      : DEFAULT_TERMINAL_SETTINGS.ligatures;
-
-  const cursorStyle = isTerminalCursorStyle(raw.cursorStyle)
-    ? raw.cursorStyle
-    : DEFAULT_TERMINAL_SETTINGS.cursorStyle;
-
-  const cursorBlink =
-    typeof raw.cursorBlink === 'boolean'
-      ? raw.cursorBlink
-      : DEFAULT_TERMINAL_SETTINGS.cursorBlink;
-
-  const macOptionIsMeta =
-    typeof raw.macOptionIsMeta === 'boolean'
-      ? raw.macOptionIsMeta
-      : DEFAULT_TERMINAL_SETTINGS.macOptionIsMeta;
-
-  const scrollback =
-    typeof raw.scrollback === 'number' && Number.isFinite(raw.scrollback)
-      ? Math.round(clamp(raw.scrollback, 500, 100_000))
-      : DEFAULT_TERMINAL_SETTINGS.scrollback;
+  const flag = (key: keyof TerminalSettings) =>
+    typeof raw[key] === 'boolean' ? raw[key] : defaults[key] === true;
 
   return {
-    fontFamily,
-    fontSize,
-    lineHeight,
-    ligatures,
-    cursorStyle,
-    cursorBlink,
-    macOptionIsMeta,
-    scrollback,
+    theme: isTerminalTheme(raw.theme) ? raw.theme : defaults.theme,
+    lightTheme: isTerminalTheme(raw.lightTheme) ? raw.lightTheme : null,
+    colors,
+    fontFamily:
+      typeof raw.fontFamily === 'string'
+        ? raw.fontFamily.trim().slice(0, 300)
+        : defaults.fontFamily,
+    fontSize: numberInRange(raw.fontSize, 10, 24, null),
+    lineHeight: numberInRange(raw.lineHeight, 1, 2.2, null, 100),
+    fontWeight: numberInRange(raw.fontWeight, 100, 900, null),
+    fontWeightBold: numberInRange(
+      raw.fontWeightBold,
+      100,
+      900,
+      defaults.fontWeightBold,
+    ),
+    paddingX: numberInRange(raw.paddingX, 0, 40, defaults.paddingX),
+    paddingY: numberInRange(raw.paddingY, 0, 40, defaults.paddingY),
+    minimumContrastRatio: numberInRange(
+      raw.minimumContrastRatio,
+      1,
+      21,
+      null,
+      100,
+    ),
+    ligatures: flag('ligatures'),
+    drawBoldTextInBrightColors: flag('drawBoldTextInBrightColors'),
+    gpuAcceleration: flag('gpuAcceleration'),
+    inlineImages: flag('inlineImages'),
+    cursorStyle: isTerminalCursorStyle(raw.cursorStyle)
+      ? raw.cursorStyle
+      : defaults.cursorStyle,
+    cursorBlink: flag('cursorBlink'),
+    macOptionIsMeta: flag('macOptionIsMeta'),
+    copyOnSelect: flag('copyOnSelect'),
+    trimGutter: flag('trimGutter'),
+    rightClickPaste: flag('rightClickPaste'),
+    allowOsc52: flag('allowOsc52'),
+    hidePointer: flag('hidePointer'),
+    scrollOnUserInput: flag('scrollOnUserInput'),
+    scrollSensitivity: numberInRange(
+      raw.scrollSensitivity,
+      0.1,
+      10,
+      defaults.scrollSensitivity,
+      100,
+    ),
+    fastScrollSensitivity: numberInRange(
+      raw.fastScrollSensitivity,
+      1,
+      20,
+      defaults.fastScrollSensitivity,
+      100,
+    ),
+    scrollback: numberInRange(
+      raw.scrollback,
+      500,
+      100_000,
+      defaults.scrollback,
+    ),
   };
 }
 
+let automatic = DEFAULT_TERMINAL_SETTINGS;
+let source: string | undefined;
+
+export function terminalSource(): string | undefined {
+  return source;
+}
+
+/** Keep the local appearance in memory. Only explicit changes belong in storage. */
+export function applyTerminalDefaults(
+  appearance: TerminalAppearance | null,
+): void {
+  source = appearance?.source;
+  automatic = appearance
+    ? normalizeTerminalSettings({...appearance})
+    : DEFAULT_TERMINAL_SETTINGS;
+
+  cachedRaw = undefined;
+  for (const listener of listeners) listener();
+}
+
 function parse(raw: string | null): TerminalSettings {
-  if (!raw) return DEFAULT_TERMINAL_SETTINGS;
+  if (!raw) return automatic;
 
   try {
-    const obj = JSON.parse(raw) as Record<string, unknown>;
-    if (!obj || typeof obj !== 'object') return DEFAULT_TERMINAL_SETTINGS;
+    const obj = JSON.parse(raw) as unknown;
+    if (!obj || typeof obj !== 'object') return automatic;
 
-    return normalizeTerminalSettings(obj);
+    // Older versions saved all eight settings, including values the user left at their defaults.
+    const legacy =
+      'fontFamily' in obj &&
+      'scrollback' in obj &&
+      'macOptionIsMeta' in obj &&
+      'cursorStyle' in obj &&
+      'lineHeight' in obj &&
+      'fontSize' in obj &&
+      'cursorBlink' in obj &&
+      'ligatures' in obj &&
+      !('theme' in obj);
+
+    const overrides = legacy
+      ? changesFrom(
+          normalizeTerminalSettings({...obj}),
+          DEFAULT_TERMINAL_SETTINGS,
+        )
+      : obj;
+
+    return normalizeTerminalSettings({
+      ...automatic,
+      ...overrides,
+      colors: automatic.colors,
+    });
   } catch {
-    return DEFAULT_TERMINAL_SETTINGS;
+    return automatic;
   }
 }
 
@@ -188,12 +321,21 @@ export function getTerminalSettings(): TerminalSettings {
   return cached;
 }
 
+function changesFrom(settings: TerminalSettings, defaults: TerminalSettings) {
+  return Object.fromEntries(
+    Object.entries(settings).filter(
+      ([key, value]) =>
+        key !== 'colors' && value !== defaults[key as keyof TerminalSettings],
+    ),
+  );
+}
+
 function commit(next: TerminalSettings): void {
   const normalized = normalizeTerminalSettings(
     next as unknown as Record<string, unknown>,
   );
 
-  const serialized = JSON.stringify(normalized);
+  const serialized = JSON.stringify(changesFrom(normalized, automatic));
   cached = normalized;
 
   try {
@@ -213,7 +355,7 @@ export function setTerminalSettings(patch: Partial<TerminalSettings>): void {
 }
 
 export function resetTerminalSettings(): void {
-  cached = DEFAULT_TERMINAL_SETTINGS;
+  cached = automatic;
 
   try {
     localStorage.removeItem(STORAGE_KEY);
@@ -227,16 +369,7 @@ export function resetTerminalSettings(): void {
 }
 
 export function isDefaultTerminalSettings(s: TerminalSettings): boolean {
-  return (
-    s.fontFamily === DEFAULT_TERMINAL_SETTINGS.fontFamily &&
-    s.fontSize === DEFAULT_TERMINAL_SETTINGS.fontSize &&
-    s.lineHeight === DEFAULT_TERMINAL_SETTINGS.lineHeight &&
-    s.ligatures === DEFAULT_TERMINAL_SETTINGS.ligatures &&
-    s.cursorStyle === DEFAULT_TERMINAL_SETTINGS.cursorStyle &&
-    s.cursorBlink === DEFAULT_TERMINAL_SETTINGS.cursorBlink &&
-    s.macOptionIsMeta === DEFAULT_TERMINAL_SETTINGS.macOptionIsMeta &&
-    s.scrollback === DEFAULT_TERMINAL_SETTINGS.scrollback
-  );
+  return Object.keys(changesFrom(s, automatic)).length === 0;
 }
 
 export function subscribeTerminalSettings(listener: () => void): () => void {
