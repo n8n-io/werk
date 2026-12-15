@@ -510,7 +510,8 @@ function RailButton({
         )}
       </TooltipTrigger>
       <RailTooltip
-        label={showLabel ? undefined : label}
+        // A project's name can be cut off in the row, so its tooltip keeps the full name.
+        label={showLabel && !tile ? undefined : label}
         shortcut={shortcut}
         status={status}
         dot={dot}
