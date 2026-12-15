@@ -38,6 +38,7 @@ import {
 } from './fusion';
 import {FusionPicker} from './fusion-picker';
 import {keptDrafts, onResetDraft} from './kept-drafts';
+import type {Restored} from './restored';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import type {Attachments, PendingAttachment} from './use-attachments';
 import {parseBtw} from './use-btw';
@@ -215,7 +216,7 @@ export function Composer({
   /** A message is on its way to starting a turn; stopping then brings it back into the box. */
   sending?: boolean;
   /** A message the user stopped before the agent did anything, to put back in the box; taken once, then `onRestored`. */
-  restored?: {text: string; files: PendingAttachment[]} | null;
+  restored?: Restored | null;
   onRestored?: () => void;
   /** Files to send with the message; the composer adds pasted and picked files to them. */
   attachments: Attachments;
@@ -333,7 +334,15 @@ export function Composer({
   const panel =
     !sending && !disabled && !btwQuestion ? participants : undefined;
 
-  if (fusion && (!panel || draft.key !== draftKey)) setFusion(undefined);
+  if (fusion && (!participants || btwQuestion || draft.key !== draftKey))
+    setFusion(undefined);
+  else if (
+    restored?.fusion &&
+    participants &&
+    !btwQuestion &&
+    fusion !== restored.fusion
+  )
+    setFusion(restored.fusion);
   const panelReady = !fusion || (panel && fusionReady(fusion, panel, comments));
   const canSend = Boolean(
     panelReady &&

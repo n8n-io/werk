@@ -10,6 +10,10 @@ import {
   fusionReady,
 } from '../src/renderer/src/features/composer/fusion.ts';
 import {
+  sentDraft,
+  withdrawnDraft,
+} from '../src/renderer/src/features/composer/restored.ts';
+import {
   emptyTranscript,
   reduce,
 } from '../src/renderer/src/features/transcript/transcript-reducer.ts';
@@ -33,6 +37,35 @@ const models = fusionModels(
   ],
   'primary',
 );
+
+test('a refused send gives back the exact custom panel with the prompt and files', () => {
+  const fusion = {mode: 'custom' as const, modelIds: ['two', 'one']};
+  const files = [{key: 'a', file: new File(['hello'], 'note.txt')}];
+  const sent = sentDraft('compare', files, fusion);
+  assert.deepEqual(sent, {text: 'compare', files, fusion});
+
+  for (const remaining of [0, 1]) {
+    const {message, waitForBlank} = withdrawnDraft(sent, sent, remaining);
+    assert.deepEqual(message, sent);
+    assert.equal(waitForBlank, remaining === 0);
+  }
+});
+
+test('a withdrawn queued turn restores its own panel, even without a matching send', () => {
+  const fusion = fusionPreset('balanced', models);
+  const start = {text: 'queued', fusion};
+  assert.deepEqual(withdrawnDraft(start, null, 1).message, {
+    ...start,
+    files: [],
+  });
+
+  // Repeated text alone must not resurrect a previous panel.
+  const sent = sentDraft(start.text, [], fusion);
+  assert.equal(
+    withdrawnDraft({text: start.text}, sent, 0).message.fusion,
+    undefined,
+  );
+});
 
 test('Fusion presets use distinct available models, preferring the primary', () => {
   assert.deepEqual(fusionPreset('fast', models).modelIds, ['primary', 'one']);

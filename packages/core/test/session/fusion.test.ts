@@ -264,6 +264,30 @@ test('provider-truncated responses are visible but not counted as complete evide
   assert.doesNotMatch(JSON.stringify(model.doStreamCalls), /partial answer/);
 });
 
+test('balanced compares with the first successful participant when the preferred route fails', async () => {
+  const a = new MockLanguageModelV4({
+    doGenerate: async () => {
+      throw providerError(403);
+    },
+  });
+  const b = new MockLanguageModelV4({
+    doGenerate: [reply('second draft'), reply('comparison by b')],
+  });
+  const c = new MockLanguageModelV4({doGenerate: reply('third draft')});
+  const {send, progress, model} = setup({a, b, c});
+  await send({mode: 'balanced', modelIds: ['a', 'b', 'c']});
+  assert.deepEqual(
+    [a, b, c].map(m => m.doGenerateCalls.length),
+    [1, 2, 1],
+  );
+  assert.equal(progress().at(-1)?.phase, 'complete');
+  assert.equal(progress().at(-1)?.entries?.at(-1)?.modelId, 'b');
+  assert.match(
+    JSON.stringify(model.doStreamCalls[0]),
+    /second draft.*third draft.*comparison by b/,
+  );
+});
+
 test('custom retains drafts if the analyst fails; insufficient panel falls back without leaking errors or a lone draft', async () => {
   const a = new MockLanguageModelV4({
     doGenerate: async () => {

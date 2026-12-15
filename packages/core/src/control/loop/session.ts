@@ -6,6 +6,7 @@ import {
   ClientMsg,
   type CoreEvent,
   type CoreEventInput,
+  type FusionProgress,
   type FusionRequest,
   type MessageIntent,
   type RecalledEntry,
@@ -741,6 +742,26 @@ export class Session {
       let retryHint: string | undefined;
       // Keep the panel result across retries until the first reply is kept or a steer replaces the request.
       let evidence: string | undefined;
+      let fusionProgress: FusionProgress | undefined;
+
+      const reportFusion = (progress: FusionProgress) => {
+        fusionProgress = progress;
+        this.emit({type: 'fusion.progress', progress});
+        quietSeq++;
+      };
+
+      const fitsEvidence = (content: string) => {
+        const window = this.opts.contextWindow;
+        if (!window) return true;
+        // Leave room for the primary model's reply, even on small windows.
+        const reserve = Math.min(8192, Math.ceil(window * 0.1));
+
+        return (
+          this.budget.nextRequestTokens([{role: ROLE.user, content}]) <=
+          window - reserve
+        );
+      };
+
       /** One-shot in-turn recovery when the provider reports context overflow despite our budget estimate. */
       let overflowRecovered = false;
       const readLoop =
@@ -784,14 +805,8 @@ export class Session {
             signal: abort.signal,
             resolve: this.opts.resolveFusionModel,
             usage,
-            fits: content =>
-              !this.opts.contextWindow ||
-              this.budget.nextRequestTokens([{role: ROLE.user, content}]) <=
-                this.opts.contextWindow,
-            report: progress => {
-              this.emit({type: 'fusion.progress', progress});
-              quietSeq++;
-            },
+            fits: fitsEvidence,
+            report: reportFusion,
           });
 
           abort.signal.throwIfAborted();
@@ -813,20 +828,35 @@ export class Session {
                 this.modelStep(abort.signal, usage, step, retryHint, evidence);
 
               ({calls, answered, empty, hadReasoning, finishReason} =
-                await (evidence ? withUsage({omitContent: true}, run) : run()));
+                await (evidence
+                  ? withUsage({omitContent: true}, run).finally(() => {
+                      // The measured input includes evidence that isn't in history.
+                      this.budget.unmeasure();
+                    })
+                  : run()));
             },
           );
         } catch (err) {
-          if (
-            !overflowRecovered &&
-            !abort.signal.aborted &&
-            contextOverflow(err) &&
-            this.memory.settings
-          ) {
-            overflowRecovered = true;
+          if (!abort.signal.aborted && contextOverflow(err)) {
             this.budget.unmeasure();
+            const recovered =
+              !overflowRecovered &&
+              this.memory.settings &&
+              (await this.memory.recoverFromOverflow(turnStart));
 
-            if (await this.memory.recoverFromOverflow(turnStart)) {
+            overflowRecovered = true;
+            abort.signal.throwIfAborted();
+
+            // Retry with evidence only if recovery changed the request and it still fits.
+            if (evidence && (!recovered || !fitsEvidence(evidence))) {
+              evidence = undefined;
+              if (fusionProgress)
+                reportFusion({...fusionProgress, phase: 'fallback'});
+              step--;
+              continue;
+            }
+
+            if (recovered) {
               step--;
               continue;
             }

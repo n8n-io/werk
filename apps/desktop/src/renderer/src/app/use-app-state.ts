@@ -19,6 +19,11 @@ import {
   freshWorktree,
   setStartThreadsIn,
 } from '@/features/composer/fresh-worktree';
+import {
+  type Restored,
+  sentDraft,
+  withdrawnDraft,
+} from '@/features/composer/restored';
 import {homePlacement} from '@/features/sidebar/project-places';
 import {type Action, type Answer, emptyTranscript} from '@/features/transcript';
 import {type ChimeKind, playChime} from '@/lib/chime';
@@ -41,12 +46,6 @@ const SHELL_LAG_MS = 250;
 
 /** How long a thread shown ahead of its session waits for main before asking for the session itself. */
 const OPEN_FALLBACK_MS = 3000;
-
-/** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
-export interface Restored {
-  text: string;
-  files: PendingAttachment[];
-}
 
 interface Callbacks {
   /** First settings load, e.g. to open settings when no model can run yet. */
@@ -147,7 +146,7 @@ export function useAppState(callbacks: Callbacks) {
   // The last message the user sent, with its files, to give back if they stop it before the agent does anything.
   const lastSent = useRef<Restored | null>(null);
   // The open thread's running turn's message; null when the app wrote it, so it isn't the user's to get back.
-  const startedText = useRef<string | null>(null);
+  const startedTurn = useRef<Pick<Restored, 'text' | 'fusion'> | null>(null);
   // How many turns the open thread has. When a withdrawn turn was its only one, main swaps it for a blank thread, which
   // clears the composer; the message waits here until that blank thread is shown.
   const turns = useRef(0);
@@ -418,20 +417,22 @@ export function useAppState(callbacks: Callbacks) {
 
       if (event.type === 'turn.started') {
         turns.current++;
-        startedText.current = event.intent ? null : event.text;
+        startedTurn.current = event.intent ? null : event;
       }
 
       // Stopped before the agent did anything: main took the turn back, so the message goes back in the box.
       if (
         event.type === 'turn.finished' &&
         event.withdrawn &&
-        startedText.current !== null
+        startedTurn.current !== null
       ) {
-        const text = startedText.current;
-        const sent = lastSent.current;
-        const message = {text, files: sent?.text === text ? sent.files : []};
         turns.current = Math.max(0, turns.current - 1);
-        if (turns.current === 0) restoreOnShow.current = message;
+        const {message, waitForBlank} = withdrawnDraft(
+          startedTurn.current,
+          lastSent.current,
+          turns.current,
+        );
+        if (waitForBlank) restoreOnShow.current = message;
         else setRestored(message);
       }
     }
@@ -764,11 +765,12 @@ export function useAppState(callbacks: Callbacks) {
       attemptRef.current = attempt;
       setSending(true);
 
-      const giveBack = () => {
-        if (!intent) setRestored({text, files: attachments});
-      };
+      const message = intent ? null : sentDraft(text, attachments, fusion);
+      if (message) lastSent.current = message;
 
-      if (!intent) lastSent.current = {text, files: attachments};
+      const giveBack = () => {
+        if (message) setRestored(message);
+      };
 
       try {
         const inputs = await toAttachmentInputs(attachments);
@@ -836,6 +838,7 @@ export function useAppState(callbacks: Callbacks) {
       mode?: MessageWhileRunning,
       fusion?: FusionRequest,
     ) => {
+      const threadId = openThread.current;
       try {
         await host.queueMessage({
           text,
@@ -845,6 +848,8 @@ export function useAppState(callbacks: Callbacks) {
           ...(mode ? {mode} : {}),
         });
       } catch (err) {
+        if (fusion && !intent && threadId === openThread.current)
+          setRestored(sentDraft(text, attachments, fusion));
         dispatch({type: 'error', text: ipcErrorMessage(err)});
       }
     },

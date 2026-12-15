@@ -5,13 +5,9 @@ import {useCallback, useEffect, useState} from 'react';
 import {local} from '@/lib/host';
 
 import {keptDrafts, onResetDraft} from './kept-drafts';
+import type {PendingAttachment} from './restored';
 
-export interface PendingAttachment {
-  key: string;
-  file: File;
-  /** A data URL for images, once read. */
-  preview?: string;
-}
+export type {PendingAttachment} from './restored';
 
 export type Attachments = ReturnType<typeof useAttachments>;
 

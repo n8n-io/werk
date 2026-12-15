@@ -253,7 +253,9 @@ export async function fusionEvidence({
 
   let analysis: string | undefined;
 
-  const first = entries[0];
+  // Prefer the first selected model, but never re-call a failed route for comparison.
+  const analystIndex = entries.findIndex(entry => entry.status === 'done');
+  const first = entries[analystIndex];
 
   if (mode !== 'fast' && first) {
     const analyst: Entry = {
@@ -266,7 +268,7 @@ export async function fusionEvidence({
     entries.push(analyst);
     progress('analysis');
     analysis = await ask(
-      participants[0],
+      participants[analystIndex],
       analyst,
       JSON.stringify({question, drafts}),
     );
