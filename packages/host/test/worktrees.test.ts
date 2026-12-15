@@ -624,7 +624,7 @@ test('movedFromBase stays unset on a brand-new or fast-forwarded empty worktree,
 test('fetchDefaultBranches + preferRemoteDefault cuts from origin/main without touching stale local main, and sets no upstream', async () => {
   const {base, root, dir} = repo();
   const origin = path.join(base, 'origin.git');
-  execFileSync('git', ['init', '-q', '--bare', origin]);
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
   sh(root, 'remote', 'add', 'origin', origin);
   sh(root, 'push', '-q', '-u', 'origin', 'main');
 
