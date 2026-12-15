@@ -1,5 +1,5 @@
-import {readFile, stat} from 'node:fs/promises';
-import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
+import {readFile, realpath, stat} from 'node:fs/promises';
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 
 import {parseJsonc, parseToml} from '@n8n-loop/host/desktop';
 import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
@@ -37,8 +37,44 @@ export async function readConfigFile(path: string): Promise<ConfigFile | null> {
   return null;
 }
 
-export async function readConfig(path: string): Promise<string> {
-  return (await readConfigFile(path))?.text ?? '';
+function inside(root: string, file: string): boolean {
+  const rel = relative(root, file);
+
+  return (
+    rel !== '' &&
+    rel !== '..' &&
+    !rel.startsWith('..' + sep) &&
+    !isAbsolute(rel)
+  );
+}
+
+/** A config folder can be a link. Keep all included files inside its real location. */
+async function localFile(
+  root: string,
+  candidate: string,
+  subdir = '',
+): Promise<string | null> {
+  try {
+    const folder = join(await realpath(root), subdir);
+
+    // A nested include can use the resolved path of its parent.
+    if (!inside(join(root, subdir), candidate) && !inside(folder, candidate))
+      return null;
+    const file = await realpath(candidate);
+
+    return inside(folder, file) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function readLocalTheme(
+  root: string,
+  name: string,
+): Promise<string> {
+  const file = await localFile(root, resolve(root, 'themes', name), 'themes');
+
+  return file ? ((await readConfigFile(file))?.text ?? '') : '';
 }
 
 async function firstConfigFile(...paths: string[]): Promise<ConfigFile | null> {
@@ -50,30 +86,19 @@ async function firstConfigFile(...paths: string[]): Promise<ConfigFile | null> {
   return null;
 }
 
-/**
- * Safely resolve an included config file strictly inside `rootDir` (blocks path traversal & symlinks outside root).
- */
-export function resolveSafeInclude(
+export async function resolveSafeInclude(
   rootDir: string,
   baseDir: string,
   target: string,
   home?: string,
-): string | null {
+): Promise<string | null> {
   const cleaned = target.trim().replace(/^["'](.*)["']$/, '$1');
   if (!cleaned || cleaned.includes('\0')) return null;
 
   const expanded =
     home && cleaned.startsWith('~/') ? join(home, cleaned.slice(2)) : cleaned;
 
-  const root = resolve(rootDir);
-  const candidate = isAbsolute(expanded)
-    ? resolve(expanded)
-    : resolve(baseDir, expanded);
-
-  const rel = relative(root, candidate);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
-
-  return candidate;
+  return localFile(rootDir, resolve(baseDir, expanded));
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -198,7 +223,11 @@ async function expandKittyIncludes(
     const match = /^\s*include[ \t]+(.+?)\s*$/.exec(line);
 
     if (match?.[1]) {
-      const target = resolveSafeInclude(rootDir, dirname(filePath), match[1]);
+      const target = await resolveSafeInclude(
+        rootDir,
+        dirname(filePath),
+        match[1],
+      );
 
       if (target && !seen.has(target)) {
         seen.add(target);
@@ -399,7 +428,13 @@ async function loadAlacrittyToml(
   let merged: Record<string, unknown> = {};
 
   for (const entry of imports.slice(0, 12)) {
-    const target = resolveSafeInclude(rootDir, dirname(file.path), entry, home);
+    const target = await resolveSafeInclude(
+      rootDir,
+      dirname(file.path),
+      entry,
+      home,
+    );
+
     if (!target || seen.has(target)) continue;
     seen.add(target);
     const imported = await readConfigFile(target);
@@ -1174,18 +1209,10 @@ export async function readWarpTerminal(
     const builtIn = namedTheme(themeName);
     if (builtIn) result.colors = {...builtIn};
 
-    const customPath = resolveSafeInclude(
-      join(home, '.warp/themes'),
-      join(home, '.warp/themes'),
-      `${themeName}.yaml`,
-    );
-
-    if (customPath) {
-      const yaml = await readConfig(customPath);
-      const parsed = yaml ? parseWarpYamlTheme(yaml) : {};
-      if (Object.keys(parsed).length)
-        result.colors = {...result.colors, ...parsed};
-    }
+    const yaml = await readLocalTheme(join(home, '.warp'), `${themeName}.yaml`);
+    const parsed = yaml ? parseWarpYamlTheme(yaml) : {};
+    if (Object.keys(parsed).length)
+      result.colors = {...result.colors, ...parsed};
   }
 
   return {

@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -27,6 +28,7 @@ function fixture(t: TestContext) {
   t.after(() => rmSync(home, {recursive: true, force: true}));
 
   return {
+    home,
     write(name: string, text: string, mtimeSeconds?: number) {
       const path = join(home, name);
       mkdirSync(dirname(path), {recursive: true});
@@ -54,6 +56,78 @@ function fixture(t: TestContext) {
     },
   };
 }
+
+test(
+  'includes and themes stay in their folders when a link points elsewhere',
+  {skip: process.platform === 'win32'},
+  async t => {
+    const {home, write, catalog} = fixture(t);
+
+    const link = (name: string, target: string) => {
+      const file = join(home, name);
+      mkdirSync(dirname(file), {recursive: true});
+      symlinkSync(target, file);
+    };
+
+    write('.config/kitty/kitty.conf', 'include local.conf\ninclude other.conf');
+    link(
+      '.config/kitty/local.conf',
+      write('.config/kitty/colors.conf', 'font_size 16'),
+    );
+
+    link('.config/kitty/other.conf', write('other.conf', 'font_size 22'));
+
+    write('.config/ghostty/config', 'config-file = other\ntheme = TestLink');
+    link('.config/ghostty/other', write('other', 'font-size = 22'));
+    link(
+      '.config/ghostty/themes/TestLink',
+      write('theme', 'background = #123456'),
+    );
+
+    write('.config/alacritty/alacritty.toml', 'import = ["colors/other.toml"]');
+    link(
+      '.config/alacritty/colors',
+      dirname(write('outside/other.toml', '[font]\nsize = 22')),
+    );
+
+    write(
+      '.config/warp-terminal/user_preferences.json',
+      '{"prefs":{"Theme":"TestLink"}}',
+    );
+
+    link(
+      '.warp/themes/TestLink.yaml',
+      write('theme.yaml', 'background: "#123456"'),
+    );
+
+    const {profiles} = await catalog();
+    const byName = new Map(profiles.map(p => [p.source, p]));
+    assert.equal(byName.size, 4);
+    assert.equal(byName.get('kitty')?.fontSize, 16);
+    assert.equal(byName.get('Ghostty')?.fontSize, undefined);
+    assert.notEqual(byName.get('Ghostty')?.colors?.background, '#123456');
+    assert.equal(byName.get('Alacritty')?.fontSize, undefined);
+    assert.equal(byName.get('Warp')?.colors, undefined);
+  },
+);
+
+test(
+  'a linked config folder can use nested local includes',
+  {skip: process.platform === 'win32'},
+  async t => {
+    const {home, write, read} = fixture(t);
+    const config = write(
+      'dotfiles/kitty/kitty.conf',
+      'include themes/main.conf',
+    );
+
+    write('dotfiles/kitty/themes/main.conf', 'include colors.conf');
+    write('dotfiles/kitty/themes/colors.conf', 'background #123456');
+    mkdirSync(join(home, '.config'));
+    symlinkSync(dirname(config), join(home, '.config/kitty'));
+    assert.equal((await read())?.colors?.background, '#123456');
+  },
+);
 
 test('rank by launch env first, then customized recency — never hardcoding Ghostty first', async t => {
   const {write, read, catalog} = fixture(t);

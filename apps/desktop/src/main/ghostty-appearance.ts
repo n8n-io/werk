@@ -7,8 +7,8 @@ import {ANSI, GHOSTTY_DARK, namedTheme} from '../shared/terminal-themes';
 import {
   type DetectedProfile,
   parseFontWeight,
-  readConfig,
   readConfigFile,
+  readLocalTheme,
   resolveSafeInclude,
 } from './terminal-profiles';
 
@@ -61,7 +61,7 @@ async function readThemeFile(name: string, dirs: string[]): Promise<string> {
   if (!name || /[/\\\0]/.test(name) || name === '.' || name === '..') return '';
 
   for (const dir of dirs) {
-    const text = await readConfig(join(dir, 'themes', name));
+    const text = await readLocalTheme(dir, name);
     if (text) return text;
   }
 
@@ -139,7 +139,11 @@ async function loadGhosttyConfigText(
       let included: {text: string; mtimeMs: number} | null = null;
 
       for (const root of rootDirs) {
-        const safe = resolveSafeInclude(root, dirname(resolved), rawTarget);
+        const safe = await resolveSafeInclude(
+          root,
+          dirname(resolved),
+          rawTarget,
+        );
 
         if (safe) {
           included = await loadGhosttyConfigText(
