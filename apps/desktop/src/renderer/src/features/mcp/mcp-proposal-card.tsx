@@ -495,6 +495,8 @@ function PendingSignIn({
     return act(() => run({type: 'mcp.signIn', ...ref}));
   };
 
+  const cancelSignIn = () => act(() => run({type: 'mcp.cancelSignIn', ...ref}));
+
   const retry = () => act(() => run({type: 'mcp.restart', ...ref}));
   const saveAndConnect = () =>
     act(async () => {
@@ -688,6 +690,17 @@ function PendingSignIn({
 
         {!connected && (
           <div className="flex items-center justify-end gap-2">
+            {authorizing && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted-ink"
+                onClick={() => void cancelSignIn()}
+                disabled={busy || starting}
+              >
+                Cancel
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"

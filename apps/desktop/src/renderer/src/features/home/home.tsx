@@ -178,7 +178,10 @@ function homeAction(
     case 'error':
       return {label: 'Retry', request: {type: 'mcp.restart', name: s.name}};
     case 'authorizing':
-      return {label: 'Signing in…', busy: true};
+      return {
+        label: 'Cancel',
+        request: {type: 'mcp.cancelSignIn', name: s.name},
+      };
     case 'starting':
       return {label: 'Connecting…', busy: true};
     default:

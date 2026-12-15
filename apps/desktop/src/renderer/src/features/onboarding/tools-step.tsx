@@ -153,6 +153,7 @@ function EntryTrailing({
   onConnect,
   onSignIn,
   onCancel,
+  onCancelSignIn,
   onRestartServer,
   onSignOutServer,
   onRemoveServer,
@@ -167,6 +168,7 @@ function EntryTrailing({
   onConnect: () => void;
   onSignIn: () => void;
   onCancel: () => void;
+  onCancelSignIn?: (name: string) => Promise<void>;
   onRestartServer?: (name: string) => Promise<void>;
   onSignOutServer?: (name: string) => Promise<void>;
   onRemoveServer?: (name: string) => Promise<void>;
@@ -203,10 +205,20 @@ function EntryTrailing({
     const authorizing = status?.state === 'authorizing';
 
     return (
-      <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-muted-ink">
-        <StatusDot tone={authorizing ? 'warn' : 'idle'} pulse />
-        {authorizing ? 'Signing in…' : 'Connecting…'}
-      </span>
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-ink">
+          <StatusDot tone={authorizing ? 'warn' : 'idle'} pulse />
+          {authorizing ? 'Signing in…' : 'Connecting…'}
+        </span>
+        {authorizing && onCancelSignIn && (
+          <ActionButton
+            label="Cancel"
+            isExpanded={false}
+            disabled={false}
+            onClick={() => void onCancelSignIn(entry.server)}
+          />
+        )}
+      </div>
     );
   }
 
@@ -291,6 +303,7 @@ export function ToolsStep({
   view,
   onSaveServer,
   onSignInServer,
+  onCancelSignIn,
   onRestartServer,
   onSignOutServer,
   onRemoveServer,
@@ -303,6 +316,7 @@ export function ToolsStep({
   view: McpView | null;
   onSaveServer: (entry: McpCatalogEntry) => Promise<void>;
   onSignInServer: (name: string) => Promise<void>;
+  onCancelSignIn?: (name: string) => Promise<void>;
   onRestartServer?: (name: string) => Promise<void>;
   onSignOutServer?: (name: string) => Promise<void>;
   onRemoveServer?: (name: string) => Promise<void>;
@@ -540,6 +554,7 @@ export function ToolsStep({
             onConnect={() => void connectEntry(entry)}
             onSignIn={() => void signInEntry(entry)}
             onCancel={() => setExpandedId(null)}
+            onCancelSignIn={onCancelSignIn}
             onRestartServer={onRestartServer}
             onSignOutServer={onSignOutServer}
             onRemoveServer={onRemoveServer}

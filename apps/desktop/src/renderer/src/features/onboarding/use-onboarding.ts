@@ -604,6 +604,13 @@ export function useOnboarding({
     [mcp],
   );
 
+  const cancelMcpSignIn = useCallback(
+    async (name: string) => {
+      await mcp.send({type: 'mcp.cancelSignIn', name});
+    },
+    [mcp],
+  );
+
   const restartMcpServer = useCallback(
     async (name: string) => {
       await mcp.send({type: 'mcp.restart', name});
@@ -696,6 +703,7 @@ export function useOnboarding({
     mcpView: mcp.view,
     saveMcpServer,
     signInMcpServer,
+    cancelMcpSignIn,
     restartMcpServer,
     signOutMcpServer,
     removeMcpServer,

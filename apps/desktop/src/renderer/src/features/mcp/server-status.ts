@@ -5,6 +5,7 @@ import type {StatusTone} from '@/components/status-dot';
 export interface ServerRowActions {
   restart: () => void;
   signIn: () => void;
+  cancelSignIn: () => void;
   signOut: () => void;
   toggle: () => void;
   edit: () => void;
@@ -22,6 +23,7 @@ export function serverRowActions(
   return {
     restart: () => void run({type: 'mcp.restart', ...ref}),
     signIn: () => void run({type: 'mcp.signIn', ...ref}),
+    cancelSignIn: () => void run({type: 'mcp.cancelSignIn', ...ref}),
     signOut: () => void run({type: 'mcp.signOut', ...ref}),
     toggle: () =>
       void run({

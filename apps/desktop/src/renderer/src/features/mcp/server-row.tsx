@@ -266,6 +266,14 @@ export function ServerRow({
                     Open it again
                   </button>
                 )}
+                <span aria-hidden>·</span>
+                <button
+                  type="button"
+                  className={cn('shrink-0', LINK)}
+                  onClick={actions.cancelSignIn}
+                >
+                  Cancel
+                </button>
               </>
             )}
           </span>
