@@ -539,31 +539,54 @@ export async function readAlacritty(
 
 /** Read the terminal font. Ignore font fields in window_frame and font_rules. */
 function wezTermFontExpression(data: string): string {
-  const assignment = /^\s*config\.font\s*=\s*/m.exec(data);
-  if (assignment) return data.slice(assignment.index + assignment[0].length);
-
-  // Event handlers can return tables before the config. Only the last outer return counts.
+  // Skip strings and comments. Keep the location of each literal font assignment.
   const tokens =
-    /--[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[{}]|\breturn\b|\bfont\s*=\s*/g;
+    /--\[\[[\s\S]*?\]\]|--[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[\[[\s\S]*?\]\]|\w+|\S/g;
 
+  const fonts = new Map<string, number>();
+  let returned = 'config';
+  let table: string | undefined;
   let depth = 0;
-  let fontDepth = 0;
-  let fontStart = -1;
+  const recent: string[] = [];
 
   for (const match of data.matchAll(tokens)) {
     const token = match[0];
+    if (token.startsWith('--')) continue;
+    const [prev, before, owner, prefix] = recent;
 
-    if (token === '{') depth++;
-    else if (token === '}') depth--;
-    else if (token === 'return' && depth === 0) {
-      fontStart = -1;
-      fontDepth = 1;
-    } else if (depth === fontDepth && token.startsWith('font')) {
-      fontStart = match.index + token.length;
+    // The final return selects a named config or a literal table.
+    if (depth === 0 && prev === 'return') {
+      if (token === '(') continue;
+      returned = token;
     }
+
+    if (token === '{') {
+      if (depth === 0) {
+        table = undefined;
+        if (prev === 'return') table = '{';
+        else if (prev === '=' && owner !== '.') table = before;
+        if (table) fonts.delete(table);
+      }
+
+      depth++;
+    } else if (token === '}') {
+      depth--;
+    } else if (token === '=' && prev === 'font') {
+      if (depth === 1 && table && before !== '.') {
+        fonts.set(table, match.index + 1);
+      } else if (depth === 0 && before !== 'local' && prefix !== '.') {
+        const name = before === '.' ? owner : 'config';
+        if (name) fonts.set(name, match.index + 1);
+      }
+    }
+
+    recent.unshift(token);
+    if (recent.length > 4) recent.pop();
   }
 
-  return fontStart < 0 ? '' : data.slice(fontStart);
+  const start = fonts.get(returned);
+
+  return start === undefined ? '' : data.slice(start).trimStart();
 }
 
 function extractWezTermFonts(data: string): {
@@ -710,7 +733,7 @@ export async function readWezTerm(
 
   // Read literal assignments only. Never evaluate Lua.
   const data = file.text.replace(/^\s*--.*$/gm, '');
-  const {family, weight} = extractWezTermFonts(data);
+  const {family, weight} = extractWezTermFonts(file.text);
   const size = /^\s*(?:config\.)?font_size\s*=\s*([\d.]+)/m.exec(data);
   const height = /^\s*(?:config\.)?line_height\s*=\s*([\d.]+)/m.exec(data);
   const scheme = /^\s*(?:config\.)?color_scheme\s*=\s*["']([^"'\n]+)["']/m.exec(

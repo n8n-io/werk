@@ -258,6 +258,36 @@ test('WezTerm reads the font from the config after a handler returns a table', a
   assert.equal((await read())?.fontFamily, undefined);
 });
 
+test('WezTerm uses the last font on the returned config variable', async t => {
+  const {write, read} = fixture(t);
+
+  for (const name of ['c', 'cfg', 'M', 'config']) {
+    write(
+      '.wezterm.lua',
+      [
+        `local ${name} = wezterm.config_builder()`,
+        `${name}.font = wezterm.font('Old Font')`,
+        'local function title()',
+        "  return { font = wezterm.font 'Title' }",
+        'end',
+        `${name}.font = wezterm.font('Fira Code')`,
+        "local font = wezterm.font('Label')",
+        '--[[',
+        `${name}.font = wezterm.font('Comment')`,
+        ']]',
+        "other.font = wezterm.font('Other')",
+        `${name}.window_frame = { font = wezterm.font('Frame') }`,
+        `return ${name}`,
+      ].join('\n'),
+    );
+
+    assert.equal((await read())?.fontFamily, 'Fira Code');
+  }
+
+  write('.wezterm.lua', "local c = {font = wezterm.font 'Menlo'}\nreturn (c)");
+  assert.equal((await read())?.fontFamily, 'Menlo');
+});
+
 test('read Windows Terminal dual light/dark colorScheme and profile inheritance', async t => {
   const {write, read} = fixture(t);
   write(
