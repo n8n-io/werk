@@ -54,6 +54,7 @@ import {
   markNeedsSignIn,
   needsSignIn,
   type OAuthCallback,
+  type OAuthCallbackReservation,
   OAuthCallbackServer,
   OAuthProvider,
   savedRedirect,
@@ -580,6 +581,7 @@ export class McpService {
     const state: SignIn = {pending: true, abort};
     this.signIns.set(plan.key, state);
     this.onChange();
+    let reservation: OAuthCallbackReservation | undefined;
 
     try {
       const client = signInClientFor(url);
@@ -591,12 +593,12 @@ export class McpService {
         throw new Error(
           `Import the n8n sign-in file first: ${name} signs in with n8n's own ${CLIENT_LABELS[client]} app.`,
         );
-      const redirect = await this.callback.url();
+      reservation = await this.callback.reserve();
       signal.throwIfAborted();
       const provider = new OAuthProvider(
         this.auth,
         signInKey(url),
-        redirect,
+        reservation.redirectUrl,
         authorizationUrl => {
           signal.throwIfAborted();
           state.url = authorizationUrl.toString();
@@ -647,6 +649,8 @@ export class McpService {
       }
 
       throw err;
+    } finally {
+      reservation?.release();
     }
 
     await this.manager.close(plan.key);

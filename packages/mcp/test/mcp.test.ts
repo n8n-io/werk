@@ -324,7 +324,7 @@ test('a server that lists its tools to anyone but refuses the calls asks for a s
 
 test("the sign-in callback only accepts the sign-in it's waiting for", async () => {
   const callback = new OAuthCallbackServer();
-  const redirect = await callback.url();
+  const {redirectUrl: redirect} = await callback.reserve();
   const code = callback.wait('expected', 5_000);
   assert.equal((await fetch(`${redirect}?state=other&code=x`)).status, 404);
   assert.match(
@@ -335,7 +335,7 @@ test("the sign-in callback only accepts the sign-in it's waiting for", async () 
   assert.equal(await code, 'abc');
 
   const denied = assert.rejects(callback.wait('again', 5_000), /access_denied/);
-  await fetch(`${await callback.url()}?state=again&error=access_denied`);
+  await fetch(`${redirect}?state=again&error=access_denied`);
   await denied;
   callback.close();
 });
@@ -1368,7 +1368,7 @@ test('signing in again after a cancel completes and connects', async () => {
 
 test('the loopback callback refuses a sign-in that was cancelled', async () => {
   const callback = new OAuthCallbackServer();
-  const redirect = await callback.url();
+  const {redirectUrl: redirect} = await callback.reserve();
   const other = callback.wait('other-state', 5_000);
   const controller = new AbortController();
   const waiting = assert.rejects(
