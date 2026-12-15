@@ -1367,6 +1367,23 @@ test('signing in again after a cancel completes and connects', async () => {
   assert.equal(service.server('gated')?.state, 'connected');
 });
 
+test('signing in again after a cancel before the sign-in page opens completes and connects', async () => {
+  const {oauth, auth, service, finishInBrowser} = await oauthSetup();
+  const registration = oauth.hold('/register');
+  const cancelled = assert.rejects(service.signIn('gated'), /cancelled/);
+  await registration.reached;
+  await cancelGated(service);
+  registration.release();
+  await cancelled;
+
+  const retry = service.signIn('gated');
+  await finishInBrowser();
+  await retry;
+
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), true);
+  assert.equal(service.server('gated')?.state, 'connected');
+});
+
 test('the loopback callback refuses a sign-in that was cancelled', async () => {
   const callback = new OAuthCallbackServer();
   const {redirectUrl: redirect} = await callback.reserve();
