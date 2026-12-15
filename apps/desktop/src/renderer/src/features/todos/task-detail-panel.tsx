@@ -210,7 +210,7 @@ export function TaskDetailPanel({
           type="button"
           onClick={onClose}
           aria-label="Close detail panel"
-          className="rounded p-1 text-muted-soft transition-colors hover:bg-surface hover:text-ink"
+          className="rounded p-1 text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
             <path
@@ -254,7 +254,7 @@ export function TaskDetailPanel({
                   e.currentTarget.blur();
                 }
               }}
-              className="w-full resize-none rounded-md bg-transparent text-[15px] font-semibold leading-snug text-ink outline-none focus:bg-surface/60 focus:px-1.5 focus:py-1"
+              className="w-full resize-none rounded-md bg-transparent text-[15px] font-semibold leading-snug text-ink outline-none focus:bg-floor-hover focus:px-1.5 focus:py-1"
             />
           ) : (
             <h2 className="text-[15px] font-semibold leading-snug text-ink">
@@ -269,7 +269,7 @@ export function TaskDetailPanel({
               onChange={e => setNotesDraft(e.target.value)}
               onBlur={commitNotes}
               placeholder="Add notes..."
-              className="w-full resize-none rounded-md border border-transparent bg-transparent text-[12.5px] leading-relaxed text-muted-ink outline-none placeholder:text-muted-soft focus:border-hairline focus:bg-surface/60 focus:p-2"
+              className="w-full resize-none rounded-md border border-transparent bg-transparent text-[12.5px] leading-relaxed text-muted-ink outline-none placeholder:text-muted-soft focus:border-hairline focus:bg-floor-hover focus:p-2"
             />
           ) : task.notes ? (
             <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-muted-ink">
@@ -351,7 +351,7 @@ export function TaskDetailPanel({
                     className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
                       active
                         ? 'bg-selected font-medium text-on-selected'
-                        : 'text-muted-ink hover:bg-surface-card hover:text-ink'
+                        : 'text-muted-ink hover:bg-floor-hover hover:text-ink'
                     }`}
                   >
                     {opt.label}
@@ -437,7 +437,7 @@ export function TaskDetailPanel({
                                   onMoveThread(task.id, p.id),
                                 );
                               }}
-                              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] text-ink hover:bg-surface"
+                              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] text-ink hover:bg-floor-hover"
                             >
                               <ProjectGlyph icon={p.icon} size={13} />
                               <span className="truncate">{p.name}</span>
@@ -465,7 +465,7 @@ export function TaskDetailPanel({
                                 onRunInLoop(task.id, p.id, true),
                               );
                             }}
-                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] text-ink hover:bg-surface"
+                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] text-ink hover:bg-floor-hover"
                           >
                             <ProjectGlyph icon={p.icon} size={13} />
                             <span className="truncate">{p.name}</span>
@@ -481,7 +481,7 @@ export function TaskDetailPanel({
                         setWorkspaceMenuOpen(false);
                         void runAction(() => onUnlinkThread(task.id));
                       }}
-                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-[12px] text-rose-400 hover:bg-surface"
+                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-[12px] text-rose-400 hover:bg-floor-hover"
                     >
                       Unlink thread
                     </button>
@@ -514,7 +514,7 @@ export function TaskDetailPanel({
                 {task.checklist.map(step => (
                   <div
                     key={step.id}
-                    className="group flex items-center gap-2 rounded px-1 py-1 hover:bg-surface/60"
+                    className="group flex items-center gap-2 rounded px-1 py-1 hover:bg-floor-hover"
                   >
                     <input
                       type="checkbox"

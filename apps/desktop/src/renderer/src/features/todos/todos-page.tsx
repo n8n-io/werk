@@ -177,9 +177,7 @@ function TaskRow({
         }
       }}
       className={`group flex items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
-        selected
-          ? 'bg-surface-card ring-1 ring-ink/10'
-          : 'hover:bg-surface-card/60'
+        selected ? 'bg-surface-card ring-1 ring-ink/10' : 'hover:bg-floor-hover'
       }`}
     >
       <TaskCompletionControl
@@ -539,7 +537,7 @@ export function TodosPage({
                 className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
                   onlyLoop
                     ? 'bg-cta/15 text-cta'
-                    : 'text-muted-ink hover:bg-surface-card hover:text-ink'
+                    : 'text-muted-ink hover:bg-floor-hover hover:text-ink'
                 }`}
               >
                 With Loop
@@ -550,7 +548,7 @@ export function TodosPage({
                 className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
                   showCompleted
                     ? 'bg-surface-card text-ink'
-                    : 'text-muted-ink hover:bg-surface-card hover:text-ink'
+                    : 'text-muted-ink hover:bg-floor-hover hover:text-ink'
                 }`}
               >
                 Completed
