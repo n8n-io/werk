@@ -181,7 +181,10 @@ test('ExternalOAuthCallback resolves matching state and rejects unknown or error
     'https://loop.example.com/oauth/mcp/callback',
   );
 
-  assert.equal(await cb.url(), 'https://loop.example.com/oauth/mcp/callback');
+  assert.equal(
+    (await cb.reserve()).redirectUrl,
+    'https://loop.example.com/oauth/mcp/callback',
+  );
 
   const pending = cb.wait('state-1', 5_000);
   assert.equal(cb.receive(new URLSearchParams('state=wrong&code=x')), null);

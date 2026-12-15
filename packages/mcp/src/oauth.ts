@@ -339,10 +339,6 @@ export class ExternalOAuthCallback implements OAuthCallback {
 
   constructor(private readonly redirectUrl: string) {}
 
-  async url(): Promise<string> {
-    return this.redirectUrl;
-  }
-
   async reserve(): Promise<OAuthCallbackReservation> {
     return {redirectUrl: this.redirectUrl, release: () => undefined};
   }
