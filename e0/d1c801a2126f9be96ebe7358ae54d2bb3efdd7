@@ -1,0 +1,20 @@
+apps/desktop/src/renderer/src/app/session-cache.ts
+  h_b48525a15b2d62 4-6,10,13-15,19-20,22-24,27-29,31-33,36-37,52,59-62,64-71,74-76,78-79,82-83
+apps/desktop/src/renderer/src/app/use-app-state.ts
+  h_b48525a15b2d62 178-179,184,187,190-195,209,501,509-512,525,534,565
+apps/desktop/src/renderer/src/features/transcript/transcript-view.tsx
+  h_b48525a15b2d62 34,802-805
+apps/desktop/test/perf-paths.test.ts
+  h_b48525a15b2d62 225,227,229-233,235-236,238,259,284,286-299,302-303,306-319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e0d1c801a2126f9be96ebe7358ae54d2bb3efdd7",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
