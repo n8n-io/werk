@@ -288,6 +288,40 @@ test('WezTerm uses the last font on the returned config variable', async t => {
   assert.equal((await read())?.fontFamily, 'Menlo');
 });
 
+test('WezTerm ignores comments inside font lists and options', async t => {
+  const {write, read} = fixture(t);
+
+  write(
+    '.wezterm.lua',
+    `config.font = wezterm.font_with_fallback({
+      -- 'Fira Code',
+      "JetBrains Mono", -- "Old fallback",
+      --[=[ {family = 'Unused', weight = 'Bold'}, ]=]
+      'Symbols--Mono',
+    })`,
+  );
+
+  const fallback = await read();
+  assert.equal(fallback?.fontFamily, '"JetBrains Mono", "Symbols--Mono"');
+  assert.equal(fallback?.fontWeight, undefined);
+
+  write(
+    '.wezterm.lua',
+    `return {
+      font = wezterm.font {
+        -- family = 'Unused',
+        family = 'Menlo', -- weight = 'Bold',
+        --[[ weight = 'Heavy', ]]
+        weight = 'Medium',
+      },
+    }`,
+  );
+
+  const options = await read();
+  assert.equal(options?.fontFamily, 'Menlo');
+  assert.equal(options?.fontWeight, 500);
+});
+
 test('read Windows Terminal dual light/dark colorScheme and profile inheritance', async t => {
   const {write, read} = fixture(t);
   write(

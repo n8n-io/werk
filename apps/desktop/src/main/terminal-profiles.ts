@@ -537,11 +537,21 @@ export async function readAlacritty(
   };
 }
 
+/** Remove Lua comments before reading values. Keep comment markers inside strings. */
+function stripWezTermComments(text: string): string {
+  const stringsAndComments =
+    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:--)?\[(=*)\[[\s\S]*?\]\1\]|--[^\r\n]*/g;
+
+  return text.replace(stringsAndComments, token =>
+    token.startsWith('--') ? ' ' : token,
+  );
+}
+
 /** Read the terminal font. Ignore font fields in window_frame and font_rules. */
 function wezTermFontExpression(data: string): string {
-  // Skip strings and comments. Keep the location of each literal font assignment.
+  // Keep the location of each literal font assignment.
   const tokens =
-    /--\[\[[\s\S]*?\]\]|--[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[\[[\s\S]*?\]\]|\w+|\S/g;
+    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[(=*)\[[\s\S]*?\]\1\]|\w+|\S/g;
 
   const fonts = new Map<string, number>();
   let returned = 'config';
@@ -551,7 +561,6 @@ function wezTermFontExpression(data: string): string {
 
   for (const match of data.matchAll(tokens)) {
     const token = match[0];
-    if (token.startsWith('--')) continue;
     const [prev, before, owner, prefix] = recent;
 
     // The final return selects a named config or a literal table.
@@ -732,8 +741,8 @@ export async function readWezTerm(
   if (!file) return null;
 
   // Read literal assignments only. Never evaluate Lua.
-  const data = file.text.replace(/^\s*--.*$/gm, '');
-  const {family, weight} = extractWezTermFonts(file.text);
+  const data = stripWezTermComments(file.text);
+  const {family, weight} = extractWezTermFonts(data);
   const size = /^\s*(?:config\.)?font_size\s*=\s*([\d.]+)/m.exec(data);
   const height = /^\s*(?:config\.)?line_height\s*=\s*([\d.]+)/m.exec(data);
   const scheme = /^\s*(?:config\.)?color_scheme\s*=\s*["']([^"'\n]+)["']/m.exec(
