@@ -25,6 +25,7 @@ import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {accountInitial} from '@/lib/account';
 import {local} from '@/lib/host';
+import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {isSendKey, modEnterLabel, setSendKey, useSendKey} from '@/lib/send-key';
 import {
   BUILT_IN_THEME,
@@ -376,6 +377,7 @@ export function EditorTab({
   const picked = themes.find(t => t.id === themeId);
   const fixed = picked ? themeMode(picked.css) : null;
   const [links, setLinks] = useState(linkTarget);
+  const railNames = useRailNames();
   const words = useWorkingWords();
   const chosenWords = wordOptions.find(option => option.value === words);
   const sendKey = useSendKey();
@@ -413,6 +415,16 @@ export function EditorTab({
               onValueChange={value => {
                 if (isThemePreference(value)) setThemePreference(value);
               }}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Show workspace names"
+            description="Put each workspace's name beside its icon in the left rail."
+          >
+            <Switch
+              aria-label="Show workspace names"
+              checked={railNames}
+              onCheckedChange={setRailNames}
             />
           </SettingsRow>
         </SettingsCard>

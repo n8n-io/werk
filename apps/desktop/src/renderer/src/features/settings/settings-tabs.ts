@@ -25,7 +25,7 @@ export const SETTINGS_TABS = [
     icon: MonitorIcon,
     blurb: 'Set how n8n Loop looks and reads on this device.',
     keywords:
-      'appearance theme dark mode light composer send enter cmd shortcut working status words transcript web links browser privacy telemetry analytics crash reports',
+      'appearance theme dark mode light workspace names rail sidebar composer send enter cmd shortcut working status words transcript web links browser privacy telemetry analytics crash reports',
   },
   {
     id: 'terminal',
