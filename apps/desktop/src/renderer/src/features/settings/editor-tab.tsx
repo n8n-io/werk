@@ -267,6 +267,124 @@ function ThemePicker() {
   );
 }
 
+/** A tiny drawing of the left rail, with or without a name under each icon. */
+function RailSwatch({
+  swatch,
+  dark,
+  names,
+}: {
+  swatch: Swatch;
+  dark: boolean;
+  names: boolean;
+}) {
+  const line = dark ? '#fff' : '#000';
+
+  return (
+    <div
+      className="relative h-16 w-full overflow-hidden rounded-[6px]"
+      style={{background: swatch.canvas}}
+    >
+      <div
+        className={cn(
+          'absolute top-2 right-0 bottom-0 rounded-tl-[5px] p-2',
+          names ? 'left-10' : 'left-8',
+        )}
+        style={{background: swatch.panel}}
+      >
+        <div
+          className="h-1.5 w-10 rounded-full opacity-40"
+          style={{background: line}}
+        />
+        <div
+          className="mt-1.5 h-1.5 w-16 rounded-full opacity-20"
+          style={{background: line}}
+        />
+      </div>
+      <div
+        className={cn(
+          'absolute top-2 flex flex-col items-center',
+          names ? 'left-1 w-8 gap-1' : 'left-2.5 gap-1.5',
+        )}
+      >
+        {[0, 1, 2].map(i => (
+          <div key={i} className="flex flex-col items-center gap-0.5">
+            <div
+              className="size-2.5 rounded-[3px]"
+              style={{
+                background: i === 0 ? swatch.accent : line,
+                opacity: i === 0 ? 1 : 0.3,
+              }}
+            />
+            {names && (
+              <div
+                className="h-0.5 w-5 rounded-full opacity-40"
+                style={{background: line}}
+              />
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const railOptions = [
+  {names: false, label: 'Icons only'},
+  {names: true, label: 'Icons and names'},
+];
+
+function RailPicker() {
+  const railNames = useRailNames();
+  const preference = useSyncExternalStore(subscribeTheme, getThemePreference);
+  const dark =
+    preference === 'system'
+      ? matchMedia('(prefers-color-scheme: dark)').matches
+      : preference === 'dark';
+
+  const mode: ColorMode = dark ? 'dark' : 'light';
+
+  return (
+    <div className="flex flex-col gap-3 py-4">
+      <div className="flex flex-col gap-0.5">
+        <div className="type-small font-medium text-ink">Workspace rail</div>
+        <div className="type-small text-muted-ink">
+          Show just the icons, or each workspace's name under its icon.
+        </div>
+      </div>
+      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+        {railOptions.map(option => {
+          const on = option.names === railNames;
+
+          return (
+            <button
+              key={option.label}
+              type="button"
+              aria-pressed={on}
+              title={option.label}
+              onClick={() => setRailNames(option.names)}
+              className={cn(
+                tile,
+                on
+                  ? 'ring-2 ring-primary'
+                  : 'ring-1 ring-hairline hover:ring-hairline-strong',
+              )}
+            >
+              <RailSwatch
+                swatch={N8N_SWATCH[mode]}
+                dark={mode === 'dark'}
+                names={option.names}
+              />
+              <span className="type-small truncate px-1 pb-0.5 text-left font-medium text-ink">
+                {option.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 const TOKEN_KEY = 'rokura.deviceToken';
 
 interface WebAccount {
@@ -377,7 +495,6 @@ export function EditorTab({
   const picked = themes.find(t => t.id === themeId);
   const fixed = picked ? themeMode(picked.css) : null;
   const [links, setLinks] = useState(linkTarget);
-  const railNames = useRailNames();
   const words = useWorkingWords();
   const chosenWords = wordOptions.find(option => option.value === words);
   const sendKey = useSendKey();
@@ -417,16 +534,15 @@ export function EditorTab({
               }}
             />
           </SettingsRow>
-          <SettingsRow
-            title="Show workspace names"
-            description="Put each workspace's name beside its icon in the left rail."
-          >
-            <Switch
-              aria-label="Show workspace names"
-              checked={railNames}
-              onCheckedChange={setRailNames}
-            />
-          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Sidebar"
+        hint="How the left rail shows your workspaces."
+      >
+        <SettingsCard>
+          <RailPicker />
         </SettingsCard>
       </SettingsSection>
 

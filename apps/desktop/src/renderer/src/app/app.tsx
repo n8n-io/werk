@@ -400,7 +400,7 @@ export function App() {
   const sidebarWidth = useSidebarWidth();
   const railNames = useRailNames();
   const windowWidth = useWindowWidth();
-  const railWidth = railNames ? 208 : 56;
+  const railWidth = railNames ? 72 : 56;
   const sidebarDrawnWidth = fitSidebarWidth(
     sidebarWidth.width,
     windowWidth,

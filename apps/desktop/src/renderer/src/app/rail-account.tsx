@@ -24,7 +24,6 @@ import {
   useAccountStatus,
 } from '@/lib/account';
 import {local} from '@/lib/host';
-import {useRailNames} from '@/lib/rail-names';
 import {cn} from '@/lib/utils';
 
 /**
@@ -37,7 +36,6 @@ export function RailAccountButton({
   onOpenAccountSettings: () => void;
 }) {
   const cloudMode = useFeatureFlag('cloud');
-  const showNames = useRailNames();
   const status = useAccountStatus();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -130,34 +128,19 @@ export function RailAccountButton({
                   type="button"
                   aria-label={signedIn ? displayName : 'Sign in'}
                   className={cn(
-                    'relative flex shrink-0 cursor-pointer items-center rounded-[9px] text-muted-ink outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid',
-                    showNames
-                      ? 'h-9 w-full justify-start pr-2.5'
-                      : 'size-9 justify-center',
+                    'relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[9px] text-muted-ink outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid',
                     open &&
                       'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge)',
                   )}
                 />
               }
             >
-              <span
-                className={cn(
-                  'flex items-center justify-center',
-                  showNames && 'size-9 shrink-0',
-                )}
-              >
-                {signedIn ? (
-                  <span className="flex size-6 items-center justify-center rounded-full border border-hairline bg-floor-hover text-[11px] font-medium text-ink">
-                    {initial}
-                  </span>
-                ) : (
-                  <UserIcon size={17} />
-                )}
-              </span>
-              {showNames && (
-                <span className="min-w-0 truncate text-[13px]">
-                  {signedIn ? displayName : 'Sign in'}
+              {signedIn ? (
+                <span className="flex size-6 items-center justify-center rounded-full border border-hairline bg-floor-hover text-[11px] font-medium text-ink">
+                  {initial}
                 </span>
+              ) : (
+                <UserIcon size={17} />
               )}
             </PopoverTrigger>
           }

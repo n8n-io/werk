@@ -108,6 +108,7 @@ export function AppRail({
     : 'Show workspace names';
 
   const toggleNames = () => setRailNames(!showNames);
+  const iconSize = 17;
   const boardOn = useFeatureFlag('board');
   const todosOn = useFeatureFlag('todos');
   // Projects reorder by dragging their icons, as they did in the sidebar; Alt+Shift+Up/Down on a focused one too.
@@ -135,51 +136,44 @@ export function AppRail({
             data-chrome="rail"
             aria-label="Workspaces"
             // Transparent so the window shows through; the shorthand also clears any image layers a theme gives [data-chrome].
-            className={cn(
-              'flex shrink-0 flex-col pt-1.5 pb-3 [background:transparent]',
-              'w-(--rail-width)',
-              showNames ? 'items-stretch' : 'items-center',
-            )}
+            className="flex w-(--rail-width) shrink-0 flex-col items-center pt-1.5 pb-3 [background:transparent]"
           />
         }
       >
-        <span
-          className={cn(
-            'mb-3 flex h-9 items-center justify-center select-none',
-            showNames && 'ml-2.5 w-9 self-start',
-          )}
-        >
+        <span className="mb-3 flex h-9 items-center justify-center select-none">
           {share ? <ShareLogo size={18} /> : <Logo size={15} />}
         </span>
         {/* Projects scroll on their own when there are more than fit, so the foot stays put. */}
         <div
           className={cn(
-            'flex min-h-0 w-full flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]',
-            showNames ? 'items-stretch px-2.5' : 'items-center',
+            'flex min-h-0 w-full flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-width:none]',
+            'items-center gap-1',
+            // Captioned items are taller, so the list scrolls sooner; it fades out at the foot to say so.
+            showNames
+              ? 'pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%-24px),transparent)]'
+              : 'pb-1',
           )}
         >
           <div className="relative">
-            {view.kind === 'home' && <ActiveBar />}
+            {view.kind === 'home' && !showNames && <ActiveBar />}
             <RailButton
               label="Recent threads"
+              caption="Recent"
               showLabel={showNames}
               active={view.kind === 'home'}
               onClick={onHome}
             >
-              <ClockIcon size={17} />
+              <ClockIcon size={iconSize} />
             </RailButton>
           </div>
           <span
             aria-hidden
-            className={cn(
-              'my-1 h-px shrink-0 bg-hairline-soft',
-              showNames ? 'w-full' : 'w-6',
-            )}
+            className="my-1 h-px w-6 shrink-0 bg-hairline-soft"
           />
           <div
             className={cn(
-              'relative flex flex-col gap-1',
-              showNames ? 'items-stretch' : 'items-center',
+              'relative flex flex-col',
+              'items-center gap-1',
               sort.dragging && '[&_*]:pointer-events-none',
             )}
           >
@@ -211,7 +205,7 @@ export function AppRail({
                     }
                   }}
                 >
-                  {active && <ActiveBar />}
+                  {active && !showNames && <ActiveBar />}
                   <ContextMenu>
                     <ContextMenuTrigger
                       render={
@@ -327,6 +321,7 @@ export function AppRail({
           </div>
           <RailButton
             label="New workspace"
+            caption="New"
             showLabel={showNames}
             active={creatingProject}
             onClick={onNewProject}
@@ -334,12 +329,7 @@ export function AppRail({
             <PlusIcon size={16} />
           </RailButton>
         </div>
-        <div
-          className={cn(
-            'flex flex-col gap-1 pt-2',
-            showNames ? 'items-stretch px-2.5' : 'items-center',
-          )}
-        >
+        <div className="flex flex-col items-center gap-1 pt-2">
           {todosOn && (
             <RailButton
               label="Tasks"
@@ -353,7 +343,12 @@ export function AppRail({
               onClick={onTodos}
               dot={todosPending ? NEED_DOT.waiting : null}
             >
-              <svg width="17" height="17" viewBox="0 0 16 16" fill="none">
+              <svg
+                width={iconSize}
+                height={iconSize}
+                viewBox="0 0 16 16"
+                fill="none"
+              >
                 <circle
                   cx="8"
                   cy="8"
@@ -385,7 +380,7 @@ export function AppRail({
             onClick={onMemory}
             dot={memorySuggestions ? NEED_DOT.waiting : null}
           >
-            <BrainIcon size={17} />
+            <BrainIcon size={iconSize} />
           </RailButton>
           <RailButton
             label="Settings"
@@ -396,7 +391,7 @@ export function AppRail({
             onFocus={SettingsPage.preload}
             onClick={onSettings}
           >
-            <SettingsIcon size={17} />
+            <SettingsIcon size={iconSize} />
           </RailButton>
           <RailAccountButton onOpenAccountSettings={onAccountSettings} />
         </div>
@@ -422,13 +417,14 @@ function ActiveBar() {
 }
 
 /**
- * A rail item: its icon on a tile that lifts off the floor when it's the current one, its name in a tooltip to the
- * right, and an optional dot in its corner for what needs you there.
+ * A rail item: its icon on a tile that lifts off the floor when it's the current one, and an optional dot in its
+ * corner for what needs you there. Its name shows in a tooltip, or under the icon as a short caption when names are on.
  */
 function RailButton({
   active,
   tile = false,
   label,
+  caption,
   showLabel = false,
   status,
   shortcut,
@@ -442,7 +438,9 @@ function RailButton({
   /** The child already draws its own elevated tile and active highlight, so skip the button's outer halo. */
   tile?: boolean;
   label: string;
-  /** Draws the label beside the icon on a full-width row. */
+  /** A shorter name for the caption under the icon; the label otherwise. */
+  caption?: string;
+  /** Draws the name under the icon, up to two lines. */
   showLabel?: boolean;
   /** Optional secondary status line shown under the label in the tooltip. */
   status?: string;
@@ -454,6 +452,27 @@ function RailButton({
   children: ReactNode;
 }) {
   const ariaLabel = status ? `${label} · ${status}` : label;
+
+  // With a caption the whole item is the target, so the icon's square reacts to hovering either part.
+  const hover = showLabel
+    ? 'group-hover/rail-item:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] group-hover/rail-item:text-ink'
+    : 'hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink';
+
+  const square = tile
+    ? cn(
+        'size-9 justify-center',
+        showLabel ? 'group-hover/rail-item:scale-[1.04]' : 'hover:scale-[1.04]',
+      )
+    : cn(
+        'size-9 justify-center',
+        hover,
+        active &&
+          'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge)',
+      );
+
+  const base =
+    'relative flex shrink-0 items-center rounded-[9px] text-muted-ink transition-[background-color,color,box-shadow,transform] duration-(--duration-fast) ease-(--ease-out)';
+
   const dotMark = dot && (
     <span
       aria-hidden
@@ -466,6 +485,9 @@ function RailButton({
     </span>
   );
 
+  const focus =
+    'cursor-pointer outline-none focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid';
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -475,19 +497,12 @@ function RailButton({
             aria-label={ariaLabel}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'relative flex shrink-0 cursor-pointer items-center rounded-[9px] text-muted-ink outline-none transition-[background-color,color,box-shadow,transform] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid',
               showLabel
-                ? 'h-9 w-full justify-start pr-2.5'
-                : 'size-9 justify-center',
-              tile && !showLabel
-                ? 'hover:scale-[1.04]'
-                : cn(
-                    'hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink',
-                    tile && active && 'text-ink',
-                    !tile &&
-                      active &&
-                      'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge) hover:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_13%)]',
-                  ),
+                ? cn(
+                    'group/rail-item flex w-16 shrink-0 flex-col items-center gap-1 rounded-[9px] pb-0.5',
+                    focus,
+                  )
+                : cn(base, square, focus),
               className,
             )}
             {...props}
@@ -496,11 +511,20 @@ function RailButton({
       >
         {showLabel ? (
           <>
-            <span className="relative flex size-9 shrink-0 items-center justify-center">
+            <span className={cn(base, square)}>
               {children}
               {dotMark}
             </span>
-            <span className="min-w-0 truncate text-[13px]">{label}</span>
+            <span
+              className={cn(
+                'line-clamp-2 w-full text-center text-[11px] leading-[13px] font-medium break-words transition-colors duration-(--duration-fast)',
+                active
+                  ? 'text-ink'
+                  : 'text-muted-ink group-hover/rail-item:text-ink',
+              )}
+            >
+              {caption ?? label}
+            </span>
           </>
         ) : (
           <>
@@ -510,8 +534,8 @@ function RailButton({
         )}
       </TooltipTrigger>
       <RailTooltip
-        // A project's name can be cut off in the row, so its tooltip keeps the full name.
-        label={showLabel && !tile ? undefined : label}
+        // A caption can be cut off or shortened, so the tooltip keeps the full name then.
+        label={showLabel && !tile && !caption ? undefined : label}
         shortcut={shortcut}
         status={status}
         dot={dot}
