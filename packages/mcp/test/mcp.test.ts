@@ -26,6 +26,7 @@ import {iconLinks, siteOf} from '../src/icons.ts';
 import {McpService, type SecretStore} from '../src/index.ts';
 import {callTool} from '../src/manager.ts';
 import {
+  abortableFetch,
   authKey,
   ExternalOAuthCallback,
   FileAuthStore,
@@ -1261,8 +1262,8 @@ async function oauthSetup(onOpen?: () => void) {
 const cancelGated = (service: McpService) =>
   service.handle({type: 'mcp.cancelSignIn', name: 'gated'});
 
-test('cancelling a sign-in waiting for the browser returns the server to needs-auth without an error', async () => {
-  const {oauth, auth, service, opened} = await oauthSetup();
+test('cancelling a sign-in waiting for the browser returns the server to needs-auth without an error, and signing in again completes', async () => {
+  const {oauth, auth, service, opened, finishInBrowser} = await oauthSetup();
   const signIn = service.signIn('gated');
   const rejected = assert.rejects(signIn, /cancelled/);
   await until(() => opened.length > 0);
@@ -1275,6 +1276,14 @@ test('cancelling a sign-in waiting for the browser returns the server to needs-a
   assert.equal(view?.state, 'needs-auth');
   assert.equal(view?.error, undefined);
   assert.equal(isSignedIn(auth, authKey(oauth.url)), false);
+
+  const retry = service.signIn('gated');
+  await until(() => opened.length > 1);
+  await finishInBrowser();
+  await retry;
+
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), true);
+  assert.equal(service.server('gated')?.state, 'connected');
 });
 
 test('cancelling when no sign-in is running changes nothing', async () => {
@@ -1289,8 +1298,8 @@ test('cancelling when no sign-in is running changes nothing', async () => {
   assert.deepEqual(stored(), before);
 });
 
-test('cancelling before the sign-in page opens saves nothing and never opens it', async () => {
-  const {oauth, auth, service, opened} = await oauthSetup();
+test('cancelling before the sign-in page opens saves nothing and never opens it, and signing in again completes', async () => {
+  const {oauth, auth, service, opened, finishInBrowser} = await oauthSetup();
   const registration = oauth.hold('/register');
   const rejected = assert.rejects(service.signIn('gated'), /cancelled/);
   await registration.reached;
@@ -1305,6 +1314,13 @@ test('cancelling before the sign-in page opens saves nothing and never opens it'
   });
 
   assert.equal(service.server('gated')?.state, 'needs-auth');
+
+  const retry = service.signIn('gated');
+  await finishInBrowser();
+  await retry;
+
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), true);
+  assert.equal(service.server('gated')?.state, 'connected');
 });
 
 test('cancelling between the sign-in page opening and the wait for the browser ends the sign-in at once', async () => {
@@ -1356,39 +1372,6 @@ test('cancelling during the token exchange saves no tokens and never connects', 
   assert.equal(isSignedIn(auth, authKey(oauth.url)), false);
   assert.equal(oauth.authenticatedRequests, 0);
   assert.equal(service.server('gated')?.state, 'needs-auth');
-});
-
-test('signing in again after a cancel completes and connects', async () => {
-  const {oauth, auth, service, opened, finishInBrowser} = await oauthSetup();
-  const first = assert.rejects(service.signIn('gated'), /cancelled/);
-  await until(() => opened.length > 0);
-  await cancelGated(service);
-  await first;
-
-  const second = service.signIn('gated');
-  await until(() => opened.length > 1);
-  await finishInBrowser();
-  await second;
-
-  assert.equal(isSignedIn(auth, authKey(oauth.url)), true);
-  assert.equal(service.server('gated')?.state, 'connected');
-});
-
-test('signing in again after a cancel before the sign-in page opens completes and connects', async () => {
-  const {oauth, auth, service, finishInBrowser} = await oauthSetup();
-  const registration = oauth.hold('/register');
-  const cancelled = assert.rejects(service.signIn('gated'), /cancelled/);
-  await registration.reached;
-  await cancelGated(service);
-  registration.release();
-  await cancelled;
-
-  const retry = service.signIn('gated');
-  await finishInBrowser();
-  await retry;
-
-  assert.equal(isSignedIn(auth, authKey(oauth.url)), true);
-  assert.equal(service.server('gated')?.state, 'connected');
 });
 
 test('the loopback callback refuses a sign-in that was cancelled', async () => {
@@ -1466,4 +1449,31 @@ test("cancelling one server's sign-in leaves another server's sign-in able to fi
   await firstSignIn;
 
   assert.equal(service.server('first')?.state, 'connected');
+});
+
+test("abortableFetch aborts on its own signal or the caller's, and passes the request through otherwise", async () => {
+  const seen: AbortSignal[] = [];
+
+  const base = ((_input: unknown, init?: RequestInit) => {
+    seen.push(init!.signal!);
+
+    return Promise.resolve(new Response('ok'));
+  }) as typeof fetch;
+
+  const own = new AbortController();
+  const caller = new AbortController();
+  const fetcher = abortableFetch(own.signal, base);
+
+  const response = await fetcher('http://x', {method: 'POST'});
+  assert.equal(await response.text(), 'ok');
+  await fetcher('http://x', {signal: caller.signal});
+  assert.equal(seen[0].aborted, false);
+  assert.equal(seen[1].aborted, false);
+
+  caller.abort();
+  assert.equal(seen[0].aborted, false);
+  assert.equal(seen[1].aborted, true);
+
+  own.abort();
+  assert.equal(seen[0].aborted, true);
 });
