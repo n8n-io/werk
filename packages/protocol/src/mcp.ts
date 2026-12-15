@@ -124,6 +124,8 @@ export const McpRequest = z.discriminatedUnion('type', [
   z.object({type: z.literal('mcp.restart'), ...target}),
   /** Starts signing in to a server that uses OAuth; the host opens (or hands out) the sign-in page. */
   z.object({type: z.literal('mcp.signIn'), ...target}),
+  /** Stops a sign-in waiting for the browser, returning the server to needing one. */
+  z.object({type: z.literal('mcp.cancelSignIn'), ...target}),
   z.object({type: z.literal('mcp.signOut'), ...target}),
   /** Saves a secret for `${NAME}` values, or deletes it when `value` is null. */
   z.object({
