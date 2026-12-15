@@ -171,8 +171,8 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   saveClientInformation(client: OAuthClientInformationMixed): void {
-    // A preset client is never registered; the SDK only stamps it with its server, which it doesn't need kept.
     this.signal?.throwIfAborted();
+    // A preset client is never registered; the SDK only stamps it with its server, which it doesn't need kept.
     if (this.preset) return;
     this.save({...this.load(), client, redirectUrl: this.redirect});
   }
@@ -182,6 +182,7 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   saveTokens(tokens: OAuthTokens): void {
+    // A cancel during the token exchange must leave nothing stored.
     this.signal?.throwIfAborted();
     this.save({
       ...this.load(),
@@ -319,7 +320,7 @@ export interface OAuthCallbackReservation {
 
 /** Where the user's browser returns after signing in to an MCP server, carrying the authorization code. */
 export interface OAuthCallback {
-  /** The redirect URI registered with the OAuth server. */
+  /** Reserves the redirect URI registered with the OAuth server; the callback stays available until the reservation is released. */
   reserve(): Promise<OAuthCallbackReservation>;
   /** Resolves with the authorization code for the sign-in started with `state`. */
   wait(state: string, timeoutMs: number, signal?: AbortSignal): Promise<string>;
@@ -432,7 +433,7 @@ export class OAuthCallbackServer implements OAuthCallback {
     {resolve: (code: string) => void; reject: (err: Error) => void}
   >();
 
-  /** The redirect URL, starting the server if it isn't running. */
+  /** Reserves the redirect URL, starting the server if it isn't running; it stays open until every reservation is released and no sign-in is waiting. */
   async reserve(): Promise<OAuthCallbackReservation> {
     const reservation = {};
     this.reservations.add(reservation);

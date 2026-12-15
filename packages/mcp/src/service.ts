@@ -600,6 +600,7 @@ export class McpService {
         signInKey(url),
         reservation.redirectUrl,
         authorizationUrl => {
+          // The SDK swallows a failed token refresh and still redirects, so a cancel during the refresh is caught here.
           signal.throwIfAborted();
           state.url = authorizationUrl.toString();
           this.openUrl?.(state.url);
@@ -662,6 +663,7 @@ export class McpService {
     const state = this.signIns.get(plan.key);
     if (!state?.pending) return;
 
+    // Removed before aborting so the sign-in's catch finds a different entry and records no error.
     this.signIns.delete(plan.key);
     state.abort?.abort(new Error('Sign-in cancelled.'));
     const url = plan.launch?.config.url;
