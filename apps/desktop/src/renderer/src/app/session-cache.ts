@@ -1,53 +1,44 @@
 import type {CoreEvent} from '@n8n-loop/protocol';
 import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
 
-import type {
-  Action,
-  Transcript,
+import {
+  reduce,
+  type Transcript,
 } from '../features/transcript/transcript-reducer';
 
 const MAX_CACHED_SESSIONS = 6;
-const MAX_CACHED_EVENTS = 12_000;
+const MAX_CACHED_ITEMS = 12_000;
 
 class CachedSession {
-  readonly events: CoreEvent[];
+  info: SessionInfo;
+  eventCount = 0;
+  lastSeq = -1;
   turns = 0;
-  private snapshot?: Transcript;
-  private snapshotLength: number;
 
   constructor(
-    public info: SessionInfo,
-    transcript: Transcript,
+    info: SessionInfo,
+    public transcript: Transcript,
   ) {
-    this.events = info.events.slice();
+    // Keep the rendered transcript, not the thousands of deltas that built it.
+    this.info = {...info, events: [], eventsOmitted: true};
+    this.record(info.events);
+  }
 
-    for (const event of this.events) {
+  record(events: CoreEvent[]): void {
+    this.eventCount += events.length;
+    this.lastSeq = events.at(-1)?.seq ?? this.lastSeq;
+
+    for (const event of events) {
       if (event.type === 'turn.started') this.turns++;
     }
-
-    this.snapshot = transcript;
-    this.snapshotLength = this.events.length;
   }
 
-  append(event: CoreEvent): void {
-    this.events.push(event);
-    if (event.type === 'turn.started') this.turns++;
-  }
-
-  applied(previous: Transcript, next: Transcript): void {
-    this.snapshot = this.snapshot === previous ? next : undefined;
-    this.snapshotLength = this.events.length;
-  }
-
-  restore(): Action {
-    return this.snapshot && this.snapshotLength === this.events.length
-      ? {type: 'restore', transcript: this.snapshot}
-      : {type: 'load', events: this.events};
+  get size(): number {
+    return this.transcript.items.length + this.transcript.steps.length;
   }
 }
 
 export class SessionCache {
-  private eventCount = 0;
   private readonly sessions = new Map<string, CachedSession>();
 
   get(id: string): CachedSession | undefined {
@@ -58,39 +49,38 @@ export class SessionCache {
     const id = info.threadId;
     if (!id) return 0;
     const current = new CachedSession(info, transcript);
-    this.remove(id);
+    this.sessions.delete(id);
     this.sessions.set(id, current);
-    this.eventCount += current.events.length;
     this.trim(id);
 
     return current.turns;
   }
 
-  append(id: string, event: CoreEvent): void {
-    const entry = this.sessions.get(id);
+  apply(events: CoreEvent[], previous?: Transcript, next?: Transcript): void {
+    const first = events[0];
+    if (!first) return;
+    const entry = this.sessions.get(first.sessionId);
     if (!entry) return;
-    entry.append(event);
-    this.eventCount++;
-    this.trim(id);
+    // Reuse the frame unless a switch cancelled it or the screen includes a local-only error.
+    entry.transcript =
+      next && entry.transcript === previous
+        ? next
+        : reduce(entry.transcript, {type: 'events', events});
+
+    entry.record(events);
+    this.trim(first.sessionId);
   }
 
-  private remove(id: string): void {
-    const entry = this.sessions.get(id);
-    if (!entry) return;
-    this.eventCount -= entry.events.length;
-    this.sessions.delete(id);
-  }
+  private trim(keepId: string): void {
+    let size = 0;
+    for (const entry of this.sessions.values()) size += entry.size;
 
-  private trim(keepId?: string): void {
-    for (const id of this.sessions.keys()) {
-      if (
-        this.sessions.size <= 1 ||
-        (this.sessions.size <= MAX_CACHED_SESSIONS &&
-          this.eventCount <= MAX_CACHED_EVENTS)
-      )
+    for (const [id, entry] of this.sessions) {
+      if (this.sessions.size <= MAX_CACHED_SESSIONS && size <= MAX_CACHED_ITEMS)
         return;
       if (id === keepId) continue;
-      this.remove(id);
+      size -= entry.size;
+      this.sessions.delete(id);
     }
   }
 }

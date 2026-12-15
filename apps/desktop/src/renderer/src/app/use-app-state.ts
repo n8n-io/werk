@@ -175,20 +175,24 @@ export function useAppState(callbacks: Callbacks) {
     let lastSeq = -1;
     let catchingUp: CoreEvent[] | null = null;
 
+    const sessionCache = new SessionCache();
+
     const flush = () => {
       frame = 0;
       const events = pending;
       pending = [];
-      const first = events[0];
-      if (!first) return;
+      if (!events.length) return;
       const previous = store.get();
       dispatch({type: 'events', events});
-      sessionCache.get(first.sessionId)?.applied(previous, store.get());
+      sessionCache.apply(events, previous, store.get());
     };
 
-    // Recently viewed threads stay in memory so switching back is instant instead of blanking while the host reloads.
-    // Bounded by both session count and total cached events so long threads don't grow renderer memory unboundedly.
-    const sessionCache = new SessionCache();
+    const leaveThread = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      sessionCache.apply(pending);
+      pending = [];
+    };
 
     const showSession = (
       info: SessionInfo,
@@ -202,10 +206,7 @@ export function useAppState(callbacks: Callbacks) {
         opening.current.cachedCount === info.events.length &&
         opening.current.cachedLastSeq === incomingLastSeq;
 
-      // Anything queued is for the thread shown before, or already in its saved events.
-      cancelAnimationFrame(frame);
-      frame = 0;
-      pending = [];
+      leaveThread();
       opening.current = null;
       setOpeningThread(null);
       // The first session is the one we launched into, even if a push beats getSession.
@@ -408,8 +409,6 @@ export function useAppState(callbacks: Callbacks) {
       lastSeq = event.seq;
       pending.push(event);
 
-      if (openThread.current) sessionCache.append(openThread.current, event);
-
       // Turn boundaries apply at once, so status changes aren't a frame late; deltas wait for the frame.
       if (event.type === 'turn.started' || event.type === 'turn.finished') {
         cancelAnimationFrame(frame);
@@ -499,7 +498,7 @@ export function useAppState(callbacks: Callbacks) {
 
     const restoreThread = (id: string) => {
       const cached = sessionCache.get(id);
-      lastSeq = cached?.events.at(-1)?.seq ?? -1;
+      lastSeq = cached?.lastSeq ?? -1;
       turns.current = cached?.turns ?? 0;
       setQueued(cached?.info.queued ?? []);
       setBotQueueState({
@@ -507,7 +506,10 @@ export function useAppState(callbacks: Callbacks) {
         reason: cached?.info.botQueuePauseReason,
       });
 
-      dispatch(cached?.restore() ?? {type: 'load', events: []});
+      dispatch({
+        type: 'restore',
+        transcript: cached?.transcript ?? emptyTranscript,
+      });
 
       return cached;
     };
@@ -520,9 +522,7 @@ export function useAppState(callbacks: Callbacks) {
 
       const was = openThread.current;
       const now = shownSession.current;
-      cancelAnimationFrame(frame);
-      frame = 0;
-      pending = [];
+      leaveThread();
       catchingUp = null;
       openThread.current = id;
       openProject.current = t.projectId;
@@ -531,7 +531,7 @@ export function useAppState(callbacks: Callbacks) {
       const cached = restoreThread(id);
       // Until the session comes, show the cached thread right away (or keep the old one's settings if uncached).
       const info: SessionInfo | null = cached
-        ? {...cached.info, events: cached.events}
+        ? cached.info
         : now && {
             ...now,
             threadId: id,
@@ -562,7 +562,7 @@ export function useAppState(callbacks: Callbacks) {
         ? {
             thread: id,
             placeOf,
-            cachedCount: cached.events.length,
+            cachedCount: cached.eventCount,
             cachedLastSeq: lastSeq,
           }
         : {thread: id, placeOf};

@@ -222,25 +222,20 @@ test('a cached thread keeps its transcript until new events arrive or the host r
   const info = {threadId: 't1', events} as SessionInfo;
   const initial = reduce(emptyTranscript, {type: 'load', events});
   cache.save(info, initial);
-  const other = reduce(emptyTranscript, {
-    type: 'load',
-    events: turn('second', ['two']),
-  });
+  assert.equal(cache.get('t1')?.transcript, initial);
 
-  const reopen = () => {
-    const cached = cache.get('t1');
-    assert.ok(cached);
-
-    return reduce(other, cached.restore());
-  };
-
-  assert.equal(reopen(), initial);
-
+  // Switch away before the last frame is drawn.
   const streamed = turn('follow-up', ['A', 'B']);
-  for (const event of streamed) cache.append('t1', event);
+  const drawn = streamed.slice(0, -2);
+  const next = reduce(initial, {type: 'events', events: drawn});
+  cache.apply(drawn, initial, next);
+  assert.equal(cache.get('t1')?.transcript, next);
+  cache.apply(streamed.slice(-2));
   assert.equal(cache.get('t1')?.turns, 2);
+  assert.equal(cache.get('t1')?.lastSeq, streamed.at(-1)?.seq);
+  assert.equal(cache.get('t1')?.eventCount, events.length + streamed.length);
   assert.deepEqual(
-    strip(reopen()),
+    strip(cache.get('t1')?.transcript),
     strip(
       reduce(emptyTranscript, {
         type: 'load',
@@ -254,10 +249,6 @@ test('a cached thread keeps its transcript until new events arrive or the host r
     strip(reduce(emptyTranscript, {type: 'load', events})),
   );
 
-  const next = reduce(initial, {type: 'events', events: streamed});
-  cache.get('t1')?.applied(initial, next);
-  assert.equal(reopen(), next);
-
   const replacement = turn('recovered', ['done']);
   const recovered = reduce(emptyTranscript, {
     type: 'load',
@@ -265,7 +256,7 @@ test('a cached thread keeps its transcript until new events arrive or the host r
   });
 
   cache.save({...info, events: replacement}, recovered);
-  assert.equal(reopen(), recovered);
+  assert.equal(cache.get('t1')?.transcript, recovered);
   assert.equal(cache.get('t1')?.turns, 1);
 });
 
@@ -290,26 +281,40 @@ test('one frame of reply text preserves prior items and matches a replay', () =>
   );
 });
 
-test('streaming evicts older transcripts while keeping the current thread available', () => {
+test('switching between a long streamed reply and a short thread keeps both transcripts ready', () => {
   const cache = new SessionCache();
+  const events = turn('short', ['done']);
+  const short = reduce(emptyTranscript, {type: 'load', events});
+  cache.save({threadId: 'short', events} as SessionInfo, short);
+
+  const reply = turn('long', Array(13_000).fill('x'));
+  const long = reduce(emptyTranscript, {type: 'load', events: reply});
+  cache.save({threadId: 't1', events: reply} as SessionInfo, long);
+  assert.equal(cache.get('short')?.transcript, short);
+  cache.save({threadId: 'short', events} as SessionInfo, short);
+  assert.equal(cache.get('t1')?.transcript, long);
+  assert.equal(cache.get('t1')?.info.events.length, 0);
+});
+
+test('streaming evicts older transcripts while keeping the current thread available', () => {
   const events = turn('first', ['one']);
   const snapshot = reduce(emptyTranscript, {type: 'load', events});
-  cache.save({threadId: 'older', events} as SessionInfo, snapshot);
-  cache.save(
-    {threadId: 'current', events: []} as unknown as SessionInfo,
-    emptyTranscript,
+  const tools = Array.from({length: 12_000}, (_, i) =>
+    ev({type: 'tool.started', callId: `call-${i}`, tool: 'read_file'}),
   );
 
-  const delta = ev({type: 'assistant.delta', text: 'a'});
-  for (let i = 0; i < 15000; i++) cache.append('current', delta);
-  assert.equal(cache.get('older'), undefined);
-  assert.equal(cache.get('current')?.events.length, 15000);
-
-  // Streaming into an earlier-cached thread evicts other threads rather than itself.
-  const reused = new SessionCache();
-  reused.save({threadId: 'first', events} as SessionInfo, snapshot);
-  reused.save({threadId: 'second', events} as SessionInfo, snapshot);
-  for (let i = 0; i < 15000; i++) reused.append('first', delta);
-  assert.equal(reused.get('second'), undefined);
-  assert.equal(reused.get('first')?.events.length, events.length + 15000);
+  for (const ids of [
+    ['other', 't1'],
+    ['t1', 'other'],
+  ]) {
+    const cache = new SessionCache();
+    for (const threadId of ids)
+      cache.save({threadId, events} as SessionInfo, snapshot);
+    cache.apply(tools);
+    assert.equal(cache.get('other'), undefined);
+    assert.equal(
+      cache.get('t1')?.transcript.items.length,
+      snapshot.items.length + tools.length,
+    );
+  }
 });

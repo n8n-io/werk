@@ -31,7 +31,7 @@ import type {ReactNode} from 'react';
 
 import {BOT_GUTTER, BOT_ROW, COLUMN_GUTTER} from '@/components/bot-row';
 import {CostTag} from '@/components/cost-tag';
-import {ChevronRightIcon, ForkIcon} from '@/components/icons';
+import {ChevronRightIcon, ForkIcon, SpinnerIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
 import {Mascot} from '@/components/mascot';
 import {Button} from '@/components/ui/button';
@@ -799,22 +799,10 @@ export function TranscriptView({
                                         header
                                       )}
                                       {loading && segments.length === 0 && (
-                                        <div
-                                          aria-label="Loading thread"
-                                          className="flex flex-col gap-4 py-4"
-                                        >
-                                          <div className="ml-auto h-9 w-3/5 rounded-2xl bg-surface-soft/80 animate-pulse" />
-                                          <div className="space-y-2.5 pr-8">
-                                            <div className="h-3.5 w-4/5 rounded bg-surface-soft/80 animate-pulse" />
-                                            <div className="h-3.5 w-3/5 rounded bg-surface-soft/70 animate-pulse" />
-                                            <div className="h-3.5 w-2/3 rounded bg-surface-soft/60 animate-pulse" />
-                                          </div>
-                                          <div className="ml-auto h-9 w-1/2 rounded-2xl bg-surface-soft/80 animate-pulse" />
-                                          <div className="space-y-2.5 pr-12">
-                                            <div className="h-3.5 w-3/4 rounded bg-surface-soft/80 animate-pulse" />
-                                            <div className="h-3.5 w-1/2 rounded bg-surface-soft/70 animate-pulse" />
-                                          </div>
-                                        </div>
+                                        <output className="flex items-center justify-center gap-2 py-4 type-small text-muted-ink">
+                                          <SpinnerIcon size={14} />
+                                          Loading thread…
+                                        </output>
                                       )}
                                       {segments
                                         .slice(hidden)
