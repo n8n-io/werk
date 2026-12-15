@@ -625,15 +625,11 @@ export class McpService {
           signal,
         );
 
-        signal.throwIfAborted();
-
         await auth(provider, {
           serverUrl: url,
           authorizationCode: code,
           fetchFn,
         });
-
-        signal.throwIfAborted();
       }
 
       if (this.signIns.get(plan.key) === state) this.signIns.delete(plan.key);
