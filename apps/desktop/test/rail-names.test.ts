@@ -7,7 +7,7 @@ import {
   setRailNames,
 } from '../src/renderer/src/lib/rail-names.ts';
 
-test('rail names default to on and persist choices', async t => {
+test('rail names default to off and persist choices', async t => {
   const saved = new Map<string, string>();
   let blocked = false;
   const storage = {
@@ -33,10 +33,10 @@ test('rail names default to on and persist choices', async t => {
     else Reflect.deleteProperty(globalThis, 'localStorage');
   });
 
-  await t.test('defaults to on when unset or invalid', () => {
-    assert.equal(getRailNames(), true);
+  await t.test('defaults to off when unset or invalid', () => {
+    assert.equal(getRailNames(), false);
     saved.set('rokura:rail-names', 'bogus');
-    assert.equal(getRailNames(), true);
+    assert.equal(getRailNames(), false);
   });
 
   await t.test('persists explicit choices', () => {
@@ -52,8 +52,8 @@ test('rail names default to on and persist choices', async t => {
   await t.test('keeps session choice when storage is unavailable', () => {
     saved.clear();
     blocked = true;
-    setRailNames(false);
-    assert.equal(getRailNames(), false);
+    setRailNames(true);
+    assert.equal(getRailNames(), true);
     blocked = false;
   });
 });
