@@ -7,6 +7,7 @@ import {TooltipProvider} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
 import {showScrollbarsWhileScrolling} from '@/lib/scrollbars';
 import {telemetry, TelemetrySync} from '@/lib/telemetry';
+import {loadTerminalDefaults} from '@/lib/terminal-defaults';
 import {applyTheme} from '@/lib/theme';
 import {loadViewState} from '@/lib/view-state';
 
@@ -35,6 +36,8 @@ local()?.onFrameEscape(() => {
 
 applyTheme();
 showScrollbarsWhileScrolling();
+// Pre-warm local terminal appearance in the background so the first terminal tab opens immediately.
+void loadTerminalDefaults();
 
 // The first start with the local server copies every thread into its database before the host answers; say so
 // rather than show a blank window.

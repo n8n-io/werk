@@ -958,20 +958,35 @@ export interface InstalledFont {
   monospace: boolean;
 }
 
-/** Local terminal appearance. Do not send commands or profile contents to the renderer. */
+/** Local terminal appearance & behavior. Do not send commands or non-visual profile contents to the renderer. */
 export interface TerminalAppearance {
   source?: string;
   paddingX?: number;
   paddingY?: number;
   fontWeight?: number;
+  fontWeightBold?: number;
+  ligatures?: boolean;
   minimumContrastRatio?: number;
+  drawBoldTextInBrightColors?: boolean;
   hidePointer?: boolean;
   fontFamily?: string;
   fontSize?: number;
   lineHeight?: number;
   cursorStyle?: 'bar' | 'block' | 'underline';
   cursorBlink?: boolean;
+  macOptionIsMeta?: boolean;
+  copyOnSelect?: boolean;
+  scrollback?: number;
+  /** Primary (or dark-mode) color palette. */
   colors?: Record<string, string>;
+  /** Separate light-mode color palette when the source terminal defines both. */
+  lightColors?: Record<string, string>;
+}
+
+/** All terminal appearances discovered on this machine, ordered from best match to fallback. */
+export interface TerminalAppearanceCatalog {
+  profiles: TerminalAppearance[];
+  recommended: string | null;
 }
 
 /** Local shell configuration for desktop terminal tabs, persisted on this machine. */

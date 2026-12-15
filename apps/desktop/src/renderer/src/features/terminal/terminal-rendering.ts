@@ -14,7 +14,7 @@ interface TerminalRendering {
   dispose: () => void;
 }
 
-/** The preview and terminal tabs use the same fonts, padding and renderer. */
+/** The preview and terminal tabs share the same fonts, padding and ligatures. */
 export function installTerminalRendering(
   terminal: Terminal,
   frame: HTMLElement,
@@ -34,14 +34,14 @@ export function installTerminalRendering(
 
   const update = () => {
     const next = getTerminalSettings();
+    const useGpu = !preview && next.gpuAcceleration;
+    const prevGpu = !preview && Boolean(previous?.gpuAcceleration);
+
     frame.style.backgroundColor = terminal.options.theme?.background ?? '';
     frame.style.padding = `${next.paddingY}px ${next.paddingX}px`;
 
     // Load ligatures before WebGL builds its glyph cache. Keep the DOM renderer if WebGL fails.
-    if (
-      previous?.ligatures !== next.ligatures ||
-      previous?.gpuAcceleration !== next.gpuAcceleration
-    ) {
+    if (previous?.ligatures !== next.ligatures || prevGpu !== useGpu) {
       webgl?.dispose();
       webgl = undefined;
       ligatures?.dispose();
@@ -57,7 +57,7 @@ export function installTerminalRendering(
         }
       }
 
-      if (next.gpuAcceleration) {
+      if (useGpu) {
         try {
           const addon = new WebglAddon();
           addon.onContextLoss(() => {

@@ -1,10 +1,16 @@
 import {homedir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 
 import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
 
-import {ANSI, namedTheme} from '../shared/terminal-themes';
-import {readConfig} from './terminal-profiles';
+import {ANSI, GHOSTTY_DARK, namedTheme} from '../shared/terminal-themes';
+import {
+  type DetectedProfile,
+  parseFontWeight,
+  readConfig,
+  readConfigFile,
+  resolveSafeInclude,
+} from './terminal-profiles';
 
 const COLOR_KEYS = new Map([
   ['background', 'background'],
@@ -34,24 +40,44 @@ function colorsFrom(text: string): Record<string, string> {
     const palette = key === 'palette' && /^(\d+)\s*=\s*(.*)$/.exec(value);
     const name = palette ? ANSI[Number(palette[1])] : COLOR_KEYS.get(key);
     const hex = (palette ? palette[2] : value)?.match(/^#?([\da-f]{6})$/i);
-    if (name && hex) colors[name] = `#${hex[1]}`;
+    if (name && hex?.[1]) colors[name] = `#${hex[1].toLowerCase()}`;
   }
 
   return colors;
 }
 
-async function readTheme(name: string, dirs: string[]): Promise<string> {
-  // The terminal uses the dark variant when Ghostty specifies two themes.
-  const theme = /(?:^|,)\s*dark:([^,]+)/.exec(name)?.[1]?.trim() ?? name;
-  if (!theme || /[/\\\0]/.test(theme) || theme === '.' || theme === '..')
-    return '';
+function parseThemeSpec(raw: string): {dark?: string; light?: string} {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  const dark = /(?:^|,)\s*dark:([^,]+)/.exec(trimmed)?.[1]?.trim();
+  const light = /(?:^|,)\s*light:([^,]+)/.exec(trimmed)?.[1]?.trim();
+
+  if (dark || light) return {dark, light};
+
+  return {dark: trimmed};
+}
+
+async function readThemeFile(name: string, dirs: string[]): Promise<string> {
+  if (!name || /[/\\\0]/.test(name) || name === '.' || name === '..') return '';
 
   for (const dir of dirs) {
-    const text = await readConfig(join(dir, 'themes', theme));
+    const text = await readConfig(join(dir, 'themes', name));
     if (text) return text;
   }
 
   return '';
+}
+
+async function resolveThemeColors(
+  name: string | undefined,
+  dirs: string[],
+  overrides: Record<string, string>,
+): Promise<Record<string, string>> {
+  if (!name) return {...overrides};
+  const fileText = await readThemeFile(name, dirs);
+  const base = fileText ? colorsFrom(fileText) : (namedTheme(name) ?? {});
+
+  return {...base, ...overrides};
 }
 
 function resourceDirs(
@@ -80,12 +106,72 @@ function resourceDirs(
   return resources;
 }
 
+async function loadGhosttyConfigText(
+  rootDirs: string[],
+  filePath: string,
+  depth = 0,
+  seen = new Set<string>(),
+): Promise<{text: string; mtimeMs: number} | null> {
+  const resolved = resolve(filePath);
+  if (seen.has(resolved)) return null;
+  seen.add(resolved);
+
+  const file = await readConfigFile(resolved);
+  if (!file) return null;
+
+  let maxMtime = file.mtimeMs;
+  if (depth >= 2) return {text: file.text, mtimeMs: maxMtime};
+
+  const parts: string[] = [];
+
+  for (const line of file.text.split('\n')) {
+    const split = line.indexOf('=');
+    const key = split > 0 ? line.slice(0, split).trim() : '';
+
+    if (key === 'config-file') {
+      const rawTarget = line
+        .slice(split + 1)
+        .trim()
+        .replace(/^"(.*)"$/, '$1')
+        .replace(/^\?/, '');
+
+      let included: {text: string; mtimeMs: number} | null = null;
+
+      for (const root of rootDirs) {
+        const safe = resolveSafeInclude(root, dirname(resolved), rawTarget);
+
+        if (safe) {
+          included = await loadGhosttyConfigText(
+            rootDirs,
+            safe,
+            depth + 1,
+            seen,
+          );
+
+          if (included) break;
+        }
+      }
+
+      if (included) {
+        maxMtime = Math.max(maxMtime, included.mtimeMs);
+        parts.push(included.text);
+      }
+
+      continue;
+    }
+
+    parts.push(line);
+  }
+
+  return {text: parts.join('\n'), mtimeMs: maxMtime};
+}
+
 /** Read appearance keys only. Do not run Ghostty or pass shell commands to the renderer. */
-export async function readGhosttyAppearance(
+export async function readGhosttyProfile(
   home = homedir(),
   env = process.env,
   platform = process.platform,
-): Promise<TerminalAppearance | null> {
+): Promise<DetectedProfile | null> {
   const config =
     env.XDG_CONFIG_HOME ||
     (platform === 'win32' && env.LOCALAPPDATA) ||
@@ -101,60 +187,215 @@ export async function readGhosttyAppearance(
     ['config', 'config.ghostty'].map(name => join(dir, name)),
   );
 
-  const text = (await Promise.all(files.map(readConfig))).join('\n');
+  const loaded = await Promise.all(
+    files.map(file => loadGhosttyConfigText(dirs, file)),
+  );
+
+  const present = loaded.filter(
+    (item): item is {text: string; mtimeMs: number} => item !== null,
+  );
+
+  const text = present.map(item => item.text).join('\n');
   if (!text.trim()) return null;
+
+  const mtimeMs = Math.max(...present.map(item => item.mtimeMs));
   const settings = new Map<string, string>();
+  let families: string[] = [];
+  const fontFeatures: string[] = [];
+  const fontVariations: string[] = [];
 
   for (const [key, value] of entries(text)) {
-    if (key === 'font-family' && settings.get(key) && value) continue;
+    if (key === 'font-family') {
+      if (!value) families = [];
+      else if (!families.includes(value)) families.push(value);
+      continue;
+    }
+
+    if (key === 'font-feature') {
+      if (value) fontFeatures.push(value);
+      continue;
+    }
+
+    if (key === 'font-variation') {
+      if (value) fontVariations.push(value);
+      continue;
+    }
+
     settings.set(key, value);
   }
 
-  const name = settings.get('theme') ?? '';
-  const theme = await readTheme(name, [
-    ...dirs,
-    ...resourceDirs(home, env, platform),
-  ]);
+  const themeDirs = [...dirs, ...resourceDirs(home, env, platform)];
+  const spec = parseThemeSpec(settings.get('theme') ?? '');
+  const explicitColors = colorsFrom(text);
 
-  const colors = {
-    ...(!theme && namedTheme(name)),
-    ...colorsFrom(theme + '\n' + text),
-  };
+  const darkColors = await resolveThemeColors(
+    spec.dark,
+    themeDirs,
+    explicitColors,
+  );
+
+  const lightColors = spec.light
+    ? await resolveThemeColors(spec.light, themeDirs, explicitColors)
+    : {};
 
   const result: TerminalAppearance = {};
-  if (Object.keys(colors).length) result.colors = colors;
+  if (Object.keys(darkColors).length) result.colors = darkColors;
+  if (Object.keys(lightColors).length) result.lightColors = lightColors;
 
-  readOptions(settings, result);
+  readOptions(settings, families, fontFeatures, fontVariations, result);
 
-  return result;
+  const customized = Object.keys(result).length > 0;
+
+  return {
+    appearance: result,
+    mtimeMs,
+    customized,
+  };
 }
 
-function readOptions(
+/** Convenience helper returning the parsed Ghostty appearance (or null when unconfigured). */
+export async function readGhosttyAppearance(
+  home = homedir(),
+  env = process.env,
+  platform = process.platform,
+): Promise<TerminalAppearance | null> {
+  const detected = await readGhosttyProfile(home, env, platform);
+
+  return detected ? detected.appearance : null;
+}
+
+/** Ghostty's built-in defaults applied only when the user actually syncs from Ghostty without setting colors. */
+export function withGhosttyDefaults(
+  appearance: TerminalAppearance,
+): TerminalAppearance {
+  return {
+    colors: {...GHOSTTY_DARK},
+    ...appearance,
+  };
+}
+
+function readFontOptions(
+  settings: Map<string, string>,
+  families: string[],
+  fontFeatures: string[],
+  fontVariations: string[],
+  result: TerminalAppearance,
+): void {
+  const [firstFamily] = families;
+
+  if (families.length === 1 && firstFamily) {
+    result.fontFamily = firstFamily.slice(0, 300);
+  } else if (families.length > 1) {
+    result.fontFamily = families
+      .map(f => `"${f.replace(/"/g, '\\"')}"`)
+      .join(', ')
+      .slice(0, 300);
+  }
+
+  const size = Number(settings.get('font-size'));
+  if (Number.isFinite(size) && size > 0) result.fontSize = size;
+
+  const cellHeight = settings.get('adjust-cell-height')?.trim() ?? '';
+  const pct = /^([+-]?\d+(?:\.\d+)?)%$/.exec(cellHeight);
+
+  if (pct) {
+    const ratio = 1 + Number(pct[1]) / 100;
+    if (ratio >= 0.8 && ratio <= 2.5)
+      result.lineHeight = Math.round(ratio * 100) / 100;
+  } else if (/^[+-]?\d+(?:\.\d+)?$/.test(cellHeight)) {
+    const ratio = 1 + Number(cellHeight) / (result.fontSize ?? 13);
+    if (ratio >= 0.8 && ratio <= 2.5)
+      result.lineHeight = Math.round(ratio * 100) / 100;
+  }
+
+  // Ghostty configures font weight via `font-variation = wght=NNN` or `font-style = Medium`.
+  let weight: number | undefined;
+
+  for (const variation of fontVariations) {
+    const m = /^wght\s*=\s*(\d+(?:\.\d+)?)$/i.exec(variation.trim());
+    if (m) weight = parseFontWeight(Number(m[1]));
+  }
+
+  weight ??= parseFontWeight(settings.get('font-style'));
+  if (weight) result.fontWeight = weight;
+
+  const boldWeight = parseFontWeight(settings.get('font-style-bold'));
+  if (boldWeight) result.fontWeightBold = boldWeight;
+
+  if (
+    fontFeatures.some(f =>
+      /(?:^|,)\s*(?:-calt|-liga|-dlig|calt=0|liga=0)\b/i.test(f),
+    )
+  ) {
+    result.ligatures = false;
+  }
+}
+
+function parseBoolFlag(
+  value: string | undefined,
+  truthy: string[],
+  falsy: string[],
+): boolean | undefined {
+  const lower = value?.toLowerCase();
+  if (!lower) return undefined;
+  if (truthy.includes(lower)) return true;
+  if (falsy.includes(lower)) return false;
+
+  return undefined;
+}
+
+function readBehaviorOptions(
   settings: Map<string, string>,
   result: TerminalAppearance,
 ): void {
-  const family = settings.get('font-family');
-  if (family) result.fontFamily = family.slice(0, 300);
-  const size = Number(settings.get('font-size'));
-  if (Number.isFinite(size) && size > 0) result.fontSize = size;
-  const height = /^\+?(\d+(?:\.\d+)?)%$/.exec(
-    settings.get('adjust-cell-height') ?? '',
-  );
-
-  if (height) result.lineHeight = 1 + Number(height[1]) / 100;
   const cursor = settings.get('cursor-style');
   if (cursor === 'block' || cursor === 'bar' || cursor === 'underline')
     result.cursorStyle = cursor;
-  const blink = settings.get('cursor-style-blink');
-  if (blink === 'true' || blink === 'false')
-    result.cursorBlink = blink === 'true';
 
-  const weight = Number(settings.get('font-weight'));
-  if (weight >= 100 && weight <= 900) result.fontWeight = weight;
+  const blink = parseBoolFlag(
+    settings.get('cursor-style-blink'),
+    ['true'],
+    ['false'],
+  );
+
+  if (blink !== undefined) result.cursorBlink = blink;
+
   const contrast = Number(settings.get('minimum-contrast'));
   if (contrast >= 1 && contrast <= 21) result.minimumContrastRatio = contrast;
-  const hide = settings.get('mouse-hide-while-typing');
-  if (hide === 'true' || hide === 'false') result.hidePointer = hide === 'true';
+
+  const hide = parseBoolFlag(
+    settings.get('mouse-hide-while-typing'),
+    ['true'],
+    ['false'],
+  );
+
+  if (hide !== undefined) result.hidePointer = hide;
+
+  const opt = parseBoolFlag(
+    settings.get('macos-option-as-alt'),
+    ['true', 'left', 'right'],
+    ['false'],
+  );
+
+  if (opt !== undefined) result.macOptionIsMeta = opt;
+
+  const copy = parseBoolFlag(
+    settings.get('copy-on-select'),
+    ['true', 'clipboard'],
+    ['false'],
+  );
+
+  if (copy !== undefined) result.copyOnSelect = copy;
+
+  const boldBright = parseBoolFlag(
+    settings.get('bold-is-bright'),
+    ['true'],
+    ['false'],
+  );
+
+  if (boldBright !== undefined) result.drawBoldTextInBrightColors = boldBright;
+  else if (settings.get('bold-color')?.toLowerCase() === 'bright')
+    result.drawBoldTextInBrightColors = true;
 
   for (const [key, field] of [
     ['window-padding-x', 'paddingX'],
@@ -166,4 +407,15 @@ function readOptions(
         (Number(pair[1]) + Number(pair[2] ?? pair[1])) / 2,
       );
   }
+}
+
+function readOptions(
+  settings: Map<string, string>,
+  families: string[],
+  fontFeatures: string[],
+  fontVariations: string[],
+  result: TerminalAppearance,
+): void {
+  readFontOptions(settings, families, fontFeatures, fontVariations, result);
+  readBehaviorOptions(settings, result);
 }

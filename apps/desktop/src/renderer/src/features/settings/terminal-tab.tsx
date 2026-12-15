@@ -26,7 +26,7 @@ import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {deferred} from '@/lib/deferred';
 import {local} from '@/lib/host';
-import {loadTerminalDefaults} from '@/lib/terminal-defaults';
+import {refreshTerminalDefaults} from '@/lib/terminal-defaults';
 import {
   isDefaultTerminalSettings,
   isTerminalCursorStyle,
@@ -37,9 +37,8 @@ import {
 } from '@/lib/terminal-settings';
 
 import {
-  TerminalRendering,
-  TerminalInteraction,
-  TerminalScrolling,
+  TerminalAdvanced,
+  TerminalClipboardEssentials,
 } from './terminal-controls';
 import {TerminalThemes} from './terminal-themes';
 
@@ -50,31 +49,9 @@ const DEFAULT_SHELL_CONFIG: TerminalShellConfig = {
   env: [],
 };
 
-const FONT_SIZE_OPTIONS = [
-  {value: 'default', label: 'Theme default'},
-  {value: '10', label: '10px'},
-  {value: '11', label: '11px'},
-  {value: '12', label: '12px'},
-  {value: '13', label: '13px'},
-  {value: '14', label: '14px'},
-  {value: '15', label: '15px'},
-  {value: '16', label: '16px'},
-  {value: '17', label: '17px'},
-  {value: '18', label: '18px'},
-  {value: '20', label: '20px'},
-  {value: '22', label: '22px'},
-  {value: '24', label: '24px'},
-];
+const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24];
 
-const LINE_HEIGHT_OPTIONS = [
-  {value: 'default', label: 'Theme default'},
-  {value: '1', label: 'Single (1.0)'},
-  {value: '1.2', label: 'Compact (1.2)'},
-  {value: '1.35', label: 'Snug (1.35)'},
-  {value: '1.5', label: 'Normal (1.5)'},
-  {value: '1.65', label: 'Relaxed (1.65)'},
-  {value: '1.8', label: 'Airy (1.8)'},
-];
+const LINE_HEIGHTS = [1, 1.1, 1.2, 1.35, 1.5, 1.65, 1.8];
 
 const CURSOR_STYLE_OPTIONS: {value: TerminalCursorStyle; label: string}[] = [
   {value: 'block', label: 'Block'},
@@ -82,13 +59,7 @@ const CURSOR_STYLE_OPTIONS: {value: TerminalCursorStyle; label: string}[] = [
   {value: 'underline', label: 'Underline'},
 ];
 
-const SCROLLBACK_OPTIONS = [
-  {value: '1000', label: '1,000 lines'},
-  {value: '5000', label: '5,000 lines'},
-  {value: '10000', label: '10,000 lines'},
-  {value: '25000', label: '25,000 lines'},
-  {value: '50000', label: '50,000 lines'},
-];
+const SCROLLBACK_VALUES = [1000, 5000, 10000, 25000, 50000];
 
 const FALLBACK_MONO_FONTS: InstalledFont[] = [
   'Cascadia Code',
@@ -173,7 +144,7 @@ const TerminalSample = deferred(() =>
 export function TerminalTab({blurb}: {blurb: string}): ReactElement {
   const settings = useTerminalSettings();
   useEffect(() => {
-    void loadTerminalDefaults();
+    void refreshTerminalDefaults();
   }, []);
 
   const localApi = local();
@@ -360,10 +331,46 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
   const sizeValue =
     settings.fontSize === null ? 'default' : String(settings.fontSize);
 
+  const fontSizeOptions = useMemo(() => {
+    const sizes =
+      settings.fontSize !== null && !FONT_SIZES.includes(settings.fontSize)
+        ? [...FONT_SIZES, settings.fontSize].sort((a, b) => a - b)
+        : FONT_SIZES;
+
+    return [
+      {value: 'default', label: 'Default'},
+      ...sizes.map(n => ({value: String(n), label: `${n}px`})),
+    ];
+  }, [settings.fontSize]);
+
   const lineHeightValue =
     settings.lineHeight === null ? 'default' : String(settings.lineHeight);
 
+  const lineHeightOptions = useMemo(() => {
+    const heights =
+      settings.lineHeight !== null &&
+      !LINE_HEIGHTS.includes(settings.lineHeight)
+        ? [...LINE_HEIGHTS, settings.lineHeight].sort((a, b) => a - b)
+        : LINE_HEIGHTS;
+
+    return [
+      {value: 'default', label: 'Default'},
+      ...heights.map(n => ({value: String(n), label: `${n}×`})),
+    ];
+  }, [settings.lineHeight]);
+
   const scrollbackValue = String(settings.scrollback);
+
+  const scrollbackOptions = useMemo(() => {
+    const values = SCROLLBACK_VALUES.includes(settings.scrollback)
+      ? SCROLLBACK_VALUES
+      : [...SCROLLBACK_VALUES, settings.scrollback].sort((a, b) => a - b);
+
+    return values.map(n => ({
+      value: String(n),
+      label: `${n.toLocaleString()} lines`,
+    }));
+  }, [settings.scrollback]);
 
   return (
     <>
@@ -414,11 +421,11 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
               <SettingsSelect
                 aria-label="Font size"
                 label={
-                  FONT_SIZE_OPTIONS.find(o => o.value === sizeValue)?.label ??
+                  fontSizeOptions.find(o => o.value === sizeValue)?.label ??
                   `${settings.fontSize}px`
                 }
                 value={sizeValue}
-                options={FONT_SIZE_OPTIONS}
+                options={fontSizeOptions}
                 onValueChange={value => {
                   if (value === 'default')
                     setTerminalSettings({fontSize: null});
@@ -428,11 +435,11 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
               <SettingsSelect
                 aria-label="Line height"
                 label={
-                  LINE_HEIGHT_OPTIONS.find(o => o.value === lineHeightValue)
-                    ?.label ?? String(settings.lineHeight)
+                  lineHeightOptions.find(o => o.value === lineHeightValue)
+                    ?.label ?? `${settings.lineHeight}×`
                 }
                 value={lineHeightValue}
-                options={LINE_HEIGHT_OPTIONS}
+                options={lineHeightOptions}
                 onValueChange={value => {
                   if (value === 'default')
                     setTerminalSettings({lineHeight: null});
@@ -494,8 +501,6 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
           <TerminalSample />
         </SettingsCard>
       </SettingsSection>
-
-      <TerminalRendering />
 
       {localApi && shellLoaded && (
         <SettingsSection
@@ -668,7 +673,10 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
         </SettingsSection>
       )}
 
-      <SettingsSection title="Behavior" hint="Keyboard, pointer and scrolling.">
+      <SettingsSection
+        title="Behavior"
+        hint="Keyboard, clipboard, and scrollback."
+      >
         <SettingsCard>
           <SettingsRow
             title="Option key as Meta"
@@ -683,16 +691,16 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
             />
           </SettingsRow>
 
-          <TerminalScrolling />
+          <TerminalClipboardEssentials />
           <SettingsRow title="Scrollback" description="Lines kept per tab.">
             <SettingsSelect
               aria-label="Scrollback"
               label={
-                SCROLLBACK_OPTIONS.find(o => o.value === scrollbackValue)
+                scrollbackOptions.find(o => o.value === scrollbackValue)
                   ?.label ?? `${settings.scrollback.toLocaleString()} lines`
               }
               value={scrollbackValue}
-              options={SCROLLBACK_OPTIONS}
+              options={scrollbackOptions}
               onValueChange={value =>
                 setTerminalSettings({scrollback: Number(value)})
               }
@@ -700,7 +708,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
-      <TerminalInteraction />
+      <TerminalAdvanced />
     </>
   );
 }

@@ -7,8 +7,9 @@ import {test, type TestContext} from 'node:test';
 import {readGhosttyAppearance} from '../src/main/ghostty-appearance.ts';
 import {terminalOptions} from '../src/renderer/src/features/terminal/xterm-style.ts';
 import {
-  getTerminalSettings,
   applyTerminalDefaults,
+  getExplicitTerminalSettings,
+  getTerminalSettings,
   isDefaultTerminalSettings,
   normalizeTerminalSettings,
   resetTerminalSettings,
@@ -37,99 +38,7 @@ function fixture(t: TestContext) {
   };
 }
 
-test('use the terminal defaults without a custom Ghostty appearance', async t => {
-  const {dir, mac, read} = fixture(t);
-  assert.equal(await read(), null);
-  writeFileSync(
-    join(dir, 'config'),
-    'scrollback-limit = 100000000\nkeybind = shift+cmd+t=unbind',
-  );
-
-  writeFileSync(join(mac, 'config.ghostty'), '');
-  assert.deepEqual(await read(), {});
-
-  const options = terminalOptions();
-  assert.equal(options.theme.background, '#282c34');
-  assert.equal(options.theme.blue, '#81a2be');
-  assert.equal(options.theme.green, '#b5bd68');
-  assert.equal(options.minimumContrastRatio, 3);
-  assert.match(
-    options.fontFamily,
-    /^"SF Mono".*"Symbols Nerd Font Mono".*monospace$/,
-  );
-
-  assert.equal(options.fontWeight, 500);
-  assert.equal(options.fontSize, 14);
-  assert.equal(options.lineHeight, 1);
-});
-
-test('merge local appearance files and apply explicit colors after the named theme', async t => {
-  const {dir, mac, read} = fixture(t);
-  writeFileSync(
-    join(dir, 'themes', 'Evening'),
-    'background = #101820\npalette = 4=#3377aa\nfont-size = 23',
-  );
-
-  writeFileSync(
-    join(dir, 'config'),
-    [
-      'theme = light:Day,dark:Evening',
-      'font-family = "My Mono"',
-      'font-family = Fallback',
-      'palette = 1=cc1020',
-      'cursor-style = bar',
-      'command = ignored',
-      'env = EXAMPLE=ignored',
-    ].join('\n'),
-  );
-
-  writeFileSync(
-    join(dir, 'config.ghostty'),
-    'adjust-cell-height = +20%\nfont-size = 12',
-  );
-
-  writeFileSync(
-    join(mac, 'config.ghostty'),
-    'font-size = 16\ncursor-style-blink = false\npalette = 4=#5566ee',
-  );
-
-  assert.deepEqual(await read(), {
-    colors: {background: '#101820', red: '#cc1020', blue: '#5566ee'},
-    fontFamily: 'My Mono',
-    fontSize: 16,
-    lineHeight: 1.2,
-    cursorStyle: 'bar',
-    cursorBlink: false,
-  });
-});
-
-test('ignore unsupported fields, invalid values and paths outside theme folders', async t => {
-  const {dir, read} = fixture(t);
-  writeFileSync(join(dir, 'secret'), 'foreground = #abad1d');
-  writeFileSync(
-    join(dir, 'config'),
-    [
-      'theme = ../secret',
-      'config-file = secret',
-      'palette = 16=#ffaabb',
-      'background = invalid',
-      'font-size = 15px',
-      'cursor-style = invalid',
-      'adjust-cell-height = 4',
-      'cursor-style-blink = invalid',
-    ].join('\n'),
-  );
-
-  assert.deepEqual(await read(), {});
-  writeFileSync(
-    join(dir, 'config'),
-    'font-size = 12\n' + ' '.repeat(256 * 1024),
-  );
-
-  assert.equal(await read(), null);
-});
-
-test('import only the selected visual fields and keep the other terminal preferences', t => {
+function mockLocalStorage(t: TestContext) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const store = new Map<string, string>();
   Object.defineProperty(globalThis, 'localStorage', {
@@ -148,7 +57,137 @@ test('import only the selected visual fields and keep the other terminal prefere
     else Reflect.deleteProperty(globalThis, 'localStorage');
   });
 
-  // An existing user only changed the scrollback size.
+  return store;
+}
+
+test('use neutral defaults without hardcoding Ghostty when no config is present', async t => {
+  mockLocalStorage(t);
+  const {dir, mac, read} = fixture(t);
+  assert.equal(await read(), null);
+
+  writeFileSync(
+    join(dir, 'config'),
+    'scrollback-limit = 100000000\nkeybind = shift+cmd+t=unbind',
+  );
+
+  writeFileSync(join(mac, 'config.ghostty'), '');
+  assert.deepEqual(await read(), {});
+
+  const options = terminalOptions();
+  // Neutral defaults: preserve original colors (contrast ratio 1), normal weight, 13px, 1.2 line height.
+  assert.equal(options.minimumContrastRatio, 1);
+  assert.equal(options.fontWeight, 'normal');
+  assert.equal(options.fontSize, 13);
+  assert.equal(options.lineHeight, 1.2);
+  assert.match(options.fontFamily, /"Symbols Nerd Font Mono".*monospace$/);
+});
+
+test('merge Ghostty files, safe config-file includes, font stacks, light/dark themes, and behavior keys', async t => {
+  const {dir, mac, read} = fixture(t);
+  writeFileSync(
+    join(dir, 'themes', 'Evening'),
+    'background = #101820\npalette = 4=#3377aa\nfont-size = 23',
+  );
+
+  writeFileSync(
+    join(dir, 'themes', 'Day'),
+    'background = #f5f7fa\nforeground = #1c2026\npalette = 4=#1144aa',
+  );
+
+  writeFileSync(
+    join(dir, 'extra.conf'),
+    'macos-option-as-alt = left\ncopy-on-select = clipboard\nbold-is-bright = false\nfont-feature = -liga',
+  );
+
+  writeFileSync(
+    join(dir, 'config'),
+    [
+      'config-file = ?extra.conf',
+      'theme = light:Day,dark:Evening',
+      'font-family = "My Mono"',
+      'font-family = Fallback',
+      'font-variation = wght=500',
+      'font-style-bold = ExtraBold',
+      'palette = 1=cc1020',
+      'cursor-style = bar',
+      'command = ignored',
+      'env = EXAMPLE=ignored',
+    ].join('\n'),
+  );
+
+  writeFileSync(
+    join(dir, 'config.ghostty'),
+    'adjust-cell-height = +20%\nfont-size = 13.5',
+  );
+
+  writeFileSync(
+    join(mac, 'config.ghostty'),
+    'font-size = 15.5\ncursor-style-blink = false\npalette = 4=#5566ee',
+  );
+
+  assert.deepEqual(await read(), {
+    colors: {background: '#101820', red: '#cc1020', blue: '#5566ee'},
+    lightColors: {
+      background: '#f5f7fa',
+      foreground: '#1c2026',
+      red: '#cc1020',
+      blue: '#5566ee',
+    },
+    fontFamily: '"My Mono", "Fallback"',
+    fontSize: 15.5,
+    fontWeight: 500,
+    fontWeightBold: 800,
+    lineHeight: 1.2,
+    cursorStyle: 'bar',
+    cursorBlink: false,
+    macOptionIsMeta: true,
+    copyOnSelect: true,
+    drawBoldTextInBrightColors: false,
+    ligatures: false,
+  });
+});
+
+test('ignore unsupported fields, invalid values and paths outside theme/config folders', async t => {
+  const {dir, read} = fixture(t);
+  writeFileSync(join(dir, '..', 'secret'), 'foreground = #abad1d');
+  writeFileSync(
+    join(dir, 'config'),
+    [
+      'theme = ../secret',
+      'config-file = ../secret',
+      'palette = 16=#ffaabb',
+      'background = invalid',
+      'font-size = 15px',
+      'cursor-style = invalid',
+      'cursor-style-blink = invalid',
+    ].join('\n'),
+  );
+
+  assert.deepEqual(await read(), {});
+
+  // Resetting font-family with an empty value clears earlier families.
+  writeFileSync(
+    join(dir, 'config'),
+    'font-family = First\nfont-family =\nfont-family = Second\nadjust-cell-height = 2',
+  );
+
+  assert.deepEqual(await read(), {
+    fontFamily: 'Second',
+    lineHeight: 1.15,
+  });
+
+  writeFileSync(
+    join(dir, 'config'),
+    'font-size = 12\n' + ' '.repeat(256 * 1024),
+  );
+
+  assert.equal(await read(), null);
+});
+
+test('switch between detected terminals cleanly without leaking stale fields or affecting explicit overrides', t => {
+  const store = mockLocalStorage(t);
+
+  // Legacy 8-key user who only customized scrollback.
   store.set(
     'rokura:terminal-settings',
     JSON.stringify({
@@ -164,63 +203,83 @@ test('import only the selected visual fields and keep the other terminal prefere
   );
 
   applyTerminalDefaults({
-    fontFamily: 'Config Mono',
-    fontSize: 15,
-    cursorStyle: 'underline',
+    recommended: 'Ghostty',
+    profiles: [
+      {
+        source: 'Ghostty',
+        fontFamily: 'Ghostty Mono',
+        fontSize: 14.5,
+        cursorStyle: 'bar',
+        colors: {background: '#111111', foreground: '#eeeeee'},
+      },
+      {
+        source: 'kitty',
+        fontFamily: 'Kitty Mono',
+        fontSize: 16,
+        cursorStyle: 'underline',
+        colors: {background: '#fefefe', foreground: '#121212'},
+      },
+    ],
   });
 
-  assert.equal(getTerminalSettings().fontFamily, 'Config Mono');
-  assert.equal(getTerminalSettings().fontSize, 15);
-  assert.equal(getTerminalSettings().cursorStyle, 'underline');
+  // Automatically picks Ghostty while preserving user's scrollback=5000.
+  assert.equal(getTerminalSettings().fontFamily, 'Ghostty Mono');
+  assert.equal(getTerminalSettings().fontSize, 14.5);
+  assert.equal(getTerminalSettings().cursorStyle, 'bar');
   assert.equal(getTerminalSettings().scrollback, 5000);
 
-  setTerminalSettings({
-    fontFamily: 'Test Mono',
-    scrollback: 5000,
-    macOptionIsMeta: false,
-  });
+  // Explicit overrides for inline chat terminals exclude imported defaults.
+  assert.deepEqual(getExplicitTerminalSettings(), {scrollback: 5000});
 
-  applyTerminalDefaults({
-    colors: {background: '#fefefe', foreground: '#121212'},
-    fontSize: 17,
-    cursorStyle: 'bar',
-  });
-
-  const options = terminalOptions();
-  assert.equal(options.theme.background, '#fefefe');
-  assert.equal(options.theme.cursor, '#121212');
-  assert.equal(options.theme.cursorAccent, '#fefefe');
-  assert.equal(options.minimumContrastRatio, 4.5);
-  assert.match(options.fontFamily, /^"Test Mono", /);
-  assert.equal(options.fontSize, 17);
-  assert.equal(options.cursorStyle, 'bar');
-  assert.equal(options.scrollback, 5000);
-  assert.equal(options.macOptionIsMeta, false);
-  setTerminalSettings({theme: 'ghostty'});
-  assert.equal(terminalOptions().theme.background, '#282c34');
-  setTerminalSettings({theme: 'auto'});
+  // Switching syncSource to kitty adopts kitty's font/size/colors cleanly (no stale Ghostty fields!).
+  setTerminalSettings({syncSource: 'kitty'});
+  assert.equal(getTerminalSettings().fontFamily, 'Kitty Mono');
+  assert.equal(getTerminalSettings().fontSize, 16);
+  assert.equal(getTerminalSettings().cursorStyle, 'underline');
   assert.equal(terminalOptions().theme.background, '#fefefe');
+  assert.equal(terminalOptions().theme.cursor, '#121212');
+  assert.equal(terminalOptions().minimumContrastRatio, 1);
+
+  // Explicit override persists across source switches.
+  setTerminalSettings({fontFamily: 'My Override', macOptionIsMeta: false});
+  setTerminalSettings({syncSource: 'Ghostty'});
+  assert.equal(getTerminalSettings().fontFamily, 'My Override');
+  assert.equal(getTerminalSettings().fontSize, 14.5);
+  assert.equal(getTerminalSettings().macOptionIsMeta, false);
+
   assert.deepEqual(JSON.parse(store.get('rokura:terminal-settings') ?? '{}'), {
-    fontFamily: 'Test Mono',
+    syncSource: 'Ghostty',
+    fontFamily: 'My Override',
     scrollback: 5000,
     macOptionIsMeta: false,
   });
+
+  // Switching to 'none' stops syncing external colors/fonts while keeping explicit overrides.
+  setTerminalSettings({syncSource: 'none'});
+  assert.equal(getTerminalSettings().colors, null);
+  assert.equal(getTerminalSettings().fontSize, null);
+  assert.equal(getTerminalSettings().fontFamily, 'My Override');
 
   resetTerminalSettings();
   assert.ok(isDefaultTerminalSettings(getTerminalSettings()));
+  assert.equal(getTerminalSettings().syncSource, 'auto');
 });
 
-test('existing terminal preferences survive without any new fields', () => {
+test('existing terminal preferences survive and preserve fractional font sizes', () => {
   const settings = normalizeTerminalSettings({
     fontFamily: 'Menlo',
+    fontSize: 13.5,
     lineHeight: 1.5,
     cursorBlink: false,
   });
 
   assert.equal(settings.theme, 'auto');
+  assert.equal(settings.syncSource, 'auto');
   assert.equal(settings.fontFamily, 'Menlo');
+  assert.equal(settings.fontSize, 13.5);
   assert.equal(settings.cursorBlink, false);
   assert.equal(settings.lineHeight, 1.5);
+
   const invalid = normalizeTerminalSettings({
     theme: 'imported',
     colors: {background: 'bad', extra: '#ffffff'},

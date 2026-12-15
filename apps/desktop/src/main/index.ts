@@ -55,7 +55,7 @@ import {ServerProcess} from './server-process';
 import {elapsedMs, finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
 import {getMainTelemetry, shutdownMainTelemetry} from './telemetry';
-import {readTerminalAppearance} from './terminal-appearance';
+import {readTerminalAppearanceCatalog} from './terminal-appearance';
 import {TerminalConfigStore} from './terminal-config';
 import {Terminals} from './terminals';
 import {Updater} from './updater';
@@ -298,7 +298,7 @@ function bootApp(): void {
     terminalShellConfig: () => terminalConfig.get(),
     setTerminalShellConfig: config => terminalConfig.set(config),
     listInstalledFonts: () => listInstalledFonts(),
-    terminalAppearance: () => readTerminalAppearance(),
+    terminalAppearance: () => readTerminalAppearanceCatalog(),
     ...browserHandlers(browser),
     ...findHandlers(find),
     ...devDataHandlers(devData, restart),
