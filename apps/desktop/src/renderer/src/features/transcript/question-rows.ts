@@ -52,9 +52,6 @@ export function rowsOf(q: Question, d: Draft, query: string): Row[] {
     }));
 
   const added = d.text.trim();
-  if (added && added.toLowerCase().includes(lower))
-    rows.push({kind: 'added', value: added, label: added, selected: true});
-
   if (
     typed &&
     lower !== added.toLowerCase() &&
@@ -66,6 +63,9 @@ export function rowsOf(q: Question, d: Draft, query: string): Row[] {
       label: `Add “${typed}”`,
       selected: false,
     });
+
+  if (added && added.toLowerCase().includes(lower))
+    rows.push({kind: 'added', value: added, label: added, selected: true});
 
   return rows;
 }

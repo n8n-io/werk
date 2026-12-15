@@ -51,10 +51,10 @@ test('typing a different answer when coming back puts "Add …" first, so Enter 
   );
 
   assert.deepEqual(
-    rowsOf(pickOne, back, 'pinned').map(r => [r.kind, r.label]),
+    rowsOf(pickOne, back, 'Pinned').map(r => [r.kind, r.label]),
     [
+      ['own', 'Add “Pinned”'],
       ['added', 'Pinned on top'],
-      ['own', 'Add “pinned”'],
     ],
   );
 });

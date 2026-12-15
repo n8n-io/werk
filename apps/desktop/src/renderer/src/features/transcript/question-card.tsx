@@ -187,11 +187,9 @@ function Pending({
   const choose = (row: Row) => {
     if (row.kind === 'yes' || row.kind === 'no')
       return picked({yes: row.kind === 'yes'});
-    if (row.kind === 'added')
-      return many
-        ? update(step, {text: ''})
-        : picked({text: row.value, choices: []});
+    if (row.kind === 'added' && many) return update(step, {text: ''});
     setQuery('');
+    if (row.kind === 'added') return picked({text: row.value, choices: []});
     if (row.kind === 'own')
       return many
         ? update(step, {text: row.value})
