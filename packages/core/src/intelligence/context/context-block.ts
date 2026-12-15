@@ -47,13 +47,21 @@ export interface ContextInputs {
   sections?: readonly PromptSection[];
   /** The tool catalog's namespaces; without them (e.g. for subagents) there's no catalog. */
   namespaces?: readonly CatalogEntry[];
+  hasRunScript?: boolean;
   /** The thread's commands running in the background; listed so the agent always has their ids. */
   jobs?: readonly Job[];
 }
 
 /** The context as it stands. Snapshots are only gathered when asked for, since they take a moment (git). */
 export async function buildContext(
-  {sandbox, policy, sections = [], namespaces, jobs = []}: ContextInputs,
+  {
+    sandbox,
+    policy,
+    sections = [],
+    namespaces,
+    hasRunScript,
+    jobs = [],
+  }: ContextInputs,
   {snapshots}: {snapshots: boolean},
 ): Promise<ContextSection[]> {
   const mounts = sandbox.mounts;
@@ -125,7 +133,7 @@ export async function buildContext(
   if (namespaces)
     out.push({
       title: TITLES.catalog,
-      body: catalogContext(namespaces),
+      body: catalogContext(namespaces, hasRunScript),
       kind: 'mcp',
     });
   const instructions = folders

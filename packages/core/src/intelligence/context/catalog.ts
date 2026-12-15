@@ -66,7 +66,10 @@ function compactSignature(name: string, tool: unknown): string {
 }
 
 /** The catalog as the context gives it: each namespace and its tools' names (with compact signatures for small namespaces). */
-export function catalogContext(namespaces: readonly CatalogEntry[]): string {
+export function catalogContext(
+  namespaces: readonly CatalogEntry[],
+  hasRunScript = false,
+): string {
   if (namespaces.length === 0) return 'No deferred tools are available.';
 
   const body = namespaces
@@ -96,8 +99,12 @@ export function catalogContext(namespaces: readonly CatalogEntry[]): string {
     return names.length > 0 && names.length <= COMPACT_SIG_MAX_TOOLS;
   });
 
-  if (hasSignatures) {
+  if (hasSignatures && hasRunScript) {
     return `${body}\n\nIf the parameter signature is shown above, you can skip ${FIND_TOOLS}.`;
+  }
+
+  if (hasSignatures) {
+    return `${body}\n\nNote: When a tool's parameter signature is already shown above, call it directly with ${CALL_TOOL} without calling ${FIND_TOOLS} first.`;
   }
 
   return body;

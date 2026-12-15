@@ -1117,6 +1117,7 @@ export class Session {
           sandbox: this.opts.sandbox,
           policy: this.opts.policy,
           sections: this.extra.sections,
+          hasRunScript: Boolean(this.tools.run_script),
           namespaces: this.opts.loadTools
             ? (this.extra.deferred ?? [])
             : undefined,
