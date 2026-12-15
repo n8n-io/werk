@@ -24,8 +24,10 @@ import type {
   ThreadStatus,
 } from '@n8n-loop/protocol/host-api/types';
 
+import type {PgThreadLog} from '../data/pg/pg-storage';
 import {type ImageCodec, passthroughImages} from '../env';
 import {editsIn, type PathEdits} from '../git/thread-commit';
+import {evidenceReader, ordinaryStream} from '../memory/evidence';
 import type {Runtime} from '../runtime';
 import type {SettingsStore} from '../stores/settings-store';
 import type {
@@ -67,11 +69,19 @@ interface LiveThread {
   writeQueue: Promise<void>;
   /** Set while a write is in flight so eviction waits for it to land. */
   writing: boolean;
+  /** A failed whole save leaves the in-memory copy ahead of the saved log. */
+  saveFailed?: boolean;
   /** Periodic lease-renewal timer while a turn is running. */
   leaseTimer?: ReturnType<typeof setInterval>;
 }
 
 export interface ThreadRegistryDeps {
+  canReadEvidence?: (
+    caller: string,
+    source: string,
+    revision?: string,
+  ) => boolean;
+  evidenceLog?: PgThreadLog;
   settings: SettingsStore;
   store: WorkspaceStore;
   runtime(projectId: string, threadId: string | null): Runtime;
@@ -269,6 +279,40 @@ export class ThreadRegistry {
     return this.live.get(threadId)?.session ?? null;
   }
 
+  /** Evidence routes only. An unloaded source is eligible for the
+   * database provenance check, never authorized by the absence of a cache.
+   * Bind a caller to the same running session for the life of its tools. */
+  passageOrigin(caller: string) {
+    const owner = this.liveSession(caller);
+    return (id: string, revision?: string): boolean => {
+      if (
+        !owner?.running ||
+        this.liveSession(caller) !== owner ||
+        this.quitting ||
+        this.loading.has(id)
+      )
+        return false;
+      const t = this.live.get(id);
+      if (id === caller) return !!t && ordinaryStream(t.events, owner.history);
+      if (!t) return true;
+      return (
+        t.status === 'idle' &&
+        !t.stale &&
+        !t.session?.running &&
+        !t.session?.memorySettled &&
+        !t.writing &&
+        !t.saveFailed &&
+        t.unsavedFrom === undefined &&
+        t.saved === t.events.length &&
+        Number.isSafeInteger(t.version) &&
+        t.version > 0 &&
+        (revision === undefined ||
+          revision.split(':')[0] === String(t.version)) &&
+        ordinaryStream(t.events, t.session?.history ?? t.history ?? undefined)
+      );
+    };
+  }
+
   /** The thread's cached events if loaded in memory; empty otherwise (for synchronous callbacks). */
   cachedEvents(threadId: string): readonly CoreEvent[] {
     return this.live.get(threadId)?.events ?? [];
@@ -319,7 +363,7 @@ export class ThreadRegistry {
       loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
     });
 
-    t.session = new Session({
+    const session: Session = new Session({
       ...harness,
       id: threadId,
       sandbox,
@@ -363,6 +407,29 @@ export class ThreadRegistry {
       },
       history: [...(await this.ensureHistory(threadId, t))],
       loadThreadHistory: {
+        evidence:
+          this.deps.canReadEvidence && this.deps.evidenceLog
+            ? evidenceReader(
+                threadId,
+                async id =>
+                  this.liveSession(threadId) === session &&
+                  this.deps.canReadEvidence?.(threadId, id) === true,
+                async (id, turn) => {
+                  const result = await this.deps.evidenceLog?.passageTurns(
+                    [id],
+                    {
+                      turns: [turn],
+                    },
+                  );
+                  const row = result?.turns[0];
+                  return row &&
+                    this.deps.canReadEvidence?.(threadId, id, row.version)
+                    ? row
+                    : null;
+                },
+                this.deps.evidenceLog.accountId,
+              )
+            : undefined,
         readTurn: async (otherId, turn) => {
           if (!this.deps.store.thread(otherId)) return null;
 
@@ -449,7 +516,8 @@ export class ThreadRegistry {
       ...(meta.reviewOf && reviewerSession),
     });
 
-    return t.session;
+    t.session = session;
+    return session;
   }
 
   /** What the model is sent in this thread: the current system prompt and tools, and the conversation so far. */
@@ -648,6 +716,7 @@ export class ThreadRegistry {
       if (
         existing.session?.running ||
         existing.writing ||
+        existing.saveFailed ||
         existing.version === (await this.deps.store.threadVersion(id))
       ) {
         // Map order is recency order: move it to the end.
@@ -721,6 +790,7 @@ export class ThreadRegistry {
         t.session?.memorySettled ||
         t.stale ||
         t.writing ||
+        t.saveFailed ||
         this.jobs.get(id)?.running().length ||
         t.saved < t.events.length ||
         t.unsavedFrom !== undefined;
@@ -850,10 +920,12 @@ export class ThreadRegistry {
         await this.deps.store.clearJournal(threadId);
         t.version = await this.deps.store.threadVersion(threadId);
         t.bytes = await this.deps.store.threadSize(threadId);
+        t.saveFailed = false;
         t.saved = Math.max(t.saved, targetSaved);
         t.unsavedFrom = undefined;
       })
       .catch(err => {
+        t.saveFailed = true;
         console.error(`Couldn't save thread ${threadId}:`, err);
       })
       .finally(() => {
@@ -943,7 +1015,12 @@ export class ThreadRegistry {
     const release = () =>
       this.deps.store.releaseThreadLease(threadId).catch(() => undefined);
 
-    t.writeQueue = t.writeQueue.then(release, release);
+    // This becomes the tail immediately after persist(). Its previous tail
+    // can no longer clear writing, even once both save and release settle.
+    const next = t.writeQueue.then(release, release).finally(() => {
+      if (t.writeQueue === next) t.writing = false;
+    });
+    t.writeQueue = next;
   }
 
   private invalidateLive(t: LiveThread): void {

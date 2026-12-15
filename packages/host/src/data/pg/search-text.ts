@@ -1,3 +1,4 @@
+import {memoryMarks} from '@n8n-loop/protocol';
 import type {ModelMessage} from 'ai';
 
 const MAX_MESSAGE_SEARCH_CHARS = 32_000;
@@ -113,6 +114,40 @@ export function buildOrTsQuery(query: string): string | null {
   return unique.join(' | ');
 }
 
+export function passageTerms(query: string): string[] {
+  return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}_]+/gu))];
+}
+
+/** Plain prompts or Session's generated context followed by exactly one
+ * original text part. Never infer authorship from attachment descriptions.
+ * Paired with passageUserSql: both compare against the original event text. */
+export function passageUser(message: ModelMessage) {
+  if (message.role !== 'user' || memoryMarks(message).app !== undefined)
+    return null;
+  const {content} = message;
+  if (typeof content === 'string') {
+    const text =
+      memoryMarks(message).steered && content.endsWith('</system_reminder>')
+        ? content.split('\n\n<system_reminder>', 1)[0]!
+        : content;
+    return {part: 0, text};
+  }
+  const [first, second] = content;
+  if (
+    content.length !== 2 ||
+    first?.type !== 'text' ||
+    second?.type !== 'text' ||
+    !/^(<context>|<system_reminder>)/.test(first.text)
+  )
+    return null;
+  return {part: 1, text: second.text};
+}
+
+/** Match core turnStarts: steering during an active turn does not start another. */
+export function startsTurn(message: ModelMessage): boolean {
+  return message.role === 'user' && !memoryMarks(message).steered;
+}
+
 /** Computes the 1-based user turn number for each message in a thread's history. */
 export function computeMessageTurnNumbers(
   history: readonly ModelMessage[],
@@ -120,7 +155,7 @@ export function computeMessageTurnNumbers(
   let turn = 0;
 
   return history.map(m => {
-    if (m.role === 'user') turn++;
+    if (startsTurn(m)) turn++;
 
     return Math.max(1, turn);
   });

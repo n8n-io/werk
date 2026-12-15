@@ -26,10 +26,43 @@ import {
   buildOrTsQuery,
   computeMessageTurnNumbers,
   extractMessageSearchText,
+  passageTerms,
+  startsTurn,
   type ThreadSearchHit,
   type ThreadSearchOptions,
 } from './search-text';
 import type {Sql, SqlValue} from './sql';
+
+// Mirrors passageUser. Only these fixed aliases can be supplied, never request
+// data. Session prepends context in a separate part and appends steering notes.
+function passageUserSql(alias: 'u' | 'm') {
+  const body = `${alias}.body`;
+  const content = `(${body}->'content')`;
+  return `(case when ${body} #> '{providerOptions,rokura,app}' is not null then null
+   when json_typeof(${content})='string' then case
+    when ${body} #>> '{providerOptions,rokura,steered}'='true' and ${body}->>'content' like '%</system_reminder>'
+    then split_part(${body}->>'content', E'\\n\\n<system_reminder>', 1) else ${body}->>'content' end
+   when json_typeof(${content})='array' then case when json_array_length(${content})=2
+    and ${content}->0->>'type'='text' and ${content}->0->>'text' ~ '^(<context>|<system_reminder>)'
+    and ${content}->1->>'type'='text' and json_typeof(${content}->1->'text')='string'
+    then ${content}->1->>'text' end end)`;
+}
+
+// Requires a hits CTE scoped to $1 (account) and the live thread allowlist.
+// Sharing the check prevents the older exact tool pointer route from revealing
+// the existence of a match the verified reader would deny.
+const ELIGIBLE_PASSAGE_THREADS = `matching as materialized (
+  select l.thread_id, l.version::text || ':' || l.journal_version::text as version
+  from thread_logs l where l.account_id=$1 and l.thread_id in (select thread_id from hits) and l.version>0
+), eligible as materialized (
+  select l.* from matching l where
+  (select case when count(*) > 0 and bool_and(e.body->'intent' is null and json_typeof(e.body->'text') is not distinct from 'string')
+    then array_agg(jsonb_build_array(e.body->>'type',e.body->>'text') order by e.idx) end
+    from thread_events e where e.account_id=$1 and e.thread_id=l.thread_id and e.body->>'type' in ('turn.started','turn.steered'))
+  = (select array_agg(jsonb_build_array(case when u.body #>> '{providerOptions,rokura,steered}'='true' then 'turn.steered' else 'turn.started' end,
+    ${passageUserSql('u')}) order by u.idx)
+    from thread_messages u where u.account_id=$1 and u.thread_id=l.thread_id and u.body->>'role'='user')
+)`;
 
 interface Row {
   json: string;
@@ -156,7 +189,7 @@ export class PgThreadLog implements ThreadLog {
   constructor(
     private readonly sql: Sql,
     private readonly budget = THREAD_TEXT_BUDGET,
-    private readonly accountId: string = LOCAL_ACCOUNT_ID,
+    readonly accountId: string = LOCAL_ACCOUNT_ID,
     /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
     private readonly sharedWriter = false,
   ) {}
@@ -316,8 +349,8 @@ export class PgThreadLog implements ThreadLog {
     let userCount =
       msgPrefix > 0 && prev ? (prev.userCounts[msgPrefix - 1] ?? 0) : 0;
 
-    for (let i = 0; i < tailHistory.length; i++) {
-      if (tailHistory[i]!.role === 'user') userCount++;
+    for (const message of tailHistory) {
+      if (startsTurn(message)) userCount++;
       tailUserCounts.push(userCount);
       tailTurnNums.push(Math.max(1, userCount));
     }
@@ -476,6 +509,18 @@ export class PgThreadLog implements ThreadLog {
           compactedTail,
           size,
         );
+
+        // Hash-identical rows may predate steering-aware numbering. Correct
+        // only stale pointers, without rewriting the original message bodies.
+        if (tailHistory.some(m => m.role === 'user' && !startsTurn(m))) {
+          await tx.query(
+            `update thread_messages m set turn_num = t.num
+             from unnest($3::int[]) with ordinality as t(num, pos)
+             where m.account_id = $1 and m.thread_id = $2
+               and m.idx = t.pos - 1 + $4::int and m.turn_num is distinct from t.num`,
+            [this.accountId, id, pgIntArray(tailTurnNums), msgPrefix],
+          );
+        }
 
         // Saving the whole thread folds in any running turn's journal; clear it atomically so a crash or RPC hiccup
         // between save and clearJournal can never leave an orphan journal behind.
@@ -1543,6 +1588,218 @@ export class PgThreadLog implements ThreadLog {
         );
       }
     }
+  }
+
+  /** Experimental: return independent turns, never DISTINCT ON thread. The
+   * literal mode pays for scanning retained JSON only on explicit request. */
+  async passageTurns(
+    ids: readonly string[],
+    request:
+      | {query: string; mode: 'user' | 'literal'}
+      | {turns: readonly number[]},
+  ): Promise<{
+    turns: {
+      threadId: string;
+      turn: number;
+      messages: History;
+      anchor: number;
+      version: string;
+      startedAt?: string;
+    }[];
+    incomplete: boolean;
+  }> {
+    if (!ids.length) return {turns: [], incomplete: false};
+    const opening = 'turns' in request;
+    const literal = !opening && request.mode === 'literal';
+    const terms = opening ? [] : passageTerms(request.query).slice(0, 24);
+
+    if (
+      ids.length > 4096 ||
+      (opening
+        ? ids.length > 8 ||
+          ids.length !== request.turns.length ||
+          request.turns.some(n => !Number.isSafeInteger(n) || n < 1)
+        : request.query.length > 500 ||
+          (literal ? request.query.trim().length < 4 : !terms.length))
+    ) {
+      throw new Error('Invalid passage request');
+    }
+
+    // Only fixed SQL fragments are interpolated. Positional arrays keep
+    // verification scoped to exact (thread, turn) pairs, not their product.
+    let predicate: string;
+    let value: string;
+
+    if (opening) {
+      predicate =
+        '(m.thread_id,m.turn_num) in (select * from unnest($2::text[], $3::int[]))';
+
+      value = pgIntArray(request.turns);
+    } else if (literal) {
+      value = request.query;
+      predicate = `((m.body->>'role'='user' and strpos(${passageUserSql('m')},$3)>0) or (m.body->>'role' in ('assistant','tool') and (
+        (json_typeof(m.body->'content') = 'string' and strpos(m.body->>'content', $3) > 0)
+        or exists (select 1 from json_array_elements(case when json_typeof(m.body->'content') = 'array'
+          then m.body->'content' else '[]'::json end) p where
+          (p->>'type' = 'text' and strpos(p->>'text', $3) > 0) or
+          (p->>'type' = 'tool-result' and p->>'toolName' not in ('','memory','read_history','query_memory') and p->'output'->>'type' = 'text' and strpos(p->'output'->>'value', $3) > 0)))))`;
+    } else {
+      value = terms.join(' | ');
+      predicate = `m.search_tsv @@ q.tsq and m.body->>'role' = 'user'`;
+    }
+
+    return this.sql.transaction(async tx => {
+      await tx.exec("set local statement_timeout = '1500ms'");
+      const rows = await tx.query<{
+        thread_id: string;
+        turn_num: number;
+        anchor: number;
+        version: string;
+        started_at: unknown;
+        messages: History | null;
+      }>(
+        // Authorize before ranking: a delegated hit must not displace a result or
+        // change the overflow flag. Compare every prompt in order in this same
+        // snapshot. Unknown layouts, app prompts and resumes fail closed.
+        // A busy source marks the archive partial even on a miss. Otherwise
+        // overflow and rank displacement can reveal a pending thread's hits.
+        `with busy as materialized (
+          select thread_id from thread_journal where account_id=$1 and thread_id=any($2::text[])
+          union select thread_id from thread_leases where account_id=$1 and thread_id=any($2::text[]) and expires_at>$4
+        ), hits as materialized (
+          select m.thread_id, m.turn_num, min(m.idx) as hit, ${opening || literal ? '0' : 'max(ts_rank(m.search_tsv, q.tsq))'} as score
+          from thread_messages m
+          ${opening || literal ? '' : "cross join (select to_tsquery('english', $3) as tsq) q"}
+          where m.account_id = $1 and m.thread_id = any($2::text[])
+          and not exists (select 1 from busy where thread_id=m.thread_id) and ${predicate}
+          group by m.thread_id, m.turn_num
+        ), ${ELIGIBLE_PASSAGE_THREADS}, candidates as materialized (
+          select * from hits where thread_id in (select thread_id from eligible)
+          order by score desc, turn_num desc, thread_id limit 129
+        ), sizes as (
+          select c.*, min(m.idx) as first_idx, sum(octet_length(m.body::text)) as bytes, count(*) as n
+          from candidates c left join thread_messages m on m.account_id = $1
+            and m.thread_id = c.thread_id and m.turn_num = c.turn_num
+          group by c.thread_id, c.turn_num, c.score, c.hit
+        ), budget as (
+          select *, sum(bytes) filter (where bytes <= 1048576 and n <= 256) over (order by score desc, turn_num desc, thread_id) as total from sizes
+        )
+        select b.score, e.version, b.thread_id, b.turn_num, b.hit - b.first_idx as anchor,
+          ${
+            opening
+              ? `(select origin.body->'at' from thread_events origin
+             where origin.account_id=$1 and origin.thread_id=b.thread_id and origin.body->>'type'='turn.started'
+             order by origin.idx offset greatest(b.turn_num-1,0) limit 1)`
+              : 'null'
+          } as started_at,
+          case when b.n <= 256 and b.bytes <= 1048576 and b.total <= 4194304
+          and not exists (select 1 from thread_messages where account_id = $1 and thread_id = b.thread_id and turn_num is null)
+          ${
+            opening
+              ? `and b.turn_num = (select count(*) from thread_messages prior
+            where prior.account_id = $1 and prior.thread_id = b.thread_id and prior.idx <= b.first_idx
+              and prior.body->>'role' = 'user' and (prior.body #>> '{providerOptions,rokura,steered}') is distinct from 'true')`
+              : ''
+          }
+          then (select json_agg(body order by idx) from thread_messages
+            where account_id = $1 and thread_id = b.thread_id and turn_num = b.turn_num) end as messages
+        from budget b join eligible e using(thread_id)
+        union all select null, '', '', 0, 0, null, null where exists (select 1 from busy)
+        order by score desc nulls last, turn_num desc, thread_id`,
+        [this.accountId, pgTextArray(ids), value, Date.now()],
+      );
+
+      const turns = rows
+        .slice(0, 128)
+        .flatMap(
+          ({thread_id, turn_num, messages, anchor, version, started_at}) => {
+            if (
+              !turn_num ||
+              !messages?.[0] ||
+              !startsTurn(messages[0]) ||
+              messages.slice(1).some(startsTurn)
+            )
+              return [];
+
+            return [
+              {
+                threadId: thread_id,
+                turn: Number(turn_num),
+                messages,
+                anchor,
+                version,
+                ...(typeof started_at === 'number' &&
+                  Number.isSafeInteger(started_at) &&
+                  started_at > 0 &&
+                  started_at < 253402300800000 && {
+                    startedAt: new Date(started_at).toISOString(),
+                  }),
+              },
+            ];
+          },
+        );
+
+      return {turns, incomplete: turns.length !== rows.length};
+    });
+  }
+
+  /** Rare explicit lookup, not part of normal FTS. Only pointers leave Postgres. */
+  async searchToolOutputs(
+    query: string,
+    threadIds: readonly string[],
+    limit: number,
+  ): Promise<Array<{threadId: string; turn: number; version: string}>> {
+    if (!threadIds.length || query.trim().length < 4) return [];
+    if (threadIds.length > 4096)
+      throw new Error('Exact tool search unavailable');
+
+    return this.sql.transaction(async tx => {
+      await tx.exec("set local statement_timeout = '1500ms'");
+      const rows = await tx.query<{
+        thread_id: string;
+        turn_num: number;
+        version: string;
+      }>(
+        `with hits as materialized (select allowed.id as thread_id, allowed.priority, matches.turn_num
+         from unnest($2::text[]) with ordinality as allowed(id, priority)
+         cross join lateral (
+           select distinct m.turn_num
+           from thread_messages m
+           where m.account_id = $1 and m.thread_id = allowed.id
+             and m.turn_num > 0
+             and m.body->>'role' in ('assistant', 'tool')
+             and exists (
+               select 1 from json_array_elements(
+                 case when json_typeof(m.body->'content') = 'array'
+                   then m.body->'content' else '[]'::json end
+               ) part
+               where part->>'type' = 'tool-result'
+                 and part->>'toolName' not in ('','memory','read_history','query_memory')
+                 and part->'output'->>'type' = 'text'
+                 and strpos(part->'output'->>'value', $3) > 0
+             )
+           order by m.turn_num desc limit $4
+         ) matches
+         ), ${ELIGIBLE_PASSAGE_THREADS}
+         select h.thread_id,h.turn_num,e.version from hits h join eligible e using(thread_id)
+         where not exists (select 1 from thread_journal where account_id=$1 and thread_id=h.thread_id)
+           and not exists (select 1 from thread_leases where account_id=$1 and thread_id=h.thread_id and expires_at>$5)
+         order by h.priority, h.turn_num desc limit $4`,
+        [
+          this.accountId,
+          pgTextArray(threadIds),
+          query,
+          Math.min(30, limit),
+          Date.now(),
+        ],
+      );
+
+      return rows.map(row => ({
+        threadId: row.thread_id,
+        turn: Number(row.turn_num),
+        version: row.version,
+      }));
+    });
   }
 
   /**

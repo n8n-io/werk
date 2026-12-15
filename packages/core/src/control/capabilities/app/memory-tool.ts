@@ -50,6 +50,26 @@ const Input = z.object({
     .max(500)
     .optional()
     .describe('search: words to look for; everything when absent.'),
+  passage_cursor: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe(
+      'Repeat the same passage search with its next cursor to continue.',
+    ),
+  passages: z
+    .enum(['user', 'literal'])
+    .optional()
+    .describe(
+      'Experimental search only: user ranks user messages by words; literal finds exact text (4+ characters) including retained tool output. Reopen tokens with read_history evidence. saidAt dates a saved opening prompt, not when the fact took effect. Rank and cross-thread turn numbers do not give chronology.',
+    ),
+  tool_output: z
+    .boolean()
+    .optional()
+    .describe(
+      'search: set true to look only for case-sensitive literal query text (4+ characters) in retained tool results in this project, including beyond previews. Returns turn pointers, not output.',
+    ),
   project: z
     .string()
     .max(120)
@@ -186,9 +206,30 @@ export interface MemoryToolsOptions {
    * and linked-entry lookup so private/team memories never leak across callers.
    */
   visibilities?: readonly string[];
-  /**
-   * Optional full-text search over past thread transcripts, combined with long-term memory inside `memory(action: "search")`.
-   */
+  searchPassages?: (
+    query: string,
+    mode: 'user' | 'literal',
+    cursor?: string,
+  ) => Promise<{
+    next?: string;
+    passages: readonly {
+      threadId: string;
+      turn: number;
+      role: string;
+      saidAt?: string;
+      quote: string;
+      token: string;
+    }[];
+    incomplete: boolean;
+  }>;
+  /** Scoped exact search returns pointers only; callers must reopen the turn. */
+  searchToolOutputs?: (query: {
+    query: string;
+    project?: string;
+    since?: string;
+    until?: string;
+  }) => Promise<readonly ThreadSearchHit[]>;
+  /** Optional full-text search over past transcripts alongside long-term memory. */
   searchThreads?: (query: {
     query?: string;
     project?: string;
@@ -434,6 +475,10 @@ export async function memoryTools(
   };
 
   function propose(input: Input): Proposal | null {
+    if (input.passage_cursor !== undefined && !input.passages)
+      throw new Error('Cursor requires passage search.');
+    if (input.passages && input.action !== 'search')
+      throw new Error('Passages require search.');
     const reason = input.reason ? {reason: input.reason} : {};
 
     switch (input.action) {
@@ -584,7 +629,21 @@ export async function memoryTools(
     needs: NEEDS,
     description:
       'Search long-term memory AND past thread transcripts (with project/since/until filters and turn pointers for read_history), or remember, change or forget an entry. Changes are saved at once, or shown to the user as a card when they asked to approve them first.',
-    schema: Input,
+    // Reject a disabled opt-in instead of silently stripping it and running a broader search.
+    schema: z.preprocess(
+      raw =>
+        raw &&
+        typeof raw === 'object' &&
+        ((!opts.searchPassages &&
+          ('passages' in raw || 'passage_cursor' in raw)) ||
+          (!opts.searchToolOutputs && 'tool_output' in raw))
+          ? null
+          : raw,
+      Input.omit({
+        ...(!opts.searchPassages && {passages: true, passage_cursor: true}),
+        ...(!opts.searchToolOutputs && {tool_output: true}),
+      }),
+    ),
     propose,
     autoApprove: () => !opts.askFirst?.(),
     revise(proposed, revised) {
@@ -611,7 +670,85 @@ export async function memoryTools(
 
       return {...proposed, scope: revised.scope, change: revised.change};
     },
-    async run(input, approved) {
+    async run(input: Input, approved, ctx) {
+      if (input.passages !== undefined) {
+        const unavailable = {
+          ok: false,
+          output: 'Passage search unavailable; results incomplete.',
+          summary: 'Search incomplete',
+        };
+        if (
+          approved ||
+          ctx.subagent ||
+          !opts.searchPassages ||
+          input.action !== 'search' ||
+          !input.query?.trim() ||
+          Object.keys(input).some(
+            k => !['action', 'query', 'passages', 'passage_cursor'].includes(k),
+          )
+        )
+          return unavailable;
+        try {
+          const result = await opts.searchPassages(
+            input.query,
+            input.passages,
+            input.passage_cursor,
+          );
+          return {
+            ok: true,
+            output: JSON.stringify(result),
+            summary: result.incomplete
+              ? 'Passage search incomplete'
+              : 'Verified passages',
+          };
+        } catch {
+          return unavailable;
+        }
+      }
+      if (!approved && input.action === 'search' && input.tool_output) {
+        if (!opts.searchToolOutputs || ctx.subagent) {
+          return {
+            ok: false,
+            output: 'Tool output search unavailable.',
+            summary: 'Search unavailable',
+          };
+        }
+
+        if (!input.query || input.query.trim().length < 4) {
+          return {
+            ok: false,
+            output: 'Give at least four literal characters in query.',
+            summary: 'Query too short',
+          };
+        }
+
+        try {
+          const hits = await opts.searchToolOutputs({
+            query: input.query,
+            project: input.project,
+            since: input.since,
+            until: input.until,
+          });
+
+          return {
+            ok: true,
+            output: hits.length
+              ? [
+                  'Matching stored tool results (up to 12). Inspect with read_history, thread_id, turn and include_tool_results: true.',
+                  ...hits.map(h => `thread_id: ${h.threadId}, turn ${h.turn}`),
+                ].join('\n')
+              : 'No matching retained tool text in accessible indexed turns.',
+            summary: plural(hits.length, 'matching turn', 'matching turns'),
+          };
+        } catch {
+          return {
+            ok: false,
+            output: 'Tool output search incomplete. Narrow the date range.',
+            summary: 'Search incomplete',
+          };
+        }
+      }
+
       if (!approved && input.action === 'open') {
         const topic = input.topic!.trim().toLowerCase();
         // A query takes up to 10 scopes.
@@ -692,6 +829,7 @@ export async function memoryTools(
             Boolean(input.since) ||
             Boolean(input.until));
 
+        let incomplete = false;
         const threadHits = wantThreads
           ? await opts.searchThreads!({
               ...(input.query && {query: input.query}),
@@ -699,7 +837,11 @@ export async function memoryTools(
               ...(input.since && {since: input.since}),
               ...(input.until && {until: input.until}),
               limit: 12,
-            }).catch(() => [] as ThreadSearchHit[])
+            }).catch(() => {
+              incomplete = true;
+
+              return [] as ThreadSearchHit[];
+            })
           : [];
 
         const sections: string[] = [];
@@ -739,6 +881,14 @@ export async function memoryTools(
         }
 
         const summaryParts: string[] = [];
+
+        if (incomplete) {
+          sections.push(
+            'Past thread search failed. Results are incomplete; retry before concluding no evidence exists.',
+          );
+          summaryParts.push('Past thread search incomplete');
+        }
+
         if (found.length || !threadHits.length)
           summaryParts.push(plural(found.length, 'entry', 'entries'));
         if (threadHits.length)

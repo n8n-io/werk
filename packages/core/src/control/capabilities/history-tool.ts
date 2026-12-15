@@ -23,6 +23,11 @@ const DEFAULT_TURN_LIST_LIMIT = 30;
 const MAX_TURN_LIST_LIMIT = 100;
 
 export interface ThreadHistoryReader {
+  /** Issue or reopen a verified passage. The host binds and authorizes the caller. */
+  evidence?: (
+    request: {threadId?: string; turn: number; quote: string} | {token: string},
+    current: (turn: number) => readonly ModelMessage[],
+  ) => Promise<{token: string; quote: string; turn: number} | null>;
   /** Optional windowed turn reader backed by SQL so giant threads don't load entirely into RAM. */
   readTurn?: (
     threadId: string,
@@ -55,46 +60,69 @@ export function historyTool(
     description:
       "Read this thread's earlier conversation in full, or another past thread's conversation by passing thread_id (e.g. from memory search). " +
       'Give one of: turn (1-based) for a whole turn, toolCallId for one tool call and its result, or search ' +
-      '(a regular expression) to find the turns that mention something. Omit all three with thread_id to list turns (paged with offset/limit). ' +
+      '(a regular expression; set literal: true for case-sensitive plain text) to find matching lines. Search offset skips matching lines. Omit all three with thread_id to list turns (paged with offset/limit). ' +
       'By default tool outputs are summarized as compact placeholders when reading a turn so huge tool dumps do not flood context; pass include_tool_results: true or toolCallId to expand them. ' +
-      'Long turns and tool results come in pages; pass offset (a character position) to read on from where the last page ended.',
+      'Long turns and tool results come in pages; pass offset (a character position) to read on from where the last page ended.' +
+      (reader?.evidence
+        ? ' To verify a unique exact passage, pass turn and quote (optional thread_id). Reopen with evidence alone using the returned token.'
+        : ''),
     concurrent: true,
-    schema: z.object({
-      thread_id: z
-        .string()
-        .optional()
-        .describe(
-          'Optional id of another thread to read (omit to read this thread).',
-        ),
-      turn: z.number().int().min(1).optional(),
-      toolCallId: z.string().optional(),
-      search: z.string().optional(),
-      offset: z.number().int().min(0).optional(),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(MAX_TURN_LIST_LIMIT)
-        .optional()
-        .describe(
-          'When listing turns (thread_id with no turn/toolCallId/search), max turns to return (default 30).',
-        ),
-      include_tool_results: z
-        .boolean()
-        .optional()
-        .describe(
-          'Include full tool outputs when reading a turn (default false: tool outputs are collapsed to compact summaries with their toolCallId).',
-        ),
-    }),
-    async run({
-      thread_id,
-      turn,
-      toolCallId,
-      search,
-      offset = 0,
-      limit = DEFAULT_TURN_LIST_LIMIT,
-      include_tool_results = false,
-    }) {
+    schema: z.preprocess(
+      raw =>
+        !reader?.evidence &&
+        raw &&
+        typeof raw === 'object' &&
+        ('quote' in raw || 'evidence' in raw)
+          ? null
+          : raw,
+      z.object({
+        thread_id: z
+          .string()
+          .optional()
+          .describe(
+            'Optional id of another thread to read (omit to read this thread).',
+          ),
+        turn: z.number().int().min(1).optional(),
+        toolCallId: z.string().optional(),
+        search: z.string().min(1).optional(),
+        literal: z.boolean().optional(),
+        ...(reader?.evidence && {
+          quote: z.string().min(1).max(4000).optional(),
+          evidence: z.string().min(1).max(4096).optional(),
+        }),
+        offset: z.number().int().min(0).optional(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TURN_LIST_LIMIT)
+          .optional()
+          .describe(
+            'Page size for turn lists (default 30) or matching lines (default and max 50).',
+          ),
+        include_tool_results: z
+          .boolean()
+          .optional()
+          .describe(
+            'Include full tool outputs when reading a turn (default false: tool outputs are collapsed to compact summaries with their toolCallId).',
+          ),
+      }),
+    ),
+    async run(input, ctx) {
+      if (input.quote !== undefined || input.evidence !== undefined) {
+        return verifiedPassage(input, history, reader?.evidence, ctx.subagent);
+      }
+
+      const {
+        thread_id,
+        turn,
+        toolCallId,
+        search,
+        offset = 0,
+        limit = DEFAULT_TURN_LIST_LIMIT,
+        include_tool_results = false,
+      } = input;
+
       if (thread_id) {
         if (!reader)
           return fail(
@@ -138,7 +166,7 @@ export function historyTool(
         if (turn !== undefined)
           return readTurn(loaded, turn, offset, include_tool_results);
         if (toolCallId) return readToolCall(loaded, toolCallId, offset);
-        if (search) return searchHistory(loaded, search);
+        if (search) return searchHistory(loaded, search, input);
 
         return listTurns(loaded, thread_id, offset, limit);
       }
@@ -147,11 +175,55 @@ export function historyTool(
       if (turn !== undefined)
         return readTurn(messages, turn, offset, include_tool_results);
       if (toolCallId) return readToolCall(messages, toolCallId, offset);
-      if (search) return searchHistory(messages, search);
+      if (search) return searchHistory(messages, search, input);
 
       return fail('Give turn, toolCallId or search.');
     },
   });
+}
+
+const verification = z.union([
+  z.strictObject({evidence: z.string().min(1).max(4096)}),
+  z.strictObject({
+    thread_id: z.string().min(1).optional(),
+    turn: z.int().positive(),
+    quote: z.string().min(1).max(4000),
+  }),
+]);
+
+async function verifiedPassage(
+  input: unknown,
+  history: () => readonly ModelMessage[],
+  verify: ThreadHistoryReader['evidence'],
+  subagent?: boolean,
+): Promise<ToolResult> {
+  const unavailable = 'Verified passage unavailable.';
+  if (!verify || subagent) return fail(unavailable);
+  const parsed = verification.safeParse(input);
+
+  if (!parsed.success) {
+    return fail(
+      'Use evidence alone, or quote with turn and optional thread_id.',
+    );
+  }
+
+  const data = parsed.data;
+  const request =
+    'evidence' in data
+      ? {token: data.evidence}
+      : {threadId: data.thread_id, turn: data.turn, quote: data.quote};
+
+  const result = await verify(request, n => {
+    const messages = history();
+    const starts = turnStarts(messages);
+    const start = starts[n - 1];
+
+    return start === undefined ? [] : messages.slice(start, starts[n]);
+  }).catch(() => null);
+
+  if (!result) return fail(unavailable);
+
+  return ok(JSON.stringify(result), `Verified passage in turn ${result.turn}`);
 }
 
 function listTurns(
@@ -312,25 +384,51 @@ function readToolCall(
 function searchHistory(
   messages: readonly ModelMessage[],
   search: string,
+  options: {offset?: number; limit?: number; literal?: boolean},
 ): ToolResult {
-  let re: RegExp;
+  const offset = options.offset ?? 0;
+  const limit = Math.min(options.limit ?? MAX_MATCHES, MAX_MATCHES);
+  let re: RegExp | undefined;
 
   try {
-    re = new RegExp(search, 'i');
+    if (!options.literal) re = new RegExp(search, 'i');
   } catch (err) {
     return fail(`Invalid regular expression: ${errorMessage(err)}`);
   }
 
-  const turnOf = turnFinder(messages);
+  const starts = turnStarts(messages);
   const hits: string[] = [];
-  messages.forEach((m, i) => {
-    for (const line of renderMessage(m).split('\n')) {
-      if (hits.length >= MAX_MATCHES) return;
-      if (re.test(line)) hits.push(`turn ${turnOf(i)}: ${clip(line, 300)}`);
-    }
-  });
+  const summary = `Searched history for ${search}`;
+  let turn = 0;
+  let seen = 0;
 
-  return ok(hits.join('\n') || 'No matches.', `Searched history for ${search}`);
+  for (const [i, message] of messages.entries()) {
+    if (starts[turn] === i) turn++;
+
+    for (const line of renderMessage(message).split('\n')) {
+      const index = re ? line.search(re) : line.indexOf(search);
+      if (index < 0 || seen++ < offset) continue;
+
+      if (hits.length === limit) {
+        const next = offset + hits.length;
+
+        return ok(
+          `${hits.join('\n')}\n… more matching lines; pass offset=${next} to continue`,
+          summary,
+        );
+      }
+
+      const start = Math.max(0, Math.min(index - 100, line.length - 300));
+      const snippet = safeSlice(line, start, start + 300);
+      const prefix = start > 0 ? '…' : '';
+      const suffix = start + 300 < line.length ? '…' : '';
+      hits.push(`turn ${turn}: ${prefix}${snippet}${suffix}`);
+    }
+  }
+
+  if (!hits.length && offset) return fail(`Only ${seen} matching lines.`);
+
+  return ok(hits.join('\n') || 'No matches.', summary);
 }
 
 /** The 1-based turn a message index belongs to. */

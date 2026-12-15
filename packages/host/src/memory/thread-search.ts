@@ -1,5 +1,6 @@
 import type {ThreadSearchHit} from '@n8n-loop/core';
 
+import {isPgStorage} from '../data/pg/pg-storage';
 import type {Storage} from '../data/storage';
 import type {WorkspaceStore} from '../stores/workspace-store';
 
@@ -9,6 +10,8 @@ export interface SearchThreadsQuery {
   since?: string;
   until?: string;
   limit?: number;
+  /** Explicit exact tool-output mode. The host supplies a live access check. */
+  toolOutputAccess?: (id: string, revision?: string) => boolean;
   /** Optional caller ACL tags (e.g. `['org', 'team:coreex-staff']`). When provided with `threadVisibility`, restricts hits to permitted threads. */
   visibilities?: readonly string[];
   /** Optional resolver returning a thread's ACL tag (default `'org'`). */
@@ -36,6 +39,7 @@ export async function searchThreads(
 
   const candidates = store.threads.filter(t => {
     if (t.id === currentThreadId) return false;
+    if (input.toolOutputAccess && !input.toolOutputAccess(t.id)) return false;
     if (sinceMs !== undefined && t.updatedAt < sinceMs) return false;
     if (untilMs !== undefined && t.updatedAt > untilMs) return false;
 
@@ -62,6 +66,39 @@ export async function searchThreads(
 
   const byId = new Map(candidates.map(t => [t.id, t]));
   const query = input.query?.trim() ?? '';
+
+  const access = input.toolOutputAccess;
+
+  if (access) {
+    if (!isPgStorage(storage) || !input.query || query.length < 4) {
+      throw new Error('Exact tool search unavailable');
+    }
+
+    const ids = candidates
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+      .map(t => t.id);
+
+    const matches = await storage.threadLog.searchToolOutputs(
+      input.query,
+      ids,
+      limit,
+    );
+
+    return matches.flatMap(({threadId, turn, version}) => {
+      const thread = byId.get(threadId);
+      if (!thread || !access(threadId, version)) return [];
+
+      return [
+        {
+          threadId,
+          turn,
+          title: thread.title,
+          updatedAt: formatDate(thread.updatedAt),
+          snippet: '',
+        },
+      ];
+    });
+  }
 
   // Date/project browse without a text query: return most recent matching threads.
   if (!query) {

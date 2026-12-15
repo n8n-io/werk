@@ -9,6 +9,67 @@ import {historyTool} from '../../src/control/capabilities/history-tool.ts';
 
 const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
 
+test('disabled passage search cannot fall through to ordinary search', async () => {
+  const {tools} = await memoryTools({
+    store: fakeStore([]),
+    threadId: 'current',
+    project: repo,
+    searchThreads: async () => assert.fail('no fallback'),
+  });
+
+  const input = {action: 'search', query: 'receipt', passages: 'literal'};
+  const tool = tools.memory;
+  assert.ok(tool);
+  assert.equal(tool.spec.parse(input).ok, false);
+  assert.equal(
+    tool.spec.parse({action: 'search', tool_output: true, query: 'receipt'}).ok,
+    false,
+  );
+  const history = historyTool(() => []);
+  assert.equal(history.spec.parse({turn: 1, quote: 'receipt'}).ok, false);
+  assert.equal(history.spec.parse({evidence: 'token'}).ok, false);
+  assert.equal(
+    tool.spec.parse({action: 'search', passage_cursor: 'bad'}).ok,
+    false,
+  );
+  assert.equal(
+    tool.spec.parse({action: 'search', query: 'receipt', unknown: true}).ok,
+    true,
+  );
+
+  assert.equal((await tool.run(input, {} as never)).ok, false);
+});
+
+test('literal history search pages past 50 decoys and shows deep matches', async () => {
+  const messages: ModelMessage[] = [
+    {role: 'user', content: 'ticket[7] proposed\n'.repeat(50)},
+    {role: 'user', content: 'ticket7 ignored'},
+    {role: 'assistant', content: '🎯'.repeat(600) + 'ticket[7] final'},
+  ];
+
+  const tool = historyTool(
+    () => messages,
+    async () => messages,
+  );
+
+  for (const thread_id of [undefined, 'past']) {
+    const args = {thread_id, search: 'ticket[7]', literal: true};
+    const first = await tool.run(args, {} as never);
+    assert.match(first.output, /offset=50/);
+    assert.doesNotMatch(first.output, /final/);
+    const last = await tool.run({...args, offset: 50}, {} as never);
+    assert.match(last.output, /turn 2: .*ticket\[7\] final/);
+    assert.doesNotMatch(last.output, /proposed|ignored|offset=/);
+    const pastEnd = await tool.run({...args, offset: 51}, {} as never);
+    assert.equal(pastEnd.ok, false);
+  }
+
+  const invalid = await tool.run({search: '['}, {} as never);
+  assert.equal(invalid.ok, false);
+  const literal = await tool.run({search: '[', literal: true}, {} as never);
+  assert.ok(literal.ok);
+});
+
 function fakeStore(entries: MemoryEntry[]): MemoryStore {
   return {
     async find({scopes, text}) {
@@ -62,6 +123,70 @@ function fakeStore(entries: MemoryEntry[]): MemoryStore {
   };
 }
 
+test('tool-output mode is literal, scoped, and never falls back to ordinary search', async () => {
+  let calls = 0;
+  const provider = await memoryTools({
+    store: fakeStore([]),
+    threadId: 'now',
+    project: repo,
+    searchThreads: async () => assert.fail('No general search'),
+    searchToolOutputs: async input => {
+      calls++;
+      if (calls > 1) throw new Error('private failure detail');
+      assert.equal(input.query, 'INV_42%X');
+      assert.equal(input.since, '2026-10-01');
+
+      return [
+        {
+          threadId: 'old',
+          title: 'private title',
+          snippet: 'private result',
+          turn: 3,
+          updatedAt: '2026-11-01',
+        },
+      ];
+    },
+  });
+
+  const tool = provider.tools.memory;
+  assert.ok(tool);
+  const input = {
+    action: 'search',
+    tool_output: true,
+    query: 'INV_42%X',
+    since: '2026-10-01',
+  };
+
+  assert.ok(tool.spec.parse(input).ok);
+  const denied = await tool.run(input, {subagent: true} as never);
+  assert.equal(denied.ok, false);
+  assert.equal(calls, 0);
+  const result = await tool.run(input, {} as never);
+  assert.match(result.output, /thread_id: old, turn 3/);
+  assert.doesNotMatch(result.output, /private/);
+  const failed = await tool.run(input, {} as never);
+  assert.equal(failed.ok, false);
+  assert.match(failed.output, /incomplete/);
+  assert.doesNotMatch(failed.output, /private/);
+});
+
+test('index failure is not reported as a successful negative search', async () => {
+  const provider = await memoryTools({
+    store: fakeStore([]),
+    threadId: 'current',
+    project: repo,
+    searchThreads: async () => {
+      throw new Error('internal database details');
+    },
+  });
+
+  const tool = provider.tools.memory;
+  assert.ok(tool);
+  const result = await tool.run({action: 'search', query: 'test'}, {} as never);
+  assert.match(result.output, /incomplete/);
+  assert.doesNotMatch(result.output, /Nothing|internal database details/);
+});
+
 test('memory(action: "search") queries both explicit memories and past thread transcripts in one call', async () => {
   const entry: MemoryEntry = {
     id: 'm_1',
@@ -97,7 +222,8 @@ test('memory(action: "search") queries both explicit memories and past thread tr
     },
   });
 
-  const memTool = provider.tools.memory!;
+  const memTool = provider.tools.memory;
+  assert.ok(memTool);
   const res = await memTool.run(
     {
       action: 'search',
