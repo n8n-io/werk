@@ -122,6 +122,14 @@ export function AppRail({
   return (
     <ContextMenu>
       <ContextMenuTrigger
+        // React bubbles a right-click inside a portaled menu or popover up to here; only the rail's own DOM opens this menu.
+        onContextMenu={event => {
+          const {target, currentTarget} = event;
+
+          if (!(target instanceof Node && currentTarget.contains(target))) {
+            event.preventBaseUIHandler();
+          }
+        }}
         render={
           <nav
             data-chrome="rail"
