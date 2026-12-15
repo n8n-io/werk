@@ -13,33 +13,33 @@ import {
 } from '../../lib/terminal-settings';
 import {getColorMode} from '../../lib/theme';
 
-/**
- * The code surface's colours, so the terminal reads like the app's other code views. Opaque on purpose: xterm's
- * minimumContrastRatio math skips alpha backgrounds, and the terminal sits on the same solid card either way.
- */
+/** Use the Loop theme for command output and tabs without a terminal palette. */
 function codeTerminalTheme(): ITheme {
+  const background = cssColor('--color-code-bg');
+  const ink = cssColor('--color-body-strong');
+
   return {
-    background: cssColor('--code-bg'),
-    foreground: cssColor('--ink'),
-    cursor: cssColor('--ink'),
-    cursorAccent: cssColor('--code-bg'),
-    selectionBackground: cssColor('--selected'),
-    black: cssColor('--terminal-black'),
-    red: cssColor('--terminal-red'),
-    green: cssColor('--terminal-green'),
-    yellow: cssColor('--terminal-yellow'),
-    blue: cssColor('--terminal-blue'),
-    magenta: cssColor('--terminal-magenta'),
-    cyan: cssColor('--terminal-cyan'),
-    white: cssColor('--terminal-white'),
-    brightBlack: cssColor('--terminal-bright-black'),
-    brightRed: cssColor('--terminal-bright-red'),
-    brightGreen: cssColor('--terminal-bright-green'),
-    brightYellow: cssColor('--terminal-bright-yellow'),
-    brightBlue: cssColor('--terminal-bright-blue'),
-    brightMagenta: cssColor('--terminal-bright-magenta'),
-    brightCyan: cssColor('--terminal-bright-cyan'),
-    brightWhite: cssColor('--terminal-bright-white'),
+    background,
+    foreground: ink,
+    cursor: ink,
+    cursorAccent: background,
+    selectionBackground: cssColor('--color-selection'),
+    black: cssColor('--ansi-black'),
+    red: cssColor('--color-diff-delete-ink'),
+    green: cssColor('--color-diff-insert-ink'),
+    yellow: cssColor('--ansi-yellow'),
+    blue: cssColor('--ansi-blue'),
+    magenta: cssColor('--ansi-magenta'),
+    cyan: cssColor('--ansi-cyan'),
+    white: cssColor('--ansi-white'),
+    brightBlack: cssColor('--ansi-bright-black'),
+    brightRed: cssColor('--ansi-bright-red'),
+    brightGreen: cssColor('--ansi-bright-green'),
+    brightYellow: cssColor('--ansi-bright-yellow'),
+    brightBlue: cssColor('--ansi-bright-blue'),
+    brightMagenta: cssColor('--ansi-bright-magenta'),
+    brightCyan: cssColor('--ansi-bright-cyan'),
+    brightWhite: cssColor('--ansi-bright-white'),
   };
 }
 
