@@ -83,9 +83,9 @@ export function WindowBar({
       data-chrome="bar"
       className="flex h-10 shrink-0 items-center gap-0.5 pr-2 select-none [background:var(--color-floor)] [-webkit-app-region:drag] [&_:is(button,input,[role=tab])]:[-webkit-app-region:no-drag]"
     >
-      {/* As wide as the rail (w-14) and the sidebar together, so the breadcrumb lines up with the page and follows the
+      {/* As wide as the rail and the sidebar together, so the breadcrumb lines up with the page and follows the
           sidebar as it's resized. With the sidebar hidden it shrinks to fit its buttons. */}
-      <div className="flex h-full w-[calc(3.5rem+var(--sidebar-width))] shrink-0 items-center gap-0.5 overflow-hidden pl-2 group-data-[sidebar=hidden]/app:w-[108px] darwin:pl-[84px] darwin:group-data-[sidebar=hidden]/app:w-[184px]">
+      <div className="flex h-full w-[calc(var(--rail-width)+var(--sidebar-width))] shrink-0 items-center gap-0.5 overflow-hidden pl-2 group-data-[sidebar=hidden]/app:w-[108px] darwin:pl-[84px] darwin:group-data-[sidebar=hidden]/app:w-[184px]">
         <BarButton
           onClick={onToggleSidebar}
           title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}

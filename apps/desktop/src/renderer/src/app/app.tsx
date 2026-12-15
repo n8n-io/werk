@@ -195,6 +195,7 @@ import {
   returnToPlace,
   samePlace,
 } from '@/lib/places';
+import {useRailNames} from '@/lib/rail-names';
 import {telemetry} from '@/lib/telemetry';
 import {transcriptLink} from '@/lib/transcript-links';
 import {useIsMobile} from '@/lib/use-is-mobile';
@@ -395,6 +396,7 @@ export function App() {
 
   const [isSidebarOpen, toggleSidebarIn] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
+  const railNames = useRailNames();
   // The editor-style panel on the page's right: the project's files, agent sessions, source control, checks and ports.
   const [panelOpen, setPanelOpen] = useStoredState(
     'rokura.panel',
@@ -3254,6 +3256,7 @@ export function App() {
                 style={
                   {
                     '--sidebar-width': `${sidebarWidth.width}px`,
+                    '--rail-width': railNames ? '13rem' : '3.5rem',
                   } as CSSProperties
                 }
               >
