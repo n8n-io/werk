@@ -230,6 +230,24 @@ export interface AgentToolsOptions {
 }
 
 const MAX_REPORT_CHARS = 20_000;
+
+function completedReport(
+  id: string,
+  text: string,
+  summary: string,
+): ToolResult {
+  return {
+    ...ok(
+      clip(
+        text || '(The subagent finished without a report.)',
+        MAX_REPORT_CHARS,
+      ),
+      summary,
+    ),
+    modelPrefix: `For follow-ups, use resume: "${id}".\n\n`,
+  };
+}
+
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const RESUME_MESSAGE =
   'You were interrupted before you finished. Carry on with the task from where you left off, then give your final report.';
@@ -406,7 +424,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         .string()
         .optional()
         .describe(
-          'The id of a previous subagent to continue instead of starting from scratch: resumes an interrupted subagent (using the id given when it stopped), or continues a completed subagent with a new follow-up task on its saved history',
+          'To continue an interrupted subagent or follow up on a completed one, copy the exact resume id from its tool result. Never guess an id. Omit resume for a new subagent or if no id is available.',
         ),
       ...MODEL_INPUTS,
     }),
@@ -420,7 +438,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
       const saved = input.resume ? opts.store.load(input.resume) : match;
       if (input.resume && !saved)
         return fail(
-          `There's no saved subagent "${input.resume}". Start a new one instead.`,
+          `There's no saved subagent "${input.resume}". Use the exact id from the previous tool result, or omit resume to start a new subagent.`,
         );
       // Off the list while it runs, and back on if it never gets to.
       const wasListed =
@@ -483,8 +501,9 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
           durationMs: 0,
         });
 
-        return ok(
-          clip(saved.report, MAX_REPORT_CHARS),
+        return completedReport(
+          id,
+          saved.report,
           `${saved.description} (saved report)`,
         );
       }
@@ -796,13 +815,7 @@ async function runAgent(
   });
 
   if (result.status === 'completed') {
-    return ok(
-      clip(
-        result.text || '(The subagent finished without a report.)',
-        MAX_REPORT_CHARS,
-      ),
-      record.description,
-    );
+    return completedReport(id, result.text, record.description);
   }
 
   const why = timedOut

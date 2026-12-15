@@ -23,7 +23,9 @@ export interface ToolResultMeta {
 
 export interface ToolResult {
   ok: boolean;
-  /** Full text returned to the model. */
+  /** Instructions prepended only to the model's result, not the transcript event. */
+  modelPrefix?: string;
+  /** Tool output shared with the model and the transcript. */
   output: string;
   /** One-line summary for UIs. */
   summary: string;

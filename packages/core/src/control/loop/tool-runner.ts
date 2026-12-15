@@ -373,13 +373,14 @@ export class ToolRunner {
    * each rather than its bytes; a model that doesn't take images, or a session that can't store them, gets a note.
    */
   private async toolOutput(r: ToolResult): Promise<ToolResultPart['output']> {
+    const output = (r.modelPrefix ?? '') + r.output;
     const images = r.images ?? [];
-    if (!images.length) return {type: OUTPUT.text, value: r.output};
+    if (!images.length) return {type: OUTPUT.text, value: output};
     const save = this.host.opts.saveImage;
     const inputs = this.host.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
     const note = (why: string) => ({
       type: OUTPUT.text,
-      value: `${r.output}\n\n[${images.length === 1 ? 'An image' : `${images.length} images`} left out: ${why}.]`,
+      value: `${output}\n\n[${images.length === 1 ? 'An image' : `${images.length} images`} left out: ${why}.]`,
     });
 
     if (!inputs.image) return note("this model doesn't take images");
@@ -388,7 +389,7 @@ export class ToolRunner {
     try {
       const saved = await Promise.all(images.map(image => save(image)));
 
-      return toolImageOutput(r.output, saved);
+      return toolImageOutput(output, saved);
     } catch (err) {
       return note(`it couldn't be stored (${errorMessage(err)})`);
     }
