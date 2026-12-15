@@ -178,7 +178,7 @@ const snap: Tool = toolFromDef(
   }),
 );
 
-function toolImageSession(modelInputs: ModelInputs) {
+function toolImageSession(modelInputs: ModelInputs, tool: Tool = snap) {
   const stored = new Map<string, Uint8Array>();
   const model = new MockLanguageModelV4({
     doStream: [callsStep(['snap', {}, 'c1']), textStep('ok')],
@@ -187,7 +187,7 @@ function toolImageSession(modelInputs: ModelInputs) {
   const session = new Session({
     model,
     sandbox: tempSandbox().sandbox,
-    loadTools: async () => ({tools: {snap}}),
+    loadTools: async () => ({tools: {snap: tool}}),
     memory: false,
     readAttachment: async id => stored.get(id)!,
     saveImage: async ({data, mediaType}) => {
@@ -229,6 +229,34 @@ test("a tool's image reaches the model as bytes while history keeps only a refer
   assert.equal(stored.size, 1);
   assert.match(JSON.stringify(session.history), /rokura-attachment:shot\.png/);
   assert.doesNotMatch(JSON.stringify(session.history), /"0":137/);
+});
+
+test('a model prefix survives spilling a large result alongside an image', async () => {
+  const largeSnap = toolFromDef(
+    defineTool({
+      description: 'large screenshot report',
+      schema: z.object({}),
+      run: async () => ({
+        ...ok('x'.repeat(100_000), 'snap'),
+        modelPrefix: 'Follow-up: c1\n',
+        images: [{data: PNG, mediaType: 'image/png'}],
+      }),
+    }),
+  );
+  const {session, toolOutput} = toolImageSession(
+    {image: true, pdf: false},
+    largeSnap,
+  );
+
+  await session.handle({type: 'session.message', text: 'look'});
+
+  const out = toolOutput(1);
+  assert.equal(out?.type, 'content');
+  const [text, image] = out.value;
+  assert.equal(text?.type, 'text');
+  assert.match(text.text, /^Follow-up: c1\nx+.*saved at /s);
+  assert.equal(image?.type, 'file');
+  assert.match(JSON.stringify(session.history), /Follow-up: c1/);
 });
 
 test("a tool's image reaches a model without image input as a note", async () => {
