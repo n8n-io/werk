@@ -97,6 +97,7 @@ import {
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
+import {fusionModels} from '@/features/composer/fusion';
 import {keptDrafts} from '@/features/composer/kept-drafts';
 import {
   ContextPanel,
@@ -2125,11 +2126,24 @@ export function App() {
       onRestored={clearRestored}
       onComposingChange={openBotOf ? undefined : setThreadComposing}
       attachments={attachments}
-      onSend={(text, files) => void send(withComments(text), files)}
+      participants={
+        openBotOf ? undefined : fusionModels(settings.models, session.modelId)
+      }
+      primaryModelName={threadModel?.name ?? session.modelId ?? undefined}
+      onSend={(text, files, fusion) =>
+        void send(withComments(text), files, undefined, undefined, fusion)
+      }
       // A blank thread has no turn to wait for, so only a real one queues.
       onQueue={
         session.threadId
-          ? (text, files) => void queue(withComments(text), files)
+          ? (text, files, fusion) =>
+              void queue(
+                withComments(text),
+                files,
+                undefined,
+                fusion ? 'queue' : undefined,
+                fusion,
+              )
           : undefined
       }
       onBtw={session.threadId ? askBtw : undefined}

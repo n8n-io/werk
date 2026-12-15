@@ -17,7 +17,10 @@ import type {NoteSource} from '../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../intelligence/context/system-prompt.ts';
 import type {MemoryEvent} from '../../intelligence/memory/index.ts';
 import type {ModelHarness} from '../../intelligence/models/harness/harness.ts';
-import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
+import type {
+  ProviderOptions,
+  ResolvedModel,
+} from '../../intelligence/models/model-config.ts';
 import type {ThreadHistoryReader} from '../capabilities/history-tool.ts';
 import type {ToolProvider} from '../capabilities/providers.ts';
 import type {ToolImage} from '../capabilities/tools/define-tool.ts';
@@ -31,6 +34,8 @@ import type {Checkpoint} from './types.ts';
 
 export interface SessionOptions {
   model: LanguageModel;
+  /** Resolve an explicitly selected, tool-free fusion participant for this turn. */
+  resolveFusionModel?: (id: string) => ResolvedModel | undefined;
   /**
    * The model's id, e.g. "anthropic/claude-sonnet-4-5". Observations record it, so a thread continued on another model,
    * whose prompt cache holds nothing of it, resumes from them.

@@ -6,6 +6,7 @@ import {
   ClientMsg,
   type CoreEvent,
   type CoreEventInput,
+  type FusionRequest,
   type MessageIntent,
   type RecalledEntry,
   STEERED,
@@ -57,6 +58,7 @@ import type {
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
+import {withUsage} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
 import {
   DEFAULT_MODEL_INPUTS,
@@ -93,6 +95,7 @@ import {
   refusalLimits,
   turnErrorMessage,
 } from './errors.ts';
+import {fusionEvidence} from './fusion.ts';
 
 /** Max consecutive steps where the SDK rejected every tool call before failing the turn. */
 const MAX_INVALID_STEPS = 4;
@@ -306,7 +309,12 @@ export class Session {
 
     switch (msg.type) {
       case 'session.message':
-        await this.runTurn(msg.text, msg.attachments ?? [], msg.intent);
+        await this.runTurn(
+          msg.text,
+          msg.attachments ?? [],
+          msg.intent,
+          msg.fusion,
+        );
 
         return;
       case 'approval.respond':
@@ -601,6 +609,7 @@ export class Session {
     text: string,
     attachments: Attachment[],
     intent?: MessageIntent,
+    fusion?: FusionRequest,
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -665,6 +674,7 @@ export class Session {
       ...(attachments.length ? {attachments} : {}),
       ...(intent ? {intent} : {}),
       ...(runtime ? {runtime} : {}),
+      ...(fusion ? {fusion} : {}),
     });
 
     /** The seq after `turn.started`; still the next one while the agent hasn't said or done anything. */
@@ -763,6 +773,31 @@ export class Session {
           return finish('context-full', this.budget.contextFullMessage(over));
         }
 
+        // Consume the request before any possible step retry, including overflow recovery.
+        let evidence: string | undefined;
+
+        if (fusion) {
+          const request = fusion;
+          fusion = undefined;
+          evidence = await fusionEvidence({
+            request,
+            text,
+            signal: abort.signal,
+            resolve: this.opts.resolveFusionModel,
+            usage,
+            fits: content =>
+              !this.opts.contextWindow ||
+              this.budget.nextRequestTokens([{role: ROLE.user, content}]) <=
+                this.opts.contextWindow,
+            report: progress => {
+              this.emit({type: 'fusion.progress', progress});
+              quietSeq++;
+            },
+          });
+
+          abort.signal.throwIfAborted();
+        }
+
         let calls: PendingCall[] = [];
         let answered = false;
         let empty = false;
@@ -775,15 +810,11 @@ export class Session {
             m => m.model,
             {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
             async () => {
+              const run = () =>
+                this.modelStep(abort.signal, usage, step, retryHint, evidence);
+
               ({calls, answered, empty, hadReasoning, finishReason} =
-                await this.modelStep(
-                  abort.signal,
-                  usage,
-                  step,
-                  false,
-                  0,
-                  retryHint,
-                ));
+                await (evidence ? withUsage({omitContent: true}, run) : run()));
             },
           );
         } catch (err) {
@@ -1388,11 +1419,8 @@ export class Session {
     signal: AbortSignal,
     usage: Usage,
     step: number,
-    retried = false,
-    imageRetries = 0,
     retryHint?: string,
-    tries = 1,
-    firstStart?: number,
+    evidence?: string,
   ): Promise<ModelStepResult> {
     const getLastCallAt = () => this.lastCallAt;
 
@@ -1439,7 +1467,12 @@ export class Session {
         budget: this.budget,
         promptSizes: this.promptSizes,
         emit: event => this.emit(event),
-        request: (s, hint) => this.request(s, hint),
+        request: (s, hint) => {
+          const request = this.request(s, evidence ?? hint);
+          evidence = undefined;
+
+          return request;
+        },
         currentDeferred: () => this.currentDeferred(),
         dropThinking: from => this.dropThinking(from),
         lowerImageLimits: err => this.lowerImageLimits(err),
@@ -1447,11 +1480,9 @@ export class Session {
       signal,
       usage,
       step,
-      retried,
-      imageRetries,
+      false,
+      0,
       retryHint,
-      tries,
-      firstStart,
     );
   }
 }

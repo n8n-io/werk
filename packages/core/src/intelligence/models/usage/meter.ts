@@ -79,6 +79,8 @@ export interface UsageTags {
   parentSpanId?: string;
   /** Per-scope AI call observer (overrides process-wide observer for multi-tenant hosts). */
   observer?: AiCallObserver;
+  /** Meter ephemeral calls without exporting their messages or provider error bodies to tracing. */
+  omitContent?: boolean;
 }
 
 /** Where metered calls go, and the prices they're charged at. The host installs one with `setUsageMeter`. */
@@ -344,9 +346,11 @@ function emitObservation(
         : {}),
       usage: meteredResult.usage,
       cost: meteredResult.cost,
-      ...(details.input ? {input: details.input} : {}),
-      ...(details.output ? {output: details.output} : {}),
-      ...(details.error !== undefined ? {error: details.error} : {}),
+      ...(!tags.omitContent && details.input ? {input: details.input} : {}),
+      ...(!tags.omitContent && details.output ? {output: details.output} : {}),
+      ...(!tags.omitContent && details.error !== undefined
+        ? {error: details.error}
+        : {}),
     });
   } catch {
     // Observability must never break model calls.

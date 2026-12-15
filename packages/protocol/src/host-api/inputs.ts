@@ -4,6 +4,7 @@ import {
   ApprovalPolicy,
   CloudMachineSize,
   FeatureFlagId,
+  FusionRequest,
   MAX_ATTACHMENTS,
   MessageIntent,
   MessageWhileRunning,
@@ -147,6 +148,7 @@ export const MessageInput = z
     text: text(200_000),
     attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
     intent: MessageIntent.optional(),
+    fusion: FusionRequest.optional(),
     /** When starting a blank thread in the main checkout, make a new worktree from the default branch and start there. */
     freshWorktree: z.boolean().optional(),
   })
@@ -161,6 +163,7 @@ export const QueueMessageInput = z
     text: text(200_000),
     attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
     intent: MessageIntent.optional(),
+    fusion: FusionRequest.optional(),
     /** Overrides `messageWhileRunning` (and the bot steer default) for this message. */
     mode: MessageWhileRunning.optional(),
   })

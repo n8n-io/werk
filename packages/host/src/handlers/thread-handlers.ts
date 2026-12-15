@@ -7,7 +7,7 @@ import {
   resolveModel,
   streamBtwAnswer,
 } from '@n8n-loop/core';
-import type {Attachment} from '@n8n-loop/protocol';
+import type {Attachment, FusionRequest} from '@n8n-loop/protocol';
 import type {
   AttachmentInput,
   Checkout,
@@ -113,6 +113,11 @@ export function threadHandlers(
   /** In-flight `/btw` side questions, at most one per thread. */
   const btwRuns = new Map<string, AbortController>();
   const topicTracker = createTopicTracker(ctx);
+
+  function checkFusion(fusion?: FusionRequest) {
+    if (fusion?.modelIds.some(id => !settings.model(id)))
+      throw new Error('A selected Fusion model is no longer enabled.');
+  }
 
   /**
    * Takes ownership of a thread before starting or queueing a turn:
@@ -433,7 +438,8 @@ export function threadHandlers(
       run(session.handle(msg));
     },
 
-    async sendMessage({text, attachments, intent, freshWorktree}) {
+    async sendMessage({text, attachments, intent, freshWorktree, fusion}) {
+      checkFusion(fusion);
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
       const projectId = store.activeProjectId;
@@ -515,7 +521,13 @@ export function threadHandlers(
       }
 
       // A git change waiting to run in the thread's place goes first; the message waits for it.
-      const message = {text, attachments: saved, ...(intent ? {intent} : {})};
+      const message = {
+        text,
+        attachments: saved,
+        ...(intent ? {intent} : {}),
+        ...(fusion ? {fusion} : {}),
+      };
+
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
 
@@ -526,7 +538,14 @@ export function threadHandlers(
       return true;
     },
 
-    async queueMessage({text, attachments, intent, mode: requestedMode}) {
+    async queueMessage({
+      text,
+      attachments,
+      intent,
+      mode: requestedMode,
+      fusion,
+    }) {
+      checkFusion(fusion);
       const threadId = store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
       if (!threadId)
@@ -540,6 +559,7 @@ export function threadHandlers(
 
       const id = ctx.queue.add(threadId, {
         text,
+        ...(fusion ? {fusion} : {}),
         attachments: saved,
         ...(intent ? {intent} : {}),
       });
@@ -682,7 +702,8 @@ export function threadHandlers(
       run(session.handle(msg));
     },
 
-    async messageThread(threadId, {text, attachments, intent}) {
+    async messageThread(threadId, {text, attachments, intent, fusion}) {
+      checkFusion(fusion);
       const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.running(threadId))
@@ -690,6 +711,7 @@ export function threadHandlers(
       const message = {
         text,
         attachments: saveAttachments(threadId, prepared),
+        ...(fusion ? {fusion} : {}),
         ...(intent ? {intent} : {}),
       };
 

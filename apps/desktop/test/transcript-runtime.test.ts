@@ -57,6 +57,53 @@ test("a turn notes the model and effort it switched to, not the thread's first",
   );
 });
 
+test('replaying Fusion restores drafts, comparison and the inherited primary name', () => {
+  const draft = {
+    modelId: 'one',
+    name: 'One',
+    role: 'draft',
+    status: 'done',
+    text: 'First answer',
+    inputTokens: 10,
+    outputTokens: 5,
+  };
+  const entries = [
+    draft,
+    {...draft, modelId: 'two', name: 'Two', text: 'Second answer'},
+    {...draft, role: 'analysis', text: 'Both answers agree'},
+  ];
+  const events = [
+    ev({type: 'turn.started', text: 'first', runtime: runtime('Opus', null)}),
+    done(),
+    ev({
+      type: 'turn.started',
+      text: 'compare',
+      fusion: {mode: 'custom', modelIds: ['one', 'two']},
+    }),
+    ev({
+      type: 'fusion.progress',
+      progress: {
+        phase: 'complete',
+        completed: 2,
+        total: 2,
+        failed: 0,
+        inputTokens: 30,
+        outputTokens: 15,
+        entries,
+      },
+    }),
+    done(),
+    ev({type: 'turn.started', text: 'next', runtime: runtime('New', null)}),
+  ];
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: JSON.parse(JSON.stringify(events)),
+  });
+  const user = t.items.filter(i => i.kind === 'user')[1];
+  assert.equal(user?.fusionPrimary, 'Opus');
+  assert.deepEqual(user?.fusionProgress?.entries, entries);
+});
+
 test('loading a batch of events matches applying them one by one', () => {
   const step = {
     model: 'Opus',

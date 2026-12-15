@@ -9,7 +9,7 @@ import type {
 /** A message as it goes out, with its attachments already saved with the thread. */
 export type OutgoingMessage = Pick<
   QueuedMessage,
-  'text' | 'attachments' | 'intent'
+  'text' | 'attachments' | 'intent' | 'fusion'
 >;
 
 export interface BotQueueState {
@@ -401,6 +401,8 @@ export class MessageQueue {
   steer(threadId: string, id: string): void {
     const message = this.list(threadId).find(m => m.id === id);
     if (!message || message.steering) return;
+    // Fusion needs its own turn; steering would silently drop the panel.
+    if (message.fusion && this.deps.running(threadId)) return;
 
     if (this.deps.held(threadId) && !this.deps.running(threadId)) return;
 

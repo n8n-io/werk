@@ -68,6 +68,7 @@ import {
   setWorked,
   workedOpen,
 } from './expanded';
+import {FusionCard} from './fusion-card';
 import {
   formatDuration,
   type GroupCache,
@@ -1784,7 +1785,7 @@ function GroupedItemBody({
       const review = comments ? null : parseReviewMessage(item.text);
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
 
-      return (
+      const bubble = (
         <div
           className="my-2 flex max-w-[80%] flex-col items-end gap-2 self-end"
           data-user-bubble
@@ -1852,6 +1853,19 @@ function GroupedItemBody({
             </span>
           )}
         </div>
+      );
+
+      return (
+        <>
+          {bubble}
+          {item.fusionProgress && (
+            <FusionCard
+              progress={item.fusionProgress}
+              mode={item.fusion?.mode}
+              primary={item.fusionPrimary}
+            />
+          )}
+        </>
       );
     }
 

@@ -348,6 +348,9 @@ function QueueRow({
           paused && !m.steering && !m.interrupting && 'text-muted-ink',
         )}
       >
+        {m.fusion && (
+          <span className="text-muted-ink">Fusion · {m.fusion.mode} · </span>
+        )}
         {botFrom && (
           <span className="text-muted-ink">
             {botPeer ? (
@@ -443,7 +446,7 @@ function QueueRow({
       )}
       {!m.interrupting && (
         <>
-          {running && !m.steering && (
+          {running && !m.steering && !m.fusion && (
             <TabIconAction
               label="Steer: the agent reads it after its current step, without stopping"
               onClick={() => onAction(m.id, 'steer')}

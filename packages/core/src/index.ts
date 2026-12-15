@@ -69,6 +69,7 @@ export {
   findApiKey,
   type ModelConfig,
   type ModelKeys,
+  type ResolvedModel,
   modelFromSpec,
   modelInputs,
 } from './intelligence/models/model-config.ts';
@@ -193,6 +194,7 @@ export {
   trackedCall,
 } from './intelligence/memory/index.ts';
 export {type Middleware, tokenBudget} from './control/loop/middleware.ts';
+export {FusionProgress, FusionRequest} from '@n8n-loop/protocol';
 export {Session, type SessionOptions} from './control/loop/session.ts';
 export type {AgentRole} from './intelligence/context/system-prompt.ts';
 export type {AskApproval} from './control/policy/approval-flow.ts';

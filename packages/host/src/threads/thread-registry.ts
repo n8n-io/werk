@@ -9,6 +9,7 @@ import {
   type Middleware,
   modelView,
   requestPreamble,
+  resolveModel,
   Session,
   type SessionOptions,
 } from '@n8n-loop/core';
@@ -396,6 +397,19 @@ export class ThreadRegistry {
         },
       },
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
+      resolveFusionModel: id => {
+        // Resolve afresh for each panel. Unlike modelFor, connection never substitutes a default.
+        const connection = this.deps.settings.connection(id);
+        if (!connection) return undefined;
+
+        return resolveModel(
+          connection.config,
+          connection.keys,
+          connection.env,
+          {},
+          {threadId, projectId: meta.projectId},
+        );
+      },
       // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.
       runtime: () =>
         changedTurnRuntime(

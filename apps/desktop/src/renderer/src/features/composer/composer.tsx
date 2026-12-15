@@ -1,4 +1,8 @@
-import type {MessageWhileRunning, SkillInfo} from '@n8n-loop/protocol';
+import type {
+  FusionRequest,
+  MessageWhileRunning,
+  SkillInfo,
+} from '@n8n-loop/protocol';
 import {fileView} from '@n8n-loop/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {
@@ -26,6 +30,8 @@ import {sendKeyLabel, useSendKey} from '@/lib/send-key';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
+import {type FusionModel, fusionReady} from './fusion';
+import {FusionPicker} from './fusion-picker';
 import {keptDrafts, onResetDraft} from './kept-drafts';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import type {Attachments, PendingAttachment} from './use-attachments';
@@ -159,6 +165,8 @@ export function Composer({
   onRestored,
   attachments,
   onSend,
+  participants,
+  primaryModelName,
   onQueue,
   onBtw,
   onStop,
@@ -206,9 +214,19 @@ export function Composer({
   onRestored?: () => void;
   /** Files to send with the message; the composer adds pasted and picked files to them. */
   attachments: Attachments;
-  onSend: (text: string, attachments: PendingAttachment[]) => void;
+  onSend: (
+    text: string,
+    attachments: PendingAttachment[],
+    fusion?: FusionRequest,
+  ) => void;
+  participants?: FusionModel[];
+  primaryModelName?: string;
   /** Takes a message sent while the agent works, to go out after it; without it, sending waits for the agent. */
-  onQueue?: (text: string, attachments: PendingAttachment[]) => void;
+  onQueue?: (
+    text: string,
+    attachments: PendingAttachment[],
+    fusion?: FusionRequest,
+  ) => void;
   /** Handles a `/btw <question>` ephemeral side question without interrupting or queueing on the thread. */
   onBtw?: (question: string) => void;
   onStop: () => void;
@@ -229,6 +247,7 @@ export function Composer({
   /** Called when the input box transitions between empty and non-empty (e.g. to pause/resume a thread's bot queue). */
   onComposingChange?: (composing: boolean, draftKey: string) => void;
 }) {
+  const [fusion, setFusion] = useState<FusionRequest>();
   const [draft, setDraft] = useState(() => ({
     key: draftKey,
     segments: keptDrafts.get(draftKey) ?? [],
@@ -246,6 +265,7 @@ export function Composer({
     () =>
       onResetDraft(key => {
         if (key !== draftKey) return;
+        setFusion(undefined);
         setDraft({key, segments: []});
         setResets(n => n + 1);
       }),
@@ -304,12 +324,19 @@ export function Composer({
   const input = useRef<ComposerInputHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
   const btwQuestion = onBtw ? parseBtw(text) : null;
+  // Side questions and other threads never inherit a panel.
+  const panel =
+    !sending && !disabled && !btwQuestion ? participants : undefined;
+
+  if (fusion && (!panel || draft.key !== draftKey)) setFusion(undefined);
+  const panelReady = !fusion || (panel && fusionReady(fusion, panel));
   const canSend = Boolean(
-    text.trim() || attachments.items.length || comments > 0,
+    panelReady &&
+    (text.trim() || (!fusion && attachments.items.length) || comments > 0),
   );
 
   const queueing = running && onQueue !== undefined;
-  const mode = WHILE_RUNNING[whileRunning];
+  const mode = WHILE_RUNNING[fusion ? 'queue' : whileRunning];
   const sendKey = useSendKey();
   const modSubmit = sendKey === 'mod-enter';
   const submitShortcut = sendKeyLabel(sendKey);
@@ -371,8 +398,9 @@ export function Composer({
     }
 
     if (running && !onQueue) return;
-    if (running) onQueue?.(text.trim(), attachments.items);
-    else onSend(text.trim(), attachments.items);
+    if (running) onQueue?.(text.trim(), attachments.items, fusion);
+    else onSend(text.trim(), attachments.items, fusion);
+    setFusion(undefined);
     input.current?.set([]);
     attachments.clear();
     setFocused(false);
@@ -455,6 +483,21 @@ export function Composer({
     </div>
   );
 
+  let panelHint: React.ReactNode;
+
+  if (fusion && panel) {
+    const names = panel
+      .filter(m => fusion.modelIds.includes(m.id))
+      .map(m => m.name);
+
+    let hint = `Fusion · ${names.join(' · ')}`;
+    if (!panelReady) hint = 'Review Fusion: choose 2 or 3 available models.';
+    else if (!text.trim() && !comments && attachments.items.length)
+      hint =
+        'Add prompt text for Fusion. Attachments are not shared with the panel.';
+    panelHint = <output className="type-caption text-muted-ink">{hint}</output>;
+  }
+
   const toolbar = (
     <div className="flex items-center justify-between gap-2">
       {/* Pulled left so the chips' text lines up with the text box. In a narrow window or a narrow pane the chips
@@ -481,6 +524,14 @@ export function Composer({
           }}
         />
         {left}
+        {panel && (
+          <FusionPicker
+            models={panel}
+            primary={primaryModelName}
+            value={fusion}
+            onChange={setFusion}
+          />
+        )}
       </div>
       <div className="flex shrink-0 items-center justify-end gap-1.5">
         {right}
@@ -552,6 +603,7 @@ export function Composer({
                 {attachmentStrip}
                 {inputElement(true)}
               </div>
+              {panelHint}
               <div className="shrink-0 pt-2">{toolbar}</div>
             </div>
           </div>,
@@ -586,6 +638,7 @@ export function Composer({
           {tray}
           {!focused && attachmentStrip}
           {!focused && <div className="pr-7">{inputElement(false)}</div>}
+          {!focused && panelHint}
           {!focused && toolbar}
         </div>
         {below}

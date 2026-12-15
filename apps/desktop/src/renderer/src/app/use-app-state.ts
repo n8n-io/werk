@@ -1,5 +1,6 @@
 import type {
   CoreEvent,
+  FusionRequest,
   MessageIntent,
   MessageWhileRunning,
 } from '@n8n-loop/protocol';
@@ -757,6 +758,7 @@ export function useAppState(callbacks: Callbacks) {
       attachments: PendingAttachment[],
       intent?: MessageIntent,
       threadId?: string | null,
+      fusion?: FusionRequest,
     ) => {
       const attempt = {stopped: false};
       attemptRef.current = attempt;
@@ -790,6 +792,7 @@ export function useAppState(callbacks: Callbacks) {
           text,
           attachments: inputs,
           ...(intent ? {intent} : {}),
+          ...(fusion ? {fusion} : {}),
           ...(wantFresh ? {freshWorktree: true} : {}),
         };
 
@@ -831,12 +834,14 @@ export function useAppState(callbacks: Callbacks) {
       attachments: PendingAttachment[],
       intent?: MessageIntent,
       mode?: MessageWhileRunning,
+      fusion?: FusionRequest,
     ) => {
       try {
         await host.queueMessage({
           text,
           attachments: await toAttachmentInputs(attachments),
           ...(intent ? {intent} : {}),
+          ...(fusion ? {fusion} : {}),
           ...(mode ? {mode} : {}),
         });
       } catch (err) {

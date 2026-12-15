@@ -63,6 +63,19 @@ function setup() {
   return {state, queue, add, idOf, finish};
 }
 
+test('Fusion waits for its own turn even when the default is steer', async () => {
+  const {state, queue, finish} = setup();
+  const fusion = {mode: 'fast' as const, modelIds: ['first', 'second']};
+  const id = queue.add(T, {text: 'compare', attachments: [], fusion});
+  assert.ok(id);
+  queue.steer(T, id);
+  assert.deepEqual(state.steered, []);
+  assert.equal(state.cancelled, 0);
+  assert.deepEqual(state.queued[0]?.fusion, fusion);
+  await finish('completed');
+  assert.deepEqual(state.started, ['compare']);
+});
+
 test('queued messages go out one per turn, in order, as each turn completes', async () => {
   const {state, add, finish} = setup();
   add('one');

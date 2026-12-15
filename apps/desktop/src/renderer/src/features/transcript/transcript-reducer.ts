@@ -2,6 +2,8 @@ import type {
   Attachment,
   ContextBreakdown,
   CoreEvent,
+  FusionProgress,
+  FusionRequest,
   MessageIntent,
   PendingAction,
   PermissionRule,
@@ -67,6 +69,9 @@ export type Item =
       text: string;
       threadId: string;
       attachments: Attachment[];
+      fusion?: FusionRequest;
+      fusionPrimary?: string;
+      fusionProgress?: FusionProgress;
       /** Set when the app wrote the message for the user, e.g. asking the agent to commit. */
       intent?: MessageIntent;
       /** Sent to steer a running turn, so it's part of that turn rather than the start of one. */
@@ -533,6 +538,10 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         threadId: e.sessionId,
         attachments: e.attachments ?? [],
         intent: e.intent,
+        ...(e.fusion && {
+          fusion: e.fusion,
+          fusionPrimary: (next ?? prev)?.model.name,
+        }),
         ...(switched && {
           switchedTo: {model: next.model.name, effort: next.effort},
         }),
@@ -672,6 +681,20 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         items.splice(at, 0, item);
         if (batch && at < items.length - 1) rebuildBatchIndex(batch, items);
       }
+
+      return {...state, items};
+    }
+
+    case 'fusion.progress': {
+      if (!state.running) return state;
+      const index = state.items.findLastIndex(
+        item => item.kind === 'user' && !item.steered,
+      );
+
+      const user = state.items[index];
+      if (user?.kind !== 'user') return state;
+      const items = own(state.items);
+      items[index] = {...user, fusionProgress: e.progress};
 
       return {...state, items};
     }

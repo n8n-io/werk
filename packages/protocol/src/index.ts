@@ -360,6 +360,54 @@ export const MessageIntent = z.discriminatedUnion('kind', [
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
 
+export const FusionRequest = z
+  .strictObject({
+    mode: z.enum(['fast', 'balanced', 'custom']),
+    modelIds: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(200)
+          .refine(id => id.trim() === id),
+      )
+      .min(2)
+      .max(3),
+  })
+  .refine(
+    ({mode, modelIds}) =>
+      new Set(modelIds).size === modelIds.length &&
+      (mode === 'custom' || modelIds.length === (mode === 'fast' ? 2 : 3)),
+    'Fusion needs distinct models: two for fast, three for balanced, two or three for custom.',
+  );
+export type FusionRequest = z.infer<typeof FusionRequest>;
+
+const fusionCount = z.number().int().nonnegative();
+export const FusionProgress = z.strictObject({
+  phase: z.enum(['panel', 'analysis', 'drafts', 'complete', 'fallback']),
+  entries: z
+    .array(
+      z.strictObject({
+        modelId: z.string(),
+        name: z.string(),
+        role: z.enum(['draft', 'analysis']),
+        status: z.enum(['running', 'done', 'failed', 'stopped']),
+        text: z.string().max(64_000).optional(),
+        reason: z.string().optional(),
+        inputTokens: fusionCount.optional(),
+        outputTokens: fusionCount.optional(),
+      }),
+    )
+    .max(4)
+    .optional(),
+  completed: fusionCount,
+  total: fusionCount,
+  failed: fusionCount,
+  inputTokens: fusionCount,
+  outputTokens: fusionCount,
+});
+export type FusionProgress = z.infer<typeof FusionProgress>;
+
 // Client -> Core
 
 export const ClientMsg = z.discriminatedUnion('type', [
@@ -369,6 +417,7 @@ export const ClientMsg = z.discriminatedUnion('type', [
       text: z.string(),
       attachments: z.array(Attachment).max(MAX_ATTACHMENTS).optional(),
       intent: MessageIntent.optional(),
+      fusion: FusionRequest.optional(),
     })
     .refine(
       m => m.text.trim() || m.attachments?.length,
@@ -488,8 +537,14 @@ export const CoreEvent = z.discriminatedUnion('type', [
     text: z.string(),
     attachments: z.array(Attachment).optional(),
     intent: MessageIntent.optional(),
+    fusion: FusionRequest.optional(),
     /** How this turn ran, when that changed since the thread's previous stamp (see `TurnRuntime`). */
     runtime: TurnRuntime.optional(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal('fusion.progress'),
+    progress: FusionProgress,
   }),
   /**
    * The user steered the running turn: their message joined the conversation between two of the agent's steps, without
