@@ -3,6 +3,7 @@ import {useSyncExternalStore} from 'react';
 const STORAGE_KEY = 'rokura:rail-names';
 const DEFAULT_RAIL_NAMES = true;
 const listeners = new Set<() => void>();
+// Holds the choice for the session when localStorage is unavailable.
 let fallback = DEFAULT_RAIL_NAMES;
 
 function read(): string | null {
@@ -17,6 +18,7 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
 
   const onStorage = (event: StorageEvent) => {
+    // A cleared storage fires with a null key.
     if (event.key === STORAGE_KEY || !event.key) listener();
   };
 

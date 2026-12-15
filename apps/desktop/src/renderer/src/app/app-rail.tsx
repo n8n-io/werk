@@ -120,13 +120,13 @@ export function AppRail({
   const fileManager = host.platform === 'darwin' ? 'Finder' : 'file manager';
 
   return (
-    // Transparent so the window shows through; the shorthand also clears any image layers a theme gives [data-chrome].
     <ContextMenu>
       <ContextMenuTrigger
         render={
           <nav
             data-chrome="rail"
             aria-label="Workspaces"
+            // Transparent so the window shows through; the shorthand also clears any image layers a theme gives [data-chrome].
             className={cn(
               'flex shrink-0 flex-col pt-1.5 pb-3 [background:transparent]',
               'w-(--rail-width)',
@@ -511,6 +511,7 @@ function RailButton({
   );
 }
 
+/** Tooltip body; omitted when there is nothing to add beyond a label the row already shows. */
 function RailTooltip({
   label,
   shortcut,
