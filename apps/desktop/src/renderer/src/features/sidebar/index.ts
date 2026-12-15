@@ -22,5 +22,9 @@ export {useProjectSort} from './use-project-sort';
 export {useSidebarSection} from './use-sidebar-section';
 export {useSidebarOpen} from './use-sidebar-open';
 export {SidebarResizeHandle} from './sidebar-resize-handle';
-export {useSidebarWidth} from './use-sidebar-width';
+export {
+  fitSidebarWidth,
+  useSidebarWidth,
+  useWindowWidth,
+} from './use-sidebar-width';
 export {cachedWorktreeStatus} from './use-worktree-status';

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useState, useSyncExternalStore} from 'react';
 
 const WIDTH_KEY = 'rokura.sidebar.width';
 /** The default width is also the narrowest: the sidebar's rows are laid out for it. The right-hand panel shares these limits, so both sides match. */
@@ -7,6 +7,30 @@ export const SIDEBAR_MAX_WIDTH = 640;
 
 const clamp = (w: number, min: number, max: number) =>
   Math.round(Math.min(max, Math.max(min, w)));
+
+/** The narrowest the page beside the rail and the sidebar gets before the sidebar gives way. */
+export const PAGE_MIN_WIDTH = 320;
+
+/** The sidebar width to draw: the stored width, narrowed so the rail, the sidebar and the page fit the window. */
+export const fitSidebarWidth = (
+  width: number,
+  windowWidth: number,
+  railWidth: number,
+) =>
+  Math.max(
+    SIDEBAR_MIN_WIDTH,
+    Math.min(width, windowWidth - railWidth - PAGE_MIN_WIDTH),
+  );
+
+const subscribeToResize = (onResize: () => void) => {
+  window.addEventListener('resize', onResize);
+
+  return () => window.removeEventListener('resize', onResize);
+};
+
+/** The window's inner width, updated as the window resizes. */
+export const useWindowWidth = () =>
+  useSyncExternalStore(subscribeToResize, () => window.innerWidth);
 
 /** The sidebar's width, kept in localStorage, and whether the user is dragging it right now. Another side panel passes its own key and limits. */
 export function useSidebarWidth({
