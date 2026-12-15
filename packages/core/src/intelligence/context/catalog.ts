@@ -97,7 +97,7 @@ export function catalogContext(namespaces: readonly CatalogEntry[]): string {
   });
 
   if (hasSignatures) {
-    return `${body}\n\nNote: When a tool's parameter signature is already shown above, call it directly with ${CALL_TOOL} without calling ${FIND_TOOLS} first.`;
+    return `${body}\n\nIf the parameter signature is shown above, you can skip ${FIND_TOOLS}.`;
   }
 
   return body;
