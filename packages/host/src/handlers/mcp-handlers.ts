@@ -25,6 +25,8 @@ export function mcpHandlers(
           },
           () => {},
         );
+      } else if (req.type === 'mcp.cancelSignIn') {
+        await ctx.mcp.handle(req);
       } else {
         await ctx.mcp.handle(req);
 
