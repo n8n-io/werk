@@ -82,8 +82,20 @@ export function AddModelDialog({
           )}
           <TabsContent value="predefined" className="pt-3">
             <PredefinedTab
-              enabled={new Set(settings.models.map(m => m.id))}
-              credentials={settings.credentials}
+              enabled={
+                new Set(
+                  settings.models
+                    .filter(
+                      m =>
+                        m.source === 'catalog' &&
+                        m.credentialId === defaultCredentialId,
+                    )
+                    .map(m => `${m.providerId}/${m.modelId}`),
+                )
+              }
+              credentials={settings.credentials.filter(
+                c => c.id === defaultCredentialId,
+              )}
               defaultCredentialId={defaultCredentialId}
               error={alert}
               onCancel={onClose}

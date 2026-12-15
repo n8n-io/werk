@@ -3,8 +3,9 @@ import type {
   ModelSummary,
 } from '@n8n-loop/protocol/host-api/types';
 
-import {EffortIcon, KeyIcon} from '@/components/icons';
+import {EffortIcon, KeyIcon, XIcon} from '@/components/icons';
 import {SettingsSelect} from '@/components/settings-select';
+import {Button} from '@/components/ui/button';
 import {
   capitalize,
   contextLimitOptions,
@@ -19,12 +20,14 @@ const NO_CREDENTIAL = '__none__';
 /** The per-model pickers: reasoning effort, context window, and the credential when there's a choice. */
 export function ModelControls({
   model,
+  removable,
   credentials,
   showCredential,
   actions,
   run,
 }: {
   model: ModelSummary;
+  removable?: boolean;
   credentials: CredentialSummary[];
   showCredential: boolean;
   actions: ModelActions;
@@ -117,6 +120,20 @@ export function ModelControls({
             label: `${formatTokens(n)} context`,
           }))}
         />
+      )}
+      {removable && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title="Remove model"
+          aria-label={`Remove ${model.name}`}
+          onClick={() => {
+            if (confirm(`Remove "${model.name}"?`))
+              void run(() => actions.remove(model.id));
+          }}
+        >
+          <XIcon size={13} />
+        </Button>
       )}
     </>
   );

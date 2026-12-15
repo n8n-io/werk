@@ -343,7 +343,7 @@ function pending(
         tile: avatar(c?.providerId ?? '', c?.name ?? '?'),
         detail:
           c && c.modelCount > 0
-            ? `${uses}; they can't connect until you add another key`
+            ? `${uses}. This removes the key, its custom models and model settings.`
             : uses,
         action: 'Remove',
         destructive: true,

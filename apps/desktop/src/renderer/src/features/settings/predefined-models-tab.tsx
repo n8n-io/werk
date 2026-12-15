@@ -48,6 +48,12 @@ export function PredefinedTab({
 
   useEffect(() => {
     void host.getCatalog().then(c => {
+      const endpoint = credentials.find(
+        cred => cred.id === defaultCredentialId,
+      );
+
+      if (endpoint?.providerId === 'custom')
+        c = c.filter(p => p.adapter === endpoint.adapter);
       setCatalog(c);
       setProviderId(current => {
         if (current) return current;

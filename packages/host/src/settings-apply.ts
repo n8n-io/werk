@@ -123,7 +123,7 @@ export function applySettings(
         checkSoon = req.credentialId;
       break;
     case 'settings.removeCredential':
-      settings.removeCredential(req.credentialId);
+      settings.removeCredential(req.credentialId, req.keepModels);
       break;
     case 'settings.setTheme':
       // Only the windows care: no session needs rebuilding.

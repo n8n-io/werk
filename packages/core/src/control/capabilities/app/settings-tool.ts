@@ -809,12 +809,9 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
 
       case 'settings.removeCredential': {
         const c = before.credentials.find(c => c.id === request.credentialId);
-        const orphans = before.models
-          .filter(m => m.credentialId === request.credentialId)
-          .map(m => m.name);
 
         return ok(
-          `Removed the API key for ${c?.name ?? 'that credential'}.${orphans.length > 0 ? ` ${orphans.join(', ')} can't connect until the user adds another.` : ''}${note}`,
+          `Removed the API key for ${c?.name ?? 'that credential'} and its saved models.${note}`,
           `Removed the key for ${c?.name}`,
         );
       }

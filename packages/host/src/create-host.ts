@@ -139,17 +139,20 @@ export async function createHost({
   context.cloudChanged();
   const handlers = hostHandlers(context);
 
-  // Fresh model data arrives in the background; the bundled catalog covers the first launch and offline use.
+  // Show cached routes at once. Refresh their metadata before checking the gateway.
+  const refreshGateways = () => {
+    for (const c of settings.credentials)
+      if (c.providerId === BIFROST_PROVIDER_ID)
+        startCredentialCheck(context, c.id);
+  };
+
   if (fetchCatalog)
     void context
       .refreshCatalog()
       .then(() => context.broadcastSettings())
-      .catch(err => console.error('Catalog refresh failed:', err));
-
-  for (const c of settings.credentials) {
-    if (c.providerId === BIFROST_PROVIDER_ID)
-      startCredentialCheck(context, c.id);
-  }
+      .catch(err => console.error('Catalog refresh failed:', err))
+      .then(refreshGateways);
+  else refreshGateways();
 
   // Projects made before repo identity was recorded, or whose folders' remotes changed since.
   void refreshRepoIdentities(store).catch(err =>

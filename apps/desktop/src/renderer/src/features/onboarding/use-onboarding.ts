@@ -274,7 +274,11 @@ export function useOnboarding({
     setCatalog([]);
     setModelId('');
     void host
-      .removeCredential(stale)
+      .settings({
+        type: 'settings.removeCredential',
+        credentialId: stale,
+        keepModels: true,
+      })
       .then(s => {
         if (mountedRef.current) onSettings(s);
       })
@@ -471,7 +475,13 @@ export function useOnboarding({
 
         // A key that doesn't work isn't kept: trying again starts clean, and skipping leaves nothing broken behind.
         if (credential.status === 'error' || credential.status === 'checking') {
-          onSettings(await host.removeCredential(credential.id));
+          onSettings(
+            await host.settings({
+              type: 'settings.removeCredential',
+              credentialId: credential.id,
+              keepModels: true,
+            }),
+          );
 
           throw new Error(
             credential.status === 'checking'

@@ -77,6 +77,8 @@ interface StoredCredential {
   location?: string;
   /** Versions 1 to 3 kept the key here; moved to `auth.json` by the version 4 migration. */
   apiKey?: string;
+  /** Bifrost routes from the last successful check of this key. Other metadata comes from the current catalog. */
+  gatewayModelIds?: string[];
   /** The last connection check of this key and endpoint; dropped when either changes. */
   check?: {ok: boolean; message?: string};
 }
@@ -275,7 +277,6 @@ export class SettingsStore {
     }
 
     this.available = undefined;
-    this.gatewayModels.clear();
     this.authVersion = version;
 
     if (text === undefined) {
@@ -577,7 +578,6 @@ export class SettingsStore {
   }
 
   private catalog: Catalog = {};
-  private readonly gatewayModels = new Map<string, CatalogModel[]>();
   private available?: Map<string, ModelConfig>;
 
   setCatalog(catalog: Catalog): void {
@@ -585,37 +585,42 @@ export class SettingsStore {
     this.available = undefined;
   }
 
-  // A connection supplies its catalog. Only custom models and saved preferences need storage.
+  private catalogIds(c: StoredCredential): string[] {
+    if (!this.credentialHasAuth(c.id)) return [];
+    if (c.providerId === BIFROST_PROVIDER_ID) return c.gatewayModelIds ?? [];
+    const provider = this.catalog[c.providerId];
+
+    return provider?.adapter === c.adapter
+      ? provider.models.map(m => m.id)
+      : [];
+  }
+
+  // Keep saved preferences and custom endpoints. The connection supplies the other models.
   private modelIndex(): Map<string, ModelConfig> {
     if (this.available) return this.available;
     const models = new Map<string, ModelConfig>();
 
     for (const m of this.data.models) {
-      // A gateway can withdraw a route that had saved preferences.
-      const routes =
-        m.providerId === BIFROST_PROVIDER_ID && m.credentialId
-          ? this.gatewayModels.get(m.credentialId)
-          : undefined;
-
-      if (!routes || routes.some(r => r.id === m.modelId)) models.set(m.id, m);
+      const c = this.data.credentials.find(c => c.id === m.credentialId);
+      if (
+        m.source === 'catalog' &&
+        m.providerId === BIFROST_PROVIDER_ID &&
+        c?.gatewayModelIds &&
+        !c.gatewayModelIds.includes(m.modelId)
+      )
+        continue;
+      models.set(m.id, m);
     }
 
     for (const c of this.data.credentials) {
-      if (!this.credentialHasAuth(c.id)) continue;
-      const gateway = c.providerId === BIFROST_PROVIDER_ID;
-      const list = gateway
-        ? this.gatewayModels.get(c.id)
-        : this.catalog[c.providerId]?.models;
+      for (const id of this.catalogIds(c)) {
+        if (models.has(`${c.providerId}/${id}`)) continue;
+        const config =
+          c.providerId === BIFROST_PROVIDER_ID
+            ? configFromBifrostModel(id, this.catalog)
+            : configFromCatalog(this.catalog, c.providerId, id);
 
-      for (const entry of list ?? []) {
-        const id = `${c.providerId}/${entry.id}`;
-        if (models.has(id)) continue;
-        const config = gateway
-          ? configFromBifrostModel(entry.id, this.catalog, entry)
-          : configFromCatalog(this.catalog, c.providerId, entry.id);
-
-        if (config && (gateway || config.adapter === c.adapter))
-          models.set(id, {...config, credentialId: c.id});
+        if (config) models.set(config.id, {...config, credentialId: c.id});
       }
     }
 
@@ -949,18 +954,47 @@ export class SettingsStore {
     this.save();
   }
 
-  /** Deletes a credential; the models that used it stay enabled but have nothing to connect with. */
-  removeCredential(id: string): void {
+  /** Remove this connection and its saved models. Keep selections that another key still supplies. */
+  removeCredential(id: string, keepModels = false): void {
     this.checking.delete(id);
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
     this.setCredentialKey(id, undefined);
-    for (const m of this.data.models)
-      if (m.credentialId === id) delete m.credentialId;
+
+    if (keepModels) {
+      for (const m of this.data.models)
+        if (m.credentialId === id) delete m.credentialId;
+    } else {
+      this.data.models = this.data.models.filter(m => m.credentialId !== id);
+    }
+
+    this.clearUnavailableSelections();
     this.save();
   }
 
+  private clearUnavailableSelections(): void {
+    this.available = undefined;
+
+    for (const field of [
+      'defaultModelId',
+      'smallModelId',
+      'subagentModelId',
+      'observerModelId',
+      'decisionModelId',
+    ] as const) {
+      const id = this.data[field];
+      if (id && !this.model(id))
+        this.data[field] =
+          field === 'defaultModelId' ? (this.models[0]?.id ?? null) : null;
+    }
+  }
+
   private setCredentialKey(id: string, key: string | undefined): void {
-    this.gatewayModels.delete(id);
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (
+      credential?.providerId === BIFROST_PROVIDER_ID &&
+      this.auth.credentials?.[id] !== undefined
+    )
+      credential.gatewayModelIds = [];
     const keys = {...this.auth.credentials};
     if (key) keys[id] = key;
     else delete keys[id];
@@ -1025,6 +1059,27 @@ export class SettingsStore {
         });
 
         config.credentialId = credential.id;
+      }
+
+      if (input.kind === 'catalog' && config.credentialId) {
+        const endpoint = this.data.credentials.find(
+          c => c.id === config.credentialId,
+        );
+
+        // A custom endpoint can supply the same model as a direct connection.
+        if (endpoint?.providerId === 'custom') {
+          if (
+            this.data.models.some(
+              m =>
+                m.source === 'catalog' &&
+                m.credentialId === endpoint.id &&
+                m.providerId === input.providerId &&
+                m.modelId === input.modelId,
+            )
+          )
+            continue;
+          config.id = `custom/${endpoint.id}/${config.id}`;
+        }
       }
 
       if (this.data.models.some(m => m.id === config.id)) continue;
@@ -1146,13 +1201,24 @@ export class SettingsStore {
   }
 
   removeModel(id: string): void {
+    const saved = this.data.models.find(m => m.id === id);
+    const connection = this.data.credentials.find(
+      c => c.id === saved?.credentialId,
+    );
+
+    if (
+      !saved ||
+      (saved.source === 'catalog' &&
+        connection?.providerId === saved.providerId &&
+        this.catalogIds(connection).includes(saved.modelId))
+    ) {
+      throw new Error(
+        'This model is available through its provider. Disconnect the provider to remove it.',
+      );
+    }
+
     this.data.models = this.data.models.filter(m => m.id !== id);
-    if (this.data.defaultModelId === id)
-      this.data.defaultModelId = this.data.models[0]?.id ?? null;
-    if (this.data.smallModelId === id) this.data.smallModelId = null;
-    if (this.data.subagentModelId === id) this.data.subagentModelId = null;
-    if (this.data.observerModelId === id) this.data.observerModelId = null;
-    if (this.data.decisionModelId === id) this.data.decisionModelId = null;
+    this.clearUnavailableSelections();
     this.save();
   }
 
@@ -1216,7 +1282,10 @@ export class SettingsStore {
             ? 'connected'
             : 'error',
       statusMessage: c.check?.ok === false ? c.check.message : undefined,
-      modelCount: available.filter(m => m.credentialId === c.id).length,
+      modelCount: new Set([
+        ...this.catalogIds(c).map(id => `${c.providerId}/${id}`),
+        ...available.filter(m => m.credentialId === c.id).map(m => m.id),
+      ]).size,
     }));
 
     const models: ModelSummary[] = available.map(config => {
@@ -1232,7 +1301,10 @@ export class SettingsStore {
         id: config.id,
         name: config.name,
         providerId: config.providerId,
-        providerName: config.providerName,
+        providerName:
+          config.source === 'catalog' && credential?.providerId === 'custom'
+            ? credential.name
+            : config.providerName,
         modelId: config.modelId,
         source: config.source,
         adapter: config.adapter,
@@ -1376,7 +1448,12 @@ export class SettingsStore {
       this.credentialFingerprint(credential) !== result.fingerprint
     )
       return;
-    if (result.models) this.gatewayModels.set(id, result.models);
+    if (
+      result.ok &&
+      result.models &&
+      credential.providerId === BIFROST_PROVIDER_ID
+    )
+      credential.gatewayModelIds = result.models.map(m => m.id);
     credential.check = result.ok
       ? {ok: true}
       : {ok: false, message: result.message};

@@ -265,6 +265,7 @@ export function ModelsTab({
                 description={m.providerName}
               >
                 <ModelControls
+                  removable
                   model={m}
                   credentials={settings.credentials}
                   showCredential

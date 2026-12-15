@@ -227,7 +227,13 @@ export function InlineModelConnect({
 
       // A key that doesn't work isn't kept, so trying again starts clean.
       if (credential.status === 'error' || credential.status === 'checking') {
-        onSettings(await host.removeCredential(credential.id));
+        onSettings(
+          await host.settings({
+            type: 'settings.removeCredential',
+            credentialId: credential.id,
+            keepModels: true,
+          }),
+        );
 
         throw new Error(
           credential.status === 'checking'

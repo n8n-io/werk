@@ -422,7 +422,12 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     credentialId: Id,
     update: CredentialUpdate,
   }),
-  z.object({type: z.literal('settings.removeCredential'), credentialId: Id}),
+  z.object({
+    type: z.literal('settings.removeCredential'),
+    credentialId: Id,
+    /** An incomplete connection can have picked up models that the user saved earlier. */
+    keepModels: z.boolean().optional(),
+  }),
   /** Restyles every window: `n8n`, or a user theme's folder name. A theme that's gone shows as n8n. */
   z.object({type: z.literal('settings.setTheme'), theme: text(200)}),
 ]);

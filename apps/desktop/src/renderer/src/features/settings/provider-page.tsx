@@ -147,10 +147,7 @@ export function ProviderPage({
 
   const catalogModel = (id: string) =>
     settings.models.find(
-      m =>
-        m.source === 'catalog' &&
-        m.providerId === c.providerId &&
-        m.modelId === id,
+      m => m.source === 'catalog' && m.id === `${c.providerId}/${id}`,
     );
 
   const catalogIds = new Set(catalog.map(cm => cm.id));
@@ -180,9 +177,10 @@ export function ProviderPage({
   const rows = catalog.filter(m => match(m.name, m.id));
   const total = catalog.length + custom.length + attachedCatalog.length;
 
-  const controls = (m: ModelSummary) => (
+  const controls = (m: ModelSummary, removable = false) => (
     <ModelControls
       model={m}
+      removable={removable}
       credentials={settings.credentials}
       showCredential={
         hasCredentialChoice(m) ||
@@ -345,14 +343,18 @@ export function ProviderPage({
           )}
           <SettingsRow
             title="Disconnect"
-            description="Remove the key and its models from the picker."
+            description="Remove the key and its saved model settings."
           >
             <Button
               size="sm"
               variant="outline"
               className="text-danger"
               onClick={() => {
-                if (c.modelCount === 0 || confirm(`Disconnect "${c.name}"?`)) {
+                if (
+                  confirm(
+                    `Disconnect "${c.name}" and remove its custom models and model settings?`,
+                  )
+                ) {
                   onBack();
                   void run(() => onCredentials.remove(c.id));
                 }
@@ -507,7 +509,7 @@ export function ProviderPage({
                 .filter(Boolean)
                 .join(' · ')}
             >
-              {controls(m)}
+              {controls(m, true)}
             </SettingsRow>
           ))}
           {rows.map(cm => {
