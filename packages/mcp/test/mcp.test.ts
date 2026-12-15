@@ -1455,7 +1455,8 @@ test("abortableFetch aborts on its own signal or the caller's, and passes the re
   const seen: AbortSignal[] = [];
 
   const base = ((_input: unknown, init?: RequestInit) => {
-    seen.push(init!.signal!);
+    assert.ok(init?.signal);
+    seen.push(init.signal);
 
     return Promise.resolve(new Response('ok'));
   }) as typeof fetch;
@@ -1467,13 +1468,13 @@ test("abortableFetch aborts on its own signal or the caller's, and passes the re
   const response = await fetcher('http://x', {method: 'POST'});
   assert.equal(await response.text(), 'ok');
   await fetcher('http://x', {signal: caller.signal});
-  assert.equal(seen[0].aborted, false);
-  assert.equal(seen[1].aborted, false);
+  const [plain, withCaller] = seen;
+  assert.ok(plain && withCaller);
+  assert.deepEqual([plain.aborted, withCaller.aborted], [false, false]);
 
   caller.abort();
-  assert.equal(seen[0].aborted, false);
-  assert.equal(seen[1].aborted, true);
+  assert.deepEqual([plain.aborted, withCaller.aborted], [false, true]);
 
   own.abort();
-  assert.equal(seen[0].aborted, true);
+  assert.equal(plain.aborted, true);
 });
