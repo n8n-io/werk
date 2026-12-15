@@ -1,0 +1,16 @@
+apps/desktop/test/server-flag.test.ts
+  h_b48525a15b2d62 21,26
+packages/core/test/app/settings-tool.test.ts
+  h_b48525a15b2d62 178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "602e70a09f8b5e5929f41ac3fd328176dc532759",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
