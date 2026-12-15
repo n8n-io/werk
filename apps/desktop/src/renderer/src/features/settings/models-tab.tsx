@@ -6,6 +6,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/inputs';
 import type {
   AppSettings,
+  CatalogProviderSummary,
   CredentialSummary,
   ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
@@ -24,6 +25,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from '@/components/settings-group';
+import {StatusDot} from '@/components/status-dot';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -37,6 +39,7 @@ import {AddCredentialDialog} from './add-credential-dialog';
 import type {Save} from './agent-tab';
 import {CredentialStatusDot} from './credential-status';
 import {ModelControls} from './model-controls';
+import {providerConnections} from './model-library';
 import {ProviderAvatar} from './provider-avatar';
 import {ProviderPage} from './provider-page';
 import {quietOthers, RECOMMENDED_PROVIDER} from './recommended-provider';
@@ -83,6 +86,7 @@ export function ModelsTab({
   onSave: Save;
 }) {
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
+  const [catalog, setCatalog] = useState<CatalogProviderSummary[]>();
   const [refreshing, setRefreshing] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -98,6 +102,15 @@ export function ModelsTab({
       })
       .catch(() => {});
 
+    void host.getCatalog().then(
+      list => {
+        if (!cancelled) setCatalog(list);
+      },
+      () => {
+        if (!cancelled) setCatalog([]);
+      },
+    );
+
     return () => {
       cancelled = true;
     };
@@ -108,7 +121,7 @@ export function ModelsTab({
     setRefreshing(true);
 
     try {
-      await host.refreshCatalog();
+      setCatalog(await host.refreshCatalog());
       setProviders(await host.getProviders());
       setError(null);
     } catch (err) {
@@ -145,25 +158,32 @@ export function ModelsTab({
     />
   );
 
-  const credential = settings.credentials.find(c => c.id === open);
+  const connections = providerConnections(settings, catalog ?? []);
+  const connectedIds = new Set(
+    connections.map(row => row.connection.providerId),
+  );
 
-  if (credential) {
+  const current = connections.find(row => row.key === open);
+
+  if (current) {
     return (
       <>
         <ProviderPage
-          credential={credential}
+          key={current.key}
+          connection={current.connection}
           settings={settings}
           onBack={() => setOpen(null)}
           onModels={onModels}
           onCredentials={onCredentials}
+          onAddKey={() => setConnecting(current.connection.providerId)}
           run={run}
         />
+        {dialog}
         {alert}
       </>
     );
   }
 
-  const connectedIds = new Set(settings.credentials.map(c => c.providerId));
   const q = query.trim().toLowerCase();
   const available = providers
     .filter(
@@ -181,9 +201,14 @@ export function ModelsTab({
   const shown = q || showAll ? available : available.slice(0, PREVIEW_COUNT);
 
   // Only for someone who hasn't connected a provider yet; after that the list is just a list.
-  const suggesting = settings.credentials.length === 0;
+  const suggesting = connections.length === 0;
 
-  const unconnected = settings.models.filter(m => !m.credentialId);
+  const unconnected = settings.models.filter(
+    m =>
+      !m.credentialId &&
+      m.keySource === 'missing' &&
+      (m.source === 'custom' || !connectedIds.has(m.providerId)),
+  );
 
   return (
     <>
@@ -209,38 +234,37 @@ export function ModelsTab({
         </Tooltip>
       </SettingsHeader>
 
-      <SettingsSection
-        title="Connected"
-        hint="Open a provider to manage its key and choose its models."
-      >
-        {settings.credentials.length === 0 ? (
+      {connections.length > 0 && (
+        <SettingsSection
+          title="Connected"
+          hint="Open a provider to manage its connection and favorites."
+        >
           <SettingsCard>
-            <SettingsRow
-              title="No providers yet"
-              description="Connect one below to choose which of its models you can chat with."
-            />
-          </SettingsCard>
-        ) : (
-          <SettingsCard>
-            {settings.credentials.map(c => (
+            {connections.map(({key, connection: c}) => (
               <SettingsRow
-                key={c.id}
+                key={key}
                 role="button"
                 tabIndex={0}
-                onClick={() => setOpen(c.id)}
+                onClick={() => setOpen(key)}
                 onKeyDown={e => {
                   if (e.key !== 'Enter' && e.key !== ' ') return;
                   e.preventDefault();
-                  setOpen(c.id);
+                  setOpen(key);
                 }}
                 className="group/row cursor-pointer rounded-(--radius-xs) focus-visible:outline-2 focus-visible:outline-ring"
                 icon={
                   <ProviderAvatar providerId={c.providerId} name={c.name} />
                 }
                 title={c.name}
-                description={connectedDetail(c, settings)}
+                description={
+                  c.id === null ? 'Environment variable' : connectedDetail(c)
+                }
               >
-                <CredentialStatusDot credential={c} />
+                {c.id === null ? (
+                  <StatusDot tone="good" />
+                ) : (
+                  <CredentialStatusDot credential={c} />
+                )}
                 <ChevronRightIcon
                   size={14}
                   className="text-muted-ink transition-colors group-hover/row:text-ink"
@@ -248,13 +272,13 @@ export function ModelsTab({
               </SettingsRow>
             ))}
           </SettingsCard>
-        )}
-      </SettingsSection>
+        </SettingsSection>
+      )}
 
-      {unconnected.length > 0 && (
+      {catalog && unconnected.length > 0 && (
         <SettingsSection
-          title="Models without a provider"
-          hint="These use a key from your environment, or none yet. Pick a credential to connect them."
+          title="Disconnected models"
+          hint="Connect the provider to use these models again."
         >
           <SettingsCard>
             {unconnected.map(m => (
@@ -276,10 +300,9 @@ export function ModelsTab({
         </SettingsSection>
       )}
 
-      <TaskModels
-        settings={settings}
-        onSave={update => run(() => onSave(update))}
-      />
+      {connections.length > 0 && (
+        <TaskModels settings={settings} onSave={onSave} />
+      )}
 
       {alert}
 
@@ -380,14 +403,14 @@ export function ModelsTab({
   );
 }
 
-function connectedDetail(c: CredentialSummary, settings: AppSettings) {
-  const host = c.baseURL ? new URL(c.baseURL).host : null;
-  const count = settings.models.filter(m => m.credentialId === c.id).length;
+function connectedDetail(c: CredentialSummary) {
+  if ((c.providerId === CUSTOM || c.providerId === 'bifrost') && c.baseURL) {
+    try {
+      return new URL(c.baseURL).host;
+    } catch {
+      return c.baseURL;
+    }
+  }
 
-  return [
-    `${count} ${count === 1 ? 'model' : 'models'} enabled`,
-    c.providerId === CUSTOM || c.providerId === 'bifrost' ? host : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  return c.name !== c.providerName ? c.providerName : undefined;
 }

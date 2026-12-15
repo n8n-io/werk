@@ -2403,7 +2403,7 @@ export function App() {
       openMemory,
       openSettings,
       threadSubagentModelId: session.threadSubagentModelId,
-      selectModel: id => void host.selectModel(id).then(setSettings),
+      selectModel: id => host.selectModel(id).then(setSettings),
       // In a thread, that thread's effort alone; otherwise the model's, which new threads start with.
       setEffort: (id, effort) =>
         void (
@@ -2417,7 +2417,7 @@ export function App() {
         ).then(setSettings),
       setSubagentModel: openThreadId
         ? modelId =>
-            void host
+            host
               .settings({
                 type: 'settings.setThreadSubagentModel',
                 threadId: openThreadId,

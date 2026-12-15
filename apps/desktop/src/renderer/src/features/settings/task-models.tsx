@@ -1,19 +1,16 @@
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import {ChevronRightIcon} from 'lucide-react';
 
+import {ModelEffortPicker} from '@/components/model-effort-picker';
 import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
 } from '@/components/settings-group';
-import {SettingsSelect} from '@/components/settings-select';
 
 import type {Save} from './agent-tab';
-import {ProviderAvatar} from './provider-avatar';
 
-/** The select value for "pick automatically"; it can't be empty, since that isn't a model id. */
-const AUTO = 'auto';
-
-/** Which enabled model the side jobs run on: quick background work, and subagents. */
+/** Set the thread model first. Show task overrides on request. */
 export function TaskModels({
   settings,
   onSave,
@@ -21,50 +18,73 @@ export function TaskModels({
   settings: AppSettings;
   onSave: Save;
 }) {
-  if (settings.models.length === 0) return null;
+  const overrides = [
+    settings.smallModelId,
+    settings.observerModelId,
+    settings.subagentModelId,
+    settings.decisionModelId,
+  ].filter(Boolean).length;
 
   return (
     <SettingsSection
       title="Default models"
-      hint="Pick from your enabled models. Applies to every workspace from the next message."
+      hint="You can change the model in each thread."
     >
       <SettingsCard>
         <TaskModelRow
-          name="Small model"
-          detail="Quick background jobs, such as naming new threads. Runs with as little reasoning as the model allows."
-          autoLabel="Automatic"
-          autoDetail="Claude Haiku for Anthropic threads, GPT nano for OpenAI, else the thread's model."
-          value={settings.smallModelId}
+          name="New threads"
+          detail="This model applies to new threads in all workspaces."
+          value={settings.defaultModelId}
           settings={settings}
-          onChange={id => onSave({smallModelId: id})}
+          onChange={id =>
+            id ? onSave({defaultModelId: id}) : Promise.resolve()
+          }
         />
-        <TaskModelRow
-          name="Subagent model"
-          detail="What subagents the agent hands research to run on, at that model's effort."
-          autoLabel="Same as thread"
-          autoDetail="Subagents run on the model of the thread that started them."
-          value={settings.subagentModelId}
-          settings={settings}
-          onChange={id => onSave({subagentModelId: id})}
-        />
-        <TaskModelRow
-          name="Memory model"
-          detail="Condenses long threads into observations in the background. It reads much of the thread at once, so a large context window helps."
-          autoLabel="Same as small model"
-          autoDetail="Uses the small model."
-          value={settings.observerModelId}
-          settings={settings}
-          onChange={id => onSave({observerModelId: id})}
-        />
-        <TaskModelRow
-          name="Decision model"
-          detail='Powers the "Auto" approval mode by evaluating whether risky actions should ask first. Always runs at the lowest reasoning effort.'
-          autoLabel="Same as small model"
-          autoDetail="Uses the small model."
-          value={settings.decisionModelId}
-          settings={settings}
-          onChange={id => onSave({decisionModelId: id})}
-        />
+        <details className="group/tasks border-t border-hairline-soft">
+          <summary className="flex cursor-pointer list-none items-center gap-2 py-3.5 type-small font-medium text-ink">
+            <ChevronRightIcon className="size-3.5 text-muted-ink group-open/tasks:rotate-90" />
+            Background tasks and subagents
+            <span className="ml-auto font-normal text-muted-ink">
+              {overrides ? overrides + ' custom' : 'Automatic'}
+            </span>
+          </summary>
+          <TaskModelRow
+            name="Small model"
+            detail="Names new threads and runs short tasks."
+            autoLabel="Automatic"
+            autoDetail="Claude Haiku for Anthropic threads, GPT nano for OpenAI, else the thread's model."
+            value={settings.smallModelId}
+            settings={settings}
+            onChange={id => onSave({smallModelId: id})}
+          />
+          <TaskModelRow
+            name="Subagent model"
+            detail="Runs tasks that the agent delegates."
+            autoLabel="Same as thread"
+            autoDetail="Subagents run on the model of the thread that started them."
+            value={settings.subagentModelId}
+            settings={settings}
+            onChange={id => onSave({subagentModelId: id})}
+          />
+          <TaskModelRow
+            name="Memory model"
+            detail="Summarizes long threads for memory. A large context window helps."
+            autoLabel="Same as small model"
+            autoDetail="Uses the small model."
+            value={settings.observerModelId}
+            settings={settings}
+            onChange={id => onSave({observerModelId: id})}
+          />
+          <TaskModelRow
+            name="Decision model"
+            detail="Checks if an action needs approval in Auto mode."
+            autoLabel="Same as small model"
+            autoDetail="Uses the small model."
+            value={settings.decisionModelId}
+            settings={settings}
+            onChange={id => onSave({decisionModelId: id})}
+          />
+        </details>
       </SettingsCard>
     </SettingsSection>
   );
@@ -81,47 +101,25 @@ function TaskModelRow({
 }: {
   name: string;
   detail: string;
-  autoLabel: string;
-  autoDetail: string;
+  autoLabel?: string;
+  autoDetail?: string;
   value: string | null;
   settings: AppSettings;
   onChange: (id: string | null) => Promise<void>;
 }) {
   const chosen = settings.models.find(m => m.id === value);
 
-  // One group per provider, so a long list reads like the model picker.
-  const providers = [...new Set(settings.models.map(m => m.providerName))];
-
   return (
     <SettingsRow
       title={name}
-      description={chosen ? detail : `${detail} ${autoDetail}`}
+      description={chosen || !autoDetail ? detail : `${detail} ${autoDetail}`}
     >
-      <SettingsSelect
-        title={name}
-        aria-label={name}
-        label={chosen?.name ?? autoLabel}
-        value={chosen?.id ?? AUTO}
-        onValueChange={next => void onChange(next === AUTO ? null : next)}
-        options={[{value: AUTO, label: autoLabel}]}
-        groups={providers.map(provider => ({
-          label: provider,
-          options: settings.models
-            .filter(m => m.providerName === provider)
-            .map(m => ({
-              value: m.id,
-              label: m.name,
-              icon: (
-                <ProviderAvatar
-                  providerId={m.providerId}
-                  name={m.providerName}
-                  size={18}
-                  // The select draws the tile.
-                  className="border-0 bg-transparent"
-                />
-              ),
-            })),
-        }))}
+      <ModelEffortPicker
+        settings={settings}
+        label={name}
+        modelId={value}
+        defaultLabel={autoLabel}
+        onChange={model => onChange(model?.id ?? null)}
       />
     </SettingsRow>
   );

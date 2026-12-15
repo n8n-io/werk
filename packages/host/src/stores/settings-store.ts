@@ -184,6 +184,25 @@ const DEFAULTS: StoredSettings = {
 const SETTINGS = 'settings.json';
 const AUTH = 'auth.json';
 
+function matchesProviderKey(provider: string, key: string): boolean {
+  if (
+    !key ||
+    key.length > 4096 ||
+    /[\s${}]/.test(key) ||
+    key.startsWith('!') ||
+    /^[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|SECRET)$/.test(key) ||
+    /^(?:sk-ant-oat|sk-bf-)/.test(key)
+  )
+    return false;
+  if (key.startsWith('sk-ant-')) return provider === 'anthropic';
+  if (key.startsWith('sk-or-')) return provider === 'openrouter';
+  if (/^sk-(?:proj|svcacct)-/.test(key)) return provider === 'openai';
+  if (key.startsWith('AIza'))
+    return provider === 'google' || provider === 'google-vertex';
+
+  return true;
+}
+
 export class SettingsStore {
   private readonly docs: DocumentStore;
   private readonly cipher: HostEnv['cipher'];
@@ -1132,6 +1151,39 @@ export class SettingsStore {
       this.save();
     },
   };
+
+  /** Only check the key for this provider. The catalog comes from a remote source. */
+  hasEnvironmentKey(provider: Catalog[string]): boolean {
+    if (
+      this.cloudOnly ||
+      provider.id === BIFROST_PROVIDER_ID ||
+      /[{}]|%7[bd]/i.test(provider.baseURL ?? '') ||
+      !provider.models.length
+    )
+      return false;
+    const envKey = provider.env[0];
+    const id = provider.id.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const key = envKey
+      ?.replace(/_(?:API_KEY|KEY|API_TOKEN|TOKEN)$/, '')
+      .replaceAll('_', '');
+
+    const direct =
+      key === id && envKey && /_(?:API_KEY|KEY|API_TOKEN|TOKEN)$/.test(envKey);
+
+    if (!direct && provider.adapter !== provider.id) return false;
+
+    const found = findApiKey({
+      providerId: provider.id,
+      adapter: provider.adapter,
+      envKey: direct ? envKey : undefined,
+    });
+
+    if (!found) return false;
+    if ('project' in found)
+      return Boolean(found.project.trim() && found.location.trim());
+
+    return matchesProviderKey(provider.id, found.key);
+  }
 
   toPublic(catalog: Catalog): AppSettings {
     const credentials: CredentialSummary[] = this.data.credentials.map(c => ({

@@ -46,14 +46,6 @@ export function contextLimitOptions(
 
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** "low -> max", or "On/off" for a toggle; null when the model has no reasoning control. */
-export function reasoningSummary(r: ModelReasoning | null): string | null {
-  if (!r) return null;
-  if (r.via === 'toggle') return 'Reasoning on/off';
-
-  return `Reasoning ${r.levels[0]}–${r.levels[r.levels.length - 1]}`;
-}
-
 /** How many of three signal bars a level lights: the lowest level lights one, the highest three. A toggle's "off" lights none. */
 export function effortBars(r: ModelReasoning, effort: string): 0 | 1 | 2 | 3 {
   if (r.via === 'toggle') return effort === 'on' ? 3 : 0;

@@ -1,7 +1,6 @@
 import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
-  discoverBifrostModels,
   listProviders,
   minimalReasoning,
   resolveModel,
@@ -10,6 +9,8 @@ import {
 import type {SettingsRequest} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
+import {gatewayModels} from '../bifrost-models';
+import {catalogModelSummary} from '../catalog-model-summary';
 import type {Handlers} from '../dispatcher';
 import {
   applySettings,
@@ -51,23 +52,29 @@ export function settingsHandlers(
   const catalogList = () => {
     const ids = new Set<string>(PRESET_PROVIDERS);
     for (const c of settings.credentials) ids.add(c.providerId);
+    const environment = new Set<string>();
+
+    for (const provider of Object.values(ctx.catalog)) {
+      if (!settings.hasEnvironmentKey(provider)) continue;
+      ids.add(provider.id);
+      environment.add(provider.id);
+    }
 
     return [...ids].flatMap(id => {
+      if (!Object.hasOwn(ctx.catalog, id)) return [];
       const p = ctx.catalog[id];
       if (!p) return [];
-      const models = p.models.map(
-        ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
-          id,
-          name,
-          contextWindow,
-          reasoning,
-          cost,
-          releaseDate,
-          lab,
-        }),
-      );
+      const models = p.models.map(catalogModelSummary);
 
-      return [{id: p.id, name: p.name, adapter: p.adapter, models}];
+      return [
+        {
+          id: p.id,
+          name: p.name,
+          adapter: p.adapter,
+          models,
+          ...(environment.has(p.id) && {hasEnvironmentKey: true}),
+        },
+      ];
     });
   };
 
@@ -133,7 +140,6 @@ export function settingsHandlers(
       return publicSettings();
     },
 
-    // Preset providers, plus any provider the user has a credential for, can have models added from the catalog.
     async getCatalog() {
       await ctx.refreshCatalog();
 
@@ -178,8 +184,8 @@ export function settingsHandlers(
 
       return publicSettings();
     },
-    async discoverCredentialModels(credentialId) {
-      settings.refresh();
+    async discoverCredentialModels(credentialId, mode) {
+      await settings.refresh();
       const target = settings.credentialDiscoveryTarget(credentialId);
       if (!target) throw new Error('Credential not found.');
       if (target.providerId !== BIFROST_PROVIDER_ID) return [];
@@ -188,31 +194,23 @@ export function settingsHandlers(
       if (!target.apiKey)
         throw new Error('Set a Bifrost virtual key to discover models.');
 
-      await ctx.refreshCatalog();
-      const models = await discoverBifrostModels(
+      const models = await gatewayModels(
+        settings,
         target.baseURL,
         target.apiKey,
         ctx.catalog,
+        mode,
       );
 
-      settings.setCredentialCheck(credentialId, {
-        ok: true,
-        fingerprint: target.fingerprint,
-      });
+      await settings.refresh();
+      if (
+        settings.credentialDiscoveryTarget(credentialId)?.fingerprint !==
+        target.fingerprint
+      )
+        throw new Error('The Bifrost connection changed. Try again.');
 
-      ctx.broadcastSettings();
-
-      return models.map(
-        ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
-          id,
-          name,
-          contextWindow,
-          reasoning,
-          cost,
-          releaseDate,
-          lab,
-        }),
-      );
+      // Listing models must not change the result of a connection test.
+      return models;
     },
     async testModelKey(modelId, apiKey) {
       settings.refresh();

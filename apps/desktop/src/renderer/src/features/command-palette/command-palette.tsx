@@ -40,6 +40,8 @@ export interface PaletteCommand {
   /** In a nested list: after `run`, go back to the list above instead of closing the palette. */
   back?: boolean;
   items?: () => PaletteCommand[] | Promise<PaletteCommand[]>;
+  /** A picker with its own search and keys. */
+  panel?: (props: {back: () => void}) => ReactNode;
   /** Search placeholder once `items` is open. */
   placeholder?: string;
   /**
@@ -105,6 +107,16 @@ export interface PaletteHandle {
   toggle(startAt?: string): void;
 }
 
+function PalettePanel({
+  render,
+  back,
+}: {
+  render: (props: {back: () => void}) => ReactNode;
+  back: () => void;
+}) {
+  return <>{render({back})}</>;
+}
+
 export function CommandPalette({
   ref,
   commands,
@@ -167,7 +179,7 @@ export function CommandPalette({
 
     if (open) {
       const start = startAt
-        ? commands().find(c => c.id === startAt && c.items)
+        ? commands().find(c => c.id === startAt && (c.items || c.panel))
         : undefined;
 
       setQuery('');
@@ -303,7 +315,7 @@ export function CommandPalette({
   const choose = (c: PaletteCommand | undefined) => {
     if (!c) return;
 
-    if (c.items) {
+    if (c.items || c.panel) {
       // Cut to the stack's depth: a fresh opening starts with an empty stack but keeps the old trail.
       trail.current = [
         ...trail.current.slice(0, stack.length),
@@ -366,7 +378,11 @@ export function CommandPalette({
     if (e.key === 'Tab' && e.shiftKey && stack.length) {
       e.preventDefault();
       back();
-    } else if (e.key === 'Tab' && !e.shiftKey && shown[active]?.items) {
+    } else if (
+      e.key === 'Tab' &&
+      !e.shiftKey &&
+      (shown[active]?.items || shown[active]?.panel)
+    ) {
       e.preventDefault();
       choose(shown[active]);
     } else if (e.key === 'Tab' && !e.shiftKey && shown[active]?.expand) {
@@ -390,6 +406,45 @@ export function CommandPalette({
       back();
     }
   };
+
+  if (parent?.panel) {
+    const live =
+      open && stack.length === 1
+        ? (commands().find(c => c.id === parent.id) ?? parent)
+        : parent;
+
+    return (
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent
+          flush
+          showCloseButton={false}
+          overlayClassName={paletteOverlayClass}
+          className={cn(
+            paletteContentClass,
+            'flex h-104 max-h-[75vh] flex-col',
+          )}
+          onKeyDown={e => {
+            if (e.key === 'Escape' || (e.key === 'Tab' && e.shiftKey)) {
+              e.preventDefault();
+              e.stopPropagation();
+              back();
+            }
+          }}
+        >
+          <button
+            type="button"
+            className="flex items-center gap-2 px-3 pt-3 type-caption text-muted-ink hover:text-ink"
+            onClick={back}
+          >
+            <ChevronRightIcon className="size-3 rotate-180" /> {live.label}
+          </button>
+          {open && live.panel && (
+            <PalettePanel render={live.panel} back={back} />
+          )}
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   // Group headers only when not searching, where the filtered rows are one ranked list; search results keep theirs.
 
@@ -482,7 +537,7 @@ export function CommandPalette({
                   </span>
                 )}
                 {meta && <CommandMeta>{meta}</CommandMeta>}
-                {c.items && (
+                {(c.items || c.panel) && (
                   <ChevronRightIcon className="size-3.5 text-muted-ink" />
                 )}
               </CommandItem>
@@ -532,7 +587,7 @@ export function CommandPalette({
           keys={[
             ['↑↓', 'Navigate'],
             // A row with a list opens on either key, so one hint names both.
-            shown[active]?.items
+            shown[active]?.items || shown[active]?.panel
               ? ['↵ / tab', 'Open']
               : ['↵', shown[active]?.expand ? 'Open' : 'Run'],
             ...(shown[active]?.expand && !shown[active]?.items

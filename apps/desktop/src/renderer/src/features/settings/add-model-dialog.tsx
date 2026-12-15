@@ -11,29 +11,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {CustomTab} from './custom-model-tab';
-import {PredefinedTab} from './predefined-models-tab';
 
-type Mode = 'predefined' | 'custom';
-
-/** Adds models from the catalog or describes a custom one. */
 export function AddModelDialog({
   settings,
   onClose,
   onAdd,
-  initialMode = 'predefined',
   defaultCredentialId,
 }: {
-  initialMode?: Mode;
   defaultCredentialId?: string;
   settings: AppSettings;
   onClose: () => void;
   onAdd: (inputs: AddModelInput[]) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<Mode>(initialMode);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (inputs: AddModelInput[]) => {
@@ -56,43 +48,18 @@ export function AddModelDialog({
     <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent className="max-h-[min(720px,calc(100%-2rem))] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Add a model</DialogTitle>
+          <DialogTitle>Add a custom model</DialogTitle>
           <DialogDescription>
-            Pick from a provider's catalog, or connect any model by hand.
+            Use a model ID that your provider does not list.
           </DialogDescription>
         </DialogHeader>
-
-        <Tabs
-          value={mode}
-          onValueChange={value => {
-            setMode(value as Mode);
-            setError(null);
-          }}
-        >
-          <TabsList className="w-full">
-            <TabsTrigger value="predefined">Predefined</TabsTrigger>
-            <TabsTrigger value="custom">Custom</TabsTrigger>
-          </TabsList>
-          <TabsContent value="predefined" className="pt-3">
-            <PredefinedTab
-              enabled={new Set(settings.models.map(m => m.id))}
-              credentials={settings.credentials}
-              defaultCredentialId={defaultCredentialId}
-              error={alert}
-              onCancel={onClose}
-              onSubmit={submit}
-            />
-          </TabsContent>
-          <TabsContent value="custom" className="pt-3">
-            <CustomTab
-              credentials={settings.credentials}
-              defaultCredentialId={defaultCredentialId}
-              error={alert}
-              onCancel={onClose}
-              onSubmit={submit}
-            />
-          </TabsContent>
-        </Tabs>
+        <CustomTab
+          credentials={settings.credentials}
+          defaultCredentialId={defaultCredentialId}
+          error={alert}
+          onCancel={onClose}
+          onSubmit={submit}
+        />
       </DialogContent>
     </Dialog>
   );

@@ -49,11 +49,17 @@ export interface CatalogModelSummary {
   /** USD per million tokens. */
   cost?: {input: number; output: number};
   releaseDate: string;
+  /** Attachment types the model can read. Older hosts can omit this list. */
+  input?: string[];
+  /** The catalog marks this model as a pre-release. */
+  preview?: boolean;
   /** models.dev id of the lab that made it, for its logo; absent when unknown. */
   lab?: string;
 }
 
 export interface CatalogProviderSummary {
+  /** The local host can use this provider without a saved credential. */
+  hasEnvironmentKey?: boolean;
   id: string;
   name: string;
   adapter: AdapterId;

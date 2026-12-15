@@ -6,9 +6,10 @@ import {
   PickerOption,
   PickerSection,
 } from '@/components/model-effort-picker';
-import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {contextLimitOptions, formatTokens} from '@/lib/model-format';
+import {notify} from '@/lib/notify';
 
 type ModelInfo = AppSettings['models'][number];
 
@@ -89,7 +90,11 @@ export function ComposerControls({
             key={n}
             label={formatTokens(n)}
             checked={n === current}
-            onClick={() => void setContext(m, String(n))}
+            onClick={() =>
+              void setContext(m, String(n)).catch(err =>
+                notify(ipcErrorMessage(err), 'error'),
+              )
+            }
           />
         ))}
       </>
@@ -98,77 +103,16 @@ export function ComposerControls({
 
   return (
     <>
-      {settings.models.length > 0 && (
-        <ModelEffortPicker
-          models={models}
-          defaultModelId={null}
-          modelId={selected?.id ?? null}
-          effort={threadId ? session.threadEffort : null}
-          onChange={({modelId, effort}) => {
-            const m = models.find(x => x.id === modelId);
-            if (m) void selectModel(m, effort);
-          }}
-          extra={contextMenu}
-          mobileExtra={m => {
-            const current =
-              (threadId ? session.threadContextLimit : null) ??
-              m.contextLimit ??
-              m.contextWindow;
-
-            const sizes = contextLimitOptions(m.contextWindow, current);
-            if (sizes.length < 2) return null;
-
-            return (
-              <div className="flex flex-col gap-1.5">
-                <span className="type-caption font-medium text-muted-ink">
-                  Context window
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {sizes.map(n => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => void setContext(m, String(n))}
-                      className={
-                        n === current
-                          ? 'rounded-md border border-ink bg-ink px-2.5 py-1 type-caption font-medium text-surface'
-                          : 'rounded-md border border-hairline bg-surface px-2.5 py-1 type-caption font-medium text-ink hover:bg-floor-hover'
-                      }
-                    >
-                      {formatTokens(n)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            );
-          }}
-          footer={close => (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-2 type-caption font-normal text-muted-ink"
-              onClick={() => {
-                close();
-                onAddModel();
-              }}
-            >
-              Add model…
-            </Button>
-          )}
-          mobileFooter={close => (
-            <button
-              type="button"
-              onClick={() => {
-                close();
-                onAddModel();
-              }}
-              className="flex w-full items-center rounded-lg px-3 py-2.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-ink"
-            >
-              Add model…
-            </button>
-          )}
-        />
-      )}
+      <ModelEffortPicker
+        settings={settings}
+        modelId={selected?.id ?? null}
+        effort={threadId ? session.threadEffort : null}
+        onChange={(model, effort) =>
+          model ? selectModel(model, effort) : undefined
+        }
+        extra={contextMenu}
+        onManage={onAddModel}
+      />
       <ApprovalsPicker
         iconOnly
         value={policy}

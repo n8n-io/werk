@@ -20,6 +20,7 @@ import {
   TerminalIcon,
 } from 'lucide-react';
 
+import {ModelBrowser} from '@/components/model-browser';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
@@ -116,10 +117,10 @@ export interface AppCommandsInput {
   /** Absent while the Bots feature flag is off. */
   openBots?: () => void;
   openSettings: (tab?: SettingsTabId) => void;
-  selectModel: (id: string) => void;
+  selectModel: (id: string) => Promise<void>;
   setEffort: (modelId: string, effort: string) => void;
   /** Set when a thread is open: null goes back to the app's subagent model. */
-  setSubagentModel?: (modelId: string | null) => void;
+  setSubagentModel?: (modelId: string | null) => Promise<void>;
   /** Set when a thread is open: null goes back to the subagent model's own effort. */
   setSubagentEffort?: (effort: string | null) => void;
   /** Set when the open thread can be saved to a file as a problem report. */
@@ -231,24 +232,24 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   // The open thread's model and subagents: their own group, apart from app-wide actions.
   const thread: PaletteCommand[] = [];
 
-  if (a.settings?.models.length)
+  if (a.settings)
     thread.push({
       id: 'model',
       group: 'Thread',
       label: 'Change model',
       icon: <CpuIcon />,
       meta: model?.name,
-      placeholder: 'Pick a model…',
-      items: () =>
-        a.settings!.models.map(m => ({
-          id: m.id,
-          group: 'Model',
-          label: m.name,
-          keywords: m.providerName,
-          meta: m.id === model?.id ? 'Current' : m.providerName,
-          back: true,
-          run: () => a.selectModel(m.id),
-        })),
+      panel: ({back}) => (
+        <ModelBrowser
+          settings={a.settings!}
+          modelId={model?.id ?? null}
+          onBack={back}
+          onSelect={async m => {
+            if (m) await a.selectModel(m.id);
+            back();
+          }}
+        />
+      ),
     });
   thread.push(
     ...effortCommand(
@@ -260,7 +261,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     ),
   );
 
-  if (a.setSubagentModel && a.settings?.models.length) {
+  if (a.setSubagentModel && a.settings) {
     const own = a.settings.models.find(m => m.id === a.threadSubagentModelId);
     const app = a.settings.models.find(
       m => m.id === a.settings!.subagentModelId,
@@ -275,27 +276,18 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <BotIcon />,
       keywords: 'agents delegate',
       meta: own?.name ?? fallback,
-      placeholder: 'Pick a subagent model…',
-      items: () => [
-        {
-          id: 'default',
-          group: 'Subagent model',
-          label: 'App default',
-          keywords: fallback,
-          meta: own ? fallback : 'Current',
-          back: true,
-          run: () => a.setSubagentModel!(null),
-        },
-        ...a.settings!.models.map(m => ({
-          id: m.id,
-          group: 'Subagent model',
-          label: m.name,
-          keywords: m.providerName,
-          meta: m.id === own?.id ? 'Current' : m.providerName,
-          back: true,
-          run: () => a.setSubagentModel!(m.id),
-        })),
-      ],
+      panel: ({back}) => (
+        <ModelBrowser
+          settings={a.settings!}
+          modelId={own?.id ?? null}
+          defaultLabel={'App default · ' + fallback}
+          onBack={back}
+          onSelect={async m => {
+            await a.setSubagentModel?.(m?.id ?? null);
+            back();
+          }}
+        />
+      ),
     });
   }
 

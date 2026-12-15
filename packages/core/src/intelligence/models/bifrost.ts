@@ -215,6 +215,7 @@ export async function discoverBifrostModels(
   try {
     res = await doFetch(url, {
       method: 'GET',
+      redirect: 'error',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'x-bf-vk': apiKey,
@@ -264,7 +265,14 @@ export async function discoverBifrostModels(
         ? (item as {id: string}).id.trim()
         : '';
 
-    if (!id || seen.has(id) || NON_CHAT_MODEL.test(id)) continue;
+    if (
+      !id ||
+      id.length > 200 ||
+      /[\s?#\\]/.test(id) ||
+      seen.has(id) ||
+      NON_CHAT_MODEL.test(id)
+    )
+      continue;
     seen.add(id);
 
     const {model: match, lab} = bifrostModelLookup(catalog, id);
@@ -276,6 +284,7 @@ export async function discoverBifrostModels(
       maxOutput: match?.maxOutput ?? 0,
       reasoning: match?.reasoning ?? null,
       cost: match?.cost,
+      preview: match?.preview,
       releaseDate: match?.releaseDate ?? '',
       input: match?.input ?? ['image'],
       ...(lab ? {lab} : {}),
