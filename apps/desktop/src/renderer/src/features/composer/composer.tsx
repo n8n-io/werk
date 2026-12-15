@@ -30,7 +30,12 @@ import {sendKeyLabel, useSendKey} from '@/lib/send-key';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
-import {type FusionModel, fusionReady} from './fusion';
+import {
+  type FusionModel,
+  fusionCommentsHint,
+  fusionModelName,
+  fusionReady,
+} from './fusion';
 import {FusionPicker} from './fusion-picker';
 import {keptDrafts, onResetDraft} from './kept-drafts';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
@@ -329,10 +334,10 @@ export function Composer({
     !sending && !disabled && !btwQuestion ? participants : undefined;
 
   if (fusion && (!panel || draft.key !== draftKey)) setFusion(undefined);
-  const panelReady = !fusion || (panel && fusionReady(fusion, panel));
+  const panelReady = !fusion || (panel && fusionReady(fusion, panel, comments));
   const canSend = Boolean(
     panelReady &&
-    (text.trim() || (!fusion && attachments.items.length) || comments > 0),
+    (text.trim() || (!fusion && (attachments.items.length || comments > 0))),
   );
 
   const queueing = running && onQueue !== undefined;
@@ -488,11 +493,13 @@ export function Composer({
   if (fusion && panel) {
     const names = panel
       .filter(m => fusion.modelIds.includes(m.id))
-      .map(m => m.name);
+      .map(fusionModelName);
 
     let hint = `Fusion · ${names.join(' · ')}`;
-    if (!panelReady) hint = 'Review Fusion: choose 2 or 3 available models.';
-    else if (!text.trim() && !comments && attachments.items.length)
+    if (comments > 0) hint = fusionCommentsHint;
+    else if (!panelReady)
+      hint = 'Review Fusion: choose 2 or 3 available models.';
+    else if (!text.trim() && attachments.items.length)
       hint =
         'Add prompt text for Fusion. Attachments are not shared with the panel.';
     panelHint = <output className="type-caption text-muted-ink">{hint}</output>;
@@ -527,6 +534,7 @@ export function Composer({
         {panel && (
           <FusionPicker
             models={panel}
+            hasComments={comments > 0}
             primary={primaryModelName}
             value={fusion}
             onChange={setFusion}

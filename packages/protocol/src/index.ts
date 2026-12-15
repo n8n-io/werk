@@ -391,6 +391,7 @@ export const FusionProgress = z.strictObject({
         modelId: z.string(),
         name: z.string(),
         role: z.enum(['draft', 'analysis']),
+        attempt: z.number().int().positive().optional(),
         status: z.enum(['running', 'done', 'failed', 'stopped']),
         text: z.string().max(64_000).optional(),
         reason: z.string().optional(),

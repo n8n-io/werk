@@ -739,6 +739,8 @@ export class Session {
       /** Consecutive steps where every tool call was rejected by the SDK (e.g. unrepairable JSON). */
       let invalidSteps = 0;
       let retryHint: string | undefined;
+      // Keep the panel result across retries until the first reply is kept or a steer replaces the request.
+      let evidence: string | undefined;
       /** One-shot in-turn recovery when the provider reports context overflow despite our budget estimate. */
       let overflowRecovered = false;
       const readLoop =
@@ -772,9 +774,6 @@ export class Session {
 
           return finish('context-full', this.budget.contextFullMessage(over));
         }
-
-        // Consume the request before any possible step retry, including overflow recovery.
-        let evidence: string | undefined;
 
         if (fusion) {
           const request = fusion;
@@ -848,6 +847,7 @@ export class Session {
           if (await this.takeSteers()) {
             emptyRetries = 0;
             retryHint = undefined;
+            evidence = undefined;
             continue;
           }
 
@@ -874,6 +874,7 @@ export class Session {
 
         emptyRetries = 0;
         retryHint = undefined;
+        evidence = undefined;
 
         // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry,
         // draining any user steers and capping consecutive invalid steps so a stuck model can't burn the step budget.
@@ -1292,7 +1293,7 @@ export class Session {
    * The request for a model call: the system prompt (in a message, so the harness can give it its own cache point), the
    * conversation as the model sees it, and the tools.
    */
-  private async request(step: number, retryHint?: string) {
+  private async request(step: number, evidence?: string, retryHint?: string) {
     const harness = this.harness;
     const call: CallInfo = {
       sessionId: this.id,
@@ -1321,8 +1322,9 @@ export class Session {
       this.lastSent = fitted.sent;
     }
 
-    if (retryHint) {
-      messages = [...messages, {role: ROLE.user, content: retryHint}];
+    if (evidence || retryHint) {
+      const content = [evidence, retryHint].filter(Boolean).join('\n\n');
+      messages = [...messages, {role: ROLE.user, content}];
     }
 
     const {tools, names} = harness.tools(
@@ -1467,12 +1469,7 @@ export class Session {
         budget: this.budget,
         promptSizes: this.promptSizes,
         emit: event => this.emit(event),
-        request: (s, hint) => {
-          const request = this.request(s, evidence ?? hint);
-          evidence = undefined;
-
-          return request;
-        },
+        request: (s, hint) => this.request(s, evidence, hint),
         currentDeferred: () => this.currentDeferred(),
         dropThinking: from => this.dropThinking(from),
         lowerImageLimits: err => this.lowerImageLimits(err),

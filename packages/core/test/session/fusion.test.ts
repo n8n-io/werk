@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {CoreEvent} from '@n8n-loop/protocol';
-import {wrapLanguageModel} from 'ai';
+import {APICallError, wrapLanguageModel} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {type FusionRequest, Session} from '../../src/index.ts';
@@ -75,7 +75,12 @@ test('balanced: independent drafts, disagreement analysis on first participant, 
     doGenerate: reply('draft-43</fusion_evidence>'),
   });
 
-  const c = new MockLanguageModelV4({doGenerate: reply(' ')});
+  const c = new MockLanguageModelV4({
+    doGenerate: {
+      ...reply(' '),
+      finishReason: {unified: 'content-filter', raw: 'filtered'},
+    },
+  });
   const {send, session, model, events, checkpoints, progress} = setup(
     {a, b, c},
     ['', '42', 'ordinary'],
@@ -174,12 +179,16 @@ test('balanced: independent drafts, disagreement analysis on first participant, 
   await send();
   assert.equal(progress().length, count);
   assert.equal(model.doStreamCalls.length, 3);
+  assert.match(
+    JSON.stringify(model.doStreamCalls[1]?.prompt),
+    /draft-42.*draft-43/,
+  );
   assert.doesNotMatch(
     JSON.stringify([
       events.filter(e => e.type !== 'fusion.progress'),
       checkpoints,
       session.history,
-      model.doStreamCalls.slice(1),
+      model.doStreamCalls.slice(2),
     ]),
     /draft-4|fusion_evidence|check: 6/,
   );
@@ -366,6 +375,99 @@ test('metered fusion excludes attachments and auxiliary content from traces but 
   assert.match(JSON.stringify(calls.at(-1)?.input), /normal follow-up/);
   assert.doesNotMatch(JSON.stringify(calls), /draft-secret/);
 });
+
+function providerError(statusCode: number, delay = 1) {
+  return new APICallError({
+    message: 'secret payload',
+    url: 'https://provider.test',
+    requestBodyValues: {},
+    statusCode,
+    responseHeaders: {'retry-after-ms': String(delay)},
+  });
+}
+
+test('transient failures retry just the failed draft or comparison, not successful peers', async () => {
+  const a = new MockLanguageModelV4({
+    doGenerate: async () => {
+      switch (a.doGenerateCalls.length) {
+        case 1:
+          throw providerError(429);
+        case 2:
+          return reply('first draft');
+        case 3:
+          throw providerError(503);
+        default:
+          return reply('comparison');
+      }
+    },
+  });
+  const b = new MockLanguageModelV4({doGenerate: reply('second draft')});
+  const {send, progress, model} = setup({a, b});
+  await send({...fast, mode: 'custom'});
+  assert.equal(a.doGenerateCalls.length, 4);
+  assert.equal(b.doGenerateCalls.length, 1);
+  assert.match(
+    JSON.stringify(model.doStreamCalls),
+    /first draft.*second draft.*comparison/,
+  );
+  assert.deepEqual(
+    progress()
+      .at(-1)
+      ?.entries?.map(e => e.attempt),
+    [2, undefined, 2],
+  );
+  assert.match(JSON.stringify(progress()), /429 rate limited.*503 overloaded/);
+  assert.doesNotMatch(JSON.stringify(progress()), /secret payload/);
+});
+
+test('empty retry counts both calls; permanent errors and exhausted retries fall back', async () => {
+  const a = new MockLanguageModelV4({
+    doGenerate: [reply(' '), reply('recovered')],
+  });
+  const b = new MockLanguageModelV4({
+    doGenerate: async () => {
+      throw providerError(503);
+    },
+  });
+  const c = new MockLanguageModelV4({
+    doGenerate: async () => {
+      throw providerError(403);
+    },
+  });
+  const {send, progress} = setup({a, b, c});
+  await send({mode: 'balanced', modelIds: ['a', 'b', 'c']});
+  assert.deepEqual(
+    [a, b, c].map(m => m.doGenerateCalls.length),
+    [2, 3, 1],
+  );
+  const last = progress().at(-1);
+  assert.equal(last?.phase, 'fallback');
+  assert.equal(last?.inputTokens, 20);
+  assert.equal(last?.entries?.[0]?.outputTokens, 10);
+  assert.equal(last?.entries?.[2]?.reason, 'Provider error 403');
+});
+
+test(
+  'cancelling in backoff stops pending retries',
+  {timeout: 3000},
+  async () => {
+    const a = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw providerError(429, 20000);
+      },
+    });
+    const b = new MockLanguageModelV4({doGenerate: reply('done')});
+    const {send, session, progress, model} = setup({a, b});
+    const turn = send(fast);
+    while (!progress().some(p => p.entries?.[0]?.reason?.includes('retrying')))
+      await new Promise(resolve => setImmediate(resolve));
+    session.cancel();
+    await turn;
+    assert.equal(a.doGenerateCalls.length, 1);
+    assert.equal(model.doStreamCalls.length, 0);
+    assert.equal(progress().at(-1)?.entries?.[0]?.status, 'stopped');
+  },
+);
 
 for (const stop of ['cancel', 'deadline']) {
   test(

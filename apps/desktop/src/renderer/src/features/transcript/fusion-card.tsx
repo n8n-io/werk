@@ -74,6 +74,13 @@ export function FusionCard({
               title={entry.modelId}
             >
               {entry.name}
+              {entry.modelId.startsWith('bifrost/') && (
+                <span className="font-normal text-muted-ink">
+                  {' · '}
+                  {entry.modelId.split('/')[1]}
+                </span>
+              )}
+              {entry.attempt && ` · attempt ${entry.attempt}`}
             </span>
             {comparison && (
               <span className="rounded bg-surface-soft px-1.5 py-0.5">

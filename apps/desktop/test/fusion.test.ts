@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import type {CoreEvent} from '@n8n-loop/protocol';
 
 import {
+  fusionModelName,
   fusionModels,
   fusionPreset,
   fusionReady,
@@ -16,6 +17,8 @@ import {
 const model = (id: string) => ({
   id,
   name: id,
+  modelId: id,
+  providerId: 'p',
   providerName: 'P',
   keySource: 'env' as const,
 });
@@ -40,7 +43,35 @@ test('Fusion presets use distinct available models, preferring the primary', () 
   ]);
 
   const two = models.slice(0, 2);
-  assert.equal(fusionReady(fusionPreset('balanced', two), two), false);
+  assert.equal(fusionReady(fusionPreset('balanced', two), two, 0), false);
+});
+
+test('pending comments block an already selected panel until the tray is empty', () => {
+  for (const mode of ['fast', 'balanced', 'custom'] as const) {
+    const panel = fusionPreset(mode, models);
+    assert.ok(fusionReady(panel, models, 0));
+    assert.ok(!fusionReady(panel, models, 1));
+    assert.ok(fusionReady(panel, models, 0));
+    assert.deepEqual(panel, fusionPreset(mode, models));
+  }
+});
+
+test('same-name Bifrost models display their underlying routes, not opaque IDs', () => {
+  const routes = ['google/gemini', 'openrouter/google/gemini'].map(modelId => ({
+    ...model(`bifrost/${modelId}`),
+    modelId,
+    providerId: 'bifrost',
+    providerName: 'Bifrost',
+    name: 'Gemini',
+  }));
+  assert.deepEqual(routes.map(fusionModelName), [
+    'Gemini · google/gemini',
+    'Gemini · openrouter/google/gemini',
+  ]);
+  assert.equal(
+    fusionModelName({...model('google/gemini'), name: 'Gemini'}),
+    'Gemini',
+  );
 });
 
 test('presets prefer free routes on the primary gateway over unrelated connections', () => {
@@ -61,7 +92,7 @@ test('presets prefer free routes on the primary gateway over unrelated connectio
 
 test('a custom panel needs 2 or 3 distinct models that are still available', () => {
   const ready = (...modelIds: string[]) =>
-    fusionReady({mode: 'custom', modelIds}, models);
+    fusionReady({mode: 'custom', modelIds}, models, 0);
 
   assert.ok(ready('one', 'two'));
   assert.ok(ready('one', 'two', 'primary'));

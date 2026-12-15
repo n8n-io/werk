@@ -12,7 +12,12 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 
-import {type FusionModel, fusionPreset} from './fusion';
+import {
+  type FusionModel,
+  fusionCommentsHint,
+  fusionModelName,
+  fusionPreset,
+} from './fusion';
 
 const labels = {
   off: 'Off',
@@ -23,11 +28,13 @@ const labels = {
 
 export function FusionPicker({
   models,
+  hasComments,
   primary,
   value,
   onChange,
 }: {
   models: FusionModel[];
+  hasComments: boolean;
   primary?: string;
   value?: FusionRequest;
   onChange: (next?: FusionRequest) => void;
@@ -41,7 +48,7 @@ export function FusionPicker({
   const matches = models.filter(
     model =>
       !selected.includes(model.id) &&
-      `${model.name} ${model.providerName} ${model.id}`
+      `${fusionModelName(model)} ${model.providerName} ${model.id}`
         .toLowerCase()
         .includes(needle),
   );
@@ -55,7 +62,11 @@ export function FusionPicker({
   };
 
   let hint = 'Fast uses 2 models. Balanced uses 3 and compares drafts.';
-  if (models.length < 2)
+  if (hasComments)
+    hint = value
+      ? fusionCommentsHint
+      : 'Fusion is unavailable with pending comments.';
+  else if (models.length < 2)
     hint = 'Add at least two models in Settings to use Fusion.';
   else if (active === 'custom')
     hint = `Choose 2 or 3 models · ${selected.length} selected`;
@@ -78,8 +89,8 @@ export function FusionPicker({
         <PopoverTitle>Fusion for this message</PopoverTitle>
         <PopoverDescription className="type-caption">
           Only the current prompt text goes to the panel, not thread history or
-          attachments. Drafts are saved in this chat. Extra calls use more
-          tokens.
+          attachments. Drafts are saved in this chat. Extra calls, including
+          automatic retries, may cost more.
           <strong className="mt-1 block">
             Final answer: {primary ?? 'Thread model'}
           </strong>
@@ -92,7 +103,8 @@ export function FusionPicker({
               variant={mode === active ? 'default' : 'ghost'}
               aria-pressed={mode === active}
               disabled={
-                mode !== 'off' && models.length < (mode === 'balanced' ? 3 : 2)
+                mode !== 'off' &&
+                (hasComments || models.length < (mode === 'balanced' ? 3 : 2))
               }
               onClick={() => choose(mode)}
             >
@@ -123,7 +135,9 @@ export function FusionPicker({
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={!checked && selected.length >= 3}
+                      disabled={
+                        hasComments || (!checked && selected.length >= 3)
+                      }
                       onChange={() =>
                         onChange({
                           mode: 'custom',
@@ -134,7 +148,9 @@ export function FusionPicker({
                       }
                     />
                   )}
-                  <span className="min-w-0 wrap-break-word">{model.name}</span>
+                  <span className="min-w-0 wrap-anywhere">
+                    {fusionModelName(model)}
+                  </span>
                   <span className="ml-auto text-muted-soft">
                     {model.providerName}
                   </span>

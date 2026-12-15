@@ -3,8 +3,17 @@ import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 
 export type FusionModel = Pick<
   AppSettings['models'][number],
-  'id' | 'name' | 'providerName' | 'keySource'
+  'id' | 'name' | 'providerId' | 'providerName' | 'modelId' | 'keySource'
 >;
+
+export function fusionModelName(model: FusionModel): string {
+  return model.providerId === 'bifrost' && model.name !== model.modelId
+    ? `${model.name} · ${model.modelId}`
+    : model.name;
+}
+
+export const fusionCommentsHint =
+  'Turn off Fusion to send comments, or remove the pending comments.';
 
 /** Prefer the primary's provider and, for free routes, other free models. */
 export function fusionModels(
@@ -43,8 +52,10 @@ export function fusionPreset(
 export function fusionReady(
   {mode, modelIds}: FusionRequest,
   models: FusionModel[],
+  pendingComments: number,
 ): boolean {
   return (
+    pendingComments === 0 &&
     modelIds.length >= (mode === 'balanced' ? 3 : 2) &&
     modelIds.length <= (mode === 'fast' ? 2 : 3) &&
     new Set(modelIds).size === modelIds.length &&

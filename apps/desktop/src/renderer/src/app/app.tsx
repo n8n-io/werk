@@ -97,7 +97,7 @@ import {
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
-import {fusionModels} from '@/features/composer/fusion';
+import {fusionModelName, fusionModels} from '@/features/composer/fusion';
 import {keptDrafts} from '@/features/composer/kept-drafts';
 import {
   ContextPanel,
@@ -2094,8 +2094,10 @@ export function App() {
   };
 
   /** What the box sends: with comments waiting, all of them as one message, what was typed as their note. */
-  const withComments = (text: string) => {
+  const withComments = (text: string, usingFusion: boolean) => {
     if (!threadComments || pendingComments === 0) return text;
+    // Never serialize or consume the tray for a panel, even on queued sends.
+    if (usingFusion) return null;
     const message = commentsMessage(threadComments, text);
     threadComments.clearAll();
 
@@ -2129,21 +2131,30 @@ export function App() {
       participants={
         openBotOf ? undefined : fusionModels(settings.models, session.modelId)
       }
-      primaryModelName={threadModel?.name ?? session.modelId ?? undefined}
-      onSend={(text, files, fusion) =>
-        void send(withComments(text), files, undefined, undefined, fusion)
+      primaryModelName={
+        threadModel
+          ? fusionModelName(threadModel)
+          : (session.modelId ?? undefined)
       }
+      onSend={(text, files, fusion) => {
+        const message = withComments(text, Boolean(fusion));
+        if (message === null) return;
+        void send(message, files, undefined, undefined, fusion);
+      }}
       // A blank thread has no turn to wait for, so only a real one queues.
       onQueue={
         session.threadId
-          ? (text, files, fusion) =>
+          ? (text, files, fusion) => {
+              const message = withComments(text, Boolean(fusion));
+              if (message === null) return;
               void queue(
-                withComments(text),
+                message,
                 files,
                 undefined,
                 fusion ? 'queue' : undefined,
                 fusion,
-              )
+              );
+            }
           : undefined
       }
       onBtw={session.threadId ? askBtw : undefined}
