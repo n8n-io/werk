@@ -25,6 +25,7 @@ import {
   type AgentRecord,
   type AgentToolsOptions,
   agentTools,
+  modelHarnessFor,
   Session,
 } from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
@@ -42,6 +43,7 @@ function setup(
     parentJobs?: Jobs;
     longRunning?: boolean;
     chooseModel?: AgentToolsOptions['chooseModel'];
+    modelHarness?: AgentToolsOptions['modelHarness'];
   } = {},
 ) {
   const {dir, sandbox: baseSandbox} = tempSandbox();
@@ -62,6 +64,7 @@ function setup(
   const session = new Session({
     id: 'thread-1',
     model,
+    modelHarness: extra.modelHarness,
     sandbox,
     ...(policy ? {policy} : {}),
     ...(parentJobs ? {jobs: parentJobs} : {}),
@@ -152,6 +155,92 @@ test('a subagent works in its own context and only its report reaches the parent
   assert.equal(record?.report, 'login is defined at auth.ts:1.');
   assert.equal(record?.model, 'Test Model');
   assert.ok(record && record.events.length > 0 && record.history.length === 4);
+});
+
+test('siblings reuse workspace rules and get their own file list and task', async () => {
+  const tasks = [
+    'Find login',
+    'Find logout',
+    'Find routes',
+    'Check login again',
+  ];
+
+  const {session, dir, store, model} = setup(
+    tasks.flatMap((task, i) => [
+      spawn('call-' + i, {task, ...(i === 3 ? {resume: 'call-0'} : {})}),
+      textStep('Report'),
+      textStep('Done'),
+    ]),
+    new MemoryAgentStore(),
+    undefined,
+    {
+      modelHarness: modelHarnessFor({
+        adapter: 'anthropic',
+        providerId: 'anthropic',
+        modelId: 'claude',
+      }),
+    },
+  );
+
+  const rules = path.join(dir, 'AGENTS.md');
+  writeFileSync(rules, 'Use the old routes.');
+
+  function parts(index: number) {
+    const user = model.doStreamCalls
+      .at(index)
+      ?.prompt.find(m => m.role === 'user');
+
+    assert.ok(user);
+
+    return user.content.map(part => {
+      assert.equal(part.type, 'text');
+
+      return part;
+    });
+  }
+
+  const children = [];
+
+  for (const [i, text] of tasks.entries()) {
+    if (i === 1) writeFileSync(path.join(dir, 'logout.ts'), '');
+    if (i === 2) writeFileSync(rules, 'Use the new routes.');
+    await session.handle({type: 'session.message', text});
+    // Each child makes one call before the parent replies.
+    const [prefix, snapshot, brief] = parts(-2);
+    assert.ok(prefix && snapshot && brief);
+    children.push({prefix, snapshot, brief});
+  }
+
+  const parent = parts(0);
+  assert.equal(parent.length, 2);
+  assert.equal(parent[0]?.providerOptions?.anthropic, undefined);
+  const [first, second, third, resumed] = children;
+  assert.ok(first && second && third && resumed);
+  assert.deepEqual(first.prefix.providerOptions?.anthropic, {
+    cacheControl: {type: 'ephemeral'},
+  });
+
+  assert.deepEqual(first.prefix, second.prefix);
+  assert.match(first.prefix.text, /Use the old routes/);
+  assert.doesNotMatch(first.prefix.text, /Top-level entries|Find login/);
+  assert.doesNotMatch(first.snapshot.text, /logout.ts/);
+  assert.match(second.snapshot.text, /logout.ts/);
+  assert.match(second.brief.text, /Find logout/);
+  assert.match(third.prefix.text, /Use the new routes/);
+  assert.doesNotMatch(third.prefix.text, /Use the old routes/);
+  assert.deepEqual(resumed, first);
+  assert.match(
+    JSON.stringify(model.doStreamCalls.at(-2)?.prompt.slice(2)),
+    /Use the new routes/,
+  );
+
+  const saved = store.load('call-0')?.history[0];
+  assert.ok(saved?.role === 'user' && Array.isArray(saved.content));
+  assert.equal(saved.content.length, 2);
+  assert.equal(saved.content[0]?.type, 'text');
+  assert.equal(saved.content[0].text, first.prefix.text + first.snapshot.text);
+  assert.equal(saved.content[0].providerOptions, undefined);
+  session.dispose();
 });
 
 test("a subagent asked to run on another model gets that model, effort and context window; the rest stay the thread's", async () => {

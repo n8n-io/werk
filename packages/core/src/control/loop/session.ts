@@ -27,6 +27,7 @@ import {
   buildContext,
   type ContextSection,
   renderContext,
+  renderWorkspace,
   renderNotes,
   renderReminder,
   stateOf,
@@ -1126,10 +1127,15 @@ export class Session {
       ),
     ]);
 
+    // Siblings start with the same workspace and different briefs. Keep each
+    // snapshot after the shared part, even if the files changed between calls.
+    const workspace =
+      !before && this.opts.parentPolicy ? renderWorkspace(sections) : undefined;
+
     const block = before
       ? renderReminder(before, sections, notes)
       : [
-          renderContext(sections),
+          workspace?.text ?? renderContext(sections),
           ...(notes.length ? [renderNotes(notes)] : []),
         ].join('\n');
 
@@ -1144,6 +1150,7 @@ export class Session {
       {...message, content: [{type: PART.text, text: block}, ...content]},
       stateOf(sections),
       !before,
+      workspace?.prefixChars,
     );
 
     this.messages[index] =

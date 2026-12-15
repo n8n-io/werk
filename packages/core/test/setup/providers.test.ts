@@ -56,6 +56,43 @@ test("a provider can't shadow a built-in tool", async () => {
   );
 });
 
+test('a reload keeps the prompt stable when only tool order changes', async () => {
+  const {sandbox} = tempSandbox();
+  const model = new MockLanguageModelV4({
+    doStream: [textStep('a'), textStep('b')],
+  });
+
+  const a = named('a');
+  const b = named('b');
+  let reverse = false;
+  const session = new Session({
+    model,
+    sandbox,
+    onEvent: () => {},
+    loadTools: async () => {
+      const tools = reverse ? {b, a} : {a, b};
+      const deferred = [
+        {name: 'first', tools},
+        {name: 'second', tools: {a}},
+      ];
+
+      return {tools, deferred: reverse ? deferred.reverse() : deferred};
+    },
+  });
+
+  await session.handle({type: 'session.message', text: 'one'});
+  reverse = true;
+  session.reloadTools();
+  await session.handle({type: 'session.message', text: 'two'});
+
+  const [before, after] = model.doStreamCalls;
+  assert.ok(before && after);
+  assert.deepEqual(after.tools, before.tools);
+  assert.deepEqual(after.prompt.slice(0, before.prompt.length), before.prompt);
+  assert.equal(session.history[2]?.content, 'two');
+  session.dispose();
+});
+
 test("a provider's change applies at the next turn, never mid-turn", async () => {
   const {sandbox} = tempSandbox();
   let version = 1;

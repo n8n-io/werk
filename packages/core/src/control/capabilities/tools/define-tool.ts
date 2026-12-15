@@ -213,8 +213,12 @@ export function specsOf(tools: Readonly<Record<string, Tool>>): ToolSpecs {
   let specs = specCache.get(tools);
 
   if (!specs) {
+    // A provider can return the same tools in a different order after a reload.
+    // Sort the model's view once per set so the prompt prefix stays the same.
     specs = Object.fromEntries(
-      Object.entries(tools).map(([name, t]) => [name, t.spec]),
+      Object.entries(tools)
+        .sort(([a], [b]) => a.localeCompare(b, 'en'))
+        .map(([name, t]) => [name, t.spec]),
     );
 
     specCache.set(tools, specs);

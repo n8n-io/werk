@@ -15,6 +15,8 @@ export const CATALOG_GUIDANCE = `Some tools aren't loaded up front: the tool cat
 const MAX_CATALOG_TOOLS_PER_NAMESPACE = 25;
 /** Namespaces with at most this many tools render compact inline parameter signatures to avoid `find_tools` round trips. */
 const COMPACT_SIG_MAX_TOOLS = 15;
+// Use the same order after a reconnect, including when the list has a limit.
+const toolOrder = new Intl.Collator('en', {numeric: true});
 
 function compactType(prop: Record<string, unknown>): string {
   if (
@@ -71,7 +73,7 @@ export function catalogContext(namespaces: readonly CatalogEntry[]): string {
 
   const body = namespaces
     .map(ns => {
-      const names = Object.keys(ns.tools);
+      const names = Object.keys(ns.tools).sort(toolOrder.compare);
       const shown = names.slice(0, MAX_CATALOG_TOOLS_PER_NAMESPACE);
       const extra = names.length - shown.length;
       const showSigs = names.length <= COMPACT_SIG_MAX_TOOLS;
@@ -88,6 +90,7 @@ export function catalogContext(namespaces: readonly CatalogEntry[]): string {
 
       return `- ${ns.name}${ns.summary ? ` (${ns.summary})` : ''}: ${list}`;
     })
+    .sort()
     .join('\n');
 
   const hasSignatures = namespaces.some(ns => {
