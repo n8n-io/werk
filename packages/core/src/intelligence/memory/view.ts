@@ -9,14 +9,20 @@ import {
 } from '../context/context-block.ts';
 import {memoryNotes} from '../context/notes.ts';
 import {latestResume, marksOf, turnStarts} from './marks.ts';
+import {collapseRepeatedReads} from './repeated-reads.ts';
 import type {Observation, Resume} from './types.ts';
 
 /**
- * The conversation as the model is sent it: the whole history, or after a resume, the observations followed by the
- * history from where the resume started. It depends only on the history, so every call after a resume sends the same
- * prefix and stays cached.
+ * Build the request from the saved history. A resume starts with the observations.
+ * Collapse repeated reads only after the resume point so every reference has a visible source.
  */
 export function modelView(
+  messages: readonly ModelMessage[],
+): readonly ModelMessage[] {
+  return collapseRepeatedReads(visibleHistory(messages));
+}
+
+function visibleHistory(
   messages: readonly ModelMessage[],
 ): readonly ModelMessage[] {
   const resume = latestResume(messages);

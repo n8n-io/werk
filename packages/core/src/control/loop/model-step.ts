@@ -5,6 +5,7 @@ import {
   contextBreakdown,
   type PromptSizes,
 } from '../../intelligence/context/context-breakdown.ts';
+import {modelView} from '../../intelligence/memory/index.ts';
 import {type Metered, metered} from '../../intelligence/models/usage/meter.ts';
 import {PART, ROLE} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
@@ -311,7 +312,7 @@ export async function runModelStep(
               contextTokens: input + output,
               breakdown: contextBreakdown(
                 ctx.promptSizes ?? {system: 0, rules: 0},
-                ctx.messages,
+                modelView(ctx.messages),
                 input,
                 output,
               ),

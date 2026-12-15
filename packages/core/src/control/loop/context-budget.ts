@@ -63,9 +63,9 @@ export class ContextBudget {
     const view = modelView(all);
 
     if (this._contextTokens > 0) {
-      const added = extra.length
-        ? [...messages.slice(this.measuredAt), ...extra]
-        : messages.slice(this.measuredAt);
+      // A resume resets the measurement. Since then, each new message has one entry in the view.
+      const addedCount = all.length - this.measuredAt;
+      const added = view.slice(Math.max(0, view.length - addedCount));
 
       const addedRefs = countAttachmentRefs(added);
       const addedTextChars = textLength(added) - addedRefs * IMAGE_CHARS;
