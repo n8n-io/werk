@@ -614,11 +614,11 @@ export class McpService {
         tokenProxyFetch(preset?.tokenProxy),
       );
 
-      const first = await auth(provider, {serverUrl: url, fetchFn});
+      const authResult = await auth(provider, {serverUrl: url, fetchFn});
 
       signal.throwIfAborted();
 
-      if (first === 'REDIRECT') {
+      if (authResult === 'REDIRECT') {
         const code = await this.callback.wait(
           provider.stateValue,
           SIGN_IN_TIMEOUT_MS,
