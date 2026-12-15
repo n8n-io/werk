@@ -285,6 +285,7 @@ export class AppContext {
     readonly storage: Storage,
     mcpStore: McpConfigStore,
   ) {
+    settings.setCatalog(this.catalog);
     const push = events.push.bind(events);
     this.telemetry = env.telemetry ?? noopTelemetry;
     this.telemetry.setEnabled(settings.telemetryEnabled);
@@ -1282,6 +1283,8 @@ export class AppContext {
       force: opts.force,
     }).then(c => {
       this.catalog = c;
+      this.settings.setCatalog(c);
+      if (opts.force) this.broadcastSettings();
 
       return c;
     });

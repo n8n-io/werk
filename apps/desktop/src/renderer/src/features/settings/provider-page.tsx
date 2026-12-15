@@ -1,20 +1,13 @@
 import type {
   AppSettings,
   CatalogModelSummary,
+  CredentialSummary,
   ModelSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {EllipsisIcon, InfoIcon, RefreshCwIcon, SearchIcon} from 'lucide-react';
-import {
-  type FormEvent,
-  type ReactNode,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
 
 import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
-import {FavoriteButton} from '@/components/model-browser';
-import {Skeleton} from '@/components/model-loading';
 import {
   SettingsCard,
   SettingsHeader,
@@ -36,103 +29,103 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
-import {hasCredentialAuth} from './credential-auth';
-import {credentialStatus} from './credential-state';
+import {credentialStatus, hasCredentialAuth} from './credential-state';
 import {CredentialStatusDot} from './credential-status';
 import {EditModelDialog} from './edit-model-dialog';
-import {loadGatewayModels} from './gateway-models';
 import {ModelControls} from './model-controls';
-import {catalogId, type ProviderConnection} from './model-library';
-import {useModelPreferences} from './model-library-state';
 import type {CredentialActions, ModelActions, Run} from './models-tab';
 import {ProviderAvatar} from './provider-avatar';
 
-/** Manage the connection, favorites and saved model preferences. */
+/** The connection and model settings for one provider. */
 export function ProviderPage({
-  connection: c,
-  onAddKey,
+  credential: c,
   settings,
   onBack,
   onModels,
   onCredentials,
   run,
 }: {
-  connection: ProviderConnection;
-  onAddKey: () => void;
+  credential: CredentialSummary;
   settings: AppSettings;
   onBack: () => void;
   onModels: ModelActions;
   onCredentials: CredentialActions;
   run: Run;
 }) {
-  const {favorites} = useModelPreferences();
-  const [revision, setRevision] = useState(0);
+  const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
+  const isBifrost = c.providerId === 'bifrost';
+  const [discovering, setDiscovering] = useState(
+    isBifrost && c.hasKey && !!c.baseURL,
+  );
+
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ModelSummary | null>(null);
-  const isBifrost = c.providerId === 'bifrost';
-
-  const checkingKey = isBifrost && c.id !== null && c.status === 'checking';
-  const request = useMemo(
-    () => ({
-      providerId: c.providerId,
-      credentialId: c.id,
-      baseURL: c.baseURL,
-      hasKey: c.hasKey,
-      checkingKey,
-      revision,
-    }),
-    [c.providerId, c.id, c.baseURL, c.hasKey, checkingKey, revision],
-  );
-
-  const [result, setResult] = useState<{
-    request: typeof request;
-    models: CatalogModelSummary[];
-    error?: string;
-    pending?: boolean;
-  }>();
-
-  const current = result?.request === request ? result : undefined;
-  const catalog = current?.models ?? [];
-  const discoveryError = current?.error;
-  const canLoad =
-    !isBifrost || !!(request.hasKey && request.baseURL && request.credentialId);
-
-  const discovering = canLoad && (!current || !!current.pending);
 
   useEffect(() => {
-    if (!canLoad) return;
-    let live = true;
+    let cancelled = false;
 
-    async function load() {
-      if (isBifrost && request.credentialId) {
-        return loadGatewayModels(request.credentialId, models => {
-          if (live) setResult({request, models, pending: true});
+    if (isBifrost) {
+      if (!c.hasKey || !c.baseURL) return;
+
+      void host
+        .discoverCredentialModels(c.id)
+        .then(
+          models => {
+            if (!cancelled) setCatalog(models);
+          },
+          err => {
+            if (!cancelled) {
+              setCatalog([]);
+              setDiscoveryError(ipcErrorMessage(err));
+            }
+          },
+        )
+        .finally(() => {
+          if (!cancelled) setDiscovering(false);
         });
-      }
 
-      const all = await (request.revision
-        ? host.refreshCatalog()
-        : host.getCatalog());
-
-      return all.find(p => p.id === request.providerId)?.models ?? [];
+      return () => {
+        cancelled = true;
+      };
     }
 
-    void load().then(
-      models => {
-        if (live) setResult({request, models});
-      },
-      err => {
-        if (live) setResult({request, models: [], error: ipcErrorMessage(err)});
-      },
-    );
+    void host.getCatalog().then(all => {
+      if (!cancelled)
+        setCatalog(all.find(p => p.id === c.providerId)?.models ?? []);
+    });
 
     return () => {
-      live = false;
+      cancelled = true;
     };
-  }, [canLoad, isBifrost, request]);
+  }, [c.id, c.providerId, c.baseURL, c.hasKey, isBifrost]);
 
-  const refresh = () => setRevision(n => n + 1);
+  const refresh = () => {
+    if (refreshing || discovering) return;
+    setRefreshing(true);
+
+    if (isBifrost) {
+      setDiscoveryError(null);
+      void host
+        .discoverCredentialModels(c.id)
+        .then(
+          models => setCatalog(models),
+          err => setDiscoveryError(ipcErrorMessage(err)),
+        )
+        .finally(() => setRefreshing(false));
+
+      return;
+    }
+
+    void host
+      .refreshCatalog()
+      .then(all =>
+        setCatalog(all.find(p => p.id === c.providerId)?.models ?? []),
+      )
+      .finally(() => setRefreshing(false));
+  };
 
   // Several keys for one provider share its catalog models; each model picks its key.
   const siblings = settings.credentials.filter(
@@ -152,16 +145,18 @@ export function ProviderPage({
             m.adapter === 'openai-compatible')),
     ).length > 1;
 
-  const configured = new Map(
-    settings.models
-      .filter(m => m.source === 'catalog' && m.providerId === c.providerId)
-      .map(m => [m.modelId, m]),
-  );
+  const catalogModel = (id: string) =>
+    settings.models.find(
+      m =>
+        m.source === 'catalog' &&
+        m.providerId === c.providerId &&
+        m.modelId === id,
+    );
 
   const catalogIds = new Set(catalog.map(cm => cm.id));
 
   const custom = settings.models.filter(
-    m => c.id !== null && m.source === 'custom' && m.credentialId === c.id,
+    m => m.source === 'custom' && m.credentialId === c.id,
   );
 
   // Catalog models routed through this credential that aren't already in this provider's catalog list
@@ -170,8 +165,6 @@ export function ProviderPage({
     m =>
       m.source === 'catalog' &&
       m.credentialId === c.id &&
-      (c.id !== null || m.providerId === c.providerId) &&
-      !(isBifrost && m.providerId === c.providerId) &&
       !(m.providerId === c.providerId && catalogIds.has(m.modelId)),
   );
 
@@ -184,16 +177,8 @@ export function ProviderPage({
     match(m.name, m.modelId),
   );
 
-  const rows = catalog
-    .filter(m => match(m.name, m.id))
-    .sort(
-      (a, b) => Number(configured.has(b.id)) - Number(configured.has(a.id)),
-    );
-
+  const rows = catalog.filter(m => match(m.name, m.id));
   const total = catalog.length + custom.length + attachedCatalog.length;
-  const star = (id: string, name: string) => (
-    <FavoriteButton id={id} name={name} favorite={favorites.includes(id)} />
-  );
 
   const controls = (m: ModelSummary) => (
     <ModelControls
@@ -220,190 +205,167 @@ export function ProviderPage({
         onBack={onBack}
       />
 
-      {c.id === null ? (
-        <SettingsSection title="Connection">
-          <SettingsCard>
-            <SettingsRow
-              title="API key"
-              description="Loop uses your environment variable."
-            >
-              <Button size="sm" variant="outline" onClick={onAddKey}>
-                Use another key
-              </Button>
-            </SettingsRow>
-          </SettingsCard>
-        </SettingsSection>
-      ) : (
-        <SettingsSection
-          title="Connection"
-          hint={`The key and endpoint n8n Loop uses to reach ${c.name}.`}
-        >
-          <SettingsCard>
-            {c.adapter === 'google-vertex' && !c.hasKey ? (
-              <>
-                <EditableRow
-                  title="Google Cloud project"
-                  description={
-                    c.project ??
-                    'Required for Application Default Credentials (gcloud).'
-                  }
-                  action="Edit"
-                  initial={c.project ?? ''}
-                  onSave={project =>
-                    run(() => onCredentials.update(c.id, {project}))
-                  }
-                />
-                <EditableRow
-                  title="Location"
-                  description={c.location ?? 'e.g. global or us-central1'}
-                  action="Edit"
-                  initial={c.location ?? ''}
-                  onSave={location =>
-                    run(() => onCredentials.update(c.id, {location}))
-                  }
-                />
-                <EditableRow
-                  title="Express Mode API key"
-                  description="Optional. Using Application Default Credentials; add a key to switch to Express Mode."
-                  action="Add key"
-                  secret
-                  onSave={apiKey =>
-                    run(() => onCredentials.update(c.id, {apiKey}))
-                  }
-                />
-              </>
-            ) : (
+      <SettingsSection
+        title="Connection"
+        hint={`The key and endpoint n8n Loop uses to reach ${c.name}.`}
+      >
+        <SettingsCard>
+          {c.adapter === 'google-vertex' && !c.hasKey ? (
+            <>
               <EditableRow
-                title={
-                  c.adapter === 'google-vertex'
-                    ? 'Express Mode API key'
-                    : isBifrost
-                      ? 'Virtual key'
-                      : 'API key'
-                }
+                title="Google Cloud project"
                 description={
-                  isBifrost && bifrostVirtualKeysURL(c.baseURL) ? (
-                    <>
-                      {c.hasKey
-                        ? local()
-                          ? 'Encrypted with your OS keychain. It never leaves this computer.'
-                          : 'Saved encrypted in your account.'
-                        : 'No key saved yet.'}{' '}
-                      <a
-                        href={bifrostVirtualKeysURL(c.baseURL)!}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="underline decoration-hairline underline-offset-2 transition-colors hover:text-ink"
-                      >
-                        Manage virtual keys ↗
-                      </a>
-                    </>
-                  ) : c.hasKey ? (
-                    local() ? (
-                      'Encrypted with your OS keychain. It never leaves this computer.'
-                    ) : (
-                      'Saved encrypted in your account.'
-                    )
-                  ) : (
-                    'No key saved yet.'
-                  )
+                  c.project ??
+                  'Required for Application Default Credentials (gcloud).'
                 }
-                action={c.hasKey ? 'Replace' : 'Add key'}
+                action="Edit"
+                initial={c.project ?? ''}
+                onSave={project =>
+                  run(() => onCredentials.update(c.id, {project}))
+                }
+              />
+              <EditableRow
+                title="Location"
+                description={c.location ?? 'e.g. global or us-central1'}
+                action="Edit"
+                initial={c.location ?? ''}
+                onSave={location =>
+                  run(() => onCredentials.update(c.id, {location}))
+                }
+              />
+              <EditableRow
+                title="Express Mode API key"
+                description="Optional. Using Application Default Credentials; add a key to switch to Express Mode."
+                action="Add key"
                 secret
                 onSave={apiKey =>
                   run(() => onCredentials.update(c.id, {apiKey}))
                 }
               />
-            )}
-            {hasCredentialAuth(c) && (
-              <SettingsRow
-                title={
-                  <span className="flex items-center gap-2">
-                    <CredentialStatusDot credential={c} />
-                    Status
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={<span aria-label="About testing" />}
-                        className="flex text-muted-ink"
-                      >
-                        <InfoIcon size={13} />
-                      </TooltipTrigger>
-                      <TooltipContent className="max-w-64">
-                        Sends a one-word request to the provider. It uses a few
-                        tokens, usually well under a cent.
-                      </TooltipContent>
-                    </Tooltip>
-                  </span>
-                }
-                description={
-                  c.status === 'untested' &&
-                  c.modelCount === 0 &&
-                  c.providerId === 'custom'
-                    ? 'Add a custom model to check this key.'
-                    : credentialStatus(c).label
-                }
-              >
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={c.status === 'checking'}
-                  onClick={() => run(() => onCredentials.test(c.id))}
-                >
-                  Test
-                </Button>
-              </SettingsRow>
-            )}
-            {(c.adapter === 'openai-compatible' || c.baseURL) && (
-              <EditableRow
-                title={isBifrost ? 'Gateway URL' : 'Base URL'}
-                description={c.baseURL ?? 'The provider’s default endpoint.'}
-                action="Edit"
-                initial={c.baseURL ?? ''}
-                onSave={baseURL =>
-                  run(() => onCredentials.update(c.id, {baseURL}))
-                }
-              />
-            )}
-            {/* A name only matters to tell several keys for one provider apart, or to label a custom endpoint. */}
-            {(siblings.length > 1 || c.providerId === 'custom') && (
-              <EditableRow
-                title="Name"
-                description={`${c.name} · shown in each model’s key picker`}
-                action="Rename"
-                initial={c.name}
-                onSave={name => run(() => onCredentials.update(c.id, {name}))}
-              />
-            )}
+            </>
+          ) : (
+            <EditableRow
+              title={
+                c.adapter === 'google-vertex'
+                  ? 'Express Mode API key'
+                  : isBifrost
+                    ? 'Virtual key'
+                    : 'API key'
+              }
+              description={
+                isBifrost && bifrostVirtualKeysURL(c.baseURL) ? (
+                  <>
+                    {c.hasKey
+                      ? local()
+                        ? 'Encrypted with your OS keychain. It never leaves this computer.'
+                        : 'Saved encrypted in your account.'
+                      : 'No key saved yet.'}{' '}
+                    <a
+                      href={bifrostVirtualKeysURL(c.baseURL)!}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline decoration-hairline underline-offset-2 transition-colors hover:text-ink"
+                    >
+                      Manage virtual keys ↗
+                    </a>
+                  </>
+                ) : c.hasKey ? (
+                  local() ? (
+                    'Encrypted with your OS keychain. It never leaves this computer.'
+                  ) : (
+                    'Saved encrypted in your account.'
+                  )
+                ) : (
+                  'No key saved yet.'
+                )
+              }
+              action={c.hasKey ? 'Replace' : 'Add key'}
+              secret
+              onSave={apiKey => run(() => onCredentials.update(c.id, {apiKey}))}
+            />
+          )}
+          {hasCredentialAuth(c) && (
             <SettingsRow
-              title="Disconnect"
-              description="Loop keeps your model preferences if you reconnect."
+              title={
+                <span className="flex items-center gap-2">
+                  <CredentialStatusDot credential={c} />
+                  Status
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={<span aria-label="About testing" />}
+                      className="flex text-muted-ink"
+                    >
+                      <InfoIcon size={13} />
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-64">
+                      Sends a one-word request to the provider. It uses a few
+                      tokens, usually well under a cent.
+                    </TooltipContent>
+                  </Tooltip>
+                </span>
+              }
+              description={
+                c.status === 'untested' &&
+                c.modelCount === 0 &&
+                c.providerId === 'custom'
+                  ? 'Add a custom model to check this key.'
+                  : credentialStatus(c).label
+              }
             >
               <Button
                 size="sm"
                 variant="outline"
-                className="text-danger"
-                onClick={() => {
-                  if (
-                    c.modelCount === 0 ||
-                    confirm(
-                      `Disconnect "${c.name}"? ${c.modelCount} model(s) will have no credential until you pick another.`,
-                    )
-                  ) {
-                    onBack();
-                    void run(() => onCredentials.remove(c.id));
-                  }
-                }}
+                disabled={c.status === 'checking'}
+                onClick={() => run(() => onCredentials.test(c.id))}
               >
-                Disconnect
+                Test
               </Button>
             </SettingsRow>
-          </SettingsCard>
-        </SettingsSection>
-      )}
+          )}
+          {(c.adapter === 'openai-compatible' || c.baseURL) && (
+            <EditableRow
+              title={isBifrost ? 'Gateway URL' : 'Base URL'}
+              description={c.baseURL ?? 'The provider’s default endpoint.'}
+              action="Edit"
+              initial={c.baseURL ?? ''}
+              onSave={baseURL =>
+                run(() => onCredentials.update(c.id, {baseURL}))
+              }
+            />
+          )}
+          {/* A name only matters to tell several keys for one provider apart, or to label a custom endpoint. */}
+          {(siblings.length > 1 || c.providerId === 'custom') && (
+            <EditableRow
+              title="Name"
+              description={`${c.name} · shown in each model’s key picker`}
+              action="Rename"
+              initial={c.name}
+              onSave={name => run(() => onCredentials.update(c.id, {name}))}
+            />
+          )}
+          <SettingsRow
+            title="Disconnect"
+            description="Remove the key and its models from the picker."
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-danger"
+              onClick={() => {
+                if (c.modelCount === 0 || confirm(`Disconnect "${c.name}"?`)) {
+                  onBack();
+                  void run(() => onCredentials.remove(c.id));
+                }
+              }}
+            >
+              Disconnect
+            </Button>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
       <SettingsSection
         title="Models"
-        hint="Star a model to keep it at the top of the picker."
         actions={
           <>
             {(catalog.length > 0 || isBifrost) && (
@@ -431,14 +393,16 @@ export function ProviderPage({
                         size="icon-sm"
                         variant="outline"
                         aria-label="Refresh model catalog"
-                        disabled={discovering}
+                        disabled={refreshing || discovering}
                         onClick={refresh}
                       />
                     }
                   >
                     <RefreshCwIcon
                       size={13}
-                      className={discovering ? 'animate-spin' : undefined}
+                      className={
+                        refreshing || discovering ? 'animate-spin' : undefined
+                      }
                     />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -449,23 +413,21 @@ export function ProviderPage({
                 </Tooltip>
               </>
             )}
-            {c.id && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon-sm"
-                      variant="outline"
-                      aria-label="Custom model"
-                      onClick={() => setAdding(true)}
-                    />
-                  }
-                >
-                  <PlusIcon size={13} />
-                </TooltipTrigger>
-                <TooltipContent>Custom model</TooltipContent>
-              </Tooltip>
-            )}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="outline"
+                    aria-label="Custom model"
+                    onClick={() => setAdding(true)}
+                  />
+                }
+              >
+                <PlusIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>Custom model</TooltipContent>
+            </Tooltip>
           </>
         }
       >
@@ -500,7 +462,6 @@ export function ProviderPage({
                 .join(' · ')}
             >
               {controls(m)}
-              {star(m.id, m.name)}
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
@@ -547,11 +508,10 @@ export function ProviderPage({
                 .join(' · ')}
             >
               {controls(m)}
-              {star(m.id, m.name)}
             </SettingsRow>
           ))}
           {rows.map(cm => {
-            const m = configured.get(cm.id);
+            const m = catalogModel(cm.id);
 
             return (
               <SettingsRow
@@ -570,29 +530,18 @@ export function ProviderPage({
                   .join(' · ')}
               >
                 {m && controls(m)}
-                {star(m?.id ?? catalogId(c.providerId, cm.id), cm.name)}
               </SettingsRow>
             );
           })}
-          {discovering && !catalog.length && (
+          {discovering && total === 0 && (
             <SettingsRow
-              title={
-                <>
-                  <output className="sr-only">Loading models</output>
-                  <Skeleton className="h-3 w-32 max-w-full" />
-                </>
-              }
-            >
-              <Skeleton className="size-6 rounded-md" />
-            </SettingsRow>
+              title="Discovering models…"
+              description="Querying your Bifrost gateway for models allowed by this virtual key."
+            />
           )}
-          {!discovering && discoveryError && (
+          {!discovering && discoveryError && total === 0 && (
             <SettingsRow
-              title={
-                isBifrost
-                  ? 'Could not load models from Bifrost'
-                  : 'Could not load models'
-              }
+              title="Could not load models from Bifrost"
               description={discoveryError}
             >
               <Button size="sm" variant="outline" onClick={refresh}>
@@ -610,30 +559,22 @@ export function ProviderPage({
               }
             />
           )}
-          {!discovering &&
-            !discoveryError &&
-            total > 0 &&
+          {total > 0 &&
             rows.length === 0 &&
             customRows.length === 0 &&
             attachedCatalogRows.length === 0 && (
               <SettingsRow
                 title={`No models match “${query.trim()}”`}
-                description={
-                  c.id
-                    ? 'If it’s too new for the catalog, add it by its ID.'
-                    : undefined
-                }
+                description="If it’s too new for the catalog, add it by its ID."
               >
-                {c.id && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setAdding(true)}
-                  >
-                    <PlusIcon size={13} />
-                    Add as custom model
-                  </Button>
-                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAdding(true)}
+                >
+                  <PlusIcon size={13} />
+                  Add as custom model
+                </Button>
               </SettingsRow>
             )}
         </SettingsCard>
@@ -648,7 +589,7 @@ export function ProviderPage({
         />
       )}
 
-      {adding && c.id && (
+      {adding && (
         <AddModelDialog
           settings={settings}
           onClose={() => setAdding(false)}

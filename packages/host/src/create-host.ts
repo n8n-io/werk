@@ -1,3 +1,5 @@
+import {BIFROST_PROVIDER_ID} from '@n8n-loop/core';
+
 import {AppContext} from './app-context';
 import {fileStorage} from './data/file-storage';
 import type {Storage} from './data/storage';
@@ -30,6 +32,7 @@ import {usageHandlers} from './handlers/usage-handlers';
 import {viewStateHandlers} from './handlers/view-state-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
 import {hostId} from './host-id';
+import {startCredentialCheck} from './settings-apply';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
 import {WorkspaceRecords} from './stores/workspace/workspace-records';
@@ -140,7 +143,13 @@ export async function createHost({
   if (fetchCatalog)
     void context
       .refreshCatalog()
+      .then(() => context.broadcastSettings())
       .catch(err => console.error('Catalog refresh failed:', err));
+
+  for (const c of settings.credentials) {
+    if (c.providerId === BIFROST_PROVIDER_ID)
+      startCredentialCheck(context, c.id);
+  }
 
   // Projects made before repo identity was recorded, or whose folders' remotes changed since.
   void refreshRepoIdentities(store).catch(err =>

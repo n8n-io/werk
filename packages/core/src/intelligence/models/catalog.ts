@@ -59,8 +59,6 @@ export interface CatalogModel {
   /** USD per million tokens. Cache prices are absent when the catalog doesn't list them. */
   cost?: ModelPrice;
   releaseDate: string;
-  /** The catalog marks this model as a pre-release. */
-  preview?: boolean;
   /** What the model reads besides text, e.g. "image" or "pdf". Empty when unknown. */
   input: string[];
   /** models.dev id of the lab that made the model (e.g. "anthropic"), when known; may differ from `providerId`. */
@@ -375,7 +373,6 @@ export function parseCatalog(raw: unknown): Catalog {
         (family && labs.get(family)) || (isLab(key) ? key : undefined);
 
       const cost = parsePrice(m.cost);
-      const status = str(m.status)?.toLowerCase();
 
       models.push({
         id,
@@ -390,7 +387,6 @@ export function parseCatalog(raw: unknown): Catalog {
         ),
         cost,
         releaseDate: str(m.release_date) ?? '',
-        ...(status && !['stable', 'ga'].includes(status) && {preview: true}),
         input: strings(m.modalities?.input).filter(i => i !== 'text'),
         ...(lab ? {lab} : {}),
       });
@@ -443,7 +439,7 @@ export interface LoadCatalogOptions {
 const TRIMMED = 'rokura:parsed';
 
 /** Bump when parseCatalog changes what it keeps, so caches parsed the old way are refreshed. */
-const PARSE_VERSION = 5;
+const PARSE_VERSION = 4;
 
 export async function loadCatalog(
   opts: LoadCatalogOptions = {},

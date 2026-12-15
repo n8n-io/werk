@@ -93,25 +93,6 @@ test('parseCatalog keeps usable models and supported providers only', () => {
   assert.equal(catalog.acme!.baseURL, 'https://api.acme.test/v1');
 });
 
-test('keep the release status for model recommendations', () => {
-  const model = raw.acme.models['m-1'];
-  const catalog = parseCatalog({
-    acme: {
-      ...raw.acme,
-      models: {
-        first: {...model, status: 'beta'},
-        second: {...model, status: 'stable'},
-      },
-    },
-  });
-
-  const models = catalog.acme?.models;
-
-  assert.ok(models);
-  assert.equal(models.find(m => m.id === 'first')?.preview, true);
-  assert.equal(models.find(m => m.id === 'second')?.preview, undefined);
-});
-
 test('reasoning options reduce to one control, preferring effort', () => {
   assert.deepEqual(
     reasoningControl(false, [{type: 'effort', values: ['low']}]),
@@ -331,7 +312,7 @@ test('the catalog cache keeps only the parsed catalog, and an old raw cache is t
 
   assert.deepEqual(JSON.parse(readFileSync(cacheFile, 'utf8')), {
     'rokura:parsed': fetched,
-    version: 5,
+    version: 4,
   });
 
   assert.deepEqual(await loadCatalog({cacheFile, offline: true}), fetched);

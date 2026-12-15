@@ -168,6 +168,92 @@ test('version 2 provider keys and per-model keys become credentials', async () =
   assert.equal(store.credentials.length, 2);
 });
 
+test('a connection supplies all its models without saving the catalog', async t => {
+  const {SettingsStore, catalog, providers} = await load();
+  const folder = mkdtempSync(path.join(tmpdir(), 'loop-catalog-'));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const store = await SettingsStore.open(testEnv(folder));
+  store.setCatalog(catalog);
+  const key = store.addCredential(
+    {name: '', providerId: 'anthropic', apiKey: 'test-key'},
+    providers,
+  );
+
+  const expected = catalog.anthropic?.models.map(m => m.id);
+  assert.ok(expected?.length);
+  const {models} = store.toPublic(catalog);
+  assert.deepEqual(
+    models.map(m => m.modelId),
+    expected,
+  );
+
+  const id = models.at(-1)?.id;
+  assert.ok(id);
+  assert.equal(store.connection(id)?.keys.model, 'test-key');
+  store.update({defaultModelId: id});
+  assert.equal(store.modelFor(null)?.id, id);
+  await store.flush();
+  const saved = JSON.parse(
+    readFileSync(path.join(folder, 'settings.json'), 'utf8'),
+  );
+
+  assert.deepEqual(saved.models, []);
+
+  store.updateModel(id, {contextLimit: 2000});
+  await store.flush();
+  const reopened = await SettingsStore.open(testEnv(folder));
+  reopened.setCatalog(catalog);
+  assert.equal(reopened.modelFor(null)?.contextLimit, 2000);
+  assert.equal(reopened.models.length, expected.length);
+  reopened.removeCredential(key);
+  assert.equal(reopened.model(models[0]?.id), undefined);
+  await reopened.flush();
+});
+
+test('Bifrost supplies only models discovered with the current key', async t => {
+  const {SettingsStore, catalog, providers} = await load();
+  const folder = mkdtempSync(path.join(tmpdir(), 'loop-gateway-'));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const store = await SettingsStore.open(testEnv(folder));
+  store.setCatalog(catalog);
+  const id = store.addCredential(
+    {
+      name: '',
+      providerId: 'bifrost',
+      baseURL: 'https://gateway.test',
+      apiKey: 'first',
+    },
+    providers,
+  );
+
+  const fingerprint = store.credentialDiscoveryTarget(id)?.fingerprint;
+  const sample = catalog.openai?.models[0];
+  assert.ok(fingerprint && sample);
+  const route = {...sample, id: 'openai/allowed'};
+  const discovery = {ok: true, fingerprint, models: [route]};
+  store.setCredentialCheck(id, discovery);
+  assert.deepEqual(
+    store.models.map(m => m.modelId),
+    [route.id],
+  );
+
+  const modelId = 'bifrost/' + route.id;
+  assert.equal(store.connection(modelId)?.keys.model, 'first');
+  store.updateModel(modelId, {contextLimit: 2000});
+  store.setCredentialCheck(id, {...discovery, models: []});
+  assert.equal(store.models.length, 0);
+  store.setCredentialCheck(id, discovery);
+  assert.equal(store.model(modelId)?.contextLimit, 2000);
+  store.updateCredential(id, {apiKey: 'second'});
+  store.setCredentialCheck(id, {
+    ...discovery,
+    models: [{...route, id: 'openai/stale'}],
+  });
+
+  assert.equal(store.model('bifrost/openai/stale'), undefined);
+  await store.flush();
+});
+
 test('credentials connect models, and removing one leaves them disconnected', async () => {
   const {SettingsStore, catalog, providers} = await load();
   writeFileSync(

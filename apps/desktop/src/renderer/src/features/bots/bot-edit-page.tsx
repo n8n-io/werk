@@ -49,7 +49,6 @@ import {
   ItemRow,
   ItemText,
 } from '@/components/item-row';
-import {ModelEffortPicker} from '@/components/model-effort-picker';
 import {Page, PageActions, PageBody} from '@/components/page';
 import {
   SettingsCard,
@@ -889,17 +888,21 @@ export function BotEditPage({
                 }))}
               />
             </SettingsRow>
-            {settings && (
+            {models.length > 0 && (
               <SettingsRow
                 title="Model"
                 description="What it thinks with. A quick one keeps answers fast."
               >
-                <ModelEffortPicker
-                  settings={settings}
-                  modelId={shownModel?.id ?? null}
-                  onChange={model => {
-                    if (model) set({model: model.id});
-                  }}
+                <SettingsSelect
+                  aria-label="Model"
+                  label={shownModel?.name ?? 'Pick a model'}
+                  value={shownModel?.id ?? ''}
+                  onValueChange={v => set({model: v})}
+                  options={models.map(m => ({
+                    value: m.id,
+                    label: m.name,
+                    description: m.providerName,
+                  }))}
                 />
               </SettingsRow>
             )}

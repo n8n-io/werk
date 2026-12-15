@@ -8,6 +8,7 @@ import {
   bifrostAdapterForModel,
   bifrostEndpointForAdapter,
   type Catalog,
+  type CatalogModel,
   configFromBifrostModel,
   configFromCatalog,
   configFromCustom,
@@ -184,25 +185,6 @@ const DEFAULTS: StoredSettings = {
 const SETTINGS = 'settings.json';
 const AUTH = 'auth.json';
 
-function matchesProviderKey(provider: string, key: string): boolean {
-  if (
-    !key ||
-    key.length > 4096 ||
-    /[\s${}]/.test(key) ||
-    key.startsWith('!') ||
-    /^[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|SECRET)$/.test(key) ||
-    /^(?:sk-ant-oat|sk-bf-)/.test(key)
-  )
-    return false;
-  if (key.startsWith('sk-ant-')) return provider === 'anthropic';
-  if (key.startsWith('sk-or-')) return provider === 'openrouter';
-  if (/^sk-(?:proj|svcacct)-/.test(key)) return provider === 'openai';
-  if (key.startsWith('AIza'))
-    return provider === 'google' || provider === 'google-vertex';
-
-  return true;
-}
-
 export class SettingsStore {
   private readonly docs: DocumentStore;
   private readonly cipher: HostEnv['cipher'];
@@ -292,6 +274,8 @@ export class SettingsStore {
       return;
     }
 
+    this.available = undefined;
+    this.gatewayModels.clear();
     this.authVersion = version;
 
     if (text === undefined) {
@@ -317,6 +301,7 @@ export class SettingsStore {
       return false;
     }
 
+    this.available = undefined;
     this.version = version;
     if (text === undefined) return false;
 
@@ -591,8 +576,56 @@ export class SettingsStore {
     return this.model(this.data.decisionModelId);
   }
 
+  private catalog: Catalog = {};
+  private readonly gatewayModels = new Map<string, CatalogModel[]>();
+  private available?: Map<string, ModelConfig>;
+
+  setCatalog(catalog: Catalog): void {
+    this.catalog = catalog;
+    this.available = undefined;
+  }
+
+  // A connection supplies its catalog. Only custom models and saved preferences need storage.
+  private modelIndex(): Map<string, ModelConfig> {
+    if (this.available) return this.available;
+    const models = new Map<string, ModelConfig>();
+
+    for (const m of this.data.models) {
+      // A gateway can withdraw a route that had saved preferences.
+      const routes =
+        m.providerId === BIFROST_PROVIDER_ID && m.credentialId
+          ? this.gatewayModels.get(m.credentialId)
+          : undefined;
+
+      if (!routes || routes.some(r => r.id === m.modelId)) models.set(m.id, m);
+    }
+
+    for (const c of this.data.credentials) {
+      if (!this.credentialHasAuth(c.id)) continue;
+      const gateway = c.providerId === BIFROST_PROVIDER_ID;
+      const list = gateway
+        ? this.gatewayModels.get(c.id)
+        : this.catalog[c.providerId]?.models;
+
+      for (const entry of list ?? []) {
+        const id = `${c.providerId}/${entry.id}`;
+        if (models.has(id)) continue;
+        const config = gateway
+          ? configFromBifrostModel(entry.id, this.catalog, entry)
+          : configFromCatalog(this.catalog, c.providerId, entry.id);
+
+        if (config && (gateway || config.adapter === c.adapter))
+          models.set(id, {...config, credentialId: c.id});
+      }
+    }
+
+    this.available = models;
+
+    return models;
+  }
+
   get models(): readonly ModelConfig[] {
-    return this.data.models;
+    return [...this.modelIndex().values()];
   }
 
   get credentials(): readonly StoredCredential[] {
@@ -600,7 +633,7 @@ export class SettingsStore {
   }
 
   model(id: string | null | undefined): ModelConfig | undefined {
-    return this.models.find(m => m.id === id);
+    return id ? this.modelIndex().get(id) : undefined;
   }
 
   /** The model for a thread: its own if it still exists, else the default, else the first enabled. */
@@ -927,6 +960,7 @@ export class SettingsStore {
   }
 
   private setCredentialKey(id: string, key: string | undefined): void {
+    this.gatewayModels.delete(id);
     const keys = {...this.auth.credentials};
     if (key) keys[id] = key;
     else delete keys[id];
@@ -1005,8 +1039,9 @@ export class SettingsStore {
   }
 
   updateModel(id: string, u: ModelUpdate): void {
-    const model = this.data.models.find(m => m.id === id);
-    if (!model) throw new Error('Model not found.');
+    const current = this.model(id);
+    if (!current) throw new Error('Model not found.');
+    const model = {...current};
 
     if (
       u.name !== undefined ||
@@ -1082,6 +1117,9 @@ export class SettingsStore {
       else delete model.credentialId;
     }
 
+    const saved = this.data.models.findIndex(m => m.id === model.id);
+    if (saved === -1) this.data.models.push(model);
+    else this.data.models[saved] = model;
     this.save();
   }
 
@@ -1152,40 +1190,8 @@ export class SettingsStore {
     },
   };
 
-  /** Only check the key for this provider. The catalog comes from a remote source. */
-  hasEnvironmentKey(provider: Catalog[string]): boolean {
-    if (
-      this.cloudOnly ||
-      provider.id === BIFROST_PROVIDER_ID ||
-      /[{}]|%7[bd]/i.test(provider.baseURL ?? '') ||
-      !provider.models.length
-    )
-      return false;
-    const envKey = provider.env[0];
-    const id = provider.id.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const key = envKey
-      ?.replace(/_(?:API_KEY|KEY|API_TOKEN|TOKEN)$/, '')
-      .replaceAll('_', '');
-
-    const direct =
-      key === id && envKey && /_(?:API_KEY|KEY|API_TOKEN|TOKEN)$/.test(envKey);
-
-    if (!direct && provider.adapter !== provider.id) return false;
-
-    const found = findApiKey({
-      providerId: provider.id,
-      adapter: provider.adapter,
-      envKey: direct ? envKey : undefined,
-    });
-
-    if (!found) return false;
-    if ('project' in found)
-      return Boolean(found.project.trim() && found.location.trim());
-
-    return matchesProviderKey(provider.id, found.key);
-  }
-
   toPublic(catalog: Catalog): AppSettings {
+    const available = this.models;
     const credentials: CredentialSummary[] = this.data.credentials.map(c => ({
       id: c.id,
       name: c.name,
@@ -1210,16 +1216,17 @@ export class SettingsStore {
             ? 'connected'
             : 'error',
       statusMessage: c.check?.ok === false ? c.check.message : undefined,
-      modelCount: this.data.models.filter(m => m.credentialId === c.id).length,
+      modelCount: available.filter(m => m.credentialId === c.id).length,
     }));
 
-    const models: ModelSummary[] = this.data.models.map(config => {
-      const connection = this.connection(config.id)!;
-      const found = findApiKey(
-        connection.config,
-        connection.keys,
-        connection.env,
-      );
+    const models: ModelSummary[] = available.map(config => {
+      const credential = credentials.find(c => c.id === config.credentialId);
+      const found = credential
+        ? credential.hasKey ||
+          (credential.adapter === 'google-vertex' &&
+            credential.project &&
+            credential.location)
+        : findApiKey(config);
 
       return {
         id: config.id,
@@ -1236,11 +1243,7 @@ export class SettingsStore {
         effort: validEffort(config.reasoning, config.effort),
         credentialId: config.credentialId ?? null,
         price: config.source === 'custom' ? (config.price ?? null) : null,
-        keySource: !found
-          ? 'missing'
-          : found.source === 'env'
-            ? 'env'
-            : 'credential',
+        keySource: !found ? 'missing' : credential ? 'credential' : 'env',
       };
     });
 
@@ -1299,7 +1302,8 @@ export class SettingsStore {
     catalog: Catalog,
   ): {config: ModelConfig; keys: ModelKeys; fingerprint: string} | undefined {
     const credential = this.data.credentials.find(c => c.id === id);
-    if (!credential) return undefined;
+    if (!credential || credential.providerId === BIFROST_PROVIDER_ID)
+      return undefined;
     const stored = this.auth.credentials?.[id];
     const apiKey = this.decrypt(stored);
     const hasAdc =
@@ -1350,7 +1354,14 @@ export class SettingsStore {
   /** Marks a check as running, or records how it ended unless the key or endpoint changed meanwhile. */
   setCredentialCheck(
     id: string,
-    result: 'checking' | {ok: boolean; message?: string; fingerprint: string},
+    result:
+      | 'checking'
+      | {
+          ok: boolean;
+          message?: string;
+          fingerprint: string;
+          models?: CatalogModel[];
+        },
   ): void {
     if (result === 'checking') {
       this.checking.add(id);
@@ -1365,6 +1376,7 @@ export class SettingsStore {
       this.credentialFingerprint(credential) !== result.fingerprint
     )
       return;
+    if (result.models) this.gatewayModels.set(id, result.models);
     credential.check = result.ok
       ? {ok: true}
       : {ok: false, message: result.message};
@@ -1551,6 +1563,7 @@ export class SettingsStore {
   }
 
   private save(): void {
+    this.available = undefined;
     this.mutationEpoch++;
     // Both are replaced whole, so a crash mid-save can't leave either half-written; both end up private (0600).
     const authJson = JSON.stringify(this.auth, null, 2);

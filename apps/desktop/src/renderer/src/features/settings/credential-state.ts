@@ -2,7 +2,12 @@ import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
 
 import type {StatusTone as Tone} from '@/components/status-dot';
 
-import {hasCredentialAuth} from './credential-auth';
+export function hasCredentialAuth(c: CredentialSummary): boolean {
+  return (
+    c.hasKey ||
+    (c.adapter === 'google-vertex' && Boolean(c.project && c.location))
+  );
+}
 
 /** What a credential's connection check says, in words and as a tone. */
 export function credentialStatus(c: CredentialSummary): {

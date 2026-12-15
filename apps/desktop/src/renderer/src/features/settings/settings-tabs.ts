@@ -40,7 +40,7 @@ export const SETTINGS_TABS = [
     id: 'models',
     label: 'Models',
     icon: SparkIcon,
-    blurb: 'Connect providers and choose your default models.',
+    blurb: 'Manage your providers and model settings.',
     keywords:
       'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama reasoning effort context window',
   },

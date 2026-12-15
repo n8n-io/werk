@@ -220,9 +220,9 @@ export const invokes = {
   removeCredential: returns<AppSettings>()(z.tuple([Id])),
   /** Checks a saved credential against its provider; the result arrives as its `status`. */
   testCredential: returns<AppSettings>()(z.tuple([Id])),
-  /** Omit the second argument for live discovery. A cache miss returns an empty list. */
+  /** Discovers the models a gateway credential (such as Bifrost) currently allows. */
   discoverCredentialModels: returns<CatalogProviderSummary['models']>()(
-    z.tuple([Id, z.literal('cached').optional()]),
+    z.tuple([Id]),
   ),
   /** Tests a replacement key on this model's endpoint, saving it only when the provider accepts the call. */
   testModelKey: returns<AppSettings>()(
