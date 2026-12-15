@@ -51,10 +51,6 @@ export function rowsOf(q: Question, d: Draft, query: string): Row[] {
       selected: d.choices.includes(o.label),
     }));
 
-  // The answer typed in stays in view as a picked row, for one answer as for any: picking it clears the field, and
-  // without it the beat before the next question (or coming back to this one) would show nothing picked.
-  // The filter narrows it like an option, so typing a different answer puts "Add …" under the cursor rather than the
-  // answer it would replace.
   const added = d.text.trim();
   if (added && added.toLowerCase().includes(lower))
     rows.push({kind: 'added', value: added, label: added, selected: true});

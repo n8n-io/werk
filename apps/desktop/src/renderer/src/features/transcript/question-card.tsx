@@ -187,7 +187,6 @@ function Pending({
   const choose = (row: Row) => {
     if (row.kind === 'yes' || row.kind === 'no')
       return picked({yes: row.kind === 'yes'});
-    // Your own answer, once given: toggled off on a pick-any question, picked again on a pick-one.
     if (row.kind === 'added')
       return many
         ? update(step, {text: ''})
