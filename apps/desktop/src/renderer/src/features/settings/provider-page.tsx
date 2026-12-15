@@ -162,7 +162,7 @@ export function ProviderPage({
     m =>
       m.source === 'catalog' &&
       m.credentialId === c.id &&
-      !(m.providerId === c.providerId && catalogIds.has(m.modelId)),
+      !(m.id === `${c.providerId}/${m.modelId}` && catalogIds.has(m.modelId)),
   );
 
   const q = query.trim().toLowerCase();
@@ -509,7 +509,7 @@ export function ProviderPage({
                 .filter(Boolean)
                 .join(' · ')}
             >
-              {controls(m, true)}
+              {controls(m, m.removable)}
             </SettingsRow>
           ))}
           {rows.map(cm => {

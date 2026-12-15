@@ -251,7 +251,7 @@ test('Bifrost supplies only models discovered with the current key', async t => 
 
   const modelId = 'bifrost/' + route.id;
   assert.equal(store.connection(modelId)?.keys.model, 'first');
-  store.update({defaultModelId: modelId});
+  store.update({defaultModelId: modelId, smallModelId: modelId});
   await store.flush();
 
   const other = await SettingsStore.open(testEnv(folder));
@@ -263,6 +263,12 @@ test('Bifrost supplies only models discovered with the current key', async t => 
   assert.equal(store.modelFor(null)?.id, modelId);
 
   store.updateModel(modelId, {contextLimit: 2000});
+  assert.ok(!store.toPublic(catalog).models[0]?.removable);
+  assert.throws(
+    () => store.removeModel(modelId),
+    /available through its provider/,
+  );
+
   store.setCredentialCheck(id, {...discovery, models: []});
   assert.equal(store.models.length, 0);
   store.setCredentialCheck(id, discovery);
@@ -275,6 +281,37 @@ test('Bifrost supplies only models discovered with the current key', async t => 
   });
 
   assert.equal(store.model('bifrost/openai/stale'), undefined);
+
+  // Removing another model or key while the gateway is offline must preserve both selections.
+  const otherKey = store.addCredential(
+    {name: 'Other', providerId: 'anthropic', apiKey: 'other'},
+    providers,
+  );
+
+  const [custom] = store.addModels(
+    [
+      {
+        kind: 'custom',
+        name: 'Test model',
+        modelId: 'test',
+        credentialId: otherKey,
+        contextWindow: 4096,
+        reasoning: [],
+      },
+    ],
+    catalog,
+  );
+
+  assert.ok(custom);
+  store.removeModel(custom);
+  assert.equal(store.defaultModelId, modelId);
+  store.removeCredential(otherKey);
+  assert.equal(store.defaultModelId, modelId);
+  const next = store.credentialDiscoveryTarget(id);
+  assert.ok(next);
+  store.setCredentialCheck(id, {...discovery, fingerprint: next.fingerprint});
+  assert.equal(store.smallModel?.id, modelId);
+  assert.equal(store.modelFor(null)?.id, modelId);
   await store.flush();
 });
 
@@ -321,8 +358,13 @@ test('multiple keys share a catalog and a custom endpoint keeps its own route', 
   assert.ok(alias);
   assert.equal(store.connection(alias)?.keys.model, 'local');
   assert.equal(store.connection(direct)?.keys.model, 'one');
+  store.updateModel(alias, {credentialId: first});
+  const moved = store.toPublic(catalog).models.find(m => m.id === alias);
+  assert.equal(moved?.credentialId, first);
+  assert.ok(moved?.removable);
   store.removeModel(alias);
   assert.equal(store.model(alias), undefined);
+  assert.equal(store.connection(direct)?.keys.model, 'one');
   store.removeCredential(first);
   assert.equal(store.connection(direct)?.keys.model, 'two');
   assert.equal(store.smallModel?.id, direct);

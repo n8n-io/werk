@@ -83,7 +83,7 @@ export type CustomModelPrice = z.infer<typeof CustomModelPrice>;
 export const ModelKeySource = z.enum(['credential', 'env', 'missing']);
 export type ModelKeySource = z.infer<typeof ModelKeySource>;
 
-/** A model the user has enabled, as clients see it. Never contains a key. */
+/** A model available to clients. Never contains a key. */
 export const ModelSummary = z.object({
   id: z.string(),
   name: z.string(),
@@ -91,6 +91,8 @@ export const ModelSummary = z.object({
   providerName: z.string(),
   modelId: z.string(),
   source: z.enum(['catalog', 'custom']),
+  /** True for a catalog model attached separately to a connection. */
+  removable: z.boolean().optional(),
   adapter: AdapterId,
   baseURL: z.string().optional(),
   /** The most the model accepts, from the catalog or as entered for a custom model. */

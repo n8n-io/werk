@@ -595,6 +595,10 @@ export class SettingsStore {
       : [];
   }
 
+  private providerModelIds(c: StoredCredential): Set<string> {
+    return new Set(this.catalogIds(c).map(id => `${c.providerId}/${id}`));
+  }
+
   // Keep saved preferences and custom endpoints. The connection supplies the other models.
   private modelIndex(): Map<string, ModelConfig> {
     if (this.available) return this.available;
@@ -956,6 +960,9 @@ export class SettingsStore {
 
   /** Remove this connection and its saved models. Keep selections that another key still supplies. */
   removeCredential(id: string, keepModels = false): void {
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (!credential) return;
+    const removed = this.providerModelIds(credential);
     this.checking.delete(id);
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
     this.setCredentialKey(id, undefined);
@@ -964,14 +971,19 @@ export class SettingsStore {
       for (const m of this.data.models)
         if (m.credentialId === id) delete m.credentialId;
     } else {
-      this.data.models = this.data.models.filter(m => m.credentialId !== id);
+      this.data.models = this.data.models.filter(m => {
+        if (m.credentialId !== id) return true;
+        removed.add(m.id);
+
+        return false;
+      });
     }
 
-    this.clearUnavailableSelections();
+    this.clearRemovedSelections(removed);
     this.save();
   }
 
-  private clearUnavailableSelections(): void {
+  private clearRemovedSelections(removed: ReadonlySet<string>): void {
     this.available = undefined;
 
     for (const field of [
@@ -982,7 +994,7 @@ export class SettingsStore {
       'decisionModelId',
     ] as const) {
       const id = this.data[field];
-      if (id && !this.model(id))
+      if (id && removed.has(id) && !this.model(id))
         this.data[field] =
           field === 'defaultModelId' ? (this.models[0]?.id ?? null) : null;
     }
@@ -1206,19 +1218,14 @@ export class SettingsStore {
       c => c.id === saved?.credentialId,
     );
 
-    if (
-      !saved ||
-      (saved.source === 'catalog' &&
-        connection?.providerId === saved.providerId &&
-        this.catalogIds(connection).includes(saved.modelId))
-    ) {
+    if (!saved || (connection && this.providerModelIds(connection).has(id))) {
       throw new Error(
         'This model is available through its provider. Disconnect the provider to remove it.',
       );
     }
 
     this.data.models = this.data.models.filter(m => m.id !== id);
-    this.clearUnavailableSelections();
+    this.clearRemovedSelections(new Set([id]));
     this.save();
   }
 
@@ -1258,6 +1265,10 @@ export class SettingsStore {
 
   toPublic(catalog: Catalog): AppSettings {
     const available = this.models;
+    const supplied = new Map(
+      this.data.credentials.map(c => [c.id, this.providerModelIds(c)]),
+    );
+
     const credentials: CredentialSummary[] = this.data.credentials.map(c => ({
       id: c.id,
       name: c.name,
@@ -1283,7 +1294,7 @@ export class SettingsStore {
             : 'error',
       statusMessage: c.check?.ok === false ? c.check.message : undefined,
       modelCount: new Set([
-        ...this.catalogIds(c).map(id => `${c.providerId}/${id}`),
+        ...(supplied.get(c.id) ?? []),
         ...available.filter(m => m.credentialId === c.id).map(m => m.id),
       ]).size,
     }));
@@ -1307,6 +1318,9 @@ export class SettingsStore {
             : config.providerName,
         modelId: config.modelId,
         source: config.source,
+        ...(credential &&
+          config.source === 'catalog' &&
+          !supplied.get(credential.id)?.has(config.id) && {removable: true}),
         adapter: config.adapter,
         baseURL: config.baseURL,
         contextWindow: config.contextWindow,
