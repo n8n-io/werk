@@ -236,6 +236,28 @@ test('WezTerm uses the terminal font and ignores nested fonts', async t => {
   assert.equal((await read())?.fontFamily, undefined);
 });
 
+test('WezTerm reads the font from the config after a handler returns a table', async t => {
+  const {write, read} = fixture(t);
+  const handler = `wezterm.on('format-tab-title', function()
+    return {
+      { Text = 'tab }' },
+    }
+  end)`;
+
+  write(
+    '.wezterm.lua',
+    `${handler}\nreturn { font = wezterm.font('JetBrains Mono') }`,
+  );
+
+  assert.equal((await read())?.fontFamily, 'JetBrains Mono');
+
+  const other =
+    "local function label()\n  return { font = wezterm.font 'Title' }\nend";
+
+  write('.wezterm.lua', `${other}\nreturn { font_size = 14 }`);
+  assert.equal((await read())?.fontFamily, undefined);
+});
+
 test('read Windows Terminal dual light/dark colorScheme and profile inheritance', async t => {
   const {write, read} = fixture(t);
   write(

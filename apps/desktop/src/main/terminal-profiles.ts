@@ -542,24 +542,28 @@ function wezTermFontExpression(data: string): string {
   const assignment = /^\s*config\.font\s*=\s*/m.exec(data);
   if (assignment) return data.slice(assignment.index + assignment[0].length);
 
-  // A config can return a table. Skip quoted strings when counting nested tables.
-  const table = /^\s*return\s*\{/m.exec(data);
-  const body = table ? data.slice(table.index + table[0].length) : data;
+  // Event handlers can return tables before the config. Only the last outer return counts.
   const tokens =
-    /--[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[{}]|\bfont\s*=\s*/g;
+    /--[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[{}]|\breturn\b|\bfont\s*=\s*/g;
 
   let depth = 0;
+  let fontDepth = 0;
+  let fontStart = -1;
 
-  for (const match of body.matchAll(tokens)) {
+  for (const match of data.matchAll(tokens)) {
     const token = match[0];
+
     if (token === '{') depth++;
     else if (token === '}') depth--;
-    else if (depth === 0 && token.startsWith('font'))
-      return body.slice(match.index + token.length);
-    if (depth < 0) break;
+    else if (token === 'return' && depth === 0) {
+      fontStart = -1;
+      fontDepth = 1;
+    } else if (depth === fontDepth && token.startsWith('font')) {
+      fontStart = match.index + token.length;
+    }
   }
 
-  return '';
+  return fontStart < 0 ? '' : data.slice(fontStart);
 }
 
 function extractWezTermFonts(data: string): {
