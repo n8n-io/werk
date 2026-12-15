@@ -1,3 +1,4 @@
+import {canonicalStringify} from '../../shared/canonical-stringify.ts';
 import {
   EDIT_FILE,
   LIST_FILES,
@@ -341,33 +342,6 @@ function isNoopEdit(call: StepCall): boolean {
   }
 
   return false;
-}
-
-/** Deterministic JSON serialization with sorted object keys so argument key order doesn't defeat loop detection. */
-function canonicalStringify(
-  value: unknown,
-  seen = new WeakSet<object>(),
-): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value) ?? 'undefined';
-  }
-
-  if (seen.has(value)) return '"[circular]"';
-  seen.add(value);
-
-  try {
-    if (Array.isArray(value)) {
-      return `[${value.map(v => canonicalStringify(v, seen)).join(',')}]`;
-    }
-
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b));
-
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalStringify(v, seen)}`).join(',')}}`;
-  } finally {
-    seen.delete(value);
-  }
 }
 
 function stepSignature(calls: readonly StepCall[]): string {

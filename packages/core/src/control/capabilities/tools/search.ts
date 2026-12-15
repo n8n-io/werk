@@ -8,6 +8,7 @@ import {toolFromDef, fail, ok} from './define-tool.ts';
 export const search = toolFromDef({
   description:
     'Search file contents with a regular expression (ripgrep syntax). Returns matching lines with paths and line numbers.',
+  readOnly: true,
   concurrent: true,
   schema: z.object({
     pattern: z.string(),

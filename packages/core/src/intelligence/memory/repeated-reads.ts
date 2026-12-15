@@ -1,10 +1,25 @@
-import type {ModelMessage, ToolModelMessage} from 'ai';
+import type {ModelMessage, ToolModelMessage, ToolResultPart} from 'ai';
 
+import {canonicalStringify} from '../../shared/canonical-stringify.ts';
 import {OUTPUT, PART, ROLE} from '../../shared/constants.ts';
-import {LIST_FILES, READ_FILE, SEARCH} from '../../shared/tool-names.ts';
 
-const READS = new Set<string>([READ_FILE, LIST_FILES, SEARCH]);
 const MIN_CHARS = 2_000;
+
+/** Older results have no read-only mark. Keep them in full. */
+function readText(part: ToolResultPart): string | undefined {
+  const {output} = part;
+
+  if (
+    part.providerOptions?.rokura?.readOnly === true &&
+    output.type === OUTPUT.text &&
+    output.value.length >= MIN_CHARS &&
+    !output.value.startsWith('Error:') &&
+    !output.value.includes('<system_reminder>')
+  )
+    return output.value;
+
+  return undefined;
+}
 
 /**
  * Keep each distinct read in full. If a later call has the same input and text,
@@ -13,7 +28,7 @@ const MIN_CHARS = 2_000;
 export function collapseRepeatedReads(
   messages: readonly ModelMessage[],
 ): readonly ModelMessage[] {
-  const calls = new Map<string, {name: string; key: string}>();
+  const calls = new Map<string, {toolName: string; input: unknown}>();
   const previous = new Map<string, {id: string; text: string}>();
   let view: ModelMessage[] | undefined;
 
@@ -23,12 +38,7 @@ export function collapseRepeatedReads(
 
       if (message.role === ROLE.assistant && Array.isArray(message.content)) {
         for (const part of message.content) {
-          if (part.type === PART.toolCall && READS.has(part.toolName)) {
-            calls.set(part.toolCallId, {
-              name: part.toolName,
-              key: JSON.stringify([part.toolName, part.input]),
-            });
-          }
+          if (part.type === PART.toolCall) calls.set(part.toolCallId, part);
         }
       }
 
@@ -40,31 +50,27 @@ export function collapseRepeatedReads(
     for (const [i, part] of message.content.entries()) {
       if (part.type !== PART.toolResult) continue;
       const call = calls.get(part.toolCallId);
-      if (call?.name !== part.toolName) continue;
-      const {key} = call;
-      const {output} = part;
+      if (call?.toolName !== part.toolName) continue;
+      const text = readText(part);
+      if (!text && !previous.size) continue;
+      const key = canonicalStringify([call.toolName, call.input]);
 
-      if (
-        output.type !== OUTPUT.text ||
-        output.value.length < MIN_CHARS ||
-        output.value.startsWith('Error:') ||
-        output.value.includes('<system_reminder>')
-      ) {
+      if (!text) {
         previous.delete(key);
         continue;
       }
 
       const earlier = previous.get(key);
 
-      if (earlier?.text !== output.value) {
-        previous.set(key, {id: part.toolCallId, text: output.value});
+      if (earlier?.text !== text) {
+        previous.set(key, {id: part.toolCallId, text});
         continue;
       }
 
       const value = `[Identical to the full result of ${part.toolName} with the same arguments above (toolCallId="${earlier.id}").]`;
-      if (value.length >= output.value.length) continue;
+      if (value.length >= text.length) continue;
       content ??= [...message.content];
-      content[i] = {...part, output: {...output, value}};
+      content[i] = {...part, output: {type: OUTPUT.text, value}};
     }
 
     if (content) {

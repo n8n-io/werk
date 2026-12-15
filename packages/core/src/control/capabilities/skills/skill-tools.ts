@@ -77,6 +77,7 @@ export async function skillsForSession(
     description:
       'Load a skill from the Skills list in the context: its instructions and the other files in its folder. ' +
       'Pass file to read one of those files.',
+    readOnly: true,
     concurrent: true,
     schema: z.object({
       name: z.string().describe("The skill's name, as listed"),

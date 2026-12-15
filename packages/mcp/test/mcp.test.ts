@@ -372,12 +372,13 @@ const call = (toolName: string, input: object, id: string) =>
     },
   ]);
 
-const done = step([
-  {type: 'text-start', id: 't'},
-  {type: 'text-delta', id: 't', delta: 'Done.'},
-  {type: 'text-end', id: 't'},
-  {type: 'finish', usage, finishReason: {unified: 'stop', raw: 'end_turn'}},
-]);
+const done = () =>
+  step([
+    {type: 'text-start', id: 't'},
+    {type: 'text-delta', id: 't', delta: 'Done.'},
+    {type: 'text-end', id: 't'},
+    {type: 'finish', usage, finishReason: {unified: 'stop', raw: 'end_turn'}},
+  ]);
 
 test("a session reaches MCP tools through call_tool and asks before running ones that aren't read-only", async () => {
   const {dir, globalFile, service} = setup();
@@ -395,7 +396,7 @@ test("a session reaches MCP tools through call_tool and asks before running ones
         {namespace: 'fx', tool: 'mcp__fx__shout', arguments: '{"text":"b"}'},
         'c2',
       ),
-      done,
+      done(),
     ],
   });
 
@@ -457,6 +458,56 @@ test("a session reaches MCP tools through call_tool and asks before running ones
     ['mcp__fx__echo', {text: 'a'}],
     ['mcp__fx__shout', {text: 'b'}],
   ]);
+});
+
+test('only repeated reads from the same MCP server get a reference', async t => {
+  const {dir, globalFile, service} = setup();
+  writeJson(globalFile, {mcpServers: {a: server(), b: server()}});
+  const text = 'RECORD '.repeat(400);
+  const request = (namespace: string, tool: string, id: string) =>
+    call('call_tool', {namespace, tool, arguments: {text}}, id);
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      request('a', 'echo', 'first'),
+      request('b', 'echo', 'other'),
+      request('a', 'echo', 'again'),
+      request('a', 'shout', 'unmarked'),
+      request('a', 'shout', 'repeat'),
+      done(),
+    ],
+  });
+
+  const outputs: string[] = [];
+  const session = new Session({
+    model,
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: () => service.forSession(),
+    onEvent: e => {
+      if (e.type === 'tool.finished' && e.output) outputs.push(e.output);
+    },
+  });
+
+  t.after(() => session.dispose());
+  assert.equal((await session.run('Run the tools.')).status, 'completed');
+  assert.deepEqual(outputs, Array(5).fill(text));
+  const results = model.doStreamCalls
+    .at(-1)
+    ?.prompt.flatMap(m => (m.role === 'tool' ? m.content : []));
+
+  assert.equal(results?.length, 5);
+
+  for (const part of results ?? []) {
+    assert.equal(part.type, 'tool-result');
+    assert.equal(part.output.type, 'text');
+
+    if (part.toolCallId === 'again') {
+      assert.match(part.output.value, /toolCallId="first"/);
+    } else {
+      assert.equal(part.output.value, text);
+    }
+  }
 });
 
 test("find_tools gives schemas and the server's instructions once, and suggests names for unknown tools", async () => {

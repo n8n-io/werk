@@ -230,6 +230,7 @@ export class ToolRunner {
     usage: Usage,
   ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> {
     const {toolCallId, toolName} = call;
+    const def = this.tool(toolName);
     const emit = (event: CoreEventInput) => this.host.emit(event);
     const reply = (
       output: ToolResultPart['output'],
@@ -273,10 +274,25 @@ export class ToolRunner {
           : {}),
       });
 
-      return reply(await this.toolOutput(finalResult), finalResult.meta);
+      const result = reply(
+        await this.toolOutput(finalResult),
+        finalResult.meta,
+      );
+
+      // Save the decision with this result. The tool catalog can change between turns.
+      if (
+        r.ok &&
+        !r.images?.length &&
+        !r.meta?.fileEdits?.length &&
+        !def?.policy.writes &&
+        (def?.policy.readOnly || r.meta?.readOnly)
+      ) {
+        result.part.providerOptions = {rokura: {readOnly: true}};
+      }
+
+      return result;
     };
 
-    const def = this.tool(toolName);
     const shown = call.error ? undefined : def?.policy.display?.(call.input);
     emit({
       type: 'tool.started',

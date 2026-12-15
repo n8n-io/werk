@@ -12,6 +12,8 @@ export interface ToolSpillHint {
 
 /** Structured metadata produced by a tool for harness internals (never sent to the model). */
 export interface ToolResultMeta {
+  /** A tool that can run different actions used a read-only action for this call. */
+  readOnly?: boolean;
   /** Line range actually returned by `read_file` (1-based, inclusive). */
   readRange?: {path: string; startLine: number; endLine: number};
   /** File edits made inside a compound tool such as `run_script`, in order. */

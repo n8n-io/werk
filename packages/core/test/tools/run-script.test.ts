@@ -426,6 +426,18 @@ test('run_script blocks fs.edit and sh under read-only policy', async () => {
   }
 });
 
+test('a read-only file tool still needs session authorization in a script', async t => {
+  const {dir, sandbox} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const result = await runScriptTool().run(
+    {title: 'List files', code: 'return await fs.list(".");'},
+    {sandbox, signal: new AbortController().signal, onOutput: () => {}},
+  );
+
+  assert.equal(result.ok, false);
+  assert.match(result.output, /list_files requires approval/);
+});
+
 test('run_script returns partial logs on timeout, spills large outputs, and supports background scripts', async () => {
   const {dir, sandbox} = tempSandbox();
   const ns = makeNamespace(() => {});

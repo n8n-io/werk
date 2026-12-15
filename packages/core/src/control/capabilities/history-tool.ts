@@ -58,6 +58,7 @@ export function historyTool(
       '(a regular expression) to find the turns that mention something. Omit all three with thread_id to list turns (paged with offset/limit). ' +
       'By default tool outputs are summarized as compact placeholders when reading a turn so huge tool dumps do not flood context; pass include_tool_results: true or toolCallId to expand them. ' +
       'Long turns and tool results come in pages; pass offset (a character position) to read on from where the last page ended.',
+    readOnly: true,
     concurrent: true,
     schema: z.object({
       thread_id: z
