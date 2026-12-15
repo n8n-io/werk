@@ -247,7 +247,14 @@ export function stepBudgetNotes(maxSteps: number): NoteSource {
     at: ['step'],
     check({step = 0}) {
       const left = maxSteps - (step + 1);
-      if (maxSteps < 10 || left !== STEPS_WARNING) return undefined;
+      if (maxSteps < 10 && left === 1) {
+        return {
+          key: '1',
+          text: 'This is the last model call. Reply now without more tools. Use only evidence already gathered and say what you could not verify.',
+        };
+      }
+
+      if (left !== STEPS_WARNING || maxSteps < 10) return undefined;
 
       return {
         key: String(left),

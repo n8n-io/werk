@@ -43,6 +43,21 @@ test("what's been told is read back from the newest message that records it", ()
   assert.deepEqual(toldIn([user]), {});
 });
 
+test('short turns reserve the last model call for an evidence-based reply', async () => {
+  const ledger = new NoteLedger([stepBudgetNotes(5)]);
+  const warnings = [];
+
+  for (let step = 0; step < 5; step++) {
+    const {notes} = await ledger.collect('step', {}, step);
+    if (notes.length) warnings.push({step, notes});
+  }
+
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0]?.step, 3);
+  assert.match(warnings[0]?.notes[0] ?? '', /last model call/);
+  assert.match(warnings[0]?.notes[0] ?? '', /could not verify/);
+});
+
 test('the memory notes read exactly as before', () => {
   const notes = memoryNotes(
     {observations: 'obs', currentTask: 'task', tokens: 1} as never,
