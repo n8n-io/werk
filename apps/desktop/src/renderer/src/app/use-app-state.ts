@@ -520,7 +520,6 @@ export function useAppState(callbacks: Callbacks) {
       const t = ws?.threads.find(x => x.id === id);
       if (!ws || !t || id === openThread.current) return;
 
-      const was = openThread.current;
       const now = shownSession.current;
       leaveThread();
       catchingUp = null;
@@ -570,7 +569,9 @@ export function useAppState(callbacks: Callbacks) {
       setOpeningThread(cached ? null : id);
       lastWorkspace.current = placeOf;
       setWorkspace(placeOf);
-      if (info && was !== null)
+      // A move from a blank new thread counts too: by the time its session comes, the thread is already the open one,
+      // so it wouldn't read as navigated and a page over it (a new bot's) would stay.
+      if (info && seenSession.current)
         latest.current.onSessionShown(info, true, false);
 
       // Main normally sends the session on its own; if it doesn't (the open failed), ask for what it has.
