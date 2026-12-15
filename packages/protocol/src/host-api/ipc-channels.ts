@@ -254,6 +254,7 @@ export const invokeChannels = {
   accountSyncUpload: 'account:sync-upload',
   accountSyncDownload: 'account:sync-download',
   accountCancelSync: 'account:cancel-sync',
+  accountCancelSignIn: 'account:cancel-sign-in',
   accountStorageUsage: 'account:storage-usage',
   accountOptimizeStorage: 'account:optimize-storage',
   syncGhToken: 'account:sync-gh-token',

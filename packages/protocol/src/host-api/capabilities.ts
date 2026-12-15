@@ -84,6 +84,7 @@ const LOCAL_ONLY_INVOKES = [
   'accountSyncUpload',
   'accountSyncDownload',
   'accountCancelSync',
+  'accountCancelSignIn',
   'accountStorageUsage',
   'accountOptimizeStorage',
   'syncGhToken',
