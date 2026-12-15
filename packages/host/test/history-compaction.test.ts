@@ -15,16 +15,16 @@ import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
+import {LOCAL_PG_URL_ENV} from '../src/data/pg/local-pg';
+import {openStorage} from '../src/data/pg/open-storage';
+import {isPgStorage} from '../src/data/pg/pg-storage';
+import {passageTools} from '../src/memory/passage-search';
 import {
   callsStep,
   tempSandbox,
   textChunks,
   textStep,
-} from '../../core/test/helpers.ts';
-import {LOCAL_PG_URL_ENV} from '../src/data/pg/local-pg';
-import {openStorage} from '../src/data/pg/open-storage';
-import {isPgStorage} from '../src/data/pg/pg-storage';
-import {passageTools} from '../src/memory/passage-search';
+} from './scripted-session.ts';
 
 const quote = 'receipt=98f213-42';
 
@@ -248,6 +248,7 @@ for (const midTurn of [false, true]) {
 
     const stored = await archive.searchPassages('Check deployment', 'user');
     assert.equal(stored.passages[0]?.quote, turns[0]);
+
     for (const callbacks of [pair, archive]) {
       const hits = (await callbacks.searchPassages(quote, 'literal')).passages;
       assert.deepEqual(
@@ -257,6 +258,7 @@ for (const midTurn of [false, true]) {
         ),
         ['original'],
       );
+
       assert.ok(hits[0]?.role === 'tool' && hits[0].quote.includes(quote));
     }
 

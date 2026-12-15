@@ -68,13 +68,15 @@ export function historyTool(
         : ''),
     concurrent: true,
     schema: z.preprocess(
-      raw =>
-        !reader?.evidence &&
-        raw &&
-        typeof raw === 'object' &&
-        ('quote' in raw || 'evidence' in raw)
-          ? null
-          : raw,
+      raw => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+        if (!reader?.evidence && ('quote' in raw || 'evidence' in raw))
+          return null;
+
+        return 'search' in raw && raw.search === ''
+          ? {...raw, search: undefined}
+          : raw;
+      },
       z.object({
         thread_id: z
           .string()

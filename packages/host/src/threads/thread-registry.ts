@@ -25,6 +25,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {PgThreadLog} from '../data/pg/pg-storage';
+import {NotThreadOwner} from '../data/record';
 import {type ImageCodec, passthroughImages} from '../env';
 import {editsIn, type PathEdits} from '../git/thread-commit';
 import {evidenceReader, ordinaryStream} from '../memory/evidence';
@@ -57,8 +58,8 @@ interface LiveThread {
   asking: Set<string>;
   /** Rebuild the session after the current turn, because its sources or settings changed. */
   stale: boolean;
-  /** The version of the thread's file this copy last read or wrote. */
-  version: number;
+  /** The version last read or written, or null when another host rejected our write. */
+  version: number | null;
   /** How many of `events` are on disk, in the thread's file or its journal. */
   saved: number;
   /** The size of its file when it was loaded, to keep the loaded threads within `LOADED_BYTES`. */
@@ -69,7 +70,7 @@ interface LiveThread {
   writeQueue: Promise<void>;
   /** Set while a write is in flight so eviction waits for it to land. */
   writing: boolean;
-  /** A failed whole save leaves the in-memory copy ahead of the saved log. */
+  /** A transient failure saving the whole thread leaves the in-memory copy ahead of the saved log. */
   saveFailed?: boolean;
   /** Periodic lease-renewal timer while a turn is running. */
   leaseTimer?: ReturnType<typeof setInterval>;
@@ -304,6 +305,7 @@ export class ThreadRegistry {
         !t.saveFailed &&
         t.unsavedFrom === undefined &&
         t.saved === t.events.length &&
+        t.version !== null &&
         Number.isSafeInteger(t.version) &&
         t.version > 0 &&
         (revision === undefined ||
@@ -715,6 +717,7 @@ export class ThreadRegistry {
     if (existing) {
       if (
         existing.session?.running ||
+        existing.session?.memorySettled ||
         existing.writing ||
         existing.saveFailed ||
         existing.version === (await this.deps.store.threadVersion(id))
@@ -792,8 +795,8 @@ export class ThreadRegistry {
         t.writing ||
         t.saveFailed ||
         this.jobs.get(id)?.running().length ||
-        t.saved < t.events.length ||
-        t.unsavedFrom !== undefined;
+        (t.version !== null &&
+          (t.saved < t.events.length || t.unsavedFrom !== undefined));
 
       if (busy) continue;
       t.session?.dispose();
@@ -925,7 +928,9 @@ export class ThreadRegistry {
         t.unsavedFrom = undefined;
       })
       .catch(err => {
-        t.saveFailed = true;
+        // The new owner is authoritative even before its first version bump.
+        t.saveFailed = !(err instanceof NotThreadOwner);
+        if (!t.saveFailed) t.version = null;
         console.error(`Couldn't save thread ${threadId}:`, err);
       })
       .finally(() => {

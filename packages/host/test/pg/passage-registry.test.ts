@@ -5,7 +5,6 @@ import {test} from 'node:test';
 import {memoryTools} from '@n8n-loop/core';
 import {MockLanguageModelV4} from 'ai/test';
 
-import {callsStep, tempSandbox, textStep} from '../../../core/test/helpers.ts';
 import {LOCAL_PG_URL_ENV} from '../../src/data/pg/local-pg';
 import {openStorage} from '../../src/data/pg/open-storage';
 import {isPgStorage} from '../../src/data/pg/pg-storage';
@@ -15,6 +14,7 @@ import {SettingsStore} from '../../src/stores/settings-store';
 import {WorkspaceStore} from '../../src/stores/workspace-store';
 import {ThreadRegistry} from '../../src/threads/thread-registry';
 import {testEnv} from '../host-env.ts';
+import {callsStep, tempSandbox, textStep} from '../scripted-session.ts';
 
 // Real stores, registry and Session tool dispatch. Only the model and bot
 // directory are scripted. No desktop composition or credentials.

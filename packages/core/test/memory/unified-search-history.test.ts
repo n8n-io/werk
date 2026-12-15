@@ -282,6 +282,15 @@ test('read_history supports thread_id to list turns, read a turn, or regex-searc
   assert.equal(turn1.ok, true);
   assert.match(turn1.output, /vpc-eu-w4-ingestor/);
 
+  // Empty optional fields from a model must not block listing or turn reads.
+  for (const [input, expected] of [
+    [{thread_id: 't_past_42', search: ''}, listed],
+    [{thread_id: 't_past_42', turn: 1, search: ''}, turn1],
+  ] as const) {
+    assert.equal(tool.spec.parse(input).ok, true);
+    assert.deepEqual(await tool.run(input, {} as never), expected);
+  }
+
   // Regex search within another thread
   const searched = await tool.run(
     {thread_id: 't_past_42', search: '10\\.8\\.0\\.0/28'},

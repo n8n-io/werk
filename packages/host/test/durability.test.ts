@@ -446,6 +446,92 @@ test('boot self-heals a stale interrupted flag on a finished turn while keeping 
   );
 });
 
+async function openLiveThread() {
+  const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
+  const store = await WorkspaceStore.open(null, dir);
+  const project = store.createProject({
+    name: 'reload',
+    sources: [{kind: 'folder', path: work}],
+  });
+  const {id} = store.createThread(project.id, 'reload');
+  const model = fakeModel([
+    [
+      {type: 'text-start', id: 't'},
+      {type: 'text-delta', id: 't', delta: 'local'},
+      {type: 'text-end', id: 't'},
+      finish('stop'),
+    ],
+  ]);
+  const registry = new ThreadRegistry({
+    settings: await SettingsStore.open(env),
+    store,
+    runtime: () =>
+      ({
+        model,
+        sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+        inputs: {image: true, pdf: false},
+      }) as never,
+    extraTools: async () => ({tools: {}}),
+    onEvent: () => {},
+    onTurnFinished: () => {},
+    onStatusChanged: () => {},
+    onThreadChanged: () => {},
+    onTurnWithdrawn: () => {},
+  });
+  const session = await registry.session(id);
+  const saveRemote = () =>
+    store.saveThread(id, {
+      history: [{role: 'user', content: 'remote'}],
+      events: [],
+    });
+
+  return {store, registry, id, session, saveRemote};
+}
+
+for (const lostOwnership of [true, false]) {
+  test(`a failed save ${lostOwnership ? 'yields to the new owner' : 'keeps unsaved local history after a transient failure'}`, async t => {
+    const {NotThreadOwner} = await import('../src/data/record.ts');
+    const {store, registry, id, session, saveRemote} = await openLiveThread();
+    t.after(() => registry.shutdown());
+    const failure = lostOwnership
+      ? new NotThreadOwner(id, 'other')
+      : new Error('disk full');
+    const save = t.mock.method(store, 'saveThread', async () => {
+      throw failure;
+    });
+    const errors = t.mock.method(console, 'error', () => {});
+    assert.equal((await session.run('local')).status, 'completed');
+    await registry.flush();
+    assert.ok(errors.mock.calls.some(c => c.arguments[1] === failure));
+    save.mock.restore();
+    await store.clearJournal(id);
+    // Even before the new owner writes, the rejected history isn't authoritative.
+    if (lostOwnership) assert.deepEqual(await registry.peekHistory(id), []);
+    await saveRemote();
+    assert.deepEqual(
+      (await registry.data(id)).history,
+      lostOwnership ? [{role: 'user', content: 'remote'}] : session.history,
+    );
+  });
+}
+
+test('a version change waits for the idle session’s memory observation', async t => {
+  const {registry, id, session, saveRemote} = await openLiveThread();
+  t.after(() => registry.shutdown());
+  let settle!: () => void;
+  const observation = new Promise<void>(resolve => {
+    settle = resolve;
+  });
+  const pending = t.mock.getter(session, 'memorySettled', () => observation);
+  await saveRemote();
+  assert.equal(await registry.session(id), session);
+  settle();
+  pending.mock.restore();
+  assert.deepEqual((await registry.data(id)).history, [
+    {role: 'user', content: 'remote'},
+  ]);
+});
+
 test('finishing a turn cleanly clears an interrupted flag set mid-turn', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
   const store = await WorkspaceStore.open(null, dir);
