@@ -310,7 +310,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
   };
 
   const hasChanges =
-    !isDefaultTerminalSettings(settings) ||
+    !isDefaultTerminalSettings() ||
     (Boolean(localApi) && !isDefaultShellConfig(currentShellConfig));
 
   const resetAll = () => {

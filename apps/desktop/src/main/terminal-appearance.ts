@@ -36,7 +36,8 @@ function preferredTerminal(env: NodeJS.ProcessEnv): string | undefined {
     if (program.includes('wezterm')) return 'WezTerm';
     if (program.includes('warp')) return 'Warp';
     if (program.includes('cursor')) return 'Cursor';
-    if (program.includes('vscode')) return 'VS Code';
+    if (program.includes('vscode'))
+      return env.CURSOR_TRACE_ID ? 'Cursor' : 'VS Code';
     if (program.includes('zed')) return 'Zed';
   }
 
@@ -48,6 +49,7 @@ function preferredTerminal(env: NodeJS.ProcessEnv): string | undefined {
   if (env.WT_SESSION) return 'Windows Terminal';
   if (env.WARP_IS_LOCAL_SHELL_SESSION) return 'Warp';
   if (env.ZED_TERM) return 'Zed';
+  if (env.CURSOR_TRACE_ID) return 'Cursor';
   if (env.VSCODE_INJECTION) return 'VS Code';
 
   return undefined;

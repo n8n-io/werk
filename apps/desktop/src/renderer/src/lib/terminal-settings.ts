@@ -281,6 +281,7 @@ const EMPTY_CATALOG: TerminalAppearanceCatalog = {
 
 let catalog: TerminalAppearanceCatalog = EMPTY_CATALOG;
 let cachedRaw: string | null | undefined;
+let storageFailed = false;
 let cachedSettings: TerminalSettings = DEFAULT_TERMINAL_SETTINGS;
 let cachedOverrides: Partial<TerminalSettings> = {};
 const listeners = new Set<() => void>();
@@ -335,7 +336,7 @@ export function applyTerminalDefaults(
     };
   }
 
-  cachedRaw = undefined;
+  cachedSettings = settingsFor(cachedOverrides);
   for (const listener of listeners) listener();
 }
 
@@ -367,6 +368,8 @@ function parseOverrides(raw: string | null): Partial<TerminalSettings> {
 
     // Older versions saved all eight settings, including values left at defaults.
     const legacy =
+      !('version' in obj) &&
+      Object.keys(obj).length === 8 &&
       'fontFamily' in obj &&
       'scrollback' in obj &&
       'macOptionIsMeta' in obj &&
@@ -374,8 +377,7 @@ function parseOverrides(raw: string | null): Partial<TerminalSettings> {
       'lineHeight' in obj &&
       'fontSize' in obj &&
       'cursorBlink' in obj &&
-      'ligatures' in obj &&
-      !('theme' in obj);
+      'ligatures' in obj;
 
     if (legacy) {
       return changesFrom(
@@ -384,11 +386,12 @@ function parseOverrides(raw: string | null): Partial<TerminalSettings> {
       );
     }
 
+    const normalized = normalizeTerminalSettings({...obj});
     const cleaned: Record<string, unknown> = {};
 
-    for (const [key, value] of Object.entries(obj)) {
+    for (const [key, value] of Object.entries(normalized)) {
       if (key === 'colors' || key === 'lightColors') continue;
-      if (Object.hasOwn(DEFAULT_TERMINAL_SETTINGS, key)) cleaned[key] = value;
+      if (Object.hasOwn(obj, key)) cleaned[key] = value;
     }
 
     return cleaned as Partial<TerminalSettings>;
@@ -405,26 +408,30 @@ function readStorage(): string | null {
   }
 }
 
-function ensureSynced(): void {
-  const raw = readStorage();
-  if (raw === cachedRaw) return;
-  cachedRaw = raw;
-
-  const overrides = parseOverrides(raw);
+function settingsFor(overrides: Partial<TerminalSettings>): TerminalSettings {
   const syncSource =
     typeof overrides.syncSource === 'string' && overrides.syncSource.trim()
       ? overrides.syncSource.trim()
       : 'auto';
 
   const base = defaultsForSource(syncSource);
-  cachedOverrides = overrides;
-  cachedSettings = normalizeTerminalSettings({
+
+  return normalizeTerminalSettings({
     ...base,
     ...overrides,
     syncSource,
     colors: base.colors,
     lightColors: base.lightColors,
   });
+}
+
+function ensureSynced(): void {
+  if (storageFailed) return;
+  const raw = readStorage();
+  if (raw === cachedRaw) return;
+  cachedRaw = raw;
+  cachedOverrides = parseOverrides(raw);
+  cachedSettings = settingsFor(cachedOverrides);
 }
 
 export function getTerminalSettings(): TerminalSettings {
@@ -464,69 +471,50 @@ function changesFrom(
 
 export function setTerminalSettings(patch: Partial<TerminalSettings>): void {
   ensureSynced();
-  const nextRaw: Record<string, unknown> = {
-    ...cachedOverrides,
-    ...patch,
-  };
+  const next = settingsFor({...cachedOverrides, ...patch});
+  const base = defaultsForSource(next.syncSource);
+  const overrides = {...cachedOverrides};
 
-  delete nextRaw.colors;
-  delete nextRaw.lightColors;
+  // Only an edit to a setting can remove its override. A new profile can have the same value.
+  for (const key of Object.keys(patch) as (keyof TerminalSettings)[]) {
+    delete overrides[key];
+  }
 
-  const nextSyncSource =
-    typeof nextRaw.syncSource === 'string' && nextRaw.syncSource.trim()
-      ? nextRaw.syncSource.trim()
-      : 'auto';
+  commit(next, {...overrides, ...changesFrom(next, base)});
+}
 
-  const base = defaultsForSource(nextSyncSource);
-  const normalized = normalizeTerminalSettings({
-    ...base,
-    ...nextRaw,
-    syncSource: nextSyncSource,
-    colors: base.colors,
-    lightColors: base.lightColors,
-  });
-
-  const persisted = changesFrom(normalized, base);
-  const serialized = JSON.stringify(persisted);
-
-  cachedOverrides = persisted;
-  cachedSettings = normalized;
+function commit(
+  next: TerminalSettings,
+  overrides: Partial<TerminalSettings>,
+): void {
+  cachedOverrides = overrides;
+  cachedSettings = next;
 
   try {
-    if (Object.keys(persisted).length === 0) {
+    if (Object.keys(overrides).length === 0) {
       localStorage.removeItem(STORAGE_KEY);
       cachedRaw = null;
     } else {
+      const serialized = JSON.stringify({version: 2, ...overrides});
       localStorage.setItem(STORAGE_KEY, serialized);
       cachedRaw = serialized;
     }
+
+    storageFailed = false;
   } catch {
-    // Keep the change in memory when storage is unavailable, without re-parsing stale storage on next read.
-    cachedRaw = readStorage();
+    // Keep the changes in memory until the next write or a change in another window.
+    storageFailed = true;
   }
 
   for (const listener of listeners) listener();
 }
 
 export function resetTerminalSettings(): void {
-  const base = defaultsForSource('auto');
-  cachedOverrides = {};
-  cachedSettings = base;
-  cachedRaw = null;
-
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // Ignore storage errors.
-  }
-
-  for (const listener of listeners) listener();
+  commit(defaultsForSource('auto'), {});
 }
 
-export function isDefaultTerminalSettings(s: TerminalSettings): boolean {
-  const base = defaultsForSource('auto');
-
-  return Object.keys(changesFrom(s, base)).length === 0;
+export function isDefaultTerminalSettings(): boolean {
+  return Object.keys(getExplicitTerminalSettings()).length === 0;
 }
 
 export function hasAdvancedTerminalOverrides(s: TerminalSettings): boolean {
@@ -535,11 +523,20 @@ export function hasAdvancedTerminalOverrides(s: TerminalSettings): boolean {
   return ADVANCED_KEYS.some(key => s[key] !== base[key]);
 }
 
+function onStorage(event: StorageEvent): void {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  storageFailed = false;
+  cachedRaw = undefined;
+  for (const listener of listeners) listener();
+}
+
 export function subscribeTerminalSettings(listener: () => void): () => void {
+  if (!listeners.size) window.addEventListener('storage', onStorage);
   listeners.add(listener);
 
   return () => {
     listeners.delete(listener);
+    if (!listeners.size) window.removeEventListener('storage', onStorage);
   };
 }
 

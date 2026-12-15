@@ -55,6 +55,12 @@ export function installTerminalInteraction(
     void navigator.clipboard?.writeText(selection()).catch(() => undefined);
   };
 
+  const onMouseDown = (event: MouseEvent) => {
+    if (event.button !== 0 || !getTerminalSettings().copyOnSelect) return;
+    // A selection can end outside the terminal that started it.
+    window.addEventListener('mouseup', onMouseUp, {capture: true, once: true});
+  };
+
   const onContext = (event: MouseEvent) => {
     if (
       !event.isTrusted ||
@@ -83,7 +89,7 @@ export function installTerminalInteraction(
   el.addEventListener('mousemove', showPointer);
   el.addEventListener('mouseleave', showPointer);
   el.addEventListener('copy', onCopy, true);
-  el.addEventListener('mouseup', onMouseUp);
+  el.addEventListener('mousedown', onMouseDown, true);
   el.addEventListener('contextmenu', onContext, true);
 
   return () => {
@@ -92,7 +98,8 @@ export function installTerminalInteraction(
     el.removeEventListener('mousemove', showPointer);
     el.removeEventListener('mouseleave', showPointer);
     el.removeEventListener('copy', onCopy, true);
-    el.removeEventListener('mouseup', onMouseUp);
+    el.removeEventListener('mousedown', onMouseDown, true);
+    window.removeEventListener('mouseup', onMouseUp, true);
     el.removeEventListener('contextmenu', onContext, true);
   };
 }

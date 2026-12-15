@@ -220,6 +220,22 @@ test('parse WezTerm font_with_fallback, table syntax, cursor, padding, and inlin
   assert.equal(appearance?.colors?.green, TERMINAL_THEMES.TokyoNight?.green);
 });
 
+test('WezTerm uses the terminal font and ignores nested fonts', async t => {
+  const {write, read} = fixture(t);
+  const frame = "window_frame = { font = wezterm.font { family = 'Roboto' } }";
+  const font = "font = wezterm.font 'JetBrains Mono'";
+  write('.wezterm.lua', `config.${frame}\nconfig.${font}`);
+  assert.equal((await read())?.fontFamily, 'JetBrains Mono');
+  write(
+    '.wezterm.lua',
+    `return {\n${frame},\nfont_rules = {{\nfont = wezterm.font 'Italic'\n}},\n${font}\n}`,
+  );
+
+  assert.equal((await read())?.fontFamily, 'JetBrains Mono');
+  write('.wezterm.lua', `return {\n${frame}\n}`);
+  assert.equal((await read())?.fontFamily, undefined);
+});
+
 test('read Windows Terminal dual light/dark colorScheme and profile inheritance', async t => {
   const {write, read} = fixture(t);
   write(
@@ -272,6 +288,64 @@ test('read Windows Terminal dual light/dark colorScheme and profile inheritance'
     colors: {brightGreen: '#00fc00', background: '#123456', cursor: '#eeeeee'},
     lightColors: TERMINAL_THEMES['One Half Light'],
   });
+});
+
+test('Windows Terminal maps purple in schemes and profile overrides', async t => {
+  const {write, read} = fixture(t);
+  const file = 'Microsoft/Windows Terminal/settings.json';
+  const schemes = [
+    {name: 'Custom', purple: '#123456', brightPurple: '#abcdef'},
+  ];
+
+  const defaults = {colorScheme: 'Custom'};
+  write(file, JSON.stringify({schemes, profiles: {defaults}}));
+  const custom = await read({WT_SESSION: '1'}, 'win32');
+  assert.deepEqual(custom?.colors, {
+    magenta: '#123456',
+    brightMagenta: '#abcdef',
+  });
+
+  const overrides = {...defaults, purple: '#654321', brightPurple: '#fedcba'};
+  write(file, JSON.stringify({schemes, profiles: {defaults: overrides}}));
+  const result = await read({WT_SESSION: '1'}, 'win32');
+  assert.deepEqual(result?.colors, {
+    magenta: '#654321',
+    brightMagenta: '#fedcba',
+  });
+});
+
+test('Windows Terminal keeps a single palette when the profile overrides the foreground', async t => {
+  const {write, read} = fixture(t);
+  const defaults = {colorScheme: 'One Half Dark', foreground: '#ffffff'};
+  write(
+    'Microsoft/Windows Terminal/settings.json',
+    JSON.stringify({profiles: {defaults}}),
+  );
+
+  const result = await read({WT_SESSION: '1'}, 'win32');
+  assert.deepEqual(result?.colors, {
+    ...TERMINAL_THEMES['One Half Dark'],
+    foreground: '#ffffff',
+  });
+
+  assert.equal(result?.lightColors, undefined);
+});
+
+test('Cursor can identify itself when the terminal program is vscode', async t => {
+  const {write, read} = fixture(t);
+
+  for (const editor of ['Code', 'Cursor']) {
+    write(
+      `.config/${editor}/User/settings.json`,
+      '{"terminal.integrated.fontSize": 14}',
+    );
+  }
+
+  assert.equal((await read({TERM_PROGRAM: 'vscode'}))?.source, 'VS Code');
+  assert.equal(
+    (await read({TERM_PROGRAM: 'vscode', CURSOR_TRACE_ID: 'test'}))?.source,
+    'Cursor',
+  );
 });
 
 test('read VS Code, Zed, and Warp terminal configs when customized', async t => {
@@ -378,11 +452,13 @@ test(
               'Blue Component': 0.15,
             },
             'Background Color (Light)': {
+              'Color Space': 'sRGB',
               'Red Component': 0.98,
               'Green Component': 0.98,
               'Blue Component': 0.98,
             },
             'Ansi 4 Color (Dark)': {
+              'Color Space': 'Calibrated',
               'Red Component': 0.5,
               'Green Component': 0.22,
               'Blue Component': 0.41,
@@ -406,7 +482,7 @@ test(
       macOptionIsMeta: true,
       copyOnSelect: true,
       scrollback: 15000,
-      colors: {background: '#1a1a26', blue: '#803869'},
+      colors: {background: '#222333', blue: '#934d7c'},
       lightColors: {background: '#fafafa'},
     });
 

@@ -537,15 +537,40 @@ export async function readAlacritty(
   };
 }
 
+/** Read the terminal font. Ignore font fields in window_frame and font_rules. */
+function wezTermFontExpression(data: string): string {
+  const assignment = /^\s*config\.font\s*=\s*/m.exec(data);
+  if (assignment) return data.slice(assignment.index + assignment[0].length);
+
+  // A config can return a table. Skip quoted strings when counting nested tables.
+  const table = /^\s*return\s*\{/m.exec(data);
+  const body = table ? data.slice(table.index + table[0].length) : data;
+  const tokens =
+    /--[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[{}]|\bfont\s*=\s*/g;
+
+  let depth = 0;
+
+  for (const match of body.matchAll(tokens)) {
+    const token = match[0];
+    if (token === '{') depth++;
+    else if (token === '}') depth--;
+    else if (depth === 0 && token.startsWith('font'))
+      return body.slice(match.index + token.length);
+    if (depth < 0) break;
+  }
+
+  return '';
+}
+
 function extractWezTermFonts(data: string): {
   family?: string;
   weight?: number;
 } {
+  const font = wezTermFontExpression(data);
+
   // 1. wezterm.font_with_fallback({ "Font A", { family = "Font B", weight = "Medium" } })
   const fallbackBlock =
-    /(?:config\.)?font\s*=\s*wezterm\.font_with_fallback\s*\(\s*\{([\s\S]*?)\}\s*\)/m.exec(
-      data,
-    );
+    /^wezterm\.font_with_fallback\s*\(\s*\{([\s\S]*?)\}\s*\)/.exec(font);
 
   if (fallbackBlock?.[1]) {
     const families: string[] = [];
@@ -572,10 +597,7 @@ function extractWezTermFonts(data: string): {
   }
 
   // 2. wezterm.font { family = "JetBrains Mono", weight = "Medium" } or wezterm.font({ ... })
-  const tableMatch =
-    /(?:config\.)?font\s*=\s*wezterm\.font\s*\(?\s*\{([\s\S]*?)\}\s*\)?/m.exec(
-      data,
-    );
+  const tableMatch = /^wezterm\.font\s*\(?\s*\{([\s\S]*?)\}\s*\)?/.exec(font);
 
   if (tableMatch?.[1]) {
     const family = /family\s*=\s*["']([^"'\n]+)["']/.exec(tableMatch[1])?.[1];
@@ -586,8 +608,8 @@ function extractWezTermFonts(data: string): {
 
   // 3. wezterm.font("JetBrains Mono") or wezterm.font("JetBrains Mono", { weight = "Medium" })
   const simpleMatch =
-    /(?:config\.)?font\s*=\s*wezterm\.font\s*\(?\s*["']([^"'\n]+)["'](?:\s*,\s*\{([^}]*)\})?/m.exec(
-      data,
+    /^wezterm\.font\s*\(?\s*["']([^"'\n]+)["'](?:\s*,\s*\{([^}]*)\})?/.exec(
+      font,
     );
 
   if (simpleMatch?.[1]) {
@@ -742,31 +764,24 @@ function readWindowsScheme(
 ): Record<string, string> | undefined {
   const out: Record<string, string> = {};
 
+  function applyColors(source: Record<string, unknown>) {
+    for (const key of ANSI) setColor(out, key, source[key]);
+    setColor(out, 'magenta', source.purple);
+    setColor(out, 'brightMagenta', source.brightPurple);
+    for (const key of ['foreground', 'background', 'selectionBackground'])
+      setColor(out, key, source[key]);
+    setColor(out, 'cursor', source.cursorColor);
+  }
+
   if (typeof name === 'string') {
     const builtIn = namedTheme(name);
     if (builtIn) Object.assign(out, builtIn);
     const custom = schemes.find(s => s.name === name);
 
-    if (custom) {
-      for (const key of [
-        ...ANSI,
-        'foreground',
-        'background',
-        'selectionBackground',
-      ])
-        setColor(out, key, custom[key]);
-      setColor(out, 'cursor', custom.cursorColor);
-    }
+    if (custom) applyColors(custom);
   }
 
-  for (const key of [
-    ...ANSI,
-    'foreground',
-    'background',
-    'selectionBackground',
-  ])
-    setColor(out, key, overrides[key]);
-  setColor(out, 'cursor', overrides.cursorColor);
+  applyColors(overrides);
 
   return Object.keys(out).length ? out : undefined;
 }
@@ -832,8 +847,15 @@ export async function readWindowsTerminal(
 
   const darkColors = readWindowsScheme(darkName, schemes, settings);
   if (darkColors) result.colors = darkColors;
-  const lightColors = readWindowsScheme(lightName, schemes, settings);
-  if (lightColors && lightName !== darkName) result.lightColors = lightColors;
+
+  if (
+    typeof lightName === 'string' &&
+    lightName.trim() &&
+    lightName !== darkName
+  ) {
+    const lightColors = readWindowsScheme(lightName, schemes, settings);
+    if (lightColors) result.lightColors = lightColors;
+  }
 
   return {
     appearance: result,

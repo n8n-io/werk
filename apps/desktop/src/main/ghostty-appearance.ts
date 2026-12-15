@@ -122,7 +122,8 @@ async function loadGhosttyConfigText(
   let maxMtime = file.mtimeMs;
   if (depth >= 2) return {text: file.text, mtimeMs: maxMtime};
 
-  const parts: string[] = [];
+  // Ghostty reads all the settings in this file before it reads the included files.
+  const parts = [file.text];
 
   for (const line of file.text.split('\n')) {
     const split = line.indexOf('=');
@@ -156,11 +157,7 @@ async function loadGhosttyConfigText(
         maxMtime = Math.max(maxMtime, included.mtimeMs);
         parts.push(included.text);
       }
-
-      continue;
     }
-
-    parts.push(line);
   }
 
   return {text: parts.join('\n'), mtimeMs: maxMtime};
@@ -264,13 +261,13 @@ export async function readGhosttyAppearance(
   return detected ? detected.appearance : null;
 }
 
-/** Ghostty's built-in defaults applied only when the user actually syncs from Ghostty without setting colors. */
+/** Keep the Ghostty colors for keys that the profile does not set. */
 export function withGhosttyDefaults(
   appearance: TerminalAppearance,
 ): TerminalAppearance {
   return {
-    colors: {...GHOSTTY_DARK},
     ...appearance,
+    colors: {...GHOSTTY_DARK, ...appearance.colors},
   };
 }
 

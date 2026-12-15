@@ -1,6 +1,11 @@
 import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
 import {RefreshCwIcon} from 'lucide-react';
-import {type ReactElement, useMemo, useState} from 'react';
+import {
+  type ReactElement,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import {
   SearchSelect,
@@ -23,7 +28,7 @@ import {
   useTerminalCatalog,
   useTerminalSettings,
 } from '@/lib/terminal-settings';
-import {getColorMode} from '@/lib/theme';
+import {getColorMode, subscribeTheme} from '@/lib/theme';
 
 import {
   isLightTerminal,
@@ -120,7 +125,7 @@ export function TerminalThemes(): ReactElement {
     useTerminalSettings();
 
   const catalog = useTerminalCatalog();
-  const mode = getColorMode();
+  const mode = useSyncExternalStore(subscribeTheme, getColorMode);
   const source = activeTerminalSource();
   const [refreshing, setRefreshing] = useState(false);
   const hasLocal = Boolean(local()?.terminalAppearance);

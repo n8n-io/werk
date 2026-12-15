@@ -17,6 +17,7 @@ import {
   parseCssLineHeightPx,
 } from '../src/renderer/src/lib/code-style.ts';
 import {
+  applyTerminalDefaults,
   getTerminalSettings,
   resetTerminalSettings,
   setTerminalSettings,
@@ -118,6 +119,12 @@ test('setTerminalSettings clamps on write and keeps in-memory state when storage
   const inMemory = getTerminalSettings();
   assert.equal(inMemory.fontSize, 16);
   assert.equal(inMemory.cursorStyle, 'bar');
+  applyTerminalDefaults({source: 'Ghostty', paddingX: 8});
+  assert.equal(getTerminalSettings().fontSize, 16);
+  assert.equal(getTerminalSettings().paddingX, 8);
+  resetTerminalSettings();
+  applyTerminalDefaults(null);
+  assert.equal(getTerminalSettings().fontSize, null);
 
   failWrites = false;
   resetTerminalSettings();

@@ -4,7 +4,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
 
-import {readGhosttyAppearance} from '../src/main/ghostty-appearance.ts';
+import {
+  readGhosttyAppearance,
+  withGhosttyDefaults,
+} from '../src/main/ghostty-appearance.ts';
 import {terminalOptions} from '../src/renderer/src/features/terminal/xterm-style.ts';
 import {
   applyTerminalDefaults,
@@ -14,7 +17,9 @@ import {
   normalizeTerminalSettings,
   resetTerminalSettings,
   setTerminalSettings,
+  subscribeTerminalSettings,
 } from '../src/renderer/src/lib/terminal-settings.ts';
+import {GHOSTTY_DARK} from '../src/shared/terminal-themes.ts';
 
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'loop-ghostty-'));
@@ -147,6 +152,22 @@ test('merge Ghostty files, safe config-file includes, font stacks, light/dark th
   });
 });
 
+test('Ghostty reads includes last and keeps the other default colors', async t => {
+  const {dir, read} = fixture(t);
+  writeFileSync(
+    join(dir, 'config'),
+    'config-file = colors\nbackground = #000000',
+  );
+
+  writeFileSync(join(dir, 'colors'), 'background = #222222');
+  const profile = await read();
+  assert.ok(profile);
+  assert.deepEqual(withGhosttyDefaults(profile).colors, {
+    ...GHOSTTY_DARK,
+    background: '#222222',
+  });
+});
+
 test('ignore unsupported fields, invalid values and paths outside theme/config folders', async t => {
   const {dir, read} = fixture(t);
   writeFileSync(join(dir, '..', 'secret'), 'foreground = #abad1d');
@@ -248,6 +269,7 @@ test('switch between detected terminals cleanly without leaking stale fields or 
   assert.equal(getTerminalSettings().macOptionIsMeta, false);
 
   assert.deepEqual(JSON.parse(store.get('rokura:terminal-settings') ?? '{}'), {
+    version: 2,
     syncSource: 'Ghostty',
     fontFamily: 'My Override',
     scrollback: 5000,
@@ -261,8 +283,110 @@ test('switch between detected terminals cleanly without leaking stale fields or 
   assert.equal(getTerminalSettings().fontFamily, 'My Override');
 
   resetTerminalSettings();
-  assert.ok(isDefaultTerminalSettings(getTerminalSettings()));
+  assert.ok(isDefaultTerminalSettings());
   assert.equal(getTerminalSettings().syncSource, 'auto');
+});
+
+test('a manual choice survives a matching profile and edits before profile discovery', t => {
+  mockLocalStorage(t);
+  const ghostty = {source: 'Ghostty', cursorStyle: 'bar'} as const;
+  applyTerminalDefaults(ghostty);
+  setTerminalSettings({cursorStyle: 'block'});
+  setTerminalSettings({syncSource: 'none'});
+  setTerminalSettings({syncSource: 'auto'});
+  assert.equal(getTerminalSettings().cursorStyle, 'block');
+  applyTerminalDefaults(null);
+  setTerminalSettings({fontSize: 17});
+  applyTerminalDefaults(ghostty);
+  assert.equal(getTerminalSettings().cursorStyle, 'block');
+  setTerminalSettings({cursorStyle: 'bar'});
+  assert.deepEqual(getExplicitTerminalSettings(), {fontSize: 17});
+});
+
+test('eight explicit settings survive a read from another window', t => {
+  const store = mockLocalStorage(t);
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const target = new EventTarget();
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: target,
+  });
+
+  let notifications = 0;
+  const off = subscribeTerminalSettings(() => notifications++);
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+
+  const choices = {
+    fontFamily: '',
+    fontSize: null,
+    lineHeight: null,
+    ligatures: true,
+    scrollback: 10000,
+    macOptionIsMeta: true,
+    cursorStyle: 'block',
+    cursorBlink: true,
+  } as const;
+
+  applyTerminalDefaults({
+    source: 'Ghostty',
+    fontFamily: 'Menlo',
+    fontSize: 15,
+    lineHeight: 1.2,
+    ligatures: false,
+    scrollback: 5000,
+    macOptionIsMeta: false,
+    cursorStyle: 'bar',
+    cursorBlink: false,
+  });
+
+  setTerminalSettings(choices);
+  const key = 'rokura:terminal-settings';
+  const saved = store.get(key);
+  assert.ok(saved);
+  resetTerminalSettings();
+  store.set(key, saved);
+  notifications = 0;
+  const notify = (key: string | null) =>
+    target.dispatchEvent(Object.assign(new Event('storage'), {key}));
+
+  notify('unrelated');
+  assert.equal(notifications, 0);
+  notify(key);
+  assert.equal(notifications, 1);
+  assert.deepEqual(getExplicitTerminalSettings(), choices);
+  store.clear();
+  notify(null);
+  assert.equal(notifications, 2);
+  assert.equal(getTerminalSettings().cursorStyle, 'bar');
+  off();
+  notify(key);
+  assert.equal(notifications, 2);
+});
+
+test('invalid saved settings cannot supply a font object or an imported palette', t => {
+  const store = mockLocalStorage(t);
+  store.set(
+    'rokura:terminal-settings',
+    JSON.stringify({
+      version: 2,
+      fontFamily: {name: 'Menlo'},
+      fontSize: 500,
+      colors: {red: '#123456'},
+      lightColors: {green: '#ff00ff'},
+    }),
+  );
+
+  applyTerminalDefaults({source: 'Ghostty', colors: {red: '#abcdef'}});
+  assert.deepEqual(getExplicitTerminalSettings(), {
+    fontFamily: '',
+    fontSize: 24,
+  });
+
+  assert.deepEqual(getTerminalSettings().colors, {red: '#abcdef'});
+  assert.equal(getTerminalSettings().lightColors, null);
 });
 
 test('existing terminal preferences survive and preserve fractional font sizes', () => {

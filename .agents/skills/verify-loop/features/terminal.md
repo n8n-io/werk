@@ -40,3 +40,8 @@ To test a custom Ghostty profile, set `XDG_CONFIG_HOME` to a temporary directory
 for launch. Put the test settings in `ghostty/config.ghostty` in that directory.
 Use `call terminalAppearance` to check which settings Loop read. On macOS,
 the Ghostty configuration in Application Support can override these values.
+
+To check that a manual choice persists, use a Ghostty profile with `cursor-style = bar`.
+Select **Block** in **Cursor style**. Change **Sync with terminal** to **None** and
+then back to **Automatic**. Refresh the profile and reload the window. Check that
+**Block** is still selected. Use **Reset** and check that the cursor changes to **Bar**.

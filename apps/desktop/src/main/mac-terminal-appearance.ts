@@ -110,12 +110,14 @@ function run([path, app, requested, ansi]) {
     const b = value(color, 'Blue Component');
     if (![r, g, b].every(Number.isFinite)) return null;
     const space = value(color, 'Color Space');
-    if (space === 'P3') {
-      const p3 = $.NSColor.colorWithDisplayP3RedGreenBlueAlpha(r, g, b, 1);
-      const srgb = p3.colorUsingColorSpace($.NSColorSpace.sRGBColorSpace);
-      if (!srgb.isNil()) return toHex([srgb.redComponent, srgb.greenComponent, srgb.blueComponent]);
-    }
-    return toHex([r, g, b]);
+    if (space === 'sRGB') return toHex([r, g, b]);
+    // iTerm2 uses calibrated RGB if the profile does not specify a color space.
+    const source = space === 'P3'
+      ? $.NSColor.colorWithDisplayP3RedGreenBlueAlpha(r, g, b, 1)
+      : $.NSColor.colorWithCalibratedRedGreenBlueAlpha(r, g, b, 1);
+    const srgb = source.colorUsingColorSpace($.NSColorSpace.sRGBColorSpace);
+    if (srgb.isNil()) return null;
+    return toHex([srgb.redComponent, srgb.greenComponent, srgb.blueComponent]);
   }
 
   function readAppleColor(appleKey) {
