@@ -175,7 +175,7 @@ function memoryHost() {
     startThreadsIn: 'checkout',
     autoPullDefaultBranch: false,
     worktreeCopy: ['.env*'],
-    featureFlags: {cloud: false, board: false, scriptMode: false},
+    featureFlags: {cloud: false, board: false, scriptMode: false, todos: false},
     archiveRetentionDays: 3,
     turnHistoryMB: 50,
     maxSteps: 200,
