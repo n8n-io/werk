@@ -74,7 +74,7 @@ const pick = (...names: ToolName[]): Tools =>
   Object.fromEntries(names.map(n => [n, tools[n]]));
 
 const SUBAGENT_INTRO =
-  "You are an n8n Loop subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
+  "You are an n8n Loop subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get. Stay within your assignment. Do not repeat work the main agent or another subagent has already covered.";
 
 const GENERAL_AGENT = 'general';
 export const DEFAULT_SUBAGENT_MAX_STEPS = 200;
@@ -390,6 +390,7 @@ const FULL_AGENT_LINES = `- Don't use it for what one read or search answers, or
 const section = (
   changes: string,
 ) => `${SPAWN_AGENT} hands a task to a subagent that works in its own context and returns only its report, which keeps this conversation small. Several calls in one reply run in parallel.
+- Unless the user asks for subagents, try independent tool calls in parallel before you delegate. Give each subagent a distinct task and avoid repeating its work.
 - Use it for open-ended exploration across many files, or many records in a connected service ("how does X work", "find everything that uses Y", "what was decided about Z"), and for several independent questions at once.
 - It costs far more than doing the work yourself: a subagent starts from nothing, rereads the project and makes its own model calls, often several times the tokens of a direct search or read. Spawn one only when it saves this conversation a lot of reading, or lets independent work run in parallel.
 ${changes}
