@@ -1254,7 +1254,7 @@ async function oauthSetup(onOpen?: () => void) {
     );
   };
 
-  return {oauth, auth, service, opened, finishInBrowser};
+  return {oauth, auth, globalFile, service, opened, finishInBrowser};
 }
 
 const cancelGated = (service: McpService) =>
@@ -1277,9 +1277,15 @@ test('cancelling a sign-in waiting for the browser returns the server to needs-a
 });
 
 test('cancelling when no sign-in is running changes nothing', async () => {
-  const {service} = await oauthSetup();
+  const {oauth, auth, globalFile, service} = await oauthSetup();
+  const stored = () => ({
+    auth: auth.get(authKey(oauth.url)),
+    config: readFileSync(globalFile, 'utf8'),
+  });
+
+  const before = stored();
   await cancelGated(service);
-  assert.notEqual(service.server('gated')?.state, 'authorizing');
+  assert.deepEqual(stored(), before);
 });
 
 test('cancelling before the sign-in page opens saves nothing and never opens it', async () => {
