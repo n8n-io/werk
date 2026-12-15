@@ -37,7 +37,7 @@ export type Scenario = (typeof scenarios)[number];
 type Id = Scenario['id'];
 export type Arm = 'baseline' | 'recovery' | 'prompt';
 
-export interface Trace {
+interface Trace {
   reads: string[];
   writes: number;
   created: number;

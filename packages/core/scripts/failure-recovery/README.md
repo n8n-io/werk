@@ -42,6 +42,8 @@ The test uses the real Loop session, deferred tool catalog and approval path. A 
 
 The scorer requires a completed turn, the expected sequence of codes or `UNKNOWN`, and the expected service state. It ignores other prose. It checks successful reads and rejects duplicate writes. The offline report checks that each expected result occurs once. It recalculates scores and sums costs from the call records.
 
+If a trial ends before the provider reports usage, it counts as a failure. The report shows `null` for cost estimates that include that trial.
+
 ### Recovery rules
 
 - Retry an approved read only after a typed transport failure. Ignore numbers in tool text. Wait 200 ms and 400 ms, or use the service delay up to one second. Stop after two retries per call or three extra read attempts in the turn. Stop if the user cancels the turn or sends another instruction.

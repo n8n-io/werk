@@ -26,7 +26,8 @@ function load(folder: string, model: string, arms: Arm[]): Trial[] {
       assert.equal(row.model, model);
       assert.equal(row.group, s.group);
       assert.equal(row.steps, s.group === 'short' ? 3 : 10);
-      assert.ok(row.calls.length > 0 && row.cost > 0);
+      if (row.status === 'completed')
+        assert.ok(row.calls.length > 0 && row.cost > 0);
       assert.equal(
         row.cost,
         row.calls.reduce((sum, c) => sum + c.cost, 0),
@@ -46,6 +47,7 @@ function metrics(rows: Trial[]) {
     rows.reduce((n, r) => n + value(r), 0);
 
   const correct = rows.filter(r => r.score.pass).length;
+  const priced = rows.every(r => r.calls.length > 0);
   const cost = sum(r => r.cost);
   const durations = rows.map(r => r.ms).sort((a, b) => a - b);
 
@@ -63,8 +65,8 @@ function metrics(rows: Trial[]) {
     blocked: sum(r => r.record.blocked),
     p50ms: durations[Math.ceil(durations.length / 2) - 1],
     p95ms: durations[Math.ceil(durations.length * 0.95) - 1],
-    usd: Number(cost.toFixed(6)),
-    usdPerPass: correct ? Number((cost / correct).toFixed(6)) : null,
+    usd: priced ? Number(cost.toFixed(6)) : null,
+    usdPerPass: priced && correct ? Number((cost / correct).toFixed(6)) : null,
   };
 }
 

@@ -1,15 +1,56 @@
 import assert from 'node:assert/strict';
-import {rmSync} from 'node:fs';
+import {rmSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {test} from 'node:test';
 
 import {
   Recovery,
   TransportFailure,
 } from '../../scripts/failure-recovery/recovery.ts';
-import {fixture, grade} from '../../scripts/failure-recovery/scenarios.ts';
+import {report} from '../../scripts/failure-recovery/report.ts';
+import {
+  fixture,
+  grade,
+  scenarios,
+} from '../../scripts/failure-recovery/scenarios.ts';
 import {tempSandbox} from '../helpers.ts';
 
 const ctx = {signal: new AbortController().signal};
+
+test('report failed trials without usage and keep their cost unknown', t => {
+  const {dir} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const rows = scenarios
+    .filter(s => s.group === 'read')
+    .map(s => ({
+      ...s,
+      model: 'test',
+      arm: 'prompt',
+      steps: 10,
+      status: 'failed',
+      text: '',
+      record: fixture(s, 'prompt').trace(),
+      score: {pass: false},
+      ms: 10,
+      calls: [],
+      cost: 0,
+    }));
+
+  const save = (): void =>
+    writeFileSync(
+      join(dir, 'test.jsonl'),
+      rows.map(r => JSON.stringify(r)).join('\n'),
+    );
+
+  save();
+  const result = report(dir, ['test'], ['prompt']);
+  assert.equal(result.misses.length, rows.length);
+  assert.equal(result.total.correct, 0);
+  assert.equal(result.total.usd, null);
+  for (const row of rows) row.status = 'completed';
+  save();
+  assert.throws(() => report(dir, ['test'], ['prompt']), assert.AssertionError);
+});
 
 const timeout = async (): Promise<never> => {
   throw new TransportFailure(504, 'Gateway timeout');
