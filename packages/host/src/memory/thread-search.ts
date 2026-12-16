@@ -3,16 +3,6 @@ import type {ThreadSearchHit} from '@n8n-loop/core';
 import type {Storage} from '../data/storage';
 import type {WorkspaceStore} from '../stores/workspace-store';
 
-// A host serves one account. Team access requires an explicit grant.
-export const ACCOUNT_VISIBILITIES = ['private', 'org'] as const;
-
-export function canReadThread(
-  visibility: string | undefined,
-  allowed: readonly string[] = ACCOUNT_VISIBILITIES,
-): boolean {
-  return allowed.includes(visibility ?? 'private');
-}
-
 export interface SearchThreadsQuery {
   query?: string;
   project?: string;
@@ -21,7 +11,7 @@ export interface SearchThreadsQuery {
   limit?: number;
   /** Optional caller ACL tags (e.g. `['org', 'team:coreex-staff']`). When provided with `threadVisibility`, restricts hits to permitted threads. */
   visibilities?: readonly string[];
-  /** Optional resolver for stores that keep the tags separately. */
+  /** Optional resolver returning a thread's ACL tag (default `'org'`). */
   threadVisibility?: (threadId: string) => string | undefined;
 }
 
@@ -42,19 +32,17 @@ export async function searchThreads(
   const projectNeedle = input.project?.trim().toLowerCase();
 
   const projectNames = new Map(store.projects.map(p => [p.id, p.name]));
+  const allowedVis = input.visibilities ? new Set(input.visibilities) : null;
 
   const candidates = store.threads.filter(t => {
     if (t.id === currentThreadId) return false;
     if (sinceMs !== undefined && t.updatedAt < sinceMs) return false;
     if (untilMs !== undefined && t.updatedAt > untilMs) return false;
 
-    if (
-      !canReadThread(
-        input.threadVisibility?.(t.id) ?? t.visibility,
-        input.visibilities,
-      )
-    )
-      return false;
+    if (allowedVis && input.threadVisibility) {
+      const vis = input.threadVisibility(t.id) ?? 'org';
+      if (!allowedVis.has(vis)) return false;
+    }
 
     if (projectNeedle) {
       const name = (projectNames.get(t.projectId) ?? '').toLowerCase();
@@ -138,10 +126,6 @@ export async function searchThreads(
     .slice(0, limit)
     .map(([threadId, info]) => {
       const thread = byId.get(threadId)!;
-      const revised = thread.memoryRevised;
-      const withdrawn =
-        revised &&
-        (revised === true || !info.turn || revised.includes(info.turn));
 
       return {
         threadId: thread.id,
@@ -149,9 +133,7 @@ export async function searchThreads(
         project: projectNames.get(thread.projectId),
         updatedAt: formatDate(thread.updatedAt),
         ...(info.turn !== undefined ? {turn: info.turn} : {}),
-        snippet: withdrawn
-          ? 'A memory from this thread changed or was removed. Check the current entry.'
-          : info.snippet,
+        snippet: info.snippet,
       };
     });
 }

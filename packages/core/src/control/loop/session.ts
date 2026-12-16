@@ -313,7 +313,7 @@ export class Session {
   }
 
   /** Entry point for all client messages, regardless of transport. */
-  async handle(raw: unknown, author?: 'user'): Promise<void> {
+  async handle(raw: unknown): Promise<void> {
     const msg = ClientMsg.parse(raw);
 
     switch (msg.type) {
@@ -323,7 +323,6 @@ export class Session {
           msg.attachments ?? [],
           msg.intent,
           msg.edited,
-          author,
         );
 
         return;
@@ -352,17 +351,13 @@ export class Session {
   }
 
   /** Runs one turn and resolves with how it ended. Aborting `signal` cancels it. */
-  async run(
-    text: string,
-    signal?: AbortSignal,
-    author?: 'user',
-  ): Promise<TurnResult> {
+  async run(text: string, signal?: AbortSignal): Promise<TurnResult> {
     if (signal?.aborted) throw new Error('Cancelled before it started');
     const onAbort = () => this.cancel();
     signal?.addEventListener('abort', onAbort, {once: true});
 
     try {
-      return await this.runTurn(text, [], undefined, undefined, author);
+      return await this.runTurn(text, []);
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }
@@ -624,7 +619,6 @@ export class Session {
     attachments: Attachment[],
     intent?: MessageIntent,
     edited?: true,
-    author?: 'user',
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -736,7 +730,6 @@ export class Session {
         turnStart,
         resumed,
         intent ? undefined : text,
-        !intent && !this.opts.parentPolicy ? author : undefined,
       );
 
       // Saying what memory brought up is not the agent saying or doing anything: the turn can still be taken back.
@@ -1183,7 +1176,6 @@ export class Session {
     index: number,
     fresh = false,
     text?: string,
-    author?: 'user',
   ): Promise<ContextSection[]> {
     // After a resume, the model no longer sees where it was first told, so it's told everything again.
     const before = fresh
@@ -1197,7 +1189,7 @@ export class Session {
       this.collectNotes(
         'turn',
         undefined,
-        text === undefined ? {} : {text, author},
+        text === undefined ? {} : {text},
         !before,
       ),
       buildContext(

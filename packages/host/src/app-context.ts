@@ -75,7 +75,6 @@ import {
   projectMemoryScopes,
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
-import {ACCOUNT_VISIBILITIES} from './memory/thread-search';
 import {resolveRuntime} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
@@ -527,9 +526,7 @@ export class AppContext {
       this.threadRepos(threadId),
     );
 
-    const visibilities = this.env.memoryVisibilities ?? ACCOUNT_VISIBILITIES;
     this.threads = new ThreadRegistry({
-      visibilities,
       settings,
       store,
       runtime: (projectId, threadId) => this.runtime(projectId, threadId),
@@ -541,7 +538,6 @@ export class AppContext {
             : longTermForObserver(
                 this.memory,
                 projectMemoryScopes(store, projectId),
-                visibilities,
               ),
         durable: () => {},
         sessionSummary: (projectId, threadId, title, observations) => {
@@ -560,7 +556,7 @@ export class AppContext {
               externalId: threadId,
               title: title || 'Untitled session',
               body: summaryBody,
-              visibility: store.thread(threadId)?.visibility ?? 'private',
+              visibility: 'private',
               occurredAt: Date.now(),
               metadata: {projectId},
             })
@@ -1110,7 +1106,7 @@ export class AppContext {
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
-    {text, author, attachments, intent, edited}: OutgoingMessage,
+    {text, attachments, intent, edited}: OutgoingMessage,
   ): Promise<void> {
     if (this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
@@ -1177,16 +1173,13 @@ export class AppContext {
         observer: createTelemetryAiObserver(this.telemetry),
       },
       () =>
-        session.handle(
-          {
-            type: 'session.message',
-            text,
-            attachments,
-            ...(intent ? {intent} : {}),
-            ...(edited ? {edited: true} : {}),
-          },
-          author,
-        ),
+        session.handle({
+          type: 'session.message',
+          text,
+          attachments,
+          ...(intent ? {intent} : {}),
+          ...(edited ? {edited: true} : {}),
+        }),
     )
       // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
       .catch((err: Error) => {

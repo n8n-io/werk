@@ -142,7 +142,6 @@ export const AppProposal = z.discriminatedUnion('domain', [
     scope: MemoryScope,
     change: MemoryChange,
     origin: MemoryOrigin,
-    version: z.number().int().positive().optional(),
     /** Why it's worth remembering. */
     reason: z.string().max(1000).optional(),
     /** The entry's text now, for changes to one, so the card can show before and after. */

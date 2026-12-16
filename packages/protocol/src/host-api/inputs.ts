@@ -146,8 +146,6 @@ export type AttachmentInput = z.infer<typeof AttachmentInput>;
 export const MessageInput = z
   .strictObject({
     text: text(200_000),
-    /** Set only at direct input, before any generated text is added. */
-    author: z.literal('user').optional(),
     attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
     intent: MessageIntent.optional(),
     /** When starting a blank thread in the main checkout, make a new worktree from the default branch and start there. */
@@ -170,8 +168,6 @@ export const StartThreadInput = z
     /** The id to give it, so the client can follow its events from the first one; a new one when absent. */
     id: Id.optional(),
     text: text(200_000),
-    /** Set only at direct input, before any generated text is added. */
-    author: z.literal('user').optional(),
     attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
     /** An enabled model, by name or id. */
     model: text(200).optional(),
@@ -190,8 +186,6 @@ export type StartThreadInput = z.infer<typeof StartThreadInput>;
 export const QueueMessageInput = z
   .strictObject({
     text: text(200_000),
-    /** Set only at direct input, before any generated text is added. */
-    author: z.literal('user').optional(),
     attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
     intent: MessageIntent.optional(),
     /** Overrides `messageWhileRunning` (and the bot steer default) for this message. */

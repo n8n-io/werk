@@ -17,7 +17,6 @@ import {
 } from '../../skills/learned.ts';
 import {frontmatter} from '../../skills/skills.ts';
 import {memoryEntryLine} from '../memory/entry-line.ts';
-import {canRecall} from '../memory/long-term.ts';
 import type {MemoryModel} from '../memory/types.ts';
 import {withUsage} from '../models/usage/meter.ts';
 import {CHECK_SYSTEM, CREATE_SYSTEM, IMPROVE_SYSTEM} from './prompts.ts';
@@ -377,14 +376,7 @@ async function create(
   if (!memory || names.length >= LEARNED_LIMITS.skills) return [];
   const entries: MemoryEntry[] = (
     await memory.store.find({scopes: [memory.scope], limit: 200})
-  ).filter(
-    e =>
-      e.status === 'active' &&
-      e.kind !== 'goal' &&
-      !e.pinned &&
-      !e.supersededBy &&
-      canRecall(e),
-  );
+  ).filter(e => e.status === 'active' && e.kind !== 'goal');
 
   if (entries.length < CREATE_MIN_ENTRIES) return [];
   const learned = await Promise.all(

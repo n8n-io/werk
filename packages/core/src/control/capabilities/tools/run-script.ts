@@ -419,11 +419,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             }
 
             if (auth.approved) {
-              nestedCtx = {
-                ...baseCtx,
-                approved: auth.approved,
-                confirmed: auth.confirmed,
-              };
+              nestedCtx = {...baseCtx, approved: auth.approved};
             }
           } else if (
             requireWriteAuth ||
@@ -490,11 +486,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             }
 
             if (auth.approved) {
-              nestedCtx = {
-                ...scriptCtx,
-                approved: auth.approved,
-                confirmed: auth.confirmed,
-              };
+              nestedCtx = {...scriptCtx, approved: auth.approved};
             }
           } else if (tool.policy.approval || !tool.policy.readOnly) {
             throw new Error(

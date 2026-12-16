@@ -34,10 +34,6 @@ export interface StoredCloud {
 /** A thread as the host works with it; where it works is always set (see StoredThreadMeta for the file). */
 export interface ThreadMeta {
   id: string;
-  /** The SQL views also treat an absent tag as private. */
-  visibility?: string;
-  /** Hide snippets from corrected turns. Older records may have no turn number. */
-  memoryRevised?: true | number[];
   projectId: string;
   /** The worktree the thread works in; null for Local, the project's own folders. */
   worktreeId: string | null;

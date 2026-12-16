@@ -26,7 +26,6 @@ import {
   buildOrTsQuery,
   computeMessageTurnNumbers,
   extractMessageSearchText,
-  rankExcerpts,
   type ThreadSearchHit,
   type ThreadSearchOptions,
 } from './search-text';
@@ -1708,31 +1707,20 @@ export class PgThreadLog implements ThreadLog {
     };
 
     const strict = await run("websearch_to_tsquery('english', $2)", query, 0);
-    // Only broaden a successful search when repeated passages crowd out other sources.
-    if (strict.length && !rankExcerpts(strict, true)) return strict;
-    if (/"|(?:^|\s)(?:or(?=\s|$)|-\S)/i.test(query)) return strict;
+    if (strict.length > 0) return strict;
 
     const orQuery = buildOrTsQuery(query);
-    if (!orQuery) return strict;
+    if (!orQuery) return [];
 
     // Require >= 2 matching terms (or high rank) on OR fallback so a single generic token like "project"
     // doesn't return unrelated threads for nonexistent codenames.
     const rawTerms = orQuery.split(' | ');
 
     if (rawTerms.length >= 2) {
-      const partial = await runOrMinTerms(rawTerms, 2);
-      const exact = new Set(strict.map(hit => hit.threadId));
-      const extra = partial.filter(hit => !exact.has(hit.threadId));
-      rankExcerpts(extra);
-
-      return [...strict, ...extra]
-        .sort((a, b) => b.rank - a.rank)
-        .slice(0, limit);
+      return runOrMinTerms(rawTerms, 2);
     }
 
-    return strict.length
-      ? strict
-      : run("to_tsquery('english', $2)", orQuery, 0.05);
+    return run("to_tsquery('english', $2)", orQuery, 0.05);
   }
 
   /**

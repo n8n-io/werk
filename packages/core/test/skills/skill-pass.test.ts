@@ -115,7 +115,6 @@ function memory(entries: Partial<MemoryEntry>[] = []) {
             id: `m${i}`,
             topic: 'general',
             status: 'active',
-            confirmed: true,
             ...e,
           }) as MemoryEntry,
       ),
@@ -294,29 +293,6 @@ test('a procedure spread over memory entries becomes a skill, and the entries it
       ['m2', 'stale'],
     ],
   );
-});
-
-test('unconfirmed claims and pinned rules cannot supply a learned skill', async () => {
-  const {m, memoryModel} = model([]);
-  const mem = memory([
-    {text: 'Step one'},
-    {text: 'Step two'},
-    {text: 'Step three'},
-    {text: 'Step four'},
-    {text: 'Indirect claim', confirmed: false},
-    {text: 'Legacy claim', confirmed: undefined},
-    {text: 'Pinned rule', pinned: true},
-  ]);
-
-  await skillPass({
-    store: fakeStore(),
-    model: memoryModel,
-    runId: 'r',
-    memory: mem,
-  });
-
-  assert.equal(m.doGenerateCalls.length, 0);
-  assert.deepEqual(mem.applied, []);
 });
 
 test('with nothing to fold and no corrections, no model is called', async () => {

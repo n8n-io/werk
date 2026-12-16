@@ -43,7 +43,6 @@ export function projectMemoryScopes(
 export async function longTermForObserver(
   memory: MemoryStore,
   scopes: ProjectMemoryScopes,
-  visibilities: readonly string[],
 ): Promise<string> {
   const all: MemoryScope[] = [
     {kind: 'user'},
@@ -55,11 +54,7 @@ export async function longTermForObserver(
     await Promise.all(
       all.map(async scope => ({
         title: memoryScopeKey(scope),
-        entries: await memory.find({
-          scopes: [scope],
-          visibilities: [...visibilities],
-          limit: 200,
-        }),
+        entries: await memory.find({scopes: [scope], limit: 200}),
       })),
     ),
   );

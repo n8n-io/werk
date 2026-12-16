@@ -368,7 +368,6 @@ export class ToolRunner {
       }
 
       if (auth.approved) runCtx.approved = auth.approved;
-      if (auth.confirmed) runCtx.confirmed = true;
 
       return finish(
         await chain(

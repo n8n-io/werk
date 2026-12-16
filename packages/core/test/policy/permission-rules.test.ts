@@ -80,10 +80,7 @@ test('suggestions: a prefix for ordinary commands, the exact text for dangerous 
 
 test('memory rules are offered and matched per kind of memory', () => {
   const remember = (
-    scope:
-      | {kind: 'user'}
-      | {kind: 'repo'; remote: string}
-      | {kind: 'system'; name: string},
+    scope: {kind: 'user'} | {kind: 'repo'; remote: string},
   ) => ({
     kind: 'app' as const,
     proposal: {
@@ -118,15 +115,6 @@ test('memory rules are offered and matched per kind of memory', () => {
   ];
 
   assert.equal(checkRules(project, repo), 'allow');
-  const system = remember({kind: 'system', name: 'reports'});
-  assert.equal(checkRules(project, system), null);
-  assert.equal(
-    checkRules(
-      project.map(r => ({...r, decision: 'deny'})),
-      system,
-    ),
-    'deny',
-  );
 
   const any: PermissionRule[] = [
     {decision: 'allow', match: {kind: 'app', domain: 'memory'}},

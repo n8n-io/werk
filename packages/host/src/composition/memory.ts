@@ -93,17 +93,7 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     },
   });
 
-  memory.watch(revisions => {
-    for (const {threadId, turn} of revisions) {
-      const previous = store.thread(threadId)?.memoryRevised ?? [];
-      if (previous === true || (turn && previous.includes(turn))) continue;
-      store.threadIndex.update(threadId, {
-        memoryRevised: turn ? [...previous, turn] : true,
-      });
-    }
-
-    push('memoryChanged', null);
-  });
+  memory.watch(() => push('memoryChanged', null));
 
   const memoryWatch = await MemoryWatch.open({
     dataDir: env.dataDir,

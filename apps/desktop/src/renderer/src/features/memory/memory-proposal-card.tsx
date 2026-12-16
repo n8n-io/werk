@@ -81,9 +81,6 @@ export function MemoryProposalCard({
   }
 
   const editable = change.kind !== 'remove';
-  const fields = editable ? change.fields : undefined;
-  const source = fields?.evidence?.from;
-  const suggestion = source?.startsWith('tools:') ? source : 'Agent suggestion';
   // Only a new entry can move: user ↔ the project scope it was proposed for (or the project's, when it began as the user's).
   const movable = change.kind === 'add' && proposal.scope.kind !== 'user';
 
@@ -123,8 +120,6 @@ export function MemoryProposalCard({
         {title}
         <span className="type-caption font-normal text-muted-ink">
           · {scopeLabel(toUser ? {kind: 'user'} : proposal.scope)}
-          {' · '}
-          {source === 'user' ? 'Your words' : suggestion}
         </span>
       </div>
       <div className="mx-2 flex flex-col gap-1.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
@@ -143,22 +138,6 @@ export function MemoryProposalCard({
             disabled={busy}
             className="field-sizing-content min-h-6 w-full resize-none bg-transparent type-small font-medium text-ink outline-none placeholder:text-muted-soft disabled:opacity-60"
           />
-        )}
-        {fields?.details?.map(({key, value}) => (
-          <p key={key} className="type-caption text-muted-ink">
-            {key} · {value}
-          </p>
-        ))}
-        {!!fields?.when?.length && (
-          <p className="type-caption text-muted-ink">
-            Applies at {fields.when.join(', ')}
-          </p>
-        )}
-        {fields?.artifact && (
-          <details>
-            <summary>{fields.artifact.name}</summary>
-            <pre className="max-h-48 overflow-auto">{fields.artifact.body}</pre>
-          </details>
         )}
         {proposal.reason && (
           <p className="type-caption text-muted-ink">{proposal.reason}</p>

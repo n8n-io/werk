@@ -17,15 +17,13 @@ import {
   memoryScopeKey,
   MemorySecretError,
   type MemoryStore,
-  memoryVisibility,
-  type MemoryWriteContext,
+  memoryWriter,
   PROPOSAL_TTL_MS,
 } from '@n8n-loop/protocol';
 
 import {FileDocuments, FileEntryLog} from '../data/file-documents';
 import type {DocumentStore, EntryLog} from '../data/storage';
 import type {HostEnv} from '../env';
-import {MemoryUpdates, reviseMemory} from '../memory/revision';
 import {findSecrets} from '../secret-scan';
 
 interface StoredMemory {
@@ -76,9 +74,7 @@ export class JsonMemoryStore implements MemoryStore {
   private readonly logs: EntryLog;
   private data: StoredMemory = empty();
   private version = 0;
-  private readonly writing = new Set<string>();
-  private readonly updates = new MemoryUpdates();
-  readonly watch = this.updates.watch;
+  private readonly listeners = new Set<() => void>();
 
   constructor(
     env: Pick<HostEnv, 'dataDir'>,
@@ -100,11 +96,6 @@ export class JsonMemoryStore implements MemoryStore {
     // Pinned first, then newest: the order without a search, and the tie-break within one.
     const entries = this.data.entries
       .filter(e => keys.has(memoryScopeKey(e.scope)))
-      .filter(
-        e =>
-          !query.visibilities ||
-          query.visibilities.includes(memoryVisibility(e)),
-      )
       .filter(
         e =>
           query.all ||
@@ -131,16 +122,13 @@ export class JsonMemoryStore implements MemoryStore {
     return found.slice(0, query.limit ?? DEFAULT_LIMIT);
   }
 
-  async scopes(
-    visibilities?: readonly string[],
-  ): Promise<{scope: MemoryScope; count: number}[]> {
+  async scopes(): Promise<{scope: MemoryScope; count: number}[]> {
     await this.refresh();
     const now = Date.now();
     const counts = new Map<string, {scope: MemoryScope; count: number}>();
 
     for (const e of this.data.entries) {
       if (e.status !== 'active' || (e.expires && e.expires <= now)) continue;
-      if (visibilities && !visibilities.includes(memoryVisibility(e))) continue;
       const key = memoryScopeKey(e.scope);
       const seen = counts.get(key) ?? {scope: e.scope, count: 0};
       seen.count++;
@@ -179,9 +167,6 @@ export class JsonMemoryStore implements MemoryStore {
     this.check(parsed.scope, parsed.change);
     const proposal: MemoryProposal = {
       ...parsed,
-      ...(parsed.change.kind !== 'add' && {
-        version: (await this.get(parsed.change.entryId))?.version,
-      }),
       id: `mp_${randomUUID()}`,
       createdAt: Date.now(),
       status: 'pending',
@@ -219,11 +204,6 @@ export class JsonMemoryStore implements MemoryStore {
       proposal.origin,
       actor,
       proposal.reason,
-      {
-        origin: proposal.origin,
-        confirmed: actor === 'user',
-        version: proposal.version,
-      },
     );
 
     proposal.status = 'approved';
@@ -248,17 +228,15 @@ export class JsonMemoryStore implements MemoryStore {
     actor: MemoryActor,
     reason?: string,
     source?: string,
-    context?: MemoryWriteContext,
   ): Promise<MemoryEntry | null> {
     await this.refresh();
     const entry = await this.write(
       scope,
       change,
       source ?? actor,
-      context?.origin ?? (actor === 'user' ? 'user' : 'agent'),
+      'user',
       actor,
       reason,
-      context,
     );
 
     await this.save();
@@ -328,11 +306,10 @@ export class JsonMemoryStore implements MemoryStore {
   ): Promise<MemoryEntry | null> {
     await this.refresh();
     const revisions = await this.history(entryId);
-    if (actor !== 'user') throw new Error('Only the user can restore memory.');
     const target = revisions.find(r => r.version === version)?.after;
     if (!target)
       throw new Error('That version of the entry is not in its history.');
-    this.scan(target.text, target.details, target.artifact?.body);
+    this.scan(target.text, target.details);
     const before = this.data.entries.find(e => e.id === entryId) ?? null;
     const latest = Math.max(...revisions.map(r => r.version));
     const entry: MemoryEntry = {
@@ -416,16 +393,11 @@ export class JsonMemoryStore implements MemoryStore {
 
     this.data.entries = next;
 
-    let expired = false;
+    for (const p of this.data.proposals)
+      if (p.status === 'pending' && memoryScopeKey(p.scope) === key)
+        p.scope = to;
 
-    for (const p of this.data.proposals) {
-      if (p.status !== 'pending' || memoryScopeKey(p.scope) !== key) continue;
-      p.status = 'expired';
-      p.decidedAt = now;
-      expired = true;
-    }
-
-    if (moved || expired) await this.save();
+    if (moved) await this.save();
 
     return moved;
   }
@@ -455,9 +427,7 @@ export class JsonMemoryStore implements MemoryStore {
     origin: MemoryOrigin,
     actor: MemoryActor,
     reason?: string,
-    context?: MemoryWriteContext,
   ): Promise<MemoryEntry | null> {
-    const confirmed = context?.confirmed ?? actor === 'user';
     this.check(scope, change);
     const now = Date.now();
 
@@ -469,7 +439,7 @@ export class JsonMemoryStore implements MemoryStore {
         scope,
         source,
         origin,
-        confirmed,
+        writer: memoryWriter(change.fields, actor, now),
         status: 'active',
         createdAt: now,
         updatedAt: now,
@@ -483,27 +453,30 @@ export class JsonMemoryStore implements MemoryStore {
     }
 
     const before = this.entryIn(scope, change.entryId);
-    const after = reviseMemory(
-      before,
-      change,
-      source,
-      context ?? {origin, confirmed},
+
+    if (change.kind === 'remove') {
+      await this.record(before, null, actor, reason);
+      this.data.entries = this.data.entries.filter(e => e.id !== before.id);
+
+      return null;
+    }
+
+    const after: MemoryEntry = {
+      ...before,
+      ...change.fields,
+      writer: memoryWriter(change.fields, actor, now, before),
+      topic: change.fields.topic ?? before.topic,
+      status: change.status ?? before.status,
+      updatedAt: now,
+      version: before.version + 1,
+    };
+
+    await this.record(before, after, actor, reason);
+    this.data.entries = this.data.entries.map(e =>
+      e.id === after.id ? after : e,
     );
 
-    if (this.writing.has(before.id))
-      throw new Error('Another change is in progress.');
-    this.writing.add(before.id);
-
-    try {
-      await this.record(before, after, actor, reason);
-      this.data.entries = after
-        ? this.data.entries.map(e => (e.id === before.id ? after : e))
-        : this.data.entries.filter(e => e.id !== before.id);
-
-      return after;
-    } finally {
-      this.writing.delete(before.id);
-    }
+    return after;
   }
 
   private async record(
@@ -526,7 +499,6 @@ export class JsonMemoryStore implements MemoryStore {
     };
 
     await this.logs.append(HISTORY, [revision]);
-    this.updates.record(before, after);
   }
 
   private scan(
@@ -610,6 +582,18 @@ export class JsonMemoryStore implements MemoryStore {
     await this.docs.write(MEMORY, JSON.stringify(this.data, null, 2));
     this.version = await this.docs.version(MEMORY);
 
-    this.updates.notify();
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch (err) {
+        console.error('Memory listener failed:', err);
+      }
+    }
+  }
+
+  watch(listener: () => void): () => void {
+    this.listeners.add(listener);
+
+    return () => this.listeners.delete(listener);
   }
 }

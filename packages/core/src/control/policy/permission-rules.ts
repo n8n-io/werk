@@ -56,7 +56,7 @@ export function checkRules(
     return covered && parts.some(part => !isSafeOne(part)) ? 'allow' : null;
   }
 
-  if (deny.some(m => matches(m, action, true))) return 'deny';
+  if (deny.some(m => matches(m, action))) return 'deny';
   if (allow.some(m => matches(m, action))) return 'allow';
 
   return null;
@@ -135,7 +135,7 @@ function commandPrefix(cmd: string): string {
   return `${keep.join(' ')} *`;
 }
 
-function matches(m: RuleMatch, action: PendingAction, deny = false): boolean {
+function matches(m: RuleMatch, action: PendingAction): boolean {
   switch (m.kind) {
     case 'exec':
       return false;
@@ -164,19 +164,14 @@ function matches(m: RuleMatch, action: PendingAction, deny = false): boolean {
         action.proposal.domain === m.domain &&
         (!m.scope ||
           (action.proposal.domain === 'memory' &&
-            sameMemoryKind(action.proposal.scope.kind, m.scope, deny)))
+            sameMemoryKind(action.proposal.scope.kind, m.scope)))
       );
   }
 }
 
 /** Repo and project memory are the same thing to the user (this project's), whichever key it's stored under. */
-function sameMemoryKind(a: string, b: string, deny: boolean) {
-  // Preserve the reach of existing denials.
-  if (deny) return a === b || (a !== 'user' && b !== 'user');
-  const workspace = (kind: string) => kind === 'repo' || kind === 'project';
-
-  return a === b || (workspace(a) && workspace(b));
-}
+const sameMemoryKind = (a: string, b: string) =>
+  a === b || (a !== 'user' && b !== 'user');
 
 /** `pnpm test` matches only itself; `pnpm test *` also matches it followed by anything. */
 function execMatches(m: RuleMatch, cmd: string): boolean {

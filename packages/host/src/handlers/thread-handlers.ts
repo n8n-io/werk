@@ -374,13 +374,7 @@ export function threadHandlers(
       store.updateThread(id, patch);
       ctx.broadcastWorkspace();
 
-      const message = {
-        text: trimmed,
-        attachments,
-        author: 'user' as const,
-        edited: true as const,
-      };
-
+      const message = {text: trimmed, attachments, edited: true as const};
       if (ctx.gitQueue.holds(id)) ctx.queue.add(id, message);
       else await ctx.startTurn(id, message);
 
@@ -484,11 +478,11 @@ export function threadHandlers(
       run(session.handle(msg));
     },
 
-    async sendMessage({text, author, attachments, intent, freshWorktree}) {
+    async sendMessage({text, attachments, intent, freshWorktree}) {
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
-      if (threadId)
-        author = ctx.promptSuggestions.consume(threadId, text, author);
+      // The guess at this message is used up (or wasn't it); one still coming back is stale.
+      if (threadId) ctx.promptSuggestions.clear(threadId);
       const projectId = store.activeProjectId;
       const draftWorktreeId = store.draftWorktreeId;
       const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
@@ -568,13 +562,7 @@ export function threadHandlers(
       }
 
       // A git change waiting to run in the thread's place goes first; the message waits for it.
-      const message = {
-        text,
-        ...(author && {author}),
-        attachments: saved,
-        ...(intent ? {intent} : {}),
-      };
-
+      const message = {text, attachments: saved, ...(intent ? {intent} : {})};
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
 
@@ -585,18 +573,12 @@ export function threadHandlers(
       return true;
     },
 
-    async queueMessage({
-      text,
-      author,
-      attachments,
-      intent,
-      mode: requestedMode,
-    }) {
+    async queueMessage({text, attachments, intent, mode: requestedMode}) {
       const threadId = store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
       if (!threadId)
         throw new Error('There is no thread to queue the message in.');
-      author = ctx.promptSuggestions.consume(threadId, text, author);
+      ctx.promptSuggestions.clear(threadId);
       const saved = saveAttachments(
         threadId,
         await prepareAttachments(attachments),
@@ -606,7 +588,6 @@ export function threadHandlers(
 
       const id = ctx.queue.add(threadId, {
         text,
-        ...(author && {author}),
         attachments: saved,
         ...(intent ? {intent} : {}),
       });
@@ -749,14 +730,13 @@ export function threadHandlers(
       run(session.handle(msg));
     },
 
-    async messageThread(threadId, {text, author, attachments, intent}) {
+    async messageThread(threadId, {text, attachments, intent}) {
       const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.running(threadId))
         throw new Error('The agent is still working.');
       const message = {
         text,
-        ...(author && {author}),
         attachments: saveAttachments(threadId, prepared),
         ...(intent ? {intent} : {}),
       };
@@ -777,7 +757,6 @@ export function threadHandlers(
       effort,
       policy,
       contextLimit,
-      author,
       unattended,
     }) {
       if (!store.project(projectId)) throw new Error('Project not found.');
@@ -835,12 +814,7 @@ export function threadHandlers(
       });
 
       ctx.broadcastWorkspace();
-      const message = {
-        text,
-        attachments: saved,
-        ...(author && !unattended && {author}),
-      };
-
+      const message = {text, attachments: saved};
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
       if (text.trim()) void retitle(threadId, text);

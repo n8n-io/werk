@@ -26,7 +26,6 @@ export type ThreadPatch = Partial<
     | 'network'
     | 'mcpServers'
     | 'effort'
-    | 'memoryRevised'
     | 'privateTo'
     | 'owner'
     | 'placement'

@@ -3,7 +3,6 @@ import {
   type MemoryDetail,
   type MemoryEntry,
   memorySourceKind,
-  isUserWording,
 } from '@n8n-loop/protocol';
 
 /**
@@ -30,6 +29,25 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const fileNote = (e: MemoryEntry) =>
   e.artifact ? ` (file: ${e.artifact.name})` : '';
 
+/** The store records the writer. A citation is only the source the writer gave. */
+export function memoryAttribution(e: MemoryEntry): string {
+  const actor = e.writer?.actor;
+  let writer = '';
+  if (actor === 'user') writer = 'user';
+  if (actor?.startsWith('thread:')) writer = 'agent';
+  if (actor?.startsWith('dream:')) writer = 'dream';
+  const source = e.writer?.cited ?? memorySourceKind(e.evidence?.from);
+
+  return [
+    writer,
+    source !== 'other' && `cites ${source}`,
+    e.confidence === 'inferred' && 'inferred',
+    e.checkedAt && e.writer && e.checkedAt > e.writer.at && 'source checked',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 /** An entry's saved file in full, fenced, for when the entry is read rather than listed. */
 function memoryArtifact(e: MemoryEntry): string {
   if (!e.artifact) return '';
@@ -37,24 +55,6 @@ function memoryArtifact(e: MemoryEntry): string {
   const lang = e.artifact.name.split('.').pop() ?? '';
 
   return `${fence}${lang} ${e.artifact.name}\n${e.artifact.body.replace(/\n$/, '')}\n${fence}`;
-}
-
-// Search can still show unconfirmed claims with their source.
-export function canRecall(e: MemoryEntry): boolean {
-  return e.confirmed === true || isUserWording(e);
-}
-
-export function memorySource(e: MemoryEntry): string {
-  if (isUserWording(e) && !e.confirmed)
-    return e.source === 'user'
-      ? '[user wording]'
-      : '[user wording · automatic]';
-  if (e.confirmed === undefined) return '[unknown · unconfirmed]';
-  const source = e.evidence?.from?.startsWith('tools:')
-    ? e.evidence.from
-    : e.origin;
-
-  return `[${source} · ${e.confirmed ? 'user confirmed' : 'unconfirmed'}]`;
 }
 
 /**
@@ -66,21 +66,23 @@ export function memoryLine(e: MemoryEntry, full = false): string {
     `id: ${e.id}`,
     `source: ${e.source}`,
     `added: ${day(e.createdAt)}`,
-    ...(e.confidence === 'inferred' ? ['inferred'] : []),
-  ].join('; ');
+    memoryAttribution(e),
+  ]
+    .filter(Boolean)
+    .join('; ');
 
   const details = e.details?.length
     ? ` {${e.details.map(d => `${d.key}: ${d.value.replace(/\s+/g, ' ')}`).join('; ')}}`
     : '';
 
-  const line = `- ${memorySource(e)} ${e.text.replace(/\s+/g, ' ')}${details}${fileNote(e)} [${meta}]`;
+  const line = `- ${e.text.replace(/\s+/g, ' ')}${details}${fileNote(e)} [${meta}]`;
 
   return full && e.artifact ? `${line}\n${memoryArtifact(e)}` : line;
 }
 
-/** An entry in the index: its summary and id only; the memory tool's search gives the rest. */
+/** Keep the writer and id together in the short index. */
 function memoryIndexLine(e: MemoryEntry): string {
-  return `- ${memorySource(e)} ${e.text.replace(/\s+/g, ' ')}${fileNote(e)} [id: ${e.id}]`;
+  return `- ${e.text.replace(/\s+/g, ' ')}${fileNote(e)} [${memoryAttribution(e) || 'id:'} ${e.id}]`;
 }
 
 const isGoal = (e: MemoryEntry, now: number) =>
@@ -113,16 +115,11 @@ export function renderMemory(
     return true;
   };
 
-  const visible = sections.map(s => ({
-    ...s,
-    entries: s.entries.filter(canRecall),
-  }));
-
-  const goals = visible.flatMap(s => s.entries.filter(e => isGoal(e, now)));
+  const goals = sections.flatMap(s => s.entries.filter(e => isGoal(e, now)));
   const goalLines = goals.map(memoryIndexLine).filter(fits);
   if (goalLines.length) out.push('## Current goals', ...goalLines);
 
-  for (const s of visible) {
+  for (const s of sections) {
     const rest = s.entries.filter(e => e.kind !== 'goal');
     if (!rest.length) continue;
     const core = rest

@@ -241,8 +241,8 @@ export interface MemoryEntry extends MemoryFields {
   /** Where it came from: `thread:<id>`, `dream:<id>` or `user`. */
   source: string;
   origin: MemoryOrigin;
-  /** Only the host can confirm a revision. Older records have no confirmation. */
-  confirmed?: boolean;
+  /** The last content change. A citation records a claim about the source. */
+  writer?: {actor: MemoryActor; at: number; cited: MemorySourceKind};
   status: MemoryStatus;
   createdAt: number;
   updatedAt: number;
@@ -250,33 +250,25 @@ export interface MemoryEntry extends MemoryFields {
   version: number;
 }
 
-export function isUserWording(e: MemoryEntry): boolean {
-  return (
-    e.origin === 'user' &&
-    (e.source === 'user' ||
-      (e.confirmed === false &&
-        e.evidence?.kind === 'user-said' &&
-        e.evidence.from === 'user'))
-  );
-}
+/** Keep the writer and citation when only the pin, topic or source check changes. */
+export function memoryWriter(
+  fields: Partial<MemoryFields>,
+  actor: MemoryActor,
+  at: number,
+  before?: MemoryEntry,
+): MemoryEntry['writer'] {
+  const content = ['text', 'details', 'artifact'] as const;
+  if (
+    before &&
+    content.every(
+      key =>
+        fields[key] === undefined ||
+        JSON.stringify(fields[key]) === JSON.stringify(before[key]),
+    )
+  )
+    return before.writer;
 
-export function memoryVisibility(e: MemoryEntry): string {
-  if (e.visibility) return e.visibility;
-  if (e.scope.kind === 'team') return `team:${e.scope.teamId}`;
-
-  return e.scope.kind === 'org' ? 'org' : 'private';
-}
-
-export interface MemorySourceTurn {
-  threadId: string;
-  turn?: number;
-}
-
-/** The host supplies these values separately from the proposed fields. */
-export interface MemoryWriteContext {
-  origin: MemoryOrigin;
-  confirmed: boolean;
-  version?: number;
+  return {actor, at, cited: memorySourceKind(fields.evidence?.from)};
 }
 
 /** Who made a change: the user, or what acted for them. */
@@ -353,7 +345,6 @@ export type MemoryProposalInput = z.infer<typeof MemoryProposalInput>;
 
 export interface MemoryProposal extends MemoryProposalInput {
   id: string;
-  version?: number;
   createdAt: number;
   /** `expired`: nobody answered in time, so it was dropped. */
   status: 'pending' | 'approved' | 'rejected' | 'expired';
@@ -408,18 +399,15 @@ export interface MemoryStore {
     actor: MemoryActor,
     reason?: string,
     source?: string,
-    context?: MemoryWriteContext,
   ): Promise<MemoryEntry | null>;
   /** Every scope that has active entries, with how many. */
-  scopes(
-    visibilities?: readonly string[],
-  ): Promise<{scope: MemoryScope; count: number}[]>;
+  scopes(): Promise<{scope: MemoryScope; count: number}[]>;
   /** Notes that entries were read (searched or shown in full), so what gets used is checked and kept up front. */
   noteReads(entryIds: readonly string[]): Promise<void>;
   /** How often each entry was read, and when last. */
   reads(): Promise<Record<string, {count: number; lastAt: number}>>;
   /** Calls `listener` after every change to entries or proposals; returns a function that stops it. */
-  watch(listener: (revisions: readonly MemorySourceTurn[]) => void): () => void;
+  watch(listener: () => void): () => void;
   /** Every change to an entry, oldest first. */
   history(entryId: string): Promise<MemoryRevision[]>;
   /** Puts an entry back as it was at `version`, as a new change; brings back a removed one. */

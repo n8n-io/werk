@@ -18,7 +18,6 @@ import type {HostClient} from '@n8n-loop/host';
 
 import {parseCliArgs} from '../src/args.ts';
 import {chat} from '../src/commands/chat.ts';
-import {unattendedAnswer} from '../src/host/cards.ts';
 import {connectHost, type HostConnection} from '../src/host/connect.ts';
 import {main} from '../src/main.ts';
 
@@ -173,11 +172,6 @@ test('loop -p runs one unattended turn in the folder’s project and prints the 
   const turn = (await fakeRequests()).find(r => r.model === 'fake-main');
   assert.ok(turn);
   assert.ok(!turn.tools.includes('ask_user'));
-});
-
-test('unattended yolo cannot confirm a memory', () => {
-  const action = {kind: 'app', proposal: {domain: 'memory'}} as const;
-  assert.equal(unattendedAnswer('yolo', action as never).decision, 'reject');
 });
 
 test('loop -p answers cards by --policy: refused unless yolo', async () => {
