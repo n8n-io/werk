@@ -176,7 +176,8 @@ export async function skillsForSession(
     `${ctx.approvalScope ?? ''}\0${approvalKey}`;
 
   const body = [
-    `Skills are instructions for specific kinds of tasks, saved by the user or shipped with the app; the context lists them. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`,
+    `The context lists skills for specific tasks. Unless a skill is explicitly required, use it only when the current task clearly matches its purpose and its instructions would materially help. Shared keywords alone aren't enough. If unsure, proceed without it.`,
+    `Reuse skill instructions already in context. Otherwise, call ${LOAD_SKILL} with the skill's name before starting the relevant work and follow its instructions.`,
     ...(extraSkills ?? [])
       .filter(s => s.required)
       .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`),
