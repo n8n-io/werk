@@ -61,6 +61,29 @@ const firstText = (m: ModelMessage | undefined) =>
     ? m.content[0].text
     : String(m?.content);
 
+test('a message step limit and its reminder expire before the next turn', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [
+        listCall('a'),
+        listCall('b'),
+        listCall('c'),
+        listCall('d'),
+        reply('Done.'),
+      ],
+    }),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'go'}, {maxSteps: 2});
+  assert.equal(results(session.history).length, 2);
+  assert.match(results(session.history)[0]!, /last model call/);
+  assert.equal((await session.run('continue')).status, 'completed');
+  assert.doesNotMatch(results(session.history)[2]!, /last model call/);
+});
+
 test('the agent is told when the turn is about to run out of model calls', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
   const steps = Array.from({length: 9}, (_, i) => listCall(`c${i}`));

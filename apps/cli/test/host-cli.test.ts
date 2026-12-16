@@ -116,6 +116,7 @@ function capture() {
 async function loop(
   argv: string[],
   connection: HostConnection = booted,
+  signal?: AbortSignal,
 ): Promise<{code: number; stdout: string; stderr: string}> {
   const stdout = capture();
   const stderr = capture();
@@ -128,6 +129,7 @@ async function loop(
     stderr: stderr.stream,
     env,
     cwd: work,
+    signal,
     connect: async () => ({...connection, close: async () => {}}),
   });
 
@@ -228,6 +230,200 @@ test('loop -p attached to another process’s host still streams its own thread'
   } finally {
     await attached.close();
   }
+});
+
+test('one-shot writes the host bundle and exact call ledger over the socket', async () => {
+  const attached = await connectHost({dataDir, env});
+  const session = join(dataDir, 'run.loopthread');
+  const usage = join(dataDir, 'calls.jsonl');
+
+  try {
+    await script([
+      {tools: [{name: 'list_files', args: {}}], usage: {input: 31, output: 4}},
+      {say: 'Finished.', usage: {input: 53, output: 7}},
+    ]);
+
+    const {code, stdout, stderr} = await loop(
+      [
+        '-p',
+        'list files',
+        '--one-shot',
+        '--output',
+        'json',
+        '--export-session',
+        session,
+        '--usage-file',
+        usage,
+      ],
+      attached,
+    );
+    assert.equal(code, 0, stderr || stdout);
+    const result = JSON.parse(stdout);
+    assert.partialDeepStrictEqual(result, {
+      schemaVersion: 1,
+      status: 'completed',
+      text: 'Finished.',
+      artifacts: {session, usage},
+      usage: {
+        inputTokens: 84,
+        outputTokens: 11,
+        calls: 2,
+        costUnknown: true,
+        costUsd: null,
+      },
+    });
+    const calls = readFileSync(usage, 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    assert.deepEqual(
+      calls.map(c => [c.threadId, c.feature, c.usage.input]),
+      [
+        [result.sessionId, 'agent', 31],
+        [result.sessionId, 'agent', 53],
+      ],
+    );
+    assert.equal(readFileSync(session).subarray(0, 2).toString(), 'PK');
+  } finally {
+    await attached.close();
+  }
+});
+
+test('one-shot counts a child call once, under its own model', async () => {
+  await script([
+    {
+      tools: [
+        {
+          name: 'spawn_agent',
+          args: {
+            description: 'Check the folder',
+            task: 'Report the current folder.',
+          },
+        },
+      ],
+    },
+    {say: 'Done.'},
+  ]);
+  const usage = join(dataDir, 'children.jsonl');
+  const {code, stdout} = await loop([
+    '-p',
+    'delegate',
+    '--one-shot',
+    '--policy',
+    'yolo',
+    '--output',
+    'json',
+    '--usage-file',
+    usage,
+  ]);
+  assert.equal(code, 0);
+  const rows = readFileSync(usage, 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+  assert.deepEqual(
+    rows.map(r => r.feature),
+    ['agent', 'subagent', 'agent'],
+  );
+  assert.equal(rows[1].apiModel, 'fake-small');
+  assert.ok(rows[1].agentId);
+  assert.equal(
+    JSON.parse(stdout).usage.inputTokens,
+    rows.reduce((sum, r) => sum + r.usage.input, 0),
+  );
+});
+
+test('cancellation retains a terminal result and attempts the usage file', async () => {
+  const controller = new AbortController();
+  const off = booted.client.on('event', e => {
+    if (e.type === 'assistant.delta') controller.abort();
+  });
+
+  try {
+    await script([
+      {
+        say: 'This is a longer streaming response that will be interrupted.',
+        chunkDelayMs: 50,
+      },
+    ]);
+    const usage = join(dataDir, 'cancelled.jsonl');
+    const {code, stdout} = await loop(
+      ['-p', 'cancel', '--one-shot', '--output', 'json', '--usage-file', usage],
+      booted,
+      controller.signal,
+    );
+    assert.equal(code, 130);
+    assert.partialDeepStrictEqual(JSON.parse(stdout), {
+      status: 'cancelled',
+      artifacts: {usage},
+    });
+    assert.equal(JSON.parse(readFileSync(usage, 'utf8')).status, 'aborted');
+  } finally {
+    off();
+  }
+});
+
+test('a requested write failure fails a completed run', async () => {
+  await script([{say: 'Done.'}]);
+  const {code, stdout} = await loop([
+    '-p',
+    'finish',
+    '--one-shot',
+    '--output',
+    'json',
+    '--usage-file',
+    work,
+  ]);
+  assert.equal(code, 1);
+  const result = JSON.parse(stdout);
+  assert.match(result.error, /usage export failed/);
+  assert.deepEqual(result.artifacts, {});
+});
+
+test('failed exports preserve the other file and a step-limit exit', async () => {
+  await script([{tools: [{name: 'list_files', args: {}}]}]);
+  const usage = join(dataDir, 'limited.jsonl');
+  const {code, stdout} = await loop([
+    '-p',
+    'list files',
+    '--one-shot',
+    '--max-steps',
+    '1',
+    '--output',
+    'json',
+    '--export-session',
+    work,
+    '--usage-file',
+    usage,
+  ]);
+  assert.equal(code, 3, stdout);
+  const result = JSON.parse(stdout);
+  assert.equal(result.status, 'step-limit');
+  assert.match(result.error, /session export failed/);
+  assert.deepEqual(result.artifacts, {usage});
+  assert.equal(
+    JSON.parse(readFileSync(usage, 'utf8')).threadId,
+    result.sessionId,
+  );
+});
+
+test('invalid run flags return a single JSON result before starting a thread', async () => {
+  const {code, stdout} = await loop([
+    '-p',
+    'hi',
+    '--output',
+    'json',
+    '--usage-file',
+    'out',
+    '--export-session',
+    './out',
+  ]);
+  assert.equal(code, 2);
+  assert.partialDeepStrictEqual(JSON.parse(stdout), {
+    schemaVersion: 1,
+    status: 'invalid-config',
+    sessionId: null,
+  });
 });
 
 test('a host loop boots offers the browser tools, and browser_run drives a page in its Chromium', async t => {
@@ -424,17 +620,13 @@ test('loop -p on a fresh --data-dir runs --model <provider>/<model> at --base-ur
 
   // The shape the adapter keeps: CoreEvents, then the result.
   assert.ok(events.some(e => e.type === 'assistant.delta'));
-  assert.deepEqual(
-    {...events.at(-1), sessionId: '', usage: {}, durationMs: 0},
-    {
-      type: 'cli.result',
-      sessionId: '',
-      status: 'completed',
-      text: 'Solved.',
-      usage: {},
-      durationMs: 0,
-    },
-  );
+  assert.partialDeepStrictEqual(events.at(-1), {
+    type: 'cli.result',
+    schemaVersion: 1,
+    status: 'completed',
+    text: 'Solved.',
+    error: null,
+  });
 
   assert.match(first.stderr, /cli\/sessions; they weren't imported/);
 

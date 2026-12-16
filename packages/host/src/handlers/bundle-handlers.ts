@@ -25,6 +25,7 @@ type BundleHandlers = Pick<
   Handlers,
   | 'prepareThreadExport'
   | 'saveThreadExport'
+  | 'readThreadExport'
   | 'discardThreadExport'
   | 'openThreadImport'
   | 'importThread'
@@ -45,6 +46,8 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
     async prepareThreadExport(threadId) {
       const meta = ctx.store.thread(threadId);
       if (!meta) throw new Error('Thread not found.');
+      // turn.finished reaches clients before the final save reaches storage.
+      await ctx.threads.flush(threadId);
       const prepared = await buildThreadExport(
         {
           store: ctx.store,
@@ -67,6 +70,13 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       );
 
       return {token: exports.add(prepared), ...prepared.summary};
+    },
+
+    async readThreadExport(token) {
+      const prepared = exports.get(token);
+      exports.drop(token);
+
+      return finishExport(prepared, undefined);
     },
 
     async saveThreadExport(token, note) {

@@ -115,7 +115,7 @@ import {MemoryScheduler} from './memory-scheduler.ts';
 import {chain} from './middleware.ts';
 import {type ModelStepResult, runModelStep} from './model-step.ts';
 import {ReadLoopGuard} from './read-loop-guard.ts';
-import type {SessionOptions} from './session-options.ts';
+import type {SessionOptions, TurnOptions} from './session-options.ts';
 import {type PendingCall, ToolRunner} from './tool-runner.ts';
 import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
 
@@ -176,6 +176,7 @@ export class Session {
    * half of what was sent, so the step made again carries less.
    */
   private turnLimits: Partial<ImageLimits> = {};
+  private stepBudget?: NoteSource;
   /** What the last request carried, so a refusal can be met with less. */
   private lastSent = {images: 0, bytes: 0};
   /**
@@ -262,7 +263,6 @@ export class Session {
         compactAt: this.memory.compactsAt(),
         compactions: this.memory.compactions(),
       })),
-      stepBudgetNotes(this.opts.maxSteps),
       ...(this.jobs ? [jobNotes(this.jobs)] : []),
       ...(this.opts.notes ?? []),
     ];
@@ -313,7 +313,7 @@ export class Session {
   }
 
   /** Entry point for all client messages, regardless of transport. */
-  async handle(raw: unknown): Promise<void> {
+  async handle(raw: unknown, options?: TurnOptions): Promise<void> {
     const msg = ClientMsg.parse(raw);
 
     switch (msg.type) {
@@ -323,6 +323,7 @@ export class Session {
           msg.attachments ?? [],
           msg.intent,
           msg.edited,
+          options,
         );
 
         return;
@@ -619,6 +620,7 @@ export class Session {
     attachments: Attachment[],
     intent?: MessageIntent,
     edited?: true,
+    options?: TurnOptions,
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -632,6 +634,8 @@ export class Session {
     const startedAt = Date.now();
     const turnStart = this.messages.length;
     this.turnLimits = {};
+    const maxSteps = options?.maxSteps ?? this.opts.maxSteps;
+    this.stepBudget = stepBudgetNotes(maxSteps);
     /** Results of the current step's calls, before they join the history as one tool message. */
     const pending: ToolResultPart[] = [];
     this.pendingResults = pending;
@@ -646,6 +650,9 @@ export class Session {
     ): Promise<TurnResult> => {
       // Before the turn reports finishing, which can start the next one right away.
       await this.watch?.snapshot();
+      // Account for an in-flight mid-turn observation before the one-shot client disconnects.
+      if (options?.oneShot && !abort.signal.aborted)
+        await this.memory.observing;
       const result: TurnResult = {
         status,
         text: lastAssistantText(this.messages.slice(turnStart)),
@@ -667,8 +674,9 @@ export class Session {
       // A full window needs observations to continue from, however small the last measured call was.
       // Skip if `condense` already tried and failed this turn: its retry timer is already scheduled.
       if (
-        status === 'completed' ||
-        (status === 'context-full' && !condenseFailed)
+        !options?.oneShot &&
+        (status === 'completed' ||
+          (status === 'context-full' && !condenseFailed))
       )
         this.memory.observe(status === 'context-full');
 
@@ -760,7 +768,7 @@ export class Session {
                 : undefined,
             );
 
-      for (let step = 0; step < this.opts.maxSteps; step++) {
+      for (let step = 0; step < maxSteps; step++) {
         if (step > 0) await this.memory.keepFitting(turnStart);
         const over = this.budget.overLimit();
 
@@ -1263,6 +1271,7 @@ export class Session {
     // The providers' sources come and go with their tools, so the ledger is put together when it's asked.
     return new NoteLedger([
       ...this.noteSources,
+      ...(this.stepBudget ? [this.stepBudget] : []),
       ...(this.extra.notes ?? []),
     ]).collect(moment, baseTold ?? toldIn(this.messages), step, subject, whole);
   }

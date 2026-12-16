@@ -360,7 +360,16 @@ function record(
   status: UsageRecord['status'],
   reported: LanguageModelV4Usage | null,
 ): Metered {
-  const usage = reported ? callUsage(reported) : null;
+  // Some adapters leave all counts undefined when no usage was reported.
+  const usage =
+    reported &&
+    [
+      ...Object.values(reported.inputTokens),
+      ...Object.values(reported.outputTokens),
+    ].some(value => typeof value === 'number')
+      ? callUsage(reported)
+      : null;
+
   const sink = meter;
   if (!sink) return {usage, cost: null};
   let price: ModelPrice | null = null;

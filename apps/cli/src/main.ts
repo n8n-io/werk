@@ -10,6 +10,7 @@ import {runPrint} from './commands/print.ts';
 import type {ConnectOptions, HostConnection} from './host/connect.ts';
 import {resolveDataDir} from './host/data-dir.ts';
 import {terminalNotifier} from './host/notify.ts';
+import {createOutputWriter} from './output.ts';
 
 export interface MainIo {
   stdin: NodeJS.ReadableStream & {isTTY?: boolean};
@@ -68,7 +69,22 @@ export async function main(
   argv: readonly string[],
   io: MainIo,
 ): Promise<number> {
-  const options = parseCliArgs(argv, io.env, io.cwd);
+  let options: CliOptions;
+
+  try {
+    options = parseCliArgs(argv, io.env, io.cwd);
+  } catch (error) {
+    // Even malformed invocations can request a machine-readable result.
+    const flag = argv.findLastIndex(
+      arg => arg === '--output' || arg.startsWith('--output='),
+    );
+
+    const format =
+      argv[flag]?.split('=')[1] ?? (flag >= 0 ? argv[flag + 1] : undefined);
+
+    return setupError(io, format, error);
+  }
+
   const out = (text: string) => void io.stdout.write(text);
   const err = (text: string) => void io.stderr.write(text);
 
@@ -91,29 +107,35 @@ export async function main(
     options.prompt = await readAll(io.stdin);
   }
 
-  if (options.command === 'run') {
-    if (!options.prompt?.trim()) {
-      err(
-        'Error: no prompt provided. Pass -p "<prompt>" or pipe a prompt on stdin.\n\n',
-      );
+  if (options.command === 'run' && !options.prompt?.trim())
+    return setupError(
+      io,
+      options.output,
+      'No prompt provided. Pass -p "<prompt>" or pipe a prompt on stdin.',
+    );
 
-      err(HELP_TEXT);
-
-      return 1;
-    }
-  }
+  if (
+    options.command !== 'run' &&
+    (options.oneShot ||
+      options.maxSteps ||
+      options.exportSession ||
+      options.usageFile)
+  )
+    throw new Error('Run options require -p or a piped prompt.');
 
   noticeOldSessions(dataDir(), err);
   const notify = notifierFor(options, io);
-  const connection = await (io.connect ?? connectHost)({
-    ...(options.dataDir && {dataDir: options.dataDir}),
-    local: options.local,
-    cwd: io.cwd,
-    env: io.env,
-    ...(notify && {notify}),
-  });
+  let connection: HostConnection | undefined;
 
   try {
+    connection = await (io.connect ?? connectHost)({
+      ...(options.dataDir && {dataDir: options.dataDir}),
+      local: options.local,
+      cwd: io.cwd,
+      env: io.env,
+      ...(notify && {notify}),
+    });
+
     const {client} = connection;
     const chatIo = {
       input: io.stdin,
@@ -132,7 +154,18 @@ export async function main(
           ...(io.signal && {signal: io.signal}),
         });
 
-        return result.status === 'completed' ? 0 : 1;
+        switch (result.status) {
+          case 'completed':
+            return 0;
+          case 'step-limit':
+          case 'context-full':
+            return 3;
+          case 'cancelled':
+          case 'interrupted':
+            return 130;
+          default:
+            return 1;
+        }
       }
 
       case 'chat':
@@ -153,8 +186,39 @@ export async function main(
         return await mcp(client, options, out, io.env);
       case 'settings':
         return await settings(client, options, out);
+      default:
+        throw new Error(`Unsupported command: ${options.command}`);
     }
+  } catch (error) {
+    if (options.command !== 'run') throw error;
+
+    return setupError(io, options.output, error);
   } finally {
-    await connection.close();
+    await connection?.close();
   }
+}
+
+function setupError(
+  io: MainIo,
+  format: string | undefined,
+  error: unknown,
+): number {
+  const writer = createOutputWriter(
+    format === 'json' || format === 'stream-json' ? format : 'text',
+    chunk => io.stdout.write(chunk),
+    chunk => io.stderr.write(chunk),
+  );
+
+  writer.finish({
+    sessionId: null,
+    model: null,
+    status: 'invalid-config',
+    text: '',
+    artifacts: {},
+    usage: {inputTokens: 0, outputTokens: 0},
+    durationMs: 0,
+    error: error instanceof Error ? error.message : String(error),
+  });
+
+  return 2;
 }

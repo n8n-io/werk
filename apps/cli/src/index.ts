@@ -1,5 +1,9 @@
 import {main} from './main.ts';
 
+// Host diagnostics (including memory observations) must not interleave with CLI output.
+console.info = console.error;
+console.log = console.error;
+
 const controller = new AbortController();
 
 const onSignal = (): void => {

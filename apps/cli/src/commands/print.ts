@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
 import type {HostClient} from '@n8n-loop/host';
+import type {UsageRecord} from '@n8n-loop/protocol';
 
 import type {CliOptions} from '../args.ts';
 import {unattendedAnswer} from '../host/cards.ts';
@@ -8,6 +9,7 @@ import {ensureProject} from '../host/project.ts';
 import {modelForRun} from '../host/run-model.ts';
 import {cancelTurn, followTurn} from '../host/turn.ts';
 import {type CliResult, createOutputWriter} from '../output.ts';
+import {writeArtifacts} from '../run-artifacts.ts';
 
 export interface PrintIo {
   env: NodeJS.ProcessEnv;
@@ -33,9 +35,20 @@ export async function runPrint(
   const threadId = randomUUID();
   const startedAt = Date.now();
   let text = '';
+  let resolvedModel = model ?? null;
+  const calls: UsageRecord[] = [];
+  const unsubscribe = client.on(
+    'threadSpendChanged',
+    ({threadId: id, call}) => {
+      if (id === threadId && call) calls.push(call);
+    },
+  );
 
   const turn = followTurn(client, threadId, {
     onEvent(event) {
+      if (event.type === 'turn.started' && event.runtime)
+        resolvedModel = event.runtime.model.id;
+      if (event.type === 'tool.started') text = '';
       if (event.type === 'assistant.delta') text += event.text;
       writer.onEvent(event);
     },
@@ -55,30 +68,45 @@ export async function runPrint(
       ...(options.policy && {policy: options.policy}),
       ...(options.contextLimit && {contextLimit: options.contextLimit}),
       unattended: true,
+      // Older hosts reject unknown start options before spending on a run they cannot export.
+      ...((options.oneShot || options.exportSession || options.usageFile) && {
+        oneShot: options.oneShot,
+      }),
+      ...(options.maxSteps && {maxSteps: options.maxSteps}),
     });
-  } catch (err) {
-    turn.stop();
-    throw err;
-  }
 
-  if (io.signal?.aborted) stop();
-  else io.signal?.addEventListener('abort', stop, {once: true});
+    if (io.signal?.aborted) stop();
+    else io.signal?.addEventListener('abort', stop, {once: true});
 
-  try {
     const finished = await turn.done;
+    const recorded = calls.slice();
+    const {callTotals} = await import('@n8n-loop/host/node');
+    const {artifacts, errors} = await writeArtifacts(
+      client,
+      threadId,
+      options,
+      recorded,
+    );
     const result: CliResult = {
       sessionId: threadId,
-      status: finished.status,
+      model: resolvedModel,
+      artifacts,
+      status:
+        errors.length && finished.status === 'completed'
+          ? 'failed'
+          : finished.status,
       text,
-      usage: finished.usage,
+      usage: {...callTotals(recorded), ...(!recorded.length && finished.usage)},
       durationMs: finished.durationMs ?? Date.now() - startedAt,
-      ...(finished.error && {error: finished.error}),
+      error: [finished.error, ...errors].filter(Boolean).join('; ') || null,
     };
 
     writer.finish(result);
 
     return result;
   } finally {
+    unsubscribe();
+    turn.stop();
     io.signal?.removeEventListener('abort', stop);
   }
 }

@@ -54,6 +54,10 @@ export interface CliOptions {
   policy?: CliPolicy;
   /** Caps the thread's context window, like a thread's context limit in the app. */
   contextLimit?: number;
+  maxSteps?: number;
+  oneShot: boolean;
+  exportSession?: string;
+  usageFile?: string;
   output: OutputFormat;
   /** The data folder; else `LOOP_DATA_DIR`, else the app's. */
   dataDir?: string;
@@ -106,6 +110,10 @@ Options:
   --effort <level>            Reasoning effort: low | medium | high | xhigh | max
   --policy <mode>             Approval policy: yolo | auto | ask | read-only (default: the app's)
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
+  --one-shot                  -p: skip automatic titling and final memory observation
+  --max-steps <count>         -p: limit this turn to 1–10,000 model steps
+  --export-session <path>     -p: save a redacted .loopthread for desktop import
+  --usage-file <path>         -p: save each model call as usage JSONL
   --output <format>           -p output: text | json | stream-json (default: text)
   --base-url <url>            -p: reach --model <provider>/<model> at this endpoint (a proxy);
                               saved as a connection in the data folder, so use a fresh --data-dir
@@ -132,6 +140,10 @@ export function parseCliArgs(
       effort: {type: 'string'},
       policy: {type: 'string'},
       'context-limit': {type: 'string'},
+      'one-shot': {type: 'boolean', default: false},
+      'max-steps': {type: 'string'},
+      'export-session': {type: 'string'},
+      'usage-file': {type: 'string'},
       output: {type: 'string', default: 'text'},
       'data-dir': {type: 'string'},
       local: {type: 'boolean', default: false},
@@ -180,6 +192,22 @@ export function parseCliArgs(
 
   const contextLimit = positiveInt('--context-limit', values['context-limit']);
   const dataDir = values['data-dir'] ?? env.LOOP_DATA_DIR;
+  const maxSteps = positiveInt('--max-steps', values['max-steps']);
+  if (maxSteps && maxSteps > 10_000)
+    throw new Error('--max-steps cannot exceed 10,000.');
+
+  const pathFor = (flag: 'export-session' | 'usage-file') => {
+    const path = values[flag];
+    if (path === undefined) return undefined;
+    if (!path.trim()) throw new Error(`--${flag} needs a file path.`);
+
+    return resolve(defaultCwd, path);
+  };
+
+  const exportSession = pathFor('export-session');
+  const usageFile = pathFor('usage-file');
+  if (usageFile && usageFile === exportSession)
+    throw new Error('--usage-file and --export-session need different paths.');
 
   return {
     help: values.help,
@@ -191,6 +219,10 @@ export function parseCliArgs(
     ...(effort && {effort}),
     ...(policy && {policy: policy as CliPolicy}),
     ...(contextLimit && {contextLimit}),
+    oneShot: values['one-shot'],
+    maxSteps,
+    exportSession,
+    usageFile,
     output: output as OutputFormat,
     ...(dataDir && {dataDir: resolve(defaultCwd, dataDir)}),
     local: values.local,

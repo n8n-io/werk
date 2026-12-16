@@ -3,12 +3,14 @@ import type {CoreEvent, TurnStatus, Usage} from '@n8n-loop/protocol';
 import type {OutputFormat} from './args.ts';
 
 export interface CliResult {
-  sessionId: string;
-  status: TurnStatus;
+  sessionId: string | null;
+  status: TurnStatus | 'invalid-config';
+  model: string | null;
+  artifacts: {session?: string; usage?: string};
   text: string;
   usage: Usage;
   durationMs: number;
-  error?: string;
+  error: string | null;
 }
 
 export interface OutputWriter {
@@ -52,14 +54,20 @@ export function createOutputWriter(
     },
 
     finish(result) {
+      const schemaVersion = 1;
+
       if (format === 'stream-json') {
-        writeStdout(JSON.stringify({type: 'cli.result', ...result}) + '\n');
+        writeStdout(
+          JSON.stringify({type: 'cli.result', schemaVersion, ...result}) + '\n',
+        );
 
         return;
       }
 
       if (format === 'json') {
-        writeStdout(JSON.stringify({...result, events}, null, 2) + '\n');
+        writeStdout(
+          JSON.stringify({schemaVersion, ...result, events}, null, 2) + '\n',
+        );
 
         return;
       }

@@ -29,6 +29,13 @@ import type {Middleware} from './middleware.ts';
 import type {ReadLoopOptions} from './read-loop-guard.ts';
 import type {Checkpoint} from './types.ts';
 
+/** Overrides for a single message, never inherited by later turns or subagents. */
+export interface TurnOptions {
+  maxSteps?: number;
+  /** Skip the final observation, not compaction during the turn. */
+  oneShot?: boolean;
+}
+
 export interface SessionOptions {
   model: LanguageModel;
   /**

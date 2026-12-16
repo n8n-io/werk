@@ -663,7 +663,8 @@ export class ThreadRegistry {
   }
 
   /** Waits for all queued journal and thread saves to finish. */
-  async flush(): Promise<void> {
+  async flush(threadId?: string): Promise<void> {
+    if (threadId) return this.live.get(threadId)?.writeQueue;
     await Promise.all([...this.live.values()].map(t => t.writeQueue));
   }
 

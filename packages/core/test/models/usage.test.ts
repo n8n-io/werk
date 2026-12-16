@@ -216,6 +216,38 @@ test('one-shot calls are recorded, under the feature their scope names', async t
   assert.ok(records[0]!.cost);
 });
 
+test('a successful response with no reported counts is not a free call', async t => {
+  t.after(() => setUsageMeter(undefined));
+  const records = recording();
+  const model = wrapLanguageModel({
+    model: new MockLanguageModelV4({
+      doGenerate: {
+        content: [{type: 'text', text: 'OK'}],
+        finishReason: {unified: 'stop', raw: 'stop'},
+        warnings: [],
+        usage: {
+          inputTokens: {
+            total: undefined,
+            noCache: undefined,
+            cacheRead: undefined,
+            cacheWrite: undefined,
+          },
+          outputTokens: {
+            total: undefined,
+            text: undefined,
+            reasoning: undefined,
+          },
+        },
+      },
+    }),
+    middleware: meteringMiddleware(config),
+  });
+
+  await generateText({model, prompt: 'hi'});
+  assert.equal(records[0]!.usage, null);
+  assert.equal(records[0]!.cost, null);
+});
+
 test('a failed call is recorded without usage', async t => {
   t.after(() => setUsageMeter(undefined));
   const records = recording();

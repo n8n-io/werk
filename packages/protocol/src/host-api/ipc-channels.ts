@@ -39,6 +39,7 @@ export const invokeChannels = {
   rewindThread: 'thread:rewind',
   prepareThreadExport: 'thread:export-prepare',
   saveThreadExport: 'thread:export-save',
+  readThreadExport: 'thread:export-read',
   discardThreadExport: 'thread:export-discard',
   openThreadImport: 'thread:import-open',
   importThread: 'thread:import',

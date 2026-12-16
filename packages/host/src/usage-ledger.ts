@@ -190,7 +190,9 @@ export class UsageLedger {
   private readonly divergedStreams = new Set<string>();
   private readonly dirtyStreams = new Set<string>();
   private flushTimer: NodeJS.Timeout | undefined;
-  private readonly listeners = new Set<(spend: ThreadSpend) => void>();
+  private readonly listeners = new Set<
+    (spend: ThreadSpend, call: UsageRecord) => void
+  >();
 
   constructor(
     dataDir: string,
@@ -211,7 +213,9 @@ export class UsageLedger {
   }
 
   /** Called with a thread's spend whenever a call of its is recorded. */
-  onSpend(listener: (spend: ThreadSpend) => void): () => void {
+  onSpend(
+    listener: (spend: ThreadSpend, call: UsageRecord) => void,
+  ): () => void {
     this.listeners.add(listener);
 
     return () => this.listeners.delete(listener);
@@ -226,7 +230,7 @@ export class UsageLedger {
     const bucket = this.streamBucket(stream);
     this.addTo(r, cutoff, bucket.entries, bucket.hourlyEntries, bucket.spends);
     this.pruneHourly(cutoff);
-    if (r.threadId) this.emit(r.threadId);
+    if (r.threadId) this.emit(r.threadId, r);
 
     const next = this.pendingWrite.then(async () => {
       try {
@@ -653,16 +657,38 @@ export class UsageLedger {
     }
   }
 
-  private emit(threadId: string): void {
+  private emit(threadId: string, call: UsageRecord): void {
     const s = this.spends.get(threadId);
     if (!s) return;
 
     for (const l of this.listeners) {
       try {
-        l({...s});
+        l({...s}, call);
       } catch {}
     }
   }
+}
+
+/** Totals for one unattended turn, using the same accounting as the host’s usage reports. */
+export function callTotals(records: readonly UsageRecord[]) {
+  const sum: Pick<UsageEntry, 'calls' | 'unreported' | 'usage' | 'cost'> = {
+    calls: 0,
+    unreported: 0,
+    usage: emptyUsage(),
+    cost: null,
+  };
+
+  for (const record of records) accumulateCall(sum, record, 1);
+  const costUnknown = !records.length || records.some(r => !r.cost);
+
+  return {
+    ...sum.usage,
+    calls: sum.calls,
+    costUnknown,
+    costEstimated: sum.cost?.estimated ?? false,
+    knownCostUsd: sum.cost?.total ?? 0,
+    costUsd: costUnknown ? null : (sum.cost?.total ?? null),
+  };
 }
 
 /** Sums a call's tokens, cost, and unreported count into a daily or hourly ledger bucket. */

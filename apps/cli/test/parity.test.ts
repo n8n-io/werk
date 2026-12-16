@@ -18,6 +18,8 @@ import {
 } from '@n8n-loop/host';
 import {localSandboxes, nodeShell, sharpImages} from '@n8n-loop/host/node';
 
+import {parseCliArgs} from '../src/args.ts';
+import {runPrint} from '../src/commands/print.ts';
 import {cliEdge} from '../src/host/connect.ts';
 import {ensureProject} from '../src/host/project.ts';
 import {followTurn} from '../src/host/turn.ts';
@@ -252,6 +254,72 @@ before(async () => {
 after(async () => {
   await new Promise(resolve => recorder?.close(resolve));
   await new Promise(resolve => fake?.close(resolve));
+});
+
+test('the desktop importer can continue a redacted CLI export immediately after the turn', async () => {
+  const file = join(home, 'ci.loopthread');
+  const edge = desktopEdge({...desktopShell(), pickOpenFile: async () => file});
+  const host = await bootHost({
+    ...edge,
+    env: {...edge.env, dataDir: join(home, 'import-data')},
+  });
+  const client = connectInMemory(
+    host.dispatcher(() => ({}) as never),
+    host.events,
+  );
+
+  try {
+    await seedFakeModel(client);
+    const project = await ensureProject(client, work);
+    const key = 'sk-ant-api03-' + 'a'.repeat(90);
+    await fetch(`${fakeUrl}/__fake/script`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({
+        script: {
+          turns: [
+            {tools: [{name: 'list_files', args: {}}]},
+            {say: 'First response.'},
+            {say: 'Continued.'},
+          ],
+        },
+      }),
+    });
+    const options = parseCliArgs(
+      ['-p', 'check', '--one-shot', '--export-session', file],
+      env,
+      work,
+    );
+    const result = await runPrint(
+      client,
+      options,
+      `check ANTHROPIC_API_KEY=${key}`,
+      {env, stdout: () => {}, stderr: () => {}},
+    );
+    assert.equal(result.status, 'completed', result.error ?? '');
+    const preview = await client.invoke('openThreadImport');
+    assert.equal(preview?.turns, 1);
+    assert.ok(preview?.runtime);
+    await client.invoke('importThread', preview.token, project.id);
+    const id = (await client.invoke('getWorkspace')).activeThreadId;
+    assert.ok(id && id !== result.sessionId);
+    const {events} = await client.invoke('threadEventsSince', id, -1);
+    assert.equal(events.at(-1)?.type, 'turn.finished');
+    assert.ok(events.some(e => e.type === 'tool.finished'));
+    assert.ok(!JSON.stringify(events).includes(key));
+    const turn = followTurn(client, id, {answer: () => null});
+    await client.invoke('messageThread', id, {
+      text: 'continue',
+      attachments: [],
+    });
+    assert.equal((await turn.done).status, 'completed');
+    const history = JSON.stringify(recorded.at(-1)?.messages);
+    assert.match(history, /First response/);
+    assert.ok(!history.includes(key));
+  } finally {
+    client.close();
+    await host.dispose(1000);
+  }
 });
 
 test('loop’s shell offers what the app’s does, but for the allowed gaps', async () => {

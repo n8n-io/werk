@@ -93,6 +93,31 @@ const userOf = (o: LanguageModelV4CallOptions) =>
 const textOf = (prompt: LanguageModelV4Prompt) =>
   JSON.stringify(prompt.filter(m => m.role !== ROLE.system));
 
+test('one-shot skips only the requested turn’s final observation', async () => {
+  const {sandbox} = tempSandbox();
+  const observer = memoryModel('<observations>Second turn.</observations>');
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [textStep('First.'), textStep('Second.')],
+    }),
+    contextWindow: 1_000_000,
+    memory: {
+      model: {model: observer.model},
+      observeAtShare: 0,
+      observeNewShare: 0,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'go'}, {oneShot: true});
+  await session.settled();
+  assert.equal(observer.calls.length, 0);
+  await session.handle({type: 'session.message', text: 'continue'});
+  await session.settled();
+  assert.equal(observer.calls.length, 1);
+});
+
 test('the Observer turns each turn into observations, and a turn after the cache expired resumes from them', async () => {
   const {dir, sandbox} = tempSandbox();
   writeFileSync(path.join(dir, 'a.txt'), 'alpha\n');

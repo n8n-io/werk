@@ -9,6 +9,7 @@ import type {UsageRecord} from '@n8n-loop/protocol';
 
 import {botOwner} from '../src/composition/usage.ts';
 import {
+  callTotals,
   HOURLY_RETENTION_HOURS,
   importedRecord,
   UsageLedger,
@@ -130,6 +131,20 @@ test("work no thread owns is no project's either", async () => {
   const [e] = await ledger.report();
   assert.equal(e!.feature, 'memory.dream');
   assert.equal(e!.projectId, undefined);
+});
+
+test('turn totals include memory and preserve known spend when another call is unpriced', () => {
+  const rows = [call(), call({feature: 'memory.observer'})];
+  const total = callTotals(rows);
+  assert.equal(total.inputTokens, 2_000_000);
+  assert.equal(total.costUsd, 9);
+  const partial = callTotals([
+    ...rows,
+    call({feature: 'subagent', price: null, cost: null}),
+  ]);
+  assert.equal(partial.costUsd, null);
+  assert.equal(partial.knownCostUsd, 9);
+  assert.equal(partial.costUnknown, true);
 });
 
 test("spend is pushed when a thread's call is recorded", async () => {

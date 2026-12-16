@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
 import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
+import type {StartThreadInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   BotQueuePauseReason,
   QueuedMessage,
@@ -13,6 +14,8 @@ export type OutgoingMessage = Pick<
 > & {
   /** Set when this message replaced an earlier one via rewind-and-resend. */
   edited?: true;
+  /** Carried with the start message even when queued behind a git operation. */
+  firstTurn?: Pick<StartThreadInput, 'maxSteps' | 'oneShot'>;
 };
 
 export interface BotQueueState {
