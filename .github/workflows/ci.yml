@@ -5,33 +5,44 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# Supersede stale PR checks, but keep a result for every push to main.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
-      - name: Install search dependency
-        run: brew install ripgrep
       - run: pnpm install --frozen-lockfile
+      - name: Use the host's bundled ripgrep for search tests
+        working-directory: packages/host
+        run: node -p "require('node:path').dirname(require('@vscode/ripgrep').rgPath)" >> "$GITHUB_PATH"
       - run: pnpm lint
       - run: pnpm boundaries
       - run: pnpm turbo run typecheck test build
 
   cli-package:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-bmi-node
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *checkout
+      - *pnpm
+      - *node
+      - run: pnpm install --frozen-lockfile --filter @n8n-loop/cli... --filter .
       - run: pnpm --filter @n8n-loop/cli package
       - name: Install the tarball outside the checkout
         run: npm install -g --prefix "$RUNNER_TEMP/loop" apps/cli/out/loop-cli-*.tgz
@@ -40,10 +51,10 @@ jobs:
         run: node --import tsx --import @n8n-loop/host/raw-loader scripts/smoke.mjs "$RUNNER_TEMP/loop/bin/loop"
 
   postgres:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-bmi-node
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
         env:
           POSTGRES_USER: loop
           POSTGRES_PASSWORD: loop
@@ -56,16 +67,15 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Run storage contract and server tests against real Postgres
-        env:
+      - *checkout
+      - *pnpm
+      - *node
+      - run: pnpm install --frozen-lockfile --filter @n8n-loop/server... --filter .
+      # Node defaults to one worker on two CPUs. The suites use separate schemas.
+      - name: Storage contract and multi-host tests against Postgres
+        env: &postgres-env
           LOOP_TEST_PG_URL: postgres://loop:loop@127.0.0.1:5432/loop
-        run: |
-          pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs --test test/storage-contract.test.ts test/pg-multi-host.test.ts
-          pnpm --filter @n8n-loop/server test
+        run: pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=2 test/storage-contract.test.ts test/pg-multi-host.test.ts
+      - name: Server tests against Postgres
+        env: *postgres-env
+        run: pnpm --filter @n8n-loop/server test
