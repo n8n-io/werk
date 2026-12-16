@@ -2371,6 +2371,7 @@ export function App() {
                     onOpen={() => {
                       const showing =
                         requestsOpen && botPanelTab === 'requests';
+
                       setBotPanelTab('requests');
                       setRequestsOpen(!showing);
                     }}
@@ -2928,7 +2929,9 @@ export function App() {
         void host.openThread(id);
       },
       toggleSidebar,
-      panelDock: panelAllowed || requestsAllowed ? panelDock : undefined,
+      // The mobile layout has no docked panel to move.
+      panelDock:
+        !isMobile && (panelAllowed || requestsAllowed) ? panelDock : undefined,
       setPanelDock: dock => {
         setPanelDock(dock);
         // Moving it shows it, so the user sees where it went.
