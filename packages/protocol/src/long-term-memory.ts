@@ -241,13 +241,8 @@ export interface MemoryEntry extends MemoryFields {
   /** Where it came from: `thread:<id>`, `dream:<id>` or `user`. */
   source: string;
   origin: MemoryOrigin;
-  /** The last content change. A citation records a claim about the source. */
-  writer?: {
-    actor: MemoryActor;
-    at: number;
-    cited: MemorySourceKind;
-    checkedOnSave?: boolean;
-  };
+  /** Who saved the current content or citation and when. The source is what the writer cited. */
+  writer?: {actor: MemoryActor; at: number; cited: MemorySourceKind};
   status: MemoryStatus;
   createdAt: number;
   updatedAt: number;
@@ -274,14 +269,7 @@ export function memoryWriter(
   )
     return before.writer;
 
-  // A source check can precede the save when a change waits for approval.
-  return {
-    actor,
-    at,
-    cited: memorySourceKind(fields.evidence?.from),
-    ...(fields.checkedAt &&
-      fields.checkedAt !== before?.checkedAt && {checkedOnSave: true}),
-  };
+  return {actor, at, cited: memorySourceKind(fields.evidence?.from)};
 }
 
 /** Who made a change: the user, or what acted for them. */

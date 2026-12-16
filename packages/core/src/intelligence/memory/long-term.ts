@@ -42,10 +42,6 @@ export function memoryAttribution(e: MemoryEntry): string {
     writer,
     source !== 'other' && `cites ${source}`,
     e.confidence === 'inferred' && 'inferred',
-    e.checkedAt &&
-      e.writer &&
-      (e.writer.checkedOnSave || e.checkedAt > e.writer.at) &&
-      'source checked',
   ]
     .filter(Boolean)
     .join(', ');

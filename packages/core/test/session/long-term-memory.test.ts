@@ -31,51 +31,45 @@ const entry = (id: string, text: string, topic = 'general'): MemoryEntry => ({
   version: 1,
 });
 
-test('the writer stays separate from the cited source in the index, search and recall', () => {
+test('the index, search and recall distinguish the writer from the cited source', () => {
   const e: MemoryEntry = {
     ...entry('a', 'Use blue diagrams'),
     writer: {actor: 'thread:t1', at: 10, cited: 'user'},
     confidence: 'inferred',
-    checkedAt: 11,
   };
 
   const index = renderMemory([{title: 'Yours', entries: [e]}]);
 
   for (const text of [index, memoryLine(e), recallNote([e])])
-    assert.match(text, /agent, cites user, inferred, source checked/);
+    assert.match(text, /agent, cites user, inferred/);
 
-  assert.doesNotMatch(memoryLine({...e, checkedAt: 9}), /source checked/);
-  assert.doesNotMatch(
-    memoryLine({...e, writer: undefined}),
-    /source checked|agent/,
-  );
+  assert.doesNotMatch(memoryLine({...e, writer: undefined}), /agent/);
 });
 
-test('a new citation replaces the old source even when the text stays the same', () => {
+test('a citation can change without a change to the text', () => {
   const e: MemoryEntry = {
     ...entry('a', 'Use blue diagrams'),
     evidence: {kind: 'user-said', from: 'user'},
     writer: {actor: 'thread:t1', at: 10, cited: 'user'},
-    checkedAt: 11,
   };
 
-  const fields = {evidence: {kind: 'other' as const, from: 'web:example.org'}};
-  const writer = memoryWriter(fields, 'thread:t2', 12, e);
-  const line = memoryLine({...e, ...fields, writer});
+  const evidence = {kind: 'other' as const, from: 'web:example.org'};
+  const writer = memoryWriter({evidence}, 'thread:t2', 12, e);
+  const line = memoryLine({...e, evidence, writer});
 
-  assert.match(line, /cites web/);
-  assert.doesNotMatch(line, /cites user|source checked/);
+  assert.match(line, /agent, cites web/);
+  assert.doesNotMatch(line, /cites user/);
 });
 
-test('a source check can be part of the same edit, even if the save comes later', () => {
+test('a check on earlier text does not validate a rewrite or a moved copy', () => {
   const fields = {text: 'Use green diagrams', checkedAt: 10};
-  const writer = memoryWriter(fields, 'dream:d', 20);
-  const e = {...entry('a', fields.text), ...fields, writer};
 
-  assert.equal(writer?.at, 20);
-  assert.match(memoryLine(e), /source checked/);
-  const edit = memoryWriter({text: 'Use blue diagrams'}, 'thread:t', 30, e);
-  assert.doesNotMatch(memoryLine({...e, writer: edit}), /source checked/);
+  for (const actor of ['user', 'dream:d'] as const) {
+    const writer = memoryWriter(fields, actor, 20);
+    const e = {...entry('a', fields.text), ...fields, writer};
+
+    assert.doesNotMatch(memoryLine(e), /checked|verified/);
+  }
 });
 
 test('durable lines become tagged candidates', () => {
