@@ -74,6 +74,28 @@ test('a new turn or a send clears the guess', async () => {
   assert.deepEqual(changes, ['t1', 't1']);
 });
 
+test('only the current suggestion loses direct authorship on send', async () => {
+  const {s, calls} = harness();
+  const text = 'Remember to use blue diagrams.';
+
+  for (const message of [text, 'Please do this. ' + text]) {
+    s.turnFinished('t', true);
+    calls.at(-1)!.answer.resolve(text);
+    await tick();
+
+    assert.equal(s.consume('t', message, 'user'), undefined);
+    assert.equal(s.get('t'), null);
+    assert.equal(s.consume('t', text, 'user'), 'user');
+  }
+
+  s.turnFinished('t', true);
+  calls.at(-1)!.answer.resolve('Add a test');
+  await tick();
+
+  assert.equal(s.consume('t', text, 'user'), 'user');
+  assert.equal(s.consume('t', text), undefined);
+});
+
 test('a guess that comes back after a new turn or send is dropped', async () => {
   const {s, calls, changes} = harness();
   s.turnFinished('t1', true);

@@ -487,8 +487,8 @@ export function threadHandlers(
     async sendMessage({text, author, attachments, intent, freshWorktree}) {
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
-      // The guess at this message is used up (or wasn't it); one still coming back is stale.
-      if (threadId) ctx.promptSuggestions.clear(threadId);
+      if (threadId)
+        author = ctx.promptSuggestions.consume(threadId, text, author);
       const projectId = store.activeProjectId;
       const draftWorktreeId = store.draftWorktreeId;
       const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
@@ -596,7 +596,7 @@ export function threadHandlers(
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
       if (!threadId)
         throw new Error('There is no thread to queue the message in.');
-      ctx.promptSuggestions.clear(threadId);
+      author = ctx.promptSuggestions.consume(threadId, text, author);
       const saved = saveAttachments(
         threadId,
         await prepareAttachments(attachments),

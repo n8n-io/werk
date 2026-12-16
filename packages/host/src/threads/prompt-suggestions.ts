@@ -50,6 +50,14 @@ export class PromptSuggestions {
     this.start(threadId);
   }
 
+  /** Sending a model suggestion does not make it a direct quote for memory. */
+  consume(threadId: string, text: string, author?: 'user') {
+    const suggestion = this.shown.get(threadId);
+    this.clear(threadId);
+
+    return suggestion && text.includes(suggestion) ? undefined : author;
+  }
+
   /** A turn started or the user sent: the guess goes, and one still being made is dropped when it comes back. */
   clear(threadId: string): void {
     this.unseen.delete(threadId);
