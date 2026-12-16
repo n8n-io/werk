@@ -1,0 +1,91 @@
+import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
+import {
+  CircleX,
+  GitPullRequest,
+  GitPullRequestDraft,
+  MessageSquareWarning,
+} from 'lucide-react';
+
+const reviews = {
+  changes: 'Changes requested',
+  approved: 'Approved',
+  awaiting: 'Awaiting review',
+};
+
+const checks = {
+  failure: 'CI failed',
+  pending: 'Awaiting CI',
+  success: 'CI passed',
+};
+
+export function RecentPr({pr}: {pr: BranchPr}): React.JSX.Element {
+  const draft = pr.state === 'draft';
+  const Icon = draft ? GitPullRequestDraft : GitPullRequest;
+  const changes = pr.review === 'changes';
+  const failed = pr.checks === 'failure';
+  const review = pr.review && reviews[pr.review];
+  const ci = pr.checks && checks[pr.checks];
+  const waiting = pr.checks === 'pending';
+  const label = !draft && !changes && !failed && (waiting ? ci : review);
+  const approved = !waiting && pr.review === 'approved';
+  const title = [
+    `${draft ? 'Draft' : 'Open'} #${pr.number}`,
+    pr.title,
+    review,
+    ci,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <span
+      className="@container mt-0.5 block text-[11px] leading-4 font-normal text-muted-ink"
+      title={title}
+    >
+      <span className="flex items-center gap-1 @[260px]:gap-2">
+        <span className="flex shrink-0 items-center gap-1">
+          <Icon size={12} />
+          {draft && (
+            <span className={changes && failed ? 'hidden @[205px]:inline' : ''}>
+              Draft
+            </span>
+          )}
+          #{pr.number}
+        </span>
+        {(changes || failed || label) && (
+          <span className="text-muted-soft">·</span>
+        )}
+        {changes && (
+          <span className="flex min-w-0 items-center gap-1 text-warning-ink">
+            <MessageSquareWarning
+              className="hidden shrink-0 @[260px]:block"
+              size={12}
+            />
+            <span className="truncate" aria-label={review}>
+              Changes
+              <span
+                className={
+                  failed ? 'hidden @[260px]:inline' : 'hidden @[170px]:inline'
+                }
+              >
+                {' '}
+                requested
+              </span>
+            </span>
+          </span>
+        )}
+        {failed && (
+          <span className="flex shrink-0 items-center gap-1 text-danger">
+            <CircleX className="hidden @[260px]:block" size={12} />
+            {ci}
+          </span>
+        )}
+        {label && (
+          <span className={approved ? 'truncate text-success-ink' : 'truncate'}>
+            {label}
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}

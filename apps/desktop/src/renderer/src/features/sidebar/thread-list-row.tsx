@@ -45,6 +45,7 @@ export function ThreadListRow({
   icon,
   title = thread.title,
   note,
+  detail,
   trailing,
   dimmed = false,
   onOpen,
@@ -56,6 +57,7 @@ export function ThreadListRow({
   icon?: ReactNode;
   title?: string;
   note?: string | null;
+  detail?: ReactNode;
   trailing?: ReactNode;
   /** Quiet down a finished (merged or deleted) thread until hovered or focused. */
   dimmed?: boolean;
@@ -104,7 +106,7 @@ export function ThreadListRow({
     <SidebarRow
       active={active}
       className={cn(
-        'h-[28px]',
+        detail ? 'h-[46px]' : 'h-[28px]',
         dimmed &&
           !active &&
           !needsYou &&
@@ -134,7 +136,14 @@ export function ThreadListRow({
           <SidebarLabel
             className={cn('text-[12.5px]', needsYou && 'font-medium text-ink')}
           >
-            {thread.title}
+            {detail ? (
+              <>
+                <span className="block truncate leading-4">{thread.title}</span>
+                {detail}
+              </>
+            ) : (
+              thread.title
+            )}
           </SidebarLabel>
           {note && (
             <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[:focus-visible]/row:hidden">

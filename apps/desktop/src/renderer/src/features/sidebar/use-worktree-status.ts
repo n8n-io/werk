@@ -1,6 +1,7 @@
 import type {
   BranchPr,
   Placement,
+  ThreadSummary,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
@@ -19,6 +20,83 @@ const prCacheKeyOf = (projectId: string, placement: Placement) =>
   placement === 'cloud'
     ? `rokura.worktreePrs.cloud.${projectId}`
     : `rokura.worktreePrs.${projectId}`;
+
+/** Refresh only visible worktrees, one project at a time (the host parallelizes branches). */
+export function useRecentPrs(
+  shown: ThreadSummary[],
+  setPrs: React.Dispatch<React.SetStateAction<Record<string, BranchPr | null>>>,
+): void {
+  interface Group {
+    projectId: string;
+    placement: Placement;
+    ids: string[];
+  }
+  const groups = new Map<string, Group>();
+
+  for (const {projectId, placement, worktreeId} of shown) {
+    if (!worktreeId) continue;
+    const key = `${projectId}:${placement}`;
+    const group: Group = groups.get(key) ?? {projectId, placement, ids: []};
+    if (!group.ids.includes(worktreeId)) group.ids.push(worktreeId);
+    groups.set(key, group);
+  }
+
+  // Thread updates shouldn't restart a refresh unless the visible branches changed.
+  const signature = JSON.stringify([...groups.values()]);
+  useEffect(() => {
+    const requests = JSON.parse(signature) as Group[];
+    if (!requests.length) return;
+    let cancelled = false;
+    let loading = false;
+
+    const load = async () => {
+      if (loading) return;
+      loading = true;
+
+      for (const {projectId, placement, ids} of requests) {
+        const next = await host
+          .getWorktreePrs(projectId, placement, ids)
+          .catch(() => null);
+
+        if (cancelled) return;
+        if (!next) continue;
+
+        saveWorktreePrs(projectId, placement, {
+          ...cachedWorktreePrs(projectId, placement),
+          ...next,
+        });
+
+        setPrs(prev => ({...prev, ...next}));
+      }
+
+      loading = false;
+    };
+
+    const timer = setTimeout(() => void load(), REFRESH_DELAY_MS);
+    window.addEventListener('focus', load);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      window.removeEventListener('focus', load);
+    };
+  }, [signature, setPrs]);
+}
+
+function saveWorktreePrs(
+  projectId: string,
+  placement: Placement,
+  prs: Record<string, BranchPr | null>,
+) {
+  try {
+    localStorage.setItem(
+      prCacheKeyOf(projectId, placement),
+      JSON.stringify(prs),
+    );
+  } catch {
+    // Ignore storage quota errors; next load will refresh.
+  }
+}
 
 export function cachedWorktreePrs(
   projectId: string,
@@ -43,7 +121,6 @@ export function useWorktreePrs(
   signature: string,
   placement: Placement,
 ): Record<string, BranchPr | null> {
-  const cacheKey = prCacheKeyOf(projectId, placement);
   const [prs, setPrs] = useState<Record<string, BranchPr | null>>(() =>
     cachedWorktreePrs(projectId, placement),
   );
@@ -58,13 +135,9 @@ export function useWorktreePrs(
     if (next && id === latest.current) {
       setPrs(next);
 
-      try {
-        localStorage.setItem(cacheKey, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors; next load will refresh.
-      }
+      saveWorktreePrs(projectId, placement, next);
     }
-  }, [projectId, cacheKey, placement]);
+  }, [projectId, placement]);
 
   const loadedOnce = useRef(false);
   useEffect(() => {
