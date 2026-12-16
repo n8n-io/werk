@@ -1,0 +1,18 @@
+.agents/skills/verify-loop/features/sidebar-threads.md
+  h_b48525a15b2d62 37-51
+apps/desktop/src/renderer/src/app/use-app-state.ts
+  h_b48525a15b2d62 13-21,39,42,79-88,618,627-647,774-775,786
+apps/desktop/src/renderer/src/lib/host.ts
+  h_b48525a15b2d62 38,40-46,48,50,54,74-78,80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "30d13fc57b1b9afe76cdf383b7968ba751f4fdb5",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
