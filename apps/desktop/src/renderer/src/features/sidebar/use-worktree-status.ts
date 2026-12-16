@@ -103,6 +103,20 @@ export function useRefreshThreadPrs(
 
   useEffect(() => {
     const requests = JSON.parse(signature) as Group[];
+    const activeIds = new Set(requests.flatMap(group => group.ids));
+
+    setPrs(prev => {
+      const kept: Record<string, BranchPr | null> = {};
+      let changed = false;
+
+      for (const [id, pr] of Object.entries(prev)) {
+        if (activeIds.has(id)) kept[id] = pr;
+        else changed = true;
+      }
+
+      return changed ? kept : prev;
+    });
+
     if (!requests.length) return;
     let cancelled = false;
     let loading = false;

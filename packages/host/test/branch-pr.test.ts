@@ -57,6 +57,118 @@ test('reads GitHub decisions and gives failed checks priority over pending ones'
   );
 });
 
+test('deduplicates re-run checks by name and workflow, keeping the latest attempt', () => {
+  const checksOf = (...statusCheckRollup: unknown[]) =>
+    parsePr(pr({statusCheckRollup}))?.checks;
+
+  // Older failed attempt followed by a newer passing re-run.
+  assert.equal(
+    checksOf(
+      {
+        name: 'test',
+        workflowName: 'CI',
+        status: 'COMPLETED',
+        conclusion: 'FAILURE',
+        startedAt: '2026-12-16T10:00:00Z',
+        completedAt: '2026-12-16T10:05:00Z',
+      },
+      {
+        name: 'test',
+        workflowName: 'CI',
+        status: 'COMPLETED',
+        conclusion: 'SUCCESS',
+        startedAt: '2026-12-16T10:10:00Z',
+        completedAt: '2026-12-16T10:12:00Z',
+      },
+    ),
+    'success',
+  );
+
+  // Same, even when the newer passing attempt appears first in the array.
+  assert.equal(
+    checksOf(
+      {
+        name: 'test',
+        workflowName: 'CI',
+        status: 'COMPLETED',
+        conclusion: 'SUCCESS',
+        startedAt: '2026-12-16T10:10:00Z',
+        completedAt: '2026-12-16T10:12:00Z',
+      },
+      {
+        name: 'test',
+        workflowName: 'CI',
+        status: 'COMPLETED',
+        conclusion: 'FAILURE',
+        startedAt: '2026-12-16T10:00:00Z',
+        completedAt: '2026-12-16T10:05:00Z',
+      },
+    ),
+    'success',
+  );
+
+  // In-progress re-run replaces an older failure with pending.
+  assert.equal(
+    checksOf(
+      {
+        name: 'test',
+        workflowName: 'CI',
+        status: 'COMPLETED',
+        conclusion: 'FAILURE',
+        startedAt: '2026-12-16T10:00:00Z',
+        completedAt: '2026-12-16T10:05:00Z',
+      },
+      {
+        name: 'test',
+        workflowName: 'CI',
+        status: 'IN_PROGRESS',
+        conclusion: '',
+        startedAt: '2026-12-16T10:10:00Z',
+        completedAt: '0001-01-01T00:00:00Z',
+      },
+    ),
+    'pending',
+  );
+
+  // Same check name in a different workflow is kept separate.
+  assert.equal(
+    checksOf(
+      {
+        name: 'test',
+        workflowName: 'CI',
+        status: 'COMPLETED',
+        conclusion: 'FAILURE',
+        startedAt: '2026-12-16T10:00:00Z',
+      },
+      {
+        name: 'test',
+        workflowName: 'Nightly',
+        status: 'COMPLETED',
+        conclusion: 'SUCCESS',
+        startedAt: '2026-12-16T10:10:00Z',
+      },
+    ),
+    'failure',
+  );
+
+  // Legacy StatusContext deduplicates by context.
+  assert.equal(
+    checksOf(
+      {
+        context: 'ci/build',
+        state: 'FAILURE',
+        startedAt: '2026-12-16T10:00:00Z',
+      },
+      {
+        context: 'ci/build',
+        state: 'SUCCESS',
+        startedAt: '2026-12-16T10:10:00Z',
+      },
+    ),
+    'success',
+  );
+});
+
 test('reads the pull request gh reports, with draft, merged and closed told apart', () => {
   assert.deepEqual(parsePr(pr({})), {
     number: 13,

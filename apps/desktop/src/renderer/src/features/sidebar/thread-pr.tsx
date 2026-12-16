@@ -33,7 +33,9 @@ function prLayout(inline: boolean, changes: boolean, failed: boolean) {
     row: 'flex items-center gap-1 @[260px]:gap-2',
     draft: changes && failed ? 'hidden @[205px]:inline' : '',
     icon: 'hidden shrink-0 @[260px]:block',
-    requested: failed ? 'hidden @[260px]:inline' : 'hidden @[170px]:inline',
+    requested: failed
+      ? 'sr-only @[260px]:not-sr-only'
+      : 'sr-only @[170px]:not-sr-only',
   };
 }
 
@@ -80,7 +82,7 @@ export function ThreadPr({
         {changes && (
           <span className="flex min-w-0 items-center gap-1 text-warning-ink">
             <MessageSquareWarning className={layout.icon} size={12} />
-            <span className="truncate" aria-label={reviews.changes}>
+            <span className="truncate">
               Changes
               <span className={layout.requested}> requested</span>
             </span>

@@ -58,9 +58,7 @@ async function ghPr(root: string, branch: string): Promise<BranchPr | null> {
   if (!full.failed) return full.pr;
 
   // Restricted tokens or older GitHub servers can reject optional review/check fields; keep the PR itself.
-  if (
-    /GraphQL|statusCheckRollup|reviewDecision|not accessible/i.test(full.stderr)
-  )
+  if (/statusCheckRollup|reviewDecision|not accessible/i.test(full.stderr))
     return (await runGhPr(root, branch, BASE_GH_FIELDS)).pr;
 
   return null;
@@ -227,13 +225,79 @@ function reviewState(decision: unknown): BranchPr['review'] {
   return undefined;
 }
 
+interface RollupEntry {
+  name?: unknown;
+  workflowName?: unknown;
+  context?: unknown;
+  state?: unknown;
+  conclusion?: unknown;
+  status?: unknown;
+  startedAt?: unknown;
+  completedAt?: unknown;
+  createdAt?: unknown;
+}
+
+function checkKey(check: RollupEntry): string | null {
+  if (typeof check.name === 'string' && check.name) {
+    const workflow =
+      typeof check.workflowName === 'string' ? check.workflowName : '';
+
+    return `run:${workflow}\0${check.name}`;
+  }
+
+  if (typeof check.context === 'string' && check.context)
+    return `status:${check.context}`;
+
+  return null;
+}
+
+function checkTime(check: RollupEntry): number | undefined {
+  let latest: number | undefined;
+
+  for (const raw of [check.completedAt, check.startedAt, check.createdAt]) {
+    const ts = parseTimestamp(raw);
+    if (ts != null && ts > 0 && (latest == null || ts > latest)) latest = ts;
+  }
+
+  return latest;
+}
+
+/**
+ * `gh pr view --json statusCheckRollup` lists every check run on the head commit, including replaced attempts after a
+ * re-run. Keep only the latest entry per check name/context, matching `gh pr checks`.
+ */
+function latestChecks(checks: RollupEntry[]): RollupEntry[] {
+  const byKey = new Map<
+    string,
+    {check: RollupEntry; time: number | undefined}
+  >();
+  const unnamed: RollupEntry[] = [];
+
+  for (const check of checks) {
+    if (!check || typeof check !== 'object') continue;
+    const key = checkKey(check);
+
+    if (!key) {
+      unnamed.push(check);
+      continue;
+    }
+
+    const time = checkTime(check);
+    const prev = byKey.get(key);
+    if (!prev || prev.time == null || time == null || time >= prev.time)
+      byKey.set(key, {check, time});
+  }
+
+  return [...unnamed, ...Array.from(byKey.values(), entry => entry.check)];
+}
+
 // gh pr view expands the rollup into individual CheckRuns and legacy StatusContexts.
 function checkState(checks: unknown): BranchPr['checks'] {
   if (!Array.isArray(checks) || !checks.length) return undefined;
   let pending = false;
 
-  for (const check of checks) {
-    const state = check?.state || check?.conclusion || check?.status;
+  for (const check of latestChecks(checks as RollupEntry[])) {
+    const state = String(check.state || check.conclusion || check.status || '');
 
     if (
       [
