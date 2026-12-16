@@ -211,6 +211,7 @@ export {
   type ToolProvider,
 } from './control/capabilities/providers.ts';
 export {
+  type ExtraSkill,
   type LoadedRemoteSkill,
   type RemoteSkillContext,
   type RemoteSkillSource,

@@ -12,7 +12,6 @@ import {
 import {z} from 'zod';
 
 import type {LearnedSkills} from '../../../skills/learned.ts';
-import type {RunSkill} from '../../../skills/run-skills.ts';
 import {frontmatter, listSkills, skillRoots} from '../../../skills/skills.ts';
 import type {ToolProvider} from '../providers.ts';
 import {
@@ -113,9 +112,11 @@ const LEARNED_BODY = [
  */
 type SkillSandbox = Pick<Sandbox, 'mounts' | 'readDir' | 'readFile'>;
 
+export type ExtraSkill = SkillInfo & {required?: boolean};
+
 export async function skillsForSession(
   projectDirs: readonly string[],
-  home?: string,
+  home?: string | null,
   appDir?: string,
   learned?: LearnedSkillsOptions,
   sandbox?: SkillSandbox,
@@ -124,7 +125,7 @@ export async function skillsForSession(
     onChanged?: (action: 'create' | 'update') => void;
   },
   remote?: RemoteSkillSource,
-  runSkills?: readonly RunSkill[],
+  extraSkills?: readonly ExtraSkill[],
 ): Promise<ToolProvider> {
   const scanLocal = () =>
     scanSkills(
@@ -133,7 +134,7 @@ export async function skillsForSession(
       appDir,
       learned?.store.dir,
       sandbox,
-      runSkills,
+      extraSkills,
     );
 
   const scanAll = async () => {
@@ -161,7 +162,7 @@ export async function skillsForSession(
 
   const body = [
     `Skills are instructions for specific kinds of tasks, saved by the user or shipped with the app; the context lists them. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`,
-    ...(runSkills ?? [])
+    ...(extraSkills ?? [])
       .filter(s => s.required)
       .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`),
     ...(learned ? [LEARNED_BODY] : []),
@@ -526,16 +527,15 @@ const PRECEDENCE: Record<SkillInfo['scope'], number> = {
  */
 export async function scanSkills(
   projectDirs: readonly string[],
-  home?: string,
+  home?: string | null,
   appDir?: string,
   learnedDir?: string,
   sandbox?: SkillSandbox,
-  runSkills?: readonly SkillInfo[],
+  extraSkills?: readonly SkillInfo[],
 ): Promise<Map<string, SkillInfo>> {
-  const roots = skillRoots(projectDirs, home, appDir, learnedDir, sandbox);
   const {skills} = await listSkills(
     null,
-    runSkills ? roots.filter(r => r.scope !== 'global') : roots,
+    skillRoots(projectDirs, home, appDir, learnedDir, sandbox),
   );
 
   const byName = new Map<string, SkillInfo>();
@@ -546,8 +546,8 @@ export async function scanSkills(
       byName.set(s.name, s);
   }
 
-  // Reapply the runner's selection on every refresh, even on project name collisions.
-  for (const skill of runSkills ?? []) byName.set(skill.name, skill);
+  // Reapply injected skills on every refresh, even on project name collisions.
+  for (const skill of extraSkills ?? []) byName.set(skill.name, skill);
 
   return byName;
 }

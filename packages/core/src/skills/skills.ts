@@ -32,22 +32,24 @@ const LEARNED_SKILLS_LABEL = 'Learned by n8n Loop';
  */
 export function skillRoots(
   projectDirs: readonly string[],
-  home = os.homedir(),
+  home: string | null = os.homedir(),
   appDir?: string,
   learnedDir?: string,
   sandbox?: Pick<Sandbox, 'mounts' | 'readDir' | 'readFile'>,
 ): SkillRoot[] {
   const tilde = (p: string) =>
-    p === home || p.startsWith(home + path.sep)
+    home !== null && (p === home || p.startsWith(home + path.sep))
       ? `~${p.slice(home.length)}`
       : p;
 
-  const global = path.join(home, SKILL_FOLDER);
+  const global = home !== null ? path.join(home, SKILL_FOLDER) : undefined;
   const roots: SkillRoot[] = [
     ...(appDir
       ? [{dir: appDir, scope: 'app' as const, label: APP_SKILLS_LABEL}]
       : []),
-    {dir: global, scope: 'global', label: tilde(global)},
+    ...(global
+      ? [{dir: global, scope: 'global' as const, label: tilde(global)}]
+      : []),
     ...(learnedDir
       ? [
           {

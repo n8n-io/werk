@@ -130,7 +130,8 @@ export async function connectHost({
       const connection = await boot(scratch, undefined, {
         mcp: run ?? 'disabled',
         appTools: false,
-        runSkills,
+        ...(skills && {globalSkills: false}),
+        extraSkills: runSkills,
         local: true,
         env,
         loadCatalog,
@@ -248,11 +249,13 @@ async function boot(
     notify,
     mcp,
     appTools,
-    runSkills,
+    globalSkills,
+    extraSkills,
   }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
     mcp?: HostEdge['env']['mcp'];
     appTools?: HostEdge['env']['appTools'];
-    runSkills?: HostEdge['env']['runSkills'];
+    globalSkills?: HostEdge['env']['globalSkills'];
+    extraSkills?: HostEdge['env']['extraSkills'];
     local: boolean;
     env: NodeJS.ProcessEnv;
   },
@@ -288,7 +291,8 @@ async function boot(
       edge.storage = memoryStorage();
       edge.env.mcp = mcp;
       edge.env.appTools = appTools;
-      edge.env.runSkills = runSkills;
+      edge.env.globalSkills = globalSkills;
+      edge.env.extraSkills = extraSkills;
       edge.startMcpAfterMs = undefined;
     }
 

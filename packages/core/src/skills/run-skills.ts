@@ -39,7 +39,7 @@ export async function readRunSkills(
       selected = selection.parse(JSON.parse(input));
     } catch {
       throw new Error(
-        'Expected --skills to select valid skill names with optional boolean required.',
+        'Expected skill selection JSON to list valid skill names with optional boolean required.',
       );
     }
   } else {

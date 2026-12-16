@@ -170,6 +170,11 @@ test('skills are listed per root, by name, once each, with broken ones as proble
     ['~/.agents/skills', '.agents/skills'],
   );
 
+  assert.deepEqual(
+    skillRoots([project], null).map(r => r.scope),
+    ['project'],
+  );
+
   const view = await listSkills('p1', roots);
   assert.deepEqual(
     view.skills.map(s => [s.name, s.scope, s.location]),
