@@ -35,20 +35,23 @@ export const host: PortableApi = new Proxy({} as PortableApi, {
         return Reflect.apply(value, window.n8nLoop, args);
       };
 
-    // Opening Overview or Board leaves any cover or thread page even when it is already open underneath, and cancels an
-    // in-flight optimistic thread open so it doesn't swallow the incoming session.
+    // Let the app show the requested workspace page while the host saves the selection.
     if (key === 'openOverview' || key === 'openBoard')
-      return (...args: unknown[]) => {
+      return (projectId: string) => {
+        const request = Reflect.apply(
+          value as PortableApi[typeof key],
+          window.n8nLoop,
+          [projectId],
+        );
+
         window.dispatchEvent(
-          new CustomEvent<string>(
+          new CustomEvent<ProjectPageRequest>(
             key === 'openOverview' ? OPEN_OVERVIEW_EVENT : OPEN_BOARD_EVENT,
-            {
-              detail: args[0] as string,
-            },
+            {detail: {projectId, request}},
           ),
         );
 
-        return Reflect.apply(value, window.n8nLoop, args);
+        return request;
       };
 
     if (key !== 'newThread') return value;
@@ -68,10 +71,13 @@ export const NEW_THREAD_EVENT = 'n8n-loop:new-thread';
 /** Fired on every `host.openThread` call, before it reaches the host; `detail` is the thread's id. */
 export const OPEN_THREAD_EVENT = 'n8n-loop:open-thread';
 
-/** Fired on every `host.openOverview` call, before it reaches the host; `detail` is the project's id. */
-export const OPEN_OVERVIEW_EVENT = 'n8n-loop:open-overview';
+/** The detail of the Overview and Board events, fired as each request starts. */
+export interface ProjectPageRequest {
+  projectId: string;
+  request: Promise<void>;
+}
 
-/** Fired on every `host.openBoard` call, before it reaches the host; `detail` is the project's id. */
+export const OPEN_OVERVIEW_EVENT = 'n8n-loop:open-overview';
 export const OPEN_BOARD_EVENT = 'n8n-loop:open-board';
 
 /** Fired when a remote host's event stream reconnects after a drop, so missed events can be caught up. */

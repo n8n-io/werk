@@ -10,7 +10,15 @@ import type {
   SessionInfo,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useOptimistic,
+  useRef,
+  useState,
+} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
 import {
@@ -28,8 +36,10 @@ import {
   OPEN_BOARD_EVENT,
   OPEN_OVERVIEW_EVENT,
   OPEN_THREAD_EVENT,
+  type ProjectPageRequest,
 } from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {showNotice} from '@/lib/notify';
 import {telemetry} from '@/lib/telemetry';
 
 import {SessionCache} from './session-cache';
@@ -66,7 +76,16 @@ interface Callbacks {
 /** Loads settings, workspace and the open session, and keeps them in sync with pushes from main. */
 export function useAppState(callbacks: Callbacks) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [hostWorkspace, setWorkspace] = useState<Workspace | null>(null);
+  // Overview and Board share the same project and empty session. Switch between them without waiting for IPC.
+  const [workspace, showPage] = useOptimistic(
+    hostWorkspace,
+    (ws, {projectId, board}: {projectId: string; board: boolean}) =>
+      ws?.activeProjectId === projectId && (ws.overview || ws.board)
+        ? {...ws, board, overview: !board}
+        : ws,
+  );
+
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const retryBootstrapRef = useRef<(() => void) | null>(null);
@@ -596,8 +615,7 @@ export function useAppState(callbacks: Callbacks) {
 
     window.addEventListener(OPEN_THREAD_EVENT, onOpen);
 
-    // Switching to Overview or a new thread cancels an in-flight optimistic thread open so its guard doesn't drop the
-    // incoming `{threadId: null}` session.
+    // Cancel an in-flight thread open so its guard doesn't drop the incoming `{threadId: null}` session.
     const cancelOpening = () => {
       if (!opening.current) return;
       clearTimeout(fallback);
@@ -606,8 +624,27 @@ export function useAppState(callbacks: Callbacks) {
       setOpeningThread(null);
     };
 
-    window.addEventListener(OPEN_OVERVIEW_EVENT, cancelOpening);
-    window.addEventListener(OPEN_BOARD_EVENT, cancelOpening);
+    const onProjectPage = (e: Event) => {
+      cancelOpening();
+      const page = (e as CustomEvent<ProjectPageRequest>).detail;
+      const board = e.type === OPEN_BOARD_EVENT;
+      startTransition(async () => {
+        showPage({projectId: page.projectId, board});
+
+        try {
+          await page.request;
+        } catch (err) {
+          showNotice({
+            tone: 'error',
+            title: board ? "Couldn't open Board" : "Couldn't open Overview",
+            lines: [ipcErrorMessage(err)],
+          });
+        }
+      });
+    };
+
+    window.addEventListener(OPEN_OVERVIEW_EVENT, onProjectPage);
+    window.addEventListener(OPEN_BOARD_EVENT, onProjectPage);
     window.addEventListener(NEW_THREAD_EVENT, cancelOpening);
 
     // After a remote event stream drops and reconnects, catch up the open thread so a turn that finished while
@@ -734,8 +771,8 @@ export function useAppState(callbacks: Callbacks) {
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
       window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
-      window.removeEventListener(OPEN_OVERVIEW_EVENT, cancelOpening);
-      window.removeEventListener(OPEN_BOARD_EVENT, cancelOpening);
+      window.removeEventListener(OPEN_OVERVIEW_EVENT, onProjectPage);
+      window.removeEventListener(OPEN_BOARD_EVENT, onProjectPage);
       window.removeEventListener(NEW_THREAD_EVENT, cancelOpening);
       window.removeEventListener(HOST_RECONNECTED_EVENT, onReconnected);
       offEvent();
@@ -746,7 +783,7 @@ export function useAppState(callbacks: Callbacks) {
       offBots();
       offSettings();
     };
-  }, [dispatch, store]);
+  }, [dispatch, showPage, store]);
 
   /**
    * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages

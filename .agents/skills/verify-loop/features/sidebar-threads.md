@@ -34,6 +34,21 @@ pnpm loopctl click menuitem "Rename thread" --task t   # or double-click the thr
 
 Archive end state: the thread in `getWorkspace().threads` has a numeric `archivedAt` (there is no `archived` flag).
 
+Switch between the workspace pages (turn on Settings → Feature flags → Board first):
+
+```sh
+pnpm loopctl click button Board --task t
+pnpm loopctl click button 'Enable board' --task t  # first visit only
+pnpm loopctl wait-for button 'Board options' --task t
+pnpm loopctl click button Overview --task t
+pnpm loopctl wait-for button 'Workspace settings' --task t
+pnpm loopctl click button Board --task t
+pnpm loopctl wait-for button 'Board options' --task t
+```
+
+The selected button and page must switch together, even while the host is saving the previous selection.
+After `reload`, the board still shows its stages, not the setup screen.
+
 ## Gotchas
 
 - The row's count is covered by its hover actions (… and compose); move the mouse away before a screenshot.
