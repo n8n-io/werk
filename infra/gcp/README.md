@@ -59,3 +59,15 @@ pnpm release
 ```
 
 `google_cloud_run_v2_service.server` ignores `image` and `annotations` drift so subsequent Terraform applies never roll back a deployed release.
+
+### MCP OAuth client ID metadata document (CIMD)
+
+Release the cloud server first with `pnpm release:cloud --target=cloud-run`. Before releasing clients, check the public client ID without cookies or redirects:
+
+```bash
+curl -i https://n8n-loop-804240560056.europe-west1.run.app/oauth/mcp/client-metadata.json
+```
+
+Expect `200`, `Content-Type: application/json`, and a `client_id` identical to that URL. A `200` with HTML is the web app fallback, not the document. The server serves the document directly; no bucket upload, client secret or proxy configuration is needed.
+
+The document lists `http://127.0.0.1:33418/oauth/callback` and the Cloud Run `/oauth/mcp/callback`. Only the loopback port can vary (RFC 8252 §7.3). Other cloud origins keep dynamic registration. Keep the client ID stable across releases so existing grants still work.

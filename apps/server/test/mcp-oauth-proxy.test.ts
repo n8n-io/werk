@@ -3,9 +3,10 @@ import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {after, test} from 'node:test';
 
+import {DESKTOP_OAUTH_REDIRECT_URI} from '@n8n-loop/protocol/constants';
+
 import {
   createMcpOAuthProxy,
-  DESKTOP_OAUTH_REDIRECT_URI,
   MCP_OAUTH_PROVIDERS,
   parseMcpOAuthClients,
 } from '../src/mcp-oauth-proxy';

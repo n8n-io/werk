@@ -1,4 +1,5 @@
 import type {McpSignInClient} from '@n8n-loop/protocol';
+import {DEFAULT_OAUTH_BROKER_URL} from '@n8n-loop/protocol/constants';
 import {z} from 'zod';
 
 import type {AuthStore, PresetClient} from './oauth.ts';
@@ -127,10 +128,6 @@ export const BUILTIN_CLIENTS: Record<McpSignInClient, BuiltinClient> = {
     tokenUrl: 'https://github.com/login/oauth/access_token',
   },
 };
-
-/** Default server-side OAuth token-exchange broker URL for n8n's built-in apps. */
-const DEFAULT_OAUTH_BROKER_URL =
-  'https://n8n-loop-804240560056.europe-west1.run.app/oauth/mcp';
 
 /**
  * Resolves the OAuth token-exchange broker URL from the environment, or `undefined` when explicitly disabled

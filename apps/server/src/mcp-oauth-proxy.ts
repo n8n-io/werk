@@ -19,10 +19,6 @@ export const MCP_OAUTH_PROVIDERS: Record<McpSignInClient, {tokenUrl: string}> =
     github: {tokenUrl: 'https://github.com/login/oauth/access_token'},
   };
 
-/** Desktop loopback OAuth callback URI registered on n8n's Google, Slack and GitHub apps. */
-export const DESKTOP_OAUTH_REDIRECT_URI =
-  'http://127.0.0.1:33418/oauth/callback';
-
 const MAX_BODY_BYTES = 4096;
 const UPSTREAM_TIMEOUT_MS = 15_000;
 const DEFAULT_RATE_WINDOW_MS = 60_000;

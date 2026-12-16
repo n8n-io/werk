@@ -11,6 +11,10 @@ import {
   stagedDir,
   threadAttachmentsDir,
 } from '@n8n-loop/host';
+import {
+  DESKTOP_OAUTH_REDIRECT_URI,
+  MCP_OAUTH_CALLBACK_PATH,
+} from '@n8n-loop/protocol/constants';
 import type {CloudProvider} from '@n8n-loop/sandbox';
 import type {TelemetryClient} from '@n8n-loop/telemetry';
 
@@ -20,11 +24,8 @@ import {AccountDirectory} from './accounts';
 import {deviceGate} from './device-gate';
 import {DeviceStore} from './devices';
 import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
-import {createHttpServer, MCP_OAUTH_CALLBACK_PATH} from './http';
-import {
-  createMcpOAuthProxy,
-  DESKTOP_OAUTH_REDIRECT_URI,
-} from './mcp-oauth-proxy';
+import {createHttpServer} from './http';
+import {createMcpOAuthProxy} from './mcp-oauth-proxy';
 import {noAppHandlers} from './no-app';
 import {SignIn} from './sign-in';
 

@@ -375,6 +375,26 @@ test('serves saved previews, staged files and canvas kit over /_preview/ with co
   );
 });
 
+test('the public MCP client ID serves JSON with only Loop callbacks, without a session', async () => {
+  const origin = 'https://n8n-loop-804240560056.europe-west1.run.app';
+  const path = '/oauth/mcp/client-metadata.json';
+  const res = await fetch(base + path, {redirect: 'error'});
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/json');
+  assert.deepEqual(await res.json(), {
+    client_id: origin + path,
+    client_name: 'n8n Loop',
+    client_uri: origin,
+    redirect_uris: [
+      'http://127.0.0.1:33418/oauth/callback',
+      `${origin}/oauth/mcp/callback`,
+    ],
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+    token_endpoint_auth_method: 'none',
+  });
+});
+
 test('cloud server blocks stdio MCP servers and serves /oauth/mcp/callback', async () => {
   const {token} = await pair('McpTester');
 

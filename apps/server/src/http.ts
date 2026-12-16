@@ -16,7 +16,12 @@ import {
   previewHandler,
   subscribeBatched,
 } from '@n8n-loop/host';
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {
+  API_ROUTES,
+  MCP_CLIENT_METADATA,
+  MCP_CLIENT_METADATA_PATH,
+  MCP_OAUTH_CALLBACK_PATH,
+} from '@n8n-loop/protocol/constants';
 import {pushCapability} from '@n8n-loop/protocol/host-api/capabilities';
 import {
   KIT_HOST,
@@ -94,7 +99,6 @@ export interface HttpOptions {
   mcpOAuthProxy?: McpOAuthProxy;
 }
 
-export const MCP_OAUTH_CALLBACK_PATH = '/oauth/mcp/callback';
 const MCP_OAUTH_TOKEN_RE = /^\/oauth\/mcp\/([a-z0-9_-]+)\/token$/;
 
 const TYPES: Record<string, string> = {
@@ -469,6 +473,20 @@ export function createHttpServer({
 
   return createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://host').pathname;
+
+    // Authorization servers fetch the client ID directly, without a Loop session or the web bundle.
+    if (path === MCP_CLIENT_METADATA_PATH) {
+      if (req.method !== 'GET' && req.method !== 'HEAD')
+        return send(res, 405, {error: 'Method not allowed.'});
+
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'cache-control': 'public, max-age=3600',
+      });
+
+      return res.end(JSON.stringify(MCP_CLIENT_METADATA));
+    }
+
     const tokenProxyMatch = MCP_OAUTH_TOKEN_RE.exec(path);
     const handle =
       path === '/healthz' || path === API_ROUTES.health
