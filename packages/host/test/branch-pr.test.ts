@@ -21,14 +21,39 @@ test('reads GitHub decisions and gives failed checks priority over pending ones'
   assert.equal(summary('APPROVED')?.review, 'approved');
   assert.equal(summary('CHANGES_REQUESTED')?.review, 'changes');
   assert.equal(summary('REVIEW_REQUIRED')?.review, 'awaiting');
+  assert.equal(summary('')?.review, undefined);
+  assert.equal(parsePr(pr({reviewDecision: null}))?.review, undefined);
   assert.equal(summary('')?.checks, undefined);
   assert.equal(summary('', pending, {state: 'FAILURE'})?.checks, 'failure');
   assert.equal(summary('', {conclusion: 'TIMED_OUT'})?.checks, 'failure');
   assert.equal(summary('', pending, {state: 'SUCCESS'})?.checks, 'pending');
   assert.equal(summary('', {state: 'PENDING'})?.checks, 'pending');
   assert.equal(
-    summary('', {conclusion: 'SKIPPED'}, {state: 'SUCCESS'})?.checks,
+    summary('', {conclusion: 'SKIPPED'}, {state: 'STALE'}, {state: 'SUCCESS'})
+      ?.checks,
     'success',
+  );
+
+  assert.equal(
+    parsePr(
+      pr({
+        state: 'MERGED',
+        reviewDecision: 'APPROVED',
+        statusCheckRollup: [{state: 'FAILURE'}],
+      }),
+    )?.review,
+    undefined,
+  );
+
+  assert.equal(
+    parsePr(
+      pr({
+        state: 'MERGED',
+        reviewDecision: 'APPROVED',
+        statusCheckRollup: [{state: 'FAILURE'}],
+      }),
+    )?.checks,
+    undefined,
   );
 });
 

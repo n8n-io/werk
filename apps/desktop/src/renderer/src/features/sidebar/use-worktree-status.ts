@@ -4,9 +4,20 @@ import type {
   ThreadSummary,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {host} from '@/lib/host';
+import {useThreadPrStatus} from '@/lib/thread-pr-status';
+
+type ThreadPrs = Record<string, BranchPr | null>;
+export const ProjectPrs = createContext<ThreadPrs>({});
 
 /** Aligned with `useGitState` and `useCheckoutGit` so turn-end bursts coalesce. */
 const REFRESH_DELAY_MS = 400;
@@ -21,8 +32,47 @@ const prCacheKeyOf = (projectId: string, placement: Placement) =>
     ? `rokura.worktreePrs.cloud.${projectId}`
     : `rokura.worktreePrs.${projectId}`;
 
+export function useThreadPrs(shown: ThreadSummary[]): ThreadPrs | null {
+  const enabled = useThreadPrStatus();
+  const [prs, setPrs] = useState<ThreadPrs>({});
+  useRefreshThreadPrs(enabled ? shown : [], setPrs);
+
+  const cached = useMemo(() => {
+    if (!enabled) return {};
+    const out: ThreadPrs = {};
+    const seen = new Set<string>();
+
+    for (const {projectId, placement, worktreeId} of shown) {
+      if (!worktreeId) continue;
+      const key = `${projectId}:${placement}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      Object.assign(out, cachedWorktreePrs(projectId, placement));
+    }
+
+    return out;
+  }, [enabled, shown]);
+
+  return enabled ? {...cached, ...prs} : null;
+}
+
+// Check for reviews and CI finishing while Loop stays focused. Match the host's branch cache.
+function watchPrs(load: () => Promise<void>, poll: boolean) {
+  window.addEventListener('focus', load);
+  const interval =
+    poll &&
+    setInterval(() => {
+      if (document.hasFocus()) void load();
+    }, 60_000);
+
+  return () => {
+    window.removeEventListener('focus', load);
+    if (interval) clearInterval(interval);
+  };
+}
+
 /** Refresh only visible worktrees, one project at a time (the host parallelizes branches). */
-export function useRecentPrs(
+export function useRefreshThreadPrs(
   shown: ThreadSummary[],
   setPrs: React.Dispatch<React.SetStateAction<Record<string, BranchPr | null>>>,
 ): void {
@@ -42,7 +92,11 @@ export function useRecentPrs(
   }
 
   // Thread updates shouldn't restart a refresh unless the visible branches changed.
-  const signature = JSON.stringify([...groups.values()]);
+  const signature = JSON.stringify(
+    [...groups.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, group]) => ({...group, ids: group.ids.sort()})),
+  );
   useEffect(() => {
     const requests = JSON.parse(signature) as Group[];
     if (!requests.length) return;
@@ -73,12 +127,12 @@ export function useRecentPrs(
     };
 
     const timer = setTimeout(() => void load(), REFRESH_DELAY_MS);
-    window.addEventListener('focus', load);
+    const stop = watchPrs(load, true);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      window.removeEventListener('focus', load);
+      stop();
     };
   }, [signature, setPrs]);
 }
@@ -121,6 +175,7 @@ export function useWorktreePrs(
   signature: string,
   placement: Placement,
 ): Record<string, BranchPr | null> {
+  const showPrStatus = useThreadPrStatus();
   const [prs, setPrs] = useState<Record<string, BranchPr | null>>(() =>
     cachedWorktreePrs(projectId, placement),
   );
@@ -157,11 +212,9 @@ export function useWorktreePrs(
 
   useEffect(() => {
     if (!enabled) return;
-    const onFocus = () => void load();
-    window.addEventListener('focus', onFocus);
 
-    return () => window.removeEventListener('focus', onFocus);
-  }, [enabled, load]);
+    return watchPrs(load, showPrStatus);
+  }, [enabled, load, showPrStatus]);
 
   return prs;
 }

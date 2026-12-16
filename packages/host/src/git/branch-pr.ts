@@ -201,8 +201,7 @@ async function cloudSignals(
 function reviewState(decision: unknown): BranchPr['review'] {
   if (decision === 'APPROVED') return 'approved';
   if (decision === 'CHANGES_REQUESTED') return 'changes';
-  if (decision === 'REVIEW_REQUIRED' || decision === '' || decision === null)
-    return 'awaiting';
+  if (decision === 'REVIEW_REQUIRED') return 'awaiting';
 
   return undefined;
 }
@@ -223,12 +222,12 @@ function checkState(checks: unknown): BranchPr['checks'] {
         'ACTION_REQUIRED',
         'CANCELLED',
         'STARTUP_FAILURE',
-        'STALE',
       ].includes(state)
     )
       return 'failure';
 
-    if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(state)) pending = true;
+    if (!['SUCCESS', 'SKIPPED', 'NEUTRAL', 'STALE'].includes(state))
+      pending = true;
   }
 
   return pending ? 'pending' : 'success';
@@ -271,8 +270,9 @@ export function parsePr(json: string): BranchPr | null {
         ? parseTimestamp(raw.mergedAt ?? raw.closedAt)
         : undefined;
 
-    const review = reviewState(raw.reviewDecision);
-    const checks = checkState(raw.statusCheckRollup);
+    const active = state === 'open' || state === 'draft';
+    const review = active ? reviewState(raw.reviewDecision) : undefined;
+    const checks = active ? checkState(raw.statusCheckRollup) : undefined;
 
     return {
       ...(review && {review}),

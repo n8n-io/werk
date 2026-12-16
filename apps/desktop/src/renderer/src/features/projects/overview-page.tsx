@@ -1,4 +1,8 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {
+  BranchPr,
+  Project,
+  ThreadSummary,
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -18,8 +22,12 @@ import {ProjectGlyph} from '@/features/projects/project-icon';
 import {isPlainProject} from '@/features/sidebar/project-places';
 import {hasMark} from '@/features/sidebar/thread-needs';
 import {threadPlace} from '@/features/sidebar/thread-place';
+import {ThreadPr} from '@/features/sidebar/thread-pr';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
-import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
+import {
+  cachedWorktreeStatus,
+  useThreadPrs,
+} from '@/features/sidebar/use-worktree-status';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
@@ -87,11 +95,13 @@ function importedSourceLabel(thread: ThreadSummary): string | null {
 
 function ThreadListRow({
   thread,
+  pr,
   project,
   localBranch,
   cloudBranch,
 }: {
   thread: ThreadSummary;
+  pr?: BranchPr | null;
   project: Project;
   localBranch: string | null;
   cloudBranch: string | null;
@@ -141,6 +151,18 @@ function ThreadListRow({
                   </span>
                 </>
               )}
+              {!archived &&
+                pr &&
+                (pr.state === 'open' || pr.state === 'draft') && (
+                  <>
+                    <span aria-hidden className="shrink-0 text-muted-soft">
+                      ·
+                    </span>
+                    <span className="min-w-0 flex-1 truncate [&>span]:mt-0">
+                      <ThreadPr pr={pr} />
+                    </span>
+                  </>
+                )}
               {importedFrom && (
                 <>
                   <span aria-hidden className="shrink-0 text-muted-soft">
@@ -278,6 +300,7 @@ export function OverviewPage({
     {id: 'all', label: 'All', count: counts.all},
   ];
 
+  const prs = useThreadPrs(sorted);
   const hasThreads = all.length > 0;
 
   return (
@@ -421,6 +444,7 @@ export function OverviewPage({
               <ThreadListRow
                 key={t.id}
                 thread={t}
+                pr={t.worktreeId ? prs?.[t.worktreeId] : null}
                 project={project}
                 localBranch={localBranch}
                 cloudBranch={cloudBranch}

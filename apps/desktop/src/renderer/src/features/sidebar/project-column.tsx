@@ -30,6 +30,7 @@ import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
+import {useThreadPrStatus} from '@/lib/thread-pr-status';
 import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
@@ -49,7 +50,6 @@ import {
 } from './project-places';
 import {ProjectMenu} from './project-section';
 import {ProjectThreads} from './project-threads';
-import {RecentPr} from './recent-pr';
 import {SidebarAction, SidebarScroll, SidebarTop} from './sidebar-parts';
 import {ThreadGroupItems} from './thread-group-items';
 import {groupContains, groupPlaceThreads} from './thread-groups';
@@ -58,7 +58,7 @@ import {threadPlace} from './thread-place';
 import {
   cachedWorktreePrs,
   cachedWorktreeStatus,
-  useRecentPrs,
+  useRefreshThreadPrs,
   useWorktreeStatus,
 } from './use-worktree-status';
 
@@ -595,7 +595,8 @@ export function HomeColumn({
   }, [draftKeys, projectById, normalizedQuery]);
 
   const shown = activeRecent.slice(0, limit);
-  useRecentPrs(shown, setRefreshed);
+  const expanded = useThreadPrStatus();
+  useRefreshThreadPrs(expanded ? shown : [], setRefreshed);
   const list = useRef<HTMLUListElement>(null);
   useGlide(
     list,
@@ -652,11 +653,7 @@ export function HomeColumn({
           .filter(Boolean)
           .join(' · ')}
         note={note}
-        detail={
-          !finished && pr && (pr.state === 'open' || pr.state === 'draft') ? (
-            <RecentPr pr={pr} />
-          ) : null
-        }
+        pr={pr}
         dimmed={Boolean(finished)}
         onOpen={onOpenThread}
       />

@@ -18,12 +18,19 @@ const checks = {
   success: 'CI passed',
 };
 
-export function RecentPr({pr}: {pr: BranchPr}): React.JSX.Element {
+export function ThreadPr({
+  pr,
+}: {
+  pr?: BranchPr | null;
+}): React.JSX.Element | null {
+  if (!pr || !['open', 'draft'].includes(pr.state)) return null;
+
   const draft = pr.state === 'draft';
   const Icon = draft ? GitPullRequestDraft : GitPullRequest;
   const changes = pr.review === 'changes';
   const failed = pr.checks === 'failure';
-  const review = pr.review && reviews[pr.review];
+  const review =
+    pr.review && !(draft && pr.review === 'awaiting') && reviews[pr.review];
   const ci = pr.checks && checks[pr.checks];
   const waiting = pr.checks === 'pending';
   const label = !draft && !changes && !failed && (waiting ? ci : review);
@@ -61,7 +68,7 @@ export function RecentPr({pr}: {pr: BranchPr}): React.JSX.Element {
               className="hidden shrink-0 @[260px]:block"
               size={12}
             />
-            <span className="truncate" aria-label={review}>
+            <span className="truncate" aria-label={reviews.changes}>
               Changes
               <span
                 className={
