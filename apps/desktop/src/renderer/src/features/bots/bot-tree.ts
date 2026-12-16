@@ -36,6 +36,8 @@ export interface BotDropTarget {
   depth: number;
   valid: boolean;
   reason?: string;
+  /** True when dropping here would leave the bot in its current position. */
+  noop?: boolean;
 }
 
 /** Keep missing parents at root and preserve sibling order even if a child arrives first. */
@@ -139,12 +141,11 @@ function validateMoveUnder(
   if (!bots.some(b => b.id === parentId))
     return {valid: false, reason: 'Target bot not found'};
   const path = ancestors(bots, parentId);
-  if (path.has(id))
-    return {valid: false, reason: 'Cannot nest a bot under its own report'};
+  if (path.has(id)) return {valid: false, reason: 'Own report'};
   if (path.size + 2 + subtreeHeight(bots, id) > maxLevels)
     return {
       valid: false,
-      reason: `Max depth is ${maxLevels} ${maxLevels === 1 ? 'level' : 'levels'}`,
+      reason: `Max depth ${maxLevels}`,
     };
 
   return {valid: true};
@@ -182,6 +183,59 @@ export function validMoveTargets<T extends BotNodeLike>(
   return {canMoveToTopLevel: Boolean(current.parentId), parents};
 }
 
+export function descendantIdsOf(
+  bots: readonly BotNodeLike[],
+  id: string,
+): Set<string> {
+  const children = new Map<string, string[]>();
+
+  for (const bot of bots) {
+    if (!bot.parentId) continue;
+    const list = children.get(bot.parentId);
+    if (list) list.push(bot.id);
+    else children.set(bot.parentId, [bot.id]);
+  }
+
+  const result = new Set<string>();
+  const stack = [...(children.get(id) ?? [])];
+
+  while (stack.length > 0) {
+    const next = stack.pop()!;
+    if (next === id || result.has(next)) continue;
+    result.add(next);
+    for (const child of children.get(next) ?? []) stack.push(child);
+  }
+
+  return result;
+}
+
+function normalizedParentOf(
+  bots: readonly BotNodeLike[],
+  ids: ReadonlySet<string>,
+  bot: BotNodeLike,
+): string | null {
+  return bot.parentId && ids.has(bot.parentId) ? bot.parentId : null;
+}
+
+function siblingIndexOf(
+  bots: readonly BotNodeLike[],
+  id: string,
+  parentId: string | null,
+  excludeId?: string,
+): number {
+  const ids = new Set(bots.map(bot => bot.id));
+  let index = 0;
+
+  for (const bot of bots) {
+    if (bot.id === excludeId) continue;
+    if (normalizedParentOf(bots, ids, bot) !== parentId) continue;
+    if (bot.id === id) return index;
+    index++;
+  }
+
+  return index;
+}
+
 export function siblingCountOf(
   bots: readonly BotNodeLike[],
   parentId: string | null,
@@ -191,53 +245,110 @@ export function siblingCountOf(
 
   return bots.filter(
     bot =>
-      bot.id !== excludeId &&
-      (bot.parentId && ids.has(bot.parentId) ? bot.parentId : null) ===
-        parentId,
+      bot.id !== excludeId && normalizedParentOf(bots, ids, bot) === parentId,
   ).length;
 }
 
-/** Outer quarters reorder; the center half nests as the last child. */
+function isNoopMove(
+  bots: readonly BotNodeLike[],
+  dragId: string,
+  parentId: string | null,
+  index: number,
+): boolean {
+  const dragged = bots.find(bot => bot.id === dragId);
+  if (!dragged) return false;
+  const ids = new Set(bots.map(bot => bot.id));
+  const currentParent = normalizedParentOf(bots, ids, dragged);
+  if (currentParent !== parentId) return false;
+
+  return siblingIndexOf(bots, dragId, currentParent) === index;
+}
+
+/** Outer bands reorder (30% top / 30% bottom); the center 40% nests as the last child. */
 export function computeDropTarget(
   bots: readonly BotNodeLike[],
   dragId: string,
   row: FlatBotNode<BotNodeLike>,
   ratio: number,
   maxLevels?: number,
+  options?: {
+    /** Projected depth from horizontal pointer position, allowing outdent on trailing rows. */
+    projectedDepth?: number;
+    /** Visible row list, used to resolve ancestor rows when outdenting. */
+    rows?: readonly FlatBotNode<BotNodeLike>[];
+  },
 ): BotDropTarget {
   let kind: BotDropTarget['kind'] = 'into';
-  if (ratio < 0.25) kind = 'before';
-  else if (ratio > 0.75) kind = 'after';
+  if (ratio < 0.3) kind = 'before';
+  else if (ratio > 0.7) kind = 'after';
+
   const targetId = row.bot.id;
-  const parentId = kind === 'into' ? targetId : row.parentId;
   const dragged = bots.find(bot => bot.id === dragId);
-  const sameParent = (dragged?.parentId ?? null) === parentId;
+  const ids = new Set(bots.map(bot => bot.id));
+  const currentParent = dragged ? normalizedParentOf(bots, ids, dragged) : null;
+
+  // When dropping 'after' the last visible row of a nested branch (and the row has no expanded
+  // children directly below it), dragging left lets the user outdent to an ancestor level.
+  let anchor = row;
+
+  if (
+    kind === 'after' &&
+    options?.projectedDepth !== undefined &&
+    options.rows &&
+    options.projectedDepth < row.depth
+  ) {
+    const rowIdx = options.rows.findIndex(r => r.bot.id === row.bot.id);
+    const nextRow = rowIdx >= 0 ? options.rows[rowIdx + 1] : undefined;
+    const minAllowedDepth = nextRow ? nextRow.depth : 0;
+    const targetDepth = Math.max(
+      minAllowedDepth,
+      Math.min(row.depth, options.projectedDepth),
+    );
+
+    if (targetDepth < row.depth) {
+      let cur: FlatBotNode<BotNodeLike> | undefined = row;
+
+      while (cur && cur.depth > targetDepth) {
+        const pid: string | null = cur.parentId;
+        cur = pid ? options.rows.find(r => r.bot.id === pid) : undefined;
+      }
+
+      if (cur) anchor = cur;
+    }
+  }
+
+  const parentId = kind === 'into' ? targetId : anchor.parentId;
+  const sameParent = currentParent === parentId;
   // Lowering the limit must not prevent existing siblings from reordering.
   const check = sameParent
     ? ({valid: true} as const)
     : validateMoveUnder(bots, dragId, parentId, maxLevels);
 
-  let index = row.siblingIndex;
+  let index = anchor.siblingIndex;
 
   if (kind === 'into') index = siblingCountOf(bots, parentId, dragId);
   else {
     if (
       sameParent &&
       dragged &&
-      bots.indexOf(dragged) < bots.findIndex(bot => bot.id === targetId)
+      bots.indexOf(dragged) < bots.findIndex(bot => bot.id === anchor.bot.id)
     )
       index--;
     if (kind === 'after') index++;
   }
+
+  const valid = Boolean(dragged) && targetId !== dragId && check.valid;
+  const noop = valid && isNoopMove(bots, dragId, parentId, index);
 
   return {
     targetId,
     kind,
     parentId,
     index,
-    depth: row.depth + (kind === 'into' ? 1 : 0),
+    depth: kind === 'into' ? row.depth + 1 : anchor.depth,
     ...check,
-    valid: Boolean(dragged) && targetId !== dragId && check.valid,
+    valid,
+    noop,
   };
 }
 

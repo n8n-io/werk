@@ -7,6 +7,7 @@ import {
   canMoveBotUnder,
   computeBotWaitingMap,
   computeDropTarget,
+  descendantIdsOf,
   flattenBotTree,
   formatWaitingSource,
   type ThreadWaitingLike,
@@ -68,6 +69,48 @@ test('drop quarters reorder relative to remaining siblings; center appends a chi
   assert.equal(into.parentId, 'lead');
   assert.equal(computeDropTarget(bots, 'solo', lead, 0.5, 2).valid, false);
   assert.equal(computeDropTarget(bots, 'vp', lead, 0.5).valid, false);
+});
+
+test('computeDropTarget flags no-op drops and supports horizontal outdenting on trailing branch rows', () => {
+  const rows = flattenBotTree(tree, new Set());
+  const other = rows.find(row => row.bot.id === 'other');
+  const lead = rows.find(row => row.bot.id === 'lead');
+  const dev = rows.find(row => row.bot.id === 'dev');
+  assert.ok(other && lead && dev);
+
+  // Dropping lead right before its immediate next sibling (other) is a no-op.
+  assert.equal(computeDropTarget(bots, 'lead', other, 0.1).noop, true);
+  // Dropping lead after other actually moves it.
+  assert.equal(computeDropTarget(bots, 'lead', other, 0.9).noop, false);
+
+  // Dragging dev after itself/other at depth 0 outdents to top-level after vp.
+  const outdentToRoot = computeDropTarget(bots, 'dev', other, 0.9, 4, {
+    projectedDepth: 0,
+    rows,
+  });
+
+  assert.equal(outdentToRoot.parentId, null);
+  assert.equal(outdentToRoot.depth, 0);
+  assert.equal(outdentToRoot.index, 1);
+  assert.equal(outdentToRoot.valid, true);
+
+  // Dragging solo after dev at depth 1 outdents to sibling of lead under vp.
+  const outdentToParent = computeDropTarget(bots, 'solo', dev, 0.9, 4, {
+    projectedDepth: 1,
+    rows,
+  });
+
+  assert.equal(outdentToParent.parentId, 'vp');
+  assert.equal(outdentToParent.depth, 1);
+  assert.equal(outdentToParent.index, 1);
+  assert.equal(outdentToParent.valid, true);
+
+  // Subtree descendants helper returns all nested reports.
+  assert.deepEqual([...descendantIdsOf(bots, 'vp')].sort(), [
+    'dev',
+    'lead',
+    'other',
+  ]);
 });
 
 function waiting(id: string, startedBy?: string): ThreadWaitingLike {

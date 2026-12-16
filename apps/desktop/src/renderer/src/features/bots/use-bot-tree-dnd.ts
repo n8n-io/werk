@@ -2,6 +2,7 @@ import type {Bot} from '@n8n-loop/protocol/host-api/bots';
 import {
   type PointerEvent as ReactPointerEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -9,72 +10,209 @@ import {
 import {
   type BotDropTarget,
   computeDropTarget,
+  descendantIdsOf,
   type FlatBotNode,
   siblingCountOf,
 } from './bot-tree';
 
-interface Drag {
+const THRESHOLD = 4;
+const SETTLE = 'transform 180ms cubic-bezier(0.2, 0, 0, 1)';
+const INDENT_PX = 20;
+const HORIZONTAL_SLOP = 56;
+const TOP_SLOP = 28;
+const BOTTOM_SLOP = 80;
+const AUTO_EXPAND_MS = 500;
+const AUTO_SCROLL_EDGE = 32;
+const AUTO_SCROLL_MAX_PX = 8;
+
+export interface BotTreeDrag {
   id: string;
-  drop: BotDropTarget;
+  x: number;
+  y: number;
+  drop: BotDropTarget | null;
+  descendants: ReadonlySet<string>;
+}
+
+/** Draws the element `delta` px off its place, then lets it glide home (FLIP). */
+function glide(el: HTMLElement, delta: number): void {
+  el.style.transition = 'none';
+  el.style.transform = `translateY(${delta}px)`;
+  void el.offsetHeight;
+  el.style.transition = SETTLE;
+  el.style.transform = '';
 }
 
 export function useBotTreeDnd(
   bots: readonly Bot[],
   rows: readonly FlatBotNode[],
   onMove: (id: string, index: number, parentId: string | null) => void,
-  maxDepth?: number,
+  options?: {
+    maxDepth?: number;
+    onExpand?: (id: string) => void;
+    onDragChange?: (id: string | null) => void;
+    scrollContainer?: () => HTMLElement | null;
+  },
 ): {
-  drag: Drag | null;
+  drag: BotTreeDrag | null;
   ref: (id: string) => (node: HTMLElement | null) => void;
+  slotRef: (node: HTMLElement | null) => void;
   onPointerDown: (id: string, event: ReactPointerEvent) => void;
   moveBy: (row: FlatBotNode, by: number) => void;
 } {
-  const [drag, setDrag] = useState<Drag | null>(null);
+  const [drag, setDrag] = useState<BotTreeDrag | null>(null);
   const nodes = useRef(new Map<string, HTMLElement>());
+  const slotNode = useRef<HTMLElement | null>(null);
+  const lastDrop = useRef<BotDropTarget | null>(null);
+  const before = useRef<Map<string, number> | null>(null);
   const cancel = useRef<(() => void) | null>(null);
-  const latest = useRef({bots, rows, onMove, maxDepth});
+  const latest = useRef({
+    bots,
+    rows,
+    onMove,
+    maxDepth: options?.maxDepth,
+    onExpand: options?.onExpand,
+    onDragChange: options?.onDragChange,
+    scrollContainer: options?.scrollContainer,
+  });
+
   useEffect(() => {
-    latest.current = {bots, rows, onMove, maxDepth};
-  }, [bots, rows, onMove, maxDepth]);
+    latest.current = {
+      bots,
+      rows,
+      onMove,
+      maxDepth: options?.maxDepth,
+      onExpand: options?.onExpand,
+      onDragChange: options?.onDragChange,
+      scrollContainer: options?.scrollContainer,
+    };
+  }, [
+    bots,
+    rows,
+    onMove,
+    options?.maxDepth,
+    options?.onExpand,
+    options?.onDragChange,
+    options?.scrollContainer,
+  ]);
 
   useEffect(() => () => cancel.current?.(), []);
 
+  const snapshot = () => {
+    const tops = new Map<string, number>();
+
+    for (const [id, el] of nodes.current) {
+      tops.set(id, el.getBoundingClientRect().top);
+    }
+
+    before.current = tops;
+  };
+
+  // FLIP: start each moved bot where it was drawn, then glide to its new place.
+  useLayoutEffect(() => {
+    const tops = before.current;
+    if (!tops) return;
+    before.current = null;
+
+    for (const [id, el] of nodes.current) {
+      const was = tops.get(id);
+      if (was === undefined) continue;
+      const delta = was - el.getBoundingClientRect().top;
+      if (delta) glide(el, delta);
+    }
+  });
+
   function resolveDrop(
     id: string,
-    {clientX: x, clientY: y}: PointerEvent,
+    x: number,
+    y: number,
+    descendants: ReadonlySet<string>,
   ): BotDropTarget | null {
-    const {bots: all, rows: visible, maxDepth: limit} = latest.current;
-    const bounds = nodes.current
-      .get(id)
-      ?.parentElement?.getBoundingClientRect();
+    const {
+      bots: all,
+      rows: allVisible,
+      maxDepth: limit,
+      scrollContainer,
+    } = latest.current;
+
+    const container =
+      scrollContainer?.() ?? nodes.current.get(id)?.parentElement;
+
+    const bounds = container?.getBoundingClientRect();
 
     if (
       !bounds ||
-      x < bounds.left ||
-      x > bounds.right ||
-      y < bounds.top ||
-      y > bounds.bottom
-    )
+      x < bounds.left - HORIZONTAL_SLOP ||
+      x > bounds.right + HORIZONTAL_SLOP ||
+      y < bounds.top - TOP_SLOP ||
+      y > bounds.bottom + BOTTOM_SLOP
+    ) {
       return null;
+    }
 
-    for (const row of visible) {
+    const projectedDepth = Math.max(
+      0,
+      Math.floor((x - bounds.left - 16) / INDENT_PX),
+    );
+
+    const prev = lastDrop.current;
+    const slotRect = slotNode.current?.getBoundingClientRect();
+
+    if (
+      prev &&
+      (prev.kind === 'before' || prev.kind === 'after') &&
+      slotRect &&
+      y >= slotRect.top &&
+      y <= slotRect.bottom
+    ) {
+      if (prev.kind === 'after' && prev.targetId) {
+        const anchorRow = allVisible.find(r => r.bot.id === prev.targetId);
+
+        if (anchorRow) {
+          const updated = computeDropTarget(all, id, anchorRow, 0.9, limit, {
+            projectedDepth,
+            rows: allVisible,
+          });
+
+          return updated.noop ? null : updated;
+        }
+      }
+
+      return prev;
+    }
+
+    for (const row of allVisible) {
       const rect = nodes.current.get(row.bot.id)?.getBoundingClientRect();
       if (!rect || y > rect.bottom) continue;
 
-      return computeDropTarget(
-        all,
-        id,
-        row,
-        (y - rect.top) / Math.max(1, rect.height),
-        limit,
+      if (row.bot.id === id || descendants.has(row.bot.id)) return null;
+
+      const ratio = Math.max(
+        0,
+        Math.min(1, (y - rect.top) / Math.max(1, rect.height)),
       );
+
+      const target = computeDropTarget(all, id, row, ratio, limit, {
+        projectedDepth,
+        rows: allVisible,
+      });
+
+      return target.noop ? null : target;
     }
+
+    const index = siblingCountOf(all, null, id);
+    const dragged = all.find(bot => bot.id === id);
+    const alreadyLastTopLevel =
+      dragged &&
+      !dragged.parentId &&
+      all.filter(b => !b.parentId).at(-1)?.id === id;
+
+    if (alreadyLastTopLevel) return null;
 
     return {
       targetId: null,
       kind: 'top-level-end',
       parentId: null,
-      index: siblingCountOf(all, null, id),
+      index,
       depth: 0,
       valid: true,
     };
@@ -85,33 +223,142 @@ export function useBotTreeDnd(
     const {clientX, clientY, pointerId} = event;
     let active = false;
     let cancelled = false;
+    let lastX = clientX;
+    let lastY = clientY;
+    let expandTimer: ReturnType<typeof setTimeout> | null = null;
+    let expandTargetId: string | null = null;
+    let scrollRaf: number | null = null;
     const cursor = document.body.style.cursor;
+    const descendants = descendantIdsOf(latest.current.bots, id);
+
+    function clearExpand() {
+      if (expandTimer) {
+        clearTimeout(expandTimer);
+        expandTimer = null;
+      }
+
+      expandTargetId = null;
+    }
+
+    function stopAutoScroll() {
+      if (scrollRaf !== null) {
+        cancelAnimationFrame(scrollRaf);
+        scrollRaf = null;
+      }
+    }
+
+    function updateHover(x: number, y: number) {
+      const drop = resolveDrop(id, x, y, descendants);
+      lastDrop.current = drop;
+      document.body.style.cursor =
+        drop && !drop.valid ? 'not-allowed' : 'grabbing';
+
+      setDrag({id, x, y, drop, descendants});
+
+      const hoverRow =
+        drop?.valid && drop.kind === 'into' && drop.targetId
+          ? latest.current.rows.find(r => r.bot.id === drop.targetId)
+          : undefined;
+
+      if (hoverRow?.collapsed) {
+        if (expandTargetId !== hoverRow.bot.id) {
+          clearExpand();
+          expandTargetId = hoverRow.bot.id;
+          expandTimer = setTimeout(() => {
+            expandTimer = null;
+            latest.current.onExpand?.(hoverRow.bot.id);
+          }, AUTO_EXPAND_MS);
+        }
+      } else {
+        clearExpand();
+      }
+    }
+
+    function tickScroll() {
+      scrollRaf = null;
+      if (!active || cancelled) return;
+      const container = latest.current.scrollContainer?.();
+      if (!container || container.scrollHeight <= container.clientHeight)
+        return;
+
+      const rect = container.getBoundingClientRect();
+      let delta = 0;
+
+      if (lastY < rect.top + AUTO_SCROLL_EDGE && lastY >= rect.top - TOP_SLOP) {
+        const strength = Math.min(
+          1,
+          (rect.top + AUTO_SCROLL_EDGE - lastY) / AUTO_SCROLL_EDGE,
+        );
+
+        delta = -Math.ceil(strength * AUTO_SCROLL_MAX_PX);
+      } else if (
+        lastY > rect.bottom - AUTO_SCROLL_EDGE &&
+        lastY <= rect.bottom + BOTTOM_SLOP
+      ) {
+        const strength = Math.min(
+          1,
+          (lastY - (rect.bottom - AUTO_SCROLL_EDGE)) / AUTO_SCROLL_EDGE,
+        );
+
+        delta = Math.ceil(strength * AUTO_SCROLL_MAX_PX);
+      }
+
+      if (delta !== 0) {
+        const prev = container.scrollTop;
+        container.scrollTop += delta;
+
+        if (container.scrollTop !== prev) {
+          updateHover(lastX, lastY);
+        }
+
+        scrollRaf = requestAnimationFrame(tickScroll);
+      }
+    }
 
     function move(e: PointerEvent) {
       if (cancelled || pointerId !== e.pointerId) return;
-      if (!active && Math.hypot(e.clientX - clientX, e.clientY - clientY) < 5)
+      lastX = e.clientX;
+      lastY = e.clientY;
+
+      if (!active && Math.hypot(lastX - clientX, lastY - clientY) < THRESHOLD) {
         return;
-      active = true;
-      const drop = resolveDrop(id, e);
-      document.body.style.cursor = drop?.valid ? 'grabbing' : 'not-allowed';
-      setDrag(drop ? {id, drop} : null);
+      }
+
+      if (!active) {
+        active = true;
+        latest.current.onDragChange?.(id);
+      }
+
+      updateHover(lastX, lastY);
+      if (scrollRaf === null) scrollRaf = requestAnimationFrame(tickScroll);
     }
 
-    function stop() {
+    function cleanup() {
+      lastDrop.current = null;
+      clearExpand();
+      stopAutoScroll();
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', stop);
-      window.removeEventListener('blur', stop);
+      window.removeEventListener('pointercancel', cancelDrag);
+      window.removeEventListener('blur', cancelDrag);
       window.removeEventListener('keydown', key, true);
       cancel.current = null;
+
+      if (active) {
+        document.body.style.cursor = cursor;
+        latest.current.onDragChange?.(null);
+      }
+    }
+
+    function cancelDrag() {
+      cleanup();
       if (!active) return;
-      document.body.style.cursor = cursor;
       setDrag(null);
     }
 
     function up(e: PointerEvent) {
       if (pointerId !== e.pointerId) return;
-      stop();
+      cleanup();
       if (!active) return;
 
       const swallow = (click: MouseEvent) => {
@@ -121,26 +368,41 @@ export function useBotTreeDnd(
 
       window.addEventListener('click', swallow, {once: true, capture: true});
       setTimeout(() => window.removeEventListener('click', swallow, true), 0);
-      if (cancelled) return;
-      const drop = resolveDrop(id, e);
-      if (drop?.valid) latest.current.onMove(id, drop.index, drop.parentId);
+
+      if (cancelled) {
+        setDrag(null);
+
+        return;
+      }
+
+      const drop = resolveDrop(id, e.clientX, e.clientY, descendants);
+
+      if (drop?.valid && !drop.noop) {
+        snapshot();
+        setDrag(null);
+        latest.current.onMove(id, drop.index, drop.parentId);
+      } else {
+        setDrag(null);
+      }
     }
 
     function key(e: KeyboardEvent) {
       if (e.key !== 'Escape' || !active) return;
       e.preventDefault();
       e.stopPropagation();
-      // Keep pointerup listening to suppress the release click, even after a long hold.
       cancelled = true;
+      clearExpand();
+      stopAutoScroll();
       document.body.style.cursor = cursor;
+      latest.current.onDragChange?.(null);
       setDrag(null);
     }
 
-    cancel.current = stop;
+    cancel.current = cancelDrag;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', stop);
-    window.addEventListener('blur', stop);
+    window.addEventListener('pointercancel', cancelDrag);
+    window.addEventListener('blur', cancelDrag);
     window.addEventListener('keydown', key, true);
   }
 
@@ -150,11 +412,17 @@ export function useBotTreeDnd(
       if (node) nodes.current.set(id, node);
       else nodes.current.delete(id);
     },
+    slotRef: (node: HTMLElement | null) => {
+      slotNode.current = node;
+    },
     onPointerDown,
     moveBy(row: FlatBotNode, by: number) {
       const index = row.siblingIndex + by;
-      if (index >= 0 && index < row.siblingCount)
+
+      if (index >= 0 && index < row.siblingCount) {
+        snapshot();
         onMove(row.bot.id, index, row.parentId);
+      }
     },
   };
 }
