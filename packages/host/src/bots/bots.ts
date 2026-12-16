@@ -163,9 +163,14 @@ function affectedTeamThreadIds(
 
   for (const parentId of [oldParentId, newParentId]) {
     if (!parentId) continue;
-    const parent = byId.get(parentId);
-    add(parent);
-    if (parent?.parentId) add(byId.get(parent.parentId));
+    let ancestor = byId.get(parentId);
+    const seen = new Set<string>();
+
+    while (ancestor && !seen.has(ancestor.id)) {
+      seen.add(ancestor.id);
+      add(ancestor);
+      ancestor = ancestor.parentId ? byId.get(ancestor.parentId) : undefined;
+    }
 
     for (const b of bots) {
       if (b.parentId === parentId) add(b);

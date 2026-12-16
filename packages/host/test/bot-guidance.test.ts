@@ -31,6 +31,26 @@ test('team context and handoff notes distinguish managers, teammates and reports
   assert.ok(botsNote(others, note.key, {...me, parentId: 'c'}));
 });
 
+test('team context and handoff roles follow deep reports and stop at cycles', () => {
+  const root = {...bot, id: 'a'};
+  const child = {...bot, id: 'b', name: 'Scout', parentId: 'a'};
+  const nested = {...bot, id: 'c', name: 'Helper', parentId: 'b'};
+  const deep = {...bot, id: 'd', name: 'Analyst', parentId: 'c'};
+  const others = [deep, nested, child];
+  const note = botsNote(others, undefined, root);
+  assert.match(note!.text, /Analyst \[reports to Helper\]/);
+
+  for (const me of [root, {...root, parentId: deep.id}]) {
+    const text = botContext(me, undefined, undefined, false, [...others, me]);
+    assert.match(text, /Helper — manages: Analyst/);
+    assert.doesNotMatch(text, /Analyst — manages: Ledger/);
+    assert.match(
+      botsNote(others, undefined, me)!.text,
+      /Helper \[reports to Scout\]/,
+    );
+  }
+});
+
 function timeNote(botOf: () => StoredBot | undefined) {
   let clock = 0;
   const source = botGuidance(botOf, () => clock).notes![0]!;

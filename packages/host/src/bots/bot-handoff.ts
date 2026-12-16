@@ -18,6 +18,7 @@ import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 import {z} from 'zod';
 
 import type {OutgoingMessage} from '../threads/message-queue';
+import {teamReports} from './bot-team';
 import type {StoredBot} from './bots';
 
 /** How many bots one request may pass through, the first sender included. A→B→C→D→E→F is fine; a seventh is refused. */
@@ -144,16 +145,12 @@ function sameTurn(
 function peerRole(
   b: StoredBot,
   me: StoredBot | undefined,
-  byId: ReadonlyMap<string, StoredBot>,
+  lead: StoredBot | undefined,
 ): string | undefined {
   if (!me) return undefined;
   if (me.parentId && b.id === me.parentId) return 'your manager';
-  if (b.parentId === me.id) return 'reports to you';
-
-  if (b.parentId) {
-    const lead = byId.get(b.parentId);
-    if (lead?.parentId === me.id) return `reports to ${lead.name}`;
-  }
+  if (lead === me) return 'reports to you';
+  if (lead) return `reports to ${lead.name}`;
 
   if (me.parentId && b.parentId === me.parentId) return 'teammate';
 
@@ -161,13 +158,9 @@ function peerRole(
 }
 
 /** A bot as the others are told of it: its name, team relation if any, and the first line of its job. */
-function describeBot(
-  b: StoredBot,
-  me?: StoredBot,
-  byId?: ReadonlyMap<string, StoredBot>,
-): string {
+function describeBot(b: StoredBot, me?: StoredBot, lead?: StoredBot): string {
   const job = b.job.split('\n')[0]!.slice(0, 120);
-  const role = byId ? peerRole(b, me, byId) : undefined;
+  const role = peerRole(b, me, lead);
 
   return role ? `${b.name} [${role}] (${job})` : `${b.name} (${job})`;
 }
@@ -178,9 +171,15 @@ export function botsNote(
   last: string | undefined,
   me?: StoredBot,
 ): {key: string; text: string} | undefined {
-  const byId = new Map<string, StoredBot>(others.map(b => [b.id, b]));
-  if (me) byId.set(me.id, me);
-  const described = others.map(b => describeBot(b, me, byId));
+  const leads = new Map<string, StoredBot>();
+
+  if (me) {
+    for (const {manager, reports} of teamReports(me, others)) {
+      for (const report of reports) leads.set(report.id, manager);
+    }
+  }
+
+  const described = others.map(b => describeBot(b, me, leads.get(b.id)));
   const key = JSON.stringify(
     others.map((b, i) => [b.id, b.parentId ?? null, described[i]]),
   );

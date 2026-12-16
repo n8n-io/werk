@@ -35,6 +35,7 @@ import {type StoredBot, validateBotParent} from './bots';
 
 type BotProposal = Extract<AppProposal, {domain: 'bot'}>;
 type Change = BotProposal['changes'][number];
+const MANAGER_LABEL = 'Reports to';
 
 export interface BotSettingsDeps {
   /** The bot whose conversation this is. */
@@ -400,7 +401,7 @@ function describe(
     },
     {
       key: 'parentId',
-      label: 'Reports to',
+      label: MANAGER_LABEL,
       text: input.parentId
         ? (bot?.(input.parentId) ?? input.parentId)
         : 'Top-level',
@@ -911,7 +912,8 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
             const resolved = resolveAtApproval(target.routines);
             if ('error' in resolved) return fail(resolved.error);
             // A move while an unrelated change was on a card must not be undone by approval.
-            if (input.parent === undefined) delete resolved.data.parentId;
+            if (!proposal.changes.some(c => c.label === MANAGER_LABEL))
+              delete resolved.data.parentId;
             deps.save(target.id, resolved.data);
             const labels = proposal.changes
               .map(c => c.label.toLowerCase())

@@ -125,6 +125,32 @@ test('save preserves omitted parents, clears null and validates whole subtrees b
   assert.throws(() => bots.move(c.id, 0, d.id), /1 level/);
 });
 
+test('moving and deleting deep reports refreshes every affected ancestor', async () => {
+  const {bots, invalidated} = await makeBots({t: NINE});
+
+  const branch = () => {
+    const root = bots.save(null, input);
+    const middle = bots.save(null, {...input, parentId: root.id});
+    const lead = bots.save(null, {...input, parentId: middle.id});
+
+    return [root, middle, lead] as const;
+  };
+
+  const oldTeam = branch();
+  const newTeam = branch();
+  const leaf = bots.save(null, {...input, parentId: oldTeam[2].id});
+  invalidated.length = 0;
+  bots.move(leaf.id, 0, newTeam[2].id);
+  assert.deepEqual(
+    invalidated.sort(),
+    [...oldTeam, ...newTeam, leaf].map(b => b.threadId).sort(),
+  );
+
+  invalidated.length = 0;
+  bots.delete(leaf.id);
+  assert.deepEqual(invalidated.sort(), newTeam.map(b => b.threadId).sort());
+});
+
 test('deleting a manager promotes only immediate reports and refreshes affected conversations', async () => {
   const {bots, invalidated} = await makeBots({t: NINE});
   const a = bots.save(null, input);

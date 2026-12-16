@@ -7,6 +7,7 @@ import {
 } from '@n8n-loop/protocol/host-api/triggers';
 import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
 
+import {teamReports} from './bot-team';
 import type {StoredBot} from './bots';
 
 /** A snapshot of bot messages currently queued on a thread, for bots to avoid conflicts or duplicates. */
@@ -149,19 +150,13 @@ function teamContext(
     parts.push(`You report to: ${describeBotBrief(manager)}.`);
   }
 
-  const directReports = allBots.filter(b => b.parentId === bot.id);
-
-  if (directReports.length > 0) {
-    const lines = directReports.map(r => {
-      const nested = allBots.filter(b => b.parentId === r.id);
-      const suffix = nested.length
-        ? ` — manages: ${nested.map(n => describeBotBrief(n)).join('; ')}`
-        : '';
-
-      return `- ${describeBotBrief(r)}${suffix}`;
-    });
-
-    parts.push(`Bots reporting to you:\n${lines.join('\n')}`);
+  for (const {manager: lead, reports} of teamReports(bot, allBots)) {
+    const names = reports.map(describeBotBrief).join('; ');
+    parts.push(
+      lead === bot
+        ? `Bots reporting to you: ${names}`
+        : `- ${lead.name} — manages: ${names}`,
+    );
   }
 
   if (bot.parentId) {

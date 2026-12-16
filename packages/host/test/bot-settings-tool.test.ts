@@ -200,6 +200,33 @@ test('team changes use normal approvals and resolve manager names and ids', asyn
   assert.equal(nested.saved[0]?.input.parentId, null);
 });
 
+test('approving a job change with an unchanged manager preserves a later sidebar move', async () => {
+  for (const parent of ['b', null]) {
+    const self = bot('a', 'Helper', parent ? {parentId: parent} : {});
+    const w = world(self);
+    const request = {action: 'update', job: 'New job.', parent};
+    const card = await w.approval(request);
+    assert.ok(
+      card &&
+        card.action.kind === 'app' &&
+        card.action.proposal.domain === 'bot',
+    );
+
+    const proposal = card.action.proposal;
+    assert.deepEqual(
+      proposal.changes.map(c => c.label),
+      ['Job'],
+    );
+
+    if (parent) delete self.parentId;
+    else self.parentId = 'b';
+    const result = await w.run(request, proposal);
+    assert.ok(result.ok, result.error);
+    assert.equal(w.saved[0]?.input.job, request.job);
+    assert.equal(w.saved[0]?.input.parentId, undefined);
+  }
+});
+
 test('a bot cannot update another bot even if it passes bot', async () => {
   const w = world(bot('a', 'Bro Bot', {policy: 'auto'}));
   await assert.rejects(
