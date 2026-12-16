@@ -54,11 +54,11 @@ test('Copy Relative Path on a top-level folder copies its name', async () => {
   assert.deepEqual(notes, [['Copied relative path', undefined]]);
 });
 
-test('a path the host cannot find copies nothing and says so', async () => {
+test('Copy Path copies the tree path where the host has none on this computer (cloud threads)', async () => {
   const {deps, copied, notes} = fake({fullPath: async () => null});
-  await copyTreePath('demo/gone.ts', 'full', deps);
-  assert.deepEqual(copied, []);
-  assert.deepEqual(notes, [["Couldn't find the file on disk", 'error']]);
+  await copyTreePath('demo/src/app.ts', 'full', deps);
+  assert.deepEqual(copied, ['demo/src/app.ts']);
+  assert.deepEqual(notes, [['Copied path', undefined]]);
 });
 
 test('a refused clipboard write is reported instead of swallowed', async () => {

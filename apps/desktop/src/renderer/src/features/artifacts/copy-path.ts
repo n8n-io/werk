@@ -18,8 +18,9 @@ export interface CopyPathDeps {
 }
 
 /**
- * Copies a tree row's path ("folder-name/rest"): `full` as this computer sees it (the tree's own path where the host
- * isn't this computer), `relative` without its folder (see relOf). Says so either way, since a menu click shows nothing else.
+ * Copies a tree row's path ("folder-name/rest"): `full` as this computer sees it, `relative` without its folder (see
+ * relOf). Where the host has no path on this computer (a remote host, or a cloud thread's sandbox), `full` copies the
+ * tree's own path. Says so either way, since a menu click shows nothing else.
  */
 export async function copyTreePath(
   path: string,
@@ -27,15 +28,8 @@ export async function copyTreePath(
   {writeText, fullPath, notify}: CopyPathDeps,
 ): Promise<void> {
   try {
-    let text: string | null = path;
-    if (kind === 'relative') text = relOf(path);
-    else if (fullPath) text = await fullPath(path);
-
-    if (!text) {
-      notify("Couldn't find the file on disk", 'error');
-
-      return;
-    }
+    const text =
+      kind === 'relative' ? relOf(path) : ((await fullPath?.(path)) ?? path);
 
     await writeText(text);
     notify(kind === 'relative' ? 'Copied relative path' : 'Copied path');
