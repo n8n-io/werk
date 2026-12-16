@@ -13,7 +13,7 @@ export function bundleRuntime(
   settings: SettingsStore,
   catalog: Catalog,
   thread: ThreadMeta,
-  mcp: McpView,
+  mcp: Pick<McpView, 'servers'>,
 ): BundleRuntime {
   const models = settings.toPublic(catalog).models;
   const own = thread.modelId

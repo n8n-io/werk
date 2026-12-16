@@ -153,7 +153,14 @@ export class AppContext {
   /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
   readonly gitLocks = new GitLocks();
   /** One for the app, so a global server runs once for every project. */
-  readonly mcp: McpService;
+  private readonly desktopMcp?: McpService;
+
+  get mcp(): McpService {
+    if (!this.desktopMcp)
+      throw new Error('Desktop MCP is disabled for this run.');
+
+    return this.desktopMcp;
+  }
   /** The folders the open file tree shows, watched for changes. */
   readonly fileWatch: FileWatch;
   /** The checkout Source Control shows, watched so it refreshes when anything git status shows changes. */
@@ -298,7 +305,7 @@ export class AppContext {
     readonly events: HostEvents,
     /** Where everything the host saves is kept, apart from blobs. */
     readonly storage: Storage,
-    mcpStore: McpConfigStore,
+    mcpStore: McpConfigStore | undefined,
   ) {
     settings.setCatalog(this.catalog);
     const push = events.push.bind(events);
@@ -504,20 +511,21 @@ export class AppContext {
       push('scriptsChanged', {projectId}),
     );
 
-    this.mcp = new McpService({
-      config: mcpStore,
-      secrets: settings.mcpSecrets,
-      auth: settings.mcpAuth,
-      oauthCallback: env.mcpOAuthCallback,
-      allowLocal: !env.cloudOnly,
-      openUrl: env.desktop
-        ? url => void env.desktop?.openExternal(url)
-        : undefined,
-      autoStart: true,
-      findIcons: true,
-      registry: new McpRegistry(),
-      onChange: () => push('mcpChanged', null),
-    });
+    if (mcpStore)
+      this.desktopMcp = new McpService({
+        config: mcpStore,
+        secrets: settings.mcpSecrets,
+        auth: settings.mcpAuth,
+        oauthCallback: env.mcpOAuthCallback,
+        allowLocal: !env.cloudOnly,
+        openUrl: env.desktop
+          ? url => void env.desktop?.openExternal(url)
+          : undefined,
+        autoStart: true,
+        findIcons: true,
+        registry: new McpRegistry(),
+        onChange: () => push('mcpChanged', null),
+      });
 
     this.fileWatch = new FileWatch(
       dirs => push('filesChanged', {dirs}),
@@ -1032,7 +1040,11 @@ export class AppContext {
     events: HostEvents,
     storage: Storage = fileStorage(env.dataDir),
   ): Promise<AppContext> {
-    const mcpStore = await openMcpConfig(storage, Boolean(env.cloudOnly));
+    // Empty storage normally triggers legacy file migration. Private runs must never even read it.
+    const mcpStore = env.runMcp
+      ? undefined
+      : await openMcpConfig(storage, Boolean(env.cloudOnly));
+
     const ctx = new AppContext(settings, store, env, events, storage, mcpStore);
 
     const mem = await composeMemory({

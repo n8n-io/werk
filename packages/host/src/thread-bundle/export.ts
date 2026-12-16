@@ -27,7 +27,8 @@ export interface ExportDeps {
   store: WorkspaceStore;
   settings: SettingsStore;
   catalog: Catalog;
-  mcp: McpView;
+  mcp: Pick<McpView, 'servers'>;
+  runSecrets?: readonly string[];
   memory: Pick<MemoryStore, 'get'>;
   homeDir: string;
   dataDir: string;
@@ -76,7 +77,7 @@ export async function buildThreadExport(
   const src = await store.threadSources(threadId);
   const scrub = new Scrubber(
     {home: deps.homeDir, projects, thread: src.attachments},
-    [...deps.settings.secretValues()],
+    [...(deps.runSecrets ?? []), ...deps.settings.secretValues()],
   );
 
   // The slow lookups start now and run while the files are read.

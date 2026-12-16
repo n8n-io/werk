@@ -8,6 +8,7 @@ import {
   bootHost,
   connectHostSocket,
   connectInMemory,
+  connectRunMcp,
   databaseInUse,
   type DataLock,
   type DesktopShell,
@@ -15,6 +16,8 @@ import {
   type HostEdge,
   KeyCipher,
   plainCipher,
+  readRunConfig,
+  type RunMcp,
   type SecretCipher,
   serveHostSocket,
   tryLockDataDir,
@@ -45,6 +48,10 @@ export interface ConnectOptions {
   local?: boolean;
   /** Private in-memory host with a temporary folder for blobs. */
   ephemeral?: boolean;
+  mcpConfig?: string;
+  mcpWrites?: boolean;
+  signal?: AbortSignal;
+  warn?: (message: string) => void;
   /** What a relative `dataDir` is resolved against. */
   cwd?: string;
   env?: NodeJS.ProcessEnv;
@@ -78,6 +85,10 @@ export async function connectHost({
   dataDir: flag,
   local = false,
   ephemeral = false,
+  mcpConfig,
+  mcpWrites = false,
+  signal,
+  warn = console.warn,
   cwd,
   env = process.env,
   waitMs = 10_000,
@@ -86,14 +97,42 @@ export async function connectHost({
 }: ConnectOptions = {}): Promise<HostConnection> {
   if (ephemeral) {
     const scratch = await mkdtemp(join(tmpdir(), 'loop-task-'));
-    const cleanup = () => rm(scratch, {recursive: true, force: true});
+    let run: RunMcp | undefined;
+
+    const cleanup = async () => {
+      await run?.close();
+      await rm(scratch, {recursive: true, force: true});
+    };
+
+    // Consume the entire dedicated namespace before any host or child starts.
+    const secrets: NodeJS.ProcessEnv = {};
+
+    for (const key of Object.keys(env)) {
+      if (!key.startsWith('LOOP_MCP_')) continue;
+      secrets[key] = env[key];
+      delete env[key];
+    }
 
     try {
+      if (mcpConfig) {
+        const servers = await readRunConfig(mcpConfig, secrets, mcpWrites);
+        run = await connectRunMcp(servers, signal, warn);
+      }
+
       const connection = await boot(scratch, undefined, {
+        runMcp: run ?? {provider: {tools: {}}, secrets: [], assertReady() {}},
         local: true,
         env,
         loadCatalog,
       });
+
+      try {
+        signal?.throwIfAborted();
+        run?.assertReady();
+      } catch (error) {
+        await connection.close();
+        throw error;
+      }
 
       return {...connection, close: () => connection.close().finally(cleanup)};
     } catch (error) {
@@ -197,7 +236,9 @@ async function boot(
     env,
     loadCatalog,
     notify,
+    runMcp,
   }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
+    runMcp?: HostEdge['env']['runMcp'];
     local: boolean;
     env: NodeJS.ProcessEnv;
   },
@@ -227,8 +268,13 @@ async function boot(
 
   try {
     const edge = cliEdge(dataDir, desktop, {local, env, loadCatalog});
+
     // A private scratch folder has no other clients, lock or listening socket.
-    if (!lock) edge.storage = memoryStorage();
+    if (!lock) {
+      edge.storage = memoryStorage();
+      edge.env.runMcp = runMcp;
+    }
+
     host = await bootHost(edge);
 
     const built = host;

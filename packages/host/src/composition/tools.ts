@@ -101,17 +101,20 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             {source: 'agent'},
           ),
       },
-      remote: reviewer
-        ? undefined
-        : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
+      remote:
+        reviewer || env.runMcp
+          ? undefined
+          : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
     };
 
+    env.runMcp?.assertReady();
     const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
-      ctx.mcp.forSession(
-        store.thread(threadId)?.mcpServers,
-        opts?.noWait ? 0 : undefined,
-      ),
+      env.runMcp?.provider ??
+        ctx.mcp.forSession(
+          store.thread(threadId)?.mcpServers,
+          opts?.noWait ? 0 : undefined,
+        ),
       memoryOn(store, projectId) && !reviewer
         ? memoryTools({
             store: ctx.memory,
@@ -335,31 +338,34 @@ export function sessionTools(ctx: AppContext): ExtraTools {
               }),
             ]
           : []),
-      appTools({
-        mcp: mcpAppTool({service: ctx.mcp, onChanged}),
-        settings: {host: ctx.settingsHost, threadId},
-        worktree: threadWorktreeHost(ctx, threadId),
-        // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
-        // bot's conversation stays in its own place.
-        ...(!ctx.bots.ofThread(threadId) && {
-          project: threadProjectHost(ctx, threadId),
-        }),
-        threads: threadStarterHost(ctx, threadId),
-        ...(!isBot && {
-          bots: botSettings.tools.loop_bots,
-          ...(boardTool && {board: boardTool.tools.loop_board}),
-        }),
-        // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
-        // run while nobody watches, and the thread asks the user itself before anything risky.
-        ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),
-        // Read on each call, so a change applies at once.
-        autoApprove: {
-          worktree: () =>
-            settings.autoWorktrees || Boolean(ctx.bots.ofThread(threadId)),
-          threads: () =>
-            settings.autoThreads || Boolean(ctx.bots.ofThread(threadId)),
-        },
-      }),
+      // No settings, capability changes or separate threads during a private invocation.
+      env.runMcp
+        ? {tools: {}}
+        : appTools({
+            mcp: mcpAppTool({service: ctx.mcp, onChanged}),
+            settings: {host: ctx.settingsHost, threadId},
+            worktree: threadWorktreeHost(ctx, threadId),
+            // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
+            // bot's conversation stays in its own place.
+            ...(!ctx.bots.ofThread(threadId) && {
+              project: threadProjectHost(ctx, threadId),
+            }),
+            threads: threadStarterHost(ctx, threadId),
+            ...(!isBot && {
+              bots: botSettings.tools.loop_bots,
+              ...(boardTool && {board: boardTool.tools.loop_board}),
+            }),
+            // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
+            // run while nobody watches, and the thread asks the user itself before anything risky.
+            ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),
+            // Read on each call, so a change applies at once.
+            autoApprove: {
+              worktree: () =>
+                settings.autoWorktrees || Boolean(ctx.bots.ofThread(threadId)),
+              threads: () =>
+                settings.autoThreads || Boolean(ctx.bots.ofThread(threadId)),
+            },
+          }),
       ...(memory ? [memory] : []),
       ...(memory && isPgStorage(ctx.storage)
         ? [

@@ -63,6 +63,14 @@ export interface Launch {
 
 export interface Connection {
   readonly server: string;
+  /** Run-scoped connections have a fixed grant snapshot, never desktop permissions. */
+  readonly runAccess?: {
+    grants: ReadonlyMap<string, 'read' | 'write'>;
+    timeoutMs: number;
+    /** Single-use write approvals scoped to this server and run. */
+    writes: WeakSet<object>;
+    scrub: (text: string) => string;
+  };
   /** Identifies the launch, so a changed config gets a new connection. */
   readonly hash: string;
   state: Extract<
@@ -572,16 +580,24 @@ function withStderr(message: string, stderr: string): string {
 
 /** The connection's tools, by their names on the server. */
 export function connectionTools(conn: Connection): Tools {
-  const out: Tools = {};
+  const out: Tools = conn.runAccess ? Object.create(null) : {};
   if (conn.state !== 'connected') return out;
-  for (const info of conn.tools) out[info.name] ??= mcpTool(conn, info);
+
+  for (const info of conn.tools) {
+    if (conn.runAccess && !conn.runAccess.grants.has(info.name)) continue;
+    out[info.name] ??= mcpTool(conn, info);
+  }
 
   return out;
 }
 
 function mcpTool(conn: Connection, info: McpToolInfo): Tool {
   const schema = {...info.inputSchema, type: 'object'} as JSONSchema7;
-  const readOnly = info.annotations?.readOnlyHint === true;
+  const access = conn.runAccess;
+  const readOnly = access
+    ? access.grants.get(info.name) === 'read'
+    : info.annotations?.readOnlyHint === true;
+
   const description =
     info.description ||
     info.title ||
@@ -599,17 +615,32 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
     },
     policy: {
       readOnly,
+      ...(access && {concurrent: readOnly}),
       async approval(input, {policy, parentPolicy}) {
+        const action = {
+          kind: 'mcp' as const,
+          server: conn.server,
+          tool: info.name,
+          input,
+        };
+
+        if (access) {
+          const allowed = readOnly || (policy === 'yolo' && !parentPolicy);
+          if (allowed && !readOnly) access.writes.add(action);
+
+          return {decision: allowed ? 'allow' : 'deny', readOnly, action};
+        }
+
         return {
           decision: decideMcp(policy, readOnly, parentPolicy),
           readOnly,
-          action: {kind: 'mcp', server: conn.server, tool: info.name, input},
+          action,
         };
       },
     },
     run: (
       input,
-      {signal, callId, subagent, askApproval, approvalScope, steered},
+      {signal, callId, subagent, askApproval, approvalScope, steered, approved},
     ) =>
       callTool(
         conn,
@@ -621,6 +652,7 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         askApproval,
         approvalScope,
         steered,
+        approved,
       ),
   };
 }
@@ -634,7 +666,9 @@ export async function runWithConnectionClient<T>(
   ctx: RemoteSkillContext,
   fn: (client: Client) => Promise<T>,
 ): Promise<{ok: true; value: T} | {ok: false; error: string}> {
-  const active = conn.current?.() ?? conn;
+  const active = conn.runAccess ? conn : (conn.current?.() ?? conn);
+  if (active.runAccess)
+    return {ok: false, error: 'Remote MCP skills are disabled for runs.'};
   let client = active.client;
   if (!client && active.reconnecting) client = await active.reconnecting;
 
@@ -764,8 +798,13 @@ export async function callTool(
   askApproval?: AskApprovalFn,
   approvalScope?: string,
   steered?: () => boolean,
+  approved?: Parameters<Tool['run']>[1]['approved'],
 ): Promise<ToolResult> {
-  const active = conn.current?.() ?? conn;
+  const active = conn.runAccess ? conn : (conn.current?.() ?? conn);
+
+  if (active.runAccess)
+    return callRunTool(active, tool, input, signal, subagent, approved);
+
   let client = active.client;
   if (!client && active.reconnecting) client = await active.reconnecting;
 
@@ -882,6 +921,64 @@ export async function callTool(
   return images.length > 0 ? {...base, images} : base;
 }
 
+/** No sign-in, retries, session recovery or server errors on this path. */
+async function callRunTool(
+  conn: Connection,
+  tool: string,
+  input: Record<string, unknown>,
+  signal: AbortSignal,
+  subagent?: boolean,
+  approved?: Parameters<Tool['run']>[1]['approved'],
+): Promise<ToolResult> {
+  if (
+    conn.state !== 'connected' ||
+    !conn.client ||
+    !conn.runAccess ||
+    signal.aborted
+  )
+    return fail('MCP server unavailable.');
+
+  const {grants, timeoutMs, scrub, writes} = conn.runAccess;
+  const access = grants.get(tool);
+  // Both call_tool and run_script carry the session's approval into run().
+  const writeApproved =
+    access === 'write' &&
+    !subagent &&
+    approved?.kind === 'mcp' &&
+    approved.server === conn.server &&
+    approved.tool === tool &&
+    writes.delete(approved);
+
+  if (access !== 'read' && !writeApproved)
+    return fail('MCP tool not granted for this run.');
+
+  try {
+    const result = (await conn.client.callTool(
+      {name: tool, arguments: input},
+      undefined,
+      {signal, timeout: timeoutMs},
+    )) as CallToolResult;
+
+    const {text, images} = formatResult(result);
+    const label = `${conn.server} › ${tool}`;
+
+    const safeImages = images.filter(image => {
+      const data = Buffer.from(image.data).toString();
+
+      return scrub(data) === data;
+    });
+
+    return {
+      ok: !result.isError,
+      output: scrub(text),
+      summary: scrub(result.isError ? `${label} failed` : label),
+      ...(safeImages.length && {images: safeImages}),
+    };
+  } catch {
+    return fail(signal.aborted ? 'MCP call cancelled.' : 'MCP call failed.');
+  }
+}
+
 export interface RawToolResult {
   ok: boolean;
   text: string;
@@ -899,7 +996,10 @@ export async function callToolRaw(
   input: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<RawToolResult> {
-  const active = conn.current?.() ?? conn;
+  const active = conn.runAccess ? conn : (conn.current?.() ?? conn);
+  // Raw host calls have no session authorization and are desktop-only.
+  if (active.runAccess)
+    return {ok: false, text: '', error: 'Raw MCP calls are disabled for runs.'};
   let client = active.client;
   if (!client && active.reconnecting) client = await active.reconnecting;
 

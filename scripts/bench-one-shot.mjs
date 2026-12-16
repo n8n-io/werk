@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -42,7 +43,7 @@ const offline = `data:text/javascript,${encodeURIComponent(`
   };
 `)}`;
 
-async function trial(bin, ephemeral) {
+async function trial(bin, ephemeral, mcp) {
   const root = mkdtempSync(join(tmpdir(), 'loop-bench-'));
   const cwd = join(root, 'work');
   const session = join(root, 'run.loopthread');
@@ -67,6 +68,32 @@ async function trial(bin, ephemeral) {
       if (req.url.endsWith('/chat/completions')) request = performance.now();
     });
 
+    const config = join(root, 'mcp.json');
+
+    if (mcp) {
+      writeFileSync(
+        config,
+        JSON.stringify({
+          mcpServers: {
+            fixture: {
+              command: process.execPath,
+              args: [
+                fileURLToPath(
+                  new URL(
+                    '../apps/cli/test/ephemeral-stdio.mjs',
+                    import.meta.url,
+                  ),
+                ),
+              ],
+              required: true,
+              timeoutMs: 3000,
+              tools: {lookup: {access: 'read', required: true}},
+            },
+          },
+        }),
+      );
+    }
+
     const start = performance.now();
     const child = spawn(
       process.execPath,
@@ -77,6 +104,7 @@ async function trial(bin, ephemeral) {
         ...(ephemeral
           ? ['--ephemeral']
           : ['--local', '--one-shot', '--data-dir', join(root, 'data')]),
+        ...(mcp ? ['--mcp-config', config] : []),
         '--model',
         'bifrost/vertex/claude-opus-5-5',
         '--base-url',
@@ -178,18 +206,23 @@ console.log(
 const builds = [
   {bin: binary, rows: []},
   {bin: binary, ephemeral: true, rows: []},
+  {bin: binary, ephemeral: true, mcp: true, rows: []},
 ];
 
 if (process.env.BASELINE) builds.unshift({bin: process.env.BASELINE, rows: []});
 
 for (let i = 0; i < trials; i++) {
-  for (const {bin, ephemeral, rows} of builds)
-    rows.push(await trial(bin, ephemeral));
+  for (const {bin, ephemeral, mcp, rows} of builds)
+    rows.push(await trial(bin, ephemeral, mcp));
   builds.reverse();
 }
 
-for (const {bin, ephemeral, rows} of builds) {
-  console.log(bin, ephemeral ? '--ephemeral' : 'persistent');
+for (const {bin, ephemeral, mcp, rows} of builds) {
+  console.log(
+    bin,
+    mcp ? '--ephemeral + stdio MCP' : ephemeral ? '--ephemeral' : 'persistent',
+  );
+
   const median = {};
 
   for (const key of Object.keys(rows[0])) {

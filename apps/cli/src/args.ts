@@ -57,6 +57,7 @@ export interface CliOptions {
   maxSteps?: number;
   oneShot: boolean;
   ephemeral: boolean;
+  mcpConfig?: string;
   exportSession?: string;
   usageFile?: string;
   output: OutputFormat;
@@ -113,6 +114,7 @@ Options:
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
   --one-shot                  -p: skip automatic titling and final memory observation
   --ephemeral                 -p: no saved session (implies --local --one-shot)
+  --mcp-config <path>         --ephemeral only: exclusive trusted MCP grants (default: none)
   --max-steps <count>         -p: limit this turn to 1–10,000 model steps
   --export-session <path>     -p: save a redacted .loopthread for desktop import
   --usage-file <path>         -p: save each model call as usage JSONL
@@ -144,6 +146,7 @@ export function parseCliArgs(
       'context-limit': {type: 'string'},
       'one-shot': {type: 'boolean', default: false},
       ephemeral: {type: 'boolean', default: false},
+      'mcp-config': {type: 'string', multiple: true},
       'max-steps': {type: 'string'},
       'export-session': {type: 'string'},
       'usage-file': {type: 'string'},
@@ -195,6 +198,15 @@ export function parseCliArgs(
 
   const contextLimit = positiveInt('--context-limit', values['context-limit']);
 
+  const configs = values['mcp-config'];
+  if (
+    configs &&
+    (!values.ephemeral || configs.length !== 1 || !configs[0]?.trim())
+  )
+    throw new Error(
+      '--mcp-config requires --ephemeral and exactly one file path.',
+    );
+
   if (values.ephemeral) {
     if (sub) throw new Error('--ephemeral requires -p or a piped prompt.');
     if (values['data-dir'] !== undefined)
@@ -236,6 +248,7 @@ export function parseCliArgs(
     ...(contextLimit && {contextLimit}),
     oneShot: values.ephemeral || values['one-shot'],
     ephemeral: values.ephemeral,
+    ...(configs?.[0] && {mcpConfig: resolve(defaultCwd, configs[0])}),
     maxSteps,
     exportSession,
     usageFile,

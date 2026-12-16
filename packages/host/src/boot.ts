@@ -103,7 +103,7 @@ export async function bootHost({
 
   const watcher = remote && account && followAccount(built, account, remote);
   const mcpTimer =
-    startMcpAfterMs === undefined
+    env.runMcp || startMcpAfterMs === undefined
       ? undefined
       : setTimeout(
           () => void built.context.mcp.start().catch(() => {}),

@@ -254,7 +254,7 @@ export async function createHost({
           Promise.allSettled([
             context.snapshots.flush(busy),
             context.cloud.stopAll(),
-            context.mcp.close(),
+            !context.env.runMcp && context.mcp.close(),
             context.memoryWatch.stop(),
           ]),
           snapshotMs,

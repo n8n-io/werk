@@ -17,13 +17,49 @@ For pre-flight, choose a fast model, send the evidence on stdin and omit both ar
 
 With `--local --one-shot`, a newly booted host uses the `on-demand` catalog policy: bundled rates when it has no cache and knows the price, existing caches with normal expiry, and one network lookup only if the requested model is unpriced. These bundled rates can lag models.dev. Attached hosts keep their own catalog policy.
 
+## Run-scoped MCP
+
+`--ephemeral` starts **zero** MCP servers by default. Only `--ephemeral` accepts `--mcp-config <path>` (once, relative to the invoking directory). This trusted JSON file is the whole configuration, not an overlay. No desktop, project, plugin or legacy MCP imports, saved sign-ins, remote MCP skills, live configuration changes or late tools. The private host also omits Loop's settings and thread-management tools. Ordinary desktop and persistent CLI hosts are unchanged.
+
+```sh
+# Supply LOOP_MCP_ISSUES and the model credential through the runner's environment.
+loop --ephemeral --mcp-config /run/loop/issues.json --policy read-only \
+  --model "$LOOP_MODEL" --base-url "$MODEL_ENDPOINT" --output json \
+  --export-session run.loopthread --usage-file calls.jsonl < prompt.txt
+```
+
+```json
+{
+  "mcpServers": {
+    "issues": {
+      "url": "https://issues.example.org/mcp",
+      "headers": {"Authorization": "Bearer ${LOOP_MCP_ISSUES}"},
+      "required": true,
+      "timeoutMs": 5000,
+      "tools": {
+        "get_issue": {"access": "read", "required": true},
+        "list_comments": {"access": "read"}
+      }
+    }
+  }
+}
+```
+
+- Render exact **native**, case-sensitive names, not `mcp__issues__get_issue`, aliases or globs. The model calls `call_tool` with namespace `issues` and tool `get_issue`. `access` is mandatory. Trusted reads work unattended under `read-only`. To enable a write, add e.g. `"add_comment": {"access":"write","required":true}` under `tools` **and** pass `--policy yolo`. Other policies omit writes; subagents cannot write. Server annotations never grant access. Scripts use the same tools; raw host calls are disabled.
+- Every server specifies `required` and `timeoutMs` (integer 100–60000, total startup budget per server and separately per call). Servers start concurrently before inference. A required server must expose at least one usable grant and **all** tools marked `required: true`. Other tools are allowed, not prerequisites. Optional servers (`required: false`) cannot declare required tools. Unavailable optional servers are omitted with a stderr warning. Invalid configuration or a required failure returns exit 2, `invalid-config`, null IDs and no inference. Readiness checks initialization and tool listing, not whether the upstream will authorize each operation. No sign-in, redirect, retry or reconnect after failure. Shutdown can add SDK cleanup time.
+- Use Streamable HTTP (HTTPS, or HTTP on localhost/127.0.0.1/[::1], no URL credentials, query or fragment). Header values are references, optionally prefixed by `Bearer ` or `Basic `. For stdio, **replace** `url` and `headers` with e.g. `"command":"/usr/bin/node", "args":["/opt/issue-server.mjs"], "env":{"TOKEN":"${LOOP_MCP_ISSUES}"}`. Use an absolute executable and non-secret literal arguments. No shell interpolation or inherited SDK environment. Omit unused `args`, `env` or `headers`.
+- References are `${LOOP_MCP_NAME}` with an uppercase letter followed by uppercase letters, digits or underscores. Use single-line credentials of at least eight characters. The CLI consumes the entire `LOOP_MCP_` namespace before boot. Only explicit mappings reach each server. Do not also pass those values under other variable names, in argv, prompts, files or URLs. Exact credential values are scrubbed from tool metadata/results and included in the session scrubber. Bundles can contain tool history but no connection configuration or grants. Imports use the receiving host's own settings and credentials.
+- Use unique JSON keys, no extra fields. Maximum 256 KiB, 1–32 servers (1–40 letters, digits, `_`, `-`; not `loop`, `browser`, `display`), 1–128 tools each (1–128 letters, digits, `_`, `-`, `.`). Object prototype keys are reserved.
+
+**Trust boundary:** Supply the manifest and executable from outside untrusted checkouts. Trust the renderer, server, transport endpoint and classification: grants cover whole tools, not arguments or downstream side effects. Use least-privilege upstream credentials. This is not an OS sandbox. In particular `yolo` also allows shell commands; same-user process inspection, other files/environment, network, arbitrary server output, encoded secrets and binary artifacts are not isolated by this feature. Use a dedicated worker and restrict OS/network access separately.
+
 ## Offline benchmark
 
 ```sh
 pnpm --filter @n8n-loop/cli build && node --import tsx scripts/bench-one-shot.mjs
 ```
 
-Seven alternating trials each for persistent and ephemeral one-shot runs, fresh processes, isolated homes, one localhost SSE response each. The script validates the native session and ledger and reports median time from launch to request, first answer on stdout, `cli.result` with both files, and exit. `shutdown` measures result to exit. The catalog fixture returns HTTP 503 after 200 ms, not real network latency. Set `CATALOG_MS=0` for immediate failure or `BASELINE` to the absolute path of another built `loop.mjs` to alternate builds.
+Seven alternating trials each for persistent, ephemeral without MCP and ephemeral with one required stdio fixture (startup and discovery, no tool call), fresh processes, isolated homes, one localhost SSE response each. The script validates the native session and ledger and reports median time from launch to request, first answer on stdout, `cli.result` with both files, and exit. `shutdown` measures result to exit. The catalog fixture returns HTTP 503 after 200 ms, not real network latency. Set `CATALOG_MS=0` for immediate failure or `BASELINE` to the absolute path of another built `loop.mjs` to alternate builds.
 
 ## Result v1
 

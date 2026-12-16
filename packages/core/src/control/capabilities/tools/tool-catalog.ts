@@ -23,6 +23,8 @@ import type {Tools} from './registry.ts';
 export interface ToolNamespace extends CatalogEntry {
   /** How to use its tools, given with the first lookup on it rather than in every request. */
   instructions?: string;
+  /** Explicit grants name native tools, not normalized transcript aliases. */
+  exactNames?: boolean;
   /** By the name the model passes to `call_tool`. */
   tools: Tools;
   /** The name a call shows under in transcripts; the tool's own name by default. */
@@ -443,6 +445,7 @@ export function readOnlyNamespaces(
 /** A tool's name in the namespace, also as transcripts write MCP tools: `mcp__<server>__<tool>`. */
 function findName(ns: ToolNamespace, wanted: string): string | undefined {
   if (Object.hasOwn(ns.tools, wanted)) return wanted;
+  if (ns.exactNames) return undefined;
   const bare = /^mcp__.+?__(.+)$/.exec(wanted)?.[1];
   if (bare && Object.hasOwn(ns.tools, bare)) return bare;
   // Display names replace characters providers don't allow in tool names.

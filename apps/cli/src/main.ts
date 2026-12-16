@@ -138,6 +138,12 @@ export async function main(
       ...(options.dataDir && {dataDir: options.dataDir}),
       local: options.local,
       ephemeral: options.ephemeral,
+      ...(options.ephemeral && {
+        mcpConfig: options.mcpConfig,
+        mcpWrites: options.policy === 'yolo',
+        signal: io.signal,
+        warn: (message: string) => err(`${message}\n`),
+      }),
       cwd: io.cwd,
       env: io.env,
       ...(notify && {notify}),
@@ -219,7 +225,7 @@ function setupError(
   writer.finish({
     sessionId: null,
     model: null,
-    status: 'invalid-config',
+    status: io.signal?.aborted ? 'cancelled' : 'invalid-config',
     text: '',
     artifacts: {},
     usage: {inputTokens: 0, outputTokens: 0},
@@ -227,5 +233,5 @@ function setupError(
     error: error instanceof Error ? error.message : String(error),
   });
 
-  return 2;
+  return io.signal?.aborted ? 130 : 2;
 }

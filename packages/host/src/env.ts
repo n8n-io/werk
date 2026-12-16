@@ -187,6 +187,8 @@ export interface HostEnv {
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
   mcpOAuthCallback?: import('@n8n-loop/mcp').OAuthCallback;
+  /** Private CLI host: only this frozen provider, never desktop connections. */
+  runMcp?: Omit<import('@n8n-loop/mcp').RunMcp, 'close'>;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.
