@@ -64,6 +64,14 @@ export function ChangesBar({
   threadId?: string | null;
 }) {
   const [message, setMessage] = useState<string | null>(null);
+  const messageInput = useRef<HTMLInputElement>(null);
+  const editing = message !== null;
+
+  // Focus on opening Commit, not when another thread's Git changes bring the field back.
+  useEffect(() => {
+    if (editing) messageInput.current?.focus();
+  }, [editing]);
+
   // Set once the agent's been asked to commit, until the run doing it ends; the bar then only shows that it's committing.
   const [agentCommitting, setAgentCommitting] = useState(false);
   const [prevAsked, setPrevAsked] = useState(false);
@@ -282,7 +290,7 @@ export function ChangesBar({
           className="border-t border-hairline"
         />
       ) : (
-        message !== null &&
+        editing &&
         canCommit && (
           <form
             onSubmit={submit}
@@ -290,8 +298,7 @@ export function ChangesBar({
             className="flex items-center gap-1.5 border-t border-hairline py-1 pr-2 pl-4"
           >
             <input
-              // Opened by clicking Commit, so typing the message comes next
-              autoFocus
+              ref={messageInput}
               value={message}
               onChange={e => setMessage(e.target.value)}
               onKeyDown={e => e.key === 'Escape' && setMessage(null)}

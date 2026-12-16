@@ -33,6 +33,7 @@ import {SettingsCard} from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {focusArrived} from '@/lib/focus';
 import {host as rokura, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize, formatTokens} from '@/lib/model-format';
@@ -544,7 +545,7 @@ function PendingKey({
             placeholder="Paste your API key"
             autoComplete="off"
             spellCheck={false}
-            autoFocus
+            ref={focusArrived}
             disabled={busy}
           />
         </label>

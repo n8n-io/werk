@@ -42,6 +42,21 @@ pnpm loopctl requests --last 1 --task t
 End state: the card is replaced by "Answered … You answered: SQLite", then the reply "Going with SQLite."; the last
 request's tool message is `1. Which database?\n   Answer: SQLite`.
 
+Keep typing when an agent card arrives (`scripts/delayed-proposal.json`). Start with an empty composer in an
+existing thread. Run the commands together so the first keys arrive before the card:
+
+```sh
+pnpm loopctl model .agents/skills/verify-loop/scripts/delayed-proposal.json --task t
+pnpm loopctl send "Propose a test bot" --task t
+pnpm loopctl press 'a c ArrowLeft' --task t
+pnpm loopctl wait-for button 'Make bot' --task t
+pnpm loopctl press b --task t
+pnpm loopctl eval 'document.activeElement.matches("[data-composer-input]") && document.activeElement.textContent === "abc"' --task t
+pnpm loopctl click button Reject --task t
+```
+
+End state before Reject: `true`. Use `press`, not `insert` or `type`: inserting text can restore focus and hide a failure.
+
 Stop (`scripts/slow-stream.json`):
 
 ```sh

@@ -1,0 +1,22 @@
+{
+  "turns": [
+    {
+      "firstTokenDelayMs": 4000,
+      "tools": [
+        {
+          "name": "call_tool",
+          "args": {
+            "namespace": "loop",
+            "tool": "loop_bots",
+            "arguments": {
+              "action": "create",
+              "name": "Local helper",
+              "job": "Summarize notes when asked."
+            }
+          }
+        }
+      ]
+    },
+    {"say": "Done."}
+  ]
+}

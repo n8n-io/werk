@@ -4,6 +4,7 @@ import {useState} from 'react';
 import {CheckIcon, SpinnerIcon, XIcon} from '@/components/icons';
 import type {ProposalCardProps} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
+import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
 import {BotFace} from './bot-face';
@@ -139,7 +140,7 @@ export function BotProposalCard({
             size="sm"
             onClick={() => void answer(true)}
             disabled={busy}
-            autoFocus
+            ref={focusArrived}
           >
             {busy && <SpinnerIcon size={13} />}
             {creating ? 'Make bot' : 'Save'}

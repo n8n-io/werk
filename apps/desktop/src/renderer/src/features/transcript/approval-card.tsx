@@ -254,7 +254,7 @@ export function ApprovalCard({
           <Button variant="ghost" size="sm" onClick={reject}>
             Reject
           </Button>
-          <Button size="sm" onClick={approve} ref={el => focusArrived(el)}>
+          <Button size="sm" onClick={approve} ref={focusArrived}>
             {remember.length > 0 ? 'Always allow' : 'Approve'}
           </Button>
         </div>

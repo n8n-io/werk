@@ -48,7 +48,7 @@ function workingElsewhere(within: Element | null): boolean {
   if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement)
     return at.value !== '';
 
-  return at.isContentEditable && (at.textContent ?? '').trim() !== '';
+  return at.isContentEditable && at.hasChildNodes();
 }
 
 /**
