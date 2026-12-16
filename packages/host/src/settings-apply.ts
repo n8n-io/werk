@@ -209,7 +209,7 @@ function setThreadAccess(
       const botPolicyChanged = bots.setPolicy(bot.id, req.policy);
 
       if (policyChanged || botPolicyChanged) {
-        propagateBotPolicy({store, threads}, bot.threadId, req.policy);
+        propagateBotPolicy({store, threads}, bot, req.policy);
       }
     }
   }

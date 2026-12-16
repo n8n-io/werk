@@ -138,6 +138,7 @@ export function threadHandlers(
 
     if (thread.privateTo) {
       store.updateThread(threadId, {privateTo: undefined});
+      ctx.threads.invalidate(threadId);
       changed = true;
     }
 

@@ -107,10 +107,12 @@ export interface ThreadRegistryDeps {
     ): void;
   };
   /**
-   * Rules of the project's own, kept apart from the app-wide ones, e.g. a bot's: read with them, and where "always
-   * allow" saves to instead. None for an ordinary project.
+   * The owning bot's rules are read alongside app-wide rules. Its "always allow" answers stay with the bot.
    */
-  ownRules?(projectId: string): {
+  ownRules?(
+    projectId: string,
+    threadId: string,
+  ): {
     rules(): PermissionRule[];
     remember(rules: PermissionRule[]): void;
   } | null;
@@ -376,7 +378,7 @@ export class ThreadRegistry {
     } = this.deps.runtime(meta.projectId, threadId);
 
     t.sandbox = sandbox;
-    const own = this.deps.ownRules?.(meta.projectId) ?? null;
+    const own = this.deps.ownRules?.(meta.projectId, threadId) ?? null;
     const middleware = this.deps.middleware?.(meta.projectId, threadId);
 
     // The model, policy, limits, memory and tools every n8n Loop agent runs with, the same as the CLI's.

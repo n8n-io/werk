@@ -112,6 +112,8 @@ async function setup(
   const mira = {
     id: 'bot-mira',
     name: 'Mira',
+    policy: 'read-only',
+    mcpServers: ['slack'],
     projectId: miraPlace.id,
     threadId: store.createThread(
       miraPlace.id,
@@ -656,7 +658,7 @@ test("a bot's thread that appears in a project inherits the project's permission
     asBot: true,
     appPolicy: 'yolo',
     appNetwork: 'full',
-    parentPolicy: 'read-only',
+    parentPolicy: 'ask', // The bot configuration wins over a stale conversation.
     parentNetwork: 'off',
   });
 
@@ -670,6 +672,7 @@ test("a bot's thread that appears in a project inherits the project's permission
   await host.start({domain: 'thread', ...visible});
   assert.equal(store.thread(visible.threadId)!.policy, 'yolo');
   assert.equal(store.thread(visible.threadId)!.network, 'full');
+  assert.equal(store.thread(visible.threadId)?.mcpServers, undefined);
 
   // Private bot working thread: keeps the bot's own permissions.
   const scratch = await host.plan({
@@ -681,6 +684,7 @@ test("a bot's thread that appears in a project inherits the project's permission
   await host.start({domain: 'thread', ...scratch, private: true});
   assert.equal(store.thread(scratch.threadId)!.policy, 'read-only');
   assert.equal(store.thread(scratch.threadId)!.network, 'off');
+  assert.deepEqual(store.thread(scratch.threadId)?.mcpServers, ['slack']);
 });
 
 test('spawning a thread in another existing worktree or project leaves it detached, while a bot stays linked', async () => {

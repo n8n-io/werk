@@ -1,5 +1,6 @@
 import {mkdirSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 
 import {
   type SessionOptions,
@@ -128,8 +129,23 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
         ctx.threads.applyPolicy(bot.threadId);
       }
 
-      if (policyChanged) {
-        propagateBotPolicy(ctx, bot.threadId, bot.policy);
+      if (policyChanged) propagateBotPolicy(ctx, bot, bot.policy);
+
+      const appsChanged = !isDeepStrictEqual(
+        previous?.mcpServers,
+        bot.mcpServers,
+      );
+
+      if (appsChanged || !isDeepStrictEqual(previous?.access, bot.access)) {
+        const hidden = store.threads
+          .filter(t => t.privateTo === bot.id && !t.archivedAt)
+          .map(t => t.id);
+
+        if (appsChanged && hidden.length) {
+          store.updateThreads(hidden, {mcpServers: [...bot.mcpServers]});
+        }
+
+        for (const id of hidden) ctx.threads.invalidate(id);
       }
 
       ctx.broadcastWorkspace();
@@ -217,17 +233,34 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
   });
 }
 
+/** A visible handoff is linked to the bot, but only a private thread uses its rules and app limits. */
+export function botForThread(
+  ctx: Pick<AppContext, 'bots' | 'store'>,
+  projectId: string,
+  threadId: string,
+): StoredBot | undefined {
+  const own = ctx.bots.ofProject(projectId);
+  if (own) return own;
+  const owner = ctx.store.thread(threadId)?.privateTo;
+
+  return owner ? ctx.bots.all().find(bot => bot.id === owner) : undefined;
+}
+
 /**
  * Propagates a bot's updated approval policy to its active (non-archived) spawned child threads,
  * updating their stored policy and applying it immediately to any live session.
  */
 export function propagateBotPolicy(
   ctx: Pick<AppContext, 'store' | 'threads'>,
-  botThreadId: string,
+  bot: Pick<StoredBot, 'id' | 'threadId'>,
   policy: ApprovalPolicy,
 ): string[] {
   const childIds = ctx.store.threads
-    .filter(t => t.startedBy === botThreadId && !t.archivedAt)
+    .filter(
+      t =>
+        !t.archivedAt &&
+        (t.privateTo === bot.id || t.startedBy === bot.threadId),
+    )
     .map(t => t.id);
 
   if (!childIds.length) return [];
