@@ -31,6 +31,9 @@ import {
   importSyncThreadBatch,
   isSafeSyncBlobKey,
 } from '../src/data/sync';
+import {sharePostgresForFile} from './shared-postgres';
+
+sharePostgresForFile();
 
 function tempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
