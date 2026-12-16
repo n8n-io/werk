@@ -11,7 +11,7 @@ ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-  pnpm fetch --frozen-lockfile --ignore-scripts
+  pnpm fetch --ignore-scripts --no-trust-lockfile
 
 COPY apps/desktop/package.json apps/desktop/
 COPY apps/server/package.json apps/server/
@@ -40,7 +40,7 @@ WORKDIR /app
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 RUN --mount=type=cache,id=pnpm-store-target,target=/root/.local/share/pnpm/store \
-  pnpm fetch --frozen-lockfile --ignore-scripts
+  pnpm fetch --ignore-scripts --no-trust-lockfile
 
 COPY apps/desktop/package.json apps/desktop/
 COPY apps/server/package.json apps/server/
