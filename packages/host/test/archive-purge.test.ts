@@ -28,6 +28,9 @@ import {
   sweepOrphanedStorage,
 } from '../src/threads/archive-purge.ts';
 import {VIEW_STATE_DOC} from '../src/view-state.ts';
+import {sharePostgresForFile} from './shared-postgres.ts';
+
+sharePostgresForFile();
 
 function testEnv(dataDir: string): HostEnv {
   return {

@@ -28,6 +28,9 @@ import type {Storage} from '../src/data/storage.ts';
 import {connectInMemory, createHost} from '../src/index.ts';
 import {ScratchpadStore} from '../src/stores/scratchpad-store.ts';
 import {testEnv} from './host-env.ts';
+import {sharePostgresForFile} from './shared-postgres.ts';
+
+sharePostgresForFile();
 
 interface BackendCase {
   name: string;

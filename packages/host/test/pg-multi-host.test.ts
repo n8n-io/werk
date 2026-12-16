@@ -10,6 +10,9 @@ import {pgStorage} from '../src/data/pg/pg-storage';
 import {ServerSql, SharedPgPool} from '../src/data/pg/server-sql';
 import type {Sql} from '../src/data/pg/sql';
 import {RevConflict} from '../src/data/record';
+import {sharePostgresForFile} from './shared-postgres';
+
+sharePostgresForFile();
 
 const SPECS: readonly CollectionSpec[] = [
   {kind: 'projects', scope: 'account', ordered: true},

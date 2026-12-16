@@ -12,6 +12,9 @@ import {migrate} from '../src/data/pg/migrations.ts';
 import {pgStorage} from '../src/data/pg/pg-storage.ts';
 import {ServerSql} from '../src/data/pg/server-sql.ts';
 import type {Storage} from '../src/data/storage.ts';
+import {sharePostgresForFile} from './shared-postgres.ts';
+
+sharePostgresForFile();
 
 const cleanups: (() => Promise<void>)[] = [];
 
