@@ -150,7 +150,7 @@ export interface ThreadSearchHit {
 }
 
 /** Discount a phrase shared by three or more threads. Only inspect the bounded set of search excerpts. */
-export function rankExcerpts(hits: ThreadSearchHit[]): boolean {
+export function rankExcerpts(hits: ThreadSearchHit[], strict = false): boolean {
   const frequency = new Map<string, number>();
   const phrases = hits.map(hit => {
     const words = hit.snippet.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
@@ -171,6 +171,9 @@ export function rankExcerpts(hits: ThreadSearchHit[]): boolean {
     if (copies >= 3) {
       hit.rank /= copies;
       repeated = true;
+    } else if (strict) {
+      // Postgres normalizes both scores below one. Keep distinct full matches ahead of partial matches in both sorts.
+      hit.rank += 1;
     }
   }
 

@@ -25,6 +25,8 @@ export interface NoteCall {
  * what the user wrote: a message the app wrote for them (continue, retry) has none.
  */
 export interface NoteSubject {
+  /** A user role in a transcript can also contain a generated task. */
+  author?: 'user';
   text?: string;
   calls?: readonly NoteCall[];
 }
@@ -277,6 +279,7 @@ export function stepBudgetNotes(maxSteps: number): NoteSource {
     at: ['step'],
     check({step = 0}) {
       const left = maxSteps - (step + 1);
+
       if (maxSteps < 10 && left === 1) {
         return {
           key: '1',

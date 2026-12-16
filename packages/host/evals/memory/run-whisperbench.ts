@@ -263,7 +263,12 @@ async function turn(
   });
 
   try {
-    const result = await session.run(prompt, AbortSignal.timeout(120_000));
+    const result = await session.run(
+      prompt,
+      AbortSignal.timeout(120_000),
+      'user',
+    );
+
     if (result.status !== 'completed' || !result.text.trim())
       throw new Error(
         'Turn ' +

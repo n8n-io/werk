@@ -200,12 +200,17 @@ export async function chat(
 
     try {
       if (threadId)
-        await client.invoke('messageThread', id, {text, attachments: []});
+        await client.invoke('messageThread', id, {
+          text,
+          author: 'user',
+          attachments: [],
+        });
       else {
         await client.invoke('startThread', {
           projectId,
           id,
           text,
+          author: 'user',
           attachments: [],
           ...(options.model && {model: options.model}),
           ...(options.effort && {effort: options.effort}),

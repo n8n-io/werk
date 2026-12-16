@@ -2296,11 +2296,22 @@ export function App() {
         onRestored={clearRestored}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
         attachments={attachments}
-        onSend={(text, files) => void send(withComments(text), files)}
+        onSend={(text, files) =>
+          void send(
+            withComments(text),
+            files,
+            pendingComments ? undefined : 'user',
+          )
+        }
         // A blank thread has no turn to wait for, so only a real one queues.
         onQueue={
           session.threadId
-            ? (text, files) => void queue(withComments(text), files)
+            ? (text, files) =>
+                void queue(
+                  withComments(text),
+                  files,
+                  pendingComments ? undefined : 'user',
+                )
             : undefined
         }
         onBtw={session.threadId ? askBtw : undefined}
@@ -2345,6 +2356,7 @@ export function App() {
                     onOpen={() => {
                       const showing =
                         requestsOpen && botPanelTab === 'requests';
+
                       setBotPanelTab('requests');
                       setRequestsOpen(!showing);
                     }}

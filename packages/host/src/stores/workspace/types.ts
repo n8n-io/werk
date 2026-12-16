@@ -36,7 +36,8 @@ export interface ThreadMeta {
   id: string;
   /** The SQL views also treat an absent tag as private. */
   visibility?: string;
-  memoryRevised?: boolean;
+  /** Hide snippets from corrected turns. Older records may have no turn number. */
+  memoryRevised?: true | number[];
   projectId: string;
   /** The worktree the thread works in; null for Local, the project's own folders. */
   worktreeId: string | null;

@@ -474,6 +474,7 @@ export class ThreadRegistry {
       },
       history: [...(await this.ensureHistory(threadId, t))],
       loadThreadHistory: {
+        enabled: () => memoryOn(this.deps.store, meta.projectId),
         revised: id => !!this.deps.store.thread(id)?.memoryRevised,
         readTurn: async (otherId, turn) => {
           if (!canReadHistory(otherId)) return null;

@@ -416,11 +416,16 @@ export class JsonMemoryStore implements MemoryStore {
 
     this.data.entries = next;
 
-    for (const p of this.data.proposals)
-      if (p.status === 'pending' && memoryScopeKey(p.scope) === key)
-        p.scope = to;
+    let expired = false;
 
-    if (moved) await this.save();
+    for (const p of this.data.proposals) {
+      if (p.status !== 'pending' || memoryScopeKey(p.scope) !== key) continue;
+      p.status = 'expired';
+      p.decidedAt = now;
+      expired = true;
+    }
+
+    if (moved || expired) await this.save();
 
     return moved;
   }

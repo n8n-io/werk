@@ -1709,11 +1709,8 @@ export class PgThreadLog implements ThreadLog {
 
     const strict = await run("websearch_to_tsquery('english', $2)", query, 0);
     // Only broaden a successful search when repeated passages crowd out other sources.
-    if (
-      strict.length &&
-      (!rankExcerpts(strict) || /["|]|(?:^|\s)-\w/.test(query))
-    )
-      return strict;
+    if (strict.length && !rankExcerpts(strict, true)) return strict;
+    if (/"|(?:^|\s)(?:or(?=\s|$)|-\S)/i.test(query)) return strict;
 
     const orQuery = buildOrTsQuery(query);
     if (!orQuery) return strict;

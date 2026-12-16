@@ -415,6 +415,18 @@ export class ApprovalFlow {
     own = false,
   ): Promise<ApprovalOutcome> {
     const {opts} = this.host;
+    const expireAfter = this.host.expireAfterMs?.();
+    // This also covers child requests forwarded to an unattended parent.
+    if (
+      expireAfter !== undefined &&
+      gate.action.kind === 'app' &&
+      gate.action.proposal.domain === 'memory'
+    )
+      return Promise.resolve({
+        approved: false,
+        expired: true,
+        note: 'This run has no user to confirm the memory change',
+      });
     if (opts.askApproval) return opts.askApproval(gate, callId, signal);
     if (signal?.aborted)
       return Promise.resolve({approved: false, note: 'Cancelled'});
@@ -430,8 +442,6 @@ export class ApprovalFlow {
         : [];
 
     const emit = (event: CoreEventInput) => this.host.emit(event);
-
-    const expireAfter = this.host.expireAfterMs?.();
 
     return new Promise(resolve => {
       let timer: ReturnType<typeof setTimeout> | undefined;

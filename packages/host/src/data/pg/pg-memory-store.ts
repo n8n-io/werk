@@ -596,10 +596,10 @@ export class PgMemoryStore implements MemoryStore {
     );
 
     for (const {data: p} of proposalRows) {
-      await this.upsertProposal({...p, scope: to});
+      await this.upsertProposal({...p, status: 'expired', decidedAt: now});
     }
 
-    if (moved) this.updates.notify();
+    if (moved || proposalRows.length) this.updates.notify();
 
     return moved;
   }

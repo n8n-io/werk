@@ -3,6 +3,7 @@ import {
   type MemoryDetail,
   type MemoryEntry,
   memorySourceKind,
+  isUserWording,
 } from '@n8n-loop/protocol';
 
 /**
@@ -40,19 +41,14 @@ function memoryArtifact(e: MemoryEntry): string {
 
 // Search can still show unconfirmed claims with their source.
 export function canRecall(e: MemoryEntry): boolean {
-  return (
-    e.confirmed === true ||
-    (e.origin === 'user' &&
-      (e.source === 'user' ||
-        (e.confirmed === false &&
-          e.evidence?.kind === 'user-said' &&
-          e.evidence.from === 'user')))
-  );
+  return e.confirmed === true || isUserWording(e);
 }
 
 export function memorySource(e: MemoryEntry): string {
-  if (canRecall(e) && e.confirmed === false)
-    return '[user wording · automatic]';
+  if (isUserWording(e) && !e.confirmed)
+    return e.source === 'user'
+      ? '[user wording]'
+      : '[user wording · automatic]';
   if (e.confirmed === undefined) return '[unknown · unconfirmed]';
   const source = e.evidence?.from?.startsWith('tools:')
     ? e.evidence.from

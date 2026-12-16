@@ -18,7 +18,11 @@ export function unattendedAnswer(
 ): CardAnswer {
   if (action.kind === 'question')
     return {decision: 'approve', revised: {...action, skipped: true}};
-  if (policy === 'yolo') return {decision: 'approve'};
+  if (
+    policy === 'yolo' &&
+    !(action.kind === 'app' && action.proposal.domain === 'memory')
+  )
+    return {decision: 'approve'};
 
   return {
     decision: 'reject',

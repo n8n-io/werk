@@ -250,11 +250,26 @@ export interface MemoryEntry extends MemoryFields {
   version: number;
 }
 
+export function isUserWording(e: MemoryEntry): boolean {
+  return (
+    e.origin === 'user' &&
+    (e.source === 'user' ||
+      (e.confirmed === false &&
+        e.evidence?.kind === 'user-said' &&
+        e.evidence.from === 'user'))
+  );
+}
+
 export function memoryVisibility(e: MemoryEntry): string {
   if (e.visibility) return e.visibility;
   if (e.scope.kind === 'team') return `team:${e.scope.teamId}`;
 
   return e.scope.kind === 'org' ? 'org' : 'private';
+}
+
+export interface MemorySourceTurn {
+  threadId: string;
+  turn?: number;
 }
 
 /** The host supplies these values separately from the proposed fields. */
@@ -404,7 +419,7 @@ export interface MemoryStore {
   /** How often each entry was read, and when last. */
   reads(): Promise<Record<string, {count: number; lastAt: number}>>;
   /** Calls `listener` after every change to entries or proposals; returns a function that stops it. */
-  watch(listener: (revisedThreads: readonly string[]) => void): () => void;
+  watch(listener: (revisions: readonly MemorySourceTurn[]) => void): () => void;
   /** Every change to an entry, oldest first. */
   history(entryId: string): Promise<MemoryRevision[]>;
   /** Puts an entry back as it was at `version`, as a new change; brings back a removed one. */

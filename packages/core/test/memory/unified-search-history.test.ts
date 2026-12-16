@@ -6,6 +6,10 @@ import type {ModelMessage} from 'ai';
 
 import {memoryTools} from '../../src/control/capabilities/app/memory-tool.ts';
 import {historyTool} from '../../src/control/capabilities/history-tool.ts';
+import {
+  canRecall,
+  memorySource,
+} from '../../src/intelligence/memory/long-term.ts';
 
 const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
 
@@ -225,4 +229,87 @@ test('read_history supports thread_id to list turns, read a turn, or regex-searc
   const curTurn = await tool.run({turn: 1}, {} as never);
   assert.equal(curTurn.ok, true);
   assert.match(curTurn.output, /Current thread turn 1/);
+});
+
+test('only a direct quote can save after a duplicate check', async () => {
+  const provider = await memoryTools({
+    store: fakeStore([]),
+    threadId: 't',
+    project: repo,
+  });
+
+  const note = provider.notes![0]!;
+  const text = 'Remember that I prefer blue diagrams.';
+  const decide = async () =>
+    (
+      await provider.tools.memory!.policy.approval?.(
+        {action: 'remember', text, scope: 'user', from: 'user'},
+        {} as never,
+      )
+    )?.decision;
+
+  await note.check({moment: 'turn', text});
+  assert.equal(await decide(), 'ask');
+  await note.check({moment: 'turn', text, author: 'user'});
+  await note.check({
+    moment: 'step',
+    calls: [{tool: 'memory', input: {action: 'search', query: 'blue'}}],
+  });
+
+  assert.equal(await decide(), 'allow');
+  await note.check({moment: 'step', calls: [{tool: 'read_source', input: {}}]});
+  assert.equal(await decide(), 'ask');
+});
+
+test('an edit can replace a rule before the next action in the same turn', async () => {
+  const entry: MemoryEntry = {
+    id: 'm_1',
+    scope: repo,
+    topic: 'git',
+    text: 'Check the old file.',
+    when: ['commit'],
+    source: 'user',
+    origin: 'user',
+    confidence: 'observed',
+    status: 'active',
+    createdAt: 1,
+    updatedAt: 1,
+    version: 1,
+  };
+
+  assert.equal(canRecall(entry), true);
+  assert.equal(memorySource(entry), '[user wording]');
+  assert.equal(canRecall({...entry, source: 'thread:old'}), false);
+  const store = fakeStore([entry]);
+  const text = 'Check the new file.';
+  store.apply = async () => ({...entry, text, version: 2, confirmed: true});
+  const provider = await memoryTools({store, threadId: 't', project: repo});
+  const note = provider.notes![0]!;
+  const first = await note.check({moment: 'turn', text: 'Commit the changes.'});
+  assert.match(first!.text, /old file/);
+  const tool = provider.tools.memory!;
+  const input = {action: 'update', entry_id: entry.id, text};
+  const gate = await tool.policy.approval?.(input, {} as never);
+  await tool.run(input, {approved: gate?.action, confirmed: true} as never);
+  const next = await note.check({
+    moment: 'pre-step',
+    last: first!.key,
+    calls: [{tool: 'run_command', input: {command: 'git commit'}}],
+  });
+
+  assert.match(next!.text, /new file/);
+  assert.doesNotMatch(next!.text, /old file/);
+});
+
+test('when memory is off only the current thread is available', async () => {
+  const tool = historyTool(() => [{role: 'user', content: 'Local request'}], {
+    enabled: () => false,
+    loadFull: async () => assert.fail('Unexpected lookup'),
+  });
+
+  const remote = await tool.run({thread_id: 'other'}, {} as never);
+  assert.equal(remote.ok, false);
+  assert.match(remote.output, /Memory is off/);
+  const local = await tool.run({turn: 1}, {} as never);
+  assert.match(local.output, /Local request/);
 });

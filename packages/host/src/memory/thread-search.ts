@@ -138,6 +138,10 @@ export async function searchThreads(
     .slice(0, limit)
     .map(([threadId, info]) => {
       const thread = byId.get(threadId)!;
+      const revised = thread.memoryRevised;
+      const withdrawn =
+        revised &&
+        (revised === true || !info.turn || revised.includes(info.turn));
 
       return {
         threadId: thread.id,
@@ -145,7 +149,7 @@ export async function searchThreads(
         project: projectNames.get(thread.projectId),
         updatedAt: formatDate(thread.updatedAt),
         ...(info.turn !== undefined ? {turn: info.turn} : {}),
-        snippet: thread.memoryRevised
+        snippet: withdrawn
           ? 'A memory from this thread changed or was removed. Check the current entry.'
           : info.snippet,
       };

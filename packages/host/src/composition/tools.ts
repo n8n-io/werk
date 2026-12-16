@@ -118,6 +118,13 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             store: ctx.memory,
             visibilities,
             threadId,
+            sourceTurn: () =>
+              ctx.threads
+                .liveSession(threadId)
+                ?.history.reduce(
+                  (count, message) => count + Number(message.role === 'user'),
+                  0,
+                ),
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
               searchThreads(ctx.storage, store, threadId, {

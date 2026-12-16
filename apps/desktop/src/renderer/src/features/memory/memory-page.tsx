@@ -1,5 +1,6 @@
 import {
   type MemoryChange,
+  isUserWording,
   type MemoryEntry,
   type MemoryDetail,
   type MemoryProposal,
@@ -705,12 +706,7 @@ function EntryRow({
   // When the row first showed; an entry expiring while the page is open shows as archived on the next visit.
   const [now] = useState(Date.now);
   const archived = isArchived(entry, now);
-  const quoted =
-    entry.origin === 'user' &&
-    entry.confirmed === false &&
-    entry.evidence?.kind === 'user-said';
-
-  const unconfirmed = quoted ? 'Your words' : 'Unconfirmed';
+  const unconfirmed = isUserWording(entry) ? 'Your words' : 'Unconfirmed';
 
   const update = (change: MemoryChange, done: string) =>
     run(() => host.memoryApply(entry.scope, change), done);
@@ -758,7 +754,7 @@ function EntryRow({
                 label: entry.confirmed ? 'Confirmed' : unconfirmed,
                 detail:
                   entry.evidence?.from ??
-                  (entry.confirmed === undefined
+                  (entry.confirmed === undefined && !isUserWording(entry)
                     ? 'Source unverified'
                     : entry.origin),
               }}

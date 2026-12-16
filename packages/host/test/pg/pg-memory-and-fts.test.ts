@@ -4,13 +4,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 
-import type {MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryScope, MemoryStore} from '@n8n-loop/protocol';
 
 import {openStorage} from '../../src/data/pg/open-storage';
 import {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
 import {rankExcerpts} from '../../src/data/pg/search-text';
 import type {Sql} from '../../src/data/pg/sql';
 import {runMemorySql} from '../../src/memory/memory-sql-tool';
+import {searchThreads} from '../../src/memory/thread-search';
 import {JsonMemoryStore} from '../../src/stores/memory-store';
 
 const userScope: MemoryScope = {kind: 'user'};
@@ -275,6 +276,140 @@ test('PgThreadLog saves, queries and searches a thread whose tool output has NUL
 
     await storage.close();
   } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('both stores preserve the source on maintenance and expire stale proposals', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-source-'));
+  const {storage} = await openStorage(dir, true);
+
+  try {
+    const stores: (MemoryStore & Pick<PgMemoryStore, 'rescope'>)[] = [
+      new JsonMemoryStore({dataDir: join(dir, 'json')}, () => []),
+      storage.memories!(() => []) as PgMemoryStore,
+    ];
+
+    for (const store of stores) {
+      const revised: unknown[] = [];
+      store.watch(events => revised.push(...events));
+      const evidence = {kind: 'user-said', from: 'user', turn: 1} as const;
+      const entry = await store.apply(
+        userScope,
+        {
+          kind: 'add',
+          fields: {text: 'Check the files.', confidence: 'observed', evidence},
+        },
+        'thread:t',
+        undefined,
+        undefined,
+        {origin: 'user', confirmed: false},
+      );
+
+      const entryId = entry!.id;
+      const update = {kind: 'update', entryId} as const;
+      const moved = await store.apply(
+        userScope,
+        {
+          ...update,
+          fields: {topic: 'git', evidence: {kind: 'other'}},
+        },
+        'user',
+      );
+
+      assert.deepEqual(moved?.evidence, evidence);
+      assert.equal(moved?.confirmed, false);
+      assert.equal(moved?.source, 'thread:t');
+      const edited = await store.apply(
+        userScope,
+        {...update, fields: {text: 'Check both files.'}},
+        'user',
+      );
+
+      assert.deepEqual(revised, [{threadId: 't', turn: 1}]);
+      const tagged = await store.apply(
+        userScope,
+        {...update, fields: {when: ['commit']}},
+        'dream:d',
+      );
+
+      assert.equal(tagged?.confirmed, true);
+      assert.equal(tagged?.source, edited?.source);
+      await store.apply(userScope, {...update, fields: {pinned: true}}, 'user');
+      const check = {...update, fields: {checkedAt: 100}};
+      const checked = await store.apply(userScope, check, 'dream:d');
+      assert.equal(checked?.checkedAt, 100);
+      await assert.rejects(
+        store.apply(userScope, {...check, status: 'stale'}, 'dream:d'),
+        /pinned/,
+      );
+
+      await store.propose({
+        scope: userScope,
+        change: {...update, fields: {text: 'New text.'}},
+        origin: 'agent',
+        source: 'thread:t',
+      });
+
+      assert.equal((await store.proposals()).length, 1);
+      await store.rescope(userScope, repoScope, 'Move');
+      assert.equal((await store.proposals()).length, 0);
+    }
+  } finally {
+    await storage.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('thread search keeps distinct full matches and hides only revised turns', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-rank-'));
+  const {storage} = await openStorage(dir, true);
+
+  try {
+    const copy =
+      'cedar maple birch monthly shared planning report for this week';
+
+    const samples = {
+      a: copy,
+      b: copy,
+      c: copy,
+      first: 'A cedar was planted near a maple tree and a birch yesterday',
+      second: 'A maple and an old birch or a cedar',
+      partial: 'cedar maple '.repeat(12),
+      other: 'maple grove cedar '.repeat(11),
+    };
+
+    const threads = Object.keys(samples).map(id => ({
+      id,
+      title: id,
+      updatedAt: 1,
+      memoryRevised: id === 'first' ? [1] : [2],
+    }));
+
+    for (const [id, content] of Object.entries(samples)) {
+      await storage.threadLog.write(id, {
+        events: [],
+        history: [{role: 'user', content}],
+      });
+    }
+
+    const search = (query: string) =>
+      searchThreads(storage, {projects: [], threads} as never, 'current', {
+        query,
+        limit: 5,
+      });
+
+    const top = (await search('cedar maple birch')).slice(0, 2);
+    assert.deepEqual(top.map(hit => hit.threadId).sort(), ['first', 'second']);
+    assert.match(
+      top.find(hit => hit.threadId === 'first')!.snippet,
+      /changed or was removed/,
+    );
+
+    assert.match(top.find(hit => hit.threadId === 'second')!.snippet, /maple/i);
+    assert.deepEqual(await search('cedar spruce OR maple pine'), []);
+  } finally {
+    await storage.close();
     rmSync(dir, {recursive: true, force: true});
   }
 });

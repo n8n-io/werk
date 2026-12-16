@@ -823,9 +823,10 @@ export function useAppState(callbacks: Callbacks) {
     async (
       text: string,
       attachments: PendingAttachment[],
-      intent?: MessageIntent,
+      source?: MessageIntent | 'user',
       threadId?: string | null,
     ) => {
+      const intent = source === 'user' ? undefined : source;
       const attempt = {stopped: false};
       attemptRef.current = attempt;
       setSending(true);
@@ -856,6 +857,7 @@ export function useAppState(callbacks: Callbacks) {
 
         const input = {
           text,
+          ...(source === 'user' && {author: 'user' as const}),
           attachments: inputs,
           ...(intent ? {intent} : {}),
           ...(wantFresh ? {freshWorktree: true} : {}),
@@ -903,12 +905,15 @@ export function useAppState(callbacks: Callbacks) {
     async (
       text: string,
       attachments: PendingAttachment[],
-      intent?: MessageIntent,
+      source?: MessageIntent | 'user',
       mode?: MessageWhileRunning,
     ) => {
+      const intent = source === 'user' ? undefined : source;
+
       try {
         await host.queueMessage({
           text,
+          ...(source === 'user' && {author: 'user' as const}),
           attachments: await toAttachmentInputs(attachments),
           ...(intent ? {intent} : {}),
           ...(mode ? {mode} : {}),

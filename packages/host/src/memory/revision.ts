@@ -2,6 +2,7 @@ import type {
   MemoryChange,
   MemoryEntry,
   MemoryWriteContext,
+  MemorySourceTurn,
 } from '@n8n-loop/protocol';
 
 /** Check the revision that the user saw. Preserve the source on bookkeeping changes. */
@@ -13,21 +14,33 @@ export function reviseMemory(
 ): MemoryEntry | null {
   if (version !== undefined && before.version !== version)
     throw new Error('The memory changed. Read it again before you edit it.');
-  if (before.pinned && !confirmed)
-    throw new Error('Only the user can change a pinned memory.');
+
+  if (before.pinned && !confirmed) {
+    // A source check may record its time. It cannot change a pinned claim or its status.
+    if (
+      change.kind !== 'update' ||
+      change.status ||
+      !change.fields.checkedAt ||
+      !Object.keys(change.fields).every(
+        key => key === 'checkedAt' || key === 'evidence',
+      )
+    )
+      throw new Error('Only the user can change a pinned memory.');
+  }
+
   if (change.kind === 'remove') return null;
 
   const {fields} = change;
   const content =
     fields.text !== undefined ||
-    fields.details ||
-    fields.artifact ||
-    fields.when;
+    fields.details !== undefined ||
+    fields.artifact !== undefined;
 
   return {
     ...before,
     ...fields,
-    ...(content && {origin, source, confirmed, evidence: fields.evidence}),
+    evidence: content ? fields.evidence : before.evidence,
+    ...(content && {origin, source, confirmed}),
     topic: fields.topic ?? before.topic,
     status: change.status ?? before.status,
     updatedAt: Date.now(),
@@ -35,12 +48,16 @@ export function reviseMemory(
   };
 }
 
-/** Send only thread IDs to the host. Never copy the withdrawn claim into the index. */
+/** Send only the location of a correction. Never copy the withdrawn claim into the index. */
 export class MemoryUpdates {
-  private readonly listeners = new Set<(threads: readonly string[]) => void>();
-  private readonly revised = new Set<string>();
+  private readonly listeners = new Set<
+    (threads: readonly MemorySourceTurn[]) => void
+  >();
+  private readonly revised: MemorySourceTurn[] = [];
 
-  watch = (listener: (threads: readonly string[]) => void): (() => void) => {
+  watch = (
+    listener: (threads: readonly MemorySourceTurn[]) => void,
+  ): (() => void) => {
     this.listeners.add(listener);
 
     return () => this.listeners.delete(listener);
@@ -51,17 +68,17 @@ export class MemoryUpdates {
     if (
       !after ||
       before.text !== after.text ||
-      before.status !== after.status ||
       before.details !== after.details ||
-      before.artifact !== after.artifact ||
-      before.when !== after.when
+      before.artifact !== after.artifact
     )
-      this.revised.add(before.source.slice('thread:'.length));
+      this.revised.push({
+        threadId: before.source.slice('thread:'.length),
+        turn: before.evidence?.turn,
+      });
   }
 
   notify(): void {
-    const threads = [...this.revised];
-    this.revised.clear();
+    const threads = this.revised.splice(0);
 
     for (const listener of this.listeners) {
       try {

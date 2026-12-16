@@ -26,6 +26,7 @@ const DEFAULT_TURN_LIST_LIMIT = 30;
 const MAX_TURN_LIST_LIMIT = 100;
 
 export interface ThreadHistoryReader {
+  enabled?: () => boolean;
   revised?: (threadId: string) => boolean;
   /** Optional windowed turn reader backed by SQL so giant threads don't load entirely into RAM. */
   readTurn?: (
@@ -101,6 +102,10 @@ export function historyTool(
       include_tool_results = false,
     }) {
       if (thread_id) {
+        if (reader?.enabled?.() === false)
+          return fail(
+            'Memory is off for this project. Omit thread_id to read the current thread.',
+          );
         if (!reader)
           return fail(
             'Reading other threads is not available in this session.',

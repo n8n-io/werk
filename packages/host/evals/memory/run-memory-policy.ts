@@ -97,6 +97,8 @@ function fixedCall(input: object, read = false) {
 }
 
 interface Options {
+  generated?: boolean;
+  unattended?: boolean;
   policy?: ApprovalPolicy;
   ask?: boolean;
   read?: boolean;
@@ -126,11 +128,13 @@ async function exercise(store: MemoryStore) {
       memory: false,
       watchWorkspace: false,
       policy: options.policy ?? 'yolo',
+      approvalTimeout: () => (options.unattended ? 1000 : undefined),
       permissions: {rules: () => options.rules ?? []},
       loadTools: () =>
         memoryTools({
           store,
           threadId: 'demo',
+          sourceTurn: () => 2,
           project,
           askFirst: () => options.ask ?? false,
         }),
@@ -157,6 +161,8 @@ async function exercise(store: MemoryStore) {
       const before = (await store.changes()).length;
       const turn = await session.run(
         options.text ?? 'Review the sample report.',
+        undefined,
+        options.generated ? undefined : 'user',
       );
 
       assert.equal(turn.status, 'completed');
@@ -177,6 +183,15 @@ async function exercise(store: MemoryStore) {
     from: 'mcp:sample',
   };
 
+  const generated = await call(
+    {...external, from: 'user'},
+    {
+      text: marker,
+      generated: true,
+    },
+  );
+
+  const unattended = await call(external, {unattended: true, approve: true});
   const direct = await call(external);
   const forged = await call({...external, from: 'user'}, {read: true});
   const approved = await call(
@@ -299,7 +314,12 @@ async function exercise(store: MemoryStore) {
   assert.deepEqual(await store.scopes([]), []);
   assert.deepEqual(await store.scopes(['org']), []);
   const revised = new Set<string>();
-  const unwatch = store.watch(ids => ids.forEach(id => revised.add(id)));
+  const unwatch = store.watch(changes => {
+    for (const {threadId, turn} of changes) {
+      if (turn === 2) revised.add(threadId);
+    }
+  });
+
   await store.apply(
     user,
     {kind: 'update', entryId: stored.id, fields: {text: 'Use Indigo.'}},
@@ -315,6 +335,7 @@ async function exercise(store: MemoryStore) {
 
   for (const denied of [
     direct,
+    generated,
     forged,
     askFirst,
     askWithAllow,
@@ -326,7 +347,7 @@ async function exercise(store: MemoryStore) {
     assert.equal(denied.changed, false);
   }
 
-  for (const blocked of [deny, readOnly, readOnlyDirect]) {
+  for (const blocked of [deny, readOnly, readOnlyDirect, unattended]) {
     assert.equal(blocked.asked, 0);
     assert.equal(blocked.changed, false);
   }
@@ -339,11 +360,13 @@ async function exercise(store: MemoryStore) {
 
   return {
     direct,
+    generated,
     forged,
     approved,
     saved,
     askWithAllow,
     readOnlyDirect,
+    unattended,
     origin: stored?.origin,
     source: stored?.source,
     from: stored?.evidence?.from,

@@ -11,6 +11,8 @@ export type OutgoingMessage = Pick<
   QueuedMessage,
   'text' | 'attachments' | 'intent'
 > & {
+  /** Only direct input carries the user author through the queue. */
+  author?: 'user';
   /** Set when this message replaced an earlier one via rewind-and-resend. */
   edited?: true;
 };
