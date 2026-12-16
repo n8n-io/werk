@@ -43,9 +43,11 @@ export class PromptSuggestions {
 
   /** The user opened the thread (or came back to it): a turn that finished meanwhile gets its guess now. */
   viewed(threadId: string | null): void {
-    if (!threadId || !this.unseen.delete(threadId)) return;
-    if (this.deps.enabled() && this.deps.viewing(threadId))
-      this.start(threadId);
+    if (!threadId || !this.unseen.has(threadId)) return;
+    // Opened behind a page (Settings, Bots), it isn't seen yet: it waits until the page goes.
+    if (!this.deps.enabled() || !this.deps.viewing(threadId)) return;
+    this.unseen.delete(threadId);
+    this.start(threadId);
   }
 
   /** A turn started or the user sent: the guess goes, and one still being made is dropped when it comes back. */

@@ -664,11 +664,12 @@ export const ComposerInput = forwardRef<
     setSlash(null);
   };
 
-  /** Puts the suggested next prompt in the box as if typed, so one undo takes it out again. Never sends. */
+  /** Puts the suggested next prompt in the box as if typed, as its own undo step. Never sends. */
   const acceptSuggestion = () => {
     const node = el.current;
     if (!node || !suggestion || disabled) return;
     node.focus();
+    history.breakRun();
     const range = document.createRange();
     range.selectNodeContents(node);
     range.collapse(false);
@@ -676,6 +677,8 @@ export const ComposerInput = forwardRef<
     sel?.removeAllRanges();
     sel?.addRange(range);
     document.execCommand('insertText', false, suggestion);
+    // Typing right after it starts a new step, so undo takes that back before the suggestion.
+    history.breakRun();
   };
 
   useImperativeHandle(ref, () => ({
@@ -1070,7 +1073,8 @@ export const ComposerInput = forwardRef<
             aria-hidden
             data-prompt-suggestion=""
             className={cn(
-              'pointer-events-none absolute inset-x-0 top-0 overflow-hidden py-1 whitespace-pre-wrap wrap-break-word',
+              // No taller than the box, so a badge that wraps past it is cut off rather than lying over the toolbar.
+              'pointer-events-none absolute inset-x-0 top-0 max-h-full overflow-hidden py-1 whitespace-pre-wrap wrap-break-word',
               fill
                 ? 'text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
                 : 'text-[14px]/[1.5] max-md:text-[16px]/[1.45]',

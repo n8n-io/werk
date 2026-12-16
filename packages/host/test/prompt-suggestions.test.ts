@@ -142,6 +142,18 @@ test('a turn starting before the thread is opened drops the unseen guess', () =>
   assert.equal(calls.length, 0);
 });
 
+test('a thread opened behind a page is guessed for once the page goes', () => {
+  const {s, state, calls} = harness({viewing: false});
+  s.turnFinished('t1', true);
+  // Opened while Settings covers it: not seen yet.
+  s.viewed('t1');
+  assert.equal(calls.length, 0);
+  // The page goes.
+  state.viewing = true;
+  s.viewed('t1');
+  assert.equal(calls.length, 1);
+});
+
 test('with the setting off nothing is asked for or shown', async () => {
   const {s, state, calls} = harness({enabled: false});
   s.turnFinished('t1', true);

@@ -564,6 +564,8 @@ export function useAppState(callbacks: Callbacks) {
             spend: null,
             events: [],
             queued: [],
+            // The thread left behind's guess isn't this one's.
+            promptSuggestion: null,
           };
 
       if (info) setSession(info);

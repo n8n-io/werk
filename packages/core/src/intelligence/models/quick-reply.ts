@@ -97,12 +97,28 @@ export function chatTranscript(
   let out = '';
 
   for (let i = lines.length - 1; i >= 0; i--) {
-    const next = `${lines[i]}\n${out}`;
-    if (next.length > maxChars) break;
+    const line = lines[i] ?? '';
+    const next = `${line}\n${out}`;
+
+    if (next.length > maxChars) {
+      // The newest line alone is too long: keep its end, which is what comes next follows from.
+      if (!out) out = keepEnd(line, maxChars);
+      break;
+    }
+
     out = next;
   }
 
   return out.trim();
+}
+
+/** `line` cut to `max` characters, keeping who said it and the end of what they said. */
+function keepEnd(line: string, max: number): string {
+  const colon = line.indexOf(': ');
+  const label = colon < 0 ? '' : line.slice(0, colon + 2);
+  const room = Math.max(0, max - label.length - 1);
+
+  return `${label}…${line.slice(line.length - room)}`;
 }
 
 function textOf(content: ModelMessage['content']): string {
