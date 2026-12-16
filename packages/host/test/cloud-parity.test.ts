@@ -124,9 +124,10 @@ test('localBoxes streaming exec supports onChunk and AbortSignal for background 
     const chunks: string[] = [];
     const ac = new AbortController();
 
-    const p = provider.exec(
+    const started = performance.now();
+    const res = await provider.exec(
       id,
-      'echo first; sleep 0.1; echo second; sleep 30',
+      'echo first; sleep 0.1; echo second; sleep 10',
       {
         timeoutMs: 0,
         onChunk: c => {
@@ -137,10 +138,15 @@ test('localBoxes streaming exec supports onChunk and AbortSignal for background 
       },
     );
 
-    const res = await p;
     assert.ok(chunks.join('').includes('first'));
     assert.ok(chunks.join('').includes('second'));
     assert.equal(res.timedOut, false);
+    assert.equal(res.exitCode, 137);
+    // A surviving sleep holds the pipes open even when the shell died immediately.
+    assert.ok(
+      performance.now() - started < 5_000,
+      'abort closed the pipes promptly',
+    );
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
