@@ -33,6 +33,7 @@ import {
   readCaret,
   type Snapshot,
 } from './composer-history';
+import {acceptsPromptSuggestion} from './prompt-suggestion';
 import {
   type ImageRef,
   imageLabel,
@@ -430,6 +431,11 @@ export const ComposerInput = forwardRef<
     mentions?: MentionScope;
     /** The attached images, which image chips point at; a chip whose image goes is taken out. */
     images?: readonly ImageRef[];
+    /**
+     * The agent's guess at the next message, shown as the placeholder with a Tab badge after it; Tab, Right Arrow or
+     * the badge puts it in the box without sending. Only given while the box is empty.
+     */
+    suggestion?: string | null;
   }
 >(function ComposerInput(
   {
@@ -448,6 +454,7 @@ export const ComposerInput = forwardRef<
     images = NO_IMAGES,
     label = 'Message',
     minLines = 2,
+    suggestion = null,
   },
   ref,
 ) {
@@ -657,6 +664,20 @@ export const ComposerInput = forwardRef<
     setSlash(null);
   };
 
+  /** Puts the suggested next prompt in the box as if typed, so one undo takes it out again. Never sends. */
+  const acceptSuggestion = () => {
+    const node = el.current;
+    if (!node || !suggestion || disabled) return;
+    node.focus();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    document.execCommand('insertText', false, suggestion);
+  };
+
   useImperativeHandle(ref, () => ({
     set(segments) {
       if (!el.current) return;
@@ -827,7 +848,8 @@ export const ComposerInput = forwardRef<
   };
 
   const pickerAnchor = useMemo(() => {
-    if (!fill) return el.current?.parentElement ?? null;
+    // The box the input sits in, past the wrapper that lays the suggestion's badge over it.
+    if (!fill) return el.current?.parentElement?.parentElement ?? null;
     if (!slash) return el.current;
 
     return {
@@ -883,150 +905,193 @@ export const ComposerInput = forwardRef<
           onDismiss={dismiss}
         />
       )}
-      <div
-        ref={el}
-        role="textbox"
-        tabIndex={disabled ? -1 : 0}
-        aria-label={label}
-        aria-multiline
-        aria-placeholder={placeholder}
-        aria-disabled={disabled}
-        data-composer-input=""
-        data-placeholder={placeholder}
-        contentEditable={disabled ? false : 'plaintext-only'}
-        suppressContentEditableWarning
-        // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
-        className={cn(
-          'py-1 whitespace-pre-wrap wrap-break-word text-ink outline-none',
-          'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
-          fill
-            ? 'min-h-0 flex-1 overflow-y-auto text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
-            : cn(
-                'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
-                minLines === 4
-                  ? 'min-h-[calc(4lh+0.5rem)]'
-                  : 'min-h-[calc(2lh+0.5rem)]',
-              ),
-          disabled && 'cursor-not-allowed opacity-50',
-        )}
-        onInput={e => {
-          if (muted.current) return;
-          const input = e.nativeEvent as InputEvent;
-          const h = history;
+      <div className={cn('relative', fill && 'flex min-h-0 flex-1 flex-col')}>
+        <div
+          ref={el}
+          role="textbox"
+          tabIndex={disabled ? -1 : 0}
+          aria-label={label}
+          aria-multiline
+          aria-placeholder={placeholder}
+          aria-disabled={disabled}
+          data-composer-input=""
+          data-placeholder={placeholder}
+          contentEditable={disabled ? false : 'plaintext-only'}
+          suppressContentEditableWarning
+          // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
+          className={cn(
+            'py-1 whitespace-pre-wrap wrap-break-word text-ink outline-none',
+            'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
+            fill
+              ? 'min-h-0 flex-1 overflow-y-auto text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
+              : cn(
+                  'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
+                  minLines === 4
+                    ? 'min-h-[calc(4lh+0.5rem)]'
+                    : 'min-h-[calc(2lh+0.5rem)]',
+                ),
+            disabled && 'cursor-not-allowed opacity-50',
+          )}
+          onInput={e => {
+            if (muted.current) return;
+            const input = e.nativeEvent as InputEvent;
+            const h = history;
 
-          // The browser undid or redid one of its own steps without asking first (it doesn't always send
-          // `beforeinput`); put the box to the step its own history says instead, or back as it was.
-          if (input.inputType === 'historyUndo') restore(h.undo() ?? h.now);
-          else if (input.inputType === 'historyRedo')
-            restore(h.redo() ?? h.now);
-          else sync(input.inputType, input.data);
-        }}
-        // Moving the caret in or out of a `/word` opens or closes the picker.
-        onKeyUp={e => {
-          const moves = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
-          // Up and down move through the list while it's open.
-          if (!slash) moves.push('ArrowUp', 'ArrowDown');
-          if (moves.includes(e.key)) detect();
-        }}
-        onClick={detect}
-        onBlur={() => setSlash(null)}
-        onMouseDown={e => {
-          // Typing after a click starts a new undo step.
-          history.breakRun();
-          const target = e.target as HTMLElement;
-          const chip = target.closest<HTMLElement>('[data-url]');
-          if (!chip) return;
-          e.preventDefault();
-          if (target.closest('[data-chip-remove]')) {
-            chip.remove();
-            sync('removeLink');
-          } else window.open(chip.dataset.url, '_blank');
-        }}
-        // Link chips copy and cut as their full URL and image chips as `[Image n]`; both paste back as chips.
-        onCopy={copy}
-        onCut={e => {
-          if (!el.current || !copy(e)) return;
-          deleteSelection(el.current);
-          sync('cut');
-        }}
-        onPaste={e => {
-          e.preventDefault();
-
-          if (e.clipboardData.files.length) {
-            onPasteFiles(e.clipboardData.files);
-
-            return;
-          }
-
-          const pasted = e.clipboardData.getData('text/plain');
-          const segments = e.clipboardData.getData(SEGMENTS_MIME);
-          if (segments && pasteSegments(segments, pasted)) return;
-          if (!pasted || !el.current) return;
-          const url = pasted.trim();
-          insertAtCaret(
-            el.current,
-            LONE_URL_RE.test(url)
-              ? [chipNode(url), document.createTextNode(' ')]
-              : [document.createTextNode(pasted)],
-          );
-
-          sync('paste');
-        }}
-        onKeyDown={e => {
-          if (e.nativeEvent.isComposing) return;
-
-          // ⌘Z, ⇧⌘Z and Ctrl+Y (Ctrl+Z, Ctrl+Shift+Z elsewhere) go to the box's own history.
-          const mod = e.metaKey || e.ctrlKey;
-          const k = e.key.toLowerCase();
-
-          if (mod && !e.altKey && (k === 'z' || (k === 'y' && e.ctrlKey))) {
+            // The browser undid or redid one of its own steps without asking first (it doesn't always send
+            // `beforeinput`); put the box to the step its own history says instead, or back as it was.
+            if (input.inputType === 'historyUndo') restore(h.undo() ?? h.now);
+            else if (input.inputType === 'historyRedo')
+              restore(h.redo() ?? h.now);
+            else sync(input.inputType, input.data);
+          }}
+          // Moving the caret in or out of a `/word` opens or closes the picker.
+          onKeyUp={e => {
+            const moves = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+            // Up and down move through the list while it's open.
+            if (!slash) moves.push('ArrowUp', 'ArrowDown');
+            if (moves.includes(e.key)) detect();
+          }}
+          onClick={detect}
+          onBlur={() => setSlash(null)}
+          onMouseDown={e => {
+            // Typing after a click starts a new undo step.
+            history.breakRun();
+            const target = e.target as HTMLElement;
+            const chip = target.closest<HTMLElement>('[data-url]');
+            if (!chip) return;
             e.preventDefault();
-            if (k === 'z' && !e.shiftKey) undo();
-            else redo();
+            if (target.closest('[data-chip-remove]')) {
+              chip.remove();
+              sync('removeLink');
+            } else window.open(chip.dataset.url, '_blank');
+          }}
+          // Link chips copy and cut as their full URL and image chips as `[Image n]`; both paste back as chips.
+          onCopy={copy}
+          onCut={e => {
+            if (!el.current || !copy(e)) return;
+            deleteSelection(el.current);
+            sync('cut');
+          }}
+          onPaste={e => {
+            e.preventDefault();
 
-            return;
-          }
-
-          // Moving the caret by hand ends the run of typing, so the next edit is its own undo step.
-          if (/^(Arrow|Home|End|Page)/.test(e.key)) history.breakRun();
-
-          if (slash) {
-            if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && count) {
-              e.preventDefault();
-              const step = e.key === 'ArrowDown' ? 1 : -1;
-              setActive((at + step + count) % count);
-
-              return;
-            }
-
-            if ((e.key === 'Enter' || e.key === 'Tab') && count) {
-              e.preventDefault();
-              pickAt(at);
+            if (e.clipboardData.files.length) {
+              onPasteFiles(e.clipboardData.files);
 
               return;
             }
 
-            if (e.key === 'Escape') {
+            const pasted = e.clipboardData.getData('text/plain');
+            const segments = e.clipboardData.getData(SEGMENTS_MIME);
+            if (segments && pasteSegments(segments, pasted)) return;
+            if (!pasted || !el.current) return;
+            const url = pasted.trim();
+            insertAtCaret(
+              el.current,
+              LONE_URL_RE.test(url)
+                ? [chipNode(url), document.createTextNode(' ')]
+                : [document.createTextNode(pasted)],
+            );
+
+            sync('paste');
+          }}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return;
+
+            // ⌘Z, ⇧⌘Z and Ctrl+Y (Ctrl+Z, Ctrl+Shift+Z elsewhere) go to the box's own history.
+            const mod = e.metaKey || e.ctrlKey;
+            const k = e.key.toLowerCase();
+
+            if (mod && !e.altKey && (k === 'z' || (k === 'y' && e.ctrlKey))) {
               e.preventDefault();
-              e.stopPropagation();
-              dismiss();
+              if (k === 'z' && !e.shiftKey) undo();
+              else redo();
 
               return;
             }
-          }
 
-          if (e.key === 'Enter' && onSubmit) {
-            const shouldSubmit = submitWithMod
-              ? mod && !e.shiftKey && !e.altKey
-              : !e.shiftKey;
+            // Moving the caret by hand ends the run of typing, so the next edit is its own undo step.
+            if (/^(Arrow|Home|End|Page)/.test(e.key)) history.breakRun();
 
-            if (shouldSubmit) {
-              e.preventDefault();
-              onSubmit();
+            if (slash) {
+              if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && count) {
+                e.preventDefault();
+                const step = e.key === 'ArrowDown' ? 1 : -1;
+                setActive((at + step + count) % count);
+
+                return;
+              }
+
+              if ((e.key === 'Enter' || e.key === 'Tab') && count) {
+                e.preventDefault();
+                pickAt(at);
+
+                return;
+              }
+
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                dismiss();
+
+                return;
+              }
             }
-          }
-        }}
-      />
+
+            if (
+              el.current &&
+              acceptsPromptSuggestion(e, {
+                suggestion,
+                empty: read(el.current).every(s => s === ''),
+                pickerOpen: Boolean(slash && count),
+              })
+            ) {
+              e.preventDefault();
+              acceptSuggestion();
+
+              return;
+            }
+
+            if (e.key === 'Enter' && onSubmit) {
+              const shouldSubmit = submitWithMod
+                ? mod && !e.shiftKey && !e.altKey
+                : !e.shiftKey;
+
+              if (shouldSubmit) {
+                e.preventDefault();
+                onSubmit();
+              }
+            }
+          }}
+        />
+        {suggestion && (
+          // A copy of the text, laid out as the placeholder is but unseen, puts the badge right where the text ends.
+          <div
+            aria-hidden
+            data-prompt-suggestion=""
+            className={cn(
+              'pointer-events-none absolute inset-x-0 top-0 overflow-hidden py-1 whitespace-pre-wrap wrap-break-word',
+              fill
+                ? 'text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
+                : 'text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
+            )}
+          >
+            <span className="invisible">{suggestion}</span>
+            <button
+              type="button"
+              tabIndex={-1}
+              title="Use this suggestion (Tab)"
+              data-prompt-suggestion-accept=""
+              className="pointer-events-auto ml-1.5 cursor-pointer rounded-[3px] border border-hairline-soft bg-surface-card px-1 py-px align-[1px] font-mono text-[10px] leading-3.5 font-normal text-muted-soft hover:text-ink"
+              // Keep the focus (and caret) in the box.
+              onMouseDown={e => e.preventDefault()}
+              onClick={acceptSuggestion}
+            >
+              Tab
+            </button>
+          </div>
+        )}
+      </div>
     </>
   );
 });

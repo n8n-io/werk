@@ -2155,6 +2155,9 @@ export function App() {
       awaiting={awaitingUser(transcript.items)}
       whileRunning={settings?.messageWhileRunning}
       sending={sending}
+      suggestion={
+        settings?.promptSuggestions === false ? null : session.promptSuggestion
+      }
       restored={restored}
       onRestored={clearRestored}
       onComposingChange={openBotOf ? undefined : setThreadComposing}

@@ -36,6 +36,7 @@ const KIND_OF: Record<UsageFeature, UsageKind> = {
   'bot-reply': 'bots',
   'connection-test': 'other',
   btw: 'other',
+  'prompt-suggestion': 'other',
   other: 'other',
   'memory.observer': 'observer',
   'memory.reflector': 'observer',

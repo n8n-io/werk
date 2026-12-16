@@ -259,6 +259,11 @@ export const SettingsView = z.object({
   /** Automatically fast-forward the main checkout's default branch when clean and idle. Off by default. */
   autoPullDefaultBranch: z.boolean(),
   /**
+   * After a finished turn, the empty composer offers the agent's guess at the user's next message, which Tab puts in
+   * the box. Each guess is one extra request to the small model. On by default.
+   */
+  promptSuggestions: z.boolean(),
+  /**
    * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
    * checkout, in every project; a project can add to them or replace them.
    */

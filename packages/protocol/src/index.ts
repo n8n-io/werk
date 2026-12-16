@@ -184,6 +184,7 @@ export const UsageFeature = z.enum([
   'bot-status',
   'bot-reply',
   'btw',
+  'prompt-suggestion',
   'connection-test',
   'other',
 ]);

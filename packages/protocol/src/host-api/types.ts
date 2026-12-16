@@ -909,6 +909,11 @@ export interface SessionInfo {
   botQueuePaused?: boolean;
   /** Why the bot message queue is paused, when it is. */
   botQueuePauseReason?: BotQueuePauseReason;
+  /**
+   * The agent's guess at the user's next message after its last finished turn, offered in the empty composer; null
+   * when there's none or suggestions are off.
+   */
+  promptSuggestion?: string | null;
 }
 
 /** Why a thread's bot message queue is paused. */

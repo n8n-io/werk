@@ -124,6 +124,12 @@ export {
 export {summarizeWork} from './intelligence/models/work-status.ts';
 export {buildBtwMessages, streamBtwAnswer} from './intelligence/models/btw.ts';
 export {
+  cleanPromptSuggestion,
+  NO_PREDICTION,
+  PROMPT_SUGGESTION_INSTRUCTION,
+  suggestNextPrompt,
+} from './intelligence/models/prompt-suggestion.ts';
+export {
   chatTranscript,
   writeQuickReply,
 } from './intelligence/models/quick-reply.ts';

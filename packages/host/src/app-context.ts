@@ -7,6 +7,7 @@ import {
   loadCatalog,
   type SettingsHost,
   snapshotCatalog,
+  suggestNextPrompt,
   withUsage,
 } from '@n8n-loop/core';
 import {
@@ -80,8 +81,10 @@ import type {SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
 import {HostTerminals} from './terminals/host-terminals';
+import {smallThreadModel} from './thread-model';
 import {AgentReviews} from './threads/agent-review';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
+import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
 import {ThreadRegistry} from './threads/thread-registry';
 import type {ThreadRoutines} from './threads/thread-routines';
@@ -192,6 +195,8 @@ export class AppContext {
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
   readonly attention: ThreadAttention;
+  /** The agent's guess at each thread's next message, offered in the empty composer. */
+  readonly promptSuggestions: PromptSuggestions;
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
   /** Active turn write-lease heartbeat timers keyed by thread id. */
@@ -301,6 +306,29 @@ export class AppContext {
       () => this.focused,
       () => this.threadCovered,
     );
+
+    this.promptSuggestions = new PromptSuggestions({
+      enabled: () => this.settings.promptSuggestions,
+      // Open in the window and not under a page: the window may be in the back, the guess is waiting when it returns.
+      viewing: threadId =>
+        this.store.activeThreadId === threadId && !this.threadCovered,
+      generate: async (threadId, signal) => {
+        const small = smallThreadModel(this, threadId);
+        if (!small) return null;
+        const history = await this.threads.peekHistory(threadId);
+
+        return suggestNextPrompt({
+          model: small.model,
+          providerOptions: small.providerOptions,
+          history,
+          abortSignal: signal,
+        });
+      },
+      changed: threadId => {
+        if (this.store.activeThreadId === threadId)
+          void this.broadcastSession(false);
+      },
+    });
 
     const runs = {
       events: (threadId: string) => this.threads.cachedEvents(threadId),
@@ -754,6 +782,7 @@ export class AppContext {
         }
 
         if (event.type === 'turn.started') {
+          this.promptSuggestions.clear(threadId);
           const meta = store.thread(threadId);
           const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
           const modelCfg = settings.modelFor(meta?.modelId);
@@ -832,6 +861,10 @@ export class AppContext {
           .catch(err => console.error('Board turnFinished error:', err));
 
         this.todos?.onThreadChanged(threadId);
+        this.promptSuggestions.turnFinished(
+          threadId,
+          this.threads.lastTurnStatus(threadId) === 'completed',
+        );
 
         if (
           meta &&
@@ -1377,6 +1410,7 @@ export class AppContext {
         );
 
         this.attention.seen(threadId);
+        this.promptSuggestions.viewed(threadId);
       },
       {after: () => sessionReady},
     );
@@ -1485,6 +1519,7 @@ export class AppContext {
    */
   coverThread(covered: boolean): void {
     this.threadCovered = covered;
+    if (!covered) this.promptSuggestions.viewed(this.store.activeThreadId);
     if (
       !covered &&
       this.focused &&
