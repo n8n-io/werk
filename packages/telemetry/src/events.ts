@@ -196,7 +196,7 @@ export interface TelemetryEventMap {
     source: 'user' | 'agent';
   };
   skill_used: {
-    kind: 'built-in' | 'project' | 'learned' | 'mcp';
+    kind: 'built-in' | 'project' | 'learned' | 'mcp' | 'runner';
   };
   skill_created: {
     source: 'user' | 'agent' | 'skill_pass';

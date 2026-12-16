@@ -286,6 +286,7 @@ test('staged skills follow Conveyor selection, preserve project skills and load 
 
   const first = f.requests[0]!;
   assert.match(first, /Before starting this task, call load_skill for triage/);
+  assert.match(first, /triage: pinned summary \(runner\)/);
   assert.match(first, /optional-skill summary/);
   assert.match(first, /project-skill summary/);
   assert.match(first, /fixture \(MCP server\): lookup/);

@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, symlinkSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
+import {readRunSkills} from '../../src/skills/run-skills.ts';
 import {
   frontmatter,
   listSkills,
@@ -15,6 +22,34 @@ function writeSkill(root: string, folder: string, text: string) {
   mkdirSync(path.join(root, folder), {recursive: true});
   writeFileSync(path.join(root, folder, 'SKILL.md'), text);
 }
+
+test('default staged selection identifies invalid folders and refuses symlinks', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'staged-skills-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  mkdirSync(path.join(root, 'scripts'));
+  await assert.rejects(readRunSkills(root), /scripts.*regular SKILL.md/);
+  writeSkill(
+    root,
+    'scripts',
+    '---\ndescription: Test scripts\n---\nRun tests.',
+  );
+
+  symlinkSync(
+    path.join(root, 'scripts'),
+    path.join(root, 'linked'),
+    'junction',
+  );
+
+  await assert.rejects(readRunSkills(root), /linked is a symlink/);
+  const selected = await readRunSkills(root, '[{"name":"scripts"}]');
+  assert.equal(selected[0]?.scope, 'runner');
+  rmSync(path.join(root, 'linked'));
+  mkdirSync(path.join(root, '_shared'));
+  await assert.rejects(
+    readRunSkills(root),
+    /Invalid staged skill folder name: _shared/,
+  );
+});
 
 test('frontmatter reads plain, quoted, multi-line and block strings', () => {
   const text = [

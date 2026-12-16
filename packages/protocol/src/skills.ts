@@ -8,10 +8,16 @@ export const WRITE_SKILL = 'skill';
 
 /**
  * Where a skill was found: shipped with the app, in the user's home (for every project), learned by the agent for this
- * project (kept by n8n Loop, not in the repository), or in one of a project's folders. A skill of the same name found
+ * project (kept by n8n Loop, not in the repository), in one of a project's folders, or staged by the runner. A skill of the same name found
  * later in that order replaces it.
  */
-export const SkillScope = z.enum(['app', 'global', 'learned', 'project']);
+export const SkillScope = z.enum([
+  'app',
+  'global',
+  'learned',
+  'project',
+  'runner',
+]);
 export type SkillScope = z.infer<typeof SkillScope>;
 
 /** A folder holding a `SKILL.md`, whose frontmatter names the skill and says when to use it. */

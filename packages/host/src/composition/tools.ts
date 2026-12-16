@@ -90,11 +90,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             kind:
               scope === 'app'
                 ? 'built-in'
-                : scope === 'learned'
-                  ? 'learned'
-                  : scope === 'mcp'
-                    ? 'mcp'
-                    : 'project',
+                : scope === 'learned' || scope === 'mcp' || scope === 'runner'
+                  ? scope
+                  : 'project',
           }),
         onChanged: (action: 'create' | 'update') =>
           ctx.telemetry.track(

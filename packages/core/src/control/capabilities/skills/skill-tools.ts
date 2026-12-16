@@ -509,6 +509,7 @@ const SCOPE_LABEL: Record<SkillInfo['scope'], string> = {
   global: '',
   learned: ' (learned)',
   project: ' (this project)',
+  runner: ' (runner)',
 };
 
 const PRECEDENCE: Record<SkillInfo['scope'], number> = {
@@ -516,6 +517,7 @@ const PRECEDENCE: Record<SkillInfo['scope'], number> = {
   global: 1,
   learned: 2,
   project: 3,
+  runner: 4,
 };
 
 /**

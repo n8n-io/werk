@@ -24,24 +24,28 @@ export async function readRunSkills(
 ): Promise<RunSkill[]> {
   const root = await realpath(dir);
   const entries = await readdir(root, {withFileTypes: true});
-  const folders = new Set(
+  const folders = new Map(
     entries
-      .filter(e => e.isDirectory() && !e.name.startsWith('.'))
-      .map(e => e.name),
+      .filter(
+        e => !e.name.startsWith('.') && (e.isDirectory() || e.isSymbolicLink()),
+      )
+      .map(e => [e.name, e]),
   );
 
   let selected;
 
-  try {
-    selected = selection.parse(
-      input?.trim()
-        ? JSON.parse(input)
-        : [...folders].sort().map(name => ({name})),
-    );
-  } catch {
-    throw new Error(
-      'Expected --skills to select valid skill names with optional boolean required.',
-    );
+  if (input?.trim()) {
+    try {
+      selected = selection.parse(JSON.parse(input));
+    } catch {
+      throw new Error(
+        'Expected --skills to select valid skill names with optional boolean required.',
+      );
+    }
+  } else {
+    selected = [...folders.keys()]
+      .sort()
+      .map(name => ({name, required: false}));
   }
 
   // Match cat-bot's parseSelection: the last entry wins for repeated names.
@@ -49,11 +53,18 @@ export async function readRunSkills(
 
   return Promise.all(
     [...byName.values()].map(async ({name, required}) => {
-      if (!folders.has(name)) throw new Error(`Unknown staged skill: ${name}`);
+      const folder = folders.get(name);
+      if (!folder) throw new Error(`Unknown staged skill: ${name}`);
+      if (folder.isSymbolicLink())
+        throw new Error(`Staged skill folder ${name} is a symlink.`);
+      if (!nameSchema.safeParse(name).success)
+        throw new Error(`Invalid staged skill folder name: ${name}.`);
       const file = join(root, name, 'SKILL.md');
-      const stat = await lstat(file);
-      if (!stat.isFile())
-        throw new Error(`Expected a regular SKILL.md for ${name}.`);
+      const stat = await lstat(file).catch(() => undefined);
+      if (!stat?.isFile())
+        throw new Error(
+          `Invalid staged skill folder ${name}: expected a regular SKILL.md.`,
+        );
       const parsed = parseSkill(await readFile(file, 'utf8'), name);
       if ('error' in parsed || parsed.name !== name)
         throw new Error(
@@ -62,7 +73,7 @@ export async function readRunSkills(
 
       return {
         ...parsed,
-        scope: 'app' as const,
+        scope: 'runner' as const,
         file,
         location: 'Runner',
         required,
