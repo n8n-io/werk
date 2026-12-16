@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {MemoryEntry, MemoryStore} from '@n8n-loop/protocol';
+import {
+  type MemoryEntry,
+  type MemoryStore,
+  memoryWriter,
+} from '@n8n-loop/protocol';
 
 import {
   memoryLine,
@@ -45,6 +49,33 @@ test('the writer stays separate from the cited source in the index, search and r
     memoryLine({...e, writer: undefined}),
     /source checked|agent/,
   );
+});
+
+test('a new citation replaces the old source even when the text stays the same', () => {
+  const e: MemoryEntry = {
+    ...entry('a', 'Use blue diagrams'),
+    evidence: {kind: 'user-said', from: 'user'},
+    writer: {actor: 'thread:t1', at: 10, cited: 'user'},
+    checkedAt: 11,
+  };
+
+  const fields = {evidence: {kind: 'other' as const, from: 'web:example.org'}};
+  const writer = memoryWriter(fields, 'thread:t2', 12, e);
+  const line = memoryLine({...e, ...fields, writer});
+
+  assert.match(line, /cites web/);
+  assert.doesNotMatch(line, /cites user|source checked/);
+});
+
+test('a source check can be part of the same edit, even if the save comes later', () => {
+  const fields = {text: 'Use green diagrams', checkedAt: 10};
+  const writer = memoryWriter(fields, 'dream:d', 20);
+  const e = {...entry('a', fields.text), ...fields, writer};
+
+  assert.equal(writer?.at, 20);
+  assert.match(memoryLine(e), /source checked/);
+  const edit = memoryWriter({text: 'Use blue diagrams'}, 'thread:t', 30, e);
+  assert.doesNotMatch(memoryLine({...e, writer: edit}), /source checked/);
 });
 
 test('durable lines become tagged candidates', () => {

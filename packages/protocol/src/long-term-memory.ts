@@ -242,7 +242,12 @@ export interface MemoryEntry extends MemoryFields {
   source: string;
   origin: MemoryOrigin;
   /** The last content change. A citation records a claim about the source. */
-  writer?: {actor: MemoryActor; at: number; cited: MemorySourceKind};
+  writer?: {
+    actor: MemoryActor;
+    at: number;
+    cited: MemorySourceKind;
+    checkedOnSave?: boolean;
+  };
   status: MemoryStatus;
   createdAt: number;
   updatedAt: number;
@@ -260,6 +265,7 @@ export function memoryWriter(
   const content = ['text', 'details', 'artifact'] as const;
   if (
     before &&
+    (!fields.evidence || fields.evidence.from === before.evidence?.from) &&
     content.every(
       key =>
         fields[key] === undefined ||
@@ -268,7 +274,14 @@ export function memoryWriter(
   )
     return before.writer;
 
-  return {actor, at, cited: memorySourceKind(fields.evidence?.from)};
+  // A source check can precede the save when a change waits for approval.
+  return {
+    actor,
+    at,
+    cited: memorySourceKind(fields.evidence?.from),
+    ...(fields.checkedAt &&
+      fields.checkedAt !== before?.checkedAt && {checkedOnSave: true}),
+  };
 }
 
 /** Who made a change: the user, or what acted for them. */
