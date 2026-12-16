@@ -37,7 +37,7 @@ function ghPr(root: string, branch: string): Promise<BranchPr | null> {
         'view',
         branch,
         '--json',
-        'number,title,url,state,isDraft,headRefOid,mergedAt,closedAt',
+        'number,title,url,state,isDraft,headRefOid,mergedAt,closedAt,reviewDecision,statusCheckRollup',
       ],
       {cwd: root, timeout: GH_TIMEOUT_MS},
       (error, stdout) => done(error ? null : parsePr(stdout)),
@@ -132,6 +132,9 @@ async function fetchGitHubPr(
 
     return {
       pr: {
+        ...(state === 'open' || state === 'draft'
+          ? await cloudSignals(owner, repo, first.number, token)
+          : {}),
         number: first.number,
         title: first.title,
         url: first.html_url,
@@ -146,6 +149,91 @@ async function fetchGitHubPr(
   }
 }
 
+/** The REST list omits review and check decisions. Keep the PR if the token can't read them. */
+async function cloudSignals(
+  owner: string,
+  repo: string,
+  number: number,
+  token: string,
+) {
+  try {
+    const res = await fetch('https://api.github.com/graphql', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'n8n-loop',
+      },
+      signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+      body: JSON.stringify({
+        query: `query($owner:String!, $repo:String!, $number:Int!) {
+          repository(owner:$owner, name:$repo) { pullRequest(number:$number) {
+            reviewDecision commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
+          } }
+        }`,
+        variables: {owner, repo, number},
+      }),
+    });
+
+    if (!res.ok) return {};
+
+    interface Signals {
+      reviewDecision?: string | null;
+      commits?: {nodes?: {commit?: {statusCheckRollup?: {state: string}}}[]};
+    }
+
+    const {data} = (await res.json()) as {
+      data?: {repository?: {pullRequest?: Signals}};
+    };
+
+    const pr = data?.repository?.pullRequest;
+    const rollup = pr?.commits?.nodes?.[0]?.commit?.statusCheckRollup;
+
+    return {
+      review: reviewState(pr?.reviewDecision),
+      checks: rollup ? checkState([rollup]) : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function reviewState(decision: unknown): BranchPr['review'] {
+  if (decision === 'APPROVED') return 'approved';
+  if (decision === 'CHANGES_REQUESTED') return 'changes';
+  if (decision === 'REVIEW_REQUIRED' || decision === '' || decision === null)
+    return 'awaiting';
+
+  return undefined;
+}
+
+// gh pr view expands the rollup into individual CheckRuns and legacy StatusContexts.
+function checkState(checks: unknown): BranchPr['checks'] {
+  if (!Array.isArray(checks) || !checks.length) return undefined;
+  let pending = false;
+
+  for (const check of checks) {
+    const state = check?.state || check?.conclusion || check?.status;
+
+    if (
+      [
+        'FAILURE',
+        'ERROR',
+        'TIMED_OUT',
+        'ACTION_REQUIRED',
+        'CANCELLED',
+        'STARTUP_FAILURE',
+        'STALE',
+      ].includes(state)
+    )
+      return 'failure';
+
+    if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(state)) pending = true;
+  }
+
+  return pending ? 'pending' : 'success';
+}
+
 export function parsePr(json: string): BranchPr | null {
   try {
     const raw = JSON.parse(json) as {
@@ -154,6 +242,8 @@ export function parsePr(json: string): BranchPr | null {
       url?: unknown;
       state?: unknown;
       isDraft?: unknown;
+      reviewDecision?: unknown;
+      statusCheckRollup?: unknown;
       headRefOid?: unknown;
       mergedAt?: unknown;
       closedAt?: unknown;
@@ -181,7 +271,12 @@ export function parsePr(json: string): BranchPr | null {
         ? parseTimestamp(raw.mergedAt ?? raw.closedAt)
         : undefined;
 
+    const review = reviewState(raw.reviewDecision);
+    const checks = checkState(raw.statusCheckRollup);
+
     return {
+      ...(review && {review}),
+      ...(checks && {checks}),
       number: raw.number,
       title: raw.title,
       url: raw.url,

@@ -13,6 +13,25 @@ const pr = (fields: Record<string, unknown>): string =>
     ...fields,
   });
 
+test('reads GitHub decisions and gives failed checks priority over pending ones', () => {
+  const pending = {status: 'IN_PROGRESS', conclusion: ''};
+  const summary = (reviewDecision: string, ...statusCheckRollup: unknown[]) =>
+    parsePr(pr({reviewDecision, statusCheckRollup}));
+
+  assert.equal(summary('APPROVED')?.review, 'approved');
+  assert.equal(summary('CHANGES_REQUESTED')?.review, 'changes');
+  assert.equal(summary('REVIEW_REQUIRED')?.review, 'awaiting');
+  assert.equal(summary('')?.checks, undefined);
+  assert.equal(summary('', pending, {state: 'FAILURE'})?.checks, 'failure');
+  assert.equal(summary('', {conclusion: 'TIMED_OUT'})?.checks, 'failure');
+  assert.equal(summary('', pending, {state: 'SUCCESS'})?.checks, 'pending');
+  assert.equal(summary('', {state: 'PENDING'})?.checks, 'pending');
+  assert.equal(
+    summary('', {conclusion: 'SKIPPED'}, {state: 'SUCCESS'})?.checks,
+    'success',
+  );
+});
+
 test('reads the pull request gh reports, with draft, merged and closed told apart', () => {
   assert.deepEqual(parsePr(pr({})), {
     number: 13,

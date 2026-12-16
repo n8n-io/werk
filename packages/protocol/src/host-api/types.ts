@@ -665,6 +665,8 @@ export interface BranchPr {
   title: string;
   url: string;
   state: 'open' | 'draft' | 'merged' | 'closed';
+  review?: 'approved' | 'changes' | 'awaiting';
+  checks?: 'success' | 'failure' | 'pending';
   /** Head commit SHA the PR points at, when known. */
   headSha?: string;
   /** Unix ms when the PR was merged or closed, when in a terminal state. */

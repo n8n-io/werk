@@ -578,7 +578,7 @@ export const invokes = {
   ),
   /** Pull requests for a project's worktree branches, by worktree id. */
   getWorktreePrs: returns<Record<string, BranchPr | null>>()(
-    z.tuple([Id, Placement.optional()]),
+    z.tuple([Id, Placement.optional(), z.array(Id).optional()]),
   ),
   /**
    * A worktree on a new branch, or on an existing local or remote one, with a blank thread open in it. Uncommitted work

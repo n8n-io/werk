@@ -1777,9 +1777,14 @@ export function worktreeService(ctx: AppContext) {
   const prs: Handlers['getWorktreePrs'] = async (
     projectId,
     placement = 'local',
+    worktreeIds,
   ) => {
     const p = project(projectId);
-    const own = (p.worktrees ?? []).filter(w => placementOf(w) === placement);
+    const requested = worktreeIds && new Set(worktreeIds);
+    const own = (p.worktrees ?? []).filter(
+      w => placementOf(w) === placement && (!requested || requested.has(w.id)),
+    );
+
     if (!own.length) return {};
 
     if (placement === 'cloud') {
