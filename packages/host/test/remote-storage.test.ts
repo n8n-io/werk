@@ -18,6 +18,7 @@ import {
   serializeStorageRpcError,
   STORAGE_RPC_PATH,
 } from '../src/data/remote-storage.ts';
+import {ScratchpadConflictError} from '../src/data/scratchpad-storage.ts';
 import type {Storage} from '../src/data/storage.ts';
 import {sessionView} from '../src/views/workspace.ts';
 
@@ -262,6 +263,62 @@ describe('remote-storage (Cloud SQL single source of truth RPC)', () => {
       () => remote.workspace.load('projects'),
       /timed out after 30ms/i,
     );
+  });
+
+  it('overrides local scratchpads with the signed-in account’s Postgres store', async () => {
+    const sql = await openLocalPostgres();
+    openDbs.push(sql);
+    await migrate(sql);
+    const backing = pgStorage(sql, {accountId: 'alice', sharedWriter: true});
+    const other = pgStorage(sql, {accountId: 'bob', sharedWriter: true});
+    const local = memoryStorage();
+    const remote = createRemoteStorage({
+      serverUrl: 'https://cloud.example.com',
+      token: 'good-token',
+      fetch: mockFetchFor(backing),
+    });
+
+    // Mirror createHost's merge of the default local backend and account storage.
+    const {scratchpad} = {...local, ...remote};
+    const padId = 'shared';
+    const key = 'status';
+    const pad = await scratchpad.upsertPad({id: padId});
+    assert.ok(pad.createdAt > 0);
+    assert.deepEqual(await backing.scratchpad.listPads(), [pad]);
+    assert.deepEqual(await scratchpad.getPad(padId), pad);
+    const entry = await scratchpad.upsertEntry({padId, key, data: {n: 1}});
+    assert.deepEqual(await backing.scratchpad.readEntries({padId}), [entry]);
+    assert.deepEqual(await scratchpad.readEntries({padId}), [entry]);
+    const updated = await backing.scratchpad.upsertEntry({padId, key});
+    assert.deepEqual(await scratchpad.readEntries({padId}), [updated]);
+    await assert.rejects(
+      scratchpad.upsertEntry({padId, key, expectedVersion: entry.version}),
+      new ScratchpadConflictError(padId, key, entry.version, updated.version),
+    );
+
+    assert.deepEqual(await local.scratchpad?.listPads(), []);
+    assert.deepEqual(await other.scratchpad.listPads(), []);
+    assert.equal(await scratchpad.deleteEntry(padId, entry.id), true);
+    assert.equal(await scratchpad.deletePad(padId), true);
+    assert.deepEqual(await backing.scratchpad.listPads(), []);
+  });
+
+  it('uses the server clock for scratchpad retention and disallows remote restore', async () => {
+    const backing = memoryStorage();
+    const {scratchpad} = createRemoteStorage({
+      serverUrl: 'https://cloud.example.com',
+      token: 'good-token',
+      fetch: mockFetchFor(backing),
+    });
+
+    const padId = 'audit';
+    const before = Date.now();
+    const entry = await scratchpad.appendEntry({padId}, 100);
+    assert.ok(entry.createdAt >= before);
+    const snapshot = await scratchpad.snapshot();
+    assert.deepEqual(snapshot.entries, [entry]);
+    assert.equal(await scratchpad.pruneExpired(entry.expiresAt), 0);
+    await assert.rejects(scratchpad.restore(snapshot), /local migrations/);
   });
 
   it('uses incremental threadLog.writePatch and handles version drift on Postgres', async () => {
