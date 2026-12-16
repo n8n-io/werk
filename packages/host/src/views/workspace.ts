@@ -118,7 +118,10 @@ export async function sessionView(
   ctx: Pick<
     AppContext,
     'settings' | 'store' | 'threads' | 'queue' | 'runtime' | 'catalog' | 'usage'
-  > & {broadcastSession?: AppContext['broadcastSession']},
+  > & {
+    broadcastSession?: AppContext['broadcastSession'];
+    promptSuggestions?: Pick<AppContext['promptSuggestions'], 'get'>;
+  },
   withEvents = true,
 ): Promise<SessionInfo> {
   const {settings, store} = ctx;
@@ -178,6 +181,9 @@ export async function sessionView(
     events,
     ...(withEvents ? {} : {eventsOmitted: true}),
     queued: threadId ? ctx.queue.list(threadId) : [],
+    promptSuggestion: threadId
+      ? (ctx.promptSuggestions?.get(threadId) ?? null)
+      : null,
     ...(() => {
       const botQueue = threadId ? ctx.queue.botQueueState(threadId) : undefined;
 

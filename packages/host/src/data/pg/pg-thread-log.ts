@@ -91,9 +91,23 @@ interface WrittenState {
   finishedToolCallIds: Set<string>;
 }
 
+/**
+ * A row's body as JSON, with NUL in its strings saved as U+FFFD. Tool output can have NUL (e.g. `git ls-files -z`),
+ * and Postgres can't read any field out of a `json` value holding `\u0000`: the `memory_api` views read each
+ * message's role, and one such row would fail every query over them.
+ */
+function bodyJson(value: unknown): string {
+  const json = JSON.stringify(value);
+  if (!json.includes('\\u0000')) return json;
+
+  return JSON.stringify(value, (_key, v: unknown) =>
+    typeof v === 'string' ? v.replaceAll('\0', '�') : v,
+  );
+}
+
 const rowsOf = (items: readonly unknown[]): Row[] =>
   items.map(item => {
-    const json = JSON.stringify(item);
+    const json = bodyJson(item);
 
     return {json, hash: createHash('sha1').update(json).digest('base64')};
   });
@@ -1022,7 +1036,7 @@ export class PgThreadLog implements ThreadLog {
     await this.sql.transaction(async tx => {
       await tx.query(
         'insert into thread_journal (account_id, thread_id, body) values ($1, $2, $3)',
-        [this.accountId, id, JSON.stringify(entry)],
+        [this.accountId, id, bodyJson(entry)],
       );
 
       journal = await this.bumpJournal(tx, id);

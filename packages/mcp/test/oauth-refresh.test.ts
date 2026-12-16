@@ -1,0 +1,275 @@
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {after, test} from 'node:test';
+import {setTimeout as wait} from 'node:timers/promises';
+
+import {
+  authKey,
+  ExternalOAuthCallback,
+  FileAuthStore,
+  isSignedIn,
+  OAuthProvider,
+  singleFlightRefreshFetch,
+} from '../src/oauth.ts';
+import {McpService} from '../src/service.ts';
+import {type OAuthTestServerOptions, startOAuthServer} from './oauth-server.ts';
+
+function writeJson(file: string, value: unknown): void {
+  mkdirSync(path.dirname(file), {recursive: true});
+  writeFileSync(file, JSON.stringify(value, null, 2));
+}
+
+async function until(check: () => boolean, ms = 5_000): Promise<void> {
+  const deadline = Date.now() + ms;
+
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await wait(15);
+  }
+
+  assert.fail('condition not met before timeout');
+}
+
+async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
+  const oauth = await startOAuthServer(opts);
+  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-refresh-'));
+  const globalFile = path.join(base, 'home', 'mcp.json');
+  const auth = new FileAuthStore(path.join(base, 'home', 'auth.json'));
+  const callback = new ExternalOAuthCallback('http://127.0.0.1:1/callback');
+  const opened: string[] = [];
+
+  const service = new McpService({
+    globalFile,
+    auth,
+    oauthCallback: callback,
+    oauthBrokerUrl: null,
+    openUrl: url => void opened.push(url),
+  });
+
+  after(async () => {
+    await service.close();
+    await oauth.close();
+    rmSync(base, {recursive: true, force: true});
+  });
+
+  writeJson(globalFile, {mcpServers: {gated: {url: oauth.url}}});
+
+  const signIn = service.signIn('gated');
+  await until(() => opened.length > 0);
+  const state = new URL(opened.at(-1)!).searchParams.get('state')!;
+  const delivered = callback.receive(
+    new URLSearchParams({state, code: 'code-1'}),
+  );
+
+  assert.equal(delivered?.status, 200);
+  await signIn;
+  assert.equal(service.server('gated')?.state, 'connected');
+
+  const callPing = async (n: number) => {
+    const {deferred} = await service.forSession();
+    const ping = deferred?.find(ns => ns.name === 'gated')?.tools.ping;
+    assert.ok(ping, 'ping tool should be registered');
+
+    return ping.run(
+      {n},
+      {
+        sandbox: null as never,
+        signal: new AbortController().signal,
+        callId: `call-${n}`,
+        onOutput: () => {},
+      },
+    );
+  };
+
+  return {oauth, auth, service, base, callPing};
+}
+
+test('concurrent tool calls on an expired token coalesce into one refresh without rotating-token reuse revocation', async () => {
+  const {oauth, auth, service, callPing} = await setupSignedIn({
+    rotateRefreshTokens: true,
+  });
+
+  // Sanity check with initial access-1 token.
+  const first = await callPing(0);
+  assert.equal(first.ok, true);
+  assert.match(first.output, /pong:access-1:0/);
+
+  // Expire access-1 and hold /token so all 5 concurrent calls race on 401.
+  oauth.expireAccessToken();
+  const refreshGate = oauth.hold('/token');
+
+  const calls = Promise.all([1, 2, 3, 4, 5].map(n => callPing(n)));
+  await refreshGate.reached;
+  // Give the other 4 parallel calls time to hit 401 and enter the coalesced refresh path.
+  await wait(80);
+  refreshGate.release();
+
+  const results = await calls;
+
+  for (let i = 0; i < results.length; i++) {
+    assert.equal(
+      results[i]?.ok,
+      true,
+      `call ${i + 1} failed: ${JSON.stringify(results[i])}`,
+    );
+
+    assert.match(results[i]!.output, new RegExp(`pong:access-2:${i + 1}`));
+  }
+
+  assert.equal(oauth.revoked, false);
+  assert.deepEqual(oauth.refreshTokensSeen, ['refresh-1']);
+  assert.equal(service.server('gated')?.state, 'connected');
+
+  const stored = JSON.parse(auth.get(authKey(oauth.url)) ?? '{}');
+  assert.equal(stored.tokens?.access_token, 'access-2');
+  assert.equal(stored.tokens?.refresh_token, 'refresh-2');
+});
+
+test('a staggered stale-token 401 retries with the already-rotated token without re-refreshing or tripping needs-auth', async () => {
+  const {oauth, auth, service, callPing} = await setupSignedIn({
+    rotateRefreshTokens: true,
+  });
+
+  // Expire access-1. Hold /mcp once so Call A gets held before its 401 while Call B
+  // hits 401, refreshes refresh-1 -> access-2 / refresh-2, and succeeds first.
+  oauth.expireAccessToken();
+  const delayedCall = oauth.hold('/mcp');
+
+  const callA = callPing(10);
+  await delayedCall.reached;
+
+  const callB = await callPing(20);
+  assert.equal(callB.ok, true);
+  assert.match(callB.output, /pong:access-2:20/);
+  assert.deepEqual(oauth.refreshTokensSeen, ['refresh-1']);
+
+  // Now release Call A, which was sent with Bearer access-1 and will receive a stale 401.
+  delayedCall.release();
+  const resA = await callA;
+  assert.equal(resA.ok, true);
+  assert.match(resA.output, /pong:access-2:10/);
+
+  // Still only ONE refresh happened, no reuse revocation, and server stayed connected.
+  assert.equal(oauth.revoked, false);
+  assert.deepEqual(oauth.refreshTokensSeen, ['refresh-1']);
+  assert.equal(service.server('gated')?.state, 'connected');
+
+  const stored = JSON.parse(auth.get(authKey(oauth.url)) ?? '{}');
+  assert.equal(stored.tokens?.access_token, 'access-2');
+  assert.equal(stored.tokens?.refresh_token, 'refresh-2');
+});
+
+test('non-rotating refresh tokens coalesce concurrent 401s yet still refresh again when the new access token expires', async () => {
+  const {oauth, service, callPing} = await setupSignedIn({
+    staticRefreshToken: true,
+  });
+
+  // First expiry: 3 parallel calls share 1 refresh (access-1 -> access-2).
+  oauth.expireAccessToken();
+  const gate1 = oauth.hold('/token');
+  const batch1 = Promise.all([1, 2, 3].map(n => callPing(n)));
+  await gate1.reached;
+  await wait(50);
+  gate1.release();
+
+  for (const res of await batch1) {
+    assert.equal(res.ok, true);
+    assert.match(res.output, /pong:access-2:/);
+  }
+
+  assert.deepEqual(oauth.refreshTokensSeen, ['refresh-1']);
+
+  // Second expiry immediately after (within the reuse window): access-2 is rejected with 401,
+  // which drops the cached refresh result so refresh-1 can mint access-3.
+  oauth.expireAccessToken();
+  const next = await callPing(4);
+  assert.equal(next.ok, true);
+  assert.match(next.output, /pong:access-3:4/);
+  assert.deepEqual(oauth.refreshTokensSeen, ['refresh-1', 'refresh-1']);
+  assert.equal(service.server('gated')?.state, 'connected');
+});
+
+test('a revoked refresh token (invalid_grant) clears dead tokens and transitions the server to needs-auth', async () => {
+  const {oauth, auth, service, callPing} = await setupSignedIn({
+    rotateRefreshTokens: true,
+  });
+
+  oauth.expireAccessToken();
+  oauth.revokeRefreshToken();
+
+  const res = await callPing(1);
+  assert.equal(res.ok, false);
+  assert.match(res.output, /sign-in/i);
+  assert.equal(service.server('gated')?.state, 'needs-auth');
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), false);
+});
+
+test('two OAuthProviders sharing the same AuthStore and key coalesce concurrent refresh_token POSTs', async () => {
+  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-shared-refresh-'));
+  after(() => rmSync(base, {recursive: true, force: true}));
+  const auth = new FileAuthStore(path.join(base, 'auth.json'));
+  const key = 'https://shared.example/mcp';
+
+  const providerA = new OAuthProvider(auth, key, 'http://127.0.0.1:1/cb');
+  const providerB = new OAuthProvider(auth, key, 'http://127.0.0.1:1/cb');
+  providerA.saveTokens({
+    access_token: 'old-access',
+    token_type: 'Bearer',
+    refresh_token: 'rt-1',
+  });
+
+  let tokenHits = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => (release = resolve));
+
+  const mockFetch = (async () => {
+    tokenHits++;
+    await gate;
+
+    return new Response(
+      JSON.stringify({
+        access_token: 'new-access',
+        token_type: 'Bearer',
+        refresh_token: 'rt-2',
+      }),
+      {status: 200, headers: {'content-type': 'application/json'}},
+    );
+  }) as typeof fetch;
+
+  const fetchA = singleFlightRefreshFetch(providerA, mockFetch);
+  const fetchB = singleFlightRefreshFetch(providerB, mockFetch);
+
+  const req = () =>
+    new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: 'rt-1',
+    });
+
+  const pA = fetchA('https://shared.example/token', {
+    method: 'POST',
+    body: req(),
+  });
+
+  const pB = fetchB('https://shared.example/token', {
+    method: 'POST',
+    body: req(),
+  });
+
+  release();
+
+  const [resA, resB] = await Promise.all([pA, pB]);
+  assert.equal(tokenHits, 1);
+  assert.deepEqual(await resA.json(), {
+    access_token: 'new-access',
+    token_type: 'Bearer',
+    refresh_token: 'rt-2',
+  });
+
+  assert.deepEqual(await resB.json(), {
+    access_token: 'new-access',
+    token_type: 'Bearer',
+    refresh_token: 'rt-2',
+  });
+});

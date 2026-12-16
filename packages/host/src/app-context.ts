@@ -7,6 +7,7 @@ import {
   loadCatalog,
   type SettingsHost,
   snapshotCatalog,
+  suggestNextPrompt,
   withUsage,
 } from '@n8n-loop/core';
 import {
@@ -44,6 +45,7 @@ import {PreviewStage, stagedDir} from './canvas/preview';
 import {CloudThreads} from './cloud/cloud';
 import {
   botFolder,
+  botForThread,
   botQuickReply,
   composeBots,
   moveOldAutomations,
@@ -55,6 +57,7 @@ import {composeUsage, createTelemetryAiObserver} from './composition/usage';
 import {fileStorage} from './data/file-storage';
 import {PgOrgEventStore} from './data/pg/pg-org-events';
 import {isPgStorage} from './data/pg/pg-storage';
+import {DocumentScratchpadStorage} from './data/scratchpad-storage';
 import type {Storage} from './data/storage';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
@@ -77,12 +80,15 @@ import {resolveRuntime} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
 import {sandboxMounts, type StoredWorktree} from './sources';
+import {ScratchpadStore} from './stores/scratchpad-store';
 import type {SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
 import {HostTerminals} from './terminals/host-terminals';
+import {smallThreadModel} from './thread-model';
 import {AgentReviews} from './threads/agent-review';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
+import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
 import {ThreadRegistry} from './threads/thread-registry';
 import type {ThreadRoutines} from './threads/thread-routines';
@@ -137,6 +143,8 @@ export class AppContext {
   readonly threads: ThreadRegistry;
   /** A workspace push for a status change is already on its way. */
   private statusPushPending = false;
+  /** What the desktop was last told about agents working (`DesktopShell.agentsWorking`). */
+  private agentsWorking = false;
   /** Messages sent while a thread's agent was working. */
   readonly queue: MessageQueue;
   /** Git changes waiting for their places' threads to finish their turns. */
@@ -165,6 +173,8 @@ export class AppContext {
   readonly memoryWatch!: MemoryWatch;
   /** Every model call memory makes, for what it costs and how it fails. */
   readonly memoryCalls!: MemoryCallLog;
+  /** Shared scratchpad / ledger store backed by `storage.scratchpad`. */
+  readonly scratchpad: ScratchpadStore;
   /** Every model call the app makes, priced when it ends; the usage page and threads' spend read from here. */
   readonly usage: UsageLedger;
   /** Provider-agnostic product analytics and error tracking client. */
@@ -194,6 +204,8 @@ export class AppContext {
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
   readonly attention: ThreadAttention;
+  /** The agent's guess at each thread's next message, offered in the empty composer. */
+  readonly promptSuggestions: PromptSuggestions;
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
   /** Active turn write-lease heartbeat timers keyed by thread id. */
@@ -294,6 +306,11 @@ export class AppContext {
     this.telemetry.setSuperProperties({feature_flags: settings.featureFlags});
     // First, so every model call from here on is recorded.
     this.usage = composeUsage(this, () => this);
+    this.scratchpad = new ScratchpadStore(
+      storage.scratchpad ?? new DocumentScratchpadStorage(storage.documents),
+      padId => push('scratchpadChanged', padId ? {padId} : {}),
+    );
+
     this.themeChoices = new ThemeChoices(
       join(env.dataDir, 'canvas-themes.json'),
     );
@@ -303,6 +320,29 @@ export class AppContext {
       () => this.focused,
       () => this.threadCovered,
     );
+
+    this.promptSuggestions = new PromptSuggestions({
+      enabled: () => this.settings.promptSuggestions,
+      // Open in the window and not under a page: the window may be in the back, the guess is waiting when it returns.
+      viewing: threadId =>
+        this.store.activeThreadId === threadId && !this.threadCovered,
+      generate: async (threadId, signal) => {
+        const small = smallThreadModel(this, threadId);
+        if (!small) return null;
+        const history = await this.threads.peekHistory(threadId);
+
+        return suggestNextPrompt({
+          model: small.model,
+          providerOptions: small.providerOptions,
+          history,
+          abortSignal: signal,
+        });
+      },
+      changed: threadId => {
+        if (this.store.activeThreadId === threadId)
+          void this.broadcastSession(false);
+      },
+    });
 
     const runs = {
       events: (threadId: string) => this.threads.cachedEvents(threadId),
@@ -531,21 +571,20 @@ export class AppContext {
         },
       },
       extraTools: sessionTools(this),
-      ownRules: projectId => {
-        const bot = this.bots.ofProject(projectId);
+      ownRules: (projectId, threadId) => {
+        const bot = botForThread(this, projectId, threadId);
         if (!bot) return null;
 
         return {
-          rules: () => this.bots.ofProject(projectId)?.rules ?? [],
+          rules: () => bot.rules ?? [],
           remember: rules => this.bots.remember(bot.id, rules),
         };
       },
       middleware: (projectId, threadId) => {
         const list = [autoGate(this, projectId, threadId)];
 
-        if (this.bots.ofProject(projectId)) {
-          list.push(botGate(this, () => this.bots.ofProject(projectId)));
-        }
+        const owner = () => botForThread(this, projectId, threadId);
+        if (owner()) list.push(botGate(this, owner));
 
         return list;
       },
@@ -756,6 +795,7 @@ export class AppContext {
         }
 
         if (event.type === 'turn.started') {
+          this.promptSuggestions.clear(threadId);
           const meta = store.thread(threadId);
           const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
           const modelCfg = settings.modelFor(meta?.modelId);
@@ -834,6 +874,10 @@ export class AppContext {
           .catch(err => console.error('Board turnFinished error:', err));
 
         this.todos?.onThreadChanged(threadId);
+        this.promptSuggestions.turnFinished(
+          threadId,
+          this.threads.lastTurnStatus(threadId) === 'completed',
+        );
 
         if (
           meta &&
@@ -862,6 +906,7 @@ export class AppContext {
         this.statusPushPending = true;
         setImmediate(() => {
           this.statusPushPending = false;
+          this.reportAgentsWorking();
           // A thread going quiet may be the last one a git change waits for.
           this.gitQueue.check();
           this.broadcastWorkspace();
@@ -1021,6 +1066,7 @@ export class AppContext {
     ctx.todos.start();
     ctx.triggers.start();
     ctx.commitWatch.start();
+    ctx.scratchpad.start();
 
     return ctx;
   }
@@ -1184,6 +1230,17 @@ export class AppContext {
   async releaseAllTurnLeases(): Promise<void> {
     const ids = [...this.turnLeases.keys()];
     await Promise.all(ids.map(id => this.releaseTurnLease(id)));
+  }
+
+  /**
+   * Tells the desktop when agents start or stop working, so it can keep the computer awake meanwhile. Also called as
+   * the host stops, when nothing is working any more.
+   */
+  reportAgentsWorking(): void {
+    const working = this.threads.working();
+    if (working === this.agentsWorking) return;
+    this.agentsWorking = working;
+    this.env.desktop?.agentsWorking?.(working);
   }
 
   runtime(projectId: string, threadId: string | null) {
@@ -1402,6 +1459,7 @@ export class AppContext {
         );
 
         this.attention.seen(threadId);
+        this.promptSuggestions.viewed(threadId);
       },
       {after: () => sessionReady},
     );
@@ -1510,6 +1568,7 @@ export class AppContext {
    */
   coverThread(covered: boolean): void {
     this.threadCovered = covered;
+    if (!covered) this.promptSuggestions.viewed(this.store.activeThreadId);
     if (
       !covered &&
       this.focused &&

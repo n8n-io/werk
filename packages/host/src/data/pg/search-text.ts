@@ -14,7 +14,13 @@ export function extractMessageSearchText(message: ModelMessage): string {
 
   const push = (value: unknown, cap?: number) => {
     if (typeof value !== 'string') return;
-    let cleaned = stripInjectedBlocks(value).replace(/\s+/g, ' ').trim();
+
+    // Postgres text can't hold NUL, which tool output can have (e.g. `git ls-files -z`); like whitespace, it separates words.
+    let cleaned = stripInjectedBlocks(value)
+      .replaceAll('\0', ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
     if (!cleaned) return;
 
     if (cap !== undefined && cleaned.length > cap) {

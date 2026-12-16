@@ -1,0 +1,7 @@
+{
+  "turns": [
+    {
+      "say": "Copy this block:\n\n```markdown\n# Notes\n\n- Keep **bold** and `code`.\n```"
+    }
+  ]
+}

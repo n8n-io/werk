@@ -88,7 +88,7 @@ import {
   Composer,
   ComposerControls,
   ComposerDock,
-  ConflictTab,
+  ConflictGate,
   GitQueueBar,
   QueueBar,
   StaleBranchTab,
@@ -131,6 +131,7 @@ import {
   usePaneLayout,
 } from '@/features/panes';
 import type {ProjectTabId} from '@/features/projects';
+import {ScratchpadNav, useScratchpad} from '@/features/scratchpad';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
@@ -140,14 +141,17 @@ import {tabToOpen} from '@/features/settings/shown-tabs';
 import {
   BotsSection,
   cachedWorktreeStatus,
+  canManageWorktrees,
   canNewWorktree,
   fitSidebarWidth,
+  requestManageWorktrees,
   requestNewWorktree,
   Sidebar,
   SidebarResizeHandle,
   useSidebarOpen,
   useSidebarSection,
   useSidebarWidth,
+  useWindowHeight,
   useWindowWidth,
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
@@ -201,6 +205,7 @@ import {
   newThreadKey,
   type Place,
   placeKey,
+  resolveConflictsRequest,
   returnToPlace,
   samePlace,
 } from '@/lib/places';
@@ -220,9 +225,13 @@ import {
   type BarPosition,
   BOT_PANEL_TABS,
   type BotPanelTab,
+  fitPanelHeight,
+  PANEL_DOCKS,
   PANEL_TABS,
+  type PanelDock,
   type PanelTab,
   resolvePanelTab,
+  usePanelHeight,
   usePanelWidth,
   visiblePanelTabs,
 } from './panel-state';
@@ -302,6 +311,8 @@ export function App() {
   const showSettings = Boolean(rail);
   const todosOn = useFeatureFlag('todos');
   const showingMemory = rail?.page === 'memory';
+  const showingScratchpad = rail?.page === 'scratchpad';
+  const scratchpad = useScratchpad(showingScratchpad);
   const showingTodos = todosOn && rail?.page === 'todos';
   const todos = useTodos(todosOn);
   const showUsage = Boolean(coverOf(view, 'usage'));
@@ -434,6 +445,20 @@ export function App() {
     'rokura.panel.bar',
     'top',
     oneOf(BAR_POSITIONS),
+  );
+
+  // The panel on the page's right, or across its bottom for tall windows; each keeps its own size.
+  const [panelDock, setPanelDock] = useStoredState<PanelDock>(
+    'rokura.panel.dock',
+    'right',
+    oneOf(PANEL_DOCKS),
+  );
+
+  const panelHeight = usePanelHeight();
+  // The page under the window bar (h-10) and above the card's bottom margin (mb-2).
+  const panelDrawnHeight = fitPanelHeight(
+    panelHeight.width,
+    useWindowHeight() - 48,
   );
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
@@ -1412,18 +1437,23 @@ export function App() {
     [changes.length],
   );
 
+  // Along the axis the panel resizes on: its width on the right, its height (as drawn) at the bottom.
+  const panelAxis = panelDock === 'bottom' ? panelHeight : panelWidth;
+  const panelAxisSize =
+    panelDock === 'bottom' ? panelDrawnHeight : panelWidth.width;
+
   const panelSize = useMemo(
     () => ({
-      width: panelWidth.width,
-      resizing: panelWidth.resizing,
-      setResizing: panelWidth.setResizing,
-      setWidth: panelWidth.setWidth,
+      width: panelAxisSize,
+      resizing: panelAxis.resizing,
+      setResizing: panelAxis.setResizing,
+      setWidth: panelAxis.setWidth,
     }),
     [
-      panelWidth.width,
-      panelWidth.resizing,
-      panelWidth.setResizing,
-      panelWidth.setWidth,
+      panelAxisSize,
+      panelAxis.resizing,
+      panelAxis.setResizing,
+      panelAxis.setWidth,
     ],
   );
 
@@ -1551,6 +1581,8 @@ export function App() {
     panelBadges,
     barPosition,
     setBarPosition,
+    panelDock,
+    setPanelDock,
     workspaceGitKnown,
     workspaceHasGit,
     revealForExplorer,
@@ -1716,6 +1748,7 @@ export function App() {
   const mainKind = ((): MainPageKind => {
     if (showingTodos) return 'todos';
     if (showingMemory) return 'memory';
+    if (showingScratchpad) return 'scratchpad';
     if (showSettings) return 'settings';
     if (editingProject !== undefined) return 'project';
     if (showingUsage) return 'usage';
@@ -1847,17 +1880,13 @@ export function App() {
           : openBotOf;
 
   // What the rail marks: the page in front, else what the workspace column lists.
-  const railView: RailView = showingTodos
-    ? {kind: 'todos'}
-    : showingMemory
-      ? {kind: 'memory'}
-      : showSettings
-        ? {kind: 'settings'}
-        : showingUsage || editingProject !== undefined
-          ? {kind: 'none'}
-          : column.section.kind === 'home'
-            ? {kind: 'home'}
-            : {kind: 'project', projectId: column.section.projectId};
+  const railView: RailView = rail
+    ? {kind: rail.page === 'todos' && !todosOn ? 'settings' : rail.page}
+    : showingUsage || editingProject !== undefined
+      ? {kind: 'none'}
+      : column.section.kind === 'home'
+        ? {kind: 'home'}
+        : {kind: 'project', projectId: column.section.projectId};
 
   const openHub = (next: HubView) => {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
@@ -1916,6 +1945,10 @@ export function App() {
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'memory'}});
   };
 
+  const openScratchpad = () => {
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'scratchpad'}});
+  };
+
   const memoryLabel =
     memoryView === 'pending'
       ? 'Overview'
@@ -1923,6 +1956,22 @@ export function App() {
         ? 'This thread'
         : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
           'You');
+
+  const railNav = showingScratchpad
+    ? {
+        title: 'Scratchpad',
+        label: scratchpad.selectedPad.title,
+        content: <ScratchpadNav data={scratchpad} />,
+      }
+    : showingMemory
+      ? {
+          title: 'Memory',
+          label: memoryLabel,
+          content: (
+            <MemoryNav data={memory} view={memoryView} onView={setMemoryView} />
+          ),
+        }
+      : null;
 
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
@@ -2135,236 +2184,313 @@ export function App() {
     return message;
   };
 
-  const composer = (docked: boolean) => (
-    <Composer
-      draftKey={draftKey}
-      docked={docked}
-      focusOnMount={!session?.threadId}
-      skills={skillsView?.skills}
-      mentions={{
-        chat: openBotOf ? 'bot' : 'project',
-        projectId: session.projectId,
-        threadId: session.threadId,
-      }}
-      placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
-      // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
-      sameHint={Boolean(openBotOf)}
-      bot={Boolean(openBotOf)}
-      disabled={!ready}
-      running={transcript.running}
-      awaiting={awaitingUser(transcript.items)}
-      whileRunning={settings?.messageWhileRunning}
-      sending={sending}
-      restored={restored}
-      onRestored={clearRestored}
-      onComposingChange={openBotOf ? undefined : setThreadComposing}
-      attachments={attachments}
-      onSend={(text, files) => void send(withComments(text), files)}
-      // A blank thread has no turn to wait for, so only a real one queues.
-      onQueue={
-        session.threadId
-          ? (text, files) => void queue(withComments(text), files)
-          : undefined
+  const workspaceLine =
+    project && !openBotOf ? (
+      <WorkspaceLine
+        project={project}
+        sourceNames={sourceNames}
+        worktreeId={placeWorktreeId}
+        placement={placement}
+        // Only a blank thread can still change where it runs.
+        placements={session.threadId ? undefined : workspace.placements}
+        onPlacement={p => void host.newThread(project.id, undefined, p)}
+        onPlace={
+          session.threadId
+            ? undefined
+            : id => void host.newThread(project.id, id ?? undefined, placement)
+        }
+        onNewWorktree={
+          canNewWorktree(project.id)
+            ? () => requestNewWorktree(project.id)
+            : undefined
+        }
+        onGoToWorktree={id =>
+          void returnToPlace(workspace.threads, {
+            projectId: project.id,
+            worktreeId: id,
+            placement,
+          })
+        }
+        onOpenTerminal={shells ? tabs.showTerminal : undefined}
+        // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
+        // now. A fork's copied turns are its source's spend, not this thread's.
+        cost={threadCost(session.spend)}
+        onShowCost={() => {
+          threadContext.selectFromEnd(0);
+          openPage({kind: 'context'});
+        }}
+      />
+    ) : null;
+
+  const conflictBlocked = Boolean(
+    !readOnlyLocal &&
+    !openBotOf &&
+    conflicts.active &&
+    conflicts.state &&
+    place,
+  );
+
+  // True when this thread's active turn was kicked off specifically to resolve conflicts.
+  const resolvingConflicts =
+    (transcript.running || sending) &&
+    (() => {
+      for (let i = transcript.items.length - 1; i >= 0; i--) {
+        const item = transcript.items[i];
+
+        if (item?.kind === 'user' && !item.steered) {
+          return item.intent?.kind === 'resolve';
+        }
       }
-      onBtw={session.threadId ? askBtw : undefined}
-      tray={
-        threadComments && (
-          <ThreadCommentsContext.Provider value={threadComments}>
-            <CommentsTray />
-          </ThreadCommentsContext.Provider>
-        )
-      }
-      comments={pendingComments}
-      onStop={stop}
-      left={
-        openBotOf ? undefined : (
-          <ComposerControls
-            settings={settings}
-            session={session}
-            onSettings={setSettings}
-            openModelSignal={modelPickerTick}
-            onAddModel={() => {
-              setSettingsTab('models');
-              openSettings();
-            }}
-          />
-        )
-      }
-      above={
-        <>
-          {openBotOf ? (
-            // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
-            // show in the conversation, as sent.
-            <>
-              <BtwCard btw={btw} onDismiss={dismissBtw} />
-              <BotRequestsScope
-                bot={openBotOf}
-                view={botsView}
-                threads={workspace.threads}
-              >
-                <RequestsLine
-                  requests={botRequests}
-                  open={requestsOpen && botPanelTab === 'requests'}
-                  onOpen={() => {
-                    const showing = requestsOpen && botPanelTab === 'requests';
-                    setBotPanelTab('requests');
-                    setRequestsOpen(!showing);
-                  }}
-                />
-              </BotRequestsScope>
-              <QueueBar
-                queued={queued.filter(m => !m.steering)}
-                running={transcript.running}
-                held={false}
-                threads={workspace.threads}
-                projects={workspace.projects}
-                onAction={(id, action) => void actOnQueued(id, action)}
-              />
-            </>
-          ) : (
-            <>
-              <BtwCard btw={btw} onDismiss={dismissBtw} />
-              {/* First, so the commands stack above the queue and changes like the other tabs. */}
-              <JobBar items={transcript.items} />
-              <CloudProgressBar progress={cloudProgress} />
-              <GitQueueBar
-                jobs={where.gitJobs}
-                threads={where.gitThreads}
-                threadId={session.threadId}
-                onAction={(id, action) =>
-                  void host
-                    .gitJob(id, action)
-                    .catch((err: unknown) => console.error(err))
-                }
-              />
-              <QueueBar
-                queued={queued}
-                botQueuePaused={botQueueState.paused}
-                botQueuePauseReason={botQueueState.reason}
-                running={transcript.running}
-                held={where.gitJobs.length > 0}
-                threads={workspace.threads}
-                projects={workspace.projects}
-                onAction={(id, action) => void actOnQueued(id, action)}
-                onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
-              />
-              {placeWorktreeId === null && !readOnlyLocal && currentProject && (
-                <StaleBranchTab
-                  projectId={currentProject.id}
-                  placement={placement}
-                  status={checkoutGit}
-                  busy={where.gitThreads.some(t => t.status !== 'idle')}
-                  pullQueued={where.gitJobs.some(j => j.kind === 'pull')}
-                  integration={
-                    conflicts.state?.checkouts.find(c => c.operation)
-                      ?.operation ?? null
-                  }
-                  autoPull={settings.autoPullDefaultBranch}
-                  onAutoPull={async on => {
-                    setSettings(
-                      await host.updateSettings({autoPullDefaultBranch: on}),
-                    );
-                  }}
-                  onRefresh={checkoutGit?.reload}
-                />
-              )}
-              {!readOnlyLocal &&
-                conflicts.active &&
-                !showingConflicts &&
-                place && (
-                  <ConflictTab
-                    state={conflicts.state}
-                    count={conflicts.count}
-                    onResolve={() => openConflicts(place)}
-                  />
-                )}
-              <ChangesBar
-                // A commit queued behind one thread's run mustn't go off in another thread.
-                key={session.threadId ?? 'new'}
-                changes={changes}
-                diffs={diffs}
-                git={git}
-                running={transcript.running}
-                onOpen={openChanges}
-                // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
-                onAskAgent={({text, intent}) => void askAgent(text, intent)}
-                agentCommitAsked={
-                  agentCommitAsked !== null &&
-                  agentCommitAsked === session.threadId
-                }
-                onAgentCommitSeen={() => setAgentCommitAsked(null)}
-                onCommitted={() => closePage('changes')}
-                threadId={session.threadId}
-              />
-            </>
-          )}
-          {contextOpen && session.contextWindow ? (
-            <ContextPanel
-              contextTokens={transcript.contextTokens}
-              contextWindow={session.contextWindow}
-              breakdown={transcript.contextBreakdown}
-              onNewChat={openBotOf ? undefined : newThread}
-              onShowDetails={() => {
-                setContextOpen(false);
-                openPage({kind: 'context'});
+
+      return false;
+    })();
+
+  const askAgentToResolveConflicts = () => {
+    telemetry.track('conflict_resolved', {resolution: 'agent'});
+    const checkouts = conflicts.state?.checkouts ?? [];
+    const paths = checkouts.flatMap(c => c.files.map(f => f.path));
+    const operation = checkouts.find(c => c.operation)?.operation ?? undefined;
+
+    const req = resolveConflictsRequest(paths, operation);
+    void askAgent(req.text, req.intent);
+  };
+
+  const composer = (docked: boolean) =>
+    conflictBlocked && conflicts.state && place ? (
+      <ConflictGate
+        state={conflicts.state}
+        count={conflicts.count}
+        running={transcript.running || sending}
+        resolving={resolvingConflicts}
+        otherThread={where.activeOtherThread}
+        disabled={!ready}
+        docked={docked}
+        above={
+          <>
+            <JobBar items={transcript.items} />
+            <CloudProgressBar progress={cloudProgress} />
+            <GitQueueBar
+              jobs={where.gitJobs}
+              threads={where.gitThreads}
+              threadId={session.threadId}
+              onAction={(id, action) =>
+                void host
+                  .gitJob(id, action)
+                  .catch((err: unknown) => console.error(err))
+              }
+            />
+            <QueueBar
+              queued={queued}
+              botQueuePaused={botQueueState.paused}
+              botQueuePauseReason={botQueueState.reason}
+              running={transcript.running}
+              held={where.gitJobs.length > 0}
+              threads={workspace.threads}
+              projects={workspace.projects}
+              onAction={(id, action) => void actOnQueued(id, action)}
+              onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
+            />
+          </>
+        }
+        below={workspaceLine}
+        onResolve={() => openConflicts(place)}
+        onAskAgent={askAgentToResolveConflicts}
+        onStop={stop}
+        onOpenOtherThread={id => void host.openThread(id)}
+      />
+    ) : (
+      <Composer
+        draftKey={draftKey}
+        docked={docked}
+        focusOnMount={!session?.threadId}
+        skills={skillsView?.skills}
+        mentions={{
+          chat: openBotOf ? 'bot' : 'project',
+          projectId: session.projectId,
+          threadId: session.threadId,
+        }}
+        placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
+        // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
+        sameHint={Boolean(openBotOf)}
+        bot={Boolean(openBotOf)}
+        disabled={!ready}
+        running={transcript.running}
+        awaiting={awaitingUser(transcript.items)}
+        whileRunning={settings?.messageWhileRunning}
+        sending={sending}
+        suggestion={
+          settings?.promptSuggestions === false
+            ? null
+            : session.promptSuggestion
+        }
+        restored={restored}
+        onRestored={clearRestored}
+        onComposingChange={openBotOf ? undefined : setThreadComposing}
+        attachments={attachments}
+        onSend={(text, files) => void send(withComments(text), files)}
+        // A blank thread has no turn to wait for, so only a real one queues.
+        onQueue={
+          session.threadId
+            ? (text, files) => void queue(withComments(text), files)
+            : undefined
+        }
+        onBtw={session.threadId ? askBtw : undefined}
+        tray={
+          threadComments && (
+            <ThreadCommentsContext.Provider value={threadComments}>
+              <CommentsTray />
+            </ThreadCommentsContext.Provider>
+          )
+        }
+        comments={pendingComments}
+        onStop={stop}
+        left={
+          openBotOf ? undefined : (
+            <ComposerControls
+              settings={settings}
+              session={session}
+              onSettings={setSettings}
+              openModelSignal={modelPickerTick}
+              onAddModel={() => {
+                setSettingsTab('models');
+                openSettings();
               }}
             />
-          ) : null}
-        </>
-      }
-      right={
-        <>
-          {session.contextWindow ? (
-            <ContextToggle
-              contextTokens={transcript.contextTokens}
-              contextWindow={session.contextWindow}
-              open={contextOpen}
-              onToggle={() => setContextOpen(open => !open)}
-            />
-          ) : null}
-        </>
-      }
-      below={
-        project && !openBotOf ? (
-          <WorkspaceLine
-            project={project}
-            sourceNames={sourceNames}
-            worktreeId={placeWorktreeId}
-            placement={placement}
-            // Only a blank thread can still change where it runs.
-            placements={session.threadId ? undefined : workspace.placements}
-            onPlacement={p => void host.newThread(project.id, undefined, p)}
-            onPlace={
-              session.threadId
-                ? undefined
-                : id =>
-                    void host.newThread(project.id, id ?? undefined, placement)
-            }
-            onNewWorktree={
-              canNewWorktree(project.id)
-                ? () => requestNewWorktree(project.id)
-                : undefined
-            }
-            onGoToWorktree={id =>
-              void returnToPlace(workspace.threads, {
-                projectId: project.id,
-                worktreeId: id,
-                placement,
-              })
-            }
-            onOpenTerminal={shells ? tabs.showTerminal : undefined}
-            // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
-            // now. A fork's copied turns are its source's spend, not this thread's.
-            cost={threadCost(session.spend)}
-            onShowCost={() => {
-              threadContext.selectFromEnd(0);
-              openPage({kind: 'context'});
-            }}
-          />
-        ) : null
-      }
-    />
-  );
+          )
+        }
+        above={
+          <>
+            {openBotOf ? (
+              // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
+              // show in the conversation, as sent.
+              <>
+                <BtwCard btw={btw} onDismiss={dismissBtw} />
+                <BotRequestsScope
+                  bot={openBotOf}
+                  view={botsView}
+                  threads={workspace.threads}
+                >
+                  <RequestsLine
+                    requests={botRequests}
+                    open={requestsOpen && botPanelTab === 'requests'}
+                    onOpen={() => {
+                      const showing =
+                        requestsOpen && botPanelTab === 'requests';
+
+                      setBotPanelTab('requests');
+                      setRequestsOpen(!showing);
+                    }}
+                  />
+                </BotRequestsScope>
+                <QueueBar
+                  queued={queued.filter(m => !m.steering)}
+                  running={transcript.running}
+                  held={false}
+                  threads={workspace.threads}
+                  projects={workspace.projects}
+                  onAction={(id, action) => void actOnQueued(id, action)}
+                />
+              </>
+            ) : (
+              <>
+                <BtwCard btw={btw} onDismiss={dismissBtw} />
+                {/* First, so the commands stack above the queue and changes like the other tabs. */}
+                <JobBar items={transcript.items} />
+                <CloudProgressBar progress={cloudProgress} />
+                <GitQueueBar
+                  jobs={where.gitJobs}
+                  threads={where.gitThreads}
+                  threadId={session.threadId}
+                  onAction={(id, action) =>
+                    void host
+                      .gitJob(id, action)
+                      .catch((err: unknown) => console.error(err))
+                  }
+                />
+                <QueueBar
+                  queued={queued}
+                  botQueuePaused={botQueueState.paused}
+                  botQueuePauseReason={botQueueState.reason}
+                  running={transcript.running}
+                  held={where.gitJobs.length > 0}
+                  threads={workspace.threads}
+                  projects={workspace.projects}
+                  onAction={(id, action) => void actOnQueued(id, action)}
+                  onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
+                />
+                {placeWorktreeId === null &&
+                  !readOnlyLocal &&
+                  currentProject && (
+                    <StaleBranchTab
+                      projectId={currentProject.id}
+                      placement={placement}
+                      status={checkoutGit}
+                      busy={where.gitThreads.some(t => t.status !== 'idle')}
+                      pullQueued={where.gitJobs.some(j => j.kind === 'pull')}
+                      integration={
+                        conflicts.state?.checkouts.find(c => c.operation)
+                          ?.operation ?? null
+                      }
+                      autoPull={settings.autoPullDefaultBranch}
+                      onAutoPull={async on => {
+                        setSettings(
+                          await host.updateSettings({
+                            autoPullDefaultBranch: on,
+                          }),
+                        );
+                      }}
+                      onRefresh={checkoutGit?.reload}
+                    />
+                  )}
+                <ChangesBar
+                  // A commit queued behind one thread's run mustn't go off in another thread.
+                  key={session.threadId ?? 'new'}
+                  changes={changes}
+                  diffs={diffs}
+                  git={git}
+                  running={transcript.running}
+                  onOpen={openChanges}
+                  // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+                  onAskAgent={({text, intent}) => void askAgent(text, intent)}
+                  agentCommitAsked={
+                    agentCommitAsked !== null &&
+                    agentCommitAsked === session.threadId
+                  }
+                  onAgentCommitSeen={() => setAgentCommitAsked(null)}
+                  onCommitted={() => closePage('changes')}
+                  threadId={session.threadId}
+                />
+              </>
+            )}
+            {contextOpen && session.contextWindow ? (
+              <ContextPanel
+                contextTokens={transcript.contextTokens}
+                contextWindow={session.contextWindow}
+                breakdown={transcript.contextBreakdown}
+                onNewChat={openBotOf ? undefined : newThread}
+                onShowDetails={() => {
+                  setContextOpen(false);
+                  openPage({kind: 'context'});
+                }}
+              />
+            ) : null}
+          </>
+        }
+        right={
+          <>
+            {session.contextWindow ? (
+              <ContextToggle
+                contextTokens={transcript.contextTokens}
+                contextWindow={session.contextWindow}
+                open={contextOpen}
+                onToggle={() => setContextOpen(open => !open)}
+              />
+            ) : null}
+          </>
+        }
+        below={workspaceLine}
+      />
+    );
 
   /** Opens the right panel (or mobile tools sheet) on the file tree, with the folder ("folder-name/rest") shown when given. */
   const showFiles = (dir?: string) => {
@@ -2428,9 +2554,9 @@ export function App() {
     }
 
     const activeModel = settings?.models.find(m => m.id === session.modelId);
-    const activeViewName = showSettings
-      ? showingMemory
-        ? 'memory'
+    const activeViewName = rail
+      ? railNav
+        ? rail.page
         : `settings:${settingsTab}`
       : showUsage
         ? 'usage'
@@ -2796,13 +2922,30 @@ export function App() {
               requestNewWorktree(project.id);
             }
           : undefined,
+      manageWorktrees:
+        project && canManageWorktrees(project.id)
+          ? () => {
+              toThread();
+              requestManageWorktrees(project.id);
+            }
+          : undefined,
       openThread: id => {
         toThread();
         void host.openThread(id);
       },
       toggleSidebar,
+      // The mobile layout has no docked panel to move.
+      panelDock:
+        !isMobile && (panelAllowed || requestsAllowed) ? panelDock : undefined,
+      setPanelDock: dock => {
+        setPanelDock(dock);
+        // Moving it shows it, so the user sees where it went.
+        if (panelAllowed) setPanelOpen(true);
+        else if (requestsAllowed) setRequestsOpen(true);
+      },
       openTodos: todosOn ? openTodos : undefined,
       openMemory,
+      openScratchpad,
       openSettings,
       threadSubagentModelId: session.threadSubagentModelId,
       selectModel: id => void host.selectModel(id).then(setSettings),
@@ -3355,6 +3498,7 @@ export function App() {
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
                   todoProjects={listedWorkspace.projects}
+                  scratchpad={scratchpad}
                   memory={memory}
                   memoryView={memoryView}
                   onMemoryView={setMemoryView}
@@ -3376,6 +3520,7 @@ export function App() {
                   }}
                   threadContext={threadContext}
                   running={transcript.running}
+                  resolvingConflicts={resolvingConflicts}
                   opening={opening}
                   readOnly={readOnlyLocal}
                   transcriptStore={transcriptStore}
@@ -3558,21 +3703,13 @@ export function App() {
                 openBotOf={openBotOf}
                 memoryPendingCount={memory.pending.length}
                 usageTotalLabel={usageTotalLabel}
-                showSettings={showSettings}
+                showSettings={showSettings && !railNav}
                 settingsTab={settingsTab}
                 onSettingsTab={t => {
                   setSettingsProvider(null);
                   setSettingsTab(t);
                 }}
-                showingMemory={showingMemory}
-                memoryLabel={memoryLabel}
-                memoryNav={
-                  <MemoryNav
-                    data={memory}
-                    view={memoryView}
-                    onView={setMemoryView}
-                  />
-                }
+                railNav={railNav}
                 showingUsage={showingUsage}
                 editingProject={editingProject}
                 projectTab={projectTab}
@@ -3594,6 +3731,7 @@ export function App() {
                 onNewBot={() => openHub({page: 'bot', id: null})}
                 onBotSettings={bot => openHub({page: 'bot', id: bot.id})}
                 onOpenMemory={openMemory}
+                onOpenScratchpad={openScratchpad}
                 onOpenSettings={openSettings}
                 onOpenUsage={() =>
                   dispatch({type: 'cover', cover: {kind: 'usage'}})
@@ -3666,6 +3804,7 @@ export function App() {
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
+                  panelDock={panelDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
                   onTogglePanel={
@@ -3678,9 +3817,7 @@ export function App() {
                 >
                   <Titlebar
                     settingsTab={
-                      showSettings && !showingMemory && !showingTodos
-                        ? settingsTab
-                        : null
+                      railView.kind === 'settings' ? settingsTab : null
                     }
                     settingsPage={
                       settingsTab === 'models'
@@ -3695,6 +3832,9 @@ export function App() {
                     }}
                     todos={showingTodos ? todosLabel : null}
                     memory={showingMemory ? memoryLabel : null}
+                    scratchpad={
+                      showingScratchpad ? scratchpad.selectedPad.title : null
+                    }
                     hub={
                       hubPage &&
                       (() => {
@@ -3815,6 +3955,7 @@ export function App() {
                     onEditProject={openProject}
                     onTodos={openTodos}
                     onMemory={openMemory}
+                    onScratchpad={openScratchpad}
                     onSettings={() => openSettings()}
                     onAccountSettings={() => openSettings('cloud')}
                   />
@@ -3837,9 +3978,7 @@ export function App() {
                       onEditProject={openProject}
                       onOpenCloudSettings={() => openSettings('cloud')}
                       settingsTab={
-                        showSettings && !showingMemory && !showingTodos
-                          ? settingsTab
-                          : null
+                        railView.kind === 'settings' ? settingsTab : null
                       }
                       onSettingsTab={tab => {
                         setSettingsProvider(null);
@@ -3874,15 +4013,7 @@ export function App() {
                       todosNav={
                         showingTodos ? <TodosNav todos={todos} /> : null
                       }
-                      memoryNav={
-                        showingMemory ? (
-                          <MemoryNav
-                            data={memory}
-                            view={memoryView}
-                            onView={setMemoryView}
-                          />
-                        ) : null
-                      }
+                      railNav={railNav}
                       projectTab={editingProject ? projectTab : null}
                       projectName={editingProject?.name ?? ''}
                       onProjectTab={selectProjectTab}
@@ -3967,7 +4098,11 @@ export function App() {
           sidebar hidden the page is the whole card, so its left corners round too. */}
                   <div
                     data-chrome="main"
-                    className="relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
+                    // With the panel docked at the bottom, the page and the panel stack instead of sitting side by side.
+                    className={cn(
+                      'relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]',
+                      panelDock === 'bottom' && 'flex-col',
+                    )}
                     {...(canAttach ? drop.handlers : {})}
                   >
                     {canAttach && drop.dragging && (
@@ -3982,7 +4117,8 @@ export function App() {
                     {mainColumn}
                     {requestsOpen && requestsAllowed && openBotOf && (
                       <PanelAside
-                        size={panelWidth}
+                        dock={panelDock}
+                        size={panelSize}
                         header={
                           <BotPanelTabs
                             tab={botPanelTab}
@@ -4012,6 +4148,7 @@ export function App() {
                       <RightPanel
                         tab={activePanelTab}
                         shown={shownPanelTabs}
+                        dock={panelDock}
                         size={panelSize}
                         header={rightPanelHeader}
                         tabs={rightPanelTabs}

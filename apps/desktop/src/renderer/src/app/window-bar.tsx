@@ -1,4 +1,4 @@
-import {MicIcon} from 'lucide-react';
+import {MicIcon, PanelBottomIcon} from 'lucide-react';
 import {
   type ComponentProps,
   createContext,
@@ -19,6 +19,7 @@ import {local} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {panelShortcutLabel} from './panel-shortcut';
+import type {PanelDock} from './panel-state';
 import {useNavHistory} from './use-nav-history';
 
 const History = createContext<ReturnType<typeof useNavHistory> | null>(null);
@@ -50,6 +51,7 @@ export function WindowBar({
   sidebarOpen,
   onToggleSidebar,
   panelOpen,
+  panelDock = 'right',
   onTogglePanel,
   panelNeed,
   voiceActive,
@@ -59,6 +61,8 @@ export function WindowBar({
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   panelOpen: boolean;
+  /** Where the panel sits, so its toggle shows and names that side. */
+  panelDock?: PanelDock;
   /** Absent when the page has no right panel. */
   onTogglePanel?: () => void;
   /** Whether realtime voice control is active. */
@@ -79,7 +83,9 @@ export function WindowBar({
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
 
   const panelToggleShortcut = panelShortcutLabel('toggle', MAC);
-  const toggleTitle = panelOpen ? 'Hide right panel' : 'Show right panel';
+  const side = panelDock === 'bottom' ? 'bottom' : 'right';
+  const toggleTitle = `${panelOpen ? 'Hide' : 'Show'} ${side} panel`;
+  const PanelIcon = panelDock === 'bottom' ? PanelBottomIcon : SidebarIcon;
   const toggleNote = need
     ? `${need.count} ${need.count === 1 ? 'thread needs' : 'threads need'} you`
     : undefined;
@@ -169,9 +175,10 @@ export function WindowBar({
             {/* As on the Threads tab: the dot sits in a notch cut from the icon. The icon is mirrored, so the mask is
                 drawn at the top left to land top right. */}
             <span className="relative flex">
-              <SidebarIcon
+              <PanelIcon
                 size={15}
                 className={cn(
+                  // The bottom panel's icon is symmetrical, so mirroring it keeps the notch where the mask puts it.
                   '-scale-x-100',
                   need &&
                     '[mask-image:radial-gradient(circle_at_1px_1px,transparent_6px,black_6.5px)]',

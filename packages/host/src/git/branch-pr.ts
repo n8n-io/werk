@@ -28,21 +28,40 @@ export function branchPr(
   return pr;
 }
 
-function ghPr(root: string, branch: string): Promise<BranchPr | null> {
+const BASE_GH_FIELDS =
+  'number,title,url,state,isDraft,headRefOid,mergedAt,closedAt';
+
+const FULL_GH_FIELDS = `${BASE_GH_FIELDS},reviewDecision,statusCheckRollup`;
+
+function runGhPr(
+  root: string,
+  branch: string,
+  fields: string,
+): Promise<{pr: BranchPr | null; stderr: string; failed: boolean}> {
   return new Promise(done =>
     execFile(
       'gh',
-      [
-        'pr',
-        'view',
-        branch,
-        '--json',
-        'number,title,url,state,isDraft,headRefOid,mergedAt,closedAt',
-      ],
+      ['pr', 'view', branch, '--json', fields],
       {cwd: root, timeout: GH_TIMEOUT_MS},
-      (error, stdout) => done(error ? null : parsePr(stdout)),
+      (error, stdout, stderr) =>
+        done(
+          error
+            ? {pr: null, stderr: stderr ?? '', failed: true}
+            : {pr: parsePr(stdout), stderr: '', failed: false},
+        ),
     ),
   );
+}
+
+async function ghPr(root: string, branch: string): Promise<BranchPr | null> {
+  const full = await runGhPr(root, branch, FULL_GH_FIELDS);
+  if (!full.failed) return full.pr;
+
+  // Restricted tokens or older GitHub servers can reject optional review/check fields; keep the PR itself.
+  if (/statusCheckRollup|reviewDecision|not accessible/i.test(full.stderr))
+    return (await runGhPr(root, branch, BASE_GH_FIELDS)).pr;
+
+  return null;
 }
 
 /**
@@ -132,6 +151,9 @@ async function fetchGitHubPr(
 
     return {
       pr: {
+        ...(state === 'open' || state === 'draft'
+          ? await cloudSignals(owner, repo, first.number, token)
+          : {}),
         number: first.number,
         title: first.title,
         url: first.html_url,
@@ -146,6 +168,156 @@ async function fetchGitHubPr(
   }
 }
 
+/** The REST list omits review and check decisions. Keep the PR if the token can't read them. */
+async function cloudSignals(
+  owner: string,
+  repo: string,
+  number: number,
+  token: string,
+) {
+  try {
+    const res = await fetch('https://api.github.com/graphql', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'n8n-loop',
+      },
+      signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+      body: JSON.stringify({
+        query: `query($owner:String!, $repo:String!, $number:Int!) {
+          repository(owner:$owner, name:$repo) { pullRequest(number:$number) {
+            reviewDecision commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
+          } }
+        }`,
+        variables: {owner, repo, number},
+      }),
+    });
+
+    if (!res.ok) return {};
+
+    interface Signals {
+      reviewDecision?: string | null;
+      commits?: {nodes?: {commit?: {statusCheckRollup?: {state: string}}}[]};
+    }
+
+    const {data} = (await res.json()) as {
+      data?: {repository?: {pullRequest?: Signals}};
+    };
+
+    const pr = data?.repository?.pullRequest;
+    const rollup = pr?.commits?.nodes?.[0]?.commit?.statusCheckRollup;
+
+    return {
+      review: reviewState(pr?.reviewDecision),
+      checks: rollup ? checkState([rollup]) : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function reviewState(decision: unknown): BranchPr['review'] {
+  if (decision === 'APPROVED') return 'approved';
+  if (decision === 'CHANGES_REQUESTED') return 'changes';
+  if (decision === 'REVIEW_REQUIRED') return 'awaiting';
+
+  return undefined;
+}
+
+interface RollupEntry {
+  name?: unknown;
+  workflowName?: unknown;
+  context?: unknown;
+  state?: unknown;
+  conclusion?: unknown;
+  status?: unknown;
+  startedAt?: unknown;
+  completedAt?: unknown;
+  createdAt?: unknown;
+}
+
+function checkKey(check: RollupEntry): string | null {
+  if (typeof check.name === 'string' && check.name) {
+    const workflow =
+      typeof check.workflowName === 'string' ? check.workflowName : '';
+
+    return `run:${workflow}\0${check.name}`;
+  }
+
+  if (typeof check.context === 'string' && check.context)
+    return `status:${check.context}`;
+
+  return null;
+}
+
+function checkTime(check: RollupEntry): number | undefined {
+  let latest: number | undefined;
+
+  for (const raw of [check.completedAt, check.startedAt, check.createdAt]) {
+    const ts = parseTimestamp(raw);
+    if (ts != null && ts > 0 && (latest == null || ts > latest)) latest = ts;
+  }
+
+  return latest;
+}
+
+/**
+ * `gh pr view --json statusCheckRollup` lists every check run on the head commit, including replaced attempts after a
+ * re-run. Keep only the latest entry per check name/context, matching `gh pr checks`.
+ */
+function latestChecks(checks: RollupEntry[]): RollupEntry[] {
+  const byKey = new Map<
+    string,
+    {check: RollupEntry; time: number | undefined}
+  >();
+  const unnamed: RollupEntry[] = [];
+
+  for (const check of checks) {
+    if (!check || typeof check !== 'object') continue;
+    const key = checkKey(check);
+
+    if (!key) {
+      unnamed.push(check);
+      continue;
+    }
+
+    const time = checkTime(check);
+    const prev = byKey.get(key);
+    if (!prev || prev.time == null || time == null || time >= prev.time)
+      byKey.set(key, {check, time});
+  }
+
+  return [...unnamed, ...Array.from(byKey.values(), entry => entry.check)];
+}
+
+// gh pr view expands the rollup into individual CheckRuns and legacy StatusContexts.
+function checkState(checks: unknown): BranchPr['checks'] {
+  if (!Array.isArray(checks) || !checks.length) return undefined;
+  let pending = false;
+
+  for (const check of latestChecks(checks as RollupEntry[])) {
+    const state = String(check.state || check.conclusion || check.status || '');
+
+    if (
+      [
+        'FAILURE',
+        'ERROR',
+        'TIMED_OUT',
+        'ACTION_REQUIRED',
+        'CANCELLED',
+        'STARTUP_FAILURE',
+      ].includes(state)
+    )
+      return 'failure';
+
+    if (!['SUCCESS', 'SKIPPED', 'NEUTRAL', 'STALE'].includes(state))
+      pending = true;
+  }
+
+  return pending ? 'pending' : 'success';
+}
+
 export function parsePr(json: string): BranchPr | null {
   try {
     const raw = JSON.parse(json) as {
@@ -154,6 +326,8 @@ export function parsePr(json: string): BranchPr | null {
       url?: unknown;
       state?: unknown;
       isDraft?: unknown;
+      reviewDecision?: unknown;
+      statusCheckRollup?: unknown;
       headRefOid?: unknown;
       mergedAt?: unknown;
       closedAt?: unknown;
@@ -181,7 +355,13 @@ export function parsePr(json: string): BranchPr | null {
         ? parseTimestamp(raw.mergedAt ?? raw.closedAt)
         : undefined;
 
+    const active = state === 'open' || state === 'draft';
+    const review = active ? reviewState(raw.reviewDecision) : undefined;
+    const checks = active ? checkState(raw.statusCheckRollup) : undefined;
+
     return {
+      ...(review && {review}),
+      ...(checks && {checks}),
       number: raw.number,
       title: raw.title,
       url: raw.url,

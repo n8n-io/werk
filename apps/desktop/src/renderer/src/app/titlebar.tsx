@@ -6,6 +6,7 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   GitForkIcon,
+  NotebookTextIcon,
 } from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
@@ -37,6 +38,7 @@ export function Titlebar({
   showingUsage = false,
   todos,
   memory,
+  scratchpad,
   hub,
   bot,
   onNewThread,
@@ -84,6 +86,8 @@ export function Titlebar({
   todos?: string | null;
   /** The Memory page is open, at this section; the breadcrumb names it. */
   memory?: string | null;
+  /** The Scratchpad page is open, at this pad; the breadcrumb names it. */
+  scratchpad?: string | null;
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
 }) {
@@ -121,6 +125,15 @@ export function Titlebar({
           </span>
           <BreadcrumbSeparator />
           <BreadcrumbCurrent>{memory}</BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : scratchpad ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <NotebookTextIcon size={14} />
+            <BreadcrumbText>Scratchpad</BreadcrumbText>
+          </span>
+          <BreadcrumbSeparator />
+          <BreadcrumbCurrent>{scratchpad}</BreadcrumbCurrent>
         </Breadcrumb>
       ) : hub ? (
         <Breadcrumb>

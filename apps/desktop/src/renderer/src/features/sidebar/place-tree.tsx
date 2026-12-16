@@ -733,8 +733,8 @@ export function PlaceTree({
         >
           <FolderGit2Icon size={13} aria-hidden className="shrink-0" />
           <span className="min-w-0 truncate">
-            {shared.outsideCount} more{' '}
-            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} found
+            {shared.outsideCount}{' '}
+            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside Loop
           </span>
           <span className="ml-auto shrink-0 font-medium text-body-strong group-hover:text-ink">
             Manage

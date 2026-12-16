@@ -63,6 +63,7 @@ import {
   OAuthCallbackServer,
   OAuthProvider,
   savedRedirect,
+  singleFlightRefreshFetch,
   tokenProxyFetch,
 } from './oauth.ts';
 import {noSecrets, type SecretStore} from './secrets.ts';
@@ -639,7 +640,7 @@ export class McpService {
 
       const fetchFn = abortableFetch(
         signal,
-        tokenProxyFetch(preset?.tokenProxy),
+        singleFlightRefreshFetch(provider, tokenProxyFetch(preset?.tokenProxy)),
       );
 
       const authResult = await auth(provider, {serverUrl: url, fetchFn});

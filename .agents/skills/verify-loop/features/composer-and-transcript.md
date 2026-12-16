@@ -28,6 +28,23 @@ pnpm loopctl snapshot --root main --task t
 End state: `DisclosureTriangle "Worked for 1s"`, text "Created", `button "hello.txt"`; the file is in
 `$TMPDIR/loop-verify/<hash>/repos/demo/hello.txt`. After `reload` the same lines are there.
 
+Copy a fenced block on macOS (`scripts/markdown-copy.json`). This replaces the system clipboard.
+Start in a new thread:
+
+```sh
+pnpm loopctl model .agents/skills/verify-loop/scripts/markdown-copy.json --task t
+pnpm loopctl send 'Show a Markdown block' --task t
+pnpm loopctl wait-settle --task t
+pnpm loopctl snapshot --root main --task t
+printf 'clipboard check' | pbcopy
+pnpm loopctl click button Copy --task t
+pnpm loopctl wait-settle --task t
+printf '# Notes\n\n- Keep **bold** and `code`.' | cmp - <(LC_ALL=en_US.UTF-8 pbpaste)
+```
+
+`cmp` exits 0 for an exact match. Check the system clipboard, not `navigator.clipboard.readText()`: Loop permits
+writes but not reads.
+
 ask_user (`scripts/ask-user.json`):
 
 ```sh

@@ -41,6 +41,7 @@ export function CopyButton({
               void navigator.clipboard
                 .writeText(text)
                 .then(() => setCopied(true))
+                .catch(() => {})
             }
           />
         }

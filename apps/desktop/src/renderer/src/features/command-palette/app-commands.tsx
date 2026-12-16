@@ -8,13 +8,17 @@ import {
   CpuIcon,
   FileDiffIcon,
   FileInputIcon,
+  FolderGit2Icon,
   FolderIcon,
   GitBranchPlusIcon,
   LifeBuoyIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
   MicIcon,
+  NotebookTextIcon,
+  PanelBottomIcon,
   PanelLeftIcon,
+  PanelRightIcon,
   PlugIcon,
   PlusIcon,
   SettingsIcon,
@@ -109,11 +113,18 @@ export interface AppCommandsInput {
   newThread?: () => void;
   /** Set when the open project is a git repository: picks or names a branch for a new worktree. */
   newWorktree?: () => void;
+  /** Set when the open project has git or worktrees: opens the worktree manager. */
+  manageWorktrees?: () => void;
   openThread: (id: string) => void;
   toggleSidebar: () => void;
+  /** Where the right-hand panel sits; absent when the page has no panel to move. */
+  panelDock?: 'right' | 'bottom';
+  /** Moves the panel to the page's right or bottom. */
+  setPanelDock?: (dock: 'right' | 'bottom') => void;
   /** Absent while the Tasks feature flag is off. */
   openTodos?: () => void;
   openMemory: () => void;
+  openScratchpad: () => void;
   /** Absent while the Bots feature flag is off. */
   openBots?: () => void;
   openSettings: (tab?: SettingsTabId) => void;
@@ -205,6 +216,16 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <GitBranchPlusIcon />,
       keywords: 'git branch checkout',
       run: a.newWorktree,
+    });
+
+  if (a.manageWorktrees)
+    actions.push({
+      id: 'manage-worktrees',
+      group: 'Actions',
+      label: 'Manage worktrees…',
+      icon: <FolderGit2Icon />,
+      keywords: 'git branch checkout outside import delete clean',
+      run: a.manageWorktrees,
     });
 
   if (a.switchProject && (a.projects?.length ?? 0) > 1) {
@@ -397,6 +418,20 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     run: a.toggleSidebar,
   });
 
+  const {panelDock, setPanelDock} = a;
+
+  if (panelDock && setPanelDock) {
+    const to = panelDock === 'bottom' ? 'right' : 'bottom';
+    actions.push({
+      id: 'panel-dock',
+      group: 'Actions',
+      label: to === 'bottom' ? 'Move panel to bottom' : 'Move panel to right',
+      icon: to === 'bottom' ? <PanelBottomIcon /> : <PanelRightIcon />,
+      keywords: 'dock layout vertical monitor side panel files changes',
+      run: () => setPanelDock(to),
+    });
+  }
+
   // Threads under their project: the open project first, then the others by their newest thread. A bot's own threads
   // are opened from its conversation.
   const open = a.threads.filter(
@@ -545,6 +580,14 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'Memory',
       icon: <BrainIcon />,
       run: a.openMemory,
+    },
+    {
+      id: 'scratchpad',
+      group: 'Go to',
+      label: 'Scratchpad',
+      icon: <NotebookTextIcon />,
+      keywords: 'ledger status audit notes pads',
+      run: a.openScratchpad,
     },
     {
       id: 'mcp',

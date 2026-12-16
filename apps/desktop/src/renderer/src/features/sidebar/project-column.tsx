@@ -1,4 +1,5 @@
 import type {
+  BranchPr,
   Placement,
   Project,
   ThreadSummary,
@@ -9,14 +10,21 @@ import {
   ChevronRightIcon,
   ClockIcon,
   Columns3Icon,
+  FolderGit2Icon,
+  GitBranchPlusIcon,
   LayoutGridIcon,
   SearchIcon,
   XIcon,
 } from 'lucide-react';
 import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
 
-import {ComposeIcon, PlusIcon, TerminalIcon} from '@/components/icons';
-import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
+import {ComposeIcon, MoreIcon, TerminalIcon} from '@/components/icons';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {
   keptDrafts,
@@ -29,6 +37,7 @@ import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
+import {useThreadPrStatus} from '@/lib/thread-pr-status';
 import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
@@ -36,7 +45,10 @@ import {DraftItem} from './draft-item';
 import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
-import {requestNewWorktree} from './new-worktree-request';
+import {
+  requestManageWorktrees,
+  requestNewWorktree,
+} from './new-worktree-request';
 import {worktreeFinished} from './place-format';
 import {
   cloudFallbackThreads,
@@ -56,6 +68,7 @@ import {threadPlace} from './thread-place';
 import {
   cachedWorktreePrs,
   cachedWorktreeStatus,
+  useRefreshThreadPrs,
   useWorktreeStatus,
 } from './use-worktree-status';
 
@@ -92,26 +105,31 @@ function localBranchOf(project: Project): string | null {
 }
 
 /**
- * Whether a thread's worktree is merged or deleted, from the git and PR state last read for its project (Home doesn't
- * spawn git/gh for every project).
+ * Only worktree threads have a stable branch association. Use the same PR for grouping and display.
  */
-function threadFinishedState(
+function recentState(
   thread: ThreadSummary,
   project: Project | undefined,
-): 'merged' | 'deleted' | null {
-  if (!project || !thread.worktreeId) return null;
+  refreshed: Record<string, BranchPr | null>,
+) {
+  if (!project || !thread.worktreeId) return {};
   const worktree = project.worktrees.find(w => w.id === thread.worktreeId);
-  if (!worktree) return 'deleted';
+  if (!worktree) return {finished: 'deleted'};
   const placement = worktree.placement ?? thread.placement ?? 'local';
   const status = cachedWorktreeStatus(project.id, placement);
-  const prs = cachedWorktreePrs(project.id, placement);
+  const pr =
+    worktree.id in refreshed
+      ? refreshed[worktree.id]
+      : cachedWorktreePrs(project.id, placement)[worktree.id];
 
-  return worktreeFinished(
+  const finished = worktreeFinished(
     worktree,
     status?.worktrees[worktree.id],
-    prs[worktree.id],
+    pr,
     true,
   );
+
+  return {finished, pr};
 }
 
 /** What Cloud threads go by in Home: the branch the project's cloud machine had checked out when last read. */
@@ -250,8 +268,19 @@ export function ProjectColumn({
     [own],
   );
 
+  const activePlacement: Placement =
+    !plain && cloudOn && switchable ? side : home;
+
+  const hasWorktreesOnSide = project.worktrees.some(
+    w => (w.placement ?? 'local') === activePlacement,
+  );
+
+  const canManageWorktrees =
+    !plain && (canCreateWorktree || hasWorktreesOnSide);
+
   const showMachineSwitch = !plain && cloudOn && switchable;
-  const showToolbar = showMachineSwitch || canCreateWorktree;
+  const showToolbar =
+    showMachineSwitch || canCreateWorktree || canManageWorktrees;
 
   return (
     <>
@@ -359,14 +388,45 @@ export function ProjectColumn({
                 Threads
               </span>
             )}
-            {canCreateWorktree && (
-              <SidebarAction
-                aria-label="New worktree"
-                title="New worktree"
-                onClick={() => requestNewWorktree(project.id)}
-              >
-                <PlusIcon size={13} />
-              </SidebarAction>
+            {(canCreateWorktree || canManageWorktrees) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <SidebarAction
+                      aria-label="Thread and worktree actions"
+                      title="Thread and worktree actions"
+                    />
+                  }
+                >
+                  <MoreIcon size={14} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={6}
+                  className="min-w-48"
+                >
+                  {canCreateWorktree && (
+                    <DropdownMenuItem
+                      onClick={() => requestNewWorktree(project.id)}
+                    >
+                      <GitBranchPlusIcon size={13} />
+                      New worktree…
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onClick={newThread}>
+                    <ComposeIcon size={13} />
+                    New thread
+                  </DropdownMenuItem>
+                  {canManageWorktrees && (
+                    <DropdownMenuItem
+                      onClick={() => requestManageWorktrees(project.id)}
+                    >
+                      <FolderGit2Icon size={13} />
+                      Manage worktrees…
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         )}
@@ -516,18 +576,24 @@ export function HomeColumn({
     });
   }, [threads, normalizedQuery, projectById]);
 
-  const {activeRecent, mergedRecent} = useMemo(() => {
+  const [refreshed, setRefreshed] = useState<Record<string, BranchPr | null>>(
+    {},
+  );
+
+  const {activeRecent, mergedRecent, states} = useMemo(() => {
+    const states = new Map<string, ReturnType<typeof recentState>>();
     const active: ThreadSummary[] = [];
     const merged: ThreadSummary[] = [];
 
     for (const t of recent) {
-      const finished = threadFinishedState(t, projectById.get(t.projectId));
-      if (finished) merged.push(t);
+      const state = recentState(t, projectById.get(t.projectId), refreshed);
+      states.set(t.id, state);
+      if (state.finished) merged.push(t);
       else active.push(t);
     }
 
-    return {activeRecent: active, mergedRecent: merged};
-  }, [recent, projectById]);
+    return {activeRecent: active, mergedRecent: merged, states};
+  }, [recent, projectById, refreshed]);
 
   const mergedExpanded = mergedOpen || Boolean(normalizedQuery);
   const archiveOrder = useMemo(
@@ -581,6 +647,8 @@ export function HomeColumn({
   }, [draftKeys, projectById, normalizedQuery]);
 
   const shown = activeRecent.slice(0, limit);
+  const expanded = useThreadPrStatus();
+  useRefreshThreadPrs(expanded ? shown : [], setRefreshed);
   const list = useRef<HTMLUListElement>(null);
   useGlide(
     list,
@@ -596,7 +664,7 @@ export function HomeColumn({
       project ? cloudBranchOf(project) : null,
     );
 
-    const finished = threadFinishedState(t, project);
+    const {finished, pr} = states.get(t.id) ?? {};
     const note =
       finished === 'merged'
         ? 'Merged'
@@ -637,6 +705,7 @@ export function HomeColumn({
           .filter(Boolean)
           .join(' · ')}
         note={note}
+        pr={pr}
         dimmed={Boolean(finished)}
         onOpen={onOpenThread}
       />

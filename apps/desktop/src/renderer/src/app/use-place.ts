@@ -130,6 +130,23 @@ export function usePlace(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read again only when the jobs change, as before
   }, [gitJobs, workspace?.threads, projectId]);
 
+  // Another non-archived thread actively running or waiting for input in the same checkout.
+  const activeOtherThread = useMemo(() => {
+    if (!projectId) return null;
+
+    return (
+      (workspace?.threads ?? []).find(
+        t =>
+          t.id !== threadId &&
+          t.archivedAt === null &&
+          t.status !== 'idle' &&
+          t.projectId === projectId &&
+          (t.worktreeId ?? null) === worktreeId &&
+          (worktreeId !== null || t.placement === placement),
+      ) ?? null
+    );
+  }, [workspace?.threads, threadId, projectId, worktreeId, placement]);
+
   // One object per checkout, so effects keyed on it run when it changes, not on every render.
   const place = useMemo(
     () => (projectId ? {projectId, worktreeId, placement} : null),
@@ -167,6 +184,7 @@ export function usePlace(
     key: projectId ? placeKey(projectId, worktreeId) : null,
     gitJobs,
     gitThreads,
+    activeOtherThread,
     conflicts,
   };
 }

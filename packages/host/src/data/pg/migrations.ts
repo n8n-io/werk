@@ -667,6 +667,62 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
       grant select on memory_api.memories, memory_api.events to loop_memory_reader;
     `,
   },
+  {
+    id: 10,
+    name: 'scratchpads',
+    sql: `
+      -- Shared scratchpad / ledger containers (e.g. status-ledger, trace-audit, or ad-hoc pads)
+      -- with configurable retention TTL (up to 7 days max), scoped by account_id + RLS.
+      create table if not exists scratchpad_pads (
+        account_id text not null default 'local',
+        id text not null,
+        title text not null,
+        description text not null default '',
+        kind text not null default 'general',
+        ttl_ms bigint not null default 604800000,
+        created_at bigint not null,
+        updated_at bigint not null,
+        primary key (account_id, id)
+      );
+
+      -- Versioned entries inside a pad, uniquely keyed by (account_id, pad_id, entry_key) for atomic upserts.
+      create table if not exists scratchpad_entries (
+        account_id text not null default 'local',
+        id text not null,
+        pad_id text not null,
+        entry_key text not null,
+        content text not null default '',
+        data json,
+        version integer not null default 1,
+        created_by text not null,
+        updated_by text not null,
+        created_at bigint not null,
+        updated_at bigint not null,
+        expires_at bigint not null,
+        primary key (account_id, id),
+        unique (account_id, pad_id, entry_key),
+        foreign key (account_id, pad_id) references scratchpad_pads (account_id, id) on delete cascade
+      );
+      create index if not exists scratchpad_entries_pad_updated
+        on scratchpad_entries (account_id, pad_id, updated_at desc);
+      create index if not exists scratchpad_entries_expires_at
+        on scratchpad_entries (account_id, expires_at);
+
+      alter table scratchpad_pads enable row level security;
+      alter table scratchpad_pads force row level security;
+      create policy tenant_isolation on scratchpad_pads
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table scratchpad_entries enable row level security;
+      alter table scratchpad_entries force row level security;
+      create policy tenant_isolation on scratchpad_entries
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      revoke all on scratchpad_pads, scratchpad_entries from public, loop_memory_reader;
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

@@ -41,7 +41,9 @@ function visible(l: NavLocation): string {
         ? {todos: l.todosView ?? 'today'}
         : front.page === 'memory'
           ? {memory: l.memoryView}
-          : {settings: l.settingsTab, provider: l.settingsProvider}
+          : front.page === 'scratchpad'
+            ? {scratchpad: true}
+            : {settings: l.settingsTab, provider: l.settingsProvider}
       : front?.kind === 'usage'
         ? {usage: true}
         : {

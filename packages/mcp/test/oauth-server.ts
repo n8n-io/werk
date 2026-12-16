@@ -17,25 +17,52 @@ function gate(): Gate {
   return {reached, markReached, released, release};
 }
 
+export interface OAuthTestServerOptions {
+  /** Rotate refresh tokens on each refresh and revoke the whole family on reuse. */
+  rotateRefreshTokens?: boolean;
+  /** Keep the same refresh token across refreshes while still rotating access tokens. */
+  staticRefreshToken?: boolean;
+}
+
 export interface OAuthTestServer {
   url: string;
   registrations: number;
   tokenRequests: string[];
+  refreshTokensSeen: string[];
   authenticatedRequests: number;
+  revoked: boolean;
+  /** Invalidates the current access token so the next MCP request receives HTTP 401. */
+  expireAccessToken(): void;
+  /** Revokes the current refresh token so the next refresh receives `invalid_grant`. */
+  revokeRefreshToken(): void;
   hold(pathname: string): {reached: Promise<void>; release: () => void};
   close(): Promise<void>;
 }
 
 /** An MCP server behind OAuth: discovery, registration and token endpoints, with any endpoint holdable. */
-export async function startOAuthServer(): Promise<OAuthTestServer> {
+export async function startOAuthServer(
+  opts: OAuthTestServerOptions = {},
+): Promise<OAuthTestServer> {
   const gates = new Map<string, Gate>();
   let base = '';
+  let generation = 1;
+  let activeAccessToken: string | null = 'access-1';
+  let activeRefreshToken: string | null = 'refresh-1';
+  const usedRefreshTokens = new Set<string>();
 
   const state: OAuthTestServer = {
     url: '',
     registrations: 0,
     tokenRequests: [],
+    refreshTokensSeen: [],
     authenticatedRequests: 0,
+    revoked: false,
+    expireAccessToken() {
+      activeAccessToken = null;
+    },
+    revokeRefreshToken() {
+      activeRefreshToken = null;
+    },
     hold(pathname) {
       const g = gate();
       gates.set(pathname, g);
@@ -100,23 +127,94 @@ export async function startOAuthServer(): Promise<OAuthTestServer> {
       }
 
       if (pathname === '/token') {
-        state.tokenRequests.push(new URLSearchParams(raw).get('grant_type')!);
+        const params = new URLSearchParams(raw);
+        const grantType = params.get('grant_type')!;
+        state.tokenRequests.push(grantType);
+
+        if (grantType === 'refresh_token') {
+          const presented = params.get('refresh_token') ?? '';
+          state.refreshTokensSeen.push(presented);
+
+          if (opts.rotateRefreshTokens) {
+            if (usedRefreshTokens.has(presented)) {
+              state.revoked = true;
+              activeAccessToken = null;
+              activeRefreshToken = null;
+
+              return json(res, 400, {
+                error: 'invalid_grant',
+                error_description: 'Refresh token reuse detected',
+              });
+            }
+
+            if (!activeRefreshToken || presented !== activeRefreshToken) {
+              return json(res, 400, {
+                error: 'invalid_grant',
+                error_description: 'Refresh token expired or revoked',
+              });
+            }
+
+            usedRefreshTokens.add(presented);
+            generation++;
+            activeAccessToken = `access-${generation}`;
+            activeRefreshToken = `refresh-${generation}`;
+
+            return json(res, 200, {
+              access_token: activeAccessToken,
+              token_type: 'Bearer',
+              refresh_token: activeRefreshToken,
+            });
+          }
+
+          if (opts.staticRefreshToken) {
+            if (!activeRefreshToken || presented !== activeRefreshToken) {
+              return json(res, 400, {
+                error: 'invalid_grant',
+                error_description: 'Refresh token expired or revoked',
+              });
+            }
+
+            generation++;
+            activeAccessToken = `access-${generation}`;
+
+            return json(res, 200, {
+              access_token: activeAccessToken,
+              token_type: 'Bearer',
+            });
+          }
+        }
+
+        if (grantType === 'authorization_code') {
+          generation = 1;
+          activeAccessToken = 'access-1';
+          activeRefreshToken = 'refresh-1';
+          usedRefreshTokens.clear();
+          state.revoked = false;
+        }
 
         return json(res, 200, {
-          access_token: 'access-1',
+          access_token: activeAccessToken ?? 'access-1',
           token_type: 'Bearer',
-          refresh_token: 'refresh-1',
+          refresh_token: activeRefreshToken ?? 'refresh-1',
         });
       }
 
       if (pathname === '/mcp') {
-        if (req.headers.authorization !== 'Bearer access-1')
+        if (
+          !activeAccessToken ||
+          req.headers.authorization !== `Bearer ${activeAccessToken}`
+        )
           return res
             .writeHead(401, {'content-type': 'text/plain'})
             .end('No token provided');
 
         state.authenticatedRequests++;
-        const msg = JSON.parse(raw || '{}') as {id?: number; method?: string};
+        const msg = JSON.parse(raw || '{}') as {
+          id?: number;
+          method?: string;
+          params?: {name?: string; arguments?: Record<string, unknown>};
+        };
+
         if (msg.id === undefined) return res.writeHead(202).end();
 
         const result =
@@ -126,7 +224,16 @@ export async function startOAuthServer(): Promise<OAuthTestServer> {
                 capabilities: {tools: {}},
                 serverInfo: {name: 'oauth-fixture', version: '1'},
               }
-            : {tools: [{name: 'ping', inputSchema: {type: 'object'}}]};
+            : msg.method === 'tools/call'
+              ? {
+                  content: [
+                    {
+                      type: 'text',
+                      text: `pong:${activeAccessToken}:${String(msg.params?.arguments?.n ?? '')}`,
+                    },
+                  ],
+                }
+              : {tools: [{name: 'ping', inputSchema: {type: 'object'}}]};
 
         return json(res, 200, {jsonrpc: '2.0', id: msg.id, result});
       }

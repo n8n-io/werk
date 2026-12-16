@@ -91,9 +91,7 @@ export function MobileShell({
   showSettings,
   settingsTab,
   onSettingsTab,
-  showingMemory,
-  memoryLabel,
-  memoryNav,
+  railNav,
   showingUsage,
   editingProject,
   projectTab,
@@ -114,6 +112,7 @@ export function MobileShell({
   onNewBot,
   onBotSettings,
   onOpenMemory,
+  onOpenScratchpad,
   onOpenSettings,
   onOpenUsage,
   onOpenPalette,
@@ -156,9 +155,7 @@ export function MobileShell({
   showSettings: boolean;
   settingsTab: SettingsTabId;
   onSettingsTab: (tab: SettingsTabId) => void;
-  showingMemory: boolean;
-  memoryLabel: string;
-  memoryNav: ReactNode;
+  railNav: {title: string; label: string; content: ReactNode} | null;
   showingUsage: boolean;
   editingProject: Project | null | undefined;
   projectTab: ProjectTabId;
@@ -182,6 +179,7 @@ export function MobileShell({
   onNewBot: () => void;
   onBotSettings: (bot: Bot) => void;
   onOpenMemory: () => void;
+  onOpenScratchpad: () => void;
   onOpenSettings: (tab?: SettingsTabId) => void;
   onOpenUsage: () => void;
   onOpenPalette: () => void;
@@ -234,7 +232,7 @@ export function MobileShell({
   );
 
   const [botSheetOpen, setBotSheetOpen] = useState(false);
-  const [memoryNavOpen, setMemoryNavOpen] = useState(false);
+  const [railNavOpen, setRailNavOpen] = useState(false);
   const [actionsTarget, setActionsTarget] = useState<{
     thread: ThreadSummary;
     fromThreadView: boolean;
@@ -264,7 +262,7 @@ export function MobileShell({
 
   const anyCoverActive =
     showSettings ||
-    showingMemory ||
+    railNav !== null ||
     showingUsage ||
     editingProject !== undefined ||
     hubTitle !== null ||
@@ -309,8 +307,8 @@ export function MobileShell({
         return;
       }
 
-      if (memoryNavOpen) {
-        setMemoryNavOpen(false);
+      if (railNavOpen) {
+        setRailNavOpen(false);
 
         return;
       }
@@ -355,7 +353,7 @@ export function MobileShell({
     toolsSheetOpen,
     setToolsSheetOpen,
     botSheetOpen,
-    memoryNavOpen,
+    railNavOpen,
     actionsTarget,
     onLeaveCovers,
   ]);
@@ -545,7 +543,7 @@ export function MobileShell({
     setGitSheetOpen(false);
     setToolsSheetOpen(false);
     setBotSheetOpen(false);
-    setMemoryNavOpen(false);
+    setRailNavOpen(false);
     setActionsTarget(null);
 
     if (isThreadSubPage) {
@@ -640,7 +638,7 @@ export function MobileShell({
 
   const contentTitle = (() => {
     if (showSettings) return 'Settings';
-    if (showingMemory) return memoryLabel || 'Memory';
+    if (railNav) return railNav.label || railNav.title;
     if (showingUsage) return 'Usage & spend';
     if (editingProject === null) return 'New workspace';
     if (editingProject) return editingProject.name;
@@ -818,6 +816,11 @@ export function MobileShell({
               usageTotalLabel={usageTotalLabel}
               onOpenPalette={onOpenPalette}
               onOpenMemory={handleOpenMemory}
+              onOpenScratchpad={() => {
+                onOpenScratchpad();
+                setReturnToProject(false);
+                navigateScreen('content');
+              }}
               onOpenUsage={handleOpenUsage}
               onOpenSettings={handleOpenSettings}
             />
@@ -1058,14 +1061,18 @@ export function MobileShell({
                 </button>
               )}
 
-              {showingMemory && (
+              {railNav && (
                 <button
                   type="button"
-                  onClick={() => setMemoryNavOpen(true)}
-                  aria-label="Memory topics"
+                  onClick={() => setRailNavOpen(true)}
+                  aria-label={
+                    railNav.title === 'Memory'
+                      ? 'Memory topics'
+                      : 'Scratchpad pads'
+                  }
                   className="flex h-9 items-center gap-1 rounded-full bg-floor px-3 text-[12px] font-medium text-ink ring-1 ring-inset ring-hairline-soft"
                 >
-                  Topics
+                  {railNav.title === 'Memory' ? 'Topics' : 'Pads'}
                 </button>
               )}
 
@@ -1308,24 +1315,24 @@ export function MobileShell({
         </MobileSheet>
       )}
 
-      {showingMemory && (
+      {railNav && (
         <MobileSheet
-          open={memoryNavOpen}
-          onClose={() => setMemoryNavOpen(false)}
-          title="Memory"
+          open={railNavOpen}
+          onClose={() => setRailNavOpen(false)}
+          title={railNav.title}
           tall
         >
-          {memoryNavOpen && (
+          {railNavOpen && (
             <div
               role="presentation"
               className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2"
               onClick={e => {
                 if ((e.target as HTMLElement).closest('button, a')) {
-                  setMemoryNavOpen(false);
+                  setRailNavOpen(false);
                 }
               }}
             >
-              {memoryNav}
+              {railNav.content}
             </div>
           )}
         </MobileSheet>

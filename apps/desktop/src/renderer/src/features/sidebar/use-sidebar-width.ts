@@ -32,6 +32,10 @@ const subscribeToResize = (onResize: () => void) => {
 export const useWindowWidth = () =>
   useSyncExternalStore(subscribeToResize, () => window.innerWidth);
 
+/** The window's inner height, updated as the window resizes. */
+export const useWindowHeight = () =>
+  useSyncExternalStore(subscribeToResize, () => window.innerHeight);
+
 /** The sidebar's width, kept in localStorage, and whether the user is dragging it right now. Another side panel passes its own key and limits. */
 export function useSidebarWidth({
   key = WIDTH_KEY,

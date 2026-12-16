@@ -122,5 +122,10 @@ export async function copyStorage(
     count.journalEntries += journal.length;
   }
 
+  if (from.scratchpad && to.scratchpad) {
+    // Copy empty snapshots as well so deleted pads cannot reappear on a backend switch.
+    await to.scratchpad.restore(await from.scratchpad.snapshot());
+  }
+
   return count;
 }

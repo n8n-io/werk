@@ -3,7 +3,12 @@ export {GitNotice, type Notice} from './git-notice';
 export {mainActions, type PlaceAction, worktreeActions} from './place-actions';
 export {hasConflicts} from './place-format';
 export {PlaceActionsPicker} from './place-actions-picker';
-export {canNewWorktree, requestNewWorktree} from './new-worktree-request';
+export {
+  canManageWorktrees,
+  canNewWorktree,
+  requestManageWorktrees,
+  requestNewWorktree,
+} from './new-worktree-request';
 export {BotsSection} from './bots-section';
 export {Sidebar} from './sidebar';
 export {
@@ -25,6 +30,7 @@ export {SidebarResizeHandle} from './sidebar-resize-handle';
 export {
   fitSidebarWidth,
   useSidebarWidth,
+  useWindowHeight,
   useWindowWidth,
 } from './use-sidebar-width';
 export {cachedWorktreeStatus} from './use-worktree-status';

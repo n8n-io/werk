@@ -1,6 +1,7 @@
 import type {ThreadLog} from '../stores/workspace/thread-log';
 import type {DataBackend} from './backend';
 import type {BlobStore} from './blob-store';
+import type {ScratchpadStorage} from './scratchpad-storage';
 
 /**
  * Whole documents kept by name, such as settings and memory. A name is the document's path in the data folder
@@ -43,6 +44,8 @@ export interface Storage {
   threadLog: ThreadLog;
   documents: DocumentStore;
   logs: EntryLog;
+  /** Shared scratchpad / ledger storage (Postgres tables on `PgStorage`, JSON file or in-memory otherwise). */
+  scratchpad?: ScratchpadStorage;
   /** Optional remote blob store (e.g. GCS) mirroring thread attachments, previews, and subagent files. */
   blobs?: BlobStore;
   /** Lists sync tombstones (`kind`, `id`, `deletedAt`) recorded for deleted workspace records. */

@@ -10,15 +10,7 @@ import type {
   SessionInfo,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {
-  startTransition,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useOptimistic,
-  useRef,
-  useState,
-} from 'react';
+import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
 import {
@@ -49,7 +41,7 @@ import {onlyProgress, onlyStreams, TranscriptStore} from './transcript-store';
 /** How far behind the transcript the shell's copy may be when only subagents' progress changed. */
 const SHELL_LAG_MS = 250;
 
-/** How long a thread shown ahead of its session waits for main before asking for the session itself. */
+/** How long to wait for a navigation push before asking the host for the current state. */
 const OPEN_FALLBACK_MS = 3000;
 
 /** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
@@ -76,16 +68,7 @@ interface Callbacks {
 /** Loads settings, workspace and the open session, and keeps them in sync with pushes from main. */
 export function useAppState(callbacks: Callbacks) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [hostWorkspace, setWorkspace] = useState<Workspace | null>(null);
-  // Overview and Board share the same project and empty session. Switch between them without waiting for IPC.
-  const [workspace, showPage] = useOptimistic(
-    hostWorkspace,
-    (ws, {projectId, board}: {projectId: string; board: boolean}) =>
-      ws?.activeProjectId === projectId && (ws.overview || ws.board)
-        ? {...ws, board, overview: !board}
-        : ws,
-  );
-
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const retryBootstrapRef = useRef<(() => void) | null>(null);
@@ -534,6 +517,27 @@ export function useAppState(callbacks: Callbacks) {
       return cached;
     };
 
+    // Page requests can finish before the workspace pushes arrive. Consume the selections in order, but
+    // always show the last click, even when the user switched back before the first push arrived.
+    let pendingPages: {projectId: string; board: boolean}[] = [];
+    let pageFallback: ReturnType<typeof setTimeout> | undefined;
+
+    const showWorkspace = (ws: Workspace) => {
+      if (!pendingPages.length) return setWorkspace(ws);
+      if (
+        ws.activeProjectId !== pendingPages[0]?.projectId ||
+        !(ws.overview || ws.board)
+      )
+        pendingPages = [];
+      while (pendingPages[0]?.board === Boolean(ws.board)) pendingPages.shift();
+      const page = pendingPages.at(-1);
+      setWorkspace(
+        page && page.board !== Boolean(ws.board)
+          ? {...ws, board: page.board, overview: !page.board}
+          : ws,
+      );
+    };
+
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       const ws = lastWorkspace.current;
@@ -560,6 +564,8 @@ export function useAppState(callbacks: Callbacks) {
             spend: null,
             events: [],
             queued: [],
+            // The thread left behind's guess isn't this one's.
+            promptSuggestion: null,
           };
 
       if (info) setSession(info);
@@ -588,7 +594,7 @@ export function useAppState(callbacks: Callbacks) {
 
       setOpeningThread(cached ? null : id);
       lastWorkspace.current = placeOf;
-      setWorkspace(placeOf);
+      showWorkspace(placeOf);
       // A move from a blank new thread counts too: by the time its session comes, the thread is already the open one,
       // so it wouldn't read as navigated and a page over it (a new bot's) would stay.
       if (info && seenSession.current)
@@ -626,21 +632,44 @@ export function useAppState(callbacks: Callbacks) {
 
     const onProjectPage = (e: Event) => {
       cancelOpening();
-      const page = (e as CustomEvent<ProjectPageRequest>).detail;
+      const detail = (e as CustomEvent<ProjectPageRequest>).detail;
       const board = e.type === OPEN_BOARD_EVENT;
-      startTransition(async () => {
-        showPage({projectId: page.projectId, board});
+      const page = {projectId: detail.projectId, board};
+      const ws = lastWorkspace.current;
 
-        try {
-          await page.request;
-        } catch (err) {
+      if (ws?.activeProjectId === page.projectId && (ws.overview || ws.board)) {
+        pendingPages.push(page);
+        showWorkspace(ws);
+      } else pendingPages = [];
+
+      void detail.request.then(
+        () => {
+          if (disposed || pendingPages.at(-1) !== page) return;
+          // A missed push can fold several clicks into one update. Resync rather than waiting for a skipped page.
+          clearTimeout(pageFallback);
+          pageFallback = setTimeout(() => {
+            if (pendingPages.at(-1) !== page) return;
+            void host
+              .getWorkspace()
+              .then(current => {
+                if (disposed || pendingPages.at(-1) !== page) return;
+                pendingPages = [];
+                applyWorkspace(current);
+              })
+              .catch(() => {});
+          }, OPEN_FALLBACK_MS);
+        },
+        err => {
+          if (disposed) return;
+          pendingPages = pendingPages.filter(p => p !== page);
+          if (lastWorkspace.current) showWorkspace(lastWorkspace.current);
           showNotice({
             tone: 'error',
             title: board ? "Couldn't open Board" : "Couldn't open Overview",
             lines: [ipcErrorMessage(err)],
           });
-        }
-      });
+        },
+      );
     };
 
     window.addEventListener(OPEN_OVERVIEW_EVENT, onProjectPage);
@@ -687,7 +716,7 @@ export function useAppState(callbacks: Callbacks) {
       setSession(s => (s && s.threadId === spend.threadId ? {...s, spend} : s));
     });
 
-    const offWorkspace = host.onWorkspaceChanged(pushed => {
+    const applyWorkspace = (pushed: Workspace) => {
       // Unchanged threads and projects keep their objects, so their rows don't re-render; a push that changed nothing
       // renders nothing.
       // A push from before main switched to the thread being opened still names the old one as active; the thread
@@ -715,7 +744,7 @@ export function useAppState(callbacks: Callbacks) {
         ? shareStructure(lastWorkspace.current, adjusted)
         : adjusted;
 
-      if (next === lastWorkspace.current) return;
+      if (next === lastWorkspace.current) return showWorkspace(next);
       // Main marks a finished turn unread only when the user wasn't watching it; that's when to chime.
       const before = new Map(
         lastWorkspace.current?.threads.map(t => [t.id, t]),
@@ -759,9 +788,10 @@ export function useAppState(callbacks: Callbacks) {
       }
 
       lastWorkspace.current = next;
-      setWorkspace(next);
-    });
+      showWorkspace(next);
+    };
 
+    const offWorkspace = host.onWorkspaceChanged(applyWorkspace);
     const offSettings = host.onSettingsChanged(setSettings);
 
     return () => {
@@ -770,6 +800,7 @@ export function useAppState(callbacks: Callbacks) {
       skipBootstrapRef.current = null;
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
+      clearTimeout(pageFallback);
       window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
       window.removeEventListener(OPEN_OVERVIEW_EVENT, onProjectPage);
       window.removeEventListener(OPEN_BOARD_EVENT, onProjectPage);
@@ -783,7 +814,7 @@ export function useAppState(callbacks: Callbacks) {
       offBots();
       offSettings();
     };
-  }, [dispatch, showPage, store]);
+  }, [dispatch, store]);
 
   /**
    * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages

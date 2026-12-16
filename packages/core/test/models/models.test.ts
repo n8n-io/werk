@@ -221,7 +221,11 @@ test('resolveModel maps effort to provider options and explains missing keys', (
   assert.deepEqual(
     resolveModel(gpt, {providers: {openai: 'k'}}, {}).providerOptions,
     {
-      openai: {reasoningEffort: 'medium'},
+      openai: {
+        store: false,
+        reasoningEffort: 'medium',
+        forceReasoning: true,
+      },
     },
   );
 
@@ -231,7 +235,11 @@ test('resolveModel maps effort to provider options and explains missing keys', (
   assert.deepEqual(
     resolveModel({...gpt, effort: 'bogus'}, {model: 'k'}, {}).providerOptions,
     {
-      openai: {reasoningEffort: 'medium'},
+      openai: {
+        store: false,
+        reasoningEffort: 'medium',
+        forceReasoning: true,
+      },
     },
   );
 });

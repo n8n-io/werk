@@ -6,6 +6,31 @@ import {memoryStorage} from '../src/data/memory-storage';
 import {todoHandlers} from '../src/handlers/todo-handlers';
 import {TodoService} from '../src/todos/todo-service';
 
+function githubRow(id: number, repo: string, num: number, title: string) {
+  const kind = id < 200 ? 'pull' : 'issues';
+
+  return {
+    id,
+    number: num,
+    title,
+    state: 'open',
+    html_url: `https://github.com/${repo}/${kind}/${num}`,
+    repository_url: `https://api.github.com/repos/${repo}`,
+  };
+}
+
+// What each GitHub search returns, keyed by the exact query the adapter sends.
+const GITHUB_RESULTS: Record<string, unknown[]> = {
+  'is:open is:pr review-requested:@me': [
+    githubRow(101, 'n8n-io/n8n', 10, 'Review me'),
+    githubRow(102, 'n8n-io/n8n-docs', 11, 'Team review'),
+  ],
+  'is:open is:pr assignee:@me': [githubRow(101, 'n8n-io/n8n', 10, 'Review me')],
+  'is:open is:issue assignee:@me': [
+    githubRow(201, 'n8n-io/other', 10, 'Assigned issue'),
+  ],
+};
+
 function makeMockCtx() {
   const storage = memoryStorage();
   const pushes: Array<{name: string; payload: unknown}> = [];
@@ -72,6 +97,15 @@ function makeMockCtx() {
           };
         }
 
+        if (name === 'github') {
+          return {
+            name: 'github',
+            state: 'connected',
+            signedIn: true,
+            tools: [{name: 'search_issues'}, {name: 'search_pull_requests'}],
+          };
+        }
+
         return undefined;
       },
       async callToolRaw(
@@ -110,6 +144,18 @@ function makeMockCtx() {
           (tool === 'save_issue' || tool === 'save_comment')
         ) {
           return {ok: true, text: '{}'};
+        }
+
+        if (server === 'github') {
+          const query = String(args.query);
+          const items = Object.entries(GITHUB_RESULTS)
+            .filter(([q]) => q === query)
+            .flatMap(([, rows]) => rows);
+
+          return {
+            ok: true,
+            text: JSON.stringify({total_count: items.length, items}),
+          };
         }
 
         return {ok: false, text: '', error: 'not connected'};
@@ -280,6 +326,163 @@ describe('TodoService', () => {
     assert.ok(
       mcpCalls.some(c => c.server === 'linear' && c.tool === 'save_comment'),
     );
+  });
+
+  it('syncs GitHub review requests plus assigned PRs and issues, without duplicates', async () => {
+    const {ctx, mcpCalls} = makeMockCtx();
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    const settle = async () => {
+      while (svc.snapshot().syncing) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    };
+
+    await svc.updateSource({id: 'github', enabled: true});
+    await settle();
+
+    const calls = mcpCalls.filter(c => c.server === 'github');
+    assert.deepEqual(
+      calls.map(c => [c.tool, c.args.query]),
+      [
+        ['search_pull_requests', 'is:open is:pr review-requested:@me'],
+        ['search_pull_requests', 'is:open is:pr assignee:@me'],
+        ['search_issues', 'is:open is:issue assignee:@me'],
+      ],
+    );
+
+    const keys = svc
+      .snapshot()
+      .tasks.filter(t => t.source === 'github')
+      .map(t => t.key)
+      .sort();
+
+    // The PR that's both assigned and waiting on review shows once; same-numbered items in
+    // different repos stay apart.
+    assert.deepEqual(keys, [
+      'n8n-io/n8n#10',
+      'n8n-io/n8n-docs#11',
+      'n8n-io/other#10',
+    ]);
+
+    // "Assigned only" drops the review search.
+    mcpCalls.length = 0;
+    await svc.updateSource({id: 'github', scope: 'assigned-to-me'});
+    await svc.sync('github');
+    assert.deepEqual(
+      mcpCalls.map(c => c.args.query),
+      ['is:open is:pr assignee:@me', 'is:open is:issue assignee:@me'],
+    );
+
+    assert.equal(
+      svc.snapshot().tasks.filter(t => t.source === 'github').length,
+      2,
+    );
+  });
+
+  it('migrates legacy github:<number> overlays to global ids on sync', async () => {
+    const {ctx, threads} = makeMockCtx();
+
+    threads.set('thread-old', {
+      id: 'thread-old',
+      projectId: 'proj-a',
+      title: '#10: Review me',
+      worktreeId: null,
+      placement: 'local',
+      updatedAt: 1,
+    });
+
+    await ctx.storage.documents.write(
+      'todos.json',
+      JSON.stringify({
+        version: 1,
+        localTasks: [],
+        sources: {github: {id: 'github', enabled: true}},
+        remoteCache: {
+          github: [
+            {
+              externalId: '10',
+              key: '#10',
+              url: 'https://github.com/n8n-io/n8n/pull/10',
+              title: 'Review me',
+              completed: false,
+              updatedAt: 1,
+            },
+            {
+              externalId: '11',
+              key: '#11',
+              url: 'https://github.com/acme/closed-repo/pull/11',
+              title: 'Closed elsewhere',
+              completed: false,
+              updatedAt: 1,
+            },
+          ],
+        },
+        overlays: {
+          'github:10': {
+            dismissed: true,
+            linkedThreadId: 'thread-old',
+            plannedFor: 'today',
+            projectId: 'proj-a',
+            checklist: [{id: 'c1', text: 'Check tests', done: true}],
+          },
+          'github:11': {
+            dismissed: true,
+            plannedFor: 'tomorrow',
+          },
+        },
+      }),
+    );
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+    await svc.sync('github');
+
+    const tasks = svc.snapshot().tasks.filter(t => t.source === 'github');
+    const reviewMe = tasks.find(t => t.id === 'github:101');
+    const teamReview = tasks.find(t => t.id === 'github:102');
+    const otherTen = tasks.find(t => t.id === 'github:201');
+
+    // Disambiguated by cached URL when two repos share #10.
+    assert.ok(reviewMe);
+    assert.equal(reviewMe.dismissed, true);
+    assert.equal(reviewMe.linkedThreadId, 'thread-old');
+    assert.equal(reviewMe.plannedFor, 'today');
+    assert.equal(reviewMe.projectId, 'proj-a');
+    assert.deepEqual(reviewMe.checklist, [
+      {id: 'c1', text: 'Check tests', done: true},
+    ]);
+
+    // The other repo's #10 does not inherit n8n-io/n8n#10's overlay.
+    assert.ok(otherTen);
+    assert.equal(otherTen.dismissed, false);
+    assert.equal(otherTen.linkedThreadId, null);
+    assert.equal(otherTen.plannedFor, null);
+
+    // URL mismatch for #11 does not attach to n8n-io/n8n-docs#11 even though it is the only #11.
+    assert.ok(teamReview);
+    assert.equal(teamReview.dismissed, false);
+    assert.equal(teamReview.plannedFor, null);
+
+    // Both migrated and unmatched legacy github:<number> keys are removed from persisted state.
+    const saved = JSON.parse(
+      (await ctx.storage.documents.read('todos.json')) ?? '{}',
+    ) as {overlays: Record<string, unknown>};
+
+    assert.equal(saved.overlays['github:10'], undefined);
+    assert.equal(saved.overlays['github:11'], undefined);
+    assert.ok(saved.overlays['github:101']);
+    assert.equal(saved.overlays['github:102'], undefined);
+
+    // A subsequent sync does not re-run migration or attach any overlay to #11.
+    await svc.sync('github');
+    const teamReviewAfter = svc
+      .snapshot()
+      .tasks.find(t => t.id === 'github:102');
+
+    assert.equal(teamReviewAfter?.dismissed, false);
+    assert.equal(teamReviewAfter?.plannedFor, null);
   });
 
   it('runs a task in Loop, locks inline workspace switching, and supports move/new-thread/unlink', async () => {

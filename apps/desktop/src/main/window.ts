@@ -42,6 +42,22 @@ export function isRendererUrl(url: string): boolean {
   return url.startsWith(pathToFileURL(join(__dirname, '../renderer/')).href);
 }
 
+/** Permissions Loop's own renderer pages may request. Everything else (and any other origin) is denied. */
+const RENDERER_PERMISSIONS = new Set([
+  'clipboard-sanitized-write',
+  'clipboard-read',
+  'fullscreen',
+  'media',
+]);
+
+/** Whether a permission request on the main window's session should be granted. */
+export function allowRendererPermission(
+  permission: string,
+  requestingUrl: string,
+): boolean {
+  return RENDERER_PERMISSIONS.has(permission) && isRendererUrl(requestingUrl);
+}
+
 /** Local files a link may open: ones that only get viewed. Scripts, apps and anything executable stay blocked. */
 const VIEWABLE = new Set(
   '.html .htm .pdf .png .jpg .jpeg .gif .webp .svg .txt .md .csv .json'.split(
@@ -133,17 +149,14 @@ export class MainWindow {
       },
     });
 
-    // Allow microphone access for Loop's own renderer page (realtime voice control); deny other origins.
+    // Only Loop's main page may use clipboard, fullscreen and voice control, not embedded previews or subframes.
     win.webContents.session.setPermissionRequestHandler(
-      (webContents, permission, callback) => {
-        if (permission === 'media' && isRendererUrl(webContents.getURL())) {
-          callback(true);
-
-          return;
-        }
-
-        callback(false);
-      },
+      (webContents, permission, callback, details) =>
+        callback(
+          webContents === this.win?.webContents &&
+            details.isMainFrame &&
+            allowRendererPermission(permission, details.requestingUrl),
+        ),
     );
 
     // Web links not handled by the renderer open in the system browser.

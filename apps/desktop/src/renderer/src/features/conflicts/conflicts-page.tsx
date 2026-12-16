@@ -1,8 +1,10 @@
 import type {
   ConflictCheckout,
   ConflictFile,
+  ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
+  ArrowUpRightIcon,
   CheckIcon,
   GitMergeIcon,
   LoaderIcon,
@@ -74,12 +76,20 @@ const OPERATION = {merge: 'merge', rebase: 'rebase'} as const;
 export function ConflictsPage({
   conflicts,
   running,
+  resolving = false,
+  otherThread = null,
+  onOpenOtherThread,
   onAskAgent,
   onClose,
 }: {
   conflicts: ConflictsApi;
   /** The agent is mid-turn here, so files can't be changed under it. */
   running: boolean;
+  /** True when the open thread's active turn is resolving these conflicts. */
+  resolving?: boolean;
+  /** Another thread actively running or waiting in the same checkout. */
+  otherThread?: Pick<ThreadSummary, 'id' | 'title' | 'status'> | null;
+  onOpenOtherThread?: (id: string) => void;
   onAskAgent: () => void;
   onClose: () => void;
 }) {
@@ -88,7 +98,8 @@ export function ConflictsPage({
   const operation = checkouts.find(c => c.operation)?.operation ?? null;
   const verb = operation ? OPERATION[operation] : null;
   const many = checkouts.length > 1;
-  const locked = busy || running;
+  const checkoutBusy = running || otherThread !== null;
+  const locked = busy || checkoutBusy;
 
   const finish = async () => {
     if (await act(place => host.finishConflicts(place))) onClose();
@@ -127,8 +138,8 @@ export function ConflictsPage({
             size="sm"
             disabled={locked}
             title={
-              running
-                ? 'The agent is working'
+              checkoutBusy
+                ? 'An agent is working in this checkout'
                 : 'Ask the agent to resolve the conflicts in this thread'
             }
             onClick={onAskAgent}
@@ -158,11 +169,26 @@ export function ConflictsPage({
 
       <div className="flex flex-col gap-4 px-4 pb-4">
         {error && <p className={ERROR_BANNER}>{error}</p>}
-        {running && (
-          <p className="rounded-(--radius-control) border border-hairline bg-surface px-3 py-2 type-small text-muted-ink">
-            The agent is working in this checkout. Files can be resolved here
-            once it stops.
-          </p>
+        {checkoutBusy && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-hairline bg-surface px-3 py-2 type-small text-muted-ink">
+            <span>
+              {running && resolving
+                ? 'The agent is resolving these conflicts. Files can be resolved here once it stops.'
+                : running
+                  ? 'The agent is working in this checkout. Files can be resolved here once it stops.'
+                  : `"${otherThread?.title.trim() || 'Another thread'}" is ${otherThread?.status === 'waiting' ? 'waiting for your input' : 'working'} in this checkout. Files can be resolved here once it stops.`}
+            </span>
+            {!running && otherThread && onOpenOtherThread && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenOtherThread(otherThread.id)}
+              >
+                Open thread
+                <ArrowUpRightIcon size={13} />
+              </Button>
+            )}
+          </div>
         )}
         {state && checkouts.length === 0 && (
           <div className="flex flex-col items-center gap-2 rounded-(--radius-card) border border-dashed border-hairline py-16 text-center text-muted-ink">

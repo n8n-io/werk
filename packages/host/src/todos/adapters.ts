@@ -580,58 +580,112 @@ const notionAdapter: TodoAdapter = {
   },
 };
 
+interface GithubSearch {
+  kind: 'issue' | 'pr';
+  query: string;
+}
+
+/**
+ * The searches behind each GitHub scope. GitHub's MCP server scopes `search_issues` to issues and
+ * `search_pull_requests` to pull requests, so issues and PRs need separate searches.
+ * `review-requested:@me` also matches PRs that request a review from one of the user's teams.
+ */
+function githubSearches(scope: string | undefined): GithubSearch[] {
+  const assigned: GithubSearch[] = [
+    {kind: 'pr', query: 'is:open is:pr assignee:@me'},
+    {kind: 'issue', query: 'is:open is:issue assignee:@me'},
+  ];
+
+  if (scope === 'assigned-to-me') return assigned;
+
+  return [
+    {kind: 'pr', query: 'is:open is:pr review-requested:@me'},
+    ...assigned,
+  ];
+}
+
+/** `owner/repo` from a search result's `repository_url` or `html_url`. */
+function githubRepo(r: Record<string, unknown>): string | undefined {
+  const api = asString(r.repository_url)?.match(/\/repos\/([^/]+\/[^/]+)$/);
+  if (api?.[1]) return api[1];
+  const web = asString(r.html_url)?.match(
+    /github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\//,
+  );
+
+  return web?.[1];
+}
+
+function githubRecord(row: unknown, now: number): RemoteTodoRecord | undefined {
+  const r = asRecord(row);
+  if (!r) return undefined;
+  const title = asString(r.title);
+  const num = typeof r.number === 'number' ? r.number : undefined;
+  const key = num === undefined ? undefined : `${githubRepo(r) ?? ''}#${num}`;
+
+  // Search results carry a numeric id that's unique across repos; a bare number isn't.
+  const externalId =
+    typeof r.id === 'number' ? String(r.id) : (asString(r.id) ?? key);
+
+  if (!externalId || !title) return undefined;
+
+  return {
+    externalId,
+    key,
+    url: asString(r.html_url) ?? asString(r.url),
+    title,
+    notes: asString(r.body),
+    completed: asString(r.state) === 'closed',
+    updatedAt: now,
+  };
+}
+
 const githubAdapter: TodoAdapter = {
   id: 'github',
   connectionState: mcp => mcpConnectionState(mcp, 'github'),
   async sync(mcp, config) {
     const server = config.mcpServer ?? 'github';
-    const tool =
-      pickTool(mcp, server, [
-        'search_issues',
-        'list_issues',
-        'search_pull_requests',
-      ]) ?? 'search_issues';
+    const issueTool =
+      pickTool(mcp, server, ['search_issues']) ?? 'search_issues';
 
-    const q =
-      config.scope === 'assigned-to-me'
-        ? 'is:open assignee:@me'
-        : 'is:open involves:@me';
+    // Older servers have no search_pull_requests; their search_issues takes `is:pr` as-is.
+    const prTool = pickTool(mcp, server, ['search_pull_requests']) ?? issueTool;
 
-    const res = await mcp.callToolRaw(server, tool, {q, query: q, perPage: 30});
+    const results = await Promise.all(
+      githubSearches(config.scope).map(({kind, query}) =>
+        mcp.callToolRaw(server, kind === 'pr' ? prTool : issueTool, {
+          q: query,
+          query,
+          perPage: 30,
+        }),
+      ),
+    );
 
-    if (!res.ok) {
+    // Keep the last good list rather than showing a partial one when any search fails.
+    const failed = results.find(res => !res.ok);
+
+    if (failed) {
       return {
         items: [],
-        connectionState: res.needsAuth ? 'needs-auth' : 'error',
-        error: res.error,
+        connectionState: failed.needsAuth ? 'needs-auth' : 'error',
+        error: failed.error,
       };
     }
 
-    const parsed = parseJsonLoose(res.text, res.structuredContent);
-    const rows = extractArray(parsed, ['items', 'issues', 'pull_requests']);
     const now = Date.now();
     const items: RemoteTodoRecord[] = [];
+    const seen = new Set<string>();
 
-    for (const row of rows) {
-      const r = asRecord(row);
-      if (!r) continue;
-      const externalId =
-        asString(r.id) ??
-        (typeof r.number === 'number' ? String(r.number) : undefined);
+    for (const res of results) {
+      const parsed = parseJsonLoose(res.text, res.structuredContent);
+      const rows = extractArray(parsed, ['items', 'issues', 'pull_requests']);
 
-      const title = asString(r.title);
-      if (!externalId || !title) continue;
-      const num = typeof r.number === 'number' ? `#${r.number}` : undefined;
-
-      items.push({
-        externalId,
-        key: num,
-        url: asString(r.html_url) ?? asString(r.url),
-        title,
-        notes: asString(r.body),
-        completed: asString(r.state) === 'closed',
-        updatedAt: now,
-      });
+      for (const row of rows) {
+        const rec = githubRecord(row, now);
+        // A PR can be both assigned to the user and waiting on their review.
+        if (!rec || seen.has(rec.externalId)) continue;
+        seen.add(rec.externalId);
+        items.push(rec);
+      }
     }
 
     return {items, connectionState: 'connected'};

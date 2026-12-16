@@ -27,6 +27,7 @@ import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
 import {keptDrafts, onResetDraft} from './kept-drafts';
+import {keepSentPast, shownPromptSuggestion} from './prompt-suggestion';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import type {Attachments, PendingAttachment} from './use-attachments';
 import {parseBtw} from './use-btw';
@@ -178,7 +179,10 @@ export function Composer({
   tray,
   comments = 0,
   onComposingChange,
+  suggestion = null,
 }: {
+  /** The agent's guess at the next message, offered in the box while it's idle and empty; Tab puts it in. */
+  suggestion?: string | null;
   /** Inside the box above the text, e.g. the thread's comments waiting to go out. */
   tray?: React.ReactNode;
   /** How many comments wait in the tray: the box can send with no text, which is then their note. */
@@ -359,6 +363,22 @@ export function Composer({
     return () => window.removeEventListener('keydown', onKey);
   }, [disabled, focused, setFocused]);
 
+  // The suggestion the user sent past stays hidden until the host's push that clears it arrives.
+  const [sentPast, setSentPast] = useState<string | null>(null);
+  // Once the host has cleared it, the next guess shows even when it says the same thing.
+  const keptSentPast = keepSentPast(sentPast, suggestion);
+  if (keptSentPast !== sentPast) setSentPast(keptSentPast);
+  const shownSuggestion = shownPromptSuggestion({
+    suggestion,
+    text,
+    attachments: attachments.items.length,
+    comments,
+    running,
+    sending,
+    disabled,
+    dismissed: keptSentPast,
+  });
+
   const submit = () => {
     if (!canSend || disabled) return;
 
@@ -371,6 +391,7 @@ export function Composer({
     }
 
     if (running && !onQueue) return;
+    setSentPast(suggestion);
     if (running) onQueue?.(text.trim(), attachments.items);
     else onSend(text.trim(), attachments.items);
     input.current?.set([]);
@@ -418,8 +439,10 @@ export function Composer({
       initial={segments}
       autoFocus={focusOnMount || fill}
       disabled={disabled}
+      suggestion={shownSuggestion}
       placeholder={
-        disabled
+        shownSuggestion ??
+        (disabled
           ? 'Starting the agent…'
           : comments > 0
             ? 'Add a note for these comments…'
@@ -429,7 +452,7 @@ export function Composer({
                 ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
                 : queueing
                   ? mode.placeholder
-                  : placeholder
+                  : placeholder)
       }
       onChange={onInputChange}
       onSubmit={submit}
