@@ -41,9 +41,6 @@ importers:
 
   apps/cli:
     dependencies:
-      '@electric-sql/pglite':
-        specifier: 0.5.17
-        version: 0.5.17
       '@n8n-loop/host':
         specifier: workspace:*
         version: link:../../packages/host
