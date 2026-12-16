@@ -375,6 +375,7 @@ test('explicitly allowed stdio write receives only the mapped token', async t =>
       args: [
         fileURLToPath(new URL('./ephemeral-stdio.mjs', import.meta.url)),
         log,
+        '--disconnect',
       ],
       env: {TOKEN: '${LOOP_MCP_TOKEN}'},
       required: true,
@@ -391,4 +392,6 @@ test('explicitly allowed stdio write receives only the mapped token', async t =>
   });
 
   assert.match(f.requests.at(-1) ?? '', /update-confirmed/);
+  // The required server exited after the call. Export still needs the context page.
+  assert.ok(unzipSync(readFileSync(f.session))['context/thread-context.json']);
 });

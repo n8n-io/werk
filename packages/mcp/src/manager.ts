@@ -630,7 +630,14 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         };
 
         if (access) {
-          const allowed = readOnly || (policy === 'yolo' && !parentPolicy);
+          if (!readOnly && parentPolicy)
+            return {
+              decision: 'deny',
+              readOnly,
+              action,
+              refusal: 'Subagents cannot call run-scoped MCP write tools.',
+            };
+          const allowed = readOnly || policy === 'yolo';
           if (allowed && !readOnly) access.writes.add(action);
 
           return {decision: allowed ? 'allow' : 'deny', readOnly, action};

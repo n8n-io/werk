@@ -109,10 +109,9 @@ test('late tools, scripts, subagents, raw calls and replayed approvals cannot ex
   assert.equal((await callTool(conn, 'late', {}, signal)).ok, false);
   assert.equal((await write.run({}, ctx)).ok, false);
   const approve = write.policy.approval!;
-  assert.equal(
-    (await approve({}, {...policy, parentPolicy: 'yolo'}))?.decision,
-    'deny',
-  );
+  const denied = await approve({}, {...policy, parentPolicy: 'yolo'});
+  assert.equal(denied?.decision, 'deny');
+  assert.match(denied?.refusal ?? '', /Subagents cannot call/);
 
   assert.equal(
     (await approve({}, {...policy, policy: 'read-only'}))?.decision,

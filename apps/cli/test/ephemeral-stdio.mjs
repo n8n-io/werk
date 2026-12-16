@@ -45,4 +45,5 @@ for await (const line of createInterface({input: process.stdin})) {
   }
 
   console.log(JSON.stringify({jsonrpc: '2.0', id, result}));
+  if (method === 'tools/call' && process.argv.includes('--disconnect')) break;
 }

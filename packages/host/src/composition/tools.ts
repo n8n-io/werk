@@ -107,7 +107,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
     };
 
-    env.runMcp?.assertReady();
+    // Context previews and exports must still work after cancellation or disconnect.
+    if (!opts?.noWait) env.runMcp?.assertReady();
     const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
       env.runMcp?.provider ??

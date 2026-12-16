@@ -275,7 +275,9 @@ export class ApprovalFlow {
         refused: {
           summary: byRule
             ? 'Blocked by a deny rule'
-            : 'Blocked by read-only policy',
+            : gate.refusal && opts.policy !== 'read-only'
+              ? 'Action not allowed'
+              : 'Blocked by read-only policy',
           reason: byRule
             ? "The user's saved permission rules don't allow this action."
             : (gate.refusal ??
