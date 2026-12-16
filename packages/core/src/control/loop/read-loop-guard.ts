@@ -179,6 +179,15 @@ export class ReadLoopGuard {
 
     if (!this.repeatWarned && count >= this.opts.warnAfterCallRepeats) {
       this.repeatWarned = true;
+
+      if (calls.length === 1 && firstCall?.meta?.scriptRead) {
+        return {
+          kind: 'warn',
+          message:
+            'This script has read the same file content again. Stop repeating this read. Use the previous result, read a different part of the file, or reply to the user. The turn will pause if you continue.',
+        };
+      }
+
       const message = isNoop
         ? `You have made ${this.noopEditStreak} consecutive no-op edits where old_string and new_string were identical. Stop repeating edits that change nothing, inspect the current file state, and either make a real change or reply to the user. The turn will pause for the user if this continues.`
         : `You have repeated ${toolLabel} ${this.repeatCallStreak + 1} times in a row with the same inputs. Stop repeating the same call and either try a different approach or reply to the user. The turn will pause for the user if this continues.`;
@@ -345,5 +354,8 @@ function isNoopEdit(call: StepCall): boolean {
 }
 
 function stepSignature(calls: readonly StepCall[]): string {
-  return `[${calls.map(c => `[${JSON.stringify(c.tool)},${canonicalStringify(c.input)}]`).join(',')}]`;
+  // A new title can repeat a read. The same script can use state to read the next page.
+  return canonicalStringify(
+    calls.map(({tool, input, meta}) => [tool, meta?.scriptRead ?? input]),
+  );
 }

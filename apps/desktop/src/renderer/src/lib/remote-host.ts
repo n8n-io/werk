@@ -71,6 +71,7 @@ export function remoteHost({
       emit('mcpChanged', undefined);
       emit('botsChanged', undefined);
       emit('todosChanged', undefined);
+      emit('scratchpadChanged', {});
       onReconnect?.();
     },
   });

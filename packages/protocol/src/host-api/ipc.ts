@@ -15,6 +15,15 @@ import {
   MemoryQuery,
   type MemoryRevision,
   MemoryScope,
+  ScratchpadAppendEntryInput,
+  type ScratchpadChangedEvent,
+  type ScratchpadEntry,
+  ScratchpadEntryKey,
+  type ScratchpadPad,
+  ScratchpadPadId,
+  ScratchpadReadQuery,
+  ScratchpadUpsertEntryInput,
+  ScratchpadUpsertPadInput,
   SettingsRequest,
   SkillOpen,
   SkillsQuery,
@@ -210,6 +219,13 @@ const BrowserId = z
 const FIND_MAX = 1000;
 
 const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
+
+/**
+ * When the desktop app stops the computer from going to sleep on its own: never, while an agent is working (a turn is
+ * running in some thread), or for as long as the app runs. The screen still turns off and locks either way.
+ */
+export const KeepAwakeMode = z.enum(['off', 'agents', 'always']);
+export type KeepAwakeMode = z.infer<typeof KeepAwakeMode>;
 
 /** macOS / OS microphone permission status for realtime voice control. */
 export type VoiceMicStatus =
@@ -1039,6 +1055,10 @@ export const invokes = {
   fullDiskAccessStatus: returns<boolean>()(none),
   /** macOS only: opens System Settings to Privacy & Security > Full Disk Access. */
   openFullDiskAccessSettings: returns()(none),
+  /** When this computer is kept from sleeping, and whether it is right now. */
+  keepAwake: returns<KeepAwakeState>()(none),
+  /** Chooses when this computer is kept from sleeping; saved on this computer only. */
+  setKeepAwake: returns<KeepAwakeState>()(z.tuple([KeepAwakeMode])),
   /** TCP ports in LISTEN state on this machine, for the checkout's Ports tab. */
   listPorts: returns<ListeningPort[]>()(z.tuple([Place])),
   /** Sends SIGTERM to a port's process; refused unless the host still sees it listening and owned by the place. */
@@ -1173,6 +1193,24 @@ export const invokes = {
   enableBoard: returns<EnableBoardResult>()(z.tuple([EnableBoardInput])),
   /** Deletes a project's board, removes its threads from the board, and deletes its board-only stage bots. */
   deleteBoard: returns<DeleteBoardResult>()(z.tuple([DeleteBoardInput])),
+  listScratchpadPads: returns<ScratchpadPad[]>()(none),
+  getScratchpadPad: returns<ScratchpadPad | null>()(z.tuple([ScratchpadPadId])),
+  upsertScratchpadPad: returns<ScratchpadPad>()(
+    z.tuple([ScratchpadUpsertPadInput]),
+  ),
+  deleteScratchpadPad: returns<boolean>()(z.tuple([ScratchpadPadId])),
+  readScratchpadEntries: returns<ScratchpadEntry[]>()(
+    z.tuple([ScratchpadReadQuery]),
+  ),
+  upsertScratchpadEntry: returns<ScratchpadEntry>()(
+    z.tuple([ScratchpadUpsertEntryInput]),
+  ),
+  appendScratchpadEntry: returns<ScratchpadEntry>()(
+    z.tuple([ScratchpadAppendEntryInput]),
+  ),
+  deleteScratchpadEntry: returns<boolean>()(
+    z.tuple([ScratchpadPadId, ScratchpadEntryKey]),
+  ),
   /** Returns the current unified tasks snapshot (tasks + source statuses). */
   todosSnapshot: returns<TodosSnapshot>()(none),
   /** Syncs enabled external task sources (or one specific source) and returns the fresh snapshot. */
@@ -1249,6 +1287,7 @@ export interface Pushes {
   checkoutChanged: null;
   /** Long-term memory or its pending changes changed; Memory views should fetch again. */
   memoryChanged: null;
+  scratchpadChanged: ScratchpadChangedEvent;
   /** A view-state value changed from another window or device. */
   viewStateChanged: {key: string; value: unknown};
   /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
@@ -1305,6 +1344,8 @@ export interface Pushes {
   findEditor: FindEditorCommand;
   /** An update check started, found something, made progress, finished downloading or failed. */
   updateChanged: UpdateState;
+  /** The keep-awake choice changed, or the computer started or stopped being kept awake. */
+  keepAwakeChanged: KeepAwakeState;
   /** A theme in the themes folder was added, edited or removed; theme lists should fetch again. */
   themesChanged: null;
   /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
@@ -1365,6 +1406,13 @@ export interface UpdateState {
   error?: string;
   /** The latest published releases, newest first (at most 5); refreshed on every check. Absent until fetched. */
   releases?: ReleaseInfo[];
+}
+
+/** When the desktop app keeps this computer from sleeping (`KeepAwakeMode`), and whether it's doing so now. */
+export interface KeepAwakeState {
+  mode: KeepAwakeMode;
+  /** Kept awake right now: the mode is `always`, or it's `agents` and an agent is working. */
+  active: boolean;
 }
 
 /** A published release of the app and its notes (Markdown). */

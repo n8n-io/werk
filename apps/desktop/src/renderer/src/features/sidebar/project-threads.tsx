@@ -17,11 +17,14 @@ import {dismissNotice, showNotice} from '@/lib/notify';
 import type {Place} from '@/lib/places';
 
 import {GitNotice} from './git-notice';
-import {ImportWorktreesDialog} from './import-worktrees-dialog';
 import {setSwitchable, useMachineSide} from './machine-side';
+import {ManageWorktreesDialog} from './manage-worktrees-dialog';
 import {MoreFewer} from './more-fewer';
 import {NewWorktreeDialog} from './new-worktree-dialog';
-import {registerNewWorktree} from './new-worktree-request';
+import {
+  registerManageWorktrees,
+  registerNewWorktree,
+} from './new-worktree-request';
 import {
   CloudSetupPlace,
   type Creating,
@@ -172,8 +175,8 @@ export function ProjectThreads({
   const [creating, setCreating] = useState<Creating[]>([]);
   /** Worktrees on disk the sidebar doesn't have, read again whenever the project's worktrees or git state change. */
   const [outside, setOutside] = useState<OutsideWorktree[]>([]);
-  const [importing, setImporting] = useState(false);
-  const outsideOn = open && !cloudHome && localStatus?.git === true;
+  const [managing, setManaging] = useState<'outside' | 'in-loop' | null>(null);
+  const outsideOn = !cloudHome && localStatus?.git === true;
   const tracked = project.worktrees.length;
 
   useEffect(() => {
@@ -235,6 +238,22 @@ export function ProjectThreads({
       setNaming(targetPlacement);
     });
   }, [project.id, canWorktree, targetPlacement]);
+
+  const canManage =
+    canWorktree ||
+    project.worktrees.some(w => (w.placement ?? 'local') === targetPlacement);
+
+  useEffect(() => {
+    if (!canManage) return;
+
+    return registerManageWorktrees(project.id, () => {
+      setManaging(
+        targetPlacement === 'local' && outside.length > 0
+          ? 'outside'
+          : 'in-loop',
+      );
+    });
+  }, [project.id, canManage, targetPlacement, outside.length]);
 
   /**
    * Makes a worktree behind the scenes. Its row appears where it will land, saying it's being made, and a notice says
@@ -386,8 +405,41 @@ export function ProjectThreads({
     />
   );
 
-  // A folded project still opens its dialog when the palette asks for it.
-  if (!open) return newWorktree;
+  const manageWorktrees = managing && (
+    <ManageWorktreesDialog
+      project={project}
+      placement={targetPlacement}
+      threads={threads}
+      status={targetPlacement === 'cloud' ? cloudStatus : localStatus}
+      prs={targetPlacement === 'cloud' ? cloudPrs : localPrs}
+      found={targetPlacement === 'local' ? outside : []}
+      initialTab={managing}
+      onClose={() => setManaging(null)}
+      onImport={importWorktrees}
+      onDeleteOutside={deleteOutsideWorktrees}
+      onRemoveWorktree={(id, force) =>
+        removeWorktree(id, targetPlacement, force)
+      }
+      onOpenWorktree={id => void git.goTo(id)}
+      onNewWorktree={
+        canWorktree
+          ? () => {
+              setManaging(null);
+              setNaming(targetPlacement);
+            }
+          : undefined
+      }
+    />
+  );
+
+  // A folded project still opens its dialogs when the palette asks for them.
+  if (!open)
+    return (
+      <>
+        {newWorktree}
+        {manageWorktrees}
+      </>
+    );
 
   /** The project's first bound folder: Local's path, where its terminal opens. */
   const folder =
@@ -426,7 +478,7 @@ export function ProjectThreads({
     onCreateWorktree: input => createWorktree(input),
     onRemoveWorktree: removeWorktree,
     outsideCount: outsideOn ? outside.length : 0,
-    onImportWorktrees: () => setImporting(true),
+    onImportWorktrees: () => setManaging('outside'),
   };
 
   const tree = (pl: Placement) => (
@@ -538,14 +590,7 @@ export function ProjectThreads({
 
       {newWorktree}
 
-      {importing && (
-        <ImportWorktreesDialog
-          found={outside}
-          onClose={() => setImporting(false)}
-          onImport={importWorktrees}
-          onDelete={deleteOutsideWorktrees}
-        />
-      )}
+      {manageWorktrees}
 
       {notice && (
         <GitNotice

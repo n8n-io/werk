@@ -120,8 +120,8 @@ export class OAuthProvider implements OAuthClientProvider {
   readonly stateValue = randomBytes(16).toString('hex');
 
   constructor(
-    private readonly store: AuthStore,
-    private readonly key: string,
+    readonly store: AuthStore,
+    readonly key: string,
     private readonly redirect: string,
     private readonly onAuthorize?: (url: URL) => void,
     private readonly preset?: PresetClient,
@@ -211,10 +211,20 @@ export class OAuthProvider implements OAuthClientProvider {
     scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery',
   ): void {
     const saved = this.load();
-    if (scope === 'all') this.store.set(this.key, null);
+
+    if (scope === 'all') {
+      this.store.set(this.key, null);
+      clearRefreshCache(this.store, this.key);
+    }
+
     // A preset client can't be registered again: a rejected one needs a new sign-in file, not a new registration.
     if (scope === 'client' && !this.preset) this.save({tokens: saved.tokens});
-    if (scope === 'tokens') this.save({...saved, tokens: undefined});
+
+    if (scope === 'tokens') {
+      this.save({...saved, tokens: undefined});
+      clearRefreshCache(this.store, this.key);
+    }
+
     if (scope === 'verifier') this.verifier = '';
   }
 
@@ -296,6 +306,287 @@ export function tokenProxyFetch(
     }
 
     return baseFetch(input, init);
+  };
+}
+
+const REFRESH_REUSE_WINDOW_MS = 10_000;
+
+interface ResponseSnapshot {
+  status: number;
+  statusText: string;
+  headers: [string, string][];
+  body: string;
+  ok: boolean;
+  accessToken?: string;
+}
+
+interface RefreshSlot {
+  inFlight?: {
+    refreshToken: string;
+    promise: Promise<ResponseSnapshot>;
+  };
+  last?: {
+    refreshToken: string;
+    accessToken?: string;
+    snapshot: ResponseSnapshot;
+    at: number;
+  };
+}
+
+const refreshSlots = new WeakMap<AuthStore, Map<string, RefreshSlot>>();
+
+function slotFor(store: AuthStore, key: string): RefreshSlot {
+  let byKey = refreshSlots.get(store);
+
+  if (!byKey) {
+    byKey = new Map();
+    refreshSlots.set(store, byKey);
+  }
+
+  let slot = byKey.get(key);
+
+  if (!slot) {
+    slot = {};
+    byKey.set(key, slot);
+  }
+
+  return slot;
+}
+
+function clearRefreshCache(store: AuthStore, key: string): void {
+  const slot = refreshSlots.get(store)?.get(key);
+  if (slot) slot.last = undefined;
+}
+
+function cloneSnapshot(snapshot: ResponseSnapshot): Response {
+  return new Response(snapshot.body, {
+    status: snapshot.status,
+    statusText: snapshot.statusText,
+    headers: new Headers(snapshot.headers),
+  });
+}
+
+function parseAccessToken(body: string): string | undefined {
+  try {
+    const parsed = JSON.parse(body) as {access_token?: unknown};
+
+    return typeof parsed.access_token === 'string' && parsed.access_token
+      ? parsed.access_token
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractRefreshToken(
+  input: Parameters<typeof fetch>[0],
+  init?: RequestInit,
+): string | undefined {
+  const method = (
+    init?.method ?? (input instanceof Request ? input.method : 'GET')
+  ).toUpperCase();
+
+  if (method !== 'POST') return undefined;
+
+  const body = init?.body;
+  let params: URLSearchParams | undefined;
+
+  if (body instanceof URLSearchParams) {
+    params = body;
+  } else if (typeof body === 'string') {
+    const contentType = new Headers(
+      init?.headers ?? (input instanceof Request ? input.headers : undefined),
+    ).get('content-type');
+
+    if (
+      contentType?.toLowerCase().includes('application/x-www-form-urlencoded')
+    ) {
+      params = new URLSearchParams(body);
+    }
+  }
+
+  if (!params || params.get('grant_type') !== 'refresh_token') return undefined;
+
+  return params.get('refresh_token') || undefined;
+}
+
+function bearerToken(
+  input: Parameters<typeof fetch>[0],
+  init?: RequestInit,
+): string | undefined {
+  const auth = new Headers(
+    init?.headers ?? (input instanceof Request ? input.headers : undefined),
+  ).get('authorization');
+
+  return /^Bearer\s+(.+)$/i.exec(auth ?? '')?.[1];
+}
+
+function withBearerToken(
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit | undefined,
+  token: string,
+): [Parameters<typeof fetch>[0], RequestInit | undefined] {
+  const headers = new Headers(
+    init?.headers ?? (input instanceof Request ? input.headers : undefined),
+  );
+
+  headers.set('Authorization', `Bearer ${token}`);
+  const retryInit: RequestInit = {...init, headers};
+
+  return input instanceof Request
+    ? [new Request(input, retryInit), undefined]
+    : [input, retryInit];
+}
+
+function raceAbort<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal | null,
+): Promise<T> {
+  if (!signal) return promise;
+
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : cancelledError(),
+    );
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(signal.reason instanceof Error ? signal.reason : cancelledError());
+
+    signal.addEventListener('abort', onAbort, {once: true});
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      err => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+/**
+ * Coalesces concurrent OAuth refresh-token exchanges per `(store, key)` so parallel 401s never
+ * replay a rotating refresh token and trigger server-side token-family revocation. Also retries
+ * stale-token 401s once with the newly refreshed access token before the SDK transport sees them.
+ */
+export function singleFlightRefreshFetch(
+  provider: OAuthProvider,
+  baseFetch: typeof fetch = fetch,
+): typeof fetch {
+  const runRefresh = async (
+    input: Parameters<typeof fetch>[0],
+    init: RequestInit | undefined,
+    refreshToken: string,
+  ): Promise<Response> => {
+    const slot = slotFor(provider.store, provider.key);
+
+    while (true) {
+      if (
+        slot.last &&
+        slot.last.refreshToken === refreshToken &&
+        Date.now() - slot.last.at < REFRESH_REUSE_WINDOW_MS
+      ) {
+        return cloneSnapshot(slot.last.snapshot);
+      }
+
+      if (slot.inFlight) {
+        const pending = slot.inFlight;
+
+        if (pending.refreshToken === refreshToken) {
+          const snapshot = await raceAbort(pending.promise, init?.signal);
+
+          return cloneSnapshot(snapshot);
+        }
+
+        // Another refresh for this key is in flight; wait for it before deciding.
+        await raceAbort(pending.promise, init?.signal).catch(() => {});
+        continue;
+      }
+
+      // Detach the leader's AbortSignal from the shared network call so cancelling one caller
+      // doesn't abort a token rotation that another caller is also waiting on.
+      const sharedInit: RequestInit | undefined = init
+        ? {...init, signal: undefined}
+        : undefined;
+
+      const promise = (async (): Promise<ResponseSnapshot> => {
+        const res = await baseFetch(input, sharedInit);
+        const body = await res.text();
+        const headers = new Headers(res.headers);
+        headers.delete('content-encoding');
+        headers.delete('content-length');
+
+        const snapshot: ResponseSnapshot = {
+          status: res.status,
+          statusText: res.statusText,
+          headers: [...headers.entries()],
+          body,
+          ok: res.ok,
+          accessToken: res.ok ? parseAccessToken(body) : undefined,
+        };
+
+        if (res.ok) {
+          slot.last = {
+            refreshToken,
+            accessToken: snapshot.accessToken,
+            snapshot,
+            at: Date.now(),
+          };
+        }
+
+        return snapshot;
+      })().finally(() => {
+        if (slot.inFlight?.promise === promise) slot.inFlight = undefined;
+      });
+
+      // Prevent unhandled rejection if the leader aborts before the shared fetch rejects.
+      promise.catch(() => {});
+
+      slot.inFlight = {refreshToken, promise};
+      const snapshot = await raceAbort(promise, init?.signal);
+
+      return cloneSnapshot(snapshot);
+    }
+  };
+
+  return async (input, init) => {
+    const refreshToken = extractRefreshToken(input, init);
+    if (refreshToken) return runRefresh(input, init, refreshToken);
+
+    const sentToken = bearerToken(input, init);
+    const res = await baseFetch(input, init);
+    if (res.status !== 401 || !sentToken) return res;
+
+    const slot = slotFor(provider.store, provider.key);
+    // If the server just rejected the cached refreshed access token, drop the cache so a
+    // non-rotating refresh token can immediately mint a newer one.
+    if (slot.last?.accessToken === sentToken) slot.last = undefined;
+
+    let refreshedToken: string | undefined;
+
+    if (slot.inFlight) {
+      const snapshot = await raceAbort(
+        slot.inFlight.promise,
+        init?.signal,
+      ).catch(() => undefined);
+
+      if (snapshot?.ok) refreshedToken = snapshot.accessToken;
+    }
+
+    const latestToken = refreshedToken ?? provider.tokens()?.access_token;
+
+    if (latestToken && latestToken !== sentToken) {
+      await res.body?.cancel().catch(() => {});
+      const [retryInput, retryInit] = withBearerToken(input, init, latestToken);
+
+      return baseFetch(retryInput, retryInit);
+    }
+
+    return res;
   };
 }
 

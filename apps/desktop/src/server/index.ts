@@ -111,6 +111,7 @@ const desktop: DesktopShell = {
     ask('pickSaveFile', defaultPath, filter, title),
   pickOpenFile: filter => ask('pickOpenFile', filter),
   notify: note => tell('notify', note),
+  agentsWorking: working => tell('agentsWorking', working),
   openInBrowser: path => ask('openInBrowser', path),
   inspectPage,
   browser: {forThread: browserFor},

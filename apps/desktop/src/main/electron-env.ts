@@ -84,14 +84,19 @@ export const electronImages: ImageCodec = {
 
 const exec = promisify(execFile);
 
-/** What main does for the host that needs Electron; `onNotificationClick` tells the host which thread to open. */
+/**
+ * What main does for the host that needs Electron; `onNotificationClick` tells the host which thread to open, and
+ * `onAgentsWorking` hears from it whether agents are working.
+ */
 export function desktopShell(
   window: MainWindow,
   browser: DesktopShell['browser'] | undefined,
   onNotificationClick: (threadId: string) => void,
+  onAgentsWorking: (working: boolean) => void,
 ): DesktopShell {
   return {
     ...(browser ? {browser} : {}),
+    agentsWorking: onAgentsWorking,
     openPath: path => shell.openPath(path),
     showItemInFolder: path => shell.showItemInFolder(path),
     openExternal: url => shell.openExternal(url),
@@ -192,6 +197,7 @@ export function electronEnv(
   window: MainWindow,
   browser: DesktopShell['browser'] | undefined,
   onNotificationClick: (threadId: string) => void,
+  onAgentsWorking: (working: boolean) => void,
 ): HostEnv {
   return {
     ...hostBasics(),
@@ -199,7 +205,12 @@ export function electronEnv(
     cipher: plainCipher,
     images: electronImages,
     sandboxes: localSandboxes('auto'),
-    desktop: desktopShell(window, browser, onNotificationClick),
+    desktop: desktopShell(
+      window,
+      browser,
+      onNotificationClick,
+      onAgentsWorking,
+    ),
     telemetry: getMainTelemetry(),
   };
 }

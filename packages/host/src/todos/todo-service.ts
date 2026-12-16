@@ -365,6 +365,59 @@ export class TodoService {
     };
   }
 
+  /**
+   * Earlier builds keyed GitHub tasks by issue/PR number (`github:10`, with `key: '#10'`)
+   * instead of GitHub's global id. On the first sync after upgrade (while the previous cache
+   * still holds legacy records), move each matching `github:<number>` overlay to the new id
+   * and drop unmatched legacy overlays so they cannot attach to an unrelated item later.
+   */
+  private migrateGithubOverlays(
+    prevCache: RemoteTodoRecord[],
+    nextItems: RemoteTodoRecord[],
+  ): void {
+    const legacyPrev = prevCache.filter(r => r.key === `#${r.externalId}`);
+    if (legacyPrev.length === 0) return;
+
+    const newIds = new Set(nextItems.map(r => r.externalId));
+
+    // Group synced items by their bare issue/PR number (`owner/repo#10` -> `10`).
+    const byNumber = new Map<string, RemoteTodoRecord[]>();
+
+    for (const item of nextItems) {
+      const num = item.key?.match(/#(\d+)$/)?.[1];
+      if (!num || num === item.externalId) continue;
+      const list = byNumber.get(num);
+
+      if (list) list.push(item);
+      else byNumber.set(num, [item]);
+    }
+
+    for (const prev of legacyPrev) {
+      const num = prev.externalId;
+      if (newIds.has(num)) continue;
+      const oldId = remoteTaskId('github', num);
+      const overlay = this.data.overlays[oldId];
+      if (!overlay) continue;
+
+      const candidates = byNumber.get(num) ?? [];
+      const match = prev.url
+        ? candidates.find(c => c.url === prev.url)
+        : candidates.length === 1
+          ? candidates[0]
+          : undefined;
+
+      if (match) {
+        const nextId = remoteTaskId('github', match.externalId);
+
+        if (!this.data.overlays[nextId]) {
+          this.data.overlays[nextId] = overlay;
+        }
+      }
+
+      delete this.data.overlays[oldId];
+    }
+  }
+
   private async syncConnectedInBackground(): Promise<void> {
     if (!this.enabled || this.syncing) return;
     const targets = ALL_SOURCE_IDS.filter(id => {
@@ -421,6 +474,13 @@ export class TodoService {
           });
 
           if (res.connectionState === 'connected') {
+            if (id === 'github') {
+              this.migrateGithubOverlays(
+                this.data.remoteCache.github ?? [],
+                res.items,
+              );
+            }
+
             this.data.remoteCache[id] = res.items;
             this.data.lastSyncedAt = now;
           }

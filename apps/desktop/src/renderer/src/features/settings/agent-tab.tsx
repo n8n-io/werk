@@ -9,6 +9,7 @@ import {
   type SubagentAccess,
 } from '@n8n-loop/protocol';
 import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
+import type {KeepAwakeMode} from '@n8n-loop/protocol/host-api/ipc';
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 import {
   CornerDownRightIcon,
@@ -32,6 +33,7 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {host, local as localApi} from '@/lib/host';
+import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 
 import {NETWORK_OPTIONS, POLICIES} from './policies';
 import {useProjects} from './use-projects';
@@ -233,6 +235,7 @@ export function AgentTab({
   const ThreadIcon = current?.icon ?? ReadOnlyIcon;
   const projects = useProjects();
   const fullDiskAccess = useFullDiskAccess();
+  const keepAwake = useKeepAwake();
 
   const outcome = (rule: PermissionRule) => {
     const verdict =
@@ -485,6 +488,23 @@ export function AgentTab({
               options={imageOptions(settings.maxImages)}
             />
           </SettingsRow>
+          {keepAwake && (
+            <SettingsRow
+              title="Keep this computer awake"
+              description="Stops it going to sleep on its own, so agents keep working while you're away. The screen still turns off and locks."
+            >
+              <SettingsSelect
+                title="Keep this computer awake"
+                label={
+                  KEEP_AWAKE_MODES.find(m => m.value === keepAwake.mode)?.label
+                }
+                value={keepAwake.mode}
+                aria-label="Keep this computer awake"
+                onValueChange={value => setKeepAwake(value as KeepAwakeMode)}
+                options={KEEP_AWAKE_MODES}
+              />
+            </SettingsRow>
+          )}
         </SettingsCard>
       </SettingsSection>
 

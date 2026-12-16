@@ -7,6 +7,7 @@ import {
 } from '@n8n-loop/core';
 
 import type {AppContext} from './app-context';
+import {botForThread} from './composition/bots';
 import {decisionThreadModel} from './thread-model';
 
 const MAX_CACHE_ENTRIES = 200;
@@ -147,7 +148,7 @@ export function autoGate(
   threadId: string,
 ): Middleware {
   return createAutoGate({
-    isBot: () => Boolean(ctx.bots.ofProject(projectId)),
+    isBot: () => Boolean(botForThread(ctx, projectId, threadId)),
     resolveSmall: () => decisionThreadModel(ctx, threadId),
   });
 }

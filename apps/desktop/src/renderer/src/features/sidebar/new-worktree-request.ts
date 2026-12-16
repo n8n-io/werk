@@ -29,3 +29,31 @@ export function requestNewWorktree(projectId: string): boolean {
 
   return Boolean(open);
 }
+
+const managerOpeners = new Map<string, () => void>();
+
+/** Called by a git project's places; returns the function that takes it back. */
+export function registerManageWorktrees(
+  projectId: string,
+  open: () => void,
+): () => void {
+  managerOpeners.set(projectId, open);
+
+  return () => {
+    if (managerOpeners.get(projectId) === open)
+      managerOpeners.delete(projectId);
+  };
+}
+
+/** Whether the project can open the worktree manager: it's a git repository or has worktrees. */
+export function canManageWorktrees(projectId: string): boolean {
+  return managerOpeners.has(projectId);
+}
+
+/** Opens the project's worktree manager dialog; false when it has none. */
+export function requestManageWorktrees(projectId: string): boolean {
+  const open = managerOpeners.get(projectId);
+  open?.();
+
+  return Boolean(open);
+}

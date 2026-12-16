@@ -15,6 +15,7 @@ import {BindingBackend} from '../host-bindings';
 import type {Storage} from '../storage';
 import {LOCAL_PG_URL_ENV, openLocalPostgres} from './local-pg';
 import {migrate} from './migrations';
+import {importLegacyScratchpadJson} from './pg-scratchpad-storage';
 import {type PgStorage, pgStorage} from './pg-storage';
 import type {Sql} from './sql';
 
@@ -73,6 +74,7 @@ export async function openDatabase(dataDir: string): Promise<PgStorage> {
 
   try {
     await migrate(sql);
+    await importLegacyScratchpadJson(new FileDocuments(dataDir), sql);
   } catch (err) {
     await sql.close().catch(() => {});
     throw err;
@@ -472,7 +474,7 @@ async function maybeRecoverSetAside(dataDir: string): Promise<void> {
 
 async function clearDatabase(db: PgStorage, sql = db.sql): Promise<void> {
   await sql.exec(
-    'truncate records, documents, log_entries, thread_logs, thread_messages, thread_events, thread_journal, memories, memory_proposals',
+    'truncate records, documents, log_entries, thread_logs, thread_messages, thread_events, thread_journal, memories, memory_proposals, scratchpad_pads, scratchpad_entries',
   );
 
   await sql.query(

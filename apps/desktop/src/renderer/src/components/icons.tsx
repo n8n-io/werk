@@ -128,6 +128,17 @@ export const BrainIcon = (p: IconProps) => (
   </Svg>
 );
 
+/** A cup, with steam over it when `steam` is set, e.g. while the computer is kept awake. */
+export const CoffeeIcon = ({
+  steam = false,
+  ...p
+}: IconProps & {steam?: boolean}) => (
+  <Svg {...p}>
+    {steam && <path d="M6 2v2M10 2v2M14 2v2" />}
+    <path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1" />
+  </Svg>
+);
+
 export const ChevronLeftIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="m15 6-6 6 6 6" />

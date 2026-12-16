@@ -31,7 +31,11 @@ import {
 } from '@n8n-loop/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
-import {OAuthProvider, tokenProxyFetch} from './oauth.ts';
+import {
+  OAuthProvider,
+  singleFlightRefreshFetch,
+  tokenProxyFetch,
+} from './oauth.ts';
 import {
   checkToolResponse,
   TemporaryToolError,
@@ -301,10 +305,14 @@ export class McpManager {
             ? authProvider.tokenProxy
             : undefined;
 
+        const proxied = tokenProxyFetch(proxy, briefRefusals);
         const opts = {
           requestInit: {headers: config.headers},
           authProvider,
-          fetch: tokenProxyFetch(proxy, briefRefusals),
+          fetch:
+            authProvider instanceof OAuthProvider
+              ? singleFlightRefreshFetch(authProvider, proxied)
+              : proxied,
         };
 
         try {
@@ -427,10 +435,34 @@ const REFUSAL_BODY_MAX = 300;
  * Fetches, and swaps the body of a refused request (HTTP 400 and up) for a short account of why: the SDK puts the body in
  * its error as it is, and Google's servers send their whole tool list along with a refusal, which drowns the status.
  */
+function isOAuthErrorBody(body: string): boolean {
+  try {
+    const parsed = JSON.parse(body) as {error?: unknown} | null;
+
+    return typeof parsed?.error === 'string' && parsed.error.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 const briefRefusals: typeof fetch = async (input, init) => {
   const res = await fetch(input, init);
   if (res.status < 400) return res;
   const text = await res.text().catch(() => '');
+
+  // Preserve RFC 6749 OAuth error JSON (e.g. {"error":"invalid_grant"}) so the SDK's
+  // parseErrorResponse can classify it and invalidate dead tokens.
+  if (isOAuthErrorBody(text)) {
+    const headers = new Headers(res.headers);
+    headers.delete('content-encoding');
+    headers.delete('content-length');
+
+    return new Response(text, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
+  }
 
   const message = describeRefusal(res, text);
   checkToolResponse(res, init?.body, message);

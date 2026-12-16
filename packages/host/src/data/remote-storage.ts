@@ -1,7 +1,15 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import {
+  type CoreEvent,
+  ScratchpadAppendEntryInput,
+  ScratchpadEntryKey,
+  ScratchpadPadId,
+  ScratchpadReadQuery,
+  ScratchpadUpsertEntryInput,
+  ScratchpadUpsertPadInput,
+} from '@n8n-loop/protocol';
 import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 
@@ -24,6 +32,10 @@ import {
   type ThreadSearchOptions,
 } from './pg/search-text';
 import {RevConflict} from './record';
+import {
+  ScratchpadConflictError,
+  type ScratchpadStorage,
+} from './scratchpad-storage';
 import type {Storage} from './storage';
 
 /** Minimum JSON request size before gzip-compressing outbound storage RPCs. */
@@ -53,15 +65,29 @@ export type StorageRpcResponse =
   | {
       ok: false;
       error: string;
-      code?: 'REV_CONFLICT';
+      code?: 'REV_CONFLICT' | 'SCRATCHPAD_VERSION_CONFLICT';
+      padId?: string;
+      key?: string;
       kind?: string;
       id?: string;
       expected?: number;
       actual?: number | null;
     };
 
-/** Serializes an error thrown by `dispatchStorageRpc`, preserving `RevConflict` metadata across HTTP. */
+/** Serializes an error thrown by `dispatchStorageRpc`, preserving conflict metadata across HTTP. */
 export function serializeStorageRpcError(err: unknown): StorageRpcResponse {
+  if (err instanceof ScratchpadConflictError) {
+    return {
+      ok: false,
+      error: err.message,
+      code: err.code,
+      padId: err.padId,
+      key: err.key,
+      expected: err.expectedVersion,
+      actual: err.actualVersion,
+    };
+  }
+
   if (err instanceof RevConflict) {
     return {
       ok: false,
@@ -90,6 +116,38 @@ export async function dispatchStorageRpc(
   op: string,
   args: unknown[],
 ): Promise<unknown> {
+  if (op.startsWith('scratchpad.')) {
+    const store = storage.scratchpad;
+    if (!store) throw new Error('Scratchpad storage is unavailable.');
+    // Retention uses the server clock. Snapshot restore is local migration only.
+
+    switch (op) {
+      case 'scratchpad.listPads':
+        return store.listPads();
+      case 'scratchpad.getPad':
+        return store.getPad(ScratchpadPadId.parse(args[0]));
+      case 'scratchpad.upsertPad':
+        return store.upsertPad(ScratchpadUpsertPadInput.parse(args[0]));
+      case 'scratchpad.deletePad':
+        return store.deletePad(ScratchpadPadId.parse(args[0]));
+      case 'scratchpad.readEntries':
+        return store.readEntries(ScratchpadReadQuery.parse(args[0]));
+      case 'scratchpad.upsertEntry':
+        return store.upsertEntry(ScratchpadUpsertEntryInput.parse(args[0]));
+      case 'scratchpad.appendEntry':
+        return store.appendEntry(ScratchpadAppendEntryInput.parse(args[0]));
+      case 'scratchpad.deleteEntry':
+        return store.deleteEntry(
+          ScratchpadPadId.parse(args[0]),
+          ScratchpadEntryKey.parse(args[1]),
+        );
+      case 'scratchpad.pruneExpired':
+        return store.pruneExpired();
+      case 'scratchpad.snapshot':
+        return store.snapshot();
+    }
+  }
+
   switch (op) {
     // --- workspace: DataBackend ---
     case 'workspace.load':
@@ -355,6 +413,7 @@ export interface RemoteStorageOptions {
 }
 
 export interface RemoteStorage extends Storage {
+  readonly scratchpad: ScratchpadStorage;
   /** Stable client origin id attached to outbound storage RPC writes. */
   readonly origin: string;
   /** Clears cached remote reads (called when cloud SSE push signals another device wrote). */
@@ -559,6 +618,21 @@ export function createRemoteStorage(
     }
 
     if (!body.ok) {
+      if (
+        body.code === 'SCRATCHPAD_VERSION_CONFLICT' &&
+        typeof body.padId === 'string' &&
+        typeof body.key === 'string' &&
+        typeof body.expected === 'number' &&
+        typeof body.actual === 'number'
+      ) {
+        throw new ScratchpadConflictError(
+          body.padId,
+          body.key,
+          body.expected,
+          body.actual,
+        );
+      }
+
       if (
         body.code === 'REV_CONFLICT' &&
         typeof body.kind === 'string' &&
@@ -918,6 +992,24 @@ export function createRemoteStorage(
         readCall<ThreadSearchHit[]>('threadLog.search', false, options),
       backfillSearchText: batchSize =>
         call<number>('threadLog.backfillSearchText', batchSize),
+    },
+    // Never cache scratchpad reads: entries expire and other hosts write independently.
+    scratchpad: {
+      listPads: () => readCall('scratchpad.listPads', false),
+      getPad: id => readCall('scratchpad.getPad', false, id),
+      upsertPad: input => call('scratchpad.upsertPad', input),
+      deletePad: id => call('scratchpad.deletePad', id),
+      readEntries: query => readCall('scratchpad.readEntries', false, query),
+      upsertEntry: input => call('scratchpad.upsertEntry', input),
+      appendEntry: input => call('scratchpad.appendEntry', input),
+      deleteEntry: (id, key) => call('scratchpad.deleteEntry', id, key),
+      pruneExpired: () => call('scratchpad.pruneExpired'),
+      snapshot: () => readCall('scratchpad.snapshot', false),
+      restore: async () => {
+        throw new Error(
+          'Scratchpad restore is only available for local migrations.',
+        );
+      },
     },
     documents: {
       read: async name =>

@@ -2,6 +2,7 @@ import type {ThreadLog} from '../stores/workspace/thread-log';
 import type {ThreadData} from '../stores/workspace/types';
 import type {JournalEntry} from '../threads/thread-recovery';
 import {MemoryBackend} from './memory-backend';
+import {MemoryScratchpadStorage} from './scratchpad-storage';
 import type {DocumentStore, EntryLog, Storage} from './storage';
 
 /** Documents in memory only. */
@@ -169,6 +170,7 @@ export function memoryStorage(): Storage & {
     threadLog: new MemoryThreadLog(),
     documents: new MemoryDocuments(),
     logs: new MemoryEntryLog(),
+    scratchpad: new MemoryScratchpadStorage(),
     close: () => Promise.resolve(),
   };
 }

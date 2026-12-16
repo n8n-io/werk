@@ -1,3 +1,7 @@
+import type {
+  KeepAwakeMode,
+  KeepAwakeState,
+} from '@n8n-loop/protocol/host-api/ipc';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
@@ -5,12 +9,14 @@ import {
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
+  NotebookTextIcon,
   PanelLeftIcon,
 } from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {
   BrainIcon,
+  CoffeeIcon,
   ComposeIcon,
   PlusIcon,
   SettingsIcon,
@@ -27,18 +33,29 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
 import {ProjectTile} from '@/features/projects';
+import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 import {notify} from '@/lib/notify';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {cn} from '@/lib/utils';
@@ -51,6 +68,7 @@ export type RailView =
   | {kind: 'project'; projectId: string}
   | {kind: 'todos'}
   | {kind: 'memory'}
+  | {kind: 'scratchpad'}
   | {kind: 'settings'}
   | {kind: 'none'};
 
@@ -59,7 +77,7 @@ const moveProject = (id: string, index: number) =>
 
 /**
  * The app's first layer, left of the column: Home and every workspace as its icon plus a button to add one,
- * then Memory and Settings at the foot. Labels show as tooltips. It stays when the column is hidden.
+ * then Memory, Scratchpad and Settings at the foot. Labels show as tooltips. It stays when the column is hidden.
  */
 export function AppRail({
   view,
@@ -77,6 +95,7 @@ export function AppRail({
   onEditProject,
   onTodos,
   onMemory,
+  onScratchpad,
   onSettings,
   onAccountSettings,
 }: {
@@ -98,6 +117,7 @@ export function AppRail({
   onEditProject: (project: Project) => void;
   onTodos: () => void;
   onMemory: () => void;
+  onScratchpad: () => void;
   onSettings: () => void;
   onAccountSettings: () => void;
 }) {
@@ -383,6 +403,17 @@ export function AppRail({
             <BrainIcon size={iconSize} />
           </RailButton>
           <RailButton
+            label="Scratchpad"
+            showLabel={showNames}
+            active={view.kind === 'scratchpad'}
+            onPointerEnter={ScratchpadPage.preload}
+            onFocus={ScratchpadPage.preload}
+            onClick={onScratchpad}
+          >
+            <NotebookTextIcon size={iconSize} />
+          </RailButton>
+          <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
+          <RailButton
             label="Settings"
             showLabel={showNames}
             shortcut={SETTINGS_KEY}
@@ -403,6 +434,78 @@ export function AppRail({
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+  );
+}
+
+/** What the coffee button's tooltip says under its name. */
+function keepAwakeStatus({mode, active}: KeepAwakeState): string {
+  if (mode === 'off') return 'Off';
+  if (mode === 'always') return 'Always on';
+
+  return active ? 'Awake now: an agent is working' : 'On while agents work';
+}
+
+/**
+ * Keeps this computer from sleeping: a click opens a menu of the choices, the same ones as Settings → Agent. The cup
+ * steams while it's on, and the dot shows it's keeping the computer awake right now. Hidden on web.
+ */
+function KeepAwakeButton({
+  showLabel,
+  iconSize,
+}: {
+  showLabel: boolean;
+  iconSize: number;
+}) {
+  const keepAwake = useKeepAwake();
+  if (!keepAwake) return null;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <RailButton
+            label="Keep computer awake"
+            caption="Keep awake"
+            showLabel={showLabel}
+            status={keepAwakeStatus(keepAwake)}
+            active={false}
+            dot={keepAwake.active ? NEED_DOT.running : null}
+          >
+            <CoffeeIcon size={iconSize} steam={keepAwake.mode !== 'off'} />
+          </RailButton>
+        }
+      />
+      <DropdownMenuContent
+        side="right"
+        align="end"
+        sideOffset={12}
+        className="w-72"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Keep this computer awake</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={keepAwake.mode}
+            onValueChange={(mode: KeepAwakeMode) => setKeepAwake(mode)}
+          >
+            {KEEP_AWAKE_MODES.map(m => (
+              <DropdownMenuRadioItem
+                key={m.value}
+                value={m.value}
+                closeOnClick
+                className="h-auto items-start py-1.5"
+              >
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span>{m.label}</span>
+                  <span className="type-caption text-muted-ink">
+                    {m.description}
+                  </span>
+                </span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -466,6 +569,11 @@ function RailButton({
     : cn(
         'size-9 justify-center',
         hover,
+        // A menu's trigger lifts like the current place while its menu is open (`aria-expanded`, not `data-popup-open`,
+        // which Base UI's `TooltipTrigger` also sets while a rail button's tooltip is showing).
+        showLabel
+          ? 'group-aria-expanded/rail-item:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] group-aria-expanded/rail-item:text-ink group-aria-expanded/rail-item:shadow-(--shadow-card-edge)'
+          : 'aria-expanded:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] aria-expanded:text-ink aria-expanded:shadow-(--shadow-card-edge)',
         active &&
           'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge)',
       );
@@ -520,7 +628,7 @@ function RailButton({
                 'line-clamp-2 w-full text-center text-[11px] leading-[13px] font-medium break-words transition-colors duration-(--duration-fast)',
                 active
                   ? 'text-ink'
-                  : 'text-muted-ink group-hover/rail-item:text-ink',
+                  : 'text-muted-ink group-hover/rail-item:text-ink group-aria-expanded/rail-item:text-ink',
               )}
             >
               {caption ?? label}

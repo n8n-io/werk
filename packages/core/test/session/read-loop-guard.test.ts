@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {test} from 'node:test';
+import {test, type TestContext} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
 import type {CoreEvent} from '@n8n-loop/protocol';
@@ -11,7 +11,8 @@ import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {ReadLoopGuard} from '../../src/control/loop/read-loop-guard.ts';
-import {Session} from '../../src/index.ts';
+import {scriptModeProvider, Session} from '../../src/index.ts';
+import {tempSandbox} from '../helpers.ts';
 
 const usage = {
   inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
@@ -229,6 +230,89 @@ test('Session injects a warning reminder and pauses a read-only loop before maxS
   assert.doesNotMatch(outputs[1] ?? '', /stop re-reading/);
   assert.match(outputs[2] ?? '', /<system_reminder>[\s\S]*stop re-reading/);
   assert.doesNotMatch(outputs[3] ?? '', /stop re-reading/);
+});
+
+async function runScriptReads(
+  t: TestContext,
+  script: (i: number) => {title: string; code: string},
+  afterRead?: (file: string, callId: string) => void,
+) {
+  const {dir, sandbox} = tempSandbox();
+  const file = path.join(dir, 'data.txt');
+  writeFileSync(file, Array(12).fill('same').join('\n'));
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      ...Array.from({length: 12}, (_, i) =>
+        toolCall(`c${i}`, 'run_script', script(i)),
+      ),
+      reply('Done'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'read-only',
+    watchWorkspace: false,
+    loadTools: async () => scriptModeProvider(),
+    onEvent(event) {
+      if (event.type !== 'tool.finished') return;
+      assert.ok(event.ok, event.output);
+      afterRead?.(file, event.callId);
+    },
+  });
+
+  t.after(() => {
+    session.dispose();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  const result = await session.run('Read data.txt');
+
+  return {result, outputs: toolResults(session.history)};
+}
+
+test('Script Mode warns once and pauses repeated reads with different titles and comments', async t => {
+  const {result, outputs} = await runScriptReads(t, i => ({
+    title: `Check ${i}`,
+    code: `return await fs.read("data.txt") // ${i}`,
+  }));
+
+  assert.equal(result.status, 'step-limit');
+  assert.match(result.error ?? '', /repeated run_script 7 times/);
+  assert.equal(outputs.length, 7);
+  assert.match(outputs[3] ?? '', /Stop repeating this read/);
+  assert.equal(outputs.filter(s => s.includes('Stop repeating')).length, 1);
+  assert.doesNotMatch(outputs.join(''), /scriptRead/);
+});
+
+test('Script Mode lets the same script read successive pages with identical text', async t => {
+  const {result, outputs} = await runScriptReads(t, () => ({
+    title: 'Next line',
+    code: `state.line = (state.line ?? 0) + 1;
+           return await fs.read("data.txt", {offset: state.line, limit: 1})`,
+  }));
+
+  assert.equal(result.status, 'completed');
+  assert.equal(outputs.length, 12);
+  assert.doesNotMatch(outputs.join(''), /Stop repeating/);
+});
+
+test('Script Mode lets the same script read new content at the same offset', async t => {
+  const {result, outputs} = await runScriptReads(
+    t,
+    () => ({
+      title: 'Check status',
+      code: 'return await fs.read("data.txt", {limit: 1})',
+    }),
+    (file, callId) => writeFileSync(file, callId),
+  );
+
+  assert.equal(result.status, 'completed');
+  assert.equal(outputs.length, 12);
+  assert.match(outputs[11] ?? '', /"result":"c10"/);
+  assert.doesNotMatch(outputs.join(''), /Stop repeating/);
 });
 
 test('Session resets the read-loop streak after an edit and completes normally', async () => {

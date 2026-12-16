@@ -27,6 +27,7 @@ import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {MEMORY_SQL_GUIDANCE, memorySqlTool} from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
+import {scratchpadTools} from '../scratchpad/scratchpad-tool';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
@@ -268,6 +269,17 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       // A bot gets loop_bots (and loop_board when the board flag is on) directly; regular threads get them deferred in the loop namespace via appTools below.
       ...(isBot ? [botSettings, ...(boardTool ? [boardTool] : [])] : []),
       ctx.userEdits.guidance(threadId),
+      scratchpadTools({
+        store: ctx.scratchpad,
+        actor: () => {
+          const bot = ctx.bots.ofThread(threadId);
+          if (bot) return bot.name;
+          const title = store.thread(threadId)?.title?.trim();
+          if (title && title !== 'New thread') return title;
+
+          return `thread:${threadId.slice(0, 8)}`;
+        },
+      }),
       displayTools({
         guide: codeGuideTools({
           threadDir: store.attachmentsDir(threadId),

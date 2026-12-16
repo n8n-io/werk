@@ -35,7 +35,7 @@ export function Sidebar({
   settingsTab,
   onSettingsTab,
   todosNav,
-  memoryNav,
+  railNav,
   botsSection,
   projectTab,
   projectName,
@@ -63,8 +63,8 @@ export function Sidebar({
   onSettingsTab: (tab: SettingsTabId) => void;
   /** Non-null while the Tasks page is open; the sidebar then shows its views and sources. */
   todosNav?: ReactNode;
-  /** Non-null while the Memory page is open; the sidebar then shows its places. */
-  memoryNav?: ReactNode;
+  /** Navigation shared with the mobile sheet for Memory and Scratchpad. */
+  railNav?: {title: string; content: ReactNode} | null;
   /** The collapsible, resizable Bots section rendered at the bottom of the sidebar. */
   botsSection?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
@@ -210,11 +210,11 @@ export function Sidebar({
     );
   }
 
-  if (memoryNav) {
+  if (railNav) {
     return (
       <SidebarFrame>
-        <SidebarTop title="Memory" />
-        <SidebarScroll>{memoryNav}</SidebarScroll>
+        <SidebarTop title={railNav.title} />
+        <SidebarScroll>{railNav.content}</SidebarScroll>
       </SidebarFrame>
     );
   }

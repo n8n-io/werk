@@ -1,4 +1,4 @@
-import {randomBytes} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, writeFile as writeFsFile} from 'node:fs/promises';
 import {stripTypeScriptTypes} from 'node:module';
 import path from 'node:path';
@@ -10,7 +10,10 @@ import {z} from 'zod';
 import type {Job} from '../../../execution/jobs.ts';
 import {TOOL_OUTPUT_DIR, isToolOutput} from '../../../execution/tool-output.ts';
 import {imageType, looksBinaryText} from '../../../shared/file-kind.ts';
-import type {ToolSpillHint} from '../../../shared/tool-result.ts';
+import type {
+  ToolResultMeta,
+  ToolSpillHint,
+} from '../../../shared/tool-result.ts';
 import {
   type RunContext,
   type Tool,
@@ -83,6 +86,25 @@ interface BgScriptRecord {
 
 const countLines = (s: string) =>
   s === '' ? 0 : s.replace(/\n$/, '').split('\n').length;
+
+interface ReadOptions {
+  lineNumbers?: boolean;
+  offset?: number;
+  limit?: number;
+}
+
+function selectLines(text: string, opts?: ReadOptions): string {
+  const {lineNumbers, offset, limit} = opts ?? {};
+  if (!lineNumbers && offset === undefined && limit === undefined) return text;
+
+  const start = Math.max(1, offset ?? 1);
+  const end = limit === undefined ? undefined : start - 1 + limit;
+  const lines = text.split('\n').slice(start - 1, end);
+
+  return lineNumbers
+    ? lines.map((line, i) => `${start + i}|${line}`).join('\n')
+    : lines.join('\n');
+}
 
 function tryParseJson(value: unknown): unknown {
   if (typeof value !== 'string') return value;
@@ -253,6 +275,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       ctx,
     ) {
       const scriptSteps: ScriptStep[] = [];
+      let callCount = 0;
+      let singleRead:
+        | {path: string; startLine: number; text: string}
+        | undefined;
+
+      let usedJobs = false;
       let remainingOutput = MAX_TRACE_OUTPUT_CHARS;
 
       // Attach a no-op rejection handler on every async helper promise returned
@@ -522,7 +550,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
             read: async (
               filePath: string,
-              opts?: {lineNumbers?: boolean; offset?: number; limit?: number},
+              opts?: ReadOptions,
             ): Promise<string> => {
               bumpCalls();
               const normalizedOffset =
@@ -583,24 +611,17 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 throw new Error(`${filePath} is a binary file, not text.`);
               }
 
-              if (
-                !opts?.lineNumbers &&
-                opts?.offset === undefined &&
-                opts?.limit === undefined
-              ) {
-                return text;
+              const result = selectLines(text, opts);
+
+              if (!background && callCount === 1) {
+                singleRead = {
+                  path: filePath,
+                  startLine: normalizedOffset ?? 1,
+                  text: result,
+                };
               }
 
-              const allLines = text.split('\n');
-              const start = Math.max(1, opts?.offset ?? 1);
-              const slice =
-                opts?.limit !== undefined
-                  ? allLines.slice(start - 1, start - 1 + opts.limit)
-                  : allLines.slice(start - 1);
-
-              return opts?.lineNumbers
-                ? slice.map((line, i) => `${start + i}|${line}`).join('\n')
-                : slice.join('\n');
+              return result;
             },
 
             readImage: async (
@@ -1136,26 +1157,32 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         const bgApi = Object.freeze(
           Object.assign(Object.create(null) as Record<string, unknown>, {
-            list: () => [
-              ...[...bgScripts.values()].map(s => ({
-                id: s.id,
-                title: s.title,
-                status: s.status,
-                calls: s.calls,
-                elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
-                logFile: s.logFile,
-              })),
-              ...(ctx.jobs?.running() ?? [])
-                .filter(j => j.background)
-                .map(j => ({
-                  id: j.id,
-                  command: j.command,
-                  status: 'running',
-                  elapsedMs: Date.now() - j.startedAt,
-                  logFile: j.logFile,
+            list: () => {
+              usedJobs = true;
+
+              return [
+                ...[...bgScripts.values()].map(s => ({
+                  id: s.id,
+                  title: s.title,
+                  status: s.status,
+                  calls: s.calls,
+                  elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
+                  logFile: s.logFile,
                 })),
-            ],
+                ...(ctx.jobs?.running() ?? [])
+                  .filter(j => j.background)
+                  .map(j => ({
+                    id: j.id,
+                    command: j.command,
+                    status: 'running',
+                    elapsedMs: Date.now() - j.startedAt,
+                    logFile: j.logFile,
+                  })),
+              ];
+            },
             status: (id: string) => {
+              usedJobs = true;
+
               if (isJobId(id)) {
                 const job = jobFor(id);
 
@@ -1180,6 +1207,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               };
             },
             wait: guarded(async (id: string, waitMs: number = 60_000) => {
+              usedJobs = true;
               if (isJobId(id)) return waitJob(id, waitMs);
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);
@@ -1213,6 +1241,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               };
             }),
             stop: (id: string) => {
+              usedJobs = true;
               if (isJobId(id)) return guarded(stopJob)(id);
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);
@@ -1396,22 +1425,35 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const fileEdits: ToolFileEdit[] = [];
       const failedEdits: Array<{path: string; error: string}> = [];
       const images: ToolImage[] = [];
+
       // Pending operations can settle after timeout or a parallel rejection.
-      const metadata = (spill?: ToolSpillHint) =>
-        scriptSteps.length || fileEdits.length || spill
-          ? {
-              meta: {
-                ...(fileEdits.length ? {fileEdits} : {}),
-                ...(scriptSteps.length
-                  ? {scriptSteps: scriptSteps.map(step => ({...step}))}
-                  : {}),
-                ...(spill ? {spill} : {}),
-              },
-            }
-          : {};
+      const metadata = (spill?: ToolSpillHint, value?: unknown) => {
+        if (!scriptSteps.length && !fileEdits.length && !spill) return {};
+        const meta: ToolResultMeta = {};
+        if (spill) meta.spill = spill;
+        if (fileEdits.length) meta.fileEdits = fileEdits;
+        if (scriptSteps.length)
+          meta.scriptSteps = scriptSteps.map(step => ({...step}));
+
+        // Only compare reads when the script returns the file text unchanged.
+        if (
+          singleRead &&
+          singleRead.text === value &&
+          !logs.length &&
+          !usedJobs
+        ) {
+          const {path, startLine, text} = singleRead;
+          meta.scriptRead = {
+            path,
+            startLine,
+            hash: createHash('sha256').update(text).digest('hex'),
+          };
+        }
+
+        return {meta};
+      };
 
       const inFlight = new Set<string>();
-      let callCount = 0;
       const runAbort = new AbortController();
       const onParentAbort = () => runAbort.abort();
       ctx.signal.addEventListener('abort', onParentAbort, {once: true});
@@ -1432,6 +1474,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           runAbort.signal,
           () => {
             callCount++;
+            // Release the first result as soon as the script does more work.
+            if (callCount > 1) singleRead = undefined;
 
             if (callCount > MAX_CALLS_PER_SCRIPT) {
               throw new Error(
@@ -1506,7 +1550,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         return {
           ...res,
-          ...metadata({maxChars: MAX_OUTPUT_CHARS}),
+          ...metadata({maxChars: MAX_OUTPUT_CHARS}, value),
           ...(images.length ? {images} : {}),
         };
       } catch (err) {

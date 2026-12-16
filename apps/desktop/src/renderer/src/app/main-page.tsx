@@ -34,6 +34,7 @@ import {
   ProjectPage,
   type ProjectTabId,
 } from '@/features/projects';
+import {ScratchpadPage, type ScratchpadState} from '@/features/scratchpad';
 import {SettingsPage, type SettingsTabId} from '@/features/settings';
 import {canNewWorktree, requestNewWorktree} from '@/features/sidebar';
 import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
@@ -65,6 +66,7 @@ const BoardPage = deferred(() =>
 export type MainPageKind =
   | 'todos'
   | 'memory'
+  | 'scratchpad'
   | 'settings'
   | 'usage'
   | 'hub'
@@ -126,6 +128,7 @@ interface Props {
   memory: ReturnType<typeof useMemory>;
   memoryView: MemoryView;
   onMemoryView(view: MemoryView): void;
+  scratchpad: ScratchpadState;
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
   /** Messages the open thread's running turn hasn't taken yet. */
@@ -145,6 +148,7 @@ interface Props {
   };
   threadContext: ReturnType<typeof useThreadContext>;
   running: boolean;
+  resolvingConflicts?: boolean;
   /** True while an uncached thread's events are still arriving from the host. */
   opening?: boolean;
   /** True for a synced local thread viewed on a cloud-only host (no edits or sends). */
@@ -242,6 +246,14 @@ export function MainPage(props: Props): ReactNode {
         />
       );
 
+    case 'scratchpad':
+      return (
+        <ScratchpadPage
+          key={props.scratchpad.selectedPad.id}
+          data={props.scratchpad}
+        />
+      );
+
     case 'settings':
       return (
         <SettingsPage
@@ -306,6 +318,9 @@ export function MainPage(props: Props): ReactNode {
         <ConflictsPage
           conflicts={props.place.conflicts}
           running={props.running}
+          resolving={props.resolvingConflicts}
+          otherThread={props.place.activeOtherThread}
+          onOpenOtherThread={nav.openThread}
           onAskAgent={() => {
             telemetry.track('conflict_resolved', {resolution: 'agent'});
             const checkouts = props.place.conflicts.state?.checkouts ?? [];
@@ -670,12 +685,14 @@ function Transcript({
   nav,
   bots,
   queued,
+  place,
   opening,
   readOnly,
 }: Props) {
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
   const archived = Boolean(thread?.archivedAt);
   const frozen = Boolean(readOnly || archived);
+  const cantSend = Boolean(frozen || (!bot && place.conflicts.active));
 
   return (
     <McpIconsContext.Provider value={mcpIcons}>
@@ -697,17 +714,17 @@ function Transcript({
               : undefined
           }
           onRewind={
-            session.threadId && !frozen
+            session.threadId && !cantSend
               ? (turns, text) => void rewind(turns, text)
               : undefined
           }
           onResume={
-            frozen
+            cantSend
               ? undefined
               : () => void send(RESUME_MESSAGE, [], {kind: 'resume'})
           }
           onContinue={
-            frozen
+            cantSend
               ? undefined
               : () =>
                   void send(CONTINUE_MESSAGE, [], {
@@ -716,7 +733,7 @@ function Transcript({
                   })
           }
           onRetry={
-            frozen
+            cantSend
               ? undefined
               : () =>
                   void send(RETRY_MESSAGE, [], {
@@ -725,7 +742,7 @@ function Transcript({
                   })
           }
           onCondense={
-            frozen
+            cantSend
               ? undefined
               : () =>
                   void send(CONDENSE_MESSAGE, [], {

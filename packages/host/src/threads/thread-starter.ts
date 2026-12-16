@@ -480,7 +480,12 @@ export function threadStarterHost(
             id: p.threadId,
             ...(linked && {startedBy: parentId}),
             // A bot's thread for its own use stays out of the user's lists; one they asked for shows like theirs.
-            ...(bot && p.private && {privateTo: bot.id}),
+            ...(bot &&
+              p.private && {
+                privateTo: bot.id,
+                policy: bot.policy,
+                mcpServers: [...bot.mcpServers],
+              }),
           },
         );
 

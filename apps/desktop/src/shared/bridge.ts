@@ -50,6 +50,7 @@ export type ServerPush =
   | 'startError'
   | 'showItemInFolder'
   | 'notify'
+  | 'agentsWorking'
   | 'closePlace'
   | 'closeProject'
   | 'accountUnauthorized'

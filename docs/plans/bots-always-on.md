@@ -9,7 +9,7 @@ A bot is only as useful as its routines are reliable, and today they're reliable
 - **Routines fire from a timer in the host** (`packages/host/src/bots/bots.ts`, a 30 s `setInterval`). When n8n Loop isn't running, nothing fires. A routine missed while the app was closed runs once at the next launch, late and without saying so.
 - **Nobody can tell whether the app is running.** On a Mac, closing the window already leaves the app and its host running (`window-all-closed` doesn't quit on darwin, `apps/desktop/src/main/index.ts`), so routines do fire with the window closed. But nothing says so: no menu bar icon, the Dock icon looks like any other app's, and ⌘Q, the habit, stops everything. On Windows and Linux, closing the window quits.
 - **Nothing starts it.** There's no login item, so after a restart, bots wait until the user opens the app.
-- **Sleep.** The host doesn't handle sleep or wake at all (no `powerMonitor` or `powerSaveBlocker`). A turn running when the Mac sleeps breaks on its network calls, and a routine due during sleep runs at the first 30 s tick after wake.
+- **Sleep.** The host doesn't handle sleep or wake (no `powerMonitor`). The only thing that holds sleep off is "Keep this computer awake" (`KeepAwake`, `apps/desktop/src/main/keep-awake.ts`), which is off until the user turns it on. A turn running when the Mac sleeps breaks on its network calls, and a routine due during sleep runs at the first 30 s tick after wake.
 - **Nobody watching.** In committed code, an approval nobody answers keeps the bot's thread `waiting` with no timeout, which also blocks its later routines, and nothing notifies the user. Work in progress (uncommitted, `packages/host/src/bots/unattended.ts`) fixes most of this:
   - in a run a routine started, a card expires after 30 minutes (`UNANSWERED_AFTER_MS`) and its call is skipped;
   - `BotNotices` sends "needs your OK" and "finished" notifications when the user isn't watching.
@@ -68,12 +68,14 @@ Two phases. Phase 1 is desktop only and ships on its own. Phase 2 needs central-
 #### 1d. Sleep and wake (3 days)
 
 - **Accept that a sleeping Mac misses runs.** Scheduled wake needs root (`pmset schedule wake`, `IOPMSchedulePowerEvent`), and Power Nap doesn't run third-party apps. So we don't wake the Mac. We make lateness visible and recovery clean instead.
-- **During a turn, hold `powerSaveBlocker.start('prevent-app-suspension')`.** That keeps App Nap from throttling the turn and stops idle sleep in the middle of one, and it's released when the turn ends. It doesn't stop sleep when the lid is closed, and the copy says so.
+- **Keeping the Mac awake goes through `KeepAwake`**, the one place that holds a sleep blocker. 1d adds none of its own.
+  - Bot turns already count. A routine starts its turn through `startTurn` like any other, so `ThreadRegistry.working()` sees it, and with "While agents work" the Mac stays awake until the turn ends.
+  - With "Off", a bot turn doesn't keep the Mac awake. The user asked for normal sleep, and the `suspend` and `resume` handling below is what protects the turn.
 - **On `powerMonitor` `resume`, run the scheduler tick at once**, instead of waiting up to 30 s.
   - A routine that was due while the Mac slept is sent with a note: "Due 08:00, ran 09:40: the Mac was asleep." The bot sees it, and the conversation shows it as a quiet line.
   - `lastRunAt` and `lateBy` are kept on the routine, and the bot page shows them.
 - **On `suspend`, stop each running bot turn cleanly**, as "Turn interrupted". On `resume`, continue a bot turn interrupted that way, at most once, without asking. This applies only to bot turns: a user's own thread keeps Continue.
-- **Optional setting "Keep this Mac awake while plugged in"** (default off). It holds `prevent-app-suspension` while on AC power and `keepRunning` is on. It's for a desk Mac or a Mac mini used as the bots' home.
+- **No separate "Keep this Mac awake while plugged in" setting.** "Always" in Keep this computer awake already covers a desk Mac or a Mac mini used as the bots' home. If laptop users want it only on power, that's a fourth `KeepAwake` mode, not a second blocker.
 
 #### 1e. Notifications and status (2 days, on top of `BotNotices`)
 
@@ -88,7 +90,7 @@ Two phases. Phase 1 is desktop only and ships on its own. Phase 2 needs central-
 - **Settings:** an "In the background" section at the top of the Agent tab with:
   - Keep running in the menu bar
   - Open at login
-  - Keep this Mac awake while plugged in
+  - Keep this computer awake, moved here from Turns
   - Notify me: when a bot needs me, and when a routine finishes
   - a "While the Mac sleeps" line showing the last late run.
 
@@ -211,9 +213,9 @@ Two phases. Phase 1 is desktop only and ships on its own. Phase 2 needs central-
   - with no enabled routines and `keepRunning` on, closing still hides to the menu bar but shows no notification. Whether to quit outright then is an open question.
 - **Updates never install, because the app never quits.** `autoInstallOnAppQuit` only applies on quit. Fix: when an update is downloaded, the window is closed, no turn is running and no routine is due in the next 15 minutes, the app quits, installs and relaunches in the background (`--background`, no window). Otherwise it retries every hour.
 - **App Nap delays routines** of a windowless app by minutes. Fix:
-  - hold `prevent-app-suspension` during turns;
+  - with keep-awake on, `KeepAwake` already holds its blocker during turns;
   - let the scheduler compute the time to the next due routine and arm a precise one-shot timer for it, alongside the 30 s tick;
-  - measure lateness over a night with the window closed in 1g. If it's still late, hold the blocker for the minute around each due time.
+  - measure lateness over a night with the window closed in 1g. If it's still late, the host also reports "a routine is due within the minute" to `KeepAwake`, as a second reason to hold beside `agentsWorking`.
 - **A turn breaks when the Mac sleeps mid-turn**, leaving a bot stuck. Fix: stop it cleanly on `suspend` and continue once on `resume` (1d). A second failure leaves it "stuck", with the face's worried mood and a line in the menu bar.
 - **A dev instance and stable both running in the background.** The data lock already allows one writer per folder. Fix: the dev build shows "n8n Loop Dev" in its menu bar menu, and doesn't register itself as a login item.
 - **Login-item detection fails on macOS 13+**, so the window pops up at login. Fix: the `--background` LaunchAgent from the 1c spike. If that fails, show the window, since a visible app beats a silent miss.
@@ -238,7 +240,7 @@ Two phases. Phase 1 is desktop only and ships on its own. Phase 2 needs central-
 
 - Should `keepRunning` default on for everyone, or only once the user has a bot with an enabled routine? The proposal is on, with the first-close notice. The alternative is quieter, but routines fail silently until the user finds the setting.
 - With no enabled routines, should closing the window still keep the app in the menu bar?
-- Should "Keep this Mac awake while plugged in" exist at all, or is the menu bar plus visible lateness enough?
+- Should a bot turn keep the Mac awake when Keep this computer awake is Off? The proposal is no: Off means normal sleep, and 1d's `suspend` and `resume` handling keeps the turn safe. The alternative holds `KeepAwake` for bot turns whatever the mode. That guards them against App Nap too, but overrides the user's choice.
 - Is 30 minutes right for cloud bots too, where the user may be on a phone? Should it be per bot?
 - Should a cloud bot be able to reach the Mac (its folders, command MCP servers) when the Mac is online, by queueing those calls to the Mac? That's powerful, but it brings back "works only when the laptop is on" in a confusing way. The proposal is no, for now.
 - Who pays for cloud time: included in the n8n plan, or metered?

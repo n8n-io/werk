@@ -9,14 +9,21 @@ import {
   ChevronRightIcon,
   ClockIcon,
   Columns3Icon,
+  FolderGit2Icon,
+  GitBranchPlusIcon,
   LayoutGridIcon,
   SearchIcon,
   XIcon,
 } from 'lucide-react';
 import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
 
-import {ComposeIcon, PlusIcon, TerminalIcon} from '@/components/icons';
-import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
+import {ComposeIcon, MoreIcon, TerminalIcon} from '@/components/icons';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {
   keptDrafts,
@@ -36,7 +43,10 @@ import {DraftItem} from './draft-item';
 import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
-import {requestNewWorktree} from './new-worktree-request';
+import {
+  requestManageWorktrees,
+  requestNewWorktree,
+} from './new-worktree-request';
 import {worktreeFinished} from './place-format';
 import {
   cloudFallbackThreads,
@@ -250,8 +260,19 @@ export function ProjectColumn({
     [own],
   );
 
+  const activePlacement: Placement =
+    !plain && cloudOn && switchable ? side : home;
+
+  const hasWorktreesOnSide = project.worktrees.some(
+    w => (w.placement ?? 'local') === activePlacement,
+  );
+
+  const canManageWorktrees =
+    !plain && (canCreateWorktree || hasWorktreesOnSide);
+
   const showMachineSwitch = !plain && cloudOn && switchable;
-  const showToolbar = showMachineSwitch || canCreateWorktree;
+  const showToolbar =
+    showMachineSwitch || canCreateWorktree || canManageWorktrees;
 
   return (
     <>
@@ -359,14 +380,45 @@ export function ProjectColumn({
                 Threads
               </span>
             )}
-            {canCreateWorktree && (
-              <SidebarAction
-                aria-label="New worktree"
-                title="New worktree"
-                onClick={() => requestNewWorktree(project.id)}
-              >
-                <PlusIcon size={13} />
-              </SidebarAction>
+            {(canCreateWorktree || canManageWorktrees) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <SidebarAction
+                      aria-label="Thread and worktree actions"
+                      title="Thread and worktree actions"
+                    />
+                  }
+                >
+                  <MoreIcon size={14} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={6}
+                  className="min-w-48"
+                >
+                  {canCreateWorktree && (
+                    <DropdownMenuItem
+                      onClick={() => requestNewWorktree(project.id)}
+                    >
+                      <GitBranchPlusIcon size={13} />
+                      New worktree…
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onClick={newThread}>
+                    <ComposeIcon size={13} />
+                    New thread
+                  </DropdownMenuItem>
+                  {canManageWorktrees && (
+                    <DropdownMenuItem
+                      onClick={() => requestManageWorktrees(project.id)}
+                    >
+                      <FolderGit2Icon size={13} />
+                      Manage worktrees…
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         )}

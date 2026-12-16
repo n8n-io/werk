@@ -896,6 +896,47 @@ const z = null.foo;`,
   }
 });
 
+test('run_script identifies only a single file read that returns its text unchanged', async t => {
+  const {dir, sandbox} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeFileSync(path.join(dir, 'a.txt'), 'first\nsecond');
+  const tool = runScriptTool();
+  const run = (code: string) =>
+    tool.run(
+      {title: 'Read', code},
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({}),
+      },
+    );
+
+  const read = 'return await fs.read("a.txt", {offset: 2})';
+  const result = await run(read);
+  assert.ok(result.ok, result.output);
+  assert.equal(result.meta?.scriptRead?.path, 'a.txt');
+  assert.equal(result.meta?.scriptRead?.startLine, 2);
+  assert.doesNotMatch(result.output, /scriptRead/);
+
+  for (const code of [
+    `await fs.read("a.txt"); ${read}`,
+    'const text = await fs.read("a.txt"); await fs.write("b.txt", text); return text',
+    `log("more"); ${read}`,
+    `bg.list(); ${read}`,
+    'return (await fs.read("a.txt")).length',
+    'return await fs.read("missing.txt").catch(() => "")',
+  ]) {
+    const other = await run(code);
+    assert.ok(other.ok, other.output);
+    assert.equal(other.meta?.scriptRead, undefined, code);
+  }
+
+  const failed = await run('await fs.read("a.txt"); throw Error("failed")');
+  assert.equal(failed.ok, false);
+  assert.equal(failed.meta?.scriptRead, undefined);
+});
+
 test('run_script traces parallel calls in start order without exposing file or catalog data', async () => {
   const {dir, sandbox} = tempSandbox();
   const tool = runScriptTool({namespaces: [makeNamespace(() => {})]});

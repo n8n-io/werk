@@ -3,6 +3,7 @@ import type {DocumentStore, Storage} from '../storage';
 import {LOCAL_ACCOUNT_ID} from './pg-helpers';
 import {PgMemoryStore} from './pg-memory-store';
 import {PgDocuments, PgEntryLog, PgRecords} from './pg-records';
+import {PgScratchpadStorage} from './pg-scratchpad-storage';
 import {PgThreadLog} from './pg-thread-log';
 import type {Sql} from './sql';
 
@@ -24,6 +25,7 @@ export interface PgStorage extends Storage {
   documents: PgDocuments;
   logs: PgEntryLog;
   threadLog: PgThreadLog;
+  scratchpad: PgScratchpadStorage;
   memories(knownSecrets?: () => Iterable<string>): PgMemoryStore;
   sql: Sql;
   accountId: string;
@@ -54,6 +56,7 @@ export function pgStorage(
 
   const logs = new PgEntryLog(sql, accountId);
   const threadLog = new PgThreadLog(sql, undefined, accountId, sharedWriter);
+  const scratchpad = new PgScratchpadStorage(sql, accountId);
 
   return {
     sql,
@@ -63,6 +66,7 @@ export function pgStorage(
     documents,
     logs,
     threadLog,
+    scratchpad,
     memories: (knownSecrets?: () => Iterable<string>) =>
       new PgMemoryStore(sql, documents, logs, accountId, knownSecrets),
     tombstones: kind => records.tombstones(kind),
@@ -70,8 +74,8 @@ export function pgStorage(
     async compact(mode = 'standard') {
       const cmd =
         mode === 'full' && options.canFullVacuum
-          ? 'vacuum full thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals'
-          : 'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals';
+          ? 'vacuum full thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries'
+          : 'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals, scratchpad_pads, scratchpad_entries';
 
       try {
         await sql.query(cmd);
