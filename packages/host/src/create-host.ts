@@ -20,6 +20,7 @@ import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
 import {projectHandlers} from './handlers/project-handlers';
+import {scratchpadHandlers} from './handlers/scratchpad-handlers';
 import {scriptsHandlers} from './handlers/scripts-handlers';
 import {settingsHandlers} from './handlers/settings-handlers';
 import {skillHandlers} from './handlers/skill-handlers';
@@ -56,6 +57,7 @@ function hostHandlers(ctx: AppContext) {
     ...themeHandlers(ctx),
     ...importHandlers(ctx),
     ...memoryHandlers(ctx),
+    ...scratchpadHandlers(ctx),
     ...fileHandlers(ctx),
     ...usageHandlers(ctx),
     ...viewStateHandlers(ctx),
@@ -219,6 +221,7 @@ export async function createHost({
         context.fileWatch.stop();
         context.checkoutWatch.stop();
         context.dreamer.stop();
+        context.scratchpad.stop();
         await bounded(
           Promise.allSettled([
             context.threads.shutdown(),
