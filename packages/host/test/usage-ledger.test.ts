@@ -9,7 +9,6 @@ import type {UsageRecord} from '@n8n-loop/protocol';
 
 import {botOwner} from '../src/composition/usage.ts';
 import {
-  callTotals,
   HOURLY_RETENTION_HOURS,
   importedRecord,
   UsageLedger,
@@ -133,18 +132,21 @@ test("work no thread owns is no project's either", async () => {
   assert.equal(e!.projectId, undefined);
 });
 
-test('turn totals include memory and preserve known spend when another call is unpriced', () => {
-  const rows = [call(), call({feature: 'memory.observer'})];
-  const total = callTotals(rows);
-  assert.equal(total.inputTokens, 2_000_000);
-  assert.equal(total.costUsd, 9);
-  const partial = callTotals([
-    ...rows,
-    call({feature: 'subagent', price: null, cost: null}),
-  ]);
-  assert.equal(partial.costUsd, null);
-  assert.equal(partial.knownCostUsd, 9);
-  assert.equal(partial.costUnknown, true);
+test('thread spend includes memory tokens and preserves known cost when another call is unpriced', async () => {
+  const ledger = new UsageLedger(dataDir());
+  await ledger.record(call());
+  await ledger.record(call({feature: 'memory.observer'}));
+
+  const total = (await ledger.spend('t1'))!;
+  assert.equal(total.usage.inputTokens, 2_000_000);
+  assert.equal(total.cost, 9);
+  assert.equal(total.unpriced, 0);
+  assert.equal(total.unreported, 0);
+
+  await ledger.record(call({feature: 'subagent', price: null, cost: null}));
+  const partial = (await ledger.spend('t1'))!;
+  assert.equal(partial.cost, 9);
+  assert.equal(partial.unpriced, 1);
 });
 
 test("spend is pushed when a thread's call is recorded", async () => {

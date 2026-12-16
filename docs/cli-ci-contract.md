@@ -15,7 +15,7 @@ For pre-flight, choose a fast model, send the evidence on stdin and omit both ar
 
 `--one-shot` skips the title and final memory observation for the initial turn only. It keeps mid-turn compaction and waits for an in-flight observation on normal completion. [One reported Poke](https://github.com/n8n-io/cat-bot/actions/runs/49414455590) spent $0.51 and ~16 seconds on a final observation with no next turn. Ordinary runs and resumed turns retain the host defaults. `--max-steps` limits parent steps for this turn, not retries or child calls.
 
-With `--local --one-shot`, an explicit Bifrost route and `--base-url`, a newly booted host uses bundled rates when it has no cache and knows the price. These rates can lag models.dev. Existing caches follow normal expiry; an unpriced route without a cache gets one lookup. Attached hosts keep their own catalog policy.
+With `--local --one-shot`, a newly booted host uses the `on-demand` catalog policy: bundled rates when it has no cache and knows the price, existing caches with normal expiry, and one network lookup only if the requested model is unpriced. These bundled rates can lag models.dev. Attached hosts keep their own catalog policy.
 
 ## Offline benchmark
 

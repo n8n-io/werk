@@ -15,7 +15,7 @@ export type OutgoingMessage = Pick<
   /** Set when this message replaced an earlier one via rewind-and-resend. */
   edited?: true;
   /** Carried with the start message even when queued behind a git operation. */
-  firstTurn?: Pick<StartThreadInput, 'maxSteps' | 'oneShot'>;
+  firstTurn?: Pick<StartThreadInput, 'maxSteps' | 'observeOnFinish'>;
 };
 
 export interface BotQueueState {

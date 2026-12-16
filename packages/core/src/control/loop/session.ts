@@ -642,7 +642,10 @@ export class Session {
 
     let condenseFailed = false;
 
-    // Await finish before finally clears this.abort: a one-shot can still be cancelled while draining memory.
+    const observeOnFinish =
+      options?.observeOnFinish ?? this.memory.settings?.observeOnFinish ?? true;
+
+    // Await finish before finally clears this.abort so cancellation still interrupts draining an in-flight observation.
     const finish = async (
       status: TurnStatus,
       error?: string,
@@ -652,26 +655,12 @@ export class Session {
       // Before the turn reports finishing, which can start the next one right away.
       await this.watch?.snapshot();
 
-      // Account for an in-flight mid-turn observation before the one-shot client disconnects.
-      if (
-        options?.oneShot &&
-        this.memory.observing &&
-        status !== 'failed' &&
-        !abort.signal.aborted
-      ) {
-        const inFlight = this.memory.observing;
-        await new Promise<void>(resolve => {
-          const done = () => {
-            abort.signal.removeEventListener('abort', done);
-            resolve();
-          };
-
-          abort.signal.addEventListener('abort', done, {once: true});
-          void inFlight.finally(done);
-        });
+      // When post-turn observation is skipped, wait for any in-flight mid-turn observation before reporting finished.
+      if (!observeOnFinish && status !== 'failed' && !abort.signal.aborted) {
+        await this.memory.drain(abort.signal);
       }
 
-      if (options?.oneShot && abort.signal.aborted && status !== 'failed')
+      if (!observeOnFinish && abort.signal.aborted && status !== 'failed')
         status = 'cancelled';
 
       const result: TurnResult = {
@@ -695,7 +684,7 @@ export class Session {
       // A full window needs observations to continue from, however small the last measured call was.
       // Skip if `condense` already tried and failed this turn: its retry timer is already scheduled.
       if (
-        !options?.oneShot &&
+        observeOnFinish &&
         (status === 'completed' ||
           (status === 'context-full' && !condenseFailed))
       )

@@ -176,10 +176,12 @@ export const StartThreadInput = z
     contextLimit: z.number().int().min(1000).max(100_000_000).optional(),
     /** Nobody is there to answer questions: the agent isn't offered `ask_user`, and decides for itself. */
     unattended: z.boolean().optional(),
-    /** Model call limit for the first unattended turn only. */
+    /** Model call limit for the first turn only. */
     maxSteps: z.number().int().min(1).max(10_000).optional(),
-    /** Skip automatic titling and end-of-turn observation for that unattended turn. */
-    oneShot: z.boolean().optional(),
+    /** Whether to auto-generate a title in the background (default true). */
+    autoTitle: z.boolean().optional(),
+    /** Whether to run post-turn memory observation after the first turn (default true). */
+    observeOnFinish: z.boolean().optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,

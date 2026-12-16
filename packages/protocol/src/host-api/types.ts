@@ -794,11 +794,15 @@ export interface UsageEntry {
 /** What a thread's own model calls cost so far, from the usage ledger: a fork's copied turns aren't in it. */
 export interface ThreadSpend {
   threadId: string;
+  /** Token counts across the thread's recorded calls. */
+  usage: StepUsage;
   /** USD across the calls with prices. */
   cost: number;
   calls: number;
   /** Calls on models without listed prices, not in `cost`. */
   unpriced: number;
+  /** Calls stopped or failed before their provider reported usage. */
+  unreported: number;
   /** Some of `cost` is a lower bound (see `CallCost.estimated`). */
   estimated: boolean;
   /** Some of it was imported from before the ledger (see `UsageEntry.approximate`). */

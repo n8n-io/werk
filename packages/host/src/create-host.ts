@@ -88,8 +88,13 @@ export interface HostOptions {
   env: HostEnv;
   /** Pushes to every connected client. A new one is made when absent; pass one to keep subscribers across rebuilds. */
   events?: HostEvents;
-  /** Refresh in the background (default), stay offline (false), or resolve rates once for a short-lived CLI host. */
-  loadCatalog?: boolean | {oneShotModel: string};
+  /**
+   * How the host refreshes the models.dev catalog:
+   * - `true` / `'background'` (default): refresh in the background after boot.
+   * - `false` / `'offline'`: stay on the bundled snapshot (tests).
+   * - `'on-demand'`: use the bundled snapshot and any on-disk cache; fetch only when a model's price is missing.
+   */
+  loadCatalog?: boolean | 'background' | 'on-demand' | 'offline';
   /** Where the host keeps what it saves; files in the data folder for whatever's absent. */
   storage?: Partial<Storage>;
 }
@@ -137,10 +142,16 @@ export async function createHost({
     },
   );
 
+  const catalogPolicy =
+    fetchCatalog === false
+      ? 'offline'
+      : fetchCatalog === true
+        ? 'background'
+        : fetchCatalog;
+
   const context = await AppContext.open(settings, store, env, events, kept);
-  context.catalogFetchEnabled = fetchCatalog !== false;
-  if (typeof fetchCatalog === 'object')
-    await context.pinCatalog(fetchCatalog.oneShotModel);
+  context.catalogPolicy = catalogPolicy;
+  if (catalogPolicy === 'on-demand') await context.loadCachedCatalog();
   // Cloud may have been turned off since the app last ran with a thread open there.
   context.cloudChanged();
   const handlers = hostHandlers(context);
@@ -152,7 +163,7 @@ export async function createHost({
         startCredentialCheck(context, c.id);
   };
 
-  if (fetchCatalog === true)
+  if (catalogPolicy === 'background')
     void context
       .refreshCatalog()
       .then(() => context.broadcastSettings())

@@ -38,7 +38,7 @@ function importMarker(text: string | undefined): {version?: number} | null {
 }
 
 /** Bump when the monthly usage cache format changes. */
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 
 interface MonthCache {
   v: number;
@@ -155,14 +155,16 @@ function mergeSpendInto(
   const existing = target.get(src.threadId);
 
   if (!existing) {
-    target.set(src.threadId, {...src});
+    target.set(src.threadId, {...src, usage: {...src.usage}});
 
     return;
   }
 
+  addUsage(existing.usage, src.usage);
   existing.calls += src.calls;
   existing.cost += src.cost;
   existing.unpriced += src.unpriced;
+  existing.unreported += src.unreported;
   existing.estimated ||= src.estimated;
   existing.approximate ||= src.approximate;
 }
@@ -641,14 +643,28 @@ export class UsageLedger {
     if (r.threadId) {
       const s = spends.get(r.threadId) ?? {
         threadId: r.threadId,
+        usage: emptyUsage(),
         cost: 0,
         calls: 0,
         unpriced: 0,
+        unreported: 0,
         estimated: false,
         approximate: false,
       };
 
       s.calls += calls;
+
+      if (!r.usage) s.unreported += calls;
+      else {
+        addUsage(s.usage, {
+          inputTokens: r.usage.input,
+          outputTokens: r.usage.output,
+          cacheReadTokens: r.usage.cacheRead,
+          cacheWriteTokens: r.usage.cacheWrite,
+          ...(r.usage.reasoning ? {reasoningTokens: r.usage.reasoning} : {}),
+        });
+      }
+
       if (r.cost) s.cost += r.cost.total;
       else if (r.usage) s.unpriced += calls;
       s.estimated ||= r.cost?.estimated ?? false;
@@ -663,32 +679,10 @@ export class UsageLedger {
 
     for (const l of this.listeners) {
       try {
-        l({...s}, call);
+        l({...s, usage: {...s.usage}}, call);
       } catch {}
     }
   }
-}
-
-/** Totals for one unattended turn, using the same accounting as the host’s usage reports. */
-export function callTotals(records: readonly UsageRecord[]) {
-  const sum: Pick<UsageEntry, 'calls' | 'unreported' | 'usage' | 'cost'> = {
-    calls: 0,
-    unreported: 0,
-    usage: emptyUsage(),
-    cost: null,
-  };
-
-  for (const record of records) accumulateCall(sum, record, 1);
-  const costUnknown = !records.length || records.some(r => !r.cost);
-
-  return {
-    ...sum.usage,
-    calls: sum.calls,
-    costUnknown,
-    costEstimated: sum.cost?.estimated ?? false,
-    knownCostUsd: sum.cost?.total ?? 0,
-    costUsd: costUnknown ? null : (sum.cost?.total ?? null),
-  };
 }
 
 /** Sums a call's tokens, cost, and unreported count into a daily or hourly ledger bucket. */

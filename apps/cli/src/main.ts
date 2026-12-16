@@ -132,14 +132,9 @@ export async function main(
   let connection: HostConnection | undefined;
 
   try {
-    const model = options.model ?? io.env.LOOP_MODEL;
     connection = await (io.connect ?? connectHost)({
       ...(options.local &&
-        options.oneShot &&
-        options.baseUrl &&
-        model?.startsWith('bifrost/') && {
-          loadCatalog: {oneShotModel: model},
-        }),
+        options.oneShot && {loadCatalog: 'on-demand' as const}),
       ...(options.dataDir && {dataDir: options.dataDir}),
       local: options.local,
       ephemeral: options.ephemeral,

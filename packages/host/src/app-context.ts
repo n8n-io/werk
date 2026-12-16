@@ -137,9 +137,10 @@ export class AppContext {
   catalog: Catalog = snapshotCatalog();
   /** In-flight catalog refresh, shared by concurrent callers. */
   private catalogRefresh: Promise<Catalog> | null = null;
-  /** A single CLI turn uses one set of rates, even if the catalog request fails. */
-  private catalogPinned = false;
-  catalogFetchEnabled = true;
+  /** Whether this host refreshes models.dev in the background, on-demand for unpriced models, or never. */
+  catalogPolicy: 'background' | 'on-demand' | 'offline' = 'background';
+  /** Tracks whether an on-demand catalog lookup has already run in this host. */
+  private catalogOnDemandDone = false;
   readonly threads: ThreadRegistry;
   /** A workspace push for a status change is already on its way. */
   private statusPushPending = false;
@@ -1128,6 +1129,7 @@ export class AppContext {
     let session;
 
     try {
+      await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
       session = await this.threads.session(threadId);
       if (session.running) throw new Error('The agent is still working.');
 
@@ -1338,27 +1340,45 @@ export class AppContext {
     return join(this.env.dataDir, 'models-catalog.json');
   }
 
-  /** On a clean CI host a priced route needs no network lookup. Prefer an existing cache with its usual expiry. */
-  async pinCatalog(model: string): Promise<void> {
-    const [providerId = '', ...parts] = model.split('/');
+  /** Loads an existing on-disk catalog cache (with its usual expiry) without fetching when absent. */
+  async loadCachedCatalog(): Promise<void> {
+    if (!existsSync(this.catalogFile)) return;
+    await this.refreshCatalog({onDemand: true});
+  }
+
+  /** In `on-demand` mode, fetches the catalog once if the model has no price in the snapshot or loaded cache. */
+  async ensureCatalogForModel(modelId?: string): Promise<void> {
     if (
-      existsSync(this.catalogFile) ||
-      !modelPrice(this.catalog, {
-        source: 'catalog',
-        providerId,
-        modelId: parts.join('/'),
-      })
+      this.catalogPolicy !== 'on-demand' ||
+      this.catalogOnDemandDone ||
+      !modelId
     )
-      await this.refreshCatalog();
-    this.catalogPinned = true;
+      return;
+
+    const configured = this.settings.model(modelId);
+    const [providerId = '', ...parts] = modelId.split('/');
+    const target = configured ?? {
+      source: 'catalog' as const,
+      providerId,
+      modelId: parts.join('/'),
+    };
+
+    if (modelPrice(this.catalog, target)) return;
+    this.catalogOnDemandDone = true;
+    await this.refreshCatalog({onDemand: true});
   }
 
   /**
    * Loads the models.dev catalog from cache or network and updates `this.catalog`.
    * With `force: true`, bypasses a fresh on-disk cache. Concurrent calls share one request.
    */
-  refreshCatalog(opts: {force?: boolean} = {}): Promise<Catalog> {
-    if (!this.catalogFetchEnabled || (this.catalogPinned && !opts.force))
+  refreshCatalog(
+    opts: {force?: boolean; onDemand?: boolean} = {},
+  ): Promise<Catalog> {
+    if (
+      this.catalogPolicy === 'offline' ||
+      (this.catalogPolicy === 'on-demand' && !opts.force && !opts.onDemand)
+    )
       return Promise.resolve(this.catalog);
     if (this.catalogRefresh && !opts.force) return this.catalogRefresh;
 

@@ -38,6 +38,8 @@ export interface MemoryOptions extends Partial<MemoryPolicy> {
   model?: MemoryModel;
   /** Long-term memory as rendered for the prompt, shown to the Observer so it doesn't suggest keeping it again. */
   longTerm?: () => Promise<string | undefined>;
+  /** Whether to run post-turn observation when a turn finishes (default true; mid-turn compaction still runs). */
+  observeOnFinish?: boolean;
 }
 
 /**
@@ -57,7 +59,10 @@ const MEMORY_DEFAULTS: MemoryPolicy = {
   retryMs: 30_000,
 };
 
-type MemorySettings = MemoryPolicy & {model: MemoryModel};
+type MemorySettings = MemoryPolicy & {
+  model: MemoryModel;
+  observeOnFinish?: boolean;
+};
 
 /** Most Observer calls for one observation after a turn; see `observe`. */
 const MAX_OBSERVER_BATCHES = 5;
@@ -183,6 +188,22 @@ export class MemoryScheduler {
   /** A turn was taken back: observations being written of it are dropped. */
   tookBack(): void {
     this.takenBack++;
+  }
+
+  /** Waits for an in-flight observation to finish, or stops waiting if `signal` aborts. */
+  async drain(signal?: AbortSignal): Promise<void> {
+    const inFlight = this.observing;
+    if (!inFlight || signal?.aborted) return;
+
+    await new Promise<void>(resolve => {
+      const done = () => {
+        signal?.removeEventListener('abort', done);
+        resolve();
+      };
+
+      signal?.addEventListener('abort', done, {once: true});
+      void inFlight.finally(done);
+    });
   }
 
   /** Stops the scheduled retry, if any. */

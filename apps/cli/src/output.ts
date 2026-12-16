@@ -8,7 +8,16 @@ export interface CliResult {
   model: string | null;
   artifacts: {session?: string; usage?: string};
   text: string;
-  usage: Usage;
+  usage: Usage & {
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    reasoningTokens?: number;
+    calls?: number;
+    costUnknown?: boolean;
+    costEstimated?: boolean;
+    knownCostUsd?: number;
+    costUsd?: number | null;
+  };
   durationMs: number;
   error: string | null;
 }

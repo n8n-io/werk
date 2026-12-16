@@ -759,7 +759,8 @@ export function threadHandlers(
       contextLimit,
       unattended,
       maxSteps,
-      oneShot,
+      autoTitle,
+      observeOnFinish,
     }) {
       if (!store.project(projectId)) throw new Error('Project not found.');
       if (ctx.bots.ofProject(projectId))
@@ -816,11 +817,15 @@ export function threadHandlers(
       });
 
       ctx.broadcastWorkspace();
-      const firstTurn = unattended ? {maxSteps, oneShot} : undefined;
+      const firstTurn =
+        maxSteps !== undefined || observeOnFinish !== undefined
+          ? {maxSteps, observeOnFinish}
+          : undefined;
+
       const message = {text, attachments: saved, firstTurn};
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
-      if (!firstTurn?.oneShot && text.trim()) void retitle(threadId, text);
+      if (autoTitle !== false && text.trim()) void retitle(threadId, text);
 
       return threadId;
     },

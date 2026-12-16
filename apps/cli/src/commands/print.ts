@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import type {HostClient} from '@n8n-loop/host';
 import type {UsageRecord} from '@n8n-loop/protocol';
+import type {ThreadSpend} from '@n8n-loop/protocol/host-api/types';
 
 import type {CliOptions} from '../args.ts';
 import {unattendedAnswer} from '../host/cards.ts';
@@ -39,13 +40,13 @@ export async function runPrint(
   const startedAt = Date.now();
   let text = '';
   let resolvedModel = model ?? null;
+  let latestSpend: ThreadSpend | undefined;
   const calls: UsageRecord[] = [];
-  const unsubscribe = client.on(
-    'threadSpendChanged',
-    ({threadId: id, call}) => {
-      if (id === threadId && call) calls.push(call);
-    },
-  );
+  const unsubscribe = client.on('threadSpendChanged', spend => {
+    if (spend.threadId !== threadId) return;
+    latestSpend = spend;
+    if (spend.call) calls.push(spend.call);
+  });
 
   const turn = followTurn(client, threadId, {
     onEvent(event) {
@@ -72,9 +73,9 @@ export async function runPrint(
       ...(options.contextLimit && {contextLimit: options.contextLimit}),
       unattended: true,
       // Older hosts reject unknown start options before spending on a run they cannot export.
-      ...((options.oneShot || options.exportSession || options.usageFile) && {
-        oneShot: options.oneShot,
-      }),
+      ...(options.oneShot
+        ? {autoTitle: false, observeOnFinish: false}
+        : (options.exportSession || options.usageFile) && {autoTitle: true}),
       ...(options.maxSteps && {maxSteps: options.maxSteps}),
     });
 
@@ -83,13 +84,16 @@ export async function runPrint(
 
     const finished = await turn.done;
     const recorded = calls.slice();
-    const {callTotals} = await import('@n8n-loop/host/node');
+    const spend = latestSpend;
     const {artifacts, errors} = await writeArtifacts(
       client,
       threadId,
       options,
       recorded,
     );
+
+    const costUnknown =
+      !spend || spend.calls === 0 || spend.unpriced > 0 || spend.unreported > 0;
 
     const result: CliResult = {
       sessionId: threadId,
@@ -100,7 +104,20 @@ export async function runPrint(
           ? 'failed'
           : finished.status,
       text,
-      usage: {...callTotals(recorded), ...(!recorded.length && finished.usage)},
+      usage: {
+        ...(spend
+          ? spend.usage
+          : {
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              ...(finished.usage ?? {inputTokens: 0, outputTokens: 0}),
+            }),
+        calls: spend?.calls ?? 0,
+        costUnknown,
+        costEstimated: spend?.estimated ?? false,
+        knownCostUsd: spend?.cost ?? 0,
+        costUsd: costUnknown ? null : spend.cost,
+      },
       durationMs: finished.durationMs ?? Date.now() - startedAt,
       error: [finished.error, ...errors].filter(Boolean).join('; ') || null,
     };

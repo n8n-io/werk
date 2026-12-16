@@ -32,8 +32,8 @@ import type {Checkpoint} from './types.ts';
 /** Overrides for a single message, never inherited by later turns or subagents. */
 export interface TurnOptions {
   maxSteps?: number;
-  /** Skip the final observation, not compaction during the turn. */
-  oneShot?: boolean;
+  /** Whether to run post-turn memory observation after this turn (mid-turn compaction still runs). */
+  observeOnFinish?: boolean;
 }
 
 export interface SessionOptions {

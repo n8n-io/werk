@@ -1,5 +1,6 @@
-import {mkdir} from 'node:fs/promises';
-import {dirname} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {mkdir, rename, rm, writeFile} from 'node:fs/promises';
+import {dirname, join} from 'node:path';
 
 import type {HostClient} from '@n8n-loop/host';
 import type {UsageRecord} from '@n8n-loop/protocol';
@@ -23,9 +24,18 @@ export async function writeArtifacts(
     data: () => Promise<Uint8Array> | string,
   ) {
     try {
-      const {writeFileAtomic} = await import('@n8n-loop/host/node');
-      await mkdir(dirname(path), {recursive: true});
-      writeFileAtomic(path, await data());
+      const dir = dirname(path);
+      await mkdir(dir, {recursive: true});
+      const tmp = join(dir, `.tmp-${randomUUID()}`);
+
+      try {
+        await writeFile(tmp, await data());
+        await rename(tmp, path);
+      } catch (err) {
+        await rm(tmp, {force: true}).catch(() => {});
+        throw err;
+      }
+
       artifacts[key] = path;
     } catch (error) {
       errors.push(`${key} export failed: ${String(error)}`);

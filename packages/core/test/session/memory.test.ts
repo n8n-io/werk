@@ -110,7 +110,11 @@ test('one-shot skips only the requested turn’s final observation', async () =>
     onEvent: () => {},
   });
 
-  await session.handle({type: 'session.message', text: 'go'}, {oneShot: true});
+  await session.handle(
+    {type: 'session.message', text: 'go'},
+    {observeOnFinish: false},
+  );
+
   await session.settled();
   assert.equal(observer.calls.length, 0);
   await session.handle({type: 'session.message', text: 'continue'});
@@ -177,7 +181,7 @@ test('one-shot keeps mid-turn compaction enabled while skipping the final observ
 
   await session.handle(
     {type: 'session.message', text: 'read a.txt'},
-    {oneShot: true},
+    {observeOnFinish: false},
   );
 
   await session.settled();
@@ -284,7 +288,7 @@ for (const outcome of ['failed', 'cancelled'] as const)
     try {
       await session.handle(
         {type: 'session.message', text: 'go'},
-        {oneShot: true},
+        {observeOnFinish: false},
       );
 
       const finished = events.find(e => e.type === 'turn.finished');

@@ -339,7 +339,7 @@ export const invokes = {
   saveThreadExport: returns<string | null>()(
     z.tuple([Id, z.string().max(10_000)]),
   ),
-  /** A local CLI writes the redacted zip itself. */
+  /** Returns the redacted `.loopthread` zip bytes for a prepared export token. */
   readThreadExport: returns<Uint8Array>()(z.tuple([Id])),
   discardThreadExport: returns()(z.tuple([Id])),
   /** Asks for a `.loopthread` file and reads it, holding it to import by the preview's token; null when they cancel. */
