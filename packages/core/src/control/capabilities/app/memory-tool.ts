@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+
 import {
   APP_TOOLS,
   type MemoryChange,
@@ -214,9 +216,22 @@ export interface ThreadSearchHit {
 
 /** How many recalled entries a thread remembers having been told, so none is told twice. */
 const RECALLED_KEPT = 80;
-/** An entry in the record of what was told: the end of its id, to keep the record small. */
-const recallKey = (entry: MemoryEntry) =>
-  entry.id.slice(-8) + ':' + entry.version;
+
+/** A source check or topic change must not pause the next action. */
+function recallKey({id, text, details, artifact}: MemoryEntry): string {
+  const content = [
+    id,
+    text,
+    details?.map(d => [d.key, d.value]),
+    artifact?.name,
+    artifact?.body,
+  ];
+
+  return createHash('sha256')
+    .update(JSON.stringify(content))
+    .digest('hex')
+    .slice(0, 16);
+}
 
 /** One of the agent's adds or updates, as the gate sees it. */
 interface MemoryWrite {
@@ -304,6 +319,8 @@ export async function memoryTools(
 
   // Rules for a moment told in the current turn, so a second UI edit doesn't repeat the first one's.
   const toldThisTurn = new Set<string>();
+  // Old threads saved only a short ID. Match it to the first content we see, so a later edit is still due.
+  const legacyKeys = new Map<string, string>();
   let userText = '';
   const toolsUsed = new Set<string>();
 
@@ -406,13 +423,17 @@ export async function memoryTools(
       ];
 
       const picked = pool
-        .filter(
-          e =>
-            canRecall(e) &&
-            (isDue(e) || isSystemMatch(e)) &&
-            !toldThisTurn.has(recallKey(e)) &&
-            !toldSet.has(recallKey(e)),
-        )
+        .filter(e => {
+          if (!canRecall(e) || !(isDue(e) || isSystemMatch(e))) return false;
+          const key = recallKey(e);
+
+          if (toldSet.has(e.id.slice(-8))) {
+            if (!legacyKeys.has(e.id)) legacyKeys.set(e.id, key);
+            if (legacyKeys.get(e.id) === key) return false;
+          }
+
+          return !toldThisTurn.has(key) && !toldSet.has(key);
+        })
         .slice(0, moment === 'turn' ? RECALL_PER_TURN : RECALL_PER_STEP);
 
       if (!picked.length) return undefined;

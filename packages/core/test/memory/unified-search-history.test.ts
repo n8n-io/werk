@@ -261,7 +261,7 @@ test('only a direct quote can save after a duplicate check', async () => {
   assert.equal(await decide(), 'ask');
 });
 
-test('an edit can replace a rule before the next action in the same turn', async () => {
+test('only a content edit makes a known rule pause the next action again', async () => {
   const entry: MemoryEntry = {
     id: 'm_1',
     scope: repo,
@@ -287,18 +287,30 @@ test('an edit can replace a rule before the next action in the same turn', async
   const note = provider.notes![0]!;
   const first = await note.check({moment: 'turn', text: 'Commit the changes.'});
   assert.match(first!.text, /old file/);
+  const calls = [{tool: 'run_command', input: {command: 'git commit'}}];
+  const beforeCommit = {moment: 'pre-step' as const, last: first!.key, calls};
+  const checked = {...entry, version: 2, checkedAt: 2, topic: 'checks'};
+  const resumed = await memoryTools({
+    store: fakeStore([checked]),
+    threadId: 't',
+    project: repo,
+  });
+
+  assert.equal(await resumed.notes![0]!.check(beforeCommit), undefined);
+  // Older threads recorded just the last eight characters of the ID.
+  const legacy = {...beforeCommit, last: entry.id.slice(-8)};
+  assert.equal(await resumed.notes![0]!.check(legacy), undefined);
+  await note.check(legacy);
+
   const tool = provider.tools.memory!;
   const input = {action: 'update', entry_id: entry.id, text};
   const gate = await tool.policy.approval?.(input, {} as never);
   await tool.run(input, {approved: gate?.action, confirmed: true} as never);
-  const next = await note.check({
-    moment: 'pre-step',
-    last: first!.key,
-    calls: [{tool: 'run_command', input: {command: 'git commit'}}],
-  });
+  const next = await note.check(beforeCommit);
 
   assert.match(next!.text, /new file/);
   assert.doesNotMatch(next!.text, /old file/);
+  assert.match((await note.check(legacy))!.text, /new file/);
 });
 
 test('when memory is off only the current thread is available', async () => {
