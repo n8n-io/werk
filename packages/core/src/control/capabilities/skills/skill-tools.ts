@@ -123,9 +123,17 @@ export async function skillsForSession(
     onChanged?: (action: 'create' | 'update') => void;
   },
   remote?: RemoteSkillSource,
+  runSkills?: readonly (SkillInfo & {required: boolean})[],
 ): Promise<ToolProvider> {
   const scanLocal = () =>
-    scanSkills(projectDirs, home, appDir, learned?.store.dir, sandbox);
+    scanSkills(
+      projectDirs,
+      home,
+      appDir,
+      learned?.store.dir,
+      sandbox,
+      runSkills,
+    );
 
   const scanAll = async () => {
     const [local, remoteList] = await Promise.all([
@@ -152,6 +160,9 @@ export async function skillsForSession(
 
   const body = [
     `Skills are instructions for specific kinds of tasks, saved by the user or shipped with the app; the context lists them. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`,
+    ...(runSkills ?? [])
+      .filter(s => s.required)
+      .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`),
     ...(learned ? [LEARNED_BODY] : []),
   ].join('\n');
 
@@ -516,10 +527,12 @@ export async function scanSkills(
   appDir?: string,
   learnedDir?: string,
   sandbox?: SkillSandbox,
+  runSkills?: readonly SkillInfo[],
 ): Promise<Map<string, SkillInfo>> {
+  const roots = skillRoots(projectDirs, home, appDir, learnedDir, sandbox);
   const {skills} = await listSkills(
     null,
-    skillRoots(projectDirs, home, appDir, learnedDir, sandbox),
+    runSkills ? roots.filter(r => r.scope !== 'global') : roots,
   );
 
   const byName = new Map<string, SkillInfo>();
@@ -529,6 +542,9 @@ export async function scanSkills(
     if (!prev || PRECEDENCE[s.scope] > PRECEDENCE[prev.scope])
       byName.set(s.name, s);
   }
+
+  // Reapply the runner's selection on every refresh, even on project name collisions.
+  for (const skill of runSkills ?? []) byName.set(skill.name, skill);
 
   return byName;
 }

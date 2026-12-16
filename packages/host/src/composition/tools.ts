@@ -79,6 +79,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const skillOptions = {
       projectDirs: project.dirs,
       appDir: env.appSkillsDir,
+      runSkills: env.runSkills,
       // A reviewer may read skills but not write learned ones.
       learned: ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
         learned && {store: learned, threadId})(),
@@ -178,6 +179,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         s.learned,
         s.sandbox,
         s.callbacks,
+        undefined,
+        s.runSkills,
       );
 
       return mergeProviders(subagents, skills, review);

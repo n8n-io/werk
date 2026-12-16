@@ -32,6 +32,10 @@ test('ephemeral runs cannot attach, resume or target a saved data folder', () =>
 
   for (const args of [
     [...flags, 'resume', 'id'],
+    ['--skills-dir', 'bundle'],
+    [...flags, '--skills', '[]'],
+    [...flags, '--skills-dir', 'a', '--skills-dir', 'b'],
+    [...flags, '--skills-dir', 'a', '--skills', '[]', '--skills', '[]'],
     ['--mcp-config', 'run.json'],
     [...flags, '--mcp-config', 'a', '--mcp-config', 'b'],
     [...flags, '--mcp-config', ''],

@@ -53,6 +53,20 @@ loop --ephemeral --mcp-config /run/loop/issues.json --policy read-only \
 
 **Trust boundary:** Supply the manifest and executable from outside untrusted checkouts. Trust the renderer, server, transport endpoint and classification: grants cover whole tools, not arguments or downstream side effects. Use least-privilege upstream credentials. This is not an OS sandbox. In particular `yolo` also allows shell commands; same-user process inspection, other files/environment, network, arbitrary server output, encoded secrets and binary artifacts are not isolated by this feature. Use a dedicated worker and restrict OS/network access separately.
 
+## Run-scoped skills
+
+Stage a trusted, pinned bundle outside the checkout, with one `<name>/SKILL.md` directory per skill and its supporting files. Pass Conveyor's `runner.skills` JSON directly, independently of `--mcp-config`:
+
+```sh
+loop --ephemeral --skills-dir "$HARNESS/skills" \
+  --skills '[{"name":"triage","required":true},{"name":"review"}]' \
+  --output json < prompt.txt
+```
+
+- `--skills-dir` resolves from the invoking directory. Omitted or blank `--skills` selects all staged skills; `[]` selects none. Without the directory flag, normal local skill discovery is unchanged.
+- With a directory, Loop ignores home skills, keeps built-ins and project skills, and gives selected staged names precedence even after refresh. Names must be unique lowercase letters/digits separated by single hyphens (max 64), matching the folder and any frontmatter name. A description is required. Invalid selections, symlinked skill folders or entry files, and missing selected skills fail before inference (exit 2, `invalid-config`).
+- `required: true` instructs the model to call `load_skill` before work, as in cat-bot; it does not guarantee compliance. Other selected skills load on demand. No remote MCP skills or Git downloads. The runner owns pinning, staging and cleanup. Keep files immutable during the run. Selection controls discovery and `load_skill`, not filesystem access by other tools. Loaded content may appear in exports.
+
 ## Offline benchmark
 
 ```sh

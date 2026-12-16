@@ -31,6 +31,7 @@ export interface HarnessToolsOptions {
     sandbox?: SkillArgs[4];
     callbacks?: SkillArgs[5];
     remote?: SkillArgs[6];
+    runSkills?: SkillArgs[7];
   };
   /** Connected services: their tools (an MCP provider), and the namespaces subagents and scripts may call. */
   services?: {
@@ -58,6 +59,7 @@ export async function harnessTools(
     s.sandbox,
     s.callbacks,
     s.remote,
+    s.runSkills,
   );
 
   const namespaces = services?.namespaces ?? [];

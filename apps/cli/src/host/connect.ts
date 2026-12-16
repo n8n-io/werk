@@ -17,6 +17,7 @@ import {
   KeyCipher,
   plainCipher,
   readRunConfig,
+  readRunSkills,
   type RunMcp,
   type SecretCipher,
   serveHostSocket,
@@ -49,6 +50,8 @@ export interface ConnectOptions {
   /** Private in-memory host with a temporary folder for blobs. */
   ephemeral?: boolean;
   mcpConfig?: string;
+  skillsDir?: string;
+  skills?: string;
   mcpWrites?: boolean;
   signal?: AbortSignal;
   warn?: (message: string) => void;
@@ -86,6 +89,8 @@ export async function connectHost({
   local = false,
   ephemeral = false,
   mcpConfig,
+  skillsDir,
+  skills,
   mcpWrites = false,
   signal,
   warn = console.warn,
@@ -114,6 +119,10 @@ export async function connectHost({
     }
 
     try {
+      const runSkills = skillsDir
+        ? await readRunSkills(skillsDir, skills)
+        : undefined;
+
       if (mcpConfig) {
         const servers = await readRunConfig(mcpConfig, secrets, mcpWrites);
         run = await connectRunMcp(servers, signal, warn);
@@ -122,6 +131,7 @@ export async function connectHost({
       const connection = await boot(scratch, undefined, {
         mcp: run ?? 'disabled',
         appTools: false,
+        runSkills,
         local: true,
         env,
         loadCatalog,
@@ -239,9 +249,11 @@ async function boot(
     notify,
     mcp,
     appTools,
+    runSkills,
   }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
     mcp?: HostEdge['env']['mcp'];
     appTools?: HostEdge['env']['appTools'];
+    runSkills?: HostEdge['env']['runSkills'];
     local: boolean;
     env: NodeJS.ProcessEnv;
   },
@@ -277,6 +289,7 @@ async function boot(
       edge.storage = memoryStorage();
       edge.env.mcp = mcp;
       edge.env.appTools = appTools;
+      edge.env.runSkills = runSkills;
       edge.startMcpAfterMs = undefined;
     }
 

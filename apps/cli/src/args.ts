@@ -58,6 +58,8 @@ export interface CliOptions {
   oneShot: boolean;
   ephemeral: boolean;
   mcpConfig?: string;
+  skillsDir?: string;
+  skills?: string;
   exportSession?: string;
   usageFile?: string;
   output: OutputFormat;
@@ -114,6 +116,8 @@ Options:
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
   --one-shot                  -p: skip automatic titling and final memory observation
   --ephemeral                 -p: no saved session (implies --local --one-shot)
+  --skills-dir <path>         --ephemeral only: trusted staged skill folders
+  --skills <json>             Select [{name,required}] from --skills-dir (default: all)
   --mcp-config <path>         --ephemeral only: exclusive trusted MCP grants (default: none)
   --max-steps <count>         -p: limit this turn to 1–10,000 model steps
   --export-session <path>     -p: save a redacted .loopthread for desktop import
@@ -146,6 +150,8 @@ export function parseCliArgs(
       'context-limit': {type: 'string'},
       'one-shot': {type: 'boolean', default: false},
       ephemeral: {type: 'boolean', default: false},
+      'skills-dir': {type: 'string', multiple: true},
+      skills: {type: 'string', multiple: true},
       'mcp-config': {type: 'string', multiple: true},
       'max-steps': {type: 'string'},
       'export-session': {type: 'string'},
@@ -198,6 +204,19 @@ export function parseCliArgs(
 
   const contextLimit = positiveInt('--context-limit', values['context-limit']);
 
+  const dirs = values['skills-dir'];
+  const skills = values.skills;
+  if (
+    (dirs || skills) &&
+    (!values.ephemeral ||
+      dirs?.length !== 1 ||
+      !dirs[0]?.trim() ||
+      (skills && skills.length !== 1))
+  )
+    throw new Error(
+      'Use --ephemeral with one --skills-dir and at most one --skills selection.',
+    );
+
   const configs = values['mcp-config'];
   if (
     configs &&
@@ -248,6 +267,10 @@ export function parseCliArgs(
     ...(contextLimit && {contextLimit}),
     oneShot: values.ephemeral || values['one-shot'],
     ephemeral: values.ephemeral,
+    ...(dirs?.[0] && {
+      skillsDir: resolve(defaultCwd, dirs[0]),
+      skills: skills?.[0],
+    }),
     ...(configs?.[0] && {mcpConfig: resolve(defaultCwd, configs[0])}),
     maxSteps,
     exportSession,

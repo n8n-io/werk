@@ -151,6 +151,7 @@ async function fixture(t: TestContext) {
     turns: unknown[] = [done],
     policy = 'yolo',
     expectedCode = 0,
+    extra: string[] = [],
   ) {
     const script = await fetch(`${model}/__fake/script`, {
       method: 'POST',
@@ -183,6 +184,7 @@ async function fixture(t: TestContext) {
       session,
       '--usage-file',
       usage,
+      ...extra,
     ];
 
     if (config) {
@@ -243,6 +245,85 @@ async function fixture(t: TestContext) {
     closed,
   };
 }
+
+function stage(root: string, name: string, marker: string) {
+  const dir = join(root, name);
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'SKILL.md'),
+    `---\nname: ${name}\ndescription: ${marker} summary\n---\n${marker} instructions`,
+  );
+
+  writeFileSync(join(dir, 'notes.txt'), `${marker} resource`);
+}
+
+test('staged skills follow Conveyor selection, preserve project skills and load files alongside MCP', async t => {
+  const f = await fixture(t);
+  const dir = join(f.home, 'bundle');
+  stage(dir, 'triage', 'pinned');
+  stage(dir, 'extra', 'optional-skill');
+  stage(dir, 'hidden', 'unselected');
+  stage(join(f.home, '.agents/skills'), 'ambient', 'ambient-skill');
+  stage(join(f.home, 'work/.agents/skills'), 'triage', 'shadow');
+  stage(join(f.home, 'work/.agents/skills'), 'repo', 'project-skill');
+  const selection = [
+    {name: 'triage', required: true},
+    {name: 'extra', required: false},
+  ];
+
+  const load = (name: string, file?: string) => ({
+    tools: [{name: 'load_skill', args: {name, file}}],
+  });
+
+  await f.run(
+    f.server,
+    [load('triage'), load('triage', 'notes.txt'), load('hidden'), done],
+    'yolo',
+    0,
+    ['--skills-dir', '../bundle', '--skills', JSON.stringify(selection)],
+  );
+
+  const first = f.requests[0]!;
+  assert.match(first, /Before starting this task, call load_skill for triage/);
+  assert.match(first, /optional-skill summary/);
+  assert.match(first, /project-skill summary/);
+  assert.match(first, /fixture \(MCP server\): lookup/);
+  assert.doesNotMatch(first, /load_skill for extra|pinned instructions/);
+  assert.doesNotMatch(
+    f.requests.join(''),
+    /unselected|ambient-skill|shadow summary/,
+  );
+
+  assert.match(f.requests.at(-1)!, /pinned instructions/);
+  assert.match(f.requests.at(-1)!, /pinned resource/);
+});
+
+test('staged selection defaults to all, [] selects none, unknown skills fail before inference', async t => {
+  const f = await fixture(t);
+  const dir = join(f.home, 'bundle');
+  stage(dir, 'triage', 'staged-only');
+  const flags = ['--skills-dir', dir];
+
+  for (const bad of [
+    '[{"name":"missing"}]',
+    '[{"name":"../escape"}]',
+    'not-json',
+  ]) {
+    const result = await f.run(undefined, [done], 'yolo', 2, [
+      ...flags,
+      '--skills',
+      bad,
+    ]);
+
+    assert.equal(result.status, 'invalid-config');
+    assert.equal(f.requests.length, 0);
+  }
+
+  await f.run(undefined, [done], 'yolo', 0, [...flags, '--skills', '[]']);
+  assert.doesNotMatch(f.requests.at(-1)!, /staged-only/);
+  await f.run(undefined, [done], 'yolo', 0, flags);
+  assert.match(f.requests.at(-1)!, /staged-only summary/);
+});
 
 test('ephemeral ignores HOME MCP without --mcp-config', async t => {
   const f = await fixture(t);
