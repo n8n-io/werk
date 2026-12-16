@@ -83,10 +83,22 @@ export const anthropic: ModelHarnessLayer = {
 export const openai: ModelHarnessLayer = {
   name: 'openai',
   match: {adapter: 'openai'},
-  providerOptions: ({reasoning, effort}, prev) =>
-    reasoning?.via === 'effort' && effort
-      ? {...prev, openai: {...prev.openai, reasoningEffort: effort}}
-      : prev,
+  // Loop owns and resends the full conversation history on every step. Leaving `store` at the SDK default (`true`)
+  // makes @ai-sdk/openai emit `{type: 'item_reference', id}` for prior assistant items, which 404s whenever the
+  // upstream doesn't persist them (e.g. Bifrost/proxies minting `msg_tmp_*` IDs, OpenAI ZDR orgs, or model switches).
+  // When `store: false` is set, @ai-sdk/openai sends items inline and asks OpenAI for `reasoning.encrypted_content`
+  // on reasoning models; passing `forceReasoning: true` when the catalog says the model reasons ensures prefixed
+  // gateway IDs like `openai/gpt-5.5` get the same treatment.
+  providerOptions: ({reasoning, effort}, prev) => ({
+    ...prev,
+    openai: {
+      ...prev.openai,
+      store: false,
+      ...(reasoning?.via === 'effort' && effort
+        ? {reasoningEffort: effort, forceReasoning: true}
+        : {}),
+    },
+  }),
 };
 
 // The native OpenAI API accepts explicit cache points from GPT-5.6.
