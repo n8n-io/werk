@@ -28,21 +28,42 @@ export function branchPr(
   return pr;
 }
 
-function ghPr(root: string, branch: string): Promise<BranchPr | null> {
+const BASE_GH_FIELDS =
+  'number,title,url,state,isDraft,headRefOid,mergedAt,closedAt';
+
+const FULL_GH_FIELDS = `${BASE_GH_FIELDS},reviewDecision,statusCheckRollup`;
+
+function runGhPr(
+  root: string,
+  branch: string,
+  fields: string,
+): Promise<{pr: BranchPr | null; stderr: string; failed: boolean}> {
   return new Promise(done =>
     execFile(
       'gh',
-      [
-        'pr',
-        'view',
-        branch,
-        '--json',
-        'number,title,url,state,isDraft,headRefOid,mergedAt,closedAt,reviewDecision,statusCheckRollup',
-      ],
+      ['pr', 'view', branch, '--json', fields],
       {cwd: root, timeout: GH_TIMEOUT_MS},
-      (error, stdout) => done(error ? null : parsePr(stdout)),
+      (error, stdout, stderr) =>
+        done(
+          error
+            ? {pr: null, stderr: stderr ?? '', failed: true}
+            : {pr: parsePr(stdout), stderr: '', failed: false},
+        ),
     ),
   );
+}
+
+async function ghPr(root: string, branch: string): Promise<BranchPr | null> {
+  const full = await runGhPr(root, branch, FULL_GH_FIELDS);
+  if (!full.failed) return full.pr;
+
+  // Restricted tokens or older GitHub servers can reject optional review/check fields; keep the PR itself.
+  if (
+    /GraphQL|statusCheckRollup|reviewDecision|not accessible/i.test(full.stderr)
+  )
+    return (await runGhPr(root, branch, BASE_GH_FIELDS)).pr;
+
+  return null;
 }
 
 /**

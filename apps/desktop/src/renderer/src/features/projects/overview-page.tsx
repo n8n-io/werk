@@ -158,9 +158,7 @@ function ThreadListRow({
                     <span aria-hidden className="shrink-0 text-muted-soft">
                       ·
                     </span>
-                    <span className="min-w-0 flex-1 truncate [&>span]:mt-0">
-                      <ThreadPr pr={pr} />
-                    </span>
+                    <ThreadPr pr={pr} inline />
                   </>
                 )}
               {importedFrom && (
@@ -300,7 +298,12 @@ export function OverviewPage({
     {id: 'all', label: 'All', count: counts.all},
   ];
 
-  const prs = useThreadPrs(sorted);
+  const activeShown = useMemo(
+    () => sorted.filter(t => !t.archivedAt),
+    [sorted],
+  );
+
+  const prs = useThreadPrs(activeShown);
   const hasThreads = all.length > 0;
 
   return (

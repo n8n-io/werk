@@ -56,6 +56,9 @@ export function useThreadPrs(shown: ThreadSummary[]): ThreadPrs | null {
   return enabled ? {...cached, ...prs} : null;
 }
 
+/** Slightly longer than the host's 60s per-branch cache so focus polls don't land inside the cache window. */
+const POLL_MS = 65_000;
+
 // Check for reviews and CI finishing while Loop stays focused. Match the host's branch cache.
 function watchPrs(load: () => Promise<void>, poll: boolean) {
   window.addEventListener('focus', load);
@@ -63,7 +66,7 @@ function watchPrs(load: () => Promise<void>, poll: boolean) {
     poll &&
     setInterval(() => {
       if (document.hasFocus()) void load();
-    }, 60_000);
+    }, POLL_MS);
 
   return () => {
     window.removeEventListener('focus', load);
@@ -97,6 +100,7 @@ export function useRefreshThreadPrs(
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([, group]) => ({...group, ids: group.ids.sort()})),
   );
+
   useEffect(() => {
     const requests = JSON.parse(signature) as Group[];
     if (!requests.length) return;
