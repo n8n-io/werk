@@ -16,7 +16,12 @@ export interface RunServer {
 }
 
 const safeKey = (key: string) => !(key in Object.prototype);
-const ref = /\$\{(LOOP_MCP_[A-Z][A-Z0-9_]*)\}$/;
+const ref = /^\$\{LOOP_MCP_[A-Z][A-Z0-9_]*\}$/;
+const reference = z.string().regex(ref);
+const header = z
+  .string()
+  .refine(s => ref.test(s.replace(/^(Bearer|Basic) /, '')));
+
 const argument = z.string().refine(s => !s.includes('${') && !s.includes('\0'));
 const common = {
   required: z.boolean(),
@@ -52,10 +57,7 @@ const http = z.strictObject({
     );
   }),
   headers: z
-    .record(
-      z.string().regex(/^[A-Za-z][A-Za-z0-9-]*$/),
-      z.string().regex(/^(?:Bearer |Basic )?\$\{LOOP_MCP_[A-Z][A-Z0-9_]*\}$/),
-    )
+    .record(z.string().regex(/^[A-Za-z][A-Za-z0-9-]*$/), header)
     .refine(h => {
       const names = Object.keys(h).map(k => k.toLowerCase());
 
@@ -89,7 +91,7 @@ const stdio = z.strictObject({
         .string()
         .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
         .refine(safeKey),
-      z.string().regex(/^\$\{LOOP_MCP_[A-Z][A-Z0-9_]*\}$/),
+      reference,
     )
     .optional(),
 });
@@ -154,26 +156,23 @@ export async function readRunConfig(
       function resolve(values: Record<string, string> = {}) {
         return Object.fromEntries(
           Object.entries(values).map(([key, template]) => {
-            const resolved = template.replace(ref, (_, variable: string) => {
-              const value = env[variable];
+            const start = template.indexOf('${');
+            const value = env[template.slice(start + 2, -1)];
 
-              if (
-                !value ||
-                value.trim() !== value ||
-                /[\r\n\0]/.test(value) ||
-                value.length < 8
-              ) {
-                unavailable = true;
+            if (
+              !value ||
+              value.trim() !== value ||
+              /[\r\n\0]/.test(value) ||
+              value.length < 8
+            ) {
+              unavailable = true;
 
-                return '';
-              }
+              return [key, ''];
+            }
 
-              secrets.push(value);
+            secrets.push(value);
 
-              return value;
-            });
-
-            return [key, resolved];
+            return [key, template.slice(0, start) + value];
           }),
         );
       }

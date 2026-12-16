@@ -105,6 +105,7 @@ test('late tools, scripts, subagents, raw calls and replayed approvals cannot ex
   const write = tools.write!;
   assert.equal(write.policy.readOnly, false);
   assert.equal((await callToolRaw(conn, 'lookup', {})).ok, false);
+  assert.equal((await callTool(conn, 'lookup', {}, signal)).ok, false);
   assert.equal((await callTool(conn, 'late', {}, signal)).ok, false);
   assert.equal((await write.run({}, ctx)).ok, false);
   const approve = write.policy.approval!;

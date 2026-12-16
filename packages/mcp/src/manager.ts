@@ -578,6 +578,11 @@ function withStderr(message: string, stderr: string): string {
   return tail ? `${message}\n${tail}` : message;
 }
 
+/** A run never follows desktop configuration changes. */
+function activeConnection(conn: Connection) {
+  return conn.runAccess ? conn : (conn.current?.() ?? conn);
+}
+
 /** The connection's tools, by their names on the server. */
 export function connectionTools(conn: Connection): Tools {
   const out: Tools = conn.runAccess ? Object.create(null) : {};
@@ -638,22 +643,22 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         };
       },
     },
-    run: (
-      input,
-      {signal, callId, subagent, askApproval, approvalScope, steered, approved},
-    ) =>
-      callTool(
+    run(input, ctx) {
+      const args = input as Record<string, unknown>;
+      if (access) return callRunTool(conn, info.name, args, ctx);
+
+      return callTool(
         conn,
         info.name,
-        input as Record<string, unknown>,
-        signal,
-        callId,
-        subagent,
-        askApproval,
-        approvalScope,
-        steered,
-        approved,
-      ),
+        args,
+        ctx.signal,
+        ctx.callId,
+        ctx.subagent,
+        ctx.askApproval,
+        ctx.approvalScope,
+        ctx.steered,
+      );
+    },
   };
 }
 
@@ -666,7 +671,7 @@ export async function runWithConnectionClient<T>(
   ctx: RemoteSkillContext,
   fn: (client: Client) => Promise<T>,
 ): Promise<{ok: true; value: T} | {ok: false; error: string}> {
-  const active = conn.runAccess ? conn : (conn.current?.() ?? conn);
+  const active = activeConnection(conn);
   if (active.runAccess)
     return {ok: false, error: 'Remote MCP skills are disabled for runs.'};
   let client = active.client;
@@ -798,12 +803,10 @@ export async function callTool(
   askApproval?: AskApprovalFn,
   approvalScope?: string,
   steered?: () => boolean,
-  approved?: Parameters<Tool['run']>[1]['approved'],
 ): Promise<ToolResult> {
-  const active = conn.runAccess ? conn : (conn.current?.() ?? conn);
-
+  const active = activeConnection(conn);
   if (active.runAccess)
-    return callRunTool(active, tool, input, signal, subagent, approved);
+    return fail('Use the authorized session tool for this run.');
 
   let client = active.client;
   if (!client && active.reconnecting) client = await active.reconnecting;
@@ -926,9 +929,7 @@ async function callRunTool(
   conn: Connection,
   tool: string,
   input: Record<string, unknown>,
-  signal: AbortSignal,
-  subagent?: boolean,
-  approved?: Parameters<Tool['run']>[1]['approved'],
+  {signal, subagent, approved}: Parameters<Tool['run']>[1],
 ): Promise<ToolResult> {
   if (
     conn.state !== 'connected' ||
@@ -996,7 +997,7 @@ export async function callToolRaw(
   input: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<RawToolResult> {
-  const active = conn.runAccess ? conn : (conn.current?.() ?? conn);
+  const active = activeConnection(conn);
   // Raw host calls have no session authorization and are desktop-only.
   if (active.runAccess)
     return {ok: false, text: '', error: 'Raw MCP calls are disabled for runs.'};
