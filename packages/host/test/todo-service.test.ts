@@ -6,6 +6,31 @@ import {memoryStorage} from '../src/data/memory-storage';
 import {todoHandlers} from '../src/handlers/todo-handlers';
 import {TodoService} from '../src/todos/todo-service';
 
+function githubRow(id: number, repo: string, num: number, title: string) {
+  const kind = id < 200 ? 'pull' : 'issues';
+
+  return {
+    id,
+    number: num,
+    title,
+    state: 'open',
+    html_url: `https://github.com/${repo}/${kind}/${num}`,
+    repository_url: `https://api.github.com/repos/${repo}`,
+  };
+}
+
+// What each GitHub search returns, keyed by the exact query the adapter sends.
+const GITHUB_RESULTS: Record<string, unknown[]> = {
+  'is:open is:pr review-requested:@me': [
+    githubRow(101, 'n8n-io/n8n', 10, 'Review me'),
+    githubRow(102, 'n8n-io/n8n-docs', 11, 'Team review'),
+  ],
+  'is:open is:pr assignee:@me': [githubRow(101, 'n8n-io/n8n', 10, 'Review me')],
+  'is:open is:issue assignee:@me': [
+    githubRow(201, 'n8n-io/other', 10, 'Assigned issue'),
+  ],
+};
+
 function makeMockCtx() {
   const storage = memoryStorage();
   const pushes: Array<{name: string; payload: unknown}> = [];
@@ -72,6 +97,15 @@ function makeMockCtx() {
           };
         }
 
+        if (name === 'github') {
+          return {
+            name: 'github',
+            state: 'connected',
+            signedIn: true,
+            tools: [{name: 'search_issues'}, {name: 'search_pull_requests'}],
+          };
+        }
+
         return undefined;
       },
       async callToolRaw(
@@ -110,6 +144,18 @@ function makeMockCtx() {
           (tool === 'save_issue' || tool === 'save_comment')
         ) {
           return {ok: true, text: '{}'};
+        }
+
+        if (server === 'github') {
+          const query = String(args.query);
+          const items = Object.entries(GITHUB_RESULTS)
+            .filter(([q]) => q === query)
+            .flatMap(([, rows]) => rows);
+
+          return {
+            ok: true,
+            text: JSON.stringify({total_count: items.length, items}),
+          };
         }
 
         return {ok: false, text: '', error: 'not connected'};
@@ -279,6 +325,59 @@ describe('TodoService', () => {
     assert.equal(commentRes.ok, true);
     assert.ok(
       mcpCalls.some(c => c.server === 'linear' && c.tool === 'save_comment'),
+    );
+  });
+
+  it('syncs GitHub review requests plus assigned PRs and issues, without duplicates', async () => {
+    const {ctx, mcpCalls} = makeMockCtx();
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    const settle = async () => {
+      while (svc.snapshot().syncing) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    };
+
+    await svc.updateSource({id: 'github', enabled: true});
+    await settle();
+
+    const calls = mcpCalls.filter(c => c.server === 'github');
+    assert.deepEqual(
+      calls.map(c => [c.tool, c.args.query]),
+      [
+        ['search_pull_requests', 'is:open is:pr review-requested:@me'],
+        ['search_pull_requests', 'is:open is:pr assignee:@me'],
+        ['search_issues', 'is:open is:issue assignee:@me'],
+      ],
+    );
+
+    const keys = svc
+      .snapshot()
+      .tasks.filter(t => t.source === 'github')
+      .map(t => t.key)
+      .sort();
+
+    // The PR that's both assigned and waiting on review shows once; same-numbered items in
+    // different repos stay apart.
+    assert.deepEqual(keys, [
+      'n8n-io/n8n#10',
+      'n8n-io/n8n-docs#11',
+      'n8n-io/other#10',
+    ]);
+
+    // "Assigned only" drops the review search.
+    mcpCalls.length = 0;
+    await svc.updateSource({id: 'github', scope: 'assigned-to-me'});
+    await svc.sync('github');
+    assert.deepEqual(
+      mcpCalls.map(c => c.args.query),
+      ['is:open is:pr assignee:@me', 'is:open is:issue assignee:@me'],
+    );
+
+    assert.equal(
+      svc.snapshot().tasks.filter(t => t.source === 'github').length,
+      2,
     );
   });
 
