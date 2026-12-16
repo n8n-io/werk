@@ -191,89 +191,112 @@ test('one-shot keeps mid-turn compaction enabled while skipping the final observ
   assert.match(textOf(prompts[1]!), /Mid-turn summary: read a\.txt/);
 });
 
-test('one-shot does not stall on an in-flight observation when the turn fails or is cancelled', async () => {
-  const {dir, sandbox} = tempSandbox();
-  writeFileSync(path.join(dir, 'a.txt'), 'alpha\n');
+for (const outcome of ['failed', 'cancelled'] as const)
+  test(`one-shot stops waiting for an in-flight observation: ${outcome}`, async () => {
+    const {dir, sandbox} = tempSandbox();
+    writeFileSync(path.join(dir, 'a.txt'), 'alpha\n');
 
-  let releaseObserver!: () => void;
-  let observerStarted!: () => void;
-  const started = new Promise<void>(r => {
-    observerStarted = r;
-  });
+    let releaseObserver!: () => void;
+    let observerStarted!: () => void;
+    const started = new Promise<void>(r => {
+      observerStarted = r;
+    });
 
-  const slowObserver = new MockLanguageModelV4({
-    doStream: async () => {
-      observerStarted();
-      await new Promise<void>(r => {
-        releaseObserver = r;
-      });
+    const slowObserver = new MockLanguageModelV4({
+      doStream: async () => {
+        observerStarted();
+        await new Promise<void>(r => {
+          releaseObserver = r;
+        });
 
-      return reply('<observations>Late.</observations>');
-    },
-  });
+        return reply('<observations>Late.</observations>');
+      },
+    });
 
-  let step = 0;
-  const failingModel = new MockLanguageModelV4({
-    doStream: async () => {
-      step++;
+    let step = 0;
+    const turnModel = new MockLanguageModelV4({
+      doStream: async () => {
+        step++;
 
-      if (step === 1) {
-        return {
-          stream: simulateReadableStream({
-            chunks: callChunks(['read_file', {path: 'a.txt'}, 'c1']).map(c =>
-              c.type === 'finish'
-                ? {
-                    ...c,
-                    usage: {
-                      ...usage,
-                      inputTokens: {
-                        total: 6_500,
-                        noCache: 6_500,
-                        cacheRead: 0,
-                        cacheWrite: 0,
+        if (step === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: callChunks(['read_file', {path: 'a.txt'}, 'c1']).map(c =>
+                c.type === 'finish'
+                  ? {
+                      ...c,
+                      usage: {
+                        ...usage,
+                        inputTokens: {
+                          total: 6_500,
+                          noCache: 6_500,
+                          cacheRead: 0,
+                          cacheWrite: 0,
+                        },
                       },
-                    },
-                  }
-                : c,
-            ),
-          }),
-        };
-      }
+                    }
+                  : c,
+              ),
+            }),
+          };
+        }
 
-      await started;
-      throw new Error('provider boom');
-    },
+        await started;
+        if (outcome === 'cancelled')
+          return {
+            stream: simulateReadableStream({
+              chunks: textChunks('Done.'),
+              initialDelayInMs: null,
+              chunkDelayInMs: null,
+            }),
+          };
+        throw new Error('provider boom');
+      },
+    });
+
+    const events: CoreEvent[] = [];
+    const session = new Session({
+      model: turnModel,
+      contextWindow: 10_000,
+      memory: {
+        model: {model: slowObserver},
+        observeMidTurnAtShare: 0.6,
+        waitAtShare: 0.8,
+      },
+      sandbox,
+      onEvent: e => {
+        events.push(e);
+
+        if (
+          outcome === 'cancelled' &&
+          e.type === 'assistant.delta' &&
+          e.text === 'Done.'
+        ) {
+          // Let the final reply drain into finish() before cancelling the observer wait.
+          setImmediate(() => {
+            session.cancel();
+            setImmediate(releaseObserver);
+          });
+        }
+      },
+    });
+
+    try {
+      await session.handle(
+        {type: 'session.message', text: 'go'},
+        {oneShot: true},
+      );
+
+      const finished = events.find(e => e.type === 'turn.finished');
+      assert.equal(
+        finished?.type === 'turn.finished' && finished.status,
+        outcome,
+      );
+    } finally {
+      releaseObserver?.();
+      await session.settled();
+    }
   });
-
-  const events: CoreEvent[] = [];
-  const session = new Session({
-    model: failingModel,
-    contextWindow: 10_000,
-    memory: {
-      model: {model: slowObserver},
-      observeMidTurnAtShare: 0.6,
-      waitAtShare: 0.8,
-    },
-    sandbox,
-    onEvent: e => events.push(e),
-  });
-
-  try {
-    await session.handle(
-      {type: 'session.message', text: 'go'},
-      {oneShot: true},
-    );
-
-    const finished = events.find(e => e.type === 'turn.finished');
-    assert.equal(
-      finished?.type === 'turn.finished' && finished.status,
-      'failed',
-    );
-  } finally {
-    releaseObserver?.();
-    await session.settled();
-  }
-});
 
 test('the Observer turns each turn into observations, and a turn after the cache expired resumes from them', async () => {
   const {dir, sandbox} = tempSandbox();
