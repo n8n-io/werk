@@ -1,0 +1,24 @@
+name: Set up Loop
+description: Install the repository's pinned pnpm, Node and workspace dependencies.
+inputs:
+  workspace:
+    description: Install just this package, its dependencies and root tooling. Defaults to all workspaces.
+    required: false
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24.23.0
+        cache: pnpm
+    - name: Install dependencies
+      shell: bash
+      env:
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        if [[ -n "$WORKSPACE" ]]; then
+          pnpm install --frozen-lockfile --filter "$WORKSPACE..." --filter .
+        else
+          pnpm install --frozen-lockfile
+        fi

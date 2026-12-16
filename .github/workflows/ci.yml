@@ -21,14 +21,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - &pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - &node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
       - name: Use the host's bundled ripgrep for search tests
         working-directory: packages/host
         run: node -p "require('node:path').dirname(require('@vscode/ripgrep').rgPath)" >> "$GITHUB_PATH"
@@ -40,9 +33,9 @@ jobs:
     runs-on: blacksmith-2vcpu-bmi-node
     steps:
       - *checkout
-      - *pnpm
-      - *node
-      - run: pnpm install --frozen-lockfile --filter @n8n-loop/cli... --filter .
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-loop/cli'
       - run: pnpm --filter @n8n-loop/cli package
       - name: Install the tarball outside the checkout
         run: npm install -g --prefix "$RUNNER_TEMP/loop" apps/cli/out/loop-cli-*.tgz
@@ -62,15 +55,15 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U loop -d loop"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     steps:
       - *checkout
-      - *pnpm
-      - *node
-      - run: pnpm install --frozen-lockfile --filter @n8n-loop/server... --filter .
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-loop/server'
       # Node defaults to one worker on two CPUs. The suites use separate schemas.
       - name: Storage contract and multi-host tests against Postgres
         env: &postgres-env
