@@ -6,7 +6,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {tmpdir} from 'node:os';
+import {homedir, tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
@@ -174,6 +174,9 @@ test('skills are listed per root, by name, once each, with broken ones as proble
     skillRoots([project], null).map(r => r.scope),
     ['project'],
   );
+
+  // When home skills are disabled, $HOME as a project folder still skips ~/.agents/skills.
+  assert.deepEqual(skillRoots([homedir()], null), []);
 
   const view = await listSkills('p1', roots);
   assert.deepEqual(

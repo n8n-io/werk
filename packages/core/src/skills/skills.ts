@@ -42,13 +42,13 @@ export function skillRoots(
       ? `~${p.slice(home.length)}`
       : p;
 
-  const global = home !== null ? path.join(home, SKILL_FOLDER) : undefined;
+  const globalDir = path.join(home ?? os.homedir(), SKILL_FOLDER);
   const roots: SkillRoot[] = [
     ...(appDir
       ? [{dir: appDir, scope: 'app' as const, label: APP_SKILLS_LABEL}]
       : []),
-    ...(global
-      ? [{dir: global, scope: 'global' as const, label: tilde(global)}]
+    ...(home !== null
+      ? [{dir: globalDir, scope: 'global' as const, label: tilde(globalDir)}]
       : []),
     ...(learnedDir
       ? [
@@ -78,8 +78,9 @@ export function skillRoots(
 
   for (const project of projectDirs) {
     const dir = path.join(project, SKILL_FOLDER);
-    // A project folder that is the home folder would list the global skills again.
-    if (dir === global) continue;
+    // A project folder that is the home folder would list the global skills again,
+    // or load them as project skills when home skills are disabled.
+    if (dir === globalDir) continue;
     const label =
       projectDirs.length > 1
         ? path.join(path.basename(project), SKILL_FOLDER)
