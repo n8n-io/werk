@@ -314,7 +314,7 @@ const REFRESH_REUSE_WINDOW_MS = 10_000;
 interface ResponseSnapshot {
   status: number;
   statusText: string;
-  headers: [string, string][];
+  headers: Headers;
   body: string;
   ok: boolean;
   accessToken?: string;
@@ -523,7 +523,7 @@ export function singleFlightRefreshFetch(
         const snapshot: ResponseSnapshot = {
           status: res.status,
           statusText: res.statusText,
-          headers: [...headers.entries()],
+          headers,
           body,
           ok: res.ok,
           accessToken: res.ok ? parseAccessToken(body) : undefined,
