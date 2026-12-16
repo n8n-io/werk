@@ -21,10 +21,10 @@ function fake(overrides: Partial<CopyPathDeps> = {}) {
   return {deps, copied, notes};
 }
 
-test('relOf drops the project folder, and gives nothing for the folder itself', () => {
+test('relOf drops the project folder, and gives the folder name for the folder itself', () => {
   assert.equal(relOf('demo/src/app.ts'), 'src/app.ts');
   assert.equal(relOf('demo/README.md'), 'README.md');
-  assert.equal(relOf('demo'), '');
+  assert.equal(relOf('demo'), 'demo');
 });
 
 test('Copy Path copies the full path from the host, not the tree path', async () => {
@@ -44,6 +44,13 @@ test('Copy Relative Path copies the path inside the project folder', async () =>
   const {deps, copied, notes} = fake();
   await copyTreePath('demo/src/app.ts', 'relative', deps);
   assert.deepEqual(copied, ['src/app.ts']);
+  assert.deepEqual(notes, [['Copied relative path', undefined]]);
+});
+
+test('Copy Relative Path on a top-level folder copies its name', async () => {
+  const {deps, copied, notes} = fake();
+  await copyTreePath('web', 'relative', deps);
+  assert.deepEqual(copied, ['web']);
   assert.deepEqual(notes, [['Copied relative path', undefined]]);
 });
 

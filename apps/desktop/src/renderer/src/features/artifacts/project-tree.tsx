@@ -49,7 +49,7 @@ import {SidebarAction, SidebarScroll} from '@/features/sidebar';
 import {host, local} from '@/lib/host';
 import {notify} from '@/lib/notify';
 
-import {copyTreePath, relOf} from './copy-path';
+import {copyTreePath} from './copy-path';
 import {canDropOn} from './tree-move';
 
 /** A folder's entries once read, an error, or undefined while it loads. */
@@ -866,9 +866,7 @@ export function ProjectTree({
               onNewFile={() => startNew('new-file', newDir)}
               onNewFolder={() => startNew('new-folder', newDir)}
               onCopyPath={() => void copyPath(path, 'full')}
-              onCopyRelativePath={
-                relOf(path) ? () => void copyPath(path, 'relative') : undefined
-              }
+              onCopyRelativePath={() => void copyPath(path, 'relative')}
               onReveal={() =>
                 local()
                   ?.openFile(path, 'reveal')
