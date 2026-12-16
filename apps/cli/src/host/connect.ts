@@ -120,7 +120,8 @@ export async function connectHost({
       }
 
       const connection = await boot(scratch, undefined, {
-        runMcp: run ?? {provider: {tools: {}}, secrets: [], assertReady() {}},
+        mcp: run ?? 'disabled',
+        appTools: false,
         local: true,
         env,
         loadCatalog,
@@ -236,9 +237,11 @@ async function boot(
     env,
     loadCatalog,
     notify,
-    runMcp,
+    mcp,
+    appTools,
   }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
-    runMcp?: HostEdge['env']['runMcp'];
+    mcp?: HostEdge['env']['mcp'];
+    appTools?: HostEdge['env']['appTools'];
     local: boolean;
     env: NodeJS.ProcessEnv;
   },
@@ -272,7 +275,9 @@ async function boot(
     // A private scratch folder has no other clients, lock or listening socket.
     if (!lock) {
       edge.storage = memoryStorage();
-      edge.env.runMcp = runMcp;
+      edge.env.mcp = mcp;
+      edge.env.appTools = appTools;
+      edge.startMcpAfterMs = undefined;
     }
 
     host = await bootHost(edge);

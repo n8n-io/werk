@@ -101,21 +101,17 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             {source: 'agent'},
           ),
       },
-      remote:
-        reviewer || env.runMcp
-          ? undefined
-          : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
+      remote: reviewer
+        ? undefined
+        : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
     };
 
-    // Context previews and exports must still work after cancellation or disconnect.
-    if (!opts?.noWait) env.runMcp?.assertReady();
     const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
-      env.runMcp?.provider ??
-        ctx.mcp.forSession(
-          store.thread(threadId)?.mcpServers,
-          opts?.noWait ? 0 : undefined,
-        ),
+      ctx.mcp.forSession(
+        store.thread(threadId)?.mcpServers,
+        opts?.noWait ? 0 : undefined,
+      ),
       memoryOn(store, projectId) && !reviewer
         ? memoryTools({
             store: ctx.memory,
@@ -339,11 +335,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
               }),
             ]
           : []),
-      // No settings, capability changes or separate threads during a private invocation.
-      env.runMcp
+      env.appTools === false || !ctx.mcpService
         ? {tools: {}}
         : appTools({
-            mcp: mcpAppTool({service: ctx.mcp, onChanged}),
+            mcp: mcpAppTool({service: ctx.mcpService, onChanged}),
             settings: {host: ctx.settingsHost, threadId},
             worktree: threadWorktreeHost(ctx, threadId),
             // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a

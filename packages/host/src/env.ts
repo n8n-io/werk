@@ -187,8 +187,10 @@ export interface HostEnv {
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
   mcpOAuthCallback?: import('@n8n-loop/mcp').OAuthCallback;
-  /** Private CLI host: only this frozen provider, never desktop connections. */
-  runMcp?: Omit<import('@n8n-loop/mcp').RunMcp, 'close'>;
+  /** Override the host's MCP runtime: `'disabled'` for none, or a prebuilt runtime; absent opens the managed McpService. */
+  mcp?: import('@n8n-loop/mcp').McpRuntime | 'disabled';
+  /** Whether sessions receive Loop's own app-management tools (`loop_*`); defaults to true. */
+  appTools?: boolean;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.

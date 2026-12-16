@@ -10,14 +10,12 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {runScriptTool} from '@n8n-loop/core';
 import {LocalSandbox} from '@n8n-loop/sandbox';
 
-import {
-  callTool,
-  callToolRaw,
-  type Connection,
-  connectionTools,
-} from '../src/manager.ts';
 import {readRunConfig, type RunServer} from '../src/run-config.ts';
-import {connectRunMcp} from '../src/run.ts';
+import {
+  connectRunMcp,
+  type RunConnection,
+  runConnectionTools,
+} from '../src/run.ts';
 
 const entry = {
   url: 'https://example.invalid/mcp',
@@ -72,31 +70,25 @@ test('late tools, scripts, subagents, raw calls and replayed approvals cannot ex
     return {content: [{type: 'text', text: 'done'}]};
   });
 
-  const conn: Connection = {
+  const conn: RunConnection = {
     client,
     server: 'fixture',
-    hash: '',
     state: 'connected',
-    ready: Promise.resolve(),
-    skills: [],
-    skillsExtension: false,
     tools: ['lookup', 'write', 'late'].map(name => ({
       name,
       inputSchema: {type: 'object'},
       annotations: {readOnlyHint: true},
     })),
-    runAccess: {
-      grants: new Map([
-        ['lookup', 'read'],
-        ['write', 'write'],
-      ]),
-      timeoutMs: 500,
-      writes: new WeakSet(),
-      scrub: text => text,
-    },
+    grants: new Map([
+      ['lookup', 'read'],
+      ['write', 'write'],
+    ]),
+    timeoutMs: 500,
+    writes: new WeakSet(),
+    scrub: text => text,
   };
 
-  const tools = connectionTools(conn);
+  const tools = runConnectionTools(conn);
   assert.deepEqual(Object.keys(tools), ['lookup', 'write']);
   const signal = new AbortController().signal;
   const sandbox = new LocalSandbox({root: tmpdir(), isolation: 'none'});
@@ -104,9 +96,6 @@ test('late tools, scripts, subagents, raw calls and replayed approvals cannot ex
   const policy = {signal, workspace: sandbox, policy: 'yolo' as const};
   const write = tools.write!;
   assert.equal(write.policy.readOnly, false);
-  assert.equal((await callToolRaw(conn, 'lookup', {})).ok, false);
-  assert.equal((await callTool(conn, 'lookup', {}, signal)).ok, false);
-  assert.equal((await callTool(conn, 'late', {}, signal)).ok, false);
   assert.equal((await write.run({}, ctx)).ok, false);
   const approve = write.policy.approval!;
   const denied = await approve({}, {...policy, parentPolicy: 'yolo'});

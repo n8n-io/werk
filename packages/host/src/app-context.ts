@@ -12,11 +12,13 @@ import {
 } from '@n8n-loop/core';
 import {
   DocumentMcpConfig,
+  emptyMcpRuntime,
   globalMcpFile,
   type McpConfigStore,
   type McpDocument,
   type McpProject,
   McpRegistry,
+  type McpRuntime,
   McpService,
   parseMcpFile,
 } from '@n8n-loop/mcp';
@@ -152,15 +154,10 @@ export class AppContext {
   readonly gitQueue: GitQueue;
   /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
   readonly gitLocks = new GitLocks();
-  /** One for the app, so a global server runs once for every project. */
-  private readonly desktopMcp?: McpService;
-
-  get mcp(): McpService {
-    if (!this.desktopMcp)
-      throw new Error('Desktop MCP is disabled for this run.');
-
-    return this.desktopMcp;
-  }
+  /** Session and lifecycle MCP runtime: either the managed `McpService`, an injected runtime, or an empty runtime. */
+  readonly mcp: McpRuntime;
+  /** Managed MCP service for desktop/host config mutations; absent when `env.mcp` overrides MCP. */
+  readonly mcpService?: McpService;
   /** The folders the open file tree shows, watched for changes. */
   readonly fileWatch: FileWatch;
   /** The checkout Source Control shows, watched so it refreshes when anything git status shows changes. */
@@ -511,8 +508,8 @@ export class AppContext {
       push('scriptsChanged', {projectId}),
     );
 
-    if (mcpStore)
-      this.desktopMcp = new McpService({
+    if (mcpStore) {
+      this.mcpService = new McpService({
         config: mcpStore,
         secrets: settings.mcpSecrets,
         auth: settings.mcpAuth,
@@ -526,6 +523,12 @@ export class AppContext {
         registry: new McpRegistry(),
         onChange: () => push('mcpChanged', null),
       });
+
+      this.mcp = this.mcpService;
+    } else {
+      this.mcp =
+        env.mcp && env.mcp !== 'disabled' ? env.mcp : emptyMcpRuntime();
+    }
 
     this.fileWatch = new FileWatch(
       dirs => push('filesChanged', {dirs}),
@@ -1040,8 +1043,8 @@ export class AppContext {
     events: HostEvents,
     storage: Storage = fileStorage(env.dataDir),
   ): Promise<AppContext> {
-    // Empty storage normally triggers legacy file migration. Private runs must never even read it.
-    const mcpStore = env.runMcp
+    // Empty storage normally triggers legacy file migration. Hosts that override MCP never open or migrate it.
+    const mcpStore = env.mcp
       ? undefined
       : await openMcpConfig(storage, Boolean(env.cloudOnly));
 

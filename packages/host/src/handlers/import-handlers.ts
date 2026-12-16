@@ -54,7 +54,10 @@ async function addServer(ctx: AppContext, server: FoundServer): Promise<void> {
     }
   }
 
-  await ctx.mcp.handle({
+  if (!ctx.mcpService)
+    throw new Error('MCP management is disabled for this host.');
+
+  await ctx.mcpService.handle({
     type: 'mcp.save',
     name: server.name,
     config: JSON.parse(config),

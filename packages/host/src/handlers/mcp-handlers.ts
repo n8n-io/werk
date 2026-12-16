@@ -2,19 +2,27 @@ import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 
 export function mcpHandlers(
-  ctx: Pick<AppContext, 'mcp' | 'threads' | 'telemetry'>,
+  ctx: Pick<AppContext, 'mcpService' | 'threads' | 'telemetry'>,
 ): Pick<Handlers, 'mcp' | 'mcpCatalog'> {
+  const service = () => {
+    if (!ctx.mcpService)
+      throw new Error('MCP management is disabled for this host.');
+
+    return ctx.mcpService;
+  };
+
   return {
     async mcpCatalog(query) {
-      return ctx.mcp.catalog(query);
+      return service().catalog(query);
     },
     async mcp(req) {
+      const mcp = service();
       // Every session is rebuilt, so they pick up the changed tools with their next message. MCP servers are shared by every project.
       const invalidate = () => ctx.threads.invalidateAll();
 
       if (req.type === 'mcp.signIn') {
         // The user finishes in the browser; the view shows progress meanwhile.
-        ctx.mcp.signIn(req.name).then(
+        mcp.signIn(req.name).then(
           () => {
             invalidate();
             ctx.telemetry.track('mcp_server_connected', {
@@ -27,9 +35,9 @@ export function mcpHandlers(
         );
       } else if (req.type === 'mcp.cancelSignIn') {
         // A cancel changes no tools, so sessions keep what they have.
-        await ctx.mcp.handle(req);
+        await mcp.handle(req);
       } else {
-        await ctx.mcp.handle(req);
+        await mcp.handle(req);
 
         if (req.type === 'mcp.save') {
           ctx.telemetry.track('mcp_server_connected', {
@@ -47,7 +55,7 @@ export function mcpHandlers(
         if (req.type !== 'mcp.list') invalidate();
       }
 
-      return ctx.mcp.view();
+      return mcp.view();
     },
   };
 }

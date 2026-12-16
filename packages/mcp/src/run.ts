@@ -4,18 +4,186 @@ import {
   StdioClientTransport,
 } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import {ListToolsResultSchema} from '@modelcontextprotocol/sdk/types.js';
-import type {ToolNamespace, ToolProvider} from '@n8n-loop/core';
-import {mcpToolName} from '@n8n-loop/protocol';
+import {
+  type CallToolResult,
+  ListToolsResultSchema,
+  type Tool as McpToolInfo,
+} from '@modelcontextprotocol/sdk/types.js';
+import type {
+  RemoteSkillSource,
+  Tool,
+  ToolNamespace,
+  ToolProvider,
+  ToolResult,
+  Tools,
+} from '@n8n-loop/core';
+import {mcpToolName, type McpView} from '@n8n-loop/protocol';
+import {type JSONSchema7, jsonSchema} from 'ai';
 
-import {type Connection, connectionTools} from './manager.ts';
+import {formatResult} from './manager.ts';
 import type {RunServer} from './run-config.ts';
 
-export interface RunMcp {
+/** What a host needs from MCP during turns, exports and lifecycle. Both `McpService` and `RunMcp` implement it. */
+export interface McpRuntime {
+  forSession(only?: readonly string[], waitMs?: number): Promise<ToolProvider>;
+  skillsForSession(only?: readonly string[]): RemoteSkillSource | undefined;
+  view(): Pick<McpView, 'servers'>;
+  start(): Promise<void>;
+  close(): Promise<void>;
+  /** Extra secret values to scrub from thread exports when not stored in SettingsStore. */
+  secretValues?(): readonly string[];
+}
+
+const EMPTY_PROVIDER: ToolProvider = Object.freeze({
+  tools: Object.freeze({}),
+});
+
+/** An inert MCP runtime with no servers, no config migration and no background startup. */
+export function emptyMcpRuntime(): McpRuntime {
+  return {
+    forSession: async () => EMPTY_PROVIDER,
+    skillsForSession: () => undefined,
+    view: () => ({servers: []}),
+    start: async () => {},
+    close: async () => {},
+    secretValues: () => [],
+  };
+}
+
+export interface RunMcp extends McpRuntime {
   provider: ToolProvider;
   assertReady(): void;
-  close(): Promise<void>;
   secrets: string[];
+}
+
+export interface RunConnection {
+  readonly server: string;
+  readonly client: Client;
+  state: 'starting' | 'connected' | 'error';
+  tools: McpToolInfo[];
+  readonly grants: ReadonlyMap<string, 'read' | 'write'>;
+  readonly timeoutMs: number;
+  /** Single-use write approvals scoped to this server and run. */
+  readonly writes: WeakSet<object>;
+  readonly scrub: (text: string) => string;
+}
+
+const fail = (error: string): ToolResult => ({
+  ok: false,
+  output: error,
+  summary: error,
+});
+
+/** No sign-in, retries, session recovery or server errors on this path. */
+async function callRunTool(
+  conn: RunConnection,
+  tool: string,
+  input: Record<string, unknown>,
+  {signal, subagent, approved}: Parameters<Tool['run']>[1],
+): Promise<ToolResult> {
+  if (conn.state !== 'connected' || signal.aborted)
+    return fail('MCP server unavailable.');
+
+  const {grants, timeoutMs, scrub, writes} = conn;
+  const access = grants.get(tool);
+  // Both call_tool and run_script carry the session's approval into run().
+  const writeApproved =
+    access === 'write' &&
+    !subagent &&
+    approved?.kind === 'mcp' &&
+    approved.server === conn.server &&
+    approved.tool === tool &&
+    writes.delete(approved);
+
+  if (access !== 'read' && !writeApproved)
+    return fail('MCP tool not granted for this run.');
+
+  try {
+    const result = (await conn.client.callTool(
+      {name: tool, arguments: input},
+      undefined,
+      {signal, timeout: timeoutMs},
+    )) as CallToolResult;
+
+    const {text, images} = formatResult(result);
+    const label = `${conn.server} › ${tool}`;
+
+    const safeImages = images.filter(image => {
+      const data = Buffer.from(image.data).toString();
+
+      return scrub(data) === data;
+    });
+
+    return {
+      ok: !result.isError,
+      output: scrub(text),
+      summary: scrub(result.isError ? `${label} failed` : label),
+      ...(safeImages.length && {images: safeImages}),
+    };
+  } catch {
+    return fail(signal.aborted ? 'MCP call cancelled.' : 'MCP call failed.');
+  }
+}
+
+function runMcpTool(conn: RunConnection, info: McpToolInfo): Tool {
+  const schema = {...info.inputSchema, type: 'object'} as JSONSchema7;
+  const readOnly = conn.grants.get(info.name) === 'read';
+  const description =
+    info.description ||
+    info.title ||
+    `${info.name} from the ${conn.server} MCP server.`;
+
+  return {
+    spec: {
+      description: readOnly ? `${description}\n(Read-only.)` : description,
+      inputSchema: jsonSchema(schema),
+      jsonSchema: schema,
+      parse: input =>
+        input && typeof input === 'object' && !Array.isArray(input)
+          ? {ok: true, input}
+          : {ok: false, error: 'Expected an object.'},
+    },
+    policy: {
+      readOnly,
+      concurrent: readOnly,
+      async approval(input, {policy, parentPolicy}) {
+        const action = {
+          kind: 'mcp' as const,
+          server: conn.server,
+          tool: info.name,
+          input,
+        };
+
+        if (!readOnly && parentPolicy)
+          return {
+            decision: 'deny',
+            readOnly,
+            action,
+            refusal: 'Subagents cannot call run-scoped MCP write tools.',
+          };
+
+        const allowed = readOnly || policy === 'yolo';
+        if (allowed && !readOnly) conn.writes.add(action);
+
+        return {decision: allowed ? 'allow' : 'deny', readOnly, action};
+      },
+    },
+    run: (input, ctx) =>
+      callRunTool(conn, info.name, input as Record<string, unknown>, ctx),
+  };
+}
+
+/** Granted tools for a run-scoped connection, keyed by their exact native names. */
+export function runConnectionTools(conn: RunConnection): Tools {
+  const out: Tools = Object.create(null);
+  if (conn.state !== 'connected') return out;
+
+  for (const info of conn.tools) {
+    if (!conn.grants.has(info.name)) continue;
+    out[info.name] ??= runMcpTool(conn, info);
+  }
+
+  return out;
 }
 
 function transportFor({config}: RunServer) {
@@ -72,12 +240,10 @@ function clean(value: unknown, scrub: (text: string) => string): unknown {
 
 async function discover(
   server: RunServer,
-  conn: Connection,
+  conn: RunConnection,
   signal: AbortSignal,
 ) {
-  if (!conn.client || !conn.runAccess) throw new Error();
-  const client = conn.client;
-  const {grants, scrub} = conn.runAccess;
+  const {client, grants, scrub} = conn;
   const options = {timeout: server.timeoutMs};
   await client.connect(transportFor(server), options);
   if (!client.getServerCapabilities()?.tools) return;
@@ -122,7 +288,7 @@ export async function connectRunMcp(
     return text;
   };
 
-  const requiredConnections: Connection[] = [];
+  const requiredConnections: RunConnection[] = [];
 
   const assertReady = () => {
     if (requiredConnections.some(conn => conn.state !== 'connected'))
@@ -143,21 +309,15 @@ export async function connectRunMcp(
   ): Promise<ToolNamespace | undefined> => {
     const {name, required, requiredTools, timeoutMs} = server;
     const client = new Client({name: 'rokura', version: '0.1.0'});
-    const conn: Connection = {
+    const conn: RunConnection = {
       server: name,
-      hash: '',
       state: 'starting',
       tools: [],
-      skillsExtension: false,
-      skills: [],
-      ready: Promise.resolve(),
       client,
-      runAccess: {
-        grants: new Map(server.grants),
-        timeoutMs,
-        writes: new WeakSet(),
-        scrub,
-      },
+      grants: new Map(server.grants),
+      timeoutMs,
+      writes: new WeakSet(),
+      scrub,
     };
 
     client.onclose = () => {
@@ -204,7 +364,7 @@ export async function connectRunMcp(
         startup.throwIfAborted();
         if (conn.state !== 'starting') throw new Error();
         conn.state = 'connected';
-        const tools = connectionTools(conn);
+        const tools = runConnectionTools(conn);
         const missing = requiredTools.filter(
           tool => !Object.hasOwn(tools, tool),
         );
@@ -257,8 +417,24 @@ export async function connectRunMcp(
     });
 
     assertReady();
+    const secretList = [...secrets];
 
-    return {provider, assertReady, close, secrets: [...secrets]};
+    return {
+      provider,
+      assertReady,
+      close,
+      secrets: secretList,
+      forSession: async (_only, waitMs) => {
+        // Context previews and exports (waitMs === 0) must still work after cancellation or disconnect.
+        if (waitMs !== 0) assertReady();
+
+        return provider;
+      },
+      skillsForSession: () => undefined,
+      view: () => ({servers: []}),
+      start: async () => {},
+      secretValues: () => secretList,
+    };
   } catch (error) {
     await close();
     throw error;

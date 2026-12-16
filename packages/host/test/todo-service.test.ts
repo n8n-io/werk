@@ -82,7 +82,7 @@ function makeMockCtx() {
         pushes.push({name, payload});
       },
     },
-    mcp: {
+    mcpService: {
       server(name: string) {
         if (name === 'linear') {
           return {

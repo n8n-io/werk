@@ -40,9 +40,11 @@ export {threadUsage} from './usage.ts';
 export {Dispatcher, type DispatchOptions, type Handlers} from './dispatcher.ts';
 export {type TerminalHandlers} from './handlers/terminal-handlers.ts';
 export {
-  ExternalOAuthCallback,
-  type OAuthCallback,
   connectRunMcp,
+  emptyMcpRuntime,
+  ExternalOAuthCallback,
+  type McpRuntime,
+  type OAuthCallback,
   readRunConfig,
   type RunMcp,
 } from '@n8n-loop/mcp';
