@@ -88,9 +88,13 @@ export function useScratchpad(active: boolean) {
       }
     }
 
-    void load();
+    const timer =
+      query.search || query.prefix ? setTimeout(load, 200) : undefined;
+
+    if (!timer) void load();
 
     return () => {
+      clearTimeout(timer);
       cancelled = true;
     };
   }, [active, query, revision]);
@@ -102,13 +106,15 @@ export function useScratchpad(active: boolean) {
     wellKnownPads.find(p => p.id === query.padId) ??
     ledgers[0]!;
 
-  const current = result?.query === query ? result : undefined;
+  const current = result?.query.padId === query.padId ? result : undefined;
 
   // Requery at the first visible expiry rather than waiting for the host's periodic prune.
   useEffect(() => {
     if (!active || !current?.entries.length) return;
     const next = Math.min(...current.entries.map(entry => entry.expiresAt));
-    const timer = setTimeout(refresh, Math.max(1000, next - Date.now()));
+    const delay = next - Date.now();
+    if (delay <= 0) return;
+    const timer = setTimeout(refresh, delay);
 
     return () => clearTimeout(timer);
   }, [active, current]);
@@ -137,7 +143,7 @@ export function useScratchpad(active: boolean) {
     selectedPad,
     selectedPadExists: byId.has(query.padId),
     entries: current?.entries ?? [],
-    loading: current?.revision !== revision,
+    loading: current?.query !== query || current.revision !== revision,
     error: current?.error,
     search: query.search,
     prefix: query.prefix,
