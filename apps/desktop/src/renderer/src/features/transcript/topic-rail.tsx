@@ -20,6 +20,11 @@ function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
+/** The pane box the transcript is drawn in: hidden and inert while another tab is in front of it. */
+function findPaneHost(el: HTMLElement | null): HTMLElement | null {
+  return el?.closest<HTMLElement>('[data-pane-content]') ?? null;
+}
+
 function dayKey(ts: number): string {
   const d = new Date(ts);
 
@@ -70,12 +75,17 @@ export function TopicRail({
   const tickRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const leaveTimer = useRef<number | null>(null);
 
+  // Drawn inside the transcript's pane box rather than over the whole window, so it hides with the conversation when
+  // a diff or another tab is in front of it, instead of floating over that tab and pulling the user back to the chat.
+  const host = findPaneHost(endEl);
+
   // Track the transcript scroll container's bounds so the rail hugs the transcript pane even with split panels open.
   useEffect(() => {
     if (!threadId || list.length < 2) return;
 
     const scroller = findScrollContainer(endEl);
     if (!scroller) return;
+    const paneHost = findPaneHost(endEl);
 
     const update = () => {
       const r = scroller.getBoundingClientRect();
@@ -86,9 +96,15 @@ export function TopicRail({
         return;
       }
 
+      // Relative to the pane box when there is one, else to the window.
+      const box = paneHost?.getBoundingClientRect() ?? {
+        top: 0,
+        right: window.innerWidth,
+      };
+
       setAnchor({
-        right: Math.max(8, window.innerWidth - r.right + 10),
-        top: r.top + r.height / 2,
+        right: Math.max(8, box.right - r.right + 10),
+        top: r.top - box.top + r.height / 2,
       });
     };
 
@@ -275,7 +291,10 @@ export function TopicRail({
       }}
       onPointerLeave={handleRailPointerLeave}
       style={{right: anchor.right, top: anchor.top}}
-      className="fixed z-30 flex -translate-y-1/2 items-center max-md:hidden"
+      className={cn(
+        'z-30 flex -translate-y-1/2 items-center max-md:hidden',
+        host ? 'absolute' : 'fixed',
+      )}
     >
       {searchOpen && (
         <div className="mr-3 w-[252px] rounded-[10px] border border-hairline/70 bg-surface/94 p-2 shadow-(--shadow-lg) backdrop-blur-md">
@@ -428,6 +447,6 @@ export function TopicRail({
         </button>
       </div>
     </div>,
-    document.body,
+    host ?? document.body,
   );
 }
