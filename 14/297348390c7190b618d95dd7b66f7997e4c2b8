@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/app/use-app-state.ts
+  h_b48525a15b2d62 13,44,71,520-540,595,633,635-636,638-663,669-670,717,745,789-790,792,801,815
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "14297348390c7190b618d95dd7b66f7997e4c2b8",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
