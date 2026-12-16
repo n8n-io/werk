@@ -288,15 +288,7 @@ test('desktop can continue a redacted export after the ephemeral host has closed
     });
 
     const options = parseCliArgs(
-      [
-        '-p',
-        'check',
-        '--local',
-        '--one-shot',
-        '--ephemeral',
-        '--export-session',
-        file,
-      ],
+      ['-p', 'check', '--ephemeral', '--export-session', file],
       env,
       work,
     );

@@ -3,13 +3,13 @@
 **Proposal:** extend the shared host’s existing `loop -p` command. Conveyor can ask a pre-flight question without standing up a server. A longer [cat-bot job](https://github.com/n8n-io/cat-bot/pull/207) can also keep a desktop-importable thread and a cost ledger without a save dialog. No separate runner or HTTP API.
 
 ```sh
-loop --local --ephemeral --cwd ./checkout \
+loop --ephemeral --cwd ./checkout \
   --model bifrost/vertex/claude-opus-5-5 --effort high --policy read-only \
-  --one-shot --max-steps 30 --output json \
+  --max-steps 30 --output json \
   --export-session run.loopthread --usage-file calls.jsonl < prompt.txt
 ```
 
-`--ephemeral` requires `--local --one-shot` and a prompt. It boots a private host without a socket, ignores `LOOP_DATA_DIR` and rejects `--data-dir`. Supply model configuration and credentials at invocation; saved connections and settings are not loaded. Thread state stays in memory; temporary host files (including blobs) are removed on graceful exit, not guaranteed after a hard kill. Only an exported bundle can be resumed by importing it. This is not a sandbox: workspace edits and requested files survive. Omit `--ephemeral` to keep a resumable thread, settings and credentials.
+`--ephemeral` implies `--local --one-shot`. Pass a prompt with `-p` or on stdin. It boots a private host without a socket, ignores `LOOP_DATA_DIR` and rejects `--data-dir`. Supply model configuration and credentials at invocation; saved connections and settings are not loaded. Thread state stays in memory; temporary host files (including blobs) are removed on graceful exit, not guaranteed after a hard kill. Only an exported bundle can be resumed by importing it. This is not a sandbox: workspace edits and requested files survive. Omit `--ephemeral` to keep a resumable thread, settings and credentials.
 
 For pre-flight, choose a fast model, send the evidence on stdin and omit both artifacts if not needed. A sub-five-second response is a target, not a measured guarantee.
 

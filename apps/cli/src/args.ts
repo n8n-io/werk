@@ -112,7 +112,7 @@ Options:
   --policy <mode>             Approval policy: yolo | auto | ask | read-only (default: the app's)
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
   --one-shot                  -p: skip automatic titling and final memory observation
-  --ephemeral                 --local --one-shot: isolated temporary host, no saved session
+  --ephemeral                 -p: no saved session (implies --local --one-shot)
   --max-steps <count>         -p: limit this turn to 1–10,000 model steps
   --export-session <path>     -p: save a redacted .loopthread for desktop import
   --usage-file <path>         -p: save each model call as usage JSONL
@@ -196,8 +196,7 @@ export function parseCliArgs(
   const contextLimit = positiveInt('--context-limit', values['context-limit']);
 
   if (values.ephemeral) {
-    if (!values.local || !values['one-shot'] || sub)
-      throw new Error('--ephemeral requires --local --one-shot and a prompt.');
+    if (sub) throw new Error('--ephemeral requires -p or a piped prompt.');
     if (values['data-dir'] !== undefined)
       throw new Error('--ephemeral cannot be combined with --data-dir.');
   }
@@ -233,14 +232,14 @@ export function parseCliArgs(
     ...(effort && {effort}),
     ...(policy && {policy: policy as CliPolicy}),
     ...(contextLimit && {contextLimit}),
-    oneShot: values['one-shot'],
+    oneShot: values.ephemeral || values['one-shot'],
     ephemeral: values.ephemeral,
     maxSteps,
     exportSession,
     usageFile,
     output: output as OutputFormat,
     ...(dataDir && {dataDir: resolve(defaultCwd, dataDir)}),
-    local: values.local,
+    local: values.ephemeral || values.local,
     all: values.all,
     ...(values.server && {server: values.server}),
     ...(values['base-url'] && {baseUrl: values['base-url']}),

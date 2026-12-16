@@ -22,10 +22,15 @@ test('parseCliArgs leaves the thread settings to the app', () => {
 });
 
 test('ephemeral runs cannot attach, resume or target a saved data folder', () => {
-  const flags = ['--ephemeral', '--local', '--one-shot'];
+  const flags = ['--ephemeral'];
+  const options = parseCliArgs(flags, {}, '/w');
+  assert.ok(options.local && options.oneShot);
+  assert.deepEqual(
+    options,
+    parseCliArgs([...flags, '--local', '--one-shot'], {}, '/w'),
+  );
+
   for (const args of [
-    ['--ephemeral', '--one-shot'],
-    ['--ephemeral', '--local'],
     [...flags, 'resume', 'id'],
     [...flags, '--data-dir', 'saved'],
   ])

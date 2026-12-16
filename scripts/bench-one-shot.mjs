@@ -74,9 +74,9 @@ async function trial(bin, ephemeral) {
         '--import',
         offline,
         bin,
-        '--local',
-        ...(ephemeral ? ['--ephemeral'] : ['--data-dir', join(root, 'data')]),
-        '--one-shot',
+        ...(ephemeral
+          ? ['--ephemeral']
+          : ['--local', '--one-shot', '--data-dir', join(root, 'data')]),
         '--model',
         'bifrost/vertex/claude-opus-5-5',
         '--base-url',
