@@ -442,7 +442,7 @@ test("a session reaches MCP tools through call_tool and asks before running ones
   assert.doesNotMatch(JSON.stringify(system), /echo/);
   assert.match(
     JSON.stringify(first),
-    /# Tool catalog\\n- fx \(MCP server: Echoes and shouts text\): echo\(text: string\), shout\(text: string\)\\n\\nNote: When a tool's parameter signature is already shown above, call it directly with call_tool without calling find_tools first\./,
+    /# Tool catalog\\n- fx \(MCP server: Echoes and shouts text\): echo\(text: string\), shout\(text: string\)\\n\\nNote: When a tool's full parameter signature is shown above, call it directly with call_tool without calling find_tools first;/,
   );
 
   const approvals = events.flatMap(e =>
@@ -701,6 +701,216 @@ test('MCP image content blocks are passed through on ToolResult.images', async (
   } finally {
     http.close();
   }
+});
+
+/** Redeploy without closing the session or announcing a tool list change. */
+async function changingServer(t: TestContext) {
+  const state = {
+    field: 'url',
+    invalid: false,
+    calls: 0,
+    lists: 0,
+    starts: 0,
+    paged: false,
+    failPage: false,
+  };
+
+  const http = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body || '{}');
+    if (msg.id === undefined) return res.writeHead(202).end();
+    const {field} = state;
+    let result: unknown;
+
+    if (msg.method === 'initialize') {
+      state.starts++;
+      result = {
+        protocolVersion: '2025-06-18',
+        capabilities: {tools: {}},
+        serverInfo: {name: 'records', version: '1'},
+      };
+    } else if (msg.method === 'tools/list') {
+      state.lists++;
+      const schema = {
+        type: 'object',
+        properties: {[field]: {type: 'string'}},
+        required: [field],
+        additionalProperties: false,
+      };
+
+      result = {
+        tools: [
+          {
+            name: 'save',
+            description: `Save by ${field}`,
+            inputSchema: schema,
+            outputSchema: {...schema, $id: 'https://example.test/record'},
+            annotations: {readOnlyHint: field === 'preview'},
+          },
+        ],
+        ...(state.paged && {nextCursor: 'more'}),
+      };
+
+      if (msg.params?.cursor === 'more') {
+        if (state.failPage) return res.writeHead(503).end();
+        result = {tools: [{name: 'extra', inputSchema: {type: 'object'}}]};
+      }
+    } else {
+      state.calls++;
+      result = {
+        content: [],
+        structuredContent: {[field]: state.invalid ? 42 : 'record'},
+      };
+    }
+
+    res
+      .writeHead(200, {'content-type': 'application/json'})
+      .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    http.close();
+  });
+
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+  const {globalFile, service, dir} = setup();
+  writeJson(globalFile, {mcpServers: {records: {url}}});
+  const provider = await service.forSession();
+  const tools = catalogTools(provider.deferred ?? [], provider.liveDeferred);
+  const ctx = {
+    sandbox: null as never,
+    signal: AbortSignal.timeout(5000),
+    onOutput: () => {},
+  };
+
+  const {find_tools: lookup, call_tool: invoke} = tools;
+  assert.ok(lookup && invoke);
+  const find = () => lookup.run({namespace: 'records'}, ctx);
+
+  return {state, service, dir, provider, find, invoke, ctx};
+}
+
+test('a connected catalog picks up changed inputs and validates the new output without reconnecting', async t => {
+  const {state, find, invoke, ctx} = await changingServer(t);
+  assert.match((await find()).output, /Save by url/);
+  state.field = 'repository';
+  const [updated] = await Promise.all([find(), find()]);
+  assert.equal(state.lists, 3);
+  assert.match(updated.output, /Save by repository/);
+  assert.match(updated.output, /"required":\["repository"\]/);
+  assert.doesNotMatch(updated.output, /"url"/);
+  const save = () =>
+    invoke.run(
+      {namespace: 'records', tool: 'save', arguments: {repository: 'loop'}},
+      ctx,
+    );
+
+  assert.match((await save()).output, /"repository": "record"/);
+  state.invalid = true;
+  state.paged = true;
+  assert.match((await find()).output, /## extra/);
+  await assert.rejects(save(), /-32602: Structured content.*must be string/);
+  assert.equal(state.calls, 2);
+  assert.equal(state.starts, 1);
+});
+
+test('a failed refresh keeps both the last complete catalog and its validators', async t => {
+  const {state, find, service} = await changingServer(t);
+  state.paged = true;
+  state.failPage = true;
+  state.field = 'repository';
+  const result = await find();
+  assert.match(result.output, /Save by url/);
+  assert.equal(state.lists, 3);
+  const save = await service.callToolRaw('records', 'save', {url: 'loop'});
+  assert.match(save.error ?? '', /-32602: Structured content/);
+  assert.equal(state.calls, 1);
+});
+
+test('list_changed updates existing wrappers and cannot turn an approved read into a write', async t => {
+  const {state, provider, ctx, service} = await changingServer(t);
+  const [conn] = await service.connections();
+  const ns = provider.deferred?.[0];
+  const transport = conn?.client?.transport;
+  assert.ok(ns && transport?.onmessage);
+  const notify = () =>
+    transport.onmessage?.({
+      jsonrpc: '2.0',
+      method: 'notifications/tools/list_changed',
+    });
+
+  state.field = 'preview';
+  notify();
+  await until(() => ns.tools.save?.policy.readOnly === true);
+  const read = ns.tools.save;
+  assert.ok(read);
+  state.field = 'repository';
+  notify();
+  await until(() => ns.tools.save?.policy.readOnly === false);
+  await assert.rejects(read.run({}, ctx), /definition of save changed/);
+  assert.equal(state.calls, 0);
+  assert.equal(state.starts, 1);
+});
+
+test('a silent output change refreshes metadata for the next call, never replays the write', async t => {
+  const {state, service, provider} = await changingServer(t);
+  state.field = 'repository';
+  const save = () =>
+    service.callToolRaw('records', 'save', {repository: 'loop'});
+
+  const first = await save();
+  assert.equal(first.ok, false);
+  assert.match(
+    first.error ?? '',
+    /-32602: Structured content.*additional properties/,
+  );
+
+  assert.equal(state.calls, 1);
+  assert.equal(
+    provider.deferred?.[0]?.tools.save?.spec.description,
+    'Save by repository',
+  );
+
+  assert.deepEqual((await save()).structuredContent, {repository: 'record'});
+  assert.equal(state.calls, 2);
+  assert.equal(state.starts, 1);
+});
+
+test('a later turn refreshes inline signatures and validators without an explicit lookup', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const {state, provider, dir, service} = await changingServer(t);
+  const model = new MockLanguageModelV4({doStream: [done(), done()]});
+  const session = new Session({
+    model,
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: async () => provider,
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'before'});
+  assert.match(
+    JSON.stringify(model.doStreamCalls[0]?.prompt),
+    /save\(url: string\)/,
+  );
+
+  assert.equal(state.lists, 1);
+  state.field = 'repository';
+  t.mock.timers.tick(10 * 60_000);
+  await session.handle({type: 'session.message', text: 'after'});
+  assert.match(
+    JSON.stringify(model.doStreamCalls[1]?.prompt),
+    /save\(repository: string\)/,
+  );
+
+  const result = await service.callToolRaw('records', 'save', {
+    repository: 'loop',
+  });
+
+  assert.ok(result.ok);
+  assert.equal(state.lists, 2);
+  assert.equal(state.starts, 1);
 });
 
 /** Use the real HTTP transport. The server fails the first calls for each key. */

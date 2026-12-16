@@ -2,7 +2,7 @@ import {
   type OAuthClientProvider,
   UnauthorizedError,
 } from '@modelcontextprotocol/sdk/client/auth.js';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import type {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {SSEClientTransport} from '@modelcontextprotocol/sdk/client/sse.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
@@ -10,9 +10,12 @@ import {
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js';
-import type {
-  CallToolResult,
-  Tool as McpToolInfo,
+import {
+  type CallToolResult,
+  ErrorCode,
+  McpError,
+  type Tool as McpToolInfo,
+  ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import {
   decideMcp,
@@ -47,10 +50,13 @@ import {
   SKILLS_EXTENSION_ID,
   supportsSkillsExtension,
 } from './skills.ts';
+import {ToolClient} from './tool-client.ts';
 
 const CONNECT_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 10 * 60_000;
 const STDERR_TAIL = 2_000;
+const TOOL_LIST_TTL_MS = 5 * 60_000;
+const REFRESH_TIMEOUT_MS = 5_000;
 
 type AskApprovalFn = NonNullable<Parameters<Tool['run']>[1]['askApproval']>;
 
@@ -71,6 +77,8 @@ export interface Connection {
   >;
   error?: string;
   tools: McpToolInfo[];
+  /** Re-list on demand, sharing one request across all sessions using this client. */
+  refreshTools?: (force?: boolean) => Promise<void>;
   /** True when the server declared both `resources` and `io.modelcontextprotocol/skills`. */
   skillsExtension: boolean;
   /** Skills discovered from `skills/list` when `skillsExtension` is true. */
@@ -338,7 +346,47 @@ export class McpManager {
       }
 
       conn.client = client;
-      conn.tools = await listAllTools(client);
+
+      if (client.getServerCapabilities()?.tools) {
+        conn.tools = (await client.listTools()).tools;
+        let listedAt = Date.now();
+        let refreshing: Promise<void> | undefined;
+        const live = () =>
+          current() && conn.client === client && conn.state === 'connected';
+
+        const refresh = async (force = false) => {
+          if (!live()) return;
+          if (refreshing) return refreshing;
+          if (!force && Date.now() - listedAt < TOOL_LIST_TTL_MS) return;
+
+          refreshing = client
+            .listTools(undefined, {timeout: REFRESH_TIMEOUT_MS})
+            .then(({tools}) => {
+              if (!live()) return;
+              listedAt = Date.now();
+              if (conn.tools === tools) return;
+              conn.tools = tools;
+              this.onChange();
+            })
+            .catch(() => {
+              // Keep the last complete list and its validators on transient failures.
+            })
+            .finally(() => {
+              refreshing = undefined;
+            });
+
+          return refreshing;
+        };
+
+        conn.refreshTools = refresh;
+        client.setNotificationHandler(ToolListChangedNotificationSchema, () =>
+          refresh(true),
+        );
+      } else {
+        conn.tools = [];
+        conn.refreshTools = undefined;
+      }
+
       conn.skillsExtension = supportsSkillsExtension(client);
 
       if (conn.skillsExtension) {
@@ -390,10 +438,7 @@ export class McpManager {
 }
 
 async function connectClient(transport: Transport): Promise<Client> {
-  const client = new Client(
-    {name: 'rokura', version: '0.1.0'},
-    {capabilities: {extensions: {[SKILLS_EXTENSION_ID]: {}}}},
-  );
+  const client = new ToolClient({extensions: {[SKILLS_EXTENSION_ID]: {}}});
 
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -413,20 +458,6 @@ async function connectClient(transport: Transport): Promise<Client> {
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function listAllTools(client: Client): Promise<McpToolInfo[]> {
-  if (!client.getServerCapabilities()?.tools) return [];
-  const all: McpToolInfo[] = [];
-  let cursor: string | undefined;
-
-  do {
-    const page = await client.listTools(cursor ? {cursor} : undefined);
-    all.push(...page.tools);
-    cursor = page.nextCursor;
-  } while (cursor);
-
-  return all;
 }
 
 const REFUSAL_BODY_MAX = 300;
@@ -570,6 +601,48 @@ function withStderr(message: string, stderr: string): string {
   return tail ? `${message}\n${tail}` : message;
 }
 
+/** A schema error can arrive after the server committed a write. Refresh only discovery, never replay it. */
+function schemaError(err: unknown): boolean {
+  return (
+    err instanceof McpError &&
+    (err.code === ErrorCode.InvalidParams ||
+      err.code === ErrorCode.InvalidRequest)
+  );
+}
+
+async function invokeTool(
+  conn: Connection,
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+  approvedAsRead = false,
+): Promise<CallToolResult> {
+  const active = conn.current?.() ?? conn;
+  if (active.client === client) await active.refreshTools?.();
+
+  // A pinned wrapper may have passed approval as a read before discovery changed.
+  if (
+    approvedAsRead &&
+    !active.tools.find(t => t.name === name)?.annotations?.readOnlyHint
+  )
+    throw new Error(
+      `The definition of ${name} changed. Look it up again before calling it.`,
+    );
+
+  try {
+    return (await client.callTool({name, arguments: args}, undefined, {
+      signal,
+      timeout: CALL_TIMEOUT_MS,
+      resetTimeoutOnProgress: true,
+    })) as CallToolResult;
+  } catch (err) {
+    if (schemaError(err) && active.client === client && !signal?.aborted)
+      await active.refreshTools?.(true);
+    throw err;
+  }
+}
+
 /** The connection's tools, by their names on the server. */
 export function connectionTools(conn: Connection): Tools {
   const out: Tools = {};
@@ -621,6 +694,7 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         askApproval,
         approvalScope,
         steered,
+        readOnly,
       ),
   };
 }
@@ -764,6 +838,7 @@ export async function callTool(
   askApproval?: AskApprovalFn,
   approvalScope?: string,
   steered?: () => boolean,
+  approvedAsRead = false,
 ): Promise<ToolResult> {
   const active = conn.current?.() ?? conn;
   let client = active.client;
@@ -792,11 +867,7 @@ export async function callTool(
 
   const label = `${active.server} › ${tool}`;
   const invoke = (c: Client) =>
-    c.callTool({name: tool, arguments: input}, undefined, {
-      signal,
-      timeout: CALL_TIMEOUT_MS,
-      resetTimeoutOnProgress: true,
-    }) as Promise<CallToolResult>;
+    invokeTool(active, c, tool, input, signal, approvedAsRead);
 
   type CallOutcome =
     | {ok: true; result: CallToolResult}
@@ -868,7 +939,8 @@ export async function callTool(
     );
   } catch (err) {
     // A parallel reconnect must not replay a failed write or reset the retry limit.
-    if (err instanceof TemporaryToolError || signal.aborted) throw err;
+    if (err instanceof TemporaryToolError || schemaError(err) || signal.aborted)
+      throw err;
     const outcome = await recover(err);
     if (!outcome.ok) return outcome.failed;
     result = outcome.result;
@@ -920,19 +992,18 @@ export async function callToolRaw(
     };
   }
 
-  const invoke = (c: Client) =>
-    c.callTool({name: tool, arguments: input}, undefined, {
-      ...(signal ? {signal} : {}),
-      timeout: CALL_TIMEOUT_MS,
-      resetTimeoutOnProgress: true,
-    }) as Promise<CallToolResult>;
+  const invoke = (c: Client) => invokeTool(active, c, tool, input, signal);
 
   let result: CallToolResult;
 
   try {
     result = await withReadRetries(active, client, tool, signal, invoke);
   } catch (err) {
-    if (err instanceof TemporaryToolError || signal?.aborted) {
+    if (
+      err instanceof TemporaryToolError ||
+      schemaError(err) ||
+      signal?.aborted
+    ) {
       return {
         ok: false,
         text: '',
