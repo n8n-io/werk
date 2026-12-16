@@ -1,3 +1,4 @@
 self-hosted-runner:
   labels:
     - blacksmith-2vcpu-bmi-node
+    - blacksmith-6vcpu-macos-26

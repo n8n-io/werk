@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: macos-latest
+    runs-on: blacksmith-6vcpu-macos-26
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,18 +27,7 @@ jobs:
         run: node -p "require('node:path').dirname(require('@vscode/ripgrep').rgPath)" >> "$GITHUB_PATH"
       - run: pnpm lint
       - run: pnpm boundaries
-      - name: Measure macOS checks
-        run: |
-          node -p '[require("os").availableParallelism(), require("os").totalmem()]'
-          top -l 0 -s 2 -n 0 -F > "$RUNNER_TEMP/loop-top" &
-          monitor=$!
-          (while true; do
-            ps -axo rss=,comm= | awk '$NF ~ /(^|\/)(node|turbo|esbuild|postgres)$/ {rss += $1} END {print "Tool RSS KiB", rss}'
-            sleep 2
-          done) &
-          sampler=$!
-          trap 'kill "$monitor" "$sampler" || true; grep -E "CPU usage:|PhysMem:" "$RUNNER_TEMP/loop-top"' EXIT
-          pnpm turbo run typecheck test build
+      - run: pnpm turbo run typecheck test build
 
   cli-package:
     runs-on: blacksmith-2vcpu-bmi-node
