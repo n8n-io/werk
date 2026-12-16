@@ -12,7 +12,7 @@ export {
   type HostEdge,
   hostTelemetry,
 } from './boot.ts';
-export {readRunSkills} from './run-skills.ts';
+export {readRunSkills} from '@n8n-loop/core';
 export {AppContext, type LocalPlaces, type Place} from './app-context.ts';
 export {
   abortConflicts,

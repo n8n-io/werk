@@ -58,8 +58,7 @@ export interface CliOptions {
   oneShot: boolean;
   ephemeral: boolean;
   mcpConfig?: string;
-  skillsDir?: string;
-  skills?: string;
+  skills?: {dir: string; selection?: string};
   exportSession?: string;
   usageFile?: string;
   output: OutputFormat;
@@ -204,27 +203,19 @@ export function parseCliArgs(
 
   const contextLimit = positiveInt('--context-limit', values['context-limit']);
 
-  const dirs = values['skills-dir'];
-  const skills = values.skills;
-  if (
-    (dirs || skills) &&
-    (!values.ephemeral ||
-      dirs?.length !== 1 ||
-      !dirs[0]?.trim() ||
-      (skills && skills.length !== 1))
-  )
-    throw new Error(
-      'Use --ephemeral with one --skills-dir and at most one --skills selection.',
-    );
+  const runPath = (flag: 'skills-dir' | 'mcp-config') => {
+    const paths = values[flag];
+    if (!paths) return;
+    if (!values.ephemeral || paths.length !== 1 || !paths[0]?.trim())
+      throw new Error(`--${flag} requires --ephemeral and exactly one path.`);
 
-  const configs = values['mcp-config'];
-  if (
-    configs &&
-    (!values.ephemeral || configs.length !== 1 || !configs[0]?.trim())
-  )
-    throw new Error(
-      '--mcp-config requires --ephemeral and exactly one file path.',
-    );
+    return resolve(defaultCwd, paths[0]);
+  };
+
+  const mcpConfig = runPath('mcp-config');
+  const dir = runPath('skills-dir');
+  if (values.skills && (!dir || values.skills.length !== 1))
+    throw new Error('Use --skills once with --ephemeral and --skills-dir.');
 
   if (values.ephemeral) {
     if (sub) throw new Error('--ephemeral requires -p or a piped prompt.');
@@ -267,11 +258,8 @@ export function parseCliArgs(
     ...(contextLimit && {contextLimit}),
     oneShot: values.ephemeral || values['one-shot'],
     ephemeral: values.ephemeral,
-    ...(dirs?.[0] && {
-      skillsDir: resolve(defaultCwd, dirs[0]),
-      skills: skills?.[0],
-    }),
-    ...(configs?.[0] && {mcpConfig: resolve(defaultCwd, configs[0])}),
+    ...(dir && {skills: {dir, selection: values.skills?.[0]}}),
+    ...(mcpConfig && {mcpConfig}),
     maxSteps,
     exportSession,
     usageFile,

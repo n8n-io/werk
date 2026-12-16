@@ -30,6 +30,7 @@ import {
   sharpImages,
 } from '@n8n-loop/host/node';
 
+import type {CliOptions} from '../args.ts';
 import {resolveDataDir, signedInAccount} from './data-dir.ts';
 import type {Note} from './notify.ts';
 
@@ -50,8 +51,7 @@ export interface ConnectOptions {
   /** Private in-memory host with a temporary folder for blobs. */
   ephemeral?: boolean;
   mcpConfig?: string;
-  skillsDir?: string;
-  skills?: string;
+  skills?: CliOptions['skills'];
   mcpWrites?: boolean;
   signal?: AbortSignal;
   warn?: (message: string) => void;
@@ -89,7 +89,6 @@ export async function connectHost({
   local = false,
   ephemeral = false,
   mcpConfig,
-  skillsDir,
   skills,
   mcpWrites = false,
   signal,
@@ -119,8 +118,8 @@ export async function connectHost({
     }
 
     try {
-      const runSkills = skillsDir
-        ? await readRunSkills(skillsDir, skills)
+      const runSkills = skills
+        ? await readRunSkills(skills.dir, skills.selection)
         : undefined;
 
       if (mcpConfig) {

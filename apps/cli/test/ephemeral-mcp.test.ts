@@ -268,6 +268,7 @@ test('staged skills follow Conveyor selection, preserve project skills and load 
   stage(join(f.home, 'work/.agents/skills'), 'repo', 'project-skill');
   const selection = [
     {name: 'triage', required: true},
+    {name: 'extra', required: true},
     {name: 'extra', required: false},
   ];
 

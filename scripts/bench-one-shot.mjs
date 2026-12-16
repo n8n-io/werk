@@ -43,7 +43,7 @@ const offline = `data:text/javascript,${encodeURIComponent(`
   };
 `)}`;
 
-async function trial(bin, ephemeral, mcp) {
+async function trial({bin, ephemeral, mcp, skills}) {
   const root = mkdtempSync(join(tmpdir(), 'loop-bench-'));
   const cwd = join(root, 'work');
   const session = join(root, 'run.loopthread');
@@ -94,6 +94,16 @@ async function trial(bin, ephemeral, mcp) {
       );
     }
 
+    const bundle = join(root, 'skills');
+
+    if (skills) {
+      mkdirSync(join(bundle, 'triage'), {recursive: true});
+      writeFileSync(
+        join(bundle, 'triage', 'SKILL.md'),
+        '---\nname: triage\ndescription: Investigate incidents\n---\nRead the logs.',
+      );
+    }
+
     const start = performance.now();
     const child = spawn(
       process.execPath,
@@ -105,6 +115,14 @@ async function trial(bin, ephemeral, mcp) {
           ? ['--ephemeral']
           : ['--local', '--one-shot', '--data-dir', join(root, 'data')]),
         ...(mcp ? ['--mcp-config', config] : []),
+        ...(skills
+          ? [
+              '--skills-dir',
+              bundle,
+              '--skills',
+              '[{"name":"triage","required":true}]',
+            ]
+          : []),
         '--model',
         'bifrost/vertex/claude-opus-5-5',
         '--base-url',
@@ -207,20 +225,22 @@ const builds = [
   {bin: binary, rows: []},
   {bin: binary, ephemeral: true, rows: []},
   {bin: binary, ephemeral: true, mcp: true, rows: []},
+  {bin: binary, ephemeral: true, mcp: true, skills: true, rows: []},
 ];
 
 if (process.env.BASELINE) builds.unshift({bin: process.env.BASELINE, rows: []});
 
 for (let i = 0; i < trials; i++) {
-  for (const {bin, ephemeral, mcp, rows} of builds)
-    rows.push(await trial(bin, ephemeral, mcp));
+  for (const build of builds) build.rows.push(await trial(build));
   builds.reverse();
 }
 
-for (const {bin, ephemeral, mcp, rows} of builds) {
+for (const {bin, ephemeral, mcp, skills, rows} of builds) {
   console.log(
     bin,
-    mcp ? '--ephemeral + stdio MCP' : ephemeral ? '--ephemeral' : 'persistent',
+    ephemeral ? '--ephemeral' : 'persistent',
+    mcp ? '+ stdio MCP' : '',
+    skills ? '+ staged skill' : '',
   );
 
   const median = {};

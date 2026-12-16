@@ -12,6 +12,7 @@ import {
 import {z} from 'zod';
 
 import type {LearnedSkills} from '../../../skills/learned.ts';
+import type {RunSkill} from '../../../skills/run-skills.ts';
 import {frontmatter, listSkills, skillRoots} from '../../../skills/skills.ts';
 import type {ToolProvider} from '../providers.ts';
 import {
@@ -123,7 +124,7 @@ export async function skillsForSession(
     onChanged?: (action: 'create' | 'update') => void;
   },
   remote?: RemoteSkillSource,
-  runSkills?: readonly (SkillInfo & {required: boolean})[],
+  runSkills?: readonly RunSkill[],
 ): Promise<ToolProvider> {
   const scanLocal = () =>
     scanSkills(

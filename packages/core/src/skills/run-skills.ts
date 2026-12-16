@@ -1,9 +1,12 @@
 import {lstat, readdir, readFile, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {parseSkill} from '@n8n-loop/core';
 import type {SkillInfo} from '@n8n-loop/protocol';
 import {z} from 'zod';
+
+import {parseSkill} from './skills.ts';
+
+export type RunSkill = SkillInfo & {required: boolean};
 
 const nameSchema = z
   .string()
@@ -18,7 +21,7 @@ const selection = z.array(
 export async function readRunSkills(
   dir: string,
   input?: string,
-): Promise<(SkillInfo & {required: boolean})[]> {
+): Promise<RunSkill[]> {
   const root = await realpath(dir);
   const entries = await readdir(root, {withFileTypes: true});
   const folders = new Set(
@@ -41,12 +44,11 @@ export async function readRunSkills(
     );
   }
 
-  const seen = new Set<string>();
+  // Match cat-bot's parseSelection: the last entry wins for repeated names.
+  const byName = new Map(selected.map(s => [s.name, s]));
 
   return Promise.all(
-    selected.map(async ({name, required}) => {
-      if (seen.has(name)) throw new Error(`Duplicate skill: ${name}`);
-      seen.add(name);
+    [...byName.values()].map(async ({name, required}) => {
       if (!folders.has(name)) throw new Error(`Unknown staged skill: ${name}`);
       const file = join(root, name, 'SKILL.md');
       const stat = await lstat(file);
