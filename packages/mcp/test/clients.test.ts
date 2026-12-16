@@ -4,6 +4,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {after, test} from 'node:test';
 
+import {auth as authorize} from '@modelcontextprotocol/sdk/client/auth.js';
+
 import {
   BUILTIN_CLIENTS,
   clientAuthKey,
@@ -16,6 +18,7 @@ import {
 import {McpService} from '../src/index.ts';
 import {describeRefusal} from '../src/manager.ts';
 import {FileAuthStore, OAuthProvider, tokenProxyFetch} from '../src/oauth.ts';
+import {startOAuthServer} from './oauth-server.ts';
 
 const SIGN_IN_FILE = JSON.stringify({
   google: {
@@ -225,6 +228,38 @@ test('a sign-in file with a new client drops the sign-in made with the old one',
 
   assert.equal(auth.get(clientAuthKey('google')), undefined);
   assert.ok(auth.get(clientAuthKey('slack')));
+});
+
+test('CIMD covers the cloud callback and changes of loopback port, not arbitrary redirects', () => {
+  const {auth} = setup();
+  const origin = 'https://n8n-loop-804240560056.europe-west1.run.app';
+  const id = `${origin}/oauth/mcp/client-metadata.json`;
+  const clientId = (redirect: string) =>
+    new OAuthProvider(auth, 'server', redirect).clientMetadataUrl;
+
+  assert.equal(clientId(`${origin}/oauth/mcp/callback`), id);
+  assert.equal(clientId('http://127.0.0.1:48123/oauth/callback'), id);
+  assert.equal(clientId('http://127.0.0.1:33418/other'), undefined);
+  assert.equal(clientId('https://other.example/oauth/mcp/callback'), undefined);
+});
+
+test('the SDK keeps saved and preset clients when the server advertises CIMD', async t => {
+  const {auth} = setup();
+  const server = await startOAuthServer({cimdOnly: true});
+  t.after(() => server.close());
+  const redirect = 'http://127.0.0.1:33418/oauth/callback';
+  const ids: (string | null)[] = [];
+  const open = (url: URL) => ids.push(url.searchParams.get('client_id'));
+  const saved = new OAuthProvider(auth, server.url, redirect, open);
+  saved.saveClientInformation({client_id: 'registered'});
+  const preset = new OAuthProvider(auth, server.url, redirect, open, {
+    client: {client_id: 'preset'},
+  });
+
+  await authorize(saved, {serverUrl: server.url});
+  await authorize(preset, {serverUrl: server.url});
+  assert.deepEqual(ids, ['registered', 'preset']);
+  assert.equal(saved.clientInformation()?.client_id, 'registered');
 });
 
 test("an imported client isn't registered, and the Google sign-in asks for every service and a refresh token", () => {

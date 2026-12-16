@@ -10,6 +10,10 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import {writeFileAtomic} from '@n8n-loop/core';
+import {
+  DESKTOP_OAUTH_REDIRECT_URI,
+  MCP_CLIENT_METADATA,
+} from '@n8n-loop/protocol/constants';
 
 import {loopHome} from './config.ts';
 
@@ -138,6 +142,20 @@ export class OAuthProvider implements OAuthClientProvider {
 
   get tokenProxy(): PresetClient['tokenProxy'] {
     return this.preset?.tokenProxy;
+  }
+
+  /** The SDK prefers an existing client, then CIMD if advertised, then dynamic registration. */
+  get clientMetadataUrl(): string | undefined {
+    if (this.preset) return undefined;
+    const {client_id, redirect_uris} = MCP_CLIENT_METADATA;
+    if (redirect_uris.includes(this.redirect)) return client_id;
+
+    // RFC 8252 §7.3: only the loopback port may vary when the preferred one is busy.
+    if (!URL.canParse(this.redirect)) return undefined;
+    const local = new URL(DESKTOP_OAUTH_REDIRECT_URI);
+    local.port = new URL(this.redirect).port;
+
+    return local.href === this.redirect ? client_id : undefined;
   }
 
   get clientMetadata(): OAuthClientMetadata {
@@ -722,8 +740,9 @@ export class ExternalOAuthCallback implements OAuthCallback {
 }
 
 /** Prefer one port so registrations stay valid across sign-ins; any free one works too. */
-const PREFERRED_PORT = 33418;
-const CALLBACK_PATH = '/oauth/callback';
+const desktopCallback = new URL(DESKTOP_OAUTH_REDIRECT_URI);
+const PREFERRED_PORT = Number(desktopCallback.port);
+const CALLBACK_PATH = desktopCallback.pathname;
 
 /** A local web page the browser returns to after sign-in, carrying the authorization code. */
 export class OAuthCallbackServer implements OAuthCallback {
@@ -865,7 +884,7 @@ export class OAuthCallbackServer implements OAuthCallback {
           else reject(err);
         });
 
-        server.listen(p, '127.0.0.1', () =>
+        server.listen(p, desktopCallback.hostname, () =>
           resolve((server.address() as {port: number}).port),
         );
       };
@@ -875,7 +894,7 @@ export class OAuthCallbackServer implements OAuthCallback {
 
     this.server = server;
 
-    return `http://127.0.0.1:${port}${CALLBACK_PATH}`;
+    return `http://${desktopCallback.hostname}:${port}${CALLBACK_PATH}`;
   }
 }
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,6 @@ import {setTimeout as wait} from 'node:timers/promises';
 
 import {
   authKey,
-  ExternalOAuthCallback,
   FileAuthStore,
   isSignedIn,
   OAuthProvider,
@@ -37,13 +37,11 @@ async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-refresh-'));
   const globalFile = path.join(base, 'home', 'mcp.json');
   const auth = new FileAuthStore(path.join(base, 'home', 'auth.json'));
-  const callback = new ExternalOAuthCallback('http://127.0.0.1:1/callback');
   const opened: string[] = [];
 
   const service = new McpService({
     globalFile,
     auth,
-    oauthCallback: callback,
     oauthBrokerUrl: null,
     openUrl: url => void opened.push(url),
   });
@@ -57,13 +55,18 @@ async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
   writeJson(globalFile, {mcpServers: {gated: {url: oauth.url}}});
 
   const signIn = service.signIn('gated');
-  await until(() => opened.length > 0);
-  const state = new URL(opened.at(-1)!).searchParams.get('state')!;
-  const delivered = callback.receive(
-    new URLSearchParams({state, code: 'code-1'}),
-  );
-
-  assert.equal(delivered?.status, 200);
+  await Promise.race([signIn, until(() => opened.length > 0)]);
+  const [url] = opened;
+  assert.ok(url);
+  const authorization = new URL(url).searchParams;
+  const redirect = authorization.get('redirect_uri') ?? '';
+  assert.match(redirect, /^http:\/\/127\.0\.0\.1:\d+\/oauth\/callback$/);
+  const callback = new URL(redirect);
+  const state = authorization.get('state');
+  assert.ok(state);
+  callback.searchParams.set('state', state);
+  callback.searchParams.set('code', 'code-1');
+  assert.equal((await fetch(callback)).status, 200);
   await signIn;
   assert.equal(service.server('gated')?.state, 'connected');
 
@@ -83,13 +86,55 @@ async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
     );
   };
 
-  return {oauth, auth, service, base, callPing};
+  return {oauth, auth, service, base, callPing, authorization};
 }
+
+test('CIMD-only sign-in uses the document URL through PKCE exchange and refresh without registering', async () => {
+  const {oauth, auth, authorization, callPing} = await setupSignedIn({
+    cimdOnly: true,
+    rotateRefreshTokens: true,
+  });
+
+  const id =
+    'https://n8n-loop-804240560056.europe-west1.run.app/oauth/mcp/client-metadata.json';
+
+  assert.equal(authorization.get('client_id'), id);
+  assert.equal(authorization.get('resource'), oauth.url);
+  assert.equal(authorization.get('code_challenge_method'), 'S256');
+  const [exchange] = oauth.tokenRequests;
+  assert.ok(exchange);
+  const verifier = exchange.get('code_verifier');
+  assert.ok(verifier);
+  assert.equal(exchange.get('redirect_uri'), authorization.get('redirect_uri'));
+  assert.equal(
+    createHash('sha256').update(verifier).digest('base64url'),
+    authorization.get('code_challenge'),
+  );
+
+  const saved = JSON.parse(auth.get(authKey(oauth.url)) ?? '{}');
+  assert.equal(saved.client.client_id, id);
+  assert.equal(saved.client.issuer, new URL(oauth.url).origin);
+  assert.equal(saved.redirectUrl, authorization.get('redirect_uri'));
+
+  oauth.expireAccessToken();
+  assert.match((await callPing(1)).output, /pong:access-2:1/);
+  assert.equal(oauth.registrations, 0);
+  assert.deepEqual(oauth.refreshTokensSeen, ['refresh-1']);
+
+  for (const params of oauth.tokenRequests) {
+    assert.equal(params.get('client_id'), id);
+    assert.equal(params.get('resource'), oauth.url);
+    assert.equal(params.has('client_secret'), false);
+  }
+});
 
 test('concurrent tool calls on an expired token coalesce into one refresh without rotating-token reuse revocation', async () => {
   const {oauth, auth, service, callPing} = await setupSignedIn({
     rotateRefreshTokens: true,
   });
+
+  assert.equal(oauth.registrations, 1);
+  assert.equal(oauth.tokenRequests[0]?.get('client_id'), 'client-1');
 
   // Sanity check with initial access-1 token.
   const first = await callPing(0);

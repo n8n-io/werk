@@ -18,6 +18,8 @@ function gate(): Gate {
 }
 
 export interface OAuthTestServerOptions {
+  /** Advertise client metadata documents instead of dynamic registration. */
+  cimdOnly?: boolean;
   /** Rotate refresh tokens on each refresh and revoke the whole family on reuse. */
   rotateRefreshTokens?: boolean;
   /** Keep the same refresh token across refreshes while still rotating access tokens. */
@@ -27,7 +29,7 @@ export interface OAuthTestServerOptions {
 export interface OAuthTestServer {
   url: string;
   registrations: number;
-  tokenRequests: string[];
+  tokenRequests: URLSearchParams[];
   refreshTokensSeen: string[];
   authenticatedRequests: number;
   revoked: boolean;
@@ -110,7 +112,9 @@ export async function startOAuthServer(
           issuer: base,
           authorization_endpoint: `${base}/authorize`,
           token_endpoint: `${base}/token`,
-          registration_endpoint: `${base}/register`,
+          ...(opts.cimdOnly
+            ? {client_id_metadata_document_supported: true}
+            : {registration_endpoint: `${base}/register`}),
           response_types_supported: ['code'],
           grant_types_supported: ['authorization_code', 'refresh_token'],
           code_challenge_methods_supported: ['S256'],
@@ -128,8 +132,8 @@ export async function startOAuthServer(
 
       if (pathname === '/token') {
         const params = new URLSearchParams(raw);
-        const grantType = params.get('grant_type')!;
-        state.tokenRequests.push(grantType);
+        const grantType = params.get('grant_type');
+        state.tokenRequests.push(params);
 
         if (grantType === 'refresh_token') {
           const presented = params.get('refresh_token') ?? '';
