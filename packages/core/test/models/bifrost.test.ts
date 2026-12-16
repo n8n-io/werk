@@ -5,6 +5,7 @@ import {
   BIFROST_PROVIDER_ID,
   bifrostAdapterForModel,
   bifrostEndpointForAdapter,
+  bifrostModelLookup,
   configFromBifrostModel,
   discoverBifrostModels,
   listProviders,
@@ -174,6 +175,51 @@ describe('Bifrost gateway helpers', () => {
     const unknown = configFromBifrostModel('custom-lab/my-model-1', catalog);
     assert.equal(unknown.adapter, 'openai-compatible');
     assert.equal(unknown.contextWindow, 200_000);
+  });
+
+  it('uses Anthropic metadata for dotted OpenRouter Claude versions without changing the request ID', () => {
+    const catalog = snapshotCatalog();
+    const id = 'openrouter/anthropic/claude-opus-5.5';
+    const config = configFromBifrostModel(id, catalog);
+    const opus = catalog.anthropic?.models.find(
+      m => m.id === 'claude-opus-5-5',
+    );
+
+    assert.ok(opus?.cost);
+    assert.ok(config.reasoning?.levels.includes('medium'));
+    assert.equal(config.contextWindow, opus.contextWindow);
+    assert.deepEqual(bifrostModelLookup(catalog, id).model?.cost, opus.cost);
+
+    const resolved = resolveModel(
+      {...config, effort: 'medium'},
+      {model: 'sk-bf-test-key', baseURL: 'https://bifrost.example.com'},
+    );
+
+    assert.deepEqual(resolved.providerOptions, {
+      openaiCompatible: {reasoningEffort: 'medium'},
+    });
+
+    assert.ok(typeof resolved.model !== 'string');
+    assert.equal(resolved.model.modelId, id);
+  });
+
+  it('prefers exact nested IDs and leaves non-Claude versions alone', () => {
+    const catalog = snapshotCatalog();
+    const models = catalog.anthropic?.models;
+    assert.ok(models?.[0]);
+    const exact = {...models[0], id: 'claude-test-1.2'};
+    models.push({...exact, id: 'claude-test-1-2'}, exact);
+    models.push({...exact, id: 'other-1-2'});
+
+    assert.equal(
+      bifrostModelLookup(catalog, 'openrouter/anthropic/claude-test-1.2').model,
+      exact,
+    );
+
+    assert.equal(
+      bifrostModelLookup(catalog, 'openrouter/anthropic/other-1.2').model,
+      undefined,
+    );
   });
 
   it('discovers allowed models from /openai/v1/models and filters non-chat models', async () => {
