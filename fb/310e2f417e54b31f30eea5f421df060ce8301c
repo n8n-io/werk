@@ -1,0 +1,18 @@
+.agents/skills/verify-loop/features/composer-and-transcript.md
+  h_b48525a15b2d62 31-47
+.agents/skills/verify-loop/scripts/markdown-copy.json
+  h_b48525a15b2d62 1-7
+apps/desktop/src/main/window.ts
+  h_b48525a15b2d62 136,138-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fb310e2f417e54b31f30eea5f421df060ce8301c",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
