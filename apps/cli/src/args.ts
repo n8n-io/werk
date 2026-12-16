@@ -56,6 +56,7 @@ export interface CliOptions {
   contextLimit?: number;
   maxSteps?: number;
   oneShot: boolean;
+  ephemeral: boolean;
   exportSession?: string;
   usageFile?: string;
   output: OutputFormat;
@@ -111,6 +112,7 @@ Options:
   --policy <mode>             Approval policy: yolo | auto | ask | read-only (default: the app's)
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
   --one-shot                  -p: skip automatic titling and final memory observation
+  --ephemeral                 --local --one-shot: isolated temporary host, no saved session
   --max-steps <count>         -p: limit this turn to 1–10,000 model steps
   --export-session <path>     -p: save a redacted .loopthread for desktop import
   --usage-file <path>         -p: save each model call as usage JSONL
@@ -141,6 +143,7 @@ export function parseCliArgs(
       policy: {type: 'string'},
       'context-limit': {type: 'string'},
       'one-shot': {type: 'boolean', default: false},
+      ephemeral: {type: 'boolean', default: false},
       'max-steps': {type: 'string'},
       'export-session': {type: 'string'},
       'usage-file': {type: 'string'},
@@ -191,7 +194,18 @@ export function parseCliArgs(
   }
 
   const contextLimit = positiveInt('--context-limit', values['context-limit']);
-  const dataDir = values['data-dir'] ?? env.LOOP_DATA_DIR;
+
+  if (values.ephemeral) {
+    if (!values.local || !values['one-shot'] || sub)
+      throw new Error('--ephemeral requires --local --one-shot and a prompt.');
+    if (values['data-dir'] !== undefined)
+      throw new Error('--ephemeral cannot be combined with --data-dir.');
+  }
+
+  const dataDir = values.ephemeral
+    ? undefined
+    : (values['data-dir'] ?? env.LOOP_DATA_DIR);
+
   const maxSteps = positiveInt('--max-steps', values['max-steps']);
   if (maxSteps && maxSteps > 10_000)
     throw new Error('--max-steps cannot exceed 10,000.');
@@ -220,6 +234,7 @@ export function parseCliArgs(
     ...(policy && {policy: policy as CliPolicy}),
     ...(contextLimit && {contextLimit}),
     oneShot: values['one-shot'],
+    ephemeral: values.ephemeral,
     maxSteps,
     exportSession,
     usageFile,

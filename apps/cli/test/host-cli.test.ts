@@ -257,6 +257,7 @@ test('one-shot writes the host bundle and exact call ledger over the socket', as
       ],
       attached,
     );
+
     assert.equal(code, 0, stderr || stdout);
     const result = JSON.parse(stdout);
     assert.partialDeepStrictEqual(result, {
@@ -272,10 +273,12 @@ test('one-shot writes the host bundle and exact call ledger over the socket', as
         costUsd: null,
       },
     });
+
     const calls = readFileSync(usage, 'utf8')
       .trim()
       .split('\n')
       .map(line => JSON.parse(line));
+
     assert.deepEqual(
       calls.map(c => [c.threadId, c.feature, c.usage.input]),
       [
@@ -283,6 +286,7 @@ test('one-shot writes the host bundle and exact call ledger over the socket', as
         [result.sessionId, 'agent', 53],
       ],
     );
+
     assert.equal(readFileSync(session).subarray(0, 2).toString(), 'PK');
   } finally {
     await attached.close();
@@ -304,6 +308,7 @@ test('one-shot counts a child call once, under its own model', async () => {
     },
     {say: 'Done.'},
   ]);
+
   const usage = join(dataDir, 'children.jsonl');
   const {code, stdout} = await loop([
     '-p',
@@ -316,15 +321,18 @@ test('one-shot counts a child call once, under its own model', async () => {
     '--usage-file',
     usage,
   ]);
+
   assert.equal(code, 0);
   const rows = readFileSync(usage, 'utf8')
     .trim()
     .split('\n')
     .map(line => JSON.parse(line));
+
   assert.deepEqual(
     rows.map(r => r.feature),
     ['agent', 'subagent', 'agent'],
   );
+
   assert.equal(rows[1].apiModel, 'fake-small');
   assert.ok(rows[1].agentId);
   assert.equal(
@@ -346,17 +354,20 @@ test('cancellation retains a terminal result and attempts the usage file', async
         chunkDelayMs: 50,
       },
     ]);
+
     const usage = join(dataDir, 'cancelled.jsonl');
     const {code, stdout} = await loop(
       ['-p', 'cancel', '--one-shot', '--output', 'json', '--usage-file', usage],
       booted,
       controller.signal,
     );
+
     assert.equal(code, 130);
     assert.partialDeepStrictEqual(JSON.parse(stdout), {
       status: 'cancelled',
       artifacts: {usage},
     });
+
     assert.equal(JSON.parse(readFileSync(usage, 'utf8')).status, 'aborted');
   } finally {
     off();
@@ -374,6 +385,7 @@ test('a requested write failure fails a completed run', async () => {
     '--usage-file',
     work,
   ]);
+
   assert.equal(code, 1);
   const result = JSON.parse(stdout);
   assert.match(result.error, /usage export failed/);
@@ -396,6 +408,7 @@ test('failed exports preserve the other file and a step-limit exit', async () =>
     '--usage-file',
     usage,
   ]);
+
   assert.equal(code, 3, stdout);
   const result = JSON.parse(stdout);
   assert.equal(result.status, 'step-limit');
@@ -418,6 +431,7 @@ test('invalid run flags return a single JSON result before starting a thread', a
     '--export-session',
     './out',
   ]);
+
   assert.equal(code, 2);
   assert.partialDeepStrictEqual(JSON.parse(stdout), {
     schemaVersion: 1,
@@ -565,6 +579,79 @@ test('loop answers ask_user questions at its prompt', async () => {
   assert.equal(code, 0);
   assert.match(shown, /\? Which database\?/);
   assert.match(shown, /Going with SQLite\./);
+});
+
+test('local one-shot uses bundled Bifrost rates, keeps cached prices and looks up an unknown route once', async t => {
+  const local = globalThis.fetch;
+  let attempts = 0;
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input) !== 'https://models.dev/api.json')
+        return local(input, init);
+      attempts++;
+
+      return new Response(null, {status: 503});
+    },
+  );
+
+  const run = async (id: string, cache?: number) => {
+    const fresh = realpathSync(mkdtempSync(join(tmpdir(), 'loop-rates-')));
+    if (cache)
+      writeFileSync(
+        join(fresh, 'models-catalog.json'),
+        JSON.stringify({
+          anthropic: {
+            npm: '@ai-sdk/anthropic',
+            models: {
+              [id]: {
+                tool_call: true,
+                limit: {context: 200000},
+                cost: {input: cache, output: 20},
+              },
+            },
+          },
+        }),
+      );
+    await script([{say: 'Done.', usage: {input: 100, output: 20}}]);
+    const stdout = capture();
+    const stderr = capture();
+    const code = await main(
+      [
+        '-p',
+        'reply',
+        '--local',
+        '--one-shot',
+        '--model',
+        `bifrost/vertex/${id}`,
+        '--base-url',
+        fakeUrl,
+        '--data-dir',
+        fresh,
+        '--output',
+        'json',
+      ],
+      {
+        stdin: new PassThrough(),
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        env,
+        cwd: work,
+      },
+    );
+
+    assert.equal(code, 0, stderr.text || stdout.text);
+
+    return JSON.parse(stdout.text).usage.costUsd;
+  };
+
+  const known = 'claude-opus-5-5';
+  assert.ok((await run(known)) > 0);
+  assert.equal(await run(known, 10), 0.0014);
+  assert.equal(attempts, 0);
+  assert.equal(await run('unlisted-route'), null);
+  assert.equal(attempts, 1);
 });
 
 test('loop -p on a fresh --data-dir runs --model <provider>/<model> at --base-url, as Terminal-Bench calls it', async () => {

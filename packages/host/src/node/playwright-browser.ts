@@ -10,7 +10,6 @@ import type {
   LaunchOptions,
   Page,
 } from 'playwright-core';
-import sharp from 'sharp';
 
 import {
   evaluateExpression,
@@ -395,7 +394,10 @@ export class PlaywrightBrowser {
             if (png)
               screenshot = new Uint8Array(
                 width > CAPTURE_WIDTH
-                  ? await sharp(png)
+                  ? await (
+                      await import('sharp')
+                    )
+                      .default(png)
                       .resize({width: CAPTURE_WIDTH})
                       .png()
                       .toBuffer()

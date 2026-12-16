@@ -4,6 +4,7 @@
  */
 export {writeFileAtomic} from '@n8n-loop/core';
 export {localSandboxes} from '@n8n-loop/sandbox';
+export {memoryStorage} from '../data/memory-storage';
 export {callTotals} from '../usage-ledger';
 export {sharpImages} from './images';
 export {

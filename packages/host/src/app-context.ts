@@ -72,6 +72,7 @@ import {
   projectMemoryScopes,
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
+import {modelPrice} from './model-price';
 import {resolveRuntime} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
@@ -130,7 +131,8 @@ export class AppContext {
   catalog: Catalog = snapshotCatalog();
   /** In-flight catalog refresh, shared by concurrent callers. */
   private catalogRefresh: Promise<Catalog> | null = null;
-  /** Whether this host is allowed to fetch models.dev (tests disable it to stay offline). */
+  /** A single CLI turn uses one set of rates, even if the catalog request fails. */
+  private catalogPinned = false;
   catalogFetchEnabled = true;
   readonly threads: ThreadRegistry;
   /** A workspace push for a status change is already on its way. */
@@ -1275,16 +1277,36 @@ export class AppContext {
     if (await this.settings.refresh()) this.threads.invalidateAll();
   }
 
+  private get catalogFile(): string {
+    return join(this.env.dataDir, 'models-catalog.json');
+  }
+
+  /** On a clean CI host a priced route needs no network lookup. Prefer an existing cache with its usual expiry. */
+  async pinCatalog(model: string): Promise<void> {
+    const [providerId = '', ...parts] = model.split('/');
+    if (
+      existsSync(this.catalogFile) ||
+      !modelPrice(this.catalog, {
+        source: 'catalog',
+        providerId,
+        modelId: parts.join('/'),
+      })
+    )
+      await this.refreshCatalog();
+    this.catalogPinned = true;
+  }
+
   /**
    * Loads the models.dev catalog from cache or network and updates `this.catalog`.
    * With `force: true`, bypasses a fresh on-disk cache. Concurrent calls share one request.
    */
   refreshCatalog(opts: {force?: boolean} = {}): Promise<Catalog> {
-    if (!this.catalogFetchEnabled) return Promise.resolve(this.catalog);
+    if (!this.catalogFetchEnabled || (this.catalogPinned && !opts.force))
+      return Promise.resolve(this.catalog);
     if (this.catalogRefresh && !opts.force) return this.catalogRefresh;
 
     const run = loadCatalog({
-      cacheFile: join(this.env.dataDir, 'models-catalog.json'),
+      cacheFile: this.catalogFile,
       force: opts.force,
     }).then(c => {
       this.catalog = c;

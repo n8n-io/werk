@@ -1,6 +1,6 @@
 import {readFile} from 'node:fs/promises';
 
-import sharp from 'sharp';
+import type {Sharp} from 'sharp';
 
 import type {ImageCodec} from '../env';
 
@@ -11,8 +11,8 @@ import type {ImageCodec} from '../env';
 const SHRINK = 0.75;
 
 /** The image fitted within `edge` on its longest side (never enlarged), as a sharp pipeline to encode. */
-const fit = (bytes: Buffer, edge: number) =>
-  sharp(bytes).resize({
+const fit = (image: Sharp, edge: number) =>
+  image.resize({
     width: edge,
     height: edge,
     fit: 'inside',
@@ -21,10 +21,10 @@ const fit = (bytes: Buffer, edge: number) =>
 
 /** The size of the image, or null when sharp can't read it. */
 async function sizeOf(
-  bytes: Buffer,
+  image: Sharp,
 ): Promise<{width: number; height: number} | null> {
   try {
-    const {width, height} = await sharp(bytes).metadata();
+    const {width, height} = await image.metadata();
 
     return width && height ? {width, height} : null;
   } catch {
@@ -39,12 +39,14 @@ async function sizeOf(
  */
 export const sharpImages: ImageCodec = {
   async downscale(bytes, mediaType, {edge, maxBytes}) {
-    const size = await sizeOf(bytes);
+    const {default: sharp} = await import('sharp');
+    if (!bytes.length) return {bytes, mediaType};
+    const size = await sizeOf(sharp(bytes));
     if (!size) return {bytes, mediaType};
     const longest = Math.max(size.width, size.height);
     if (longest <= edge && bytes.length <= maxBytes) return {bytes, mediaType};
 
-    const small = fit(bytes, edge);
+    const small = fit(sharp(bytes), edge);
     const same =
       mediaType === 'image/png'
         ? await small.png().toBuffer()
@@ -63,7 +65,7 @@ export const sharpImages: ImageCodec = {
       e = Math.round(e * SHRINK)
     )
       for (const quality of [80, 65, 50]) {
-        jpeg = await fit(bytes, e).jpeg({quality}).toBuffer();
+        jpeg = await fit(sharp(bytes), e).jpeg({quality}).toBuffer();
         if (jpeg.length <= maxBytes)
           return {bytes: jpeg, mediaType: 'image/jpeg'};
       }
@@ -73,10 +75,12 @@ export const sharpImages: ImageCodec = {
 
   async dataUrl(file, edge) {
     const bytes = await readFile(file).catch(() => null);
-    if (!bytes?.length || !(await sizeOf(bytes))) return null;
+    if (!bytes?.length) return null;
+    const {default: sharp} = await import('sharp');
+    if (!(await sizeOf(sharp(bytes)))) return null;
 
     try {
-      const png = await (edge ? fit(bytes, edge) : sharp(bytes))
+      const png = await (edge ? fit(sharp(bytes), edge) : sharp(bytes))
         .png()
         .toBuffer();
 

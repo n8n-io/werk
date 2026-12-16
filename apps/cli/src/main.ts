@@ -123,14 +123,22 @@ export async function main(
   )
     throw new Error('Run options require -p or a piped prompt.');
 
-  noticeOldSessions(dataDir(), err);
+  if (!options.ephemeral) noticeOldSessions(dataDir(), err);
   const notify = notifierFor(options, io);
   let connection: HostConnection | undefined;
 
   try {
+    const model = options.model ?? io.env.LOOP_MODEL;
     connection = await (io.connect ?? connectHost)({
+      ...(options.local &&
+        options.oneShot &&
+        options.baseUrl &&
+        model?.startsWith('bifrost/') && {
+          loadCatalog: {oneShotModel: model},
+        }),
       ...(options.dataDir && {dataDir: options.dataDir}),
       local: options.local,
+      ephemeral: options.ephemeral,
       cwd: io.cwd,
       env: io.env,
       ...(notify && {notify}),

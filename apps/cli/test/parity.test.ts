@@ -20,7 +20,7 @@ import {localSandboxes, nodeShell, sharpImages} from '@n8n-loop/host/node';
 
 import {parseCliArgs} from '../src/args.ts';
 import {runPrint} from '../src/commands/print.ts';
-import {cliEdge} from '../src/host/connect.ts';
+import {cliEdge, connectHost} from '../src/host/connect.ts';
 import {ensureProject} from '../src/host/project.ts';
 import {followTurn} from '../src/host/turn.ts';
 
@@ -256,13 +256,14 @@ after(async () => {
   await new Promise(resolve => fake?.close(resolve));
 });
 
-test('the desktop importer can continue a redacted CLI export immediately after the turn', async () => {
+test('desktop can continue a redacted export after the ephemeral host has closed', async () => {
   const file = join(home, 'ci.loopthread');
   const edge = desktopEdge({...desktopShell(), pickOpenFile: async () => file});
   const host = await bootHost({
     ...edge,
     env: {...edge.env, dataDir: join(home, 'import-data')},
   });
+
   const client = connectInMemory(
     host.dispatcher(() => ({}) as never),
     host.events,
@@ -285,17 +286,40 @@ test('the desktop importer can continue a redacted CLI export immediately after 
         },
       }),
     });
+
     const options = parseCliArgs(
-      ['-p', 'check', '--one-shot', '--export-session', file],
+      [
+        '-p',
+        'check',
+        '--local',
+        '--one-shot',
+        '--ephemeral',
+        '--export-session',
+        file,
+      ],
       env,
       work,
     );
-    const result = await runPrint(
-      client,
-      options,
-      `check ANTHROPIC_API_KEY=${key}`,
-      {env, stdout: () => {}, stderr: () => {}},
-    );
+
+    const task = await connectHost({...options, env, loadCatalog: false});
+    let result;
+
+    try {
+      await seedFakeModel(task.client);
+      result = await runPrint(
+        task.client,
+        options,
+        `check ANTHROPIC_API_KEY=${key}`,
+        {
+          env,
+          stdout: () => {},
+          stderr: () => {},
+        },
+      );
+    } finally {
+      await task.close();
+    }
+
     assert.equal(result.status, 'completed', result.error ?? '');
     const preview = await client.invoke('openThreadImport');
     assert.equal(preview?.turns, 1);
@@ -312,6 +336,7 @@ test('the desktop importer can continue a redacted CLI export immediately after 
       text: 'continue',
       attachments: [],
     });
+
     assert.equal((await turn.done).status, 'completed');
     const history = JSON.stringify(recorded.at(-1)?.messages);
     assert.match(history, /First response/);

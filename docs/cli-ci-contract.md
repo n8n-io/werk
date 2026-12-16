@@ -3,15 +3,27 @@
 **Proposal:** extend the shared host’s existing `loop -p` command. Conveyor can ask a pre-flight question without standing up a server. A longer [cat-bot job](https://github.com/n8n-io/cat-bot/pull/207) can also keep a desktop-importable thread and a cost ledger without a save dialog. No separate runner or HTTP API.
 
 ```sh
-loop --local --data-dir "$(mktemp -d)" --cwd ./checkout \
+loop --local --ephemeral --cwd ./checkout \
   --model bifrost/vertex/claude-opus-5-5 --effort high --policy read-only \
   --one-shot --max-steps 30 --output json \
   --export-session run.loopthread --usage-file calls.jsonl < prompt.txt
 ```
 
-Use an isolated data folder in CI. The host still saves a real thread, settings and credentials. For pre-flight, choose a fast model, send the evidence on stdin and omit both artifacts if not needed. A sub-five-second response is a target, not a measured guarantee.
+`--ephemeral` requires `--local --one-shot` and a prompt. It boots a private host without a socket, ignores `LOOP_DATA_DIR` and rejects `--data-dir`. Supply model configuration and credentials at invocation; saved connections and settings are not loaded. Thread state stays in memory; temporary host files (including blobs) are removed on graceful exit, not guaranteed after a hard kill. Only an exported bundle can be resumed by importing it. This is not a sandbox: workspace edits and requested files survive. Omit `--ephemeral` to keep a resumable thread, settings and credentials.
+
+For pre-flight, choose a fast model, send the evidence on stdin and omit both artifacts if not needed. A sub-five-second response is a target, not a measured guarantee.
 
 `--one-shot` skips the title and final memory observation for the initial turn only. It keeps mid-turn compaction and waits for an in-flight observation on normal completion. [One reported Poke](https://github.com/n8n-io/cat-bot/actions/runs/49414455590) spent $0.51 and ~16 seconds on a final observation with no next turn. Ordinary runs and resumed turns retain the host defaults. `--max-steps` limits parent steps for this turn, not retries or child calls.
+
+With `--local --one-shot`, an explicit Bifrost route and `--base-url`, a newly booted host uses bundled rates when it has no cache and knows the price. These rates can lag models.dev. Existing caches follow normal expiry; an unpriced route without a cache gets one lookup. Attached hosts keep their own catalog policy.
+
+## Offline benchmark
+
+```sh
+pnpm --filter @n8n-loop/cli build && node --import tsx scripts/bench-one-shot.mjs
+```
+
+Seven alternating trials each for persistent and ephemeral one-shot runs, fresh processes, isolated homes, one localhost SSE response each. The script validates the native session and ledger and reports median time from launch to request, first answer on stdout, `cli.result` with both files, and exit. `shutdown` measures result to exit. The catalog fixture returns HTTP 503 after 200 ms, not real network latency. Set `CATALOG_MS=0` for immediate failure or `BASELINE` to the absolute path of another built `loop.mjs` to alternate builds.
 
 ## Result v1
 

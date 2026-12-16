@@ -102,17 +102,18 @@ export async function bootHost({
   }
 
   const watcher = remote && account && followAccount(built, account, remote);
-  let disposed = false;
-
-  if (startMcpAfterMs !== undefined)
-    setTimeout(() => {
-      if (!disposed) void built.context.mcp.start().catch(() => {});
-    }, startMcpAfterMs);
+  const mcpTimer =
+    startMcpAfterMs === undefined
+      ? undefined
+      : setTimeout(
+          () => void built.context.mcp.start().catch(() => {}),
+          startMcpAfterMs,
+        );
 
   return {
     ...built,
     async dispose(snapshotMs) {
-      disposed = true;
+      clearTimeout(mcpTimer);
       watcher?.stop();
       await built.dispose(snapshotMs);
     },

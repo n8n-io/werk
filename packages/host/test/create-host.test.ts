@@ -60,23 +60,24 @@ test('bootHost starts on the host flag defaults, which the shell can override', 
   await host.dispose(100);
 });
 
-test('bootHost does not start MCP servers once the host is disposed', async () => {
+test('disposing the host cancels its pending MCP startup timer', async t => {
+  const schedule = t.mock.method(globalThis, 'setTimeout');
+  const cancel = t.mock.method(globalThis, 'clearTimeout');
   const dataDir = mkdtempSync(join(tmpdir(), 'rokura-boot-host-mcp-'));
   const host = await bootHost({
     env: testEnv(dataDir),
     loadCatalog: false,
-    startMcpAfterMs: 10,
+    startMcpAfterMs: 60_123,
   });
 
-  let started = false;
+  const timer = schedule.mock.calls.find(
+    call => call.arguments[1] === 60_123,
+  )?.result;
 
-  host.context.mcp.start = async () => {
-    started = true;
-  };
-
+  assert.ok(timer);
+  t.after(() => clearTimeout(timer));
   await host.dispose(100);
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(started, false);
+  assert.ok(cancel.mock.calls.some(call => call.arguments[0] === timer));
 });
 
 test('createHost dispose always closes storage even when MCP teardown hangs', async () => {
