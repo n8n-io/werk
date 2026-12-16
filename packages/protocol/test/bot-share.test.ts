@@ -91,6 +91,7 @@ test('exportBotShare strips machine-local, runtime, sensitive, and extra fields'
   });
 
   const doc = exportBotShare(bot);
+  assert.ok(doc);
   assert.equal(doc.format, BOT_SHARE_FORMAT);
   assert.equal(doc.version, BOT_SHARE_VERSION);
 
@@ -151,6 +152,7 @@ test('exportBotShare strips machine-local, runtime, sensitive, and extra fields'
 
 test('export -> parseBotShare round-trip preserves portable config and defaults policy to ask', () => {
   const json = formatBotShareJson(sampleBot());
+  assert.ok(json);
   const parsed = parseBotShare(json);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
@@ -335,6 +337,23 @@ test('parseBotShare rejects malformed JSON, wrong format, unsupported version, a
       assert.match(res.error, pattern);
     }
   }
+});
+
+test('an unsupported stored trigger cannot crash the share dialog', () => {
+  assert.equal(
+    formatBotShareJson(
+      sampleBot({
+        triggers: [
+          {
+            when: {source: 'loop', event: 'removed'},
+            prompt: 'Check',
+            enabled: true,
+          },
+        ],
+      }),
+    ),
+    null,
+  );
 });
 
 test('botShareFilename slugifies bot names safely', () => {

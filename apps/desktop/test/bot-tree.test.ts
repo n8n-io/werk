@@ -86,7 +86,12 @@ test('waiting propagates active threads, deduplicated in self, started, descenda
 
   const vp = map.get('vp');
   assert.ok(vp?.selfWaiting && vp.directWaiting && vp.subtreeWaiting);
-  assert.equal(waitingLabel(vp), '4 items need your input');
+  assert.equal(waitingLabel(vp, true), '4 items need your input');
+  assert.equal(waitingLabel(vp, false), '2 items need your input');
+  const lead = map.get('lead');
+  assert.ok(lead);
+  assert.equal(waitingLabel(lead, false), null);
+  assert.equal(waitingLabel(lead, true), '2 items need your input');
   assert.deepEqual(vp.delegatedWaiting.map(formatWaitingSource), [
     'direct',
     'lead › dev',

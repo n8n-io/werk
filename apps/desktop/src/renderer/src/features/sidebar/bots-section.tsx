@@ -419,7 +419,7 @@ export function BotsSection({
             const {bot, depth, hasChildren, collapsed} = row;
             const target = drop?.targetId === bot.id ? drop : null;
             const summary = waitingMap.get(bot.id);
-            const waitText = summary && waitingLabel(summary);
+            const waitText = summary && waitingLabel(summary, collapsed);
             const targets = destinations.get(bot.id);
             const moveTo = (parentId: string | null) =>
               move(bot.id, siblingCountOf(bots, parentId, bot.id), parentId);

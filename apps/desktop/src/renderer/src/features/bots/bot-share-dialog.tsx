@@ -54,6 +54,8 @@ export function BotShareDialog({
   }, [bot?.id]);
 
   const copyJson = async () => {
+    if (!json) return;
+
     try {
       await navigator.clipboard.writeText(json);
       setCopied(true);
@@ -65,7 +67,7 @@ export function BotShareDialog({
   };
 
   const downloadJson = () => {
-    downloadTextFile(filename, json);
+    if (json) downloadTextFile(filename, json);
   };
 
   return (
@@ -79,46 +81,56 @@ export function BotShareDialog({
       }}
     >
       <DialogContent className="sm:max-w-lg">
-        {bot && (
-          <>
-            <DialogHeader>
-              <DialogTitle>Share {bot.name}</DialogTitle>
-              <DialogDescription>
-                Copy the JSON or save a file so someone else can import this
-                bot&apos;s setup.
-              </DialogDescription>
-            </DialogHeader>
+        {bot && !json ? (
+          <DialogHeader>
+            <DialogTitle>Can’t share {bot.name}</DialogTitle>
+            <DialogDescription>
+              This bot has settings that the share format doesn’t support.
+              Review its settings, routines and triggers before trying again.
+            </DialogDescription>
+          </DialogHeader>
+        ) : (
+          bot && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Share {bot.name}</DialogTitle>
+                <DialogDescription>
+                  Copy the JSON or save a file so someone else can import this
+                  bot&apos;s setup.
+                </DialogDescription>
+              </DialogHeader>
 
-            <div className="flex items-start gap-2.5 rounded-(--radius-card) border border-hairline-soft bg-surface-card px-3.5 py-2.5 type-small text-muted-ink">
-              <ShieldCheckIcon
-                size={15}
-                className="mt-0.5 shrink-0 text-muted-soft"
-              />
-              <span>
-                Folders, rules, approval policy, chat history and memory are
-                excluded. Check job and prompt text for private details before
-                sharing.
-              </span>
-            </div>
+              <div className="flex items-start gap-2.5 rounded-(--radius-card) border border-hairline-soft bg-surface-card px-3.5 py-2.5 type-small text-muted-ink">
+                <ShieldCheckIcon
+                  size={15}
+                  className="mt-0.5 shrink-0 text-muted-soft"
+                />
+                <span>
+                  Folders, rules, approval policy, chat history and memory are
+                  excluded. Check job and prompt text for private details before
+                  sharing.
+                </span>
+              </div>
 
-            <pre
-              aria-label="Bot share JSON"
-              className="max-h-60 overflow-auto rounded-(--radius-card) border border-hairline-soft bg-surface-card p-3 type-code text-[11px] leading-relaxed text-body select-all"
-            >
-              {json}
-            </pre>
+              <pre
+                aria-label="Bot share JSON"
+                className="max-h-60 overflow-auto rounded-(--radius-card) border border-hairline-soft bg-surface-card p-3 type-code text-[11px] leading-relaxed text-body select-all"
+              >
+                {json}
+              </pre>
 
-            <DialogFooter>
-              <Button variant="outline" onClick={downloadJson}>
-                <DownloadIcon size={13} />
-                Download .json
-              </Button>
-              <Button onClick={() => void copyJson()}>
-                {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-                {copied ? 'Copied' : 'Copy JSON'}
-              </Button>
-            </DialogFooter>
-          </>
+              <DialogFooter>
+                <Button variant="outline" onClick={downloadJson}>
+                  <DownloadIcon size={13} />
+                  Download .json
+                </Button>
+                <Button onClick={() => void copyJson()}>
+                  {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                  {copied ? 'Copied' : 'Copy JSON'}
+                </Button>
+              </DialogFooter>
+            </>
+          )
         )}
       </DialogContent>
     </Dialog>

@@ -84,10 +84,11 @@ export function useBotTreeDnd(
     if (event.button !== 0 || bots.length < 2 || cancel.current) return;
     const {clientX, clientY, pointerId} = event;
     let active = false;
+    let cancelled = false;
     const cursor = document.body.style.cursor;
 
     function move(e: PointerEvent) {
-      if (pointerId !== e.pointerId) return;
+      if (cancelled || pointerId !== e.pointerId) return;
       if (!active && Math.hypot(e.clientX - clientX, e.clientY - clientY) < 5)
         return;
       active = true;
@@ -101,7 +102,7 @@ export function useBotTreeDnd(
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', stop);
       window.removeEventListener('blur', stop);
-      window.removeEventListener('keydown', key);
+      window.removeEventListener('keydown', key, true);
       cancel.current = null;
       if (!active) return;
       document.body.style.cursor = cursor;
@@ -120,12 +121,19 @@ export function useBotTreeDnd(
 
       window.addEventListener('click', swallow, {once: true, capture: true});
       setTimeout(() => window.removeEventListener('click', swallow, true), 0);
+      if (cancelled) return;
       const drop = resolveDrop(id, e);
       if (drop?.valid) latest.current.onMove(id, drop.index, drop.parentId);
     }
 
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape') stop();
+      if (e.key !== 'Escape' || !active) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // Keep pointerup listening to suppress the release click, even after a long hold.
+      cancelled = true;
+      document.body.style.cursor = cursor;
+      setDrag(null);
     }
 
     cancel.current = stop;
@@ -133,7 +141,7 @@ export function useBotTreeDnd(
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', stop);
     window.addEventListener('blur', stop);
-    window.addEventListener('keydown', key);
+    window.addEventListener('keydown', key, true);
   }
 
   return {

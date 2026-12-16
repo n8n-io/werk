@@ -63,15 +63,20 @@ function portable(bot: z.infer<typeof PortableBot>) {
 }
 
 export function exportBotShare(bot: Bot | BotInput) {
+  const parsed = PortableBot.safeParse(bot);
+  if (!parsed.success) return null;
+
   return {
     format: BOT_SHARE_FORMAT,
     version: BOT_SHARE_VERSION,
-    bot: portable(PortableBot.parse(bot)),
+    bot: portable(parsed.data),
   };
 }
 
-export function formatBotShareJson(bot: Bot | BotInput): string {
-  return `${JSON.stringify(exportBotShare(bot), null, 2)}\n`;
+export function formatBotShareJson(bot: Bot | BotInput): string | null {
+  const doc = exportBotShare(bot);
+
+  return doc && `${JSON.stringify(doc, null, 2)}\n`;
 }
 
 export function botShareFilename(name: string): string {

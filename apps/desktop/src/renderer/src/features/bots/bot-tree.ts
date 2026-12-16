@@ -366,13 +366,21 @@ export function formatWaitingSource(source: WaitingSource): string {
   }
 }
 
-export function waitingLabel(summary: BotWaitingSummary): string | null {
-  if (!summary.waiting) return null;
-  if (summary.allWaiting.length > 1)
-    return `${summary.allWaiting.length} items need your input`;
-  const source = summary.delegatedWaiting[0];
+export function waitingLabel(
+  summary: BotWaitingSummary,
+  collapsed: boolean,
+): string | null {
+  const visible = collapsed
+    ? summary.allWaiting
+    : summary.allWaiting.filter(
+        s => s.kind === 'self' || s.kind === 'started-thread',
+      );
 
-  return source
+  if (visible.length > 1) return `${visible.length} items need your input`;
+  const source = visible[0];
+  if (!source) return null;
+
+  return source.kind !== 'self'
     ? `${formatWaitingSource(source)} needs your input`
     : 'needs your input';
 }

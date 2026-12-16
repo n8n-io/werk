@@ -155,6 +155,7 @@ function withFreq(s: Schedule, freq: Freq): Schedule {
 }
 
 interface Draft {
+  icon?: BotInput['icon'];
   name: string;
   job: string;
   face: BotFace;
@@ -182,6 +183,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
 
   if (!bot && start)
     return {
+      icon: start.icon,
       name: start.name,
       job: start.job,
       face: start.face ?? randomBotFace(faces),
@@ -820,6 +822,7 @@ export function BotEditPage({
 
     try {
       await onSave({
+        ...(d.icon && {icon: d.icon}),
         name: d.name,
         job: d.job,
         face: d.face,
