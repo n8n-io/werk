@@ -739,7 +739,7 @@ export function HomeColumn({
         }
       />
       <div className="shrink-0 border-b border-hairline-soft px-2 pb-2">
-        <div className="flex h-7 items-center gap-1.5 rounded-(--radius-sm) bg-hairline-soft/40 px-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover/70 focus-within:bg-surface focus-within:ring-1 focus-within:ring-hairline">
+        <div className="flex h-7 items-center gap-1.5 rounded-(--radius-sm) bg-hairline-soft/40 px-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover/70 focus-within:bg-floor-hover focus-within:ring-1 focus-within:ring-hairline">
           <SearchIcon size={12} className="shrink-0 text-muted-soft" />
           <input
             value={query}
