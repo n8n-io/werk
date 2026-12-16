@@ -16,7 +16,9 @@ import {
   MessagesSquareIcon,
   MicIcon,
   NotebookTextIcon,
+  PanelBottomIcon,
   PanelLeftIcon,
+  PanelRightIcon,
   PlugIcon,
   PlusIcon,
   SettingsIcon,
@@ -115,6 +117,10 @@ export interface AppCommandsInput {
   manageWorktrees?: () => void;
   openThread: (id: string) => void;
   toggleSidebar: () => void;
+  /** Where the right-hand panel sits; absent when the page has no panel to move. */
+  panelDock?: 'right' | 'bottom';
+  /** Moves the panel to the page's right or bottom. */
+  setPanelDock?: (dock: 'right' | 'bottom') => void;
   /** Absent while the Tasks feature flag is off. */
   openTodos?: () => void;
   openMemory: () => void;
@@ -411,6 +417,20 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     icon: <PanelLeftIcon />,
     run: a.toggleSidebar,
   });
+
+  const {panelDock, setPanelDock} = a;
+
+  if (panelDock && setPanelDock) {
+    const to = panelDock === 'bottom' ? 'right' : 'bottom';
+    actions.push({
+      id: 'panel-dock',
+      group: 'Actions',
+      label: to === 'bottom' ? 'Move panel to bottom' : 'Move panel to right',
+      icon: to === 'bottom' ? <PanelBottomIcon /> : <PanelRightIcon />,
+      keywords: 'dock layout vertical monitor side panel files changes',
+      run: () => setPanelDock(to),
+    });
+  }
 
   // Threads under their project: the open project first, then the others by their newest thread. A bot's own threads
   // are opened from its conversation.

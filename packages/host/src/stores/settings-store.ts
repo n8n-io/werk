@@ -124,6 +124,8 @@ interface StoredSettings {
   startThreadsIn?: 'checkout' | 'worktree';
   /** Automatically fast-forward the main checkout's default branch when clean and idle; off when absent. */
   autoPullDefaultBranch?: boolean;
+  /** The empty composer offers the agent's guess at the next message after a finished turn; on when absent. */
+  promptSuggestions?: boolean;
   /** Patterns of ignored files new worktrees copy, in every project; `DEFAULT_WORKTREE_COPY` when absent. */
   worktreeCopy?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
@@ -469,6 +471,10 @@ export class SettingsStore {
     return this.data.autoPullDefaultBranch ?? false;
   }
 
+  get promptSuggestions(): boolean {
+    return this.data.promptSuggestions ?? true;
+  }
+
   get worktreeCopy(): readonly string[] {
     return this.data.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
   }
@@ -730,6 +736,8 @@ export class SettingsStore {
       this.data.startThreadsIn = u.startThreadsIn;
     if (u.autoPullDefaultBranch !== undefined)
       this.data.autoPullDefaultBranch = u.autoPullDefaultBranch;
+    if (u.promptSuggestions !== undefined)
+      this.data.promptSuggestions = u.promptSuggestions;
     if (u.worktreeCopy !== undefined)
       this.data.worktreeCopy = u.worktreeCopy
         .map(p => p.trim())
@@ -1356,6 +1364,7 @@ export class SettingsStore {
       autoThreads: this.autoThreads,
       startThreadsIn: this.startThreadsIn,
       autoPullDefaultBranch: this.autoPullDefaultBranch,
+      promptSuggestions: this.promptSuggestions,
       worktreeCopy: [...this.worktreeCopy],
       archiveRetentionDays: this.archiveRetentionDays,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
@@ -1428,6 +1437,7 @@ export class SettingsStore {
       const apiKey = this.decrypt(
         this.auth.credentials?.[credential.id],
       )?.trim();
+
       if (apiKey) return {apiKey, baseURL: credential.baseURL};
     }
 

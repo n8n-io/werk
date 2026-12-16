@@ -30,6 +30,7 @@ export {SidebarResizeHandle} from './sidebar-resize-handle';
 export {
   fitSidebarWidth,
   useSidebarWidth,
+  useWindowHeight,
   useWindowWidth,
 } from './use-sidebar-width';
 export {cachedWorktreeStatus} from './use-worktree-status';

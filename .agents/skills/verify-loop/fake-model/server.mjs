@@ -139,6 +139,14 @@ export function createFakeModel({log} = {}) {
 
     const system = JSON.stringify(body.messages?.[0]?.content ?? '');
 
+    // The composer's suggested next prompt (`prompt-suggestion.ts`): its instruction ends the last message.
+    if (
+      JSON.stringify(body.messages?.at(-1)?.content ?? '').includes(
+        'NO_PREDICTION',
+      )
+    )
+      return 'Add a test for that change';
+
     // Approval cards' one-line summary of an app call.
     if (system.includes('what an assistant is about to do'))
       return 'Fake summary: do this in the app?';

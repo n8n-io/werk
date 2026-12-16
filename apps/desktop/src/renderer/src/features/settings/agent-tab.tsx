@@ -453,6 +453,16 @@ export function AgentTab({
             />
           </SettingsRow>
           <SettingsRow
+            title="Suggested prompts"
+            description="After the agent finishes, the empty box offers its guess at your next message. Press Tab to accept. Each suggestion counts as an extra request to the small model."
+          >
+            <Switch
+              checked={settings.promptSuggestions}
+              aria-label="Suggested prompts"
+              onCheckedChange={on => void onSave({promptSuggestions: on})}
+            />
+          </SettingsRow>
+          <SettingsRow
             title="Steps per turn"
             description="The most model calls the agent makes for one message before it stops and reports back. Applies from each thread's next message."
           >

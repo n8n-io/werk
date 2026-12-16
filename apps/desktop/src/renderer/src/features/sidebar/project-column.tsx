@@ -1,4 +1,5 @@
 import type {
+  BranchPr,
   Placement,
   Project,
   ThreadSummary,
@@ -36,6 +37,7 @@ import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
+import {useThreadPrStatus} from '@/lib/thread-pr-status';
 import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
@@ -66,6 +68,7 @@ import {threadPlace} from './thread-place';
 import {
   cachedWorktreePrs,
   cachedWorktreeStatus,
+  useRefreshThreadPrs,
   useWorktreeStatus,
 } from './use-worktree-status';
 
@@ -102,26 +105,31 @@ function localBranchOf(project: Project): string | null {
 }
 
 /**
- * Whether a thread's worktree is merged or deleted, from the git and PR state last read for its project (Home doesn't
- * spawn git/gh for every project).
+ * Only worktree threads have a stable branch association. Use the same PR for grouping and display.
  */
-function threadFinishedState(
+function recentState(
   thread: ThreadSummary,
   project: Project | undefined,
-): 'merged' | 'deleted' | null {
-  if (!project || !thread.worktreeId) return null;
+  refreshed: Record<string, BranchPr | null>,
+) {
+  if (!project || !thread.worktreeId) return {};
   const worktree = project.worktrees.find(w => w.id === thread.worktreeId);
-  if (!worktree) return 'deleted';
+  if (!worktree) return {finished: 'deleted'};
   const placement = worktree.placement ?? thread.placement ?? 'local';
   const status = cachedWorktreeStatus(project.id, placement);
-  const prs = cachedWorktreePrs(project.id, placement);
+  const pr =
+    worktree.id in refreshed
+      ? refreshed[worktree.id]
+      : cachedWorktreePrs(project.id, placement)[worktree.id];
 
-  return worktreeFinished(
+  const finished = worktreeFinished(
     worktree,
     status?.worktrees[worktree.id],
-    prs[worktree.id],
+    pr,
     true,
   );
+
+  return {finished, pr};
 }
 
 /** What Cloud threads go by in Home: the branch the project's cloud machine had checked out when last read. */
@@ -568,18 +576,24 @@ export function HomeColumn({
     });
   }, [threads, normalizedQuery, projectById]);
 
-  const {activeRecent, mergedRecent} = useMemo(() => {
+  const [refreshed, setRefreshed] = useState<Record<string, BranchPr | null>>(
+    {},
+  );
+
+  const {activeRecent, mergedRecent, states} = useMemo(() => {
+    const states = new Map<string, ReturnType<typeof recentState>>();
     const active: ThreadSummary[] = [];
     const merged: ThreadSummary[] = [];
 
     for (const t of recent) {
-      const finished = threadFinishedState(t, projectById.get(t.projectId));
-      if (finished) merged.push(t);
+      const state = recentState(t, projectById.get(t.projectId), refreshed);
+      states.set(t.id, state);
+      if (state.finished) merged.push(t);
       else active.push(t);
     }
 
-    return {activeRecent: active, mergedRecent: merged};
-  }, [recent, projectById]);
+    return {activeRecent: active, mergedRecent: merged, states};
+  }, [recent, projectById, refreshed]);
 
   const mergedExpanded = mergedOpen || Boolean(normalizedQuery);
   const archiveOrder = useMemo(
@@ -633,6 +647,8 @@ export function HomeColumn({
   }, [draftKeys, projectById, normalizedQuery]);
 
   const shown = activeRecent.slice(0, limit);
+  const expanded = useThreadPrStatus();
+  useRefreshThreadPrs(expanded ? shown : [], setRefreshed);
   const list = useRef<HTMLUListElement>(null);
   useGlide(
     list,
@@ -648,7 +664,7 @@ export function HomeColumn({
       project ? cloudBranchOf(project) : null,
     );
 
-    const finished = threadFinishedState(t, project);
+    const {finished, pr} = states.get(t.id) ?? {};
     const note =
       finished === 'merged'
         ? 'Merged'
@@ -689,6 +705,7 @@ export function HomeColumn({
           .filter(Boolean)
           .join(' · ')}
         note={note}
+        pr={pr}
         dimmed={Boolean(finished)}
         onOpen={onOpenThread}
       />

@@ -314,10 +314,21 @@ const REFRESH_REUSE_WINDOW_MS = 10_000;
 interface ResponseSnapshot {
   status: number;
   statusText: string;
-  headers: Headers;
+  headers: [string, string][];
   body: string;
   ok: boolean;
   accessToken?: string;
+}
+
+/**
+ * A Headers' name/value pairs. Uses forEach, not entries(): the desktop app also type-checks this file with a Node lib
+ * (ES2023, no DOM.Iterable) whose Headers type has no iterators.
+ */
+function headerPairs(headers: Headers): [string, string][] {
+  const pairs: [string, string][] = [];
+  headers.forEach((value, name) => pairs.push([name, value]));
+
+  return pairs;
 }
 
 interface RefreshSlot {
@@ -523,7 +534,7 @@ export function singleFlightRefreshFetch(
         const snapshot: ResponseSnapshot = {
           status: res.status,
           statusText: res.statusText,
-          headers,
+          headers: headerPairs(headers),
           body,
           ok: res.ok,
           accessToken: res.ok ? parseAccessToken(body) : undefined,

@@ -23,6 +23,7 @@ import {host} from '@/lib/host';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import {newThreadKey} from '@/lib/places';
 import {relativeTime} from '@/lib/relative-time';
+import {useThreadPrStatus} from '@/lib/thread-pr-status';
 
 import {
   SidebarAction,
@@ -88,6 +89,7 @@ export function DraftItem({
 }): ReactNode {
   const {worktreeId, placement} = pageOf({project, place});
   const key = newThreadKey(project.id, worktreeId ?? null, placement, parentId);
+  const expanded = useThreadPrStatus();
   const segments = useKeptDraft(key);
   const attachmentCount = useDraftAttachmentCount(key);
   const draftedAt = useKeptDraftAt(key);
@@ -210,7 +212,10 @@ export function DraftItem({
     // Drafts share the one-line anatomy of `ThreadListRow`: optional project icon on Home, title, quiet "Draft"
     // note (hidden on hover/focus so the archive action doesn't squeeze the title), and the draft's age at the end.
     <li ref={row} data-archive-row={key} className="scroll-mt-10">
-      <SidebarRow active={active} className="h-[28px]">
+      <SidebarRow
+        active={active}
+        className={expanded ? 'h-[46px]' : 'h-[28px]'}
+      >
         <SidebarRowMain
           className="gap-2 pr-1"
           title={rowTitle}

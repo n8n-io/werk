@@ -1,11 +1,23 @@
 import type {
   BranchPr,
   Placement,
+  ThreadSummary,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {host} from '@/lib/host';
+import {useThreadPrStatus} from '@/lib/thread-pr-status';
+
+type ThreadPrs = Record<string, BranchPr | null>;
+export const ProjectPrs = createContext<ThreadPrs>({});
 
 /** Aligned with `useGitState` and `useCheckoutGit` so turn-end bursts coalesce. */
 const REFRESH_DELAY_MS = 400;
@@ -19,6 +31,144 @@ const prCacheKeyOf = (projectId: string, placement: Placement) =>
   placement === 'cloud'
     ? `rokura.worktreePrs.cloud.${projectId}`
     : `rokura.worktreePrs.${projectId}`;
+
+export function useThreadPrs(shown: ThreadSummary[]): ThreadPrs | null {
+  const enabled = useThreadPrStatus();
+  const [prs, setPrs] = useState<ThreadPrs>({});
+  useRefreshThreadPrs(enabled ? shown : [], setPrs);
+
+  const cached = useMemo(() => {
+    if (!enabled) return {};
+    const out: ThreadPrs = {};
+    const seen = new Set<string>();
+
+    for (const {projectId, placement, worktreeId} of shown) {
+      if (!worktreeId) continue;
+      const key = `${projectId}:${placement}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      Object.assign(out, cachedWorktreePrs(projectId, placement));
+    }
+
+    return out;
+  }, [enabled, shown]);
+
+  return enabled ? {...cached, ...prs} : null;
+}
+
+/** Slightly longer than the host's 60s per-branch cache so focus polls don't land inside the cache window. */
+const POLL_MS = 65_000;
+
+// Check for reviews and CI finishing while Loop stays focused. Match the host's branch cache.
+function watchPrs(load: () => Promise<void>, poll: boolean) {
+  window.addEventListener('focus', load);
+  const interval =
+    poll &&
+    setInterval(() => {
+      if (document.hasFocus()) void load();
+    }, POLL_MS);
+
+  return () => {
+    window.removeEventListener('focus', load);
+    if (interval) clearInterval(interval);
+  };
+}
+
+/** Refresh only visible worktrees, one project at a time (the host parallelizes branches). */
+export function useRefreshThreadPrs(
+  shown: ThreadSummary[],
+  setPrs: React.Dispatch<React.SetStateAction<Record<string, BranchPr | null>>>,
+): void {
+  interface Group {
+    projectId: string;
+    placement: Placement;
+    ids: string[];
+  }
+  const groups = new Map<string, Group>();
+
+  for (const {projectId, placement, worktreeId} of shown) {
+    if (!worktreeId) continue;
+    const key = `${projectId}:${placement}`;
+    const group: Group = groups.get(key) ?? {projectId, placement, ids: []};
+    if (!group.ids.includes(worktreeId)) group.ids.push(worktreeId);
+    groups.set(key, group);
+  }
+
+  // Thread updates shouldn't restart a refresh unless the visible branches changed.
+  const signature = JSON.stringify(
+    [...groups.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, group]) => ({...group, ids: group.ids.sort()})),
+  );
+
+  useEffect(() => {
+    const requests = JSON.parse(signature) as Group[];
+    const activeIds = new Set(requests.flatMap(group => group.ids));
+
+    setPrs(prev => {
+      const kept: Record<string, BranchPr | null> = {};
+      let changed = false;
+
+      for (const [id, pr] of Object.entries(prev)) {
+        if (activeIds.has(id)) kept[id] = pr;
+        else changed = true;
+      }
+
+      return changed ? kept : prev;
+    });
+
+    if (!requests.length) return;
+    let cancelled = false;
+    let loading = false;
+
+    const load = async () => {
+      if (loading) return;
+      loading = true;
+
+      for (const {projectId, placement, ids} of requests) {
+        const next = await host
+          .getWorktreePrs(projectId, placement, ids)
+          .catch(() => null);
+
+        if (cancelled) return;
+        if (!next) continue;
+
+        saveWorktreePrs(projectId, placement, {
+          ...cachedWorktreePrs(projectId, placement),
+          ...next,
+        });
+
+        setPrs(prev => ({...prev, ...next}));
+      }
+
+      loading = false;
+    };
+
+    const timer = setTimeout(() => void load(), REFRESH_DELAY_MS);
+    const stop = watchPrs(load, true);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      stop();
+    };
+  }, [signature, setPrs]);
+}
+
+function saveWorktreePrs(
+  projectId: string,
+  placement: Placement,
+  prs: Record<string, BranchPr | null>,
+) {
+  try {
+    localStorage.setItem(
+      prCacheKeyOf(projectId, placement),
+      JSON.stringify(prs),
+    );
+  } catch {
+    // Ignore storage quota errors; next load will refresh.
+  }
+}
 
 export function cachedWorktreePrs(
   projectId: string,
@@ -43,7 +193,7 @@ export function useWorktreePrs(
   signature: string,
   placement: Placement,
 ): Record<string, BranchPr | null> {
-  const cacheKey = prCacheKeyOf(projectId, placement);
+  const showPrStatus = useThreadPrStatus();
   const [prs, setPrs] = useState<Record<string, BranchPr | null>>(() =>
     cachedWorktreePrs(projectId, placement),
   );
@@ -58,13 +208,9 @@ export function useWorktreePrs(
     if (next && id === latest.current) {
       setPrs(next);
 
-      try {
-        localStorage.setItem(cacheKey, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors; next load will refresh.
-      }
+      saveWorktreePrs(projectId, placement, next);
     }
-  }, [projectId, cacheKey, placement]);
+  }, [projectId, placement]);
 
   const loadedOnce = useRef(false);
   useEffect(() => {
@@ -84,11 +230,9 @@ export function useWorktreePrs(
 
   useEffect(() => {
     if (!enabled) return;
-    const onFocus = () => void load();
-    window.addEventListener('focus', onFocus);
 
-    return () => window.removeEventListener('focus', onFocus);
-  }, [enabled, load]);
+    return watchPrs(load, showPrStatus);
+  }, [enabled, load, showPrStatus]);
 
   return prs;
 }

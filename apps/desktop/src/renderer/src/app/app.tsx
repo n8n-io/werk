@@ -151,6 +151,7 @@ import {
   useSidebarOpen,
   useSidebarSection,
   useSidebarWidth,
+  useWindowHeight,
   useWindowWidth,
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
@@ -224,9 +225,13 @@ import {
   type BarPosition,
   BOT_PANEL_TABS,
   type BotPanelTab,
+  fitPanelHeight,
+  PANEL_DOCKS,
   PANEL_TABS,
+  type PanelDock,
   type PanelTab,
   resolvePanelTab,
+  usePanelHeight,
   usePanelWidth,
   visiblePanelTabs,
 } from './panel-state';
@@ -440,6 +445,20 @@ export function App() {
     'rokura.panel.bar',
     'top',
     oneOf(BAR_POSITIONS),
+  );
+
+  // The panel on the page's right, or across its bottom for tall windows; each keeps its own size.
+  const [panelDock, setPanelDock] = useStoredState<PanelDock>(
+    'rokura.panel.dock',
+    'right',
+    oneOf(PANEL_DOCKS),
+  );
+
+  const panelHeight = usePanelHeight();
+  // The page under the window bar (h-10) and above the card's bottom margin (mb-2).
+  const panelDrawnHeight = fitPanelHeight(
+    panelHeight.width,
+    useWindowHeight() - 48,
   );
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
@@ -1418,18 +1437,23 @@ export function App() {
     [changes.length],
   );
 
+  // Along the axis the panel resizes on: its width on the right, its height (as drawn) at the bottom.
+  const panelAxis = panelDock === 'bottom' ? panelHeight : panelWidth;
+  const panelAxisSize =
+    panelDock === 'bottom' ? panelDrawnHeight : panelWidth.width;
+
   const panelSize = useMemo(
     () => ({
-      width: panelWidth.width,
-      resizing: panelWidth.resizing,
-      setResizing: panelWidth.setResizing,
-      setWidth: panelWidth.setWidth,
+      width: panelAxisSize,
+      resizing: panelAxis.resizing,
+      setResizing: panelAxis.setResizing,
+      setWidth: panelAxis.setWidth,
     }),
     [
-      panelWidth.width,
-      panelWidth.resizing,
-      panelWidth.setResizing,
-      panelWidth.setWidth,
+      panelAxisSize,
+      panelAxis.resizing,
+      panelAxis.setResizing,
+      panelAxis.setWidth,
     ],
   );
 
@@ -1557,6 +1581,8 @@ export function App() {
     panelBadges,
     barPosition,
     setBarPosition,
+    panelDock,
+    setPanelDock,
     workspaceGitKnown,
     workspaceHasGit,
     revealForExplorer,
@@ -2292,6 +2318,11 @@ export function App() {
         awaiting={awaitingUser(transcript.items)}
         whileRunning={settings?.messageWhileRunning}
         sending={sending}
+        suggestion={
+          settings?.promptSuggestions === false
+            ? null
+            : session.promptSuggestion
+        }
         restored={restored}
         onRestored={clearRestored}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
@@ -2914,6 +2945,15 @@ export function App() {
         void host.openThread(id);
       },
       toggleSidebar,
+      // The mobile layout has no docked panel to move.
+      panelDock:
+        !isMobile && (panelAllowed || requestsAllowed) ? panelDock : undefined,
+      setPanelDock: dock => {
+        setPanelDock(dock);
+        // Moving it shows it, so the user sees where it went.
+        if (panelAllowed) setPanelOpen(true);
+        else if (requestsAllowed) setRequestsOpen(true);
+      },
       openTodos: todosOn ? openTodos : undefined,
       openMemory,
       openScratchpad,
@@ -3775,6 +3815,7 @@ export function App() {
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
+                  panelDock={panelDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
                   onTogglePanel={
@@ -4068,7 +4109,11 @@ export function App() {
           sidebar hidden the page is the whole card, so its left corners round too. */}
                   <div
                     data-chrome="main"
-                    className="relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
+                    // With the panel docked at the bottom, the page and the panel stack instead of sitting side by side.
+                    className={cn(
+                      'relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]',
+                      panelDock === 'bottom' && 'flex-col',
+                    )}
                     {...(canAttach ? drop.handlers : {})}
                   >
                     {canAttach && drop.dragging && (
@@ -4083,7 +4128,8 @@ export function App() {
                     {mainColumn}
                     {requestsOpen && requestsAllowed && openBotOf && (
                       <PanelAside
-                        size={panelWidth}
+                        dock={panelDock}
+                        size={panelSize}
                         header={
                           <BotPanelTabs
                             tab={botPanelTab}
@@ -4113,6 +4159,7 @@ export function App() {
                       <RightPanel
                         tab={activePanelTab}
                         shown={shownPanelTabs}
+                        dock={panelDock}
                         size={panelSize}
                         header={rightPanelHeader}
                         tabs={rightPanelTabs}
