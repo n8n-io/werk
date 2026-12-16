@@ -199,6 +199,8 @@ export function parseCliArgs(
     if (sub) throw new Error('--ephemeral requires -p or a piped prompt.');
     if (values['data-dir'] !== undefined)
       throw new Error('--ephemeral cannot be combined with --data-dir.');
+    if (values.server !== undefined)
+      throw new Error('--ephemeral cannot be combined with --server.');
   }
 
   const dataDir = values.ephemeral

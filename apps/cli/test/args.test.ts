@@ -33,6 +33,7 @@ test('ephemeral runs cannot attach, resume or target a saved data folder', () =>
   for (const args of [
     [...flags, 'resume', 'id'],
     [...flags, '--data-dir', 'saved'],
+    [...flags, '--server', 'http://localhost:9999'],
   ])
     assert.throws(() => parseCliArgs(args, {}, '/w'), /--ephemeral/);
   assert.equal(

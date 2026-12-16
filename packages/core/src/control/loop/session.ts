@@ -650,9 +650,26 @@ export class Session {
     ): Promise<TurnResult> => {
       // Before the turn reports finishing, which can start the next one right away.
       await this.watch?.snapshot();
+
       // Account for an in-flight mid-turn observation before the one-shot client disconnects.
-      if (options?.oneShot && !abort.signal.aborted)
-        await this.memory.observing;
+      if (
+        options?.oneShot &&
+        this.memory.observing &&
+        status !== 'failed' &&
+        !abort.signal.aborted
+      ) {
+        const inFlight = this.memory.observing;
+        await new Promise<void>(resolve => {
+          const done = () => {
+            abort.signal.removeEventListener('abort', done);
+            resolve();
+          };
+
+          abort.signal.addEventListener('abort', done, {once: true});
+          void inFlight.finally(done);
+        });
+      }
+
       const result: TurnResult = {
         status,
         text: lastAssistantText(this.messages.slice(turnStart)),

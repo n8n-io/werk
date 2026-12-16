@@ -121,7 +121,11 @@ export async function main(
       options.exportSession ||
       options.usageFile)
   )
-    throw new Error('Run options require -p or a piped prompt.');
+    return setupError(
+      io,
+      options.output,
+      'Run options require -p or a piped prompt.',
+    );
 
   if (!options.ephemeral) noticeOldSessions(dataDir(), err);
   const notify = notifierFor(options, io);

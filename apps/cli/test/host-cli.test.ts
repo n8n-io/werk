@@ -440,6 +440,97 @@ test('invalid run flags return a single JSON result before starting a thread', a
   });
 });
 
+test('run-only flags without a prompt on a TTY return JSON invalid-config', async () => {
+  const stdout = capture();
+  const stderr = capture();
+  const tty = Object.assign(new PassThrough(), {isTTY: true});
+  const code = await main(['--ephemeral', '--output', 'json'], {
+    stdin: tty,
+    stdout: stdout.stream,
+    stderr: stderr.stream,
+    env,
+    cwd: work,
+  });
+
+  assert.equal(code, 2);
+  assert.partialDeepStrictEqual(JSON.parse(stdout.text), {
+    schemaVersion: 1,
+    status: 'invalid-config',
+    sessionId: null,
+  });
+});
+
+test('ephemeral runs compact mid-turn and record observer usage and session export', async () => {
+  const sessionFile = join(dataDir, 'ephemeral-compacted.loopthread');
+  const usageFile = join(dataDir, 'ephemeral-compacted.jsonl');
+  await script([
+    {
+      tools: [{name: 'list_files', args: {}}],
+      usage: {input: 45_000, output: 120},
+    },
+    {
+      say: '<observations>Mid-turn summary: listed workspace files.</observations>',
+      usage: {input: 1_200, output: 80},
+    },
+    {say: 'Compacted answer.', usage: {input: 8_000, output: 60}},
+  ]);
+
+  const stdout = capture();
+  const stderr = capture();
+  const code = await main(
+    [
+      '-p',
+      'list files',
+      '--ephemeral',
+      '--model',
+      'custom/fake-compaction',
+      '--base-url',
+      fakeUrl,
+      '--context-limit',
+      '50000',
+      '--policy',
+      'yolo',
+      '--output',
+      'json',
+      '--export-session',
+      sessionFile,
+      '--usage-file',
+      usageFile,
+    ],
+    {
+      stdin: new PassThrough(),
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+      env,
+      cwd: work,
+    },
+  );
+
+  assert.equal(code, 0, stderr.text || stdout.text);
+  const result = JSON.parse(stdout.text);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Compacted answer.');
+  assert.deepEqual(result.artifacts, {session: sessionFile, usage: usageFile});
+  assert.ok(
+    result.events.some(
+      (e: {type: string; phase?: string; midTurn?: boolean}) =>
+        e.type === 'memory.updated' && e.phase === 'resumed' && e.midTurn,
+    ),
+  );
+
+  const rows = readFileSync(usageFile, 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+
+  assert.deepEqual(
+    rows.map((r: {feature: string}) => r.feature),
+    ['agent', 'memory.observer', 'agent'],
+  );
+
+  assert.equal(readFileSync(sessionFile).subarray(0, 2).toString(), 'PK');
+});
+
 test('a host loop boots offers the browser tools, and browser_run drives a page in its Chromium', async t => {
   const page = join(work, 'page.html');
   writeFileSync(page, '<!doctype html><title>Local page</title><h1>Hi</h1>');
