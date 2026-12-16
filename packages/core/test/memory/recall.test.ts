@@ -42,6 +42,7 @@ const entry = (text: string, over: Partial<MemoryEntry> = {}): MemoryEntry => ({
   scope: repo,
   source: 'thread:t1',
   origin: 'agent',
+  confirmed: true,
   confidence: 'observed',
   status: 'active',
   createdAt: Date.UTC(2026, 9, 1),

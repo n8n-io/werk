@@ -77,7 +77,7 @@ function makeFakeStore(threads: readonly SeedThread[]): WorkspaceStore {
       projectId: t.projectId,
       title: t.title,
       updatedAt: t.updatedAt,
-      acl: t.acl,
+      visibility: t.acl,
     })),
   } as unknown as WorkspaceStore;
 }
@@ -87,13 +87,13 @@ async function main() {
   const savePath = parseFlag(argv, '--save');
   const comparePath = parseFlag(argv, '--compare');
   const suite = parseFlag(argv, '--suite') ?? 'baseline';
-  const extreme = suite === 'extreme' || argv.includes('--extreme');
+  const large = suite === 'extreme' || argv.includes('--extreme');
+  const extreme = large || suite === 'all';
+  const noise = suite === 'baseline' ? '340' : '600';
   const noiseThreads = Number(
-    parseFlag(argv, '--noise') ??
-      (extreme ? '4500' : suite === 'baseline' ? '340' : '600'),
+    parseFlag(argv, '--noise') ?? (large ? '4500' : noise),
   );
 
-  const enforceAcl = argv.includes('--enforce-acl');
   const adversarial = suite !== 'baseline' || argv.includes('--adversarial');
 
   const cases: readonly RetrievalEvalCase[] =
@@ -152,9 +152,10 @@ async function main() {
             ...(m.pinned ? {pinned: true} : {}),
           },
         },
-        m.origin,
+        m.origin === 'user' ? 'user' : `thread:${m.id}`,
         'seed',
         m.source,
+        {origin: m.origin, confirmed: m.origin === 'user'},
       );
 
       if (created) memIdBySeedId.set(m.id, created.id);
@@ -182,12 +183,12 @@ async function main() {
     console.log(`Seeded embedded Postgres in ${seedMs}ms.\n`);
 
     const fullStore = makeFakeStore(corpus.threads);
-    const aclByThreadId = new Map(corpus.threads.map(t => [t.id, t.acl]));
+
     const results: CaseResult[] = [];
 
     for (const c of cases) {
       const t0 = performance.now();
-      const callerAcls = c.callerAcls ?? ['org'];
+      const callerAcls = c.callerAcls ? [...c.callerAcls] : ['org'];
 
       const threadHits = await searchThreads(
         storage,
@@ -199,19 +200,14 @@ async function main() {
           since: c.since,
           until: c.until,
           limit: 12,
-          ...(enforceAcl
-            ? {
-                visibilities: callerAcls,
-                threadVisibility: id => aclByThreadId.get(id),
-              }
-            : {}),
+          visibilities: callerAcls,
         },
       );
 
       const memHits = await pgMem.find({
         scopes: allScopes,
         text: c.query,
-        ...(enforceAcl ? {visibilities: callerAcls} : {}),
+        visibilities: callerAcls,
         limit: 10,
       });
 
@@ -419,6 +415,11 @@ async function main() {
     };
 
     printReport(report, comparePath);
+    if (
+      report.summary.aclLeakCount ||
+      results.some(c => c.category === 'acl-isolation' && !c.passed)
+    )
+      process.exitCode = 1;
 
     if (savePath) {
       writeFileSync(savePath, JSON.stringify(report, null, 2));

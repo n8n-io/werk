@@ -93,7 +93,11 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     },
   });
 
-  memory.watch(() => push('memoryChanged', null));
+  memory.watch(threads => {
+    if (threads.length)
+      store.threadIndex.updateMany(threads, {memoryRevised: true});
+    push('memoryChanged', null);
+  });
 
   const memoryWatch = await MemoryWatch.open({
     dataDir: env.dataDir,

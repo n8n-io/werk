@@ -8,6 +8,7 @@ import type {MemoryScope} from '@n8n-loop/protocol';
 
 import {openStorage} from '../../src/data/pg/open-storage';
 import {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
+import {rankExcerpts} from '../../src/data/pg/search-text';
 import type {Sql} from '../../src/data/pg/sql';
 import {runMemorySql} from '../../src/memory/memory-sql-tool';
 import {JsonMemoryStore} from '../../src/stores/memory-store';
@@ -124,6 +125,26 @@ test('PgMemoryStore migrates existing memory.json idempotently, supports FTS + C
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('repeated text from several threads cannot crowd out the original decision', () => {
+  const hits = ['one', 'two', 'three'].map(threadId => ({
+    threadId,
+    idx: 0,
+    rank: 1,
+    snippet: 'Same report with the same repeated statement ' + threadId,
+  }));
+
+  hits.push({
+    threadId: 'source',
+    idx: 1,
+    rank: 0.8,
+    snippet: 'Original decision',
+  });
+
+  assert(rankExcerpts(hits));
+  assert.equal(hits[0]?.threadId, 'source');
+  assert.equal(hits.length, 4);
 });
 
 test('PgThreadLog indexes messages with FTS, supports strict + OR fallback, and backfills legacy null rows', async () => {

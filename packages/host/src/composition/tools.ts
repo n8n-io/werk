@@ -25,7 +25,7 @@ import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {MEMORY_SQL_GUIDANCE, memorySqlTool} from '../memory/memory-sql-tool';
-import {searchThreads} from '../memory/thread-search';
+import {ACCOUNT_VISIBILITIES, searchThreads} from '../memory/thread-search';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
 import type {ThreadRegistry} from '../threads/thread-registry';
@@ -62,6 +62,7 @@ const UNATTENDED: ToolProvider = {
  */
 export function sessionTools(ctx: AppContext): ExtraTools {
   const {store, settings, env} = ctx;
+  const visibilities = env.memoryVisibilities ?? ACCOUNT_VISIBILITIES;
 
   return async (projectId, threadId, sessionSandbox, opts) => {
     // An agent review reads, runs and reports findings; it has nobody to ask and nothing to show, and keeps no memory.
@@ -115,10 +116,14 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       memoryOn(store, projectId) && !reviewer
         ? memoryTools({
             store: ctx.memory,
+            visibilities,
             threadId,
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
-              searchThreads(ctx.storage, store, threadId, query),
+              searchThreads(ctx.storage, store, threadId, {
+                ...query,
+                visibilities,
+              }),
             ...projectMemoryScopes(store, projectId),
           })
         : undefined,
@@ -368,6 +373,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 query_memory: memorySqlTool({
                   sql: ctx.storage.sql,
                   accountId: ctx.storage.accountId,
+                  visibilities,
                   onQuery: stats => {
                     if (!stats.ok) {
                       console.warn(

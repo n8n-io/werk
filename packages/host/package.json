@@ -16,7 +16,9 @@
     "memory:replay": "node --import tsx --import ./raw-loader.mjs scripts/memory-replay.ts",
     "bench:storage": "node --import tsx --import ./raw-loader.mjs scripts/bench-storage.ts",
     "seed:heavy": "node --import tsx --import ./raw-loader.mjs scripts/seed-heavy.ts",
-    "eval:memory:retrieval": "node --import tsx --import ./raw-loader.mjs evals/memory/run-retrieval.ts"
+    "eval:memory:retrieval": "node --import tsx --import ./raw-loader.mjs evals/memory/run-retrieval.ts",
+    "eval:memory:policy": "node --import tsx --import ./raw-loader.mjs evals/memory/run-memory-policy.ts",
+    "eval:memory:whisperbench": "node --import tsx --import ./raw-loader.mjs evals/memory/run-whisperbench.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
@@ -39,6 +41,7 @@
   "devDependencies": {
     "@n8n-loop/config": "workspace:*",
     "@types/pg": "^8.23.1",
-    "ai": "^7.0.181"
+    "ai": "^7.0.181",
+    "yaml": "^2.9.1"
   }
 }

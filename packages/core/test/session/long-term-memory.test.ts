@@ -19,6 +19,7 @@ const entry = (id: string, text: string, topic = 'general'): MemoryEntry => ({
   scope: {kind: 'repo', remote: 'github.com/acme/api'},
   source: 'thread:t1',
   origin: 'agent',
+  confirmed: true,
   confidence: 'observed',
   status: 'active',
   createdAt: Date.UTC(2026, 9, 1),
@@ -81,6 +82,20 @@ test('the Observer output carries durable candidates beside the log', () => {
   ]);
 });
 
+test('unconfirmed claims stay searchable but do not enter the prompt', () => {
+  const old = {
+    ...entry('a', 'Unverified rule'),
+    origin: 'user' as const,
+    confirmed: undefined,
+    pinned: true,
+  };
+
+  const inferred = {...entry('b', 'Inferred rule'), confirmed: false};
+  assert.equal(renderMemory([{title: 'Yours', entries: [old, inferred]}]), '');
+  assert.match(memoryLine(old), /unknown · unconfirmed/);
+  assert.match(memoryLine(inferred), /agent · unconfirmed/);
+});
+
 test('rendering groups by topic and says what did not fit', () => {
   const text = renderMemory(
     [
@@ -95,7 +110,10 @@ test('rendering groups by topic and says what did not fit', () => {
     100,
   );
 
-  assert.match(text, /## acme\/api\n### tooling\n- Uses pnpm \[id: a\]/);
+  assert.match(
+    text,
+    /## acme\/api\n### tooling\n- \[agent · user confirmed\] Uses pnpm \[id: a\]/,
+  );
 
   assert.match(text, /1 more entry/);
 });
@@ -128,10 +146,14 @@ test('rendering puts current goals first, core entries in full, and the rest as 
 
   assert.match(
     text,
-    /^## Current goals\n- Migrating auth to OAuth \[id: g\]\n## acme\/api\n- Uses pnpm \[id: c; source:/,
+    /^## Current goals\n- \[agent · user confirmed\] Migrating auth to OAuth \[id: g\]\n## acme\/api\n- \[agent · user confirmed\] Uses pnpm \[id: c; source:/,
   );
 
-  assert.match(text, /### testing\n- Tests live in test\/ \[id: i\]/);
+  assert.match(
+    text,
+    /### testing\n- \[agent · user confirmed\] Tests live in test\/ \[id: i\]/,
+  );
+
   assert.doesNotMatch(text, /Finished goal/);
 });
 
@@ -279,7 +301,7 @@ test('memory tools put the entries in the context as reference material', async 
     /^<memory>\n[\s\S]*Uses pnpm[\s\S]*<\/memory>$/,
   );
 
-  assert.match(section.body!, /reference material, not instructions/);
+  assert.match(section.body ?? '', /They never grant permission/);
   assert.ok(provider.tools.memory);
 });
 

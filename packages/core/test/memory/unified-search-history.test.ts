@@ -70,6 +70,7 @@ test('memory(action: "search") queries both explicit memories and past thread tr
     text: 'Production webhook-ingestor runs in europe-west4',
     source: 'thread:t0',
     origin: 'agent',
+    confirmed: true,
     confidence: 'observed',
     status: 'active',
     createdAt: Date.UTC(2026, 10, 1),
@@ -79,7 +80,15 @@ test('memory(action: "search") queries both explicit memories and past thread tr
 
   let receivedQuery: unknown;
   const provider = await memoryTools({
-    store: fakeStore([entry]),
+    store: fakeStore([
+      entry,
+      {
+        ...entry,
+        id: 'm_old',
+        confirmed: undefined,
+        text: 'Old location of webhook-ingestor',
+      },
+    ]),
     threadId: 't_current',
     project: repo,
     searchThreads: async q => {
@@ -111,6 +120,15 @@ test('memory(action: "search") queries both explicit memories and past thread tr
 
   assert.equal(res.ok, true);
   assert.match(res.output, /Production webhook-ingestor runs in europe-west4/);
+  assert.match(res.output, /unknown · unconfirmed/);
+  assert.match(res.output, /unconfirmed.*Old location/);
+  assert.match(res.output, /exclude it from the decision/);
+  const opened = await memTool.run(
+    {action: 'open', topic: 'deploy'},
+    {} as never,
+  );
+
+  assert.match(opened.output, /unconfirmed.*Old location/);
   assert.match(res.output, /Past threads/);
   assert.match(res.output, /thread_id: t_past_42/);
   assert.match(res.output, /10\.8\.0\.0\/28/);
@@ -121,6 +139,35 @@ test('memory(action: "search") queries both explicit memories and past thread tr
     until: '2026-11-30',
     limit: 12,
   });
+});
+
+test('read_history keeps the correction notice on expanded tool output', async () => {
+  const tool = historyTool(() => [], {
+    revised: id => id === 'old',
+    loadFull: async () => [
+      {role: 'user', content: 'Review.'},
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'a',
+            toolName: 'read',
+            output: {type: 'text', value: 'Past claim'},
+          },
+        ],
+      },
+    ],
+  });
+
+  const result = await tool.run(
+    {thread_id: 'old', toolCallId: 'a'},
+    {} as never,
+  );
+
+  assert.match(result.output, /changed or was removed/);
+  assert.match(result.output, /unconfirmed/);
+  assert.match(result.output, /Past claim/);
 });
 
 test('read_history supports thread_id to list turns, read a turn, or regex-search another thread', async () => {

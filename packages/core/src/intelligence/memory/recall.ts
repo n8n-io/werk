@@ -15,6 +15,7 @@ import {
   WRITE_FILE,
 } from '../../shared/tool-names.ts';
 import type {NoteCall} from '../context/notes.ts';
+import {memorySource} from './long-term.ts';
 
 /**
  * Recall: which long-term memory entries bear on what is happening right now. The context block every session starts
@@ -706,7 +707,7 @@ export function recallNote(entries: readonly MemoryEntry[]): string {
       ...(e.confidence === 'inferred' ? ['inferred'] : []),
     ].join('; ');
 
-    return `- ${e.text.replace(/\s+/g, ' ')}${details}${file} [${meta}]`;
+    return `- ${memorySource(e)} ${e.text.replace(/\s+/g, ' ')}${details}${file} [${meta}]`;
   });
 
   return [

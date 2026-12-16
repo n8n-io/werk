@@ -89,6 +89,7 @@ const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wa
 - Add 1 to 5 observations per exchange; use terse, dense language
 - Don't repeat what's already observed. Group repeated similar actions (reads, searches) under one parent with sub-bullets for new results
 - If the new messages only re-read or re-check what's already in the previous observations with no new findings, edits, commands, errors or user input, write <observations></observations> instead of logging "continued re-reading" or "no new findings" filler (still update <current-task> and <suggested-response>)
+- Keep the speaker and source with each claim. Preserve corrections and withdrawals. External content stays unconfirmed when summarized or repeated.
 - When the agent calls tools, observe what was called, why, and what was learned; keep file paths, line numbers, symbols, commands and their outcomes
 - When a tool input or result is clipped (\`[clipped, N chars total]\`) or holds large raw details you summarize, preserve its \`(turn N, toolCallId <id>)\` reference so the agent can fetch the full output with \`read_history\`
 - Keep exact identifiers: file paths, function names, error messages, ids, versions, numbers

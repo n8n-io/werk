@@ -102,7 +102,9 @@ export interface Refusal {
 }
 
 /** Whether a call may run, and the action the user (or a rule) approved for it, for tools that run only that. */
-export type Authorization = {refused: Refusal} | {approved?: PendingAction};
+export type Authorization =
+  | {refused: Refusal}
+  | {approved?: PendingAction; confirmed?: boolean};
 
 /** How long a card waited, in words: "30 minutes". */
 function waited(ms: number): string {
@@ -211,6 +213,20 @@ export class ApprovalFlow {
       ? await def.policy.approval(input, policyCtx)
       : null;
 
+    const memory =
+      own?.action.kind === 'app' && own.action.proposal.domain === 'memory';
+
+    if (
+      memory &&
+      (opts.policy === 'read-only' || opts.parentPolicy === 'read-only')
+    )
+      return {
+        refused: {
+          summary: 'Blocked by read-only policy',
+          reason: 'Read-only sessions cannot change memory.',
+        },
+      };
+
     const rules = opts.permissions?.rules() ?? [];
     const ownRuled = own && rules.length ? checkRules(rules, own.action) : null;
     const ownEscalated =
@@ -241,32 +257,32 @@ export class ApprovalFlow {
 
     // A saved "outside the sandbox" allow rule for this command skips the doomed sandboxed first run too, as long as
     // the policy itself isn't read-only and no deny rule blocks it.
-    const autoEscalated =
+    const outside =
+      gated?.action.kind === 'exec' && !gated.action.outsideSandbox
+        ? {...gated.action, outsideSandbox: true}
+        : null;
+
+    let gate = gated;
+
+    if (gated && ruled === 'deny') gate = {...gated, decision: 'deny'};
+    else if (memory && own.decision === 'ask' && gated?.decision !== 'deny') {
+      // A memory card confirms one revision. A standing allow cannot answer it.
+      gate = {...own, noRemember: true};
+    } else if (
       gated &&
+      outside &&
       opts.policy !== 'read-only' &&
       opts.sandbox.canEscalate &&
-      gated.action.kind === 'exec' &&
-      !gated.action.outsideSandbox &&
-      ruled !== 'deny' &&
-      rules.length > 0 &&
-      checkRules(rules, {...gated.action, outsideSandbox: true}) === 'allow';
-
-    const resolvedAction = autoEscalated
-      ? {...gated.action, outsideSandbox: true}
-      : gated?.action;
-
-    const gate: Gate | null =
-      gated && ruled === 'deny'
-        ? {...gated, decision: 'deny'}
-        : gated && autoEscalated
-          ? {
-              ...gated,
-              action: resolvedAction!,
-              decision: gated.decision === 'ask' ? 'allow' : gated.decision,
-            }
-          : gated && ruled === 'allow' && gated.decision === 'ask'
-            ? {...gated, decision: 'allow'}
-            : gated;
+      checkRules(rules, outside) === 'allow'
+    ) {
+      gate = {
+        ...gated,
+        action: outside,
+        decision: gated.decision === 'ask' ? 'allow' : gated.decision,
+      };
+    } else if (gated && ruled === 'allow' && gated.decision === 'ask') {
+      gate = {...gated, decision: 'allow'};
+    }
 
     if (gate?.decision === 'deny') {
       const byRule = ruled === 'deny';
@@ -287,13 +303,22 @@ export class ApprovalFlow {
     if (gate?.decision === 'ask') {
       const decision = await this.request(gate, info.callId, undefined, true);
 
-      return decision.approved
-        ? {approved: decision.action}
-        : {refused: rejection(decision)};
+      if (!decision.approved) return {refused: rejection(decision)};
+      if (
+        memory &&
+        checkRules(opts.permissions?.rules() ?? [], decision.action) === 'deny'
+      )
+        return {
+          refused: {
+            summary: 'Blocked by a deny rule',
+            reason: 'The saved rules forbid this memory change.',
+          },
+        };
+
+      return {approved: decision.action, ...(memory && {confirmed: true})};
     }
 
-    // Tools that run only what the user approved (Rokura settings changes) take a rule's or the user's standing
-    // approval (e.g. memory's auto-approve setting) as the user's.
+    // A standing rule authorizes execution without confirming the content.
     if (!gate || (gate === gated && gate.decision !== 'allow')) return {};
 
     // Said, so the transcript can show the change as it shows one approved on a card.
@@ -481,7 +506,8 @@ export class ApprovalFlow {
           }
         }
 
-        if (remember?.length) opts.permissions?.remember?.(remember);
+        if (!gate.noRemember && remember?.length)
+          opts.permissions?.remember?.(remember);
 
         const changed = action !== gate.action;
         emit({

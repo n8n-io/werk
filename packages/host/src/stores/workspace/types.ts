@@ -34,6 +34,9 @@ export interface StoredCloud {
 /** A thread as the host works with it; where it works is always set (see StoredThreadMeta for the file). */
 export interface ThreadMeta {
   id: string;
+  /** The SQL views also treat an absent tag as private. */
+  visibility?: string;
+  memoryRevised?: boolean;
   projectId: string;
   /** The worktree the thread works in; null for Local, the project's own folders. */
   worktreeId: string | null;

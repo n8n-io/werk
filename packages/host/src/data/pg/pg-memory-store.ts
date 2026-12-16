@@ -16,11 +16,15 @@ import {
   memoryScopeKey,
   MemorySecretError,
   type MemoryStore,
+  memoryVisibility,
+  type MemoryWriteContext,
   PROPOSAL_TTL_MS,
 } from '@n8n-loop/protocol';
 
+import {MemoryUpdates, reviseMemory} from '../../memory/revision';
 import {findSecrets} from '../../secret-scan';
 import type {DocumentStore, EntryLog} from '../storage';
+import {PgEntryLog} from './pg-records';
 import {buildOrTsQuery} from './search-text';
 import type {Sql, SqlValue} from './sql';
 
@@ -73,7 +77,8 @@ function memorySearchText(entry: MemoryEntry): string {
  * `documents['memory/memory.json']` into the tables.
  */
 export class PgMemoryStore implements MemoryStore {
-  private readonly listeners = new Set<() => void>();
+  private readonly updates = new MemoryUpdates();
+  readonly watch = this.updates.watch;
   private migrated: Promise<void> | null = null;
 
   constructor(
@@ -123,8 +128,8 @@ export class PgMemoryStore implements MemoryStore {
         if (!entry?.id || !entry.scope) continue;
         await tx.query(
           `insert into memories (
-             account_id, id, scope_key, topic, status, pinned, expires, updated_at, data, search_text
-           ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9::json, $10)
+             account_id, id, scope_key, topic, status, pinned, expires, updated_at, data, search_text, visibility
+           ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9::json, $10, $11)
            on conflict (account_id, id) do nothing`,
           [
             this.accountId,
@@ -137,6 +142,7 @@ export class PgMemoryStore implements MemoryStore {
             entry.updatedAt ?? entry.createdAt ?? Date.now(),
             JSON.stringify(entry),
             memorySearchText(entry),
+            memoryVisibility(entry),
           ],
         );
       }
@@ -270,27 +276,23 @@ export class PgMemoryStore implements MemoryStore {
     return search("to_tsquery('english', $3)", orQuery);
   }
 
-  async scopes(): Promise<{scope: MemoryScope; count: number}[]> {
+  async scopes(
+    visibilities?: readonly string[],
+  ): Promise<{scope: MemoryScope; count: number}[]> {
     await this.ensureMigrated();
-    const now = Date.now();
-    const rows = await this.sql.query<{data: MemoryEntry}>(
-      `select data from memories
-       where account_id = $1
-         and status = 'active'
-         and (expires is null or expires > $2)`,
-      [this.accountId, now],
+
+    return this.sql.query<{scope: MemoryScope; count: number}>(
+      `select (data->'scope')::jsonb as scope, count(*)::int as count
+       from memories where account_id = $1 and status = 'active'
+         and (expires is null or expires > $2)
+         and ($3::text[] is null or visibility = any($3::text[]))
+       group by (data->'scope')::jsonb`,
+      [
+        this.accountId,
+        Date.now(),
+        visibilities ? pgTextArray(visibilities) : null,
+      ],
     );
-
-    const counts = new Map<string, {scope: MemoryScope; count: number}>();
-
-    for (const {data: e} of rows) {
-      const key = memoryScopeKey(e.scope);
-      const seen = counts.get(key) ?? {scope: e.scope, count: 0};
-      seen.count++;
-      counts.set(key, seen);
-    }
-
-    return [...counts.values()];
   }
 
   async reads(): Promise<Record<string, {count: number; lastAt: number}>> {
@@ -326,6 +328,9 @@ export class PgMemoryStore implements MemoryStore {
     await this.check(parsed.scope, parsed.change);
     const proposal: MemoryProposal = {
       ...parsed,
+      ...(parsed.change.kind !== 'add' && {
+        version: (await this.get(parsed.change.entryId))?.version,
+      }),
       id: `mp_${randomUUID()}`,
       createdAt: Date.now(),
       status: 'pending',
@@ -333,7 +338,7 @@ export class PgMemoryStore implements MemoryStore {
 
     await this.upsertProposal(proposal);
     await this.pruneProposals();
-    this.notify();
+    this.updates.notify();
 
     return proposal;
   }
@@ -380,6 +385,11 @@ export class PgMemoryStore implements MemoryStore {
       proposal.origin,
       actor,
       proposal.reason,
+      {
+        origin: proposal.origin,
+        confirmed: actor === 'user',
+        version: proposal.version,
+      },
     );
 
     const updated: MemoryProposal = {
@@ -391,7 +401,7 @@ export class PgMemoryStore implements MemoryStore {
 
     await this.upsertProposal(updated);
     await this.pruneProposals();
-    this.notify();
+    this.updates.notify();
 
     return entry;
   }
@@ -407,7 +417,7 @@ export class PgMemoryStore implements MemoryStore {
 
     await this.upsertProposal(updated);
     await this.pruneProposals();
-    this.notify();
+    this.updates.notify();
   }
 
   async apply(
@@ -416,18 +426,20 @@ export class PgMemoryStore implements MemoryStore {
     actor: MemoryActor,
     reason?: string,
     source?: string,
+    context?: MemoryWriteContext,
   ): Promise<MemoryEntry | null> {
     await this.ensureMigrated();
     const entry = await this.writeEntry(
       scope,
       change,
       source ?? actor,
-      'user',
+      context?.origin ?? (actor === 'user' ? 'user' : 'agent'),
       actor,
       reason,
+      context,
     );
 
-    this.notify();
+    this.updates.notify();
 
     return entry;
   }
@@ -478,7 +490,7 @@ export class PgMemoryStore implements MemoryStore {
         'Undone.',
       );
 
-      this.notify();
+      this.updates.notify();
 
       return null;
     }
@@ -493,6 +505,7 @@ export class PgMemoryStore implements MemoryStore {
   ): Promise<MemoryEntry | null> {
     await this.ensureMigrated();
     const revisions = await this.history(entryId);
+    if (actor !== 'user') throw new Error('Only the user can restore memory.');
     const target = revisions.find(r => r.version === version)?.after;
     if (!target)
       throw new Error('That version of the entry is not in its history.');
@@ -507,7 +520,7 @@ export class PgMemoryStore implements MemoryStore {
 
     await this.record(before, entry, actor, `Reverted to version ${version}.`);
     await this.upsertEntry(entry);
-    this.notify();
+    this.updates.notify();
 
     return entry;
   }
@@ -540,7 +553,7 @@ export class PgMemoryStore implements MemoryStore {
       taken.push(entry);
     }
 
-    if (taken.length) this.notify();
+    if (taken.length) this.updates.notify();
 
     return taken;
   }
@@ -586,7 +599,7 @@ export class PgMemoryStore implements MemoryStore {
       await this.upsertProposal({...p, scope: to});
     }
 
-    if (moved) this.notify();
+    if (moved) this.updates.notify();
 
     return moved;
   }
@@ -614,22 +627,6 @@ export class PgMemoryStore implements MemoryStore {
       null,
       2,
     );
-  }
-
-  watch(listener: () => void): () => void {
-    this.listeners.add(listener);
-
-    return () => this.listeners.delete(listener);
-  }
-
-  private notify(): void {
-    for (const listener of this.listeners) {
-      try {
-        listener();
-      } catch (err) {
-        console.error('Memory listener failed:', err);
-      }
-    }
   }
 
   private async check(scope: MemoryScope, change: MemoryChange): Promise<void> {
@@ -683,7 +680,9 @@ export class PgMemoryStore implements MemoryStore {
     origin: MemoryOrigin,
     actor: MemoryActor,
     reason?: string,
+    context?: MemoryWriteContext,
   ): Promise<MemoryEntry | null> {
+    const confirmed = context?.confirmed ?? actor === 'user';
     await this.check(scope, change);
     const now = Date.now();
 
@@ -695,6 +694,7 @@ export class PgMemoryStore implements MemoryStore {
         scope,
         source,
         origin,
+        confirmed,
         status: 'active',
         createdAt: now,
         updatedAt: now,
@@ -707,42 +707,42 @@ export class PgMemoryStore implements MemoryStore {
       return entry;
     }
 
-    const before = await this.entryIn(scope, change.entryId);
-
-    if (change.kind === 'remove') {
-      await this.record(before, null, actor, reason);
-      await this.sql.query(
-        'delete from memories where account_id = $1 and id = $2',
-        [this.accountId, before.id],
+    // Lock only this entry while checking the revision and writing its history.
+    return this.sql.transaction(async tx => {
+      const [row] = await tx.query<{data: MemoryEntry}>(
+        'select data from memories where account_id = $1 and id = $2 and scope_key = $3 for update',
+        [this.accountId, change.entryId, memoryScopeKey(scope)],
       );
 
-      return null;
-    }
+      if (!row) throw new Error('Memory entry not found.');
 
-    const after: MemoryEntry = {
-      ...before,
-      ...change.fields,
-      topic: change.fields.topic ?? before.topic,
-      status: change.status ?? before.status,
-      updatedAt: now,
-      version: before.version + 1,
-    };
+      const after = reviseMemory(
+        row.data,
+        change,
+        source,
+        context ?? {origin, confirmed},
+      );
 
-    await this.record(before, after, actor, reason);
-    await this.upsertEntry(after);
+      if (after) await this.upsertEntry(after, tx);
+      else
+        await tx.query(
+          'delete from memories where account_id = $1 and id = $2',
+          [this.accountId, change.entryId],
+        );
+      await this.record(
+        row.data,
+        after,
+        actor,
+        reason,
+        new PgEntryLog(tx, this.accountId),
+      );
 
-    return after;
+      return after;
+    });
   }
 
-  private async upsertEntry(entry: MemoryEntry): Promise<void> {
-    const defaultVisibility =
-      entry.scope.kind === 'org'
-        ? 'org'
-        : entry.scope.kind === 'team'
-          ? `team:${entry.scope.teamId}`
-          : 'private';
-
-    await this.sql.query(
+  private async upsertEntry(entry: MemoryEntry, sql = this.sql): Promise<void> {
+    await sql.query(
       `insert into memories (
          account_id, id, scope_key, topic, status, pinned, expires, updated_at, data, search_text,
          visibility, author_id, source_url, occurred_at, superseded_by
@@ -772,7 +772,7 @@ export class PgMemoryStore implements MemoryStore {
         entry.updatedAt,
         JSON.stringify(entry),
         memorySearchText(entry),
-        entry.visibility ?? defaultVisibility,
+        memoryVisibility(entry),
         entry.authorId ?? null,
         entry.sourceUrl ?? null,
         entry.occurredAt ?? null,
@@ -836,6 +836,7 @@ export class PgMemoryStore implements MemoryStore {
     after: MemoryEntry | null,
     actor: MemoryActor,
     reason?: string,
+    logs = this.logs,
   ): Promise<void> {
     const entry = after ?? before;
     if (!entry) return;
@@ -849,7 +850,8 @@ export class PgMemoryStore implements MemoryStore {
       at: Date.now(),
     };
 
-    await this.logs.append(HISTORY_LOG, [revision]);
+    await logs.append(HISTORY_LOG, [revision]);
+    this.updates.record(before, after);
   }
 
   private scan(

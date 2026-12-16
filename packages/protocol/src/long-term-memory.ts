@@ -241,11 +241,27 @@ export interface MemoryEntry extends MemoryFields {
   /** Where it came from: `thread:<id>`, `dream:<id>` or `user`. */
   source: string;
   origin: MemoryOrigin;
+  /** Only the host can confirm a revision. Older records have no confirmation. */
+  confirmed?: boolean;
   status: MemoryStatus;
   createdAt: number;
   updatedAt: number;
   /** Starts at 1 and goes up with every change; history keeps each one. */
   version: number;
+}
+
+export function memoryVisibility(e: MemoryEntry): string {
+  if (e.visibility) return e.visibility;
+  if (e.scope.kind === 'team') return `team:${e.scope.teamId}`;
+
+  return e.scope.kind === 'org' ? 'org' : 'private';
+}
+
+/** The host supplies these values separately from the proposed fields. */
+export interface MemoryWriteContext {
+  origin: MemoryOrigin;
+  confirmed: boolean;
+  version?: number;
 }
 
 /** Who made a change: the user, or what acted for them. */
@@ -322,6 +338,7 @@ export type MemoryProposalInput = z.infer<typeof MemoryProposalInput>;
 
 export interface MemoryProposal extends MemoryProposalInput {
   id: string;
+  version?: number;
   createdAt: number;
   /** `expired`: nobody answered in time, so it was dropped. */
   status: 'pending' | 'approved' | 'rejected' | 'expired';
@@ -376,15 +393,18 @@ export interface MemoryStore {
     actor: MemoryActor,
     reason?: string,
     source?: string,
+    context?: MemoryWriteContext,
   ): Promise<MemoryEntry | null>;
   /** Every scope that has active entries, with how many. */
-  scopes(): Promise<{scope: MemoryScope; count: number}[]>;
+  scopes(
+    visibilities?: readonly string[],
+  ): Promise<{scope: MemoryScope; count: number}[]>;
   /** Notes that entries were read (searched or shown in full), so what gets used is checked and kept up front. */
   noteReads(entryIds: readonly string[]): Promise<void>;
   /** How often each entry was read, and when last. */
   reads(): Promise<Record<string, {count: number; lastAt: number}>>;
   /** Calls `listener` after every change to entries or proposals; returns a function that stops it. */
-  watch(listener: () => void): () => void;
+  watch(listener: (revisedThreads: readonly string[]) => void): () => void;
   /** Every change to an entry, oldest first. */
   history(entryId: string): Promise<MemoryRevision[]>;
   /** Puts an entry back as it was at `version`, as a new change; brings back a removed one. */

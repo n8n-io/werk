@@ -1019,13 +1019,13 @@ function buildAdversarialDistractors(
     },
   ];
 
-  const base = distractors.map(d => ({
+  const base: SeedThread[] = distractors.map(d => ({
     id: d.id,
     projectId: d.projectId,
     title: d.title,
     updatedAt: daysAgo(d.ageDays),
     squad: d.squad,
-    acl: 'org' as const,
+    acl: 'org',
     history: [
       ...toolTurn(
         d.user,

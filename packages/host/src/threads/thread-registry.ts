@@ -27,6 +27,8 @@ import type {
 
 import {type ImageCodec, passthroughImages} from '../env';
 import {editsIn, type PathEdits} from '../git/thread-commit';
+import {memoryOn} from '../memory/long-term-memory';
+import {canReadThread} from '../memory/thread-search';
 import type {Runtime} from '../runtime';
 import type {SettingsStore} from '../stores/settings-store';
 import type {
@@ -76,6 +78,7 @@ interface LiveThread {
 }
 
 export interface ThreadRegistryDeps {
+  visibilities?: readonly string[];
   settings: SettingsStore;
   store: WorkspaceStore;
   runtime(projectId: string, threadId: string | null): Runtime;
@@ -394,6 +397,16 @@ export class ThreadRegistry {
     const ownRules = () => this.deps.ownRules?.(meta.projectId, threadId);
     const middleware = this.deps.middleware?.(meta.projectId, threadId);
 
+    const canReadHistory = (id: string) => {
+      const other = this.deps.store.thread(id);
+
+      return (
+        !!other &&
+        memoryOn(this.deps.store, meta.projectId) &&
+        canReadThread(other.visibility, this.deps.visibilities)
+      );
+    };
+
     // The model, policy, limits, memory and tools every n8n Loop agent runs with, the same as the CLI's.
     const harness = harnessSessionOptions({
       model: {
@@ -461,8 +474,9 @@ export class ThreadRegistry {
       },
       history: [...(await this.ensureHistory(threadId, t))],
       loadThreadHistory: {
+        revised: id => !!this.deps.store.thread(id)?.memoryRevised,
         readTurn: async (otherId, turn) => {
-          if (!this.deps.store.thread(otherId)) return null;
+          if (!canReadHistory(otherId)) return null;
 
           try {
             return await this.deps.store.readTurnWindow(otherId, turn);
@@ -471,7 +485,7 @@ export class ThreadRegistry {
           }
         },
         listTurns: async (otherId, offset, limit) => {
-          if (!this.deps.store.thread(otherId)) return null;
+          if (!canReadHistory(otherId)) return null;
 
           try {
             return await this.deps.store.listTurnSummaries(
@@ -484,7 +498,7 @@ export class ThreadRegistry {
           }
         },
         loadFull: async otherId => {
-          if (!this.deps.store.thread(otherId)) return null;
+          if (!canReadHistory(otherId)) return null;
 
           try {
             return await this.peekHistory(otherId);

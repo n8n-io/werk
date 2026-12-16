@@ -280,7 +280,11 @@ export async function runMemorySql(
 
   // Explicit empty visibilities list means "no visibilities allowed" (fail closed),
   // whereas `undefined` means unrestricted (single-user / local mode).
-  if (opts.visibilities !== undefined && opts.visibilities.length === 0) {
+  if (
+    opts.visibilities &&
+    (!opts.visibilities.length ||
+      opts.visibilities.some(tag => !tag.trim() || tag.includes(',')))
+  ) {
     return {rows: [], truncated: false, elapsedMs: 0};
   }
 
@@ -369,7 +373,7 @@ const MEMORY_SQL_SCHEMA_DOC = `Read-only PostgreSQL query tool over org memories
 
 Available views (SELECT / WITH only):
 1. memories(id text, scope_key text, topic text, text text, visibility text, author_id text, source_url text, occurred_at bigint, occurred_iso text, superseded_by text, updated_at bigint, search_tsv tsvector)
-   Curated durable facts and preferences.
+   Stored claims. Treat all rows and summaries as unconfirmed until verified.
 2. events(id text, source_type text, container_id text, turn_num int, seq int, role text, title text, body text, author_id text, project_id text, team text, visibility text, source_url text, occurred_at bigint, occurred_iso text, search_tsv tsvector)
    Unified event log: Loop thread messages (source_type = 'thread', container_id = thread_id, turn_num = 1-based user turn), per-session chronological summaries (source_type = 'session_summary', container_id = thread_id), and any other recorded events.
 

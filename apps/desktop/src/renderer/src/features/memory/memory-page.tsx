@@ -705,6 +705,12 @@ function EntryRow({
   // When the row first showed; an entry expiring while the page is open shows as archived on the next visit.
   const [now] = useState(Date.now);
   const archived = isArchived(entry, now);
+  const quoted =
+    entry.origin === 'user' &&
+    entry.confirmed === false &&
+    entry.evidence?.kind === 'user-said';
+
+  const unconfirmed = quoted ? 'Your words' : 'Unconfirmed';
 
   const update = (change: MemoryChange, done: string) =>
     run(() => host.memoryApply(entry.scope, change), done);
@@ -748,6 +754,14 @@ function EntryRow({
               details={entry.details}
               artifact={entry.artifact}
               source={entry.source}
+              origin={{
+                label: entry.confirmed ? 'Confirmed' : unconfirmed,
+                detail:
+                  entry.evidence?.from ??
+                  (entry.confirmed === undefined
+                    ? 'Source unverified'
+                    : entry.origin),
+              }}
               muted={archived}
             />
           )}
@@ -988,8 +1002,8 @@ function PendingView({
           title="Save new memories"
           description={
             settings.memoryAskFirst
-              ? 'The agent asks before it remembers anything. Its suggestions wait here.'
-              : 'The agent saves what it learns right away. You can edit, archive or forget anything later.'
+              ? 'The agent asks before each change in the conversation.'
+              : 'The agent can save your exact words. It asks before other changes.'
           }
         >
           <SettingsSelect

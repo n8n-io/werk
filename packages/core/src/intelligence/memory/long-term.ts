@@ -38,6 +38,29 @@ function memoryArtifact(e: MemoryEntry): string {
   return `${fence}${lang} ${e.artifact.name}\n${e.artifact.body.replace(/\n$/, '')}\n${fence}`;
 }
 
+// Search can still show unconfirmed claims with their source.
+export function canRecall(e: MemoryEntry): boolean {
+  return (
+    e.confirmed === true ||
+    (e.origin === 'user' &&
+      (e.source === 'user' ||
+        (e.confirmed === false &&
+          e.evidence?.kind === 'user-said' &&
+          e.evidence.from === 'user')))
+  );
+}
+
+export function memorySource(e: MemoryEntry): string {
+  if (canRecall(e) && e.confirmed === false)
+    return '[user wording · automatic]';
+  if (e.confirmed === undefined) return '[unknown · unconfirmed]';
+  const source = e.evidence?.from?.startsWith('tools:')
+    ? e.evidence.from
+    : e.origin;
+
+  return `[${source} · ${e.confirmed ? 'user confirmed' : 'unconfirmed'}]`;
+}
+
 /**
  * One entry as a line: its summary, its exact details, then where it came from. With `full`, a saved file follows in
  * full; else only its name.
@@ -54,14 +77,14 @@ export function memoryLine(e: MemoryEntry, full = false): string {
     ? ` {${e.details.map(d => `${d.key}: ${d.value.replace(/\s+/g, ' ')}`).join('; ')}}`
     : '';
 
-  const line = `- ${e.text.replace(/\s+/g, ' ')}${details}${fileNote(e)} [${meta}]`;
+  const line = `- ${memorySource(e)} ${e.text.replace(/\s+/g, ' ')}${details}${fileNote(e)} [${meta}]`;
 
   return full && e.artifact ? `${line}\n${memoryArtifact(e)}` : line;
 }
 
 /** An entry in the index: its summary and id only; the memory tool's search gives the rest. */
 function memoryIndexLine(e: MemoryEntry): string {
-  return `- ${e.text.replace(/\s+/g, ' ')}${fileNote(e)} [id: ${e.id}]`;
+  return `- ${memorySource(e)} ${e.text.replace(/\s+/g, ' ')}${fileNote(e)} [id: ${e.id}]`;
 }
 
 const isGoal = (e: MemoryEntry, now: number) =>
@@ -94,11 +117,16 @@ export function renderMemory(
     return true;
   };
 
-  const goals = sections.flatMap(s => s.entries.filter(e => isGoal(e, now)));
+  const visible = sections.map(s => ({
+    ...s,
+    entries: s.entries.filter(canRecall),
+  }));
+
+  const goals = visible.flatMap(s => s.entries.filter(e => isGoal(e, now)));
   const goalLines = goals.map(memoryIndexLine).filter(fits);
   if (goalLines.length) out.push('## Current goals', ...goalLines);
 
-  for (const s of sections) {
+  for (const s of visible) {
     const rest = s.entries.filter(e => e.kind !== 'goal');
     if (!rest.length) continue;
     const core = rest

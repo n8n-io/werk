@@ -74,6 +74,7 @@ import {
   projectMemoryScopes,
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
+import {ACCOUNT_VISIBILITIES} from './memory/thread-search';
 import {resolveRuntime} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
@@ -498,7 +499,9 @@ export class AppContext {
       this.threadRepos(threadId),
     );
 
+    const visibilities = this.env.memoryVisibilities ?? ACCOUNT_VISIBILITIES;
     this.threads = new ThreadRegistry({
+      visibilities,
       settings,
       store,
       runtime: (projectId, threadId) => this.runtime(projectId, threadId),
@@ -510,6 +513,7 @@ export class AppContext {
             : longTermForObserver(
                 this.memory,
                 projectMemoryScopes(store, projectId),
+                visibilities,
               ),
         durable: () => {},
         sessionSummary: (projectId, threadId, title, observations) => {
@@ -528,7 +532,7 @@ export class AppContext {
               externalId: threadId,
               title: title || 'Untitled session',
               body: summaryBody,
-              visibility: 'private',
+              visibility: store.thread(threadId)?.visibility ?? 'private',
               occurredAt: Date.now(),
               metadata: {projectId},
             })
