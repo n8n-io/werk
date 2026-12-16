@@ -44,6 +44,7 @@ import {PreviewStage, stagedDir} from './canvas/preview';
 import {CloudThreads} from './cloud/cloud';
 import {
   botFolder,
+  botForThread,
   botQuickReply,
   composeBots,
   moveOldAutomations,
@@ -135,6 +136,8 @@ export class AppContext {
   readonly threads: ThreadRegistry;
   /** A workspace push for a status change is already on its way. */
   private statusPushPending = false;
+  /** What the desktop was last told about agents working (`DesktopShell.agentsWorking`). */
+  private agentsWorking = false;
   /** Messages sent while a thread's agent was working. */
   readonly queue: MessageQueue;
   /** Git changes waiting for their places' threads to finish their turns. */
@@ -529,21 +532,20 @@ export class AppContext {
         },
       },
       extraTools: sessionTools(this),
-      ownRules: projectId => {
-        const bot = this.bots.ofProject(projectId);
+      ownRules: (projectId, threadId) => {
+        const bot = botForThread(this, projectId, threadId);
         if (!bot) return null;
 
         return {
-          rules: () => this.bots.ofProject(projectId)?.rules ?? [],
+          rules: () => bot.rules ?? [],
           remember: rules => this.bots.remember(bot.id, rules),
         };
       },
       middleware: (projectId, threadId) => {
         const list = [autoGate(this, projectId, threadId)];
 
-        if (this.bots.ofProject(projectId)) {
-          list.push(botGate(this, () => this.bots.ofProject(projectId)));
-        }
+        const owner = () => botForThread(this, projectId, threadId);
+        if (owner()) list.push(botGate(this, owner));
 
         return list;
       },
@@ -860,6 +862,7 @@ export class AppContext {
         this.statusPushPending = true;
         setImmediate(() => {
           this.statusPushPending = false;
+          this.reportAgentsWorking();
           // A thread going quiet may be the last one a git change waits for.
           this.gitQueue.check();
           this.broadcastWorkspace();
@@ -1179,6 +1182,17 @@ export class AppContext {
   async releaseAllTurnLeases(): Promise<void> {
     const ids = [...this.turnLeases.keys()];
     await Promise.all(ids.map(id => this.releaseTurnLease(id)));
+  }
+
+  /**
+   * Tells the desktop when agents start or stop working, so it can keep the computer awake meanwhile. Also called as
+   * the host stops, when nothing is working any more.
+   */
+  reportAgentsWorking(): void {
+    const working = this.threads.working();
+    if (working === this.agentsWorking) return;
+    this.agentsWorking = working;
+    this.env.desktop?.agentsWorking?.(working);
   }
 
   runtime(projectId: string, threadId: string | null) {

@@ -16,6 +16,8 @@ export interface ToolResultMeta {
   readOnly?: boolean;
   /** Line range actually returned by `read_file` (1-based, inclusive). */
   readRange?: {path: string; startLine: number; endLine: number};
+  /** The file, first line and text hash when a script returns one file read. */
+  scriptRead?: {path: string; startLine: number; hash: string};
   /** File edits made inside a compound tool such as `run_script`, in order. */
   fileEdits?: ToolFileEdit[];
   scriptSteps?: ScriptStep[];

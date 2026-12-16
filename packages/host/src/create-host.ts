@@ -227,6 +227,9 @@ export async function createHost({
           Math.min(1_000, snapshotMs),
         );
 
+        // The turns it stopped never say they ended; the desktop can let the computer sleep again.
+        context.reportAgentsWorking();
+
         context.terminals.shutdown();
         context.scripts.shutdown();
         // Snapshots, cloud machines, MCP servers and memory watch run in parallel under the same deadline so a hung

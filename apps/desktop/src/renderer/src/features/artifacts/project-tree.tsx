@@ -49,6 +49,7 @@ import {SidebarAction, SidebarScroll} from '@/features/sidebar';
 import {host, local} from '@/lib/host';
 import {notify} from '@/lib/notify';
 
+import {copyTreePath} from './copy-path';
 import {canDropOn} from './tree-move';
 
 /** A folder's entries once read, an error, or undefined while it loads. */
@@ -88,11 +89,15 @@ const parentOf = (path: string) =>
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-/** The path without its folder: what "Copy Relative Path" gives, since a folder's own name isn't part of it. */
-const relOf = (path: string) => {
-  const i = path.indexOf('/');
+/** Copies a row's path: the full path on this computer where the host is local, and a toast saying how it went. */
+const copyPath = (path: string, kind: 'full' | 'relative') => {
+  const here = local();
 
-  return i < 0 ? '' : path.slice(i + 1);
+  return copyTreePath(path, kind, {
+    writeText: text => navigator.clipboard.writeText(text),
+    fullPath: here ? p => here.filePath(p) : undefined,
+    notify,
+  });
 };
 
 /**
@@ -860,10 +865,8 @@ export function ProjectTree({
               }
               onNewFile={() => startNew('new-file', newDir)}
               onNewFolder={() => startNew('new-folder', newDir)}
-              onCopyPath={() => navigator.clipboard.writeText(path)}
-              onCopyRelativePath={() =>
-                navigator.clipboard.writeText(relOf(path))
-              }
+              onCopyPath={() => void copyPath(path, 'full')}
+              onCopyRelativePath={() => void copyPath(path, 'relative')}
               onReveal={() =>
                 local()
                   ?.openFile(path, 'reveal')
@@ -1046,7 +1049,7 @@ export function ProjectTree({
             onNewFile={() => startNew('new-file', rootDir)}
             onNewFolder={() => startNew('new-folder', rootDir)}
             onCopyPath={
-              rootDir ? () => navigator.clipboard.writeText(rootDir) : undefined
+              rootDir ? () => void copyPath(rootDir, 'full') : undefined
             }
             onReveal={
               rootDir

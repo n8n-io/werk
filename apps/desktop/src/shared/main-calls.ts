@@ -43,6 +43,8 @@ export const MAIN_CALLS = [
   'updateInstall',
   'fullDiskAccessStatus',
   'openFullDiskAccessSettings',
+  'keepAwake',
+  'setKeepAwake',
   'accountStatus',
   'accountSignIn',
   'accountSignOut',

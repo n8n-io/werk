@@ -211,6 +211,13 @@ const FIND_MAX = 1000;
 
 const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
 
+/**
+ * When the desktop app stops the computer from going to sleep on its own: never, while an agent is working (a turn is
+ * running in some thread), or for as long as the app runs. The screen still turns off and locks either way.
+ */
+export const KeepAwakeMode = z.enum(['off', 'agents', 'always']);
+export type KeepAwakeMode = z.infer<typeof KeepAwakeMode>;
+
 /** macOS / OS microphone permission status for realtime voice control. */
 export type VoiceMicStatus =
   | 'granted'
@@ -1039,6 +1046,10 @@ export const invokes = {
   fullDiskAccessStatus: returns<boolean>()(none),
   /** macOS only: opens System Settings to Privacy & Security > Full Disk Access. */
   openFullDiskAccessSettings: returns()(none),
+  /** When this computer is kept from sleeping, and whether it is right now. */
+  keepAwake: returns<KeepAwakeState>()(none),
+  /** Chooses when this computer is kept from sleeping; saved on this computer only. */
+  setKeepAwake: returns<KeepAwakeState>()(z.tuple([KeepAwakeMode])),
   /** TCP ports in LISTEN state on this machine, for the checkout's Ports tab. */
   listPorts: returns<ListeningPort[]>()(z.tuple([Place])),
   /** Sends SIGTERM to a port's process; refused unless the host still sees it listening and owned by the place. */
@@ -1305,6 +1316,8 @@ export interface Pushes {
   findEditor: FindEditorCommand;
   /** An update check started, found something, made progress, finished downloading or failed. */
   updateChanged: UpdateState;
+  /** The keep-awake choice changed, or the computer started or stopped being kept awake. */
+  keepAwakeChanged: KeepAwakeState;
   /** A theme in the themes folder was added, edited or removed; theme lists should fetch again. */
   themesChanged: null;
   /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
@@ -1365,6 +1378,13 @@ export interface UpdateState {
   error?: string;
   /** The latest published releases, newest first (at most 5); refreshed on every check. Absent until fetched. */
   releases?: ReleaseInfo[];
+}
+
+/** When the desktop app keeps this computer from sleeping (`KeepAwakeMode`), and whether it's doing so now. */
+export interface KeepAwakeState {
+  mode: KeepAwakeMode;
+  /** Kept awake right now: the mode is `always`, or it's `agents` and an agent is working. */
+  active: boolean;
 }
 
 /** A published release of the app and its notes (Markdown). */

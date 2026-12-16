@@ -48,6 +48,11 @@ export interface DesktopShell {
    * (`AppContext.windowFocus`) instead of asked for.
    */
   notify?(note: {title: string; body: string; threadId?: string}): void;
+  /**
+   * Whether any agent is working: a turn is running in some thread, not waiting on the user. Said each time it changes,
+   * and `false` when the host stops, so the desktop can keep the computer awake meanwhile if the user asked it to.
+   */
+  agentsWorking?(working: boolean): void;
   /** Opens a file in the default web browser, whatever app its type would normally open in. */
   openInBrowser(path: string): Promise<void>;
   /** Draws a page in a hidden window and runs a check in it, so a canvas is checked before the user sees it. */

@@ -9,7 +9,7 @@ import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
 
 import type {AppContext} from '../src/app-context.ts';
 import {botGate} from '../src/bots/bot-gate.ts';
-import {composeBots} from '../src/composition/bots.ts';
+import {botForThread, composeBots} from '../src/composition/bots.ts';
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
 import {applySettings} from '../src/settings-apply.ts';
 import {SettingsStore} from '../src/stores/settings-store.ts';
@@ -318,6 +318,86 @@ test('bot policy changes from the composer propagate to active spawned child thr
     appliedTo.toSorted(),
     [bot.threadId, activeChild.id].toSorted(),
   );
+});
+
+test('hidden threads follow their owner even without a parent link; visible and archived threads keep their apps', async () => {
+  const s = await setup();
+  const bot = s.bots.save(null, s.baseInput);
+  const project = s.userProject.id;
+  const child = (title: string, privateTo?: string) =>
+    s.store.createThread(project, title, s.modelId, undefined, 'local', {
+      ...(privateTo ? {privateTo} : {startedBy: bot.threadId}),
+      policy: 'ask',
+      mcpServers: ['linear'],
+    });
+
+  const hidden = child('Hidden', bot.id);
+  const archived = child('Archived', bot.id);
+  const visible = child('Visible');
+  s.store.updateThread(archived.id, {archivedAt: Date.now()});
+
+  const owner = () => botForThread(s.ctx, project, hidden.id);
+  assert.equal(botForThread(s.ctx, project, visible.id), undefined);
+  const rule = {
+    decision: 'deny',
+    match: {kind: 'mcp', server: 'slack', tool: 'send'},
+  } as const;
+
+  s.bots.remember(bot.id, [rule]);
+  assert.deepEqual(owner()?.rules, [rule]);
+
+  const gate = botGate(s.ctx, owner);
+  const write = () =>
+    gate.gate?.(
+      {} as never,
+      {
+        decision: 'allow',
+        readOnly: false,
+        action: {kind: 'mcp', server: 'slack', tool: 'send', input: {}},
+      } as never,
+    );
+
+  s.bots.save(bot.id, {...s.baseInput, access: {slack: 'read'}});
+  assert.equal((await write())?.decision, 'deny');
+  assert.ok(s.invalidate.mock.calls.some(c => c.arguments[0] === hidden.id));
+  s.invalidate.mock.resetCalls();
+  s.bots.save(bot.id, {
+    ...s.baseInput,
+    access: {slack: 'read'},
+    mcpServers: [],
+  });
+
+  assert.deepEqual(s.store.thread(hidden.id)?.mcpServers, []);
+
+  for (const id of [archived.id, visible.id]) {
+    assert.deepEqual(s.store.thread(id)?.mcpServers, ['linear']);
+    assert.ok(!s.invalidate.mock.calls.some(c => c.arguments[0] === id));
+  }
+
+  assert.ok(s.invalidate.mock.calls.some(c => c.arguments[0] === hidden.id));
+
+  applySettings(s.ctx, {
+    type: 'settings.setThreadAccess',
+    threadId: bot.threadId,
+    policy: 'read-only',
+  });
+
+  assert.equal(s.store.thread(hidden.id)?.policy, 'read-only');
+  assert.ok(s.applyPolicy.mock.calls.some(c => c.arguments[0] === hidden.id));
+  assert.equal(s.store.thread(archived.id)?.policy, 'ask');
+
+  s.invalidate.mock.resetCalls();
+  s.bots.delete(bot.id);
+
+  for (const id of [hidden.id, archived.id]) {
+    assert.equal(s.store.thread(id)?.privateTo, undefined);
+    assert.equal(s.store.thread(id)?.mcpServers, undefined);
+    assert.ok(s.invalidate.mock.calls.some(c => c.arguments[0] === id));
+  }
+
+  assert.deepEqual(s.store.thread(visible.id)?.mcpServers, ['linear']);
+  assert.equal(owner(), undefined);
+  assert.equal((await write())?.decision, 'allow');
 });
 
 test('per-app botGate read and ask controls stay intact when bot policy is synced to yolo', async () => {

@@ -202,6 +202,8 @@ export class ServerProcess {
     if (this.child !== child) return;
     this.child = undefined;
     this.peer = undefined;
+    // Its agents stopped with it, whether it was told to stop or crashed; a replacement says when its own start.
+    this.bridge.shell.agentsWorking?.(false);
     if (this.stopping || !this.config) return;
 
     const ran = Date.now() - this.startedAt;
@@ -251,6 +253,10 @@ export class ServerProcess {
         this.bridge.shell.notify?.(
           payload as Parameters<NonNullable<DesktopShell['notify']>>[0],
         );
+
+        return;
+      case 'agentsWorking':
+        this.bridge.shell.agentsWorking?.(payload === true);
 
         return;
       case 'closePlace':

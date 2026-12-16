@@ -8,6 +8,8 @@ import type {MemoryScope} from '@n8n-loop/protocol';
 
 import {openStorage} from '../../src/data/pg/open-storage';
 import {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
+import type {Sql} from '../../src/data/pg/sql';
+import {runMemorySql} from '../../src/memory/memory-sql-tool';
 import {JsonMemoryStore} from '../../src/stores/memory-store';
 
 const userScope: MemoryScope = {kind: 'user'};
@@ -183,6 +185,72 @@ test('PgThreadLog indexes messages with FTS, supports strict + OR fallback, and 
     // Simulate pre-migration rows by clearing search_text and verifying backfillSearchText restores it
     const updatedCount = await storage.threadLog.backfillSearchText!();
     assert.equal(updatedCount, 0); // already populated on write
+
+    await storage.close();
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('PgThreadLog saves, queries and searches a thread whose tool output has NUL bytes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-pg-nul-'));
+
+  try {
+    const {storage} = await openStorage(dir, true);
+    const pg = storage as unknown as {sql: Sql; accountId: string};
+
+    await pg.sql.query(
+      `insert into records (account_id, kind, id, rev, pos, data)
+       values ($1, 'threads', 't-nul', 1, 1, $2::json)`,
+      [pg.accountId, JSON.stringify({id: 't-nul', visibility: 'org'})],
+    );
+
+    // `git ls-files -z` separates paths with NUL.
+    const listing = (paths: string) => [
+      {role: 'user' as const, content: 'List the tracked files'},
+      {
+        role: 'tool' as const,
+        content: [
+          {
+            type: 'tool-result' as const,
+            toolCallId: 'call-1',
+            toolName: 'bash',
+            output: {type: 'text' as const, value: paths},
+          },
+        ],
+      },
+    ];
+
+    await storage.threadLog.write('t-nul', {
+      events: [],
+      history: listing('webhook-ingestor.ts\0billing-footer.ts\0'),
+    });
+
+    // `query_memory` reads each message's role out of its saved body.
+    const {rows} = await runMemorySql(
+      {sql: pg.sql, accountId: pg.accountId, visibilities: ['org']},
+      "select role from events where container_id = 't-nul' order by seq",
+    );
+
+    assert.deepEqual(
+      rows.map(r => r.role),
+      ['user', 'tool'],
+    );
+
+    assert.deepEqual(
+      (await storage.threadLog.read('t-nul')).history,
+      listing('webhook-ingestor.ts\uFFFDbilling-footer.ts\uFFFD'),
+      'NUL is saved as U+FFFD',
+    );
+
+    // NUL separates the paths like whitespace, so each is found on its own.
+    assert.ok(storage.threadLog.search);
+    const hits = await storage.threadLog.search({query: 'billing-footer.ts'});
+
+    assert.deepEqual(
+      hits.map(h => h.threadId),
+      ['t-nul'],
+    );
 
     await storage.close();
   } finally {
