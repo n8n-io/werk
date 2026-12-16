@@ -12,7 +12,7 @@ import {PortsPanel} from '@/features/ports/ports-panel';
 import {ScriptsPanel} from '@/features/scripts/scripts-panel';
 import {SchedulesPanel} from '@/features/threads/schedules-panel';
 
-import type {BarPosition, PanelTab} from './panel-state';
+import type {BarPosition, PanelDock, PanelTab} from './panel-state';
 import {PanelTabs} from './right-panel';
 
 type SourceControlProps = ComponentProps<typeof SourceControl>;
@@ -27,6 +27,8 @@ export interface UseRightPanelOptions {
   panelBadges: Partial<Record<PanelTab, number>>;
   barPosition: BarPosition;
   setBarPosition: (position: BarPosition) => void;
+  panelDock: PanelDock;
+  setPanelDock: (dock: PanelDock) => void;
   workspaceGitKnown: boolean;
   workspaceHasGit: boolean;
   revealForExplorer: {path: string; open?: boolean; n: number} | null;
@@ -75,6 +77,8 @@ export function useRightPanel(opts: UseRightPanelOptions) {
     panelBadges,
     barPosition,
     setBarPosition,
+    panelDock,
+    setPanelDock,
     workspaceGitKnown,
     workspaceHasGit,
     revealForExplorer,
@@ -252,6 +256,8 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           badges={panelBadges}
           position={barPosition}
           onPosition={setBarPosition}
+          dock={panelDock}
+          onDock={setPanelDock}
         />
       ),
     [
@@ -261,6 +267,8 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       shownPanelTabs,
       panelBadges,
       setBarPosition,
+      panelDock,
+      setPanelDock,
     ],
   );
 
@@ -274,6 +282,8 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           badges={panelBadges}
           position={barPosition}
           onPosition={setBarPosition}
+          dock={panelDock}
+          onDock={setPanelDock}
         />
       ),
     [
@@ -283,6 +293,8 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       shownPanelTabs,
       panelBadges,
       setBarPosition,
+      panelDock,
+      setPanelDock,
     ],
   );
 

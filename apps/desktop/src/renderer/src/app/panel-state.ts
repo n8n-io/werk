@@ -48,5 +48,28 @@ export type BotPanelTab = (typeof BOT_PANEL_TABS)[number];
 export const BAR_POSITIONS = ['top', 'side'] as const;
 export type BarPosition = (typeof BAR_POSITIONS)[number];
 
+/** Where the panel sits: on the page's right, or across its bottom (for tall, narrow windows such as a vertical monitor). */
+export const PANEL_DOCKS = ['right', 'bottom'] as const;
+export type PanelDock = (typeof PANEL_DOCKS)[number];
+
 /** The panel's width, kept across launches, with the same limits as the left sidebar. */
 export const usePanelWidth = () => useSidebarWidth({key: 'rokura.panel.width'});
+
+/** The bottom panel's height limits; its default is the shortest. */
+export const PANEL_MIN_HEIGHT = 240;
+export const PANEL_MAX_HEIGHT = 1200;
+
+/** The narrowest the panes above a bottom panel get before the panel gives way. */
+export const PANES_MIN_HEIGHT = 200;
+
+/** The bottom panel's height, kept apart from its width on the right, so switching back and forth keeps both. */
+export const usePanelHeight = (): ReturnType<typeof useSidebarWidth> =>
+  useSidebarWidth({
+    key: 'rokura.panel.height',
+    min: PANEL_MIN_HEIGHT,
+    max: PANEL_MAX_HEIGHT,
+  });
+
+/** The bottom panel's height to draw: the stored height, lowered so the panes above it keep room in `areaHeight`. */
+export const fitPanelHeight = (height: number, areaHeight: number): number =>
+  Math.max(PANEL_MIN_HEIGHT, Math.min(height, areaHeight - PANES_MIN_HEIGHT));
