@@ -27,7 +27,18 @@ jobs:
         run: node -p "require('node:path').dirname(require('@vscode/ripgrep').rgPath)" >> "$GITHUB_PATH"
       - run: pnpm lint
       - run: pnpm boundaries
-      - run: pnpm turbo run typecheck test build
+      - name: Measure macOS checks
+        run: |
+          node -p '[require("os").availableParallelism(), require("os").totalmem()]'
+          top -l 0 -s 2 -n 0 -F > "$RUNNER_TEMP/loop-top" &
+          monitor=$!
+          (while true; do
+            ps -axo rss=,comm= | awk '$NF ~ /(^|\/)(node|turbo|esbuild|postgres)$/ {rss += $1} END {print "Tool RSS KiB", rss}'
+            sleep 2
+          done) &
+          sampler=$!
+          trap 'kill "$monitor" "$sampler" || true; grep -E "CPU usage:|PhysMem:" "$RUNNER_TEMP/loop-top"' EXIT
+          pnpm turbo run typecheck test build
 
   cli-package:
     runs-on: blacksmith-2vcpu-bmi-node
@@ -64,11 +75,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           workspace: '@n8n-loop/server'
-      # Node defaults to one worker on two CPUs. The suites use separate schemas.
+      # Migration 9 replaces shared memory_api views even when the test schemas differ.
       - name: Storage contract and multi-host tests against Postgres
         env: &postgres-env
           LOOP_TEST_PG_URL: postgres://loop:loop@127.0.0.1:5432/loop
-        run: pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=2 test/storage-contract.test.ts test/pg-multi-host.test.ts
+        run: pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/storage-contract.test.ts test/pg-multi-host.test.ts
       - name: Server tests against Postgres
         env: *postgres-env
         run: pnpm --filter @n8n-loop/server test
