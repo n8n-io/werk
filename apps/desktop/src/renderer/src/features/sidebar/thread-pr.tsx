@@ -34,8 +34,8 @@ function prLayout(inline: boolean, changes: boolean, failed: boolean) {
     draft: changes && failed ? 'hidden @[205px]:inline' : '',
     icon: 'hidden shrink-0 @[260px]:block',
     requested: failed
-      ? 'sr-only @[260px]:not-sr-only'
-      : 'sr-only @[170px]:not-sr-only',
+      ? 'sr-only @[260px]:not-sr-only @[260px]:whitespace-nowrap'
+      : 'sr-only @[170px]:not-sr-only @[170px]:whitespace-nowrap',
   };
 }
 
