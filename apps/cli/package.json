@@ -22,6 +22,7 @@
   },
   "devDependencies": {
     "@n8n-loop/config": "workspace:*",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.3"
   }
 }

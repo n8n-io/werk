@@ -14,7 +14,7 @@ import {test, type TestContext} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 
-import {readZip} from '../../../packages/host/src/thread-bundle/zip.ts';
+import {unzipSync} from 'fflate';
 
 const token = 'fixture-secret-729c33';
 const lookup = {lookup: {access: 'read', required: true}};
@@ -319,7 +319,7 @@ test('read-only MCP lookup reaches the model and exported session, with usage bu
   assert.equal(f.requests.length, 2);
   assert.ok(result.usage.costUsd > 0);
   assert.deepEqual(result.artifacts, {session: f.session, usage: f.usage});
-  const files = readZip(readFileSync(f.session));
+  const files = new Map(Object.entries(unzipSync(readFileSync(f.session))));
   assert.deepEqual(
     JSON.parse(Buffer.from(files.get('context/runtime.json')!).toString()).mcp,
     [],
