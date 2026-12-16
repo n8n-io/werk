@@ -72,6 +72,7 @@ import {
 } from '@/features/sidebar';
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {notify} from '@/lib/notify';
 import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
@@ -120,17 +121,31 @@ const MENU_LABEL = {
   fetch: 'Fetch',
 } as const;
 
-/** Copies the file's path as the host's filesystem sees it; falls back to the git-relative path when that's unknown. */
+/**
+ * Copies the file's full path on this computer; falls back to the git-relative path when that's unknown (a host that
+ * isn't this computer). Not `findFile`: its `folder` is the folder's name, not where it is.
+ */
 async function copyPath(path: string) {
-  const found = await host.findFile(path).catch(() => null);
-  await navigator.clipboard.writeText(
-    found ? `${found.folder}/${found.relative}` : path,
-  );
+  const full = await localHost()
+    ?.filePath(path)
+    .catch(() => null);
+
+  await copyText(full ?? path, 'path');
 }
 
 /** Copies the file's path relative to the repo, which is what every row already keys off. */
 function copyRelativePath(path: string) {
-  void navigator.clipboard.writeText(path);
+  void copyText(path, 'relative path');
+}
+
+/** Puts `text` on the clipboard and says how it went, since a menu click shows nothing else. */
+async function copyText(text: string, what: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    notify(`Copied ${what}`);
+  } catch (err) {
+    notify(`Couldn't copy ${what}: ${ipcErrorMessage(err)}`, 'error');
+  }
 }
 
 function splitPath(path: string) {
