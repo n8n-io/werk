@@ -409,6 +409,14 @@ describe('TodoService', () => {
               completed: false,
               updatedAt: 1,
             },
+            {
+              externalId: '11',
+              key: '#11',
+              url: 'https://github.com/acme/closed-repo/pull/11',
+              title: 'Closed elsewhere',
+              completed: false,
+              updatedAt: 1,
+            },
           ],
         },
         overlays: {
@@ -420,6 +428,7 @@ describe('TodoService', () => {
             checklist: [{id: 'c1', text: 'Check tests', done: true}],
           },
           'github:11': {
+            dismissed: true,
             plannedFor: 'tomorrow',
           },
         },
@@ -451,11 +460,12 @@ describe('TodoService', () => {
     assert.equal(otherTen.linkedThreadId, null);
     assert.equal(otherTen.plannedFor, null);
 
-    // Unique number without a cached entry still migrates cleanly.
+    // URL mismatch for #11 does not attach to n8n-io/n8n-docs#11 even though it is the only #11.
     assert.ok(teamReview);
-    assert.equal(teamReview.plannedFor, 'tomorrow');
+    assert.equal(teamReview.dismissed, false);
+    assert.equal(teamReview.plannedFor, null);
 
-    // Old github:<number> keys are removed from persisted state.
+    // Both migrated and unmatched legacy github:<number> keys are removed from persisted state.
     const saved = JSON.parse(
       (await ctx.storage.documents.read('todos.json')) ?? '{}',
     ) as {overlays: Record<string, unknown>};
@@ -463,7 +473,16 @@ describe('TodoService', () => {
     assert.equal(saved.overlays['github:10'], undefined);
     assert.equal(saved.overlays['github:11'], undefined);
     assert.ok(saved.overlays['github:101']);
-    assert.ok(saved.overlays['github:102']);
+    assert.equal(saved.overlays['github:102'], undefined);
+
+    // A subsequent sync does not re-run migration or attach any overlay to #11.
+    await svc.sync('github');
+    const teamReviewAfter = svc
+      .snapshot()
+      .tasks.find(t => t.id === 'github:102');
+
+    assert.equal(teamReviewAfter?.dismissed, false);
+    assert.equal(teamReviewAfter?.plannedFor, null);
   });
 
   it('runs a task in Loop, locks inline workspace switching, and supports move/new-thread/unlink', async () => {

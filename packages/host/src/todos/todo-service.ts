@@ -366,16 +366,19 @@ export class TodoService {
   }
 
   /**
-   * Earlier builds keyed GitHub tasks by issue/PR number (`github:10`) instead of GitHub's
-   * global id (`github:2345678901`). On sync, move any legacy `github:<number>` overlay to
-   * the matching synced item so saved thread links, dismissals and plans survive upgrade.
+   * Earlier builds keyed GitHub tasks by issue/PR number (`github:10`, with `key: '#10'`)
+   * instead of GitHub's global id. On the first sync after upgrade (while the previous cache
+   * still holds legacy records), move each matching `github:<number>` overlay to the new id
+   * and drop unmatched legacy overlays so they cannot attach to an unrelated item later.
    */
   private migrateGithubOverlays(
     prevCache: RemoteTodoRecord[],
     nextItems: RemoteTodoRecord[],
   ): void {
+    const legacyPrev = prevCache.filter(r => r.key === `#${r.externalId}`);
+    if (legacyPrev.length === 0) return;
+
     const newIds = new Set(nextItems.map(r => r.externalId));
-    const prevByExternalId = new Map(prevCache.map(r => [r.externalId, r]));
 
     // Group synced items by their bare issue/PR number (`owner/repo#10` -> `10`).
     const byNumber = new Map<string, RemoteTodoRecord[]>();
@@ -389,23 +392,26 @@ export class TodoService {
       else byNumber.set(num, [item]);
     }
 
-    for (const [num, candidates] of byNumber) {
+    for (const prev of legacyPrev) {
+      const num = prev.externalId;
       if (newIds.has(num)) continue;
       const oldId = remoteTaskId('github', num);
       const overlay = this.data.overlays[oldId];
       if (!overlay) continue;
 
-      const prevUrl = prevByExternalId.get(num)?.url;
-      const match =
-        (prevUrl ? candidates.find(c => c.url === prevUrl) : undefined) ??
-        (candidates.length === 1 ? candidates[0] : undefined);
+      const candidates = byNumber.get(num) ?? [];
+      const match = prev.url
+        ? candidates.find(c => c.url === prev.url)
+        : candidates.length === 1
+          ? candidates[0]
+          : undefined;
 
-      if (!match) continue;
+      if (match) {
+        const nextId = remoteTaskId('github', match.externalId);
 
-      const nextId = remoteTaskId('github', match.externalId);
-
-      if (!this.data.overlays[nextId]) {
-        this.data.overlays[nextId] = overlay;
+        if (!this.data.overlays[nextId]) {
+          this.data.overlays[nextId] = overlay;
+        }
       }
 
       delete this.data.overlays[oldId];
