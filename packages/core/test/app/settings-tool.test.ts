@@ -188,6 +188,7 @@ function memoryHost() {
     turnHistoryMB: 50,
     maxSteps: 200,
     maxImages: 50,
+    botTeamMaxDepth: 4,
     theme: 'n8n',
     telemetryEnabled: true,
     daytona: {

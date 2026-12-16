@@ -38,6 +38,7 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
 
   return Bots.open({
     documents: ctx.storage.documents,
+    maxDepth: () => settings.botTeamMaxDepth,
     makePlace: ({id, name, input}) => {
       const folder = botFolder(env.dataDir, id);
       mkdirSync(folder, {recursive: true});
@@ -217,6 +218,9 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
       return (
         t && {title: t.title, ...(t.startedBy && {startedBy: t.startedBy})}
       );
+    },
+    invalidateThreads: threadIds => {
+      for (const threadId of threadIds) ctx.threads.invalidate(threadId);
     },
     changed: () => {
       ctx.events.push('botsChanged', null);

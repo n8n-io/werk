@@ -1,7 +1,12 @@
 import {z} from 'zod';
 
 import {PermissionRule} from '../permissions.ts';
-import {ApprovalPolicy} from '../settings.ts';
+import {
+  ApprovalPolicy,
+  DEFAULT_BOT_TEAM_MAX_DEPTH,
+  MAX_BOT_TEAM_MAX_DEPTH,
+  MIN_BOT_TEAM_MAX_DEPTH,
+} from '../settings.ts';
 import {Id, ProjectIconInput} from './inputs.ts';
 import {leastUsed} from './project-icons.ts';
 import {Schedule} from './schedule.ts';
@@ -52,6 +57,15 @@ export const accessIn = (
 ): BotAccess => access?.[app] ?? (app === BROWSER_APP ? 'auto' : 'ask');
 
 export const MAX_BOT_RULES = 200;
+
+export {
+  DEFAULT_BOT_TEAM_MAX_DEPTH,
+  MAX_BOT_TEAM_MAX_DEPTH,
+  MIN_BOT_TEAM_MAX_DEPTH,
+};
+
+/** Default maximum 0-based nesting depth for bot teams: 0 = top-level, 1 = level 1, ..., 3 = level 3 (4 levels total). */
+export const MAX_BOT_DEPTH = DEFAULT_BOT_TEAM_MAX_DEPTH - 1;
 
 /** The tool a bot hands work to another bot with. */
 export const MESSAGE_BOT = 'message_bot';
@@ -192,6 +206,11 @@ export const BotInput = z.object({
   /** What it does when something happens, e.g. a thread failing. Absent on bots made before triggers: none. */
   triggers: z.array(BotTriggerInput).max(20).optional(),
   /**
+   * The manager bot this bot reports to, by id. On create, absent or null makes a top-level bot. On update, absent
+   * keeps the current manager, while null moves the bot to the top level.
+   */
+  parentId: Id.nullable().optional(),
+  /**
    * It may make other bots when its job calls for one, without the user asking in that message. Without it, it makes
    * one only when the user asks for it, and always on a card.
    */
@@ -210,7 +229,7 @@ export interface BotRoutine extends Omit<BotRoutineInput, 'id'> {
 
 export interface Bot extends Omit<
   BotInput,
-  'icon' | 'face' | 'routines' | 'triggers'
+  'icon' | 'face' | 'routines' | 'triggers' | 'parentId'
 > {
   id: string;
   /** Its own place: a project on a folder of its own, hidden from the project lists. */
@@ -223,6 +242,8 @@ export interface Bot extends Omit<
   routines: BotRoutine[];
   /** Absent on a bot made before triggers, or one without any. */
   triggers?: BotTrigger[];
+  /** The manager bot this bot reports to, by id; absent for a top-level bot. */
+  parentId?: string;
   createdAt: number;
   updatedAt: number;
 }

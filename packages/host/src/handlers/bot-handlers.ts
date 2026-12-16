@@ -12,6 +12,7 @@ type BotHandlers = Pick<
   | 'listBots'
   | 'saveBot'
   | 'deleteBot'
+  | 'moveBot'
   | 'muteBot'
   | 'runBotRoutine'
   | 'draftBot'
@@ -42,6 +43,7 @@ export function botHandlers(
       return bot;
     },
     deleteBot: id => ctx.bots.delete(id),
+    moveBot: (id, index, parentId) => ctx.bots.move(id, index, parentId),
     muteBot: (id, muted) => ctx.bots.setMuted(id, muted),
     runBotRoutine: (botId, routineId) => {
       ctx.telemetry.track('routine_triggered', {trigger_type: 'schedule'});

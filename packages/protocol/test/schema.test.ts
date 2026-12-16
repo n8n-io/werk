@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import {BotInput} from '../src/host-api/bots.ts';
+import {SettingsUpdate} from '../src/host-api/inputs.ts';
+import {invokes} from '../src/host-api/ipc.ts';
 import {
   AdapterId,
   APP_TOOLS,
@@ -8,12 +11,15 @@ import {
   ClientMsg,
   clipDisplayText,
   CoreEvent,
+  DEFAULT_BOT_TEAM_MAX_DEPTH,
   describeProposal,
   displayText,
+  MAX_BOT_TEAM_MAX_DEPTH,
   McpCatalog,
   McpCatalogEntry,
   mcpCatalogInfo,
   mcpSecretRefs,
+  MIN_BOT_TEAM_MAX_DEPTH,
   PendingAction,
   toolCallSubject,
 } from '../src/index.ts';
@@ -332,4 +338,60 @@ test('displayText trims overly long labels with an ellipsis instead of rejecting
   const withEmoji = `abcd🚀efgh`;
   const clipped = clipDisplayText(withEmoji, 6);
   assert.equal(clipped, 'abcd…');
+});
+
+test('moveBot accepts flat and sibling indices, including explicit root moves', () => {
+  const {args} = invokes.moveBot;
+
+  for (const input of [
+    ['bot', 0],
+    ['bot', 1, null],
+    ['bot', 2, 'manager'],
+  ]) {
+    assert.deepEqual(args.parse(input), input);
+  }
+
+  assert.equal(args.safeParse(['bot', -1]).success, false);
+  assert.equal(args.safeParse(['bot', 1.5]).success, false);
+  assert.equal(args.safeParse(['bot', 0, '']).success, false);
+});
+
+test('SettingsUpdate validates botTeamMaxDepth bounds', () => {
+  assert.equal(DEFAULT_BOT_TEAM_MAX_DEPTH, 4);
+  assert.equal(
+    SettingsUpdate.parse({botTeamMaxDepth: MIN_BOT_TEAM_MAX_DEPTH})
+      .botTeamMaxDepth,
+    MIN_BOT_TEAM_MAX_DEPTH,
+  );
+
+  assert.equal(
+    SettingsUpdate.parse({botTeamMaxDepth: MAX_BOT_TEAM_MAX_DEPTH})
+      .botTeamMaxDepth,
+    MAX_BOT_TEAM_MAX_DEPTH,
+  );
+
+  assert.throws(() =>
+    SettingsUpdate.parse({botTeamMaxDepth: MIN_BOT_TEAM_MAX_DEPTH - 1}),
+  );
+
+  assert.throws(() =>
+    SettingsUpdate.parse({botTeamMaxDepth: MAX_BOT_TEAM_MAX_DEPTH + 1}),
+  );
+
+  assert.throws(() => SettingsUpdate.parse({botTeamMaxDepth: 2.5}));
+});
+
+test('BotInput distinguishes omitted parentId from explicit null', () => {
+  const base = {
+    name: 'Helper',
+    job: 'Helps out.',
+    mcpServers: [],
+    policy: 'ask' as const,
+    routines: [],
+  };
+
+  assert.equal(BotInput.parse(base).parentId, undefined);
+  assert.equal(BotInput.parse({...base, parentId: 'mgr-1'}).parentId, 'mgr-1');
+  assert.equal(BotInput.parse({...base, parentId: null}).parentId, null);
+  assert.equal(BotInput.safeParse({...base, parentId: ''}).success, false);
 });

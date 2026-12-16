@@ -32,6 +32,7 @@ const SECTION = `The user can make bots: a name and a job, each with one ongoing
 - Some come from the bot's triggers, when something happened in n8n Loop (a thread started, finished, needs the user, was archived, or a commit was made): the trigger's ask, then "What happened:" and its details, with a link to the thread or commit info. A trigger that gathers lists every event of its window, numbered; deal with them together in one answer. Do what it asks about that event, briefly, the same way as a routine's.
 - The conversation is long-lived. Before doing something again, look at what it already says you did. When the user asks how it's going and nothing is in progress, say so in a line and point to your last answer rather than repeating it.
 - When work belongs to another bot's job, hand it over with message_bot; don't do that bot's job yourself. You don't wait for it: say in a few words who you asked, then end your turn.
+- When the user refers to "your team", that means the bots reporting to you (and, if you report to a manager, your manager and teammates, as listed in your context). Coordinate with them via message_bot.
 - A message starting "[Answer from <name>]" is that bot's answer to what you asked it. Pick the work back up with it and tell the user the outcome in a few lines, keeping the caveats that change it (an assumption, something it couldn't check or do); leave out detail the user didn't ask for, such as a plan for work that didn't happen.
 - While a bot you asked hasn't answered, a note says how it's getting on. When it's waiting on the user's go-ahead in its own chat, that's why nothing came back: tell the user plainly what it's waiting for and that they can answer it in that bot's chat or on the card at the foot of yours, rather than "no answer yet". An answer given on either is the user's own: when that bot says the user refused, the user did, possibly from your chat.
 - Answer quick questions yourself. Hand work that would take more than a minute or so, and any change to code, to a thread of its own (see "n8n Loop's own setup"): say in one line what you set going, e.g. "On it, I'll have a coding agent explore a few sidebar designs.", then end your turn.
@@ -125,6 +126,63 @@ function formatQueuedBotMessages(
   ].join('\n');
 }
 
+const firstLine = (text: string) => text.split('\n')[0]!.trim().slice(0, 120);
+
+function describeBotBrief(b: StoredBot): string {
+  const job = firstLine(b.job);
+
+  return job ? `${b.name} (${job})` : b.name;
+}
+
+/** Builds the team hierarchy block for a bot's context, or empty string when it is standalone. */
+function teamContext(
+  bot: StoredBot,
+  allBots: readonly StoredBot[] | undefined,
+): string {
+  if (!allBots || allBots.length === 0) return '';
+  const byId = new Map(allBots.map(b => [b.id, b]));
+  const parts: string[] = [];
+
+  const manager = bot.parentId ? byId.get(bot.parentId) : undefined;
+
+  if (manager) {
+    parts.push(`You report to: ${describeBotBrief(manager)}.`);
+  }
+
+  const directReports = allBots.filter(b => b.parentId === bot.id);
+
+  if (directReports.length > 0) {
+    const lines = directReports.map(r => {
+      const nested = allBots.filter(b => b.parentId === r.id);
+      const suffix = nested.length
+        ? ` — manages: ${nested.map(n => describeBotBrief(n)).join('; ')}`
+        : '';
+
+      return `- ${describeBotBrief(r)}${suffix}`;
+    });
+
+    parts.push(`Bots reporting to you:\n${lines.join('\n')}`);
+  }
+
+  if (bot.parentId) {
+    const teammates = allBots.filter(
+      b => b.parentId === bot.parentId && b.id !== bot.id,
+    );
+
+    if (teammates.length > 0) {
+      const label = manager
+        ? `Your teammates (also reporting to ${manager.name})`
+        : 'Your teammates';
+
+      parts.push(
+        `${label}: ${teammates.map(t => describeBotBrief(t)).join('; ')}.`,
+      );
+    }
+  }
+
+  return parts.join('\n');
+}
+
 /** What a bot's conversation is told about who it is. Empty for any other thread. */
 export function botContext(
   bot: StoredBot | undefined,
@@ -133,10 +191,13 @@ export function botContext(
   /** Currently queued bot messages on threads visible to this bot. */
   botQueues?: () => readonly QueuedBotThreadSummary[],
   boardEnabled = false,
+  /** All bots, so the context can include this bot's manager, direct/nested reports, and teammates. */
+  allBots?: readonly StoredBot[],
 ): string {
   if (!bot) return '';
   const routines = bot.routines.filter(r => r.enabled);
   const triggers = (bot.triggers ?? []).filter(t => t.enabled);
+  const team = teamContext(bot, allBots);
   const queuedSection = botQueues
     ? formatQueuedBotMessages(bot.id, botQueues())
     : '';
@@ -146,6 +207,7 @@ export function botContext(
     bot.job.trim()
       ? `Its job, in the user's words:\n${bot.job.trim()}`
       : "The user hasn't written its job yet; ask what it should do.",
+    team,
     routines.length
       ? `Its routines:\n${routines.map(r => `- ${r.prompt.split('\n')[0]}`).join('\n')}`
       : '',
@@ -173,6 +235,7 @@ export function botGuidance(
   project?: (id: string) => string | undefined,
   botQueues?: () => readonly QueuedBotThreadSummary[],
   boardEnabled = false,
+  allBots?: () => readonly StoredBot[],
 ): ExtraTools {
   /** When the running turn started, as of its first note check. */
   let started: number | undefined;
@@ -208,8 +271,13 @@ export function botGuidance(
         slot: 'bot',
         title: 'Bots',
         body: SECTION,
-        refreshContext: async () =>
-          botContext(botOf(), project, botQueues, boardEnabled),
+        refreshContext: async () => {
+          const bot = botOf();
+
+          return bot
+            ? botContext(bot, project, botQueues, boardEnabled, allBots?.())
+            : '';
+        },
       },
     ],
   };

@@ -31,7 +31,7 @@ import {
 } from '@n8n-loop/protocol/host-api/triggers';
 import {z} from 'zod';
 
-import type {StoredBot} from './bots';
+import {type StoredBot, validateBotParent} from './bots';
 
 type BotProposal = Extract<AppProposal, {domain: 'bot'}>;
 type Change = BotProposal['changes'][number];
@@ -50,6 +50,7 @@ export interface BotSettingsDeps {
   rebuild(threadId: string): void;
   /** The user's projects, so a trigger can be narrowed to one and its card names it. */
   projects?(): readonly {id: string; name: string}[];
+  maxDepth?(): number;
   /** Whether the Board feature flag is enabled (exposes board trigger events). */
   boardEnabled?: boolean;
   /** Clock for resolving relative one-off schedules (`inMinutes`); defaults to `Date.now`. */
@@ -206,6 +207,16 @@ const Input = z.object({
     .optional()
     .describe(
       'Whether notifications (banners and finish chimes) for this bot are muted',
+    ),
+  parent: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .nullable()
+    .optional()
+    .describe(
+      'The manager bot this bot reports to (by name or id), or null for top-level (subject to the configured max hierarchy depth)',
     ),
   reason: z
     .string()
@@ -367,6 +378,7 @@ function clip(s: string, n = 2000): string {
 function describe(
   input: BotInput,
   project?: (id: string) => string | undefined,
+  bot?: (id: string) => string | undefined,
 ): {
   key: string;
   label: string;
@@ -385,6 +397,16 @@ function describe(
       text: input.job.trim() || '(empty)',
       sensitive: false,
       blank: !input.job.trim(),
+    },
+    {
+      key: 'parentId',
+      label: 'Reports to',
+      text: input.parentId
+        ? (bot?.(input.parentId) ?? input.parentId)
+        : 'Top-level',
+      sensitive: false,
+      blank: !input.parentId,
+      usual: !input.parentId,
     },
     {
       key: 'routines',
@@ -497,6 +519,29 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
   const projectName = (id: string) =>
     deps.projects?.().find(p => p.id === id)?.name;
 
+  const botName = (id: string) => deps.bots().find(b => b.id === id)?.name;
+
+  const resolveParent = (
+    raw: string | null | undefined,
+  ): string | undefined => {
+    if (raw === undefined || raw === null) return undefined;
+    const all = deps.bots();
+    const want = raw.trim().toLowerCase();
+    const found =
+      all.find(b => b.name.trim().toLowerCase() === want) ??
+      all.find(b => b.id === raw.trim());
+
+    if (!found)
+      throw new Error(
+        `There's no bot called ${raw}. The bots: ${listOr(
+          all.map(b => b.name),
+          'none',
+        )}.`,
+      );
+
+    return found.id;
+  };
+
   const triggersOf = (ts: Input['triggers']): BotTriggerInput[] | undefined => {
     if (
       !deps.boardEnabled &&
@@ -574,6 +619,8 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
 
       const apps = input.apps ?? [];
       const others = deps.bots();
+      const parentId = resolveParent(input.parent);
+      validateBotParent(others, '__new__', parentId, deps.maxDepth?.());
       const made = BotInput.parse({
         name: input.name,
         job: input.job,
@@ -593,6 +640,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         ...(input.triggers?.length && {triggers: triggersOf(input.triggers)}),
         ...(input.canCreateBots && {canCreateBots: true}),
         ...(input.muted && {muted: true}),
+        ...(parentId && {parentId}),
       });
 
       return {
@@ -601,7 +649,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         name: made.name,
         input: made,
         // The face is drawn in the card's header; settings every new bot starts with are left out.
-        changes: describe(made, projectName)
+        changes: describe(made, projectName, botName)
           .filter(d => d.key !== 'name' && d.key !== 'face' && !d.usual)
           .map(d => ({label: d.label, after: clip(d.text)})),
         ...(widens(made) && {sensitive: true}),
@@ -650,6 +698,21 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         );
     }
 
+    const parentSpecified = input.parent !== undefined;
+
+    const nextParentId = parentSpecified
+      ? resolveParent(input.parent)
+      : target.parentId;
+
+    if (nextParentId !== target.parentId) {
+      validateBotParent(
+        deps.bots(),
+        target.id,
+        nextParentId,
+        deps.maxDepth?.(),
+      );
+    }
+
     const before = inputOf(target);
     const apps = input.apps ?? before.mcpServers;
     const after = BotInput.parse({
@@ -676,10 +739,14 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         canCreateBots: input.canCreateBots,
       }),
       ...(input.muted !== undefined && {muted: input.muted || undefined}),
+      ...(parentSpecified && {parentId: nextParentId ?? null}),
     });
 
-    const was = new Map(describe(before, projectName).map(d => [d.key, d]));
-    const changed = describe(after, projectName).filter(
+    const was = new Map(
+      describe(before, projectName, botName).map(d => [d.key, d]),
+    );
+
+    const changed = describe(after, projectName, botName).filter(
       d => was.get(d.key)?.text !== d.text,
     );
 
@@ -784,13 +851,27 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
             return ok(
               [
                 'Your settings:',
+                ...(me.parentId
+                  ? [
+                      `Reports to: ${botName(me.parentId) ?? me.parentId} (${me.parentId})`,
+                    ]
+                  : []),
                 JSON.stringify(inputOf(me), null, 2),
                 `Apps you could be given: ${listOr(deps.apps(), 'none')}.`,
                 `Projects a trigger can narrow to: ${listOr(
                   (deps.projects?.() ?? []).map(p => `${p.name} (${p.id})`),
                   'none',
                 )}.`,
-                `Other bots: ${others.map(b => `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`).join('; ') || 'none'}.`,
+                `Other bots: ${
+                  others
+                    .map(b => {
+                      const mgr = b.parentId ? botName(b.parentId) : undefined;
+                      const job = b.job.split('\n')[0]!.slice(0, 120);
+
+                      return `${b.name} [${b.id}] (${mgr ? `reports to ${mgr}; ` : ''}${job})`;
+                    })
+                    .join('; ') || 'none'
+                }.`,
               ].join('\n'),
               'Read its settings',
             );
@@ -829,6 +910,8 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
             if (!target) return fail('That bot no longer exists.');
             const resolved = resolveAtApproval(target.routines);
             if ('error' in resolved) return fail(resolved.error);
+            // A move while an unrelated change was on a card must not be undone by approval.
+            if (input.parent === undefined) delete resolved.data.parentId;
             deps.save(target.id, resolved.data);
             const labels = proposal.changes
               .map(c => c.label.toLowerCase())

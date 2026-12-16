@@ -226,6 +226,11 @@ export const FavoriteModel = z.strictObject({
 });
 export type FavoriteModel = z.infer<typeof FavoriteModel>;
 
+/** Default maximum number of levels in a bot team hierarchy (4 levels: depth 0 to 3). */
+export const DEFAULT_BOT_TEAM_MAX_DEPTH = 4;
+export const MIN_BOT_TEAM_MAX_DEPTH = 1;
+export const MAX_BOT_TEAM_MAX_DEPTH = 10;
+
 /** Rokura's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
@@ -291,6 +296,8 @@ export const SettingsView = z.object({
   maxSteps: z.number(),
   /** The most images and PDFs one request to the model carries; older ones are swapped for a note. */
   maxImages: z.number(),
+  /** The most levels deep a bot team hierarchy can nest (e.g. 4 = top-level + 3 nested levels). */
+  botTeamMaxDepth: z.number(),
   /** Which features still being built are on. */
   featureFlags: FeatureFlags,
   /** The app's theme: `n8n`, or the folder name of one of the user's themes in `~/.n8n-loop/themes`. */

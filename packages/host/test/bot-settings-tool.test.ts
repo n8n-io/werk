@@ -153,6 +153,53 @@ test('a regular thread can inspect, create, and update bots on a card', async ()
   assert.equal(w.saved[1]?.input.job, 'Updated job.');
 });
 
+test('team changes use normal approvals and resolve manager names and ids', async () => {
+  const w = world(bot('a', 'Helper'));
+
+  for (const request of [
+    {...MAKE, parent: 'scout'},
+    {action: 'update', parent: 'b'},
+  ]) {
+    const card = await w.approval(request);
+    assert.ok(
+      card &&
+        card.action.kind === 'app' &&
+        card.action.proposal.domain === 'bot',
+    );
+
+    assert.equal(card.decision, 'ask');
+    const proposal = card.action.proposal;
+    assert.equal(proposal.input.parentId, 'b');
+    assert.ok(
+      proposal.changes.some(
+        c => c.label === 'Reports to' && c.after === 'Scout',
+      ),
+    );
+  }
+
+  await assert.rejects(
+    w.approval({...MAKE, parent: 'Missing'}),
+    /no bot called Missing/,
+  );
+
+  await assert.rejects(
+    w.approval({action: 'update', parent: 'Helper'}),
+    /itself/,
+  );
+
+  const nested = world(bot('a', 'Helper', {parentId: 'b'}));
+  const request = {action: 'update', parent: null};
+  const clear = await nested.approval(request);
+  assert.ok(
+    clear &&
+      clear.action.kind === 'app' &&
+      clear.action.proposal.domain === 'bot',
+  );
+
+  await nested.run(request, clear.action.proposal);
+  assert.equal(nested.saved[0]?.input.parentId, null);
+});
+
 test('a bot cannot update another bot even if it passes bot', async () => {
   const w = world(bot('a', 'Bro Bot', {policy: 'auto'}));
   await assert.rejects(

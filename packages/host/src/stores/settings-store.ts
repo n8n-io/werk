@@ -30,6 +30,7 @@ import {
   type AdapterId,
   type ApprovalPolicy,
   DEFAULT_ARCHIVE_RETENTION_DAYS,
+  DEFAULT_BOT_TEAM_MAX_DEPTH,
   FeatureFlagId,
   type FeatureFlags,
   type MessageWhileRunning,
@@ -142,6 +143,7 @@ interface StoredSettings {
   maxSteps?: number;
   /** Images and PDFs one request to the model may carry; `HARNESS_DEFAULTS.maxImages` when absent. */
   maxImages?: number;
+  botTeamMaxDepth?: number;
   /** The feature flags the user turned on or off; a flag absent here takes the environment's default. */
   featureFlags?: Partial<Record<string, boolean>>;
   /** The picked theme: a user theme's folder name; n8n's own when absent. */
@@ -519,6 +521,10 @@ export class SettingsStore {
     return this.data.maxImages ?? HARNESS_DEFAULTS.maxImages;
   }
 
+  get botTeamMaxDepth(): number {
+    return this.data.botTeamMaxDepth ?? DEFAULT_BOT_TEAM_MAX_DEPTH;
+  }
+
   /** Whether a feature still being built is on: the user's choice, else the environment's default, else off. */
   featureFlag(id: FeatureFlagId): boolean {
     return this.data.featureFlags?.[id] ?? this.flagDefaults?.[id] ?? false;
@@ -767,6 +773,8 @@ export class SettingsStore {
       this.data.turnHistoryMB = u.turnHistoryMB;
     if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
     if (u.maxImages !== undefined) this.data.maxImages = u.maxImages;
+    if (u.botTeamMaxDepth !== undefined)
+      this.data.botTeamMaxDepth = u.botTeamMaxDepth;
     if (u.featureFlags)
       this.data.featureFlags = {...this.data.featureFlags, ...u.featureFlags};
 
@@ -1436,6 +1444,7 @@ export class SettingsStore {
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       maxSteps: this.maxSteps,
       maxImages: this.maxImages,
+      botTeamMaxDepth: this.botTeamMaxDepth,
       featureFlags: this.featureFlags,
       theme: this.theme,
       telemetryEnabled: this.telemetryEnabled,

@@ -405,6 +405,10 @@ export const invokes = {
   saveBot: returns<Bot>()(z.tuple([Id.nullable(), BotInput])),
   /** Deletes a bot, its folder and its conversation. */
   deleteBot: returns()(z.tuple([Id])),
+  /** Move to a flat index, or a sibling index under parentId (null for top-level). */
+  moveBot: returns()(
+    z.tuple([Id, z.number().int().min(0), Id.nullable().optional()]),
+  ),
   /** Mutes or unmutes a bot's notifications (banners and finish chimes). */
   muteBot: returns()(z.tuple([Id, z.boolean()])),
   /** Sends a bot's routine now, whatever its schedule. Throws while the bot is busy. */

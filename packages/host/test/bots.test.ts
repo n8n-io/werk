@@ -43,10 +43,13 @@ const input: BotInput = {
   ],
 };
 
-async function makeBots(now: {t: number}) {
+async function makeBots(now: {t: number}, maxDepth?: () => number) {
   const sent: {threadId: string; message: OutgoingMessage}[] = [];
   let places = 0;
+  const invalidated: string[] = [];
   const bots = await Bots.open({
+    ...(maxDepth && {maxDepth}),
+    invalidateThreads: ids => invalidated.push(...ids),
     documents: new MemoryDocuments(),
     makePlace: () => {
       places++;
@@ -68,8 +71,77 @@ async function makeBots(now: {t: number}) {
     now: () => now.t,
   });
 
-  return {bots, sent};
+  return {bots, sent, invalidated};
 }
+
+test('flat and sibling moves persist, clamping indices and keeping children attached', async () => {
+  const {bots} = await makeBots({t: NINE});
+  const a = bots.save(null, input);
+  const b = bots.save(null, {...input, name: 'B'});
+  const c = bots.save(null, {...input, name: 'C'});
+  const ids = async () => (await bots.view()).bots.map(bot => bot.id);
+  bots.move(c.id, 0);
+  await bots.flush();
+  await bots.reload();
+  assert.deepEqual(await ids(), [c.id, a.id, b.id]);
+  bots.move(b.id, 0, a.id);
+  bots.move(c.id, 0, a.id);
+  assert.deepEqual(await ids(), [a.id, c.id, b.id]);
+  bots.move(c.id, 99, a.id);
+  const d = bots.save(null, {...input, name: 'D'});
+  await bots.flush();
+  await bots.reload();
+  assert.deepEqual(await ids(), [a.id, b.id, c.id, d.id]);
+  assert.equal(bots.ofThread(c.threadId)?.parentId, a.id);
+  bots.move(c.id, 0, null);
+  assert.equal(bots.ofThread(c.threadId)?.parentId, undefined);
+  assert.deepEqual(await ids(), [c.id, a.id, b.id, d.id]);
+  assert.throws(() => bots.move('missing', 0), /not found/);
+});
+
+test('save preserves omitted parents, clears null and validates whole subtrees before moving', async () => {
+  let levels = 3;
+  const {bots} = await makeBots({t: NINE}, () => levels);
+  const a = bots.save(null, input);
+  const b = bots.save(null, {...input, parentId: a.id});
+  const c = bots.save(null, {...input, parentId: b.id});
+  const d = bots.save(null, input);
+  assert.throws(
+    () => bots.save(null, {...input, parentId: 'missing'}),
+    /not found/,
+  );
+
+  assert.throws(() => bots.save(null, {...input, parentId: c.id}), /3 levels/);
+  assert.throws(() => bots.save(a.id, {...input, parentId: c.id}), /cycle/);
+  assert.throws(() => bots.move(a.id, 0, b.id), /cycle/);
+  assert.throws(() => bots.move(a.id, 0, a.id), /itself/);
+  assert.throws(() => bots.move(a.id, 0, d.id), /3 levels/);
+  assert.deepEqual(bots.all(), [a, b, c, d]);
+  levels = 4;
+  bots.move(a.id, 0, d.id);
+  levels = 1;
+  assert.equal(bots.save(c.id, input).parentId, b.id);
+  assert.equal(bots.save(c.id, {...input, parentId: null}).parentId, undefined);
+  assert.throws(() => bots.move(c.id, 0, d.id), /1 level/);
+});
+
+test('deleting a manager promotes only immediate reports and refreshes affected conversations', async () => {
+  const {bots, invalidated} = await makeBots({t: NINE});
+  const a = bots.save(null, input);
+  const b = bots.save(null, {...input, parentId: a.id});
+  const c = bots.save(null, {...input, parentId: b.id});
+  const d = bots.save(null, {...input, parentId: c.id});
+  invalidated.length = 0;
+  bots.delete(b.id);
+  assert.equal(bots.ofThread(c.threadId)?.parentId, a.id);
+  assert.equal(bots.ofThread(d.threadId)?.parentId, c.id);
+  assert.deepEqual(invalidated.sort(), [a.threadId, c.threadId]);
+  bots.delete(a.id);
+  await bots.flush();
+  await bots.reload();
+  assert.equal(bots.ofThread(c.threadId)?.parentId, undefined);
+  assert.equal(bots.all().length, 2);
+});
 
 test('a saved bot gets a place, and its routine runs into its conversation once due', async () => {
   const now = {t: NINE};

@@ -11,6 +11,7 @@ import {
   type BotRequest,
   type BotRoutine,
   type BotsView,
+  DEFAULT_BOT_TEAM_MAX_DEPTH,
   MAX_BOT_RULES,
   randomBotFace,
   stripHandoff,
@@ -50,6 +51,128 @@ const MAX_WAITING_TRIGGERS = 5;
 
 interface BotsFile {
   bots: StoredBot[];
+  /** Custom bot order (ids); absent until the user reorders, in which case `createdAt` order is used. */
+  order?: string[];
+}
+
+/**
+ * Bots in their display order: follows `order` when saved, ignoring missing or duplicate ids, and appends any unlisted
+ * bots sorted by `createdAt` ascending (which is also the full order when no `order` has been saved yet).
+ */
+function orderedBots(data: BotsFile): StoredBot[] {
+  const byCreated = data.bots.toSorted((a, b) => a.createdAt - b.createdAt);
+  if (!data.order?.length) return byCreated;
+  const byId = new Map(byCreated.map(b => [b.id, b]));
+  const ordered: StoredBot[] = [];
+
+  for (const id of data.order) {
+    const bot = byId.get(id);
+    if (!bot) continue;
+    ordered.push(bot);
+    byId.delete(id);
+  }
+
+  for (const bot of byId.values()) ordered.push(bot);
+
+  return ordered;
+}
+
+/**
+ * Validates that assigning `parentId` to `botId` keeps the bot hierarchy acyclic and within `maxLevels`
+ * (e.g. 4 levels = depth 0 to 3). Throws a clear error when invalid.
+ */
+export function validateBotParent(
+  bots: readonly StoredBot[],
+  botId: string,
+  parentId: string | undefined,
+  maxLevels: number = DEFAULT_BOT_TEAM_MAX_DEPTH,
+): void {
+  if (parentId === undefined) return;
+
+  if (parentId === botId) {
+    throw new Error('A bot cannot report to itself.');
+  }
+
+  const byId = new Map(bots.map(b => [b.id, b]));
+
+  if (!byId.has(parentId)) {
+    throw new Error(`Manager bot not found: ${parentId}.`);
+  }
+
+  // Walk up from parentId to detect cycles and compute parent's depth.
+  let parentDepth = 0;
+  let cur: string | undefined = parentId;
+  const seen = new Set<string>([botId]);
+
+  while (cur) {
+    if (seen.has(cur)) {
+      throw new Error('Cannot set manager: that would create a cycle.');
+    }
+
+    seen.add(cur);
+    const nextParent: string | undefined = byId.get(cur)?.parentId;
+    if (nextParent) parentDepth += 1;
+    cur = nextParent;
+  }
+
+  // Compute the maximum height of botId's existing subtree (0 if no children).
+  const subtreeHeight = (id: string, visited = new Set<string>()): number => {
+    if (visited.has(id)) return 0;
+    visited.add(id);
+    let max = 0;
+
+    for (const b of bots) {
+      if (b.parentId === id) {
+        max = Math.max(max, 1 + subtreeHeight(b.id, visited));
+      }
+    }
+
+    return max;
+  };
+
+  const newDepth = parentDepth + 1;
+  const deepest = newDepth + subtreeHeight(botId);
+  const maxDepth = Math.max(0, maxLevels - 1);
+
+  if (deepest > maxDepth) {
+    const levelWord = maxLevels === 1 ? 'level' : 'levels';
+    throw new Error(
+      `Bot hierarchy cannot exceed ${maxLevels} ${levelWord} (depth 0 to ${maxDepth}).`,
+    );
+  }
+}
+
+/**
+ * Returns the thread ids of every bot whose team context (manager, direct/nested reports, or teammates) changes when
+ * `botId` moves from `oldParentId` to `newParentId`.
+ */
+function affectedTeamThreadIds(
+  bots: readonly StoredBot[],
+  botId: string,
+  oldParentId: string | undefined,
+  newParentId: string | undefined,
+): string[] {
+  const byId = new Map(bots.map(b => [b.id, b]));
+  const ids = new Set<string>();
+
+  const add = (b: StoredBot | undefined) => {
+    if (b) ids.add(b.threadId);
+  };
+
+  add(byId.get(botId));
+
+  for (const parentId of [oldParentId, newParentId]) {
+    if (!parentId) continue;
+    const parent = byId.get(parentId);
+    add(parent);
+    if (parent?.parentId) add(byId.get(parent.parentId));
+
+    for (const b of bots) {
+      if (b.parentId === parentId) add(b);
+    }
+  }
+
+  return [...ids];
 }
 
 /** A bot as kept; clients see all of it. */
@@ -103,12 +226,16 @@ export interface BotsDeps {
   thread(threadId: string): {title: string; startedBy?: string} | undefined;
   /** Tells clients the bots changed. */
   changed(): void;
+  /** Rebuilds conversations whose team context changed (e.g. after reparenting or deleting a teammate). */
+  invalidateThreads?(threadIds: readonly string[]): void;
   /** A few words on what a message asks for ("Checking Friday's work"), for the line under the bot while it works. */
   describeWork?(
     message: string,
     signal: AbortSignal,
     bot: StoredBot,
   ): Promise<string | null>;
+  /** Maximum hierarchy levels allowed for bot teams (e.g. 4 = depth 0 to 3). Defaults to `DEFAULT_BOT_TEAM_MAX_DEPTH`. */
+  maxDepth?(): number;
   now?(): number;
 }
 
@@ -156,7 +283,12 @@ export class Bots {
 
   async reload(): Promise<void> {
     const data = await this.doc.read();
-    const file: BotsFile = {bots: Array.isArray(data.bots) ? data.bots : []};
+    const file: BotsFile = {
+      bots: Array.isArray(data.bots) ? data.bots : [],
+      ...(Array.isArray(data.order) && {
+        order: data.order.filter((id): id is string => typeof id === 'string'),
+      }),
+    };
 
     // Bots made before faces get one at random, once, kept so it doesn't change on the next read.
     if (file.bots.some(b => !b.face)) {
@@ -176,6 +308,10 @@ export class Bots {
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
+  }
+
+  private maxLevels(): number {
+    return this.deps.maxDepth?.() ?? DEFAULT_BOT_TEAM_MAX_DEPTH;
   }
 
   private read(): BotsFile {
@@ -209,7 +345,7 @@ export class Bots {
   }
 
   async view(): Promise<BotsView> {
-    const bots = this.read().bots.toSorted((a, b) => a.createdAt - b.createdAt);
+    const bots = orderedBots(this.read());
     const lastEntries: Array<readonly [string, string]> = [];
     const byAsker = new Map<string, BotRequest[]>();
 
@@ -479,9 +615,20 @@ export class Bots {
 
   save(id: string | null, input: BotInput): Bot {
     const now = this.now();
-    const old = id ? this.read().bots.find(b => b.id === id) : undefined;
+    const existing = this.read().bots;
+    const old = id ? existing.find(b => b.id === id) : undefined;
     if (id && !old) throw new Error('Bot not found.');
     const botId = old?.id ?? randomUUID();
+
+    const nextParentId: string | undefined =
+      input.parentId === undefined
+        ? old?.parentId
+        : (input.parentId ?? undefined);
+
+    if (!old || nextParentId !== old.parentId) {
+      validateBotParent(existing, botId, nextParentId, this.maxLevels());
+    }
+
     // A new bot's place is made before it's saved, so a bot on file always has one.
     const place =
       old ?? this.deps.makePlace({id: botId, name: input.name, input});
@@ -522,6 +669,7 @@ export class Bots {
       routines: _,
       triggers: ___,
       model: __,
+      parentId: _parentId,
       ...rest
     } = input;
 
@@ -540,6 +688,7 @@ export class Bots {
       face,
       ...(shape && {shape}),
       ...(model && {model}),
+      ...(nextParentId && {parentId: nextParentId}),
       id: botId,
       projectId: place.projectId,
       threadId: place.threadId,
@@ -553,9 +702,23 @@ export class Bots {
       data.bots = old
         ? data.bots.map(b => (b.id === old.id ? bot : b))
         : [...data.bots, bot];
+
+      if (!old && data.order) data.order = [...data.order, bot.id];
     });
 
     if (old) this.deps.syncPlace(bot, old);
+
+    if (old?.parentId !== bot.parentId) {
+      const affected = affectedTeamThreadIds(
+        this.read().bots,
+        bot.id,
+        old?.parentId,
+        bot.parentId,
+      ).filter(threadId => threadId !== bot.threadId);
+
+      if (affected.length > 0) this.deps.invalidateThreads?.(affected);
+    }
+
     this.deps.changed();
 
     return bot;
@@ -613,15 +776,101 @@ export class Bots {
   }
 
   delete(id: string): void {
-    const bot = this.read().bots.find(b => b.id === id);
+    const before = this.read().bots;
+    const bot = before.find(b => b.id === id);
     if (!bot) return;
+    const now = this.now();
+    const affected = affectedTeamThreadIds(
+      before,
+      id,
+      bot.parentId,
+      undefined,
+    ).filter(tid => tid !== bot.threadId);
+
     this.update(data => {
       data.bots = data.bots.filter(b => b.id !== id);
+
+      // Direct reports move up one level; their own teams stay attached.
+      for (const child of data.bots) {
+        if (child.parentId !== id) continue;
+        if (bot.parentId) child.parentId = bot.parentId;
+        else delete child.parentId;
+        child.updatedAt = now;
+        affected.push(child.threadId);
+      }
+
+      if (data.order) data.order = data.order.filter(x => x !== id);
     });
 
+    this.describing.get(id)?.abort();
+    this.describing.delete(id);
+    this.status.delete(id);
+    this.asked.delete(id);
     this.lastLines.delete(bot.threadId);
     this.incomingRequests.delete(bot.threadId);
     this.deps.removePlace(bot);
+    if (affected.length) this.deps.invalidateThreads?.(affected);
+    this.deps.changed();
+  }
+
+  /**
+   * Moves the bot to `index` in the flat list (when `parentId` is omitted), or atomically moves it under `parentId`
+   * (`null` for top-level) and positions it at sibling index `index`.
+   */
+  move(id: string, index: number, parentId?: string | null): void {
+    const data = this.read();
+    const bot = data.bots.find(b => b.id === id);
+    if (!bot) throw new Error('Bot not found.');
+
+    const oldParentId = bot.parentId;
+    const nextParentId =
+      parentId === undefined ? oldParentId : (parentId ?? undefined);
+
+    if (oldParentId !== nextParentId) {
+      validateBotParent(data.bots, id, nextParentId, this.maxLevels());
+    }
+
+    const ordered = orderedBots(data);
+    const siblings =
+      parentId === undefined
+        ? ordered
+        : ordered.filter(b => b.parentId === nextParentId);
+
+    const from = siblings.indexOf(bot);
+    const peers = siblings.filter(b => b !== bot);
+    const to = Math.max(0, Math.min(peers.length, index));
+    if (from === to) return;
+
+    // Insert before the target sibling, or just after the last one when appending.
+    const rest = ordered.filter(b => b !== bot);
+    const target = peers[to];
+    const last = peers.at(-1);
+    let position = rest.length;
+    if (target) position = rest.indexOf(target);
+    else if (last) position = rest.indexOf(last) + 1;
+
+    rest.splice(position, 0, bot);
+    this.update(next => {
+      next.order = rest.map(b => b.id);
+      if (oldParentId === nextParentId) return;
+      const moved = next.bots.find(b => b.id === id);
+      if (!moved) throw new Error('Bot not found.');
+      if (nextParentId) moved.parentId = nextParentId;
+      else delete moved.parentId;
+      moved.updatedAt = this.now();
+    });
+
+    if (oldParentId !== nextParentId) {
+      const affected = affectedTeamThreadIds(
+        this.read().bots,
+        id,
+        oldParentId,
+        nextParentId,
+      );
+
+      if (affected.length > 0) this.deps.invalidateThreads?.(affected);
+    }
+
     this.deps.changed();
   }
 
