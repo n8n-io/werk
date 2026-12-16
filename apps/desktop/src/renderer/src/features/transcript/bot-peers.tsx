@@ -290,6 +290,7 @@ function PeerWaiting({name}: {name: string}): ReactElement | null {
           avatar={peer.face(22)}
           item={p}
           onAnswer={answer}
+          onOpen={() => void host.openThread(peer.threadId)}
         />
       ))}
     </>

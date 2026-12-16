@@ -38,6 +38,7 @@ import {Mascot} from '@/components/mascot';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
+import type {WaitingSource} from '@/features/bots/bot-tree';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {parseCommentsMessage} from '@/lib/comments-message';
 import {totalCost} from '@/lib/cost';
@@ -645,6 +646,22 @@ export function TranscriptView({
     (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
   );
 
+  // Direct handoffs and started threads already have their own approval cards.
+  const teamWaiting = useMemo(() => {
+    if (!bot?.delegatedWaiting?.length) return [];
+    const shown = new Set(startedIds);
+
+    for (const name of askedOpen) {
+      const peer = bot.peers?.find(
+        p => p.name.trim().toLowerCase() === name.trim().toLowerCase(),
+      );
+
+      if (peer) shown.add(peer.threadId);
+    }
+
+    return bot.delegatedWaiting.filter(source => !shown.has(source.threadId));
+  }, [askedOpen, bot, startedIds]);
+
   const learned = useLearned(threadId);
   const learnedIn = useMemo(
     () => learnedByTurn(learned, segments),
@@ -941,8 +958,10 @@ export function TranscriptView({
                                               names={askedOpen}
                                             />
                                           )}
-                                          {startedIds.length > 0 && (
+                                          {(startedIds.length > 0 ||
+                                            teamWaiting.length > 0) && (
                                             <StartedThreadsWaiting
+                                              sources={teamWaiting}
                                               ids={startedIds}
                                             />
                                           )}
@@ -2238,6 +2257,7 @@ export interface BotLook {
   sent?: {id: string; text: string}[];
   /** The user's other bots, so the ones it talks to show by name and open on a click. */
   peers?: readonly BotPeer[];
+  delegatedWaiting?: readonly WaitingSource[];
 }
 
 /**

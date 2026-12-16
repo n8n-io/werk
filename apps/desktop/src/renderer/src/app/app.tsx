@@ -52,6 +52,7 @@ import {
   useBotProjectIds,
   useBots,
 } from '@/features/bots';
+import {computeBotWaitingMap} from '@/features/bots/bot-tree';
 import {BrowserPeek} from '@/features/browser/browser-peek';
 import {isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
@@ -577,6 +578,11 @@ export function App() {
   const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
   // What the rail picked for the project column: Home, or a project.
   const botsView = useBots();
+  const botWaitingMap = useMemo(
+    () => computeBotWaitingMap(botsView?.bots ?? [], workspace?.threads ?? []),
+    [botsView?.bots, workspace?.threads],
+  );
+
   const allBotPeers = useMemo(() => botPeers(botsView), [botsView]);
   const botProjectIds = useBotProjectIds(botsView);
   const draftPlace = useMemo(
@@ -3504,6 +3510,7 @@ export function App() {
                   onMemoryView={setMemoryView}
                   usage={usage}
                   bots={botsView}
+                  botWaitingMap={botWaitingMap}
                   queued={queued}
                   hub={hubPage}
                   mcpIcons={mcpIcons}
@@ -3988,6 +3995,8 @@ export function App() {
                         <BotsSection
                           bots={botsView?.bots ?? []}
                           threads={botThreads}
+                          maxDepth={settings.botTeamMaxDepth}
+                          waitingMap={botWaitingMap}
                           activeBotId={pickedBot?.id ?? null}
                           onSelectBot={openBot}
                           onNewBot={draft =>

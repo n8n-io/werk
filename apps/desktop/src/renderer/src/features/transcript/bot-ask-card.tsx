@@ -21,16 +21,55 @@ export function BotAskCard({
   avatar,
   item,
   onAnswer,
+  onOpen,
 }: {
   name: string;
   avatar?: ReactNode;
   item: PendingItem;
   onAnswer: Answer;
+  /** Opens the source bot or thread when the user clicks its name/path. */
+  onOpen?: () => void;
 }): ReactElement {
   // Gone as soon as it's answered, rather than once the other bot's conversation is read again.
   const [answered, setAnswered] = useState(false);
   const plain = askedFor(item);
-  if (!plain) return <PendingCard item={item} onAnswer={onAnswer} />;
+
+  const sourceName = onOpen ? (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="cursor-pointer font-medium text-ink underline-offset-2 hover:underline"
+    >
+      {name}
+    </button>
+  ) : (
+    name
+  );
+
+  if (!plain) {
+    if (avatar === undefined && !onOpen) {
+      return <PendingCard item={item} onAnswer={onAnswer} />;
+    }
+
+    const content = (
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="truncate type-caption text-muted-ink">
+          {sourceName} needs your input
+        </span>
+        <PendingCard item={item} onAnswer={onAnswer} />
+      </div>
+    );
+
+    if (avatar === undefined) return <div data-bot-ask>{content}</div>;
+
+    return (
+      <div data-bot-ask className={cn(BOT_ROW, 'w-full')}>
+        <span className="mt-0.5 flex size-[22px] shrink-0">{avatar}</span>
+        {content}
+      </div>
+    );
+  }
+
   if (answered) return <></>;
 
   const answer = (approved: boolean) => {
@@ -48,7 +87,7 @@ export function BotAskCard({
             {plain.title}
           </span>
           <span className="truncate type-caption text-muted-ink">
-            {name} needs your OK
+            {sourceName} needs your OK
           </span>
         </span>
       </div>

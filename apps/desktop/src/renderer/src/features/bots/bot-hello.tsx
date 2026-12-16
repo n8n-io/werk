@@ -27,11 +27,13 @@ function jobLine(bot: Bot): string {
 export function BotHello({
   bot,
   composer,
+  waiting,
   onSettings,
   onRunRoutine,
 }: {
   bot: Bot;
   composer: ReactNode;
+  waiting?: ReactNode;
   onSettings: () => void;
   /** Sends a routine into the conversation now, as a first thing to do. */
   onRunRoutine: (routine: BotRoutine) => void;
@@ -66,6 +68,7 @@ export function BotHello({
 
       <div className="w-full overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
         <div className="mx-auto w-full max-w-(--content-width) px-8 pb-4 max-md:px-4">
+          {waiting}
           {routines.length > 0 && (
             <section className="flex flex-col">
               <h2 className="px-1 pb-1 type-caption text-muted-soft">

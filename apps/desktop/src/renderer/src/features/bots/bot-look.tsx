@@ -5,6 +5,7 @@ import type {BotLook} from '@/features/transcript';
 
 import {BotFace} from './bot-face';
 import {botColor} from './bot-palette';
+import type {BotWaitingSummary} from './bot-tree';
 
 /** Builds the `BotPeer` list for all bots in `view`, optionally excluding one bot id. */
 export function botPeers(
@@ -42,6 +43,7 @@ export function botLook(
   bot: Bot,
   view: BotsView | null,
   queued: readonly QueuedMessage[] = [],
+  waiting?: BotWaitingSummary,
 ): BotLook {
   const status = view?.status?.[bot.id];
   const sent = queued
@@ -62,5 +64,6 @@ export function botLook(
     ...(status && {status}),
     ...(sent.length > 0 && {sent}),
     ...(peers.length > 0 && {peers}),
+    ...(waiting && {delegatedWaiting: waiting.delegatedWaiting}),
   };
 }

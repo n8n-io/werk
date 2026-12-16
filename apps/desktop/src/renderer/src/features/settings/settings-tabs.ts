@@ -49,7 +49,7 @@ export const SETTINGS_TABS = [
     icon: ShieldIcon,
     blurb: 'Control how n8n Loop works on your behalf.',
     keywords:
-      'approval approve ask first auto permissions sandbox seatbelt network access worktrees subagents steps time limit archive retention',
+      'approval approve ask first auto permissions sandbox seatbelt network access worktrees subagents bots teams hierarchy depth steps time limit archive retention',
   },
   {
     id: 'mcp',

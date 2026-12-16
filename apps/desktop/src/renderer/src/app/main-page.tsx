@@ -13,6 +13,7 @@ import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
 import {type Artifacts, versionAt} from '@/features/artifacts';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {botLook} from '@/features/bots/bot-look';
+import type {BotWaitingSummary} from '@/features/bots/bot-tree';
 import {routineBusyReason, runRoutineNow} from '@/features/bots/run-routine';
 import {browserTitle} from '@/features/browser/browser-tabs';
 import {ChangesPage, type ReviewMode} from '@/features/changes';
@@ -45,6 +46,7 @@ import {TodosPage, type TodosState} from '@/features/todos';
 import type {Answer} from '@/features/transcript';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {type KeyFix, KeyFixContext} from '@/features/transcript/key-fix';
+import {StartedThreadsWaiting} from '@/features/transcript/started-waiting';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {deferred} from '@/lib/deferred';
@@ -131,6 +133,7 @@ interface Props {
   scratchpad: ScratchpadState;
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
+  botWaitingMap: ReadonlyMap<string, BotWaitingSummary>;
   /** Messages the open thread's running turn hasn't taken yet. */
   queued: QueuedMessage[];
   hub: HubView | null;
@@ -511,6 +514,13 @@ export function MainPage(props: Props): ReactNode {
         return (
           <BotHello
             bot={bot}
+            waiting={
+              <ThreadsProvider threads={workspace.threads} shown={null}>
+                <StartedThreadsWaiting
+                  sources={props.botWaitingMap.get(bot.id)?.delegatedWaiting}
+                />
+              </ThreadsProvider>
+            }
             composer={props.composer}
             onSettings={() => nav.openHub({page: 'bot', id: bot.id})}
             onRunRoutine={r =>
@@ -686,6 +696,7 @@ function Transcript({
   bots,
   queued,
   place,
+  botWaitingMap,
   opening,
   readOnly,
 }: Props) {
@@ -759,7 +770,16 @@ function Transcript({
           keyFix={frozen ? undefined : keyFix}
           onEditWorkingWords={() => nav.openSettings('editor')}
           onAnswer={frozen ? async () => {} : answer}
-          bot={bot ? botLook(bot, bots ?? null, queued) : undefined}
+          bot={
+            bot
+              ? botLook(
+                  bot,
+                  bots,
+                  queued,
+                  frozen ? undefined : botWaitingMap.get(bot.id),
+                )
+              : undefined
+          }
           footer={
             archived ? (
               <div className="mt-6 flex items-center justify-center gap-3 type-caption text-muted-soft select-none">
