@@ -36,7 +36,13 @@ import {
   leadField,
   triggerEventSpec,
 } from '@n8n-loop/protocol/host-api/triggers';
-import {GlobeIcon, PlayIcon, Trash2Icon} from 'lucide-react';
+import {
+  GlobeIcon,
+  PlayIcon,
+  Share2Icon,
+  Trash2Icon,
+  UploadIcon,
+} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
@@ -74,6 +80,8 @@ import {useLatest} from '@/lib/hooks';
 import {relativeTime} from '@/lib/relative-time';
 
 import {BotFacePicker} from './bot-face';
+import {BotImportDialog} from './bot-import-dialog';
+import {BotShareDialog} from './bot-share-dialog';
 
 /** An app's one picker: whether the bot has it at all, and how far it may go there. */
 const ACCESS: {value: BotAccess | 'off'; label: string; description: string}[] =
@@ -738,6 +746,8 @@ export function BotEditPage({
 }) {
   const [d, setD] = useState(() => toDraft(existing, taken, start));
   const [saving, setSaving] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [importWarnings, setImportWarnings] = useState<string[] | null>(null);
   const set = (patch: Partial<Draft>) => setD(prev => ({...prev, ...patch}));
   const {view: mcp, send, run} = useMcpView();
   const servers = (mcp?.servers ?? []).filter(s => s.state !== 'disabled');
@@ -745,11 +755,23 @@ export function BotEditPage({
   const policy = POLICIES.find(p => p.value === d.policy)!;
   const settings = useSettings();
   const models = settings?.models ?? [];
+  const missingModel =
+    importWarnings &&
+    d.model &&
+    settings &&
+    !models.some(m => m.id === d.model);
+
+  const model = missingModel ? null : d.model;
+  const keptServers = d.mcpServers.filter(n => servers.some(s => s.name === n));
+  const missingApps =
+    importWarnings && mcp
+      ? d.mcpServers.filter(n => !keptServers.includes(n))
+      : [];
+
   // Before one is picked, the model a new bot would start on: the subagent one, else the default.
   const shownModel = models.find(
     m =>
-      m.id ===
-      (d.model ?? settings?.subagentModelId ?? settings?.defaultModelId),
+      m.id === (model ?? settings?.subagentModelId ?? settings?.defaultModelId),
   );
 
   const canSave =
@@ -802,10 +824,10 @@ export function BotEditPage({
         job: d.job,
         face: d.face,
         ...(d.shape && {shape: d.shape}),
-        mcpServers: d.mcpServers.filter(n => servers.some(s => s.name === n)),
+        mcpServers: keptServers,
         access: {
           ...Object.fromEntries(
-            d.mcpServers.map(n => [n, d.access[n] ?? 'ask']),
+            keptServers.map(n => [n, d.access[n] ?? 'ask']),
           ),
           // Every bot has the browser, so its access is kept whatever apps it has.
           [BROWSER_APP]: accessIn(d.access, BROWSER_APP),
@@ -813,7 +835,7 @@ export function BotEditPage({
         rules: d.rules,
         folders: d.folders,
         policy: d.policy,
-        ...(d.model && {model: d.model}),
+        ...(model && {model}),
         routines: d.routines,
         triggers: d.triggers,
         ...(d.canCreateBots && {canCreateBots: true}),
@@ -835,13 +857,49 @@ export function BotEditPage({
           onBack={onCancel}
           title={isNew ? 'New bot' : `${existing.name}'s settings`}
           description={
-            start && isNew
-              ? 'Here is how it would work. Change anything, then add it.'
-              : isNew
-                ? 'An automation with a job of its own, the apps it needs, and routines or triggers that run on their own.'
-                : 'Its job, what it may do, and what it did.'
+            importWarnings
+              ? 'Review the imported job, app access, routines and triggers before creating this bot.'
+              : start && isNew
+                ? 'Here is how it would work. Change anything, then add it.'
+                : isNew
+                  ? 'An automation with a job of its own, the apps it needs, and routines or triggers that run on their own.'
+                  : 'Its job, what it may do, and what it did.'
           }
-        />
+        >
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setDialogOpen(true)}
+          >
+            {isNew ? (
+              <>
+                <UploadIcon size={13} />
+                Import bot
+              </>
+            ) : (
+              <>
+                <Share2Icon size={13} />
+                Share
+              </>
+            )}
+          </Button>
+        </SettingsHeader>
+        {importWarnings && (
+          <div role="status" className="type-small text-muted-ink">
+            {importWarnings.map(w => (
+              <p key={w}>{w}</p>
+            ))}
+            {missingModel && (
+              <p>Model unavailable. This bot will use the local default.</p>
+            )}
+            {missingApps.length > 0 && (
+              <p>
+                Apps not connected and excluded on save:{' '}
+                {missingApps.join(', ')}.
+              </p>
+            )}
+          </div>
+        )}
 
         <SettingsSection
           title="Name and job"
@@ -1183,6 +1241,21 @@ export function BotEditPage({
           </Button>
         </PageActions>
       </PageBody>
+      {existing ? (
+        <BotShareDialog
+          bot={dialogOpen ? existing : null}
+          onClose={() => setDialogOpen(false)}
+        />
+      ) : (
+        <BotImportDialog
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          onImport={(bot, warnings) => {
+            setD(toDraft(undefined, taken, bot));
+            setImportWarnings(warnings);
+          }}
+        />
+      )}
     </Page>
   );
 }
