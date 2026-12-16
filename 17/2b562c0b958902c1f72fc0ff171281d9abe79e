@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/changes/changes-bar.tsx
+  h_b48525a15b2d62 124-136,293
+apps/desktop/src/renderer/src/lib/focus.ts
+  h_b48525a15b2d62 51-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "172b562c0b958902c1f72fc0ff171281d9abe79e",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
