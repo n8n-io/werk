@@ -66,7 +66,8 @@ export const ScratchpadEntryContent = z
   .max(
     MAX_SCRATCHPAD_ENTRY_CONTENT_CHARS,
     `Entry content cannot exceed ${MAX_SCRATCHPAD_ENTRY_CONTENT_CHARS.toLocaleString('en-US')} characters.`,
-  );
+  )
+  .refine(text => !text.includes('\0'), 'Entry content cannot contain NUL.');
 
 /** Structured JSON payload bounded to `MAX_SCRATCHPAD_ENTRY_DATA_CHARS` serialized characters. */
 export const ScratchpadBoundedData = ScratchpadData.refine(

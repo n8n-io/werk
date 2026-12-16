@@ -104,6 +104,9 @@ export function assertValidScratchpadPayload(
   content: string | undefined,
   data: Record<string, unknown> | null | undefined,
 ): void {
+  if (content?.includes('\0'))
+    throw new Error('Entry content cannot contain NUL.');
+
   if (
     content !== undefined &&
     content.length > MAX_SCRATCHPAD_ENTRY_CONTENT_CHARS
@@ -301,7 +304,8 @@ export function normalizeSnapshot(
         id: typeof e.id === 'string' && e.id ? e.id : `sp_${randomUUID()}`,
         padId: e.padId,
         key: e.key,
-        content: typeof e.content === 'string' ? e.content : '',
+        content:
+          typeof e.content === 'string' ? e.content.replaceAll('\0', '�') : '',
         data:
           e.data && typeof e.data === 'object' && !Array.isArray(e.data)
             ? e.data
@@ -332,6 +336,11 @@ export class MemoryScratchpadStorage implements ScratchpadStorage {
   protected readonly entries = new Map<string, Map<string, ScratchpadEntry>>();
 
   async pruneExpired(now = Date.now()): Promise<number> {
+    return this.pruneAll(now);
+  }
+
+  // Internal calls must not re-enter the document store's operation queue.
+  private async pruneAll(now: number): Promise<number> {
     let removed = 0;
 
     for (const id of this.entries.keys())
@@ -358,7 +367,11 @@ export class MemoryScratchpadStorage implements ScratchpadStorage {
   }
 
   async listPads(now = Date.now()): Promise<ScratchpadPad[]> {
-    await this.pruneExpired(now);
+    return this.collectPads(now);
+  }
+
+  private async collectPads(now: number): Promise<ScratchpadPad[]> {
+    await this.pruneAll(now);
 
     return [...this.pads.values()]
       .map(p => ({
@@ -600,7 +613,7 @@ export class MemoryScratchpadStorage implements ScratchpadStorage {
   }
 
   async snapshot(now = Date.now()): Promise<ScratchpadSnapshot> {
-    const pads = await this.listPads(now);
+    const pads = await this.collectPads(now);
     const entries: ScratchpadEntry[] = [];
 
     for (const bucket of this.entries.values()) {
@@ -641,7 +654,8 @@ export class MemoryScratchpadStorage implements ScratchpadStorage {
  * when running without Postgres/PGlite.
  */
 export class DocumentScratchpadStorage extends MemoryScratchpadStorage {
-  private loadedVersion = -1;
+  private loadedVersion?: number;
+  private tail = Promise.resolve();
 
   constructor(
     private readonly documents: DocumentStore,
@@ -650,79 +664,87 @@ export class DocumentScratchpadStorage extends MemoryScratchpadStorage {
     super();
   }
 
+  private run<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(async () => {
+      await this.sync();
+
+      return operation();
+    });
+
+    this.tail = result.then(
+      () => {},
+      () => {
+        // Discard any uncommitted mutations and reload before the next operation.
+        this.loadedVersion = undefined;
+        this.pads.clear();
+        this.entries.clear();
+      },
+    );
+
+    return result;
+  }
+
+  override async listPads(now?: number): Promise<ScratchpadPad[]> {
+    return this.run(() => super.listPads(now));
+  }
+
   override async getPad(
     id: string,
     now?: number,
   ): Promise<ScratchpadPad | null> {
-    await this.sync();
-
-    return super.getPad(id, now);
+    return this.run(() => super.getPad(id, now));
   }
 
   override async upsertPad(
     input: ScratchpadUpsertPadInput,
     now?: number,
   ): Promise<ScratchpadPad> {
-    await this.sync();
-
-    return super.upsertPad(input, now);
+    return this.run(() => super.upsertPad(input, now));
   }
 
   override async deletePad(id: string): Promise<boolean> {
-    await this.sync();
-
-    return super.deletePad(id);
+    return this.run(() => super.deletePad(id));
   }
 
   override async readEntries(
     query: ScratchpadReadQuery,
     now?: number,
   ): Promise<ScratchpadEntry[]> {
-    await this.sync();
-
-    return super.readEntries(query, now);
+    return this.run(() => super.readEntries(query, now));
   }
 
   override async upsertEntry(
     input: ScratchpadUpsertEntryInput,
     now?: number,
   ): Promise<ScratchpadEntry> {
-    await this.sync();
-
-    return super.upsertEntry(input, now);
+    return this.run(() => super.upsertEntry(input, now));
   }
 
   override async deleteEntry(padId: string, keyOrId: string): Promise<boolean> {
-    await this.sync();
-
-    return super.deleteEntry(padId, keyOrId);
+    return this.run(() => super.deleteEntry(padId, keyOrId));
   }
 
   override async pruneExpired(now?: number): Promise<number> {
-    await this.sync();
+    return this.run(() => super.pruneExpired(now));
+  }
 
-    return super.pruneExpired(now);
+  override async snapshot(now?: number): Promise<ScratchpadSnapshot> {
+    return this.run(() => super.snapshot(now));
+  }
+
+  override async restore(data: ScratchpadSnapshot): Promise<void> {
+    return this.run(() => super.restore(data));
   }
 
   private async sync(): Promise<void> {
     const version = await this.documents.version(this.docName);
     if (version === this.loadedVersion) return;
-    this.loadedVersion = version;
-    this.pads.clear();
-    this.entries.clear();
-
     const text = await this.documents.read(this.docName);
-    if (!text) return;
+    const parsed = text ? parseLegacyScratchpadJson(text) : null;
+    if (text && !parsed) await this.documents.setAside(this.docName, 'corrupt');
 
-    const parsed = parseLegacyScratchpadJson(text);
-
-    if (!parsed) {
-      await this.documents.setAside(this.docName, 'corrupt');
-
-      return;
-    }
-
-    this.load(parsed);
+    this.load(parsed ?? {pads: [], entries: []});
+    this.loadedVersion = version;
   }
 
   protected override async persist(): Promise<void> {

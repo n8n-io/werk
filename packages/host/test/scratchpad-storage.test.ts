@@ -84,6 +84,11 @@ for (const backend of BACKENDS) {
       const t0 = Date.now() - 60_000;
       assert.deepEqual(await sp.listPads(t0), []);
 
+      await assert.rejects(
+        sp.upsertEntry({padId: 'logs', key: 'a', content: 'a\0b'}),
+        /NUL/,
+      );
+
       // Upsert auto-creates well-known status-ledger pad with defaults.
       const e1 = await sp.upsertEntry(
         {
@@ -508,7 +513,7 @@ test('openDatabase imports legacy scratchpad.json once into Postgres without dup
           id: 'sp_legacy_1',
           padId: 'status-ledger',
           key: '2026-12-15:eng',
-          content: 'Legacy entry content',
+          content: 'Legacy\0entry content',
           data: {team: 'eng', shipped: ['port']},
           version: 2,
           createdBy: 'Dev',
@@ -554,6 +559,7 @@ test('openDatabase imports legacy scratchpad.json once into Postgres without dup
 
       assert.equal(entries.length, 1);
       assert.equal(entries[0]!.id, 'sp_legacy_1');
+      assert.equal(entries[0]!.content, 'Legacy�entry content');
       assert.equal(entries[0]!.version, 2);
       assert.equal(entries[0]!.expiresAt, now + MAX_SCRATCHPAD_TTL_MS);
       assert.deepEqual(entries[0]!.data, {team: 'eng', shipped: ['port']});

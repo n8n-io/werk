@@ -150,6 +150,16 @@ test('ScratchpadTtlMs enforces strictly positive TTL up to 7 days max', () => {
 });
 
 test('scratchpad entry schemas enforce 16 KB content and JSON data limits', () => {
+  assert.throws(
+    () =>
+      ScratchpadUpsertEntryInput.parse({
+        padId: 'logs',
+        key: 'a',
+        content: 'a\0b',
+      }),
+    /NUL/,
+  );
+
   const maxContent = 'x'.repeat(MAX_SCRATCHPAD_ENTRY_CONTENT_CHARS);
   assert.equal(
     ScratchpadUpsertEntryInput.parse({
