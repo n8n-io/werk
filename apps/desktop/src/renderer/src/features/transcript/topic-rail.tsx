@@ -55,9 +55,12 @@ export function TopicRail({
   const [railHovered, setRailHovered] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [anchor, setAnchor] = useState<{right: number; top: number} | null>(
-    null,
-  );
+  const [anchor, setAnchor] = useState<{
+    right: number;
+    top: number;
+    /** The tallest the rail and its search card can be, centred on `top`, without leaving the pane box. */
+    room: number;
+  } | null>(null);
 
   if (prevThreadId !== threadId) {
     setPrevThreadId(threadId);
@@ -100,11 +103,15 @@ export function TopicRail({
       const box = paneHost?.getBoundingClientRect() ?? {
         top: 0,
         right: window.innerWidth,
+        height: window.innerHeight,
       };
+
+      const top = r.top - box.top + r.height / 2;
 
       setAnchor({
         right: Math.max(8, box.right - r.right + 10),
-        top: r.top - box.top + r.height / 2,
+        top,
+        room: 2 * Math.min(top, box.height - top) - 16,
       });
     };
 
@@ -322,7 +329,14 @@ export function TopicRail({
               </button>
             )}
           </div>
-          <div className="max-h-[min(300px,48vh)] space-y-0.5 overflow-y-auto">
+          {/* Capped to the pane, not just the window: in a short split pane a taller card would run under the
+              pane strip and the pane above, out of reach. 52px is the search field and the card's padding. */}
+          <div
+            style={{
+              maxHeight: `min(300px, 48vh, ${Math.max(64, anchor.room - 52)}px)`,
+            }}
+            className="space-y-0.5 overflow-y-auto"
+          >
             {filtered.length === 0 ? (
               <div className="py-3 text-center text-[11px] text-faint-ink">
                 No matching topics
