@@ -385,7 +385,17 @@ test('hidden threads follow their owner even without a parent link; visible and 
   assert.equal(s.store.thread(hidden.id)?.policy, 'read-only');
   assert.ok(s.applyPolicy.mock.calls.some(c => c.arguments[0] === hidden.id));
   assert.equal(s.store.thread(archived.id)?.policy, 'ask');
-  s.store.updateThread(hidden.id, {privateTo: undefined});
+
+  s.invalidate.mock.resetCalls();
+  s.bots.delete(bot.id);
+
+  for (const id of [hidden.id, archived.id]) {
+    assert.equal(s.store.thread(id)?.privateTo, undefined);
+    assert.equal(s.store.thread(id)?.mcpServers, undefined);
+    assert.ok(s.invalidate.mock.calls.some(c => c.arguments[0] === id));
+  }
+
+  assert.deepEqual(s.store.thread(visible.id)?.mcpServers, ['linear']);
   assert.equal(owner(), undefined);
   assert.equal((await write())?.decision, 'allow');
 });

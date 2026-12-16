@@ -137,7 +137,11 @@ export function threadHandlers(
     let changed = false;
 
     if (thread.privateTo) {
-      store.updateThread(threadId, {privateTo: undefined});
+      store.updateThread(threadId, {
+        privateTo: undefined,
+        mcpServers: undefined,
+      });
+
       ctx.threads.invalidate(threadId);
       changed = true;
     }

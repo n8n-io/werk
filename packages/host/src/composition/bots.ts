@@ -162,10 +162,16 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
 
       rmSync(botFolder(env.dataDir, bot.id), {recursive: true, force: true});
       // Its own threads would have nowhere left to open from: they go back in the user's lists.
-      store.updateThreads(
-        store.threads.filter(t => t.privateTo === bot.id).map(t => t.id),
-        {privateTo: undefined},
-      );
+      const released = store.threads
+        .filter(t => t.privateTo === bot.id)
+        .map(t => t.id);
+
+      store.updateThreads(released, {
+        privateTo: undefined,
+        mcpServers: undefined,
+      });
+
+      for (const id of released) ctx.threads.invalidate(id);
 
       ctx.broadcastWorkspace();
     },

@@ -531,15 +531,12 @@ export class AppContext {
       },
       extraTools: sessionTools(this),
       ownRules: (projectId, threadId) => {
-        const owner = () => botForThread(this, projectId, threadId);
-        if (!owner()) return null;
+        const bot = botForThread(this, projectId, threadId);
+        if (!bot) return null;
 
         return {
-          rules: () => owner()?.rules ?? [],
-          remember: rules => {
-            const bot = owner();
-            if (bot) this.bots.remember(bot.id, rules);
-          },
+          rules: () => bot.rules ?? [],
+          remember: rules => this.bots.remember(bot.id, rules),
         };
       },
       middleware: (projectId, threadId) => {
