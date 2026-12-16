@@ -36,12 +36,14 @@ export function projectFor(
 export async function ensureProject(
   client: HostClient,
   cwd: string,
+  {memoryOff = false}: {memoryOff?: boolean} = {},
 ): Promise<Project> {
   const found = projectFor((await client.invoke('getWorkspace')).projects, cwd);
   if (found) return found;
 
   await client.invoke('createProject', {
     name: basename(cwd) || 'Workspace',
+    ...(memoryOff && {memoryOff}),
     sources: [{kind: 'folder', path: cwd}],
   });
 

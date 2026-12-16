@@ -28,7 +28,10 @@ export async function runPrint(
   prompt: string,
   io: PrintIo,
 ): Promise<CliResult> {
-  const project = await ensureProject(client, options.cwd);
+  const project = await ensureProject(client, options.cwd, {
+    memoryOff: options.ephemeral,
+  });
+
   const model = await modelForRun(client, {...options, env: io.env});
   const policy = options.policy ?? (await client.invoke('getSettings')).policy;
   const writer = createOutputWriter(options.output, io.stdout, io.stderr);
@@ -87,6 +90,7 @@ export async function runPrint(
       options,
       recorded,
     );
+
     const result: CliResult = {
       sessionId: threadId,
       model: resolvedModel,

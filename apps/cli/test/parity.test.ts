@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdirSync, mkdtempSync, realpathSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
 import {createServer, type Server} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -293,6 +293,7 @@ test('desktop can continue a redacted export after the ephemeral host has closed
       work,
     );
 
+    writeFileSync(join(work, 'AGENTS.md'), 'Keep the workspace instructions.');
     const task = await connectHost({...options, env, loadCatalog: false});
     let result;
 
@@ -313,6 +314,15 @@ test('desktop can continue a redacted export after the ephemeral host has closed
     }
 
     assert.equal(result.status, 'completed', result.error ?? '');
+    const request = recorded.at(-1);
+    assert.ok(request);
+    assert.match(
+      JSON.stringify(request.messages),
+      /Keep the workspace instructions/,
+    );
+
+    assert.doesNotMatch(JSON.stringify(request.messages), /<memory>/);
+    assert.ok(!request.tools?.some(t => t.function.name === 'memory'));
     const preview = await client.invoke('openThreadImport');
     assert.equal(preview?.turns, 1);
     assert.ok(preview?.runtime);
@@ -332,6 +342,7 @@ test('desktop can continue a redacted export after the ephemeral host has closed
     assert.equal((await turn.done).status, 'completed');
     const history = JSON.stringify(recorded.at(-1)?.messages);
     assert.match(history, /First response/);
+    assert.match(history, /<memory>/);
     assert.ok(!history.includes(key));
   } finally {
     client.close();
