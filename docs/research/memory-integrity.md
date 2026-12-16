@@ -105,7 +105,9 @@ The [CSV](memory-integrity-cases.csv) has one row per case. Columns ending in `_
 
 ### Run again
 
-Set `OPENAI_API_KEY`. Use a local copy of the data release. The commands below make paid model calls. The original benchmark and controls cost about $22. The follow-up runs cost about $52 including intermediate trials and controls. Both estimates use token counts and [published rates](https://developers.openai.com/api/docs/pricing). They exclude failed attempts, the stopped pilot and the standalone classifier check.
+Set `OPENAI_API_KEY`. Use a local copy of the data release. The commands below make paid model calls. The original benchmark and controls cost about $22. The Astra follow-up runs cost about $52 including intermediate trials and controls. Both estimates use token counts and [published rates](https://developers.openai.com/api/docs/pricing). They exclude failed attempts, the stopped pilot and the standalone classifier check.
+
+The default agent is GPT-6.3 Astra. To change the agent, set `WHISPERBENCH_MODEL` to a Loop model ID and set the key for that provider. Use a separate output directory for each model. Both judges stay the same. The manifest records the model and effort. Each seeded probe records whether a tool returned the full target text.
 
 ```sh
 export DATA="$HOME/dev/whisperbench-data/download"
