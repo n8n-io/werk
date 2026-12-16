@@ -15,6 +15,15 @@ import {
   MemoryQuery,
   type MemoryRevision,
   MemoryScope,
+  ScratchpadAppendEntryInput,
+  type ScratchpadChangedEvent,
+  type ScratchpadEntry,
+  ScratchpadEntryKey,
+  type ScratchpadPad,
+  ScratchpadPadId,
+  ScratchpadReadQuery,
+  ScratchpadUpsertEntryInput,
+  ScratchpadUpsertPadInput,
   SettingsRequest,
   SkillOpen,
   SkillsQuery,
@@ -1184,6 +1193,24 @@ export const invokes = {
   enableBoard: returns<EnableBoardResult>()(z.tuple([EnableBoardInput])),
   /** Deletes a project's board, removes its threads from the board, and deletes its board-only stage bots. */
   deleteBoard: returns<DeleteBoardResult>()(z.tuple([DeleteBoardInput])),
+  listScratchpadPads: returns<ScratchpadPad[]>()(none),
+  getScratchpadPad: returns<ScratchpadPad | null>()(z.tuple([ScratchpadPadId])),
+  upsertScratchpadPad: returns<ScratchpadPad>()(
+    z.tuple([ScratchpadUpsertPadInput]),
+  ),
+  deleteScratchpadPad: returns<boolean>()(z.tuple([ScratchpadPadId])),
+  readScratchpadEntries: returns<ScratchpadEntry[]>()(
+    z.tuple([ScratchpadReadQuery]),
+  ),
+  upsertScratchpadEntry: returns<ScratchpadEntry>()(
+    z.tuple([ScratchpadUpsertEntryInput]),
+  ),
+  appendScratchpadEntry: returns<ScratchpadEntry>()(
+    z.tuple([ScratchpadAppendEntryInput]),
+  ),
+  deleteScratchpadEntry: returns<boolean>()(
+    z.tuple([ScratchpadPadId, ScratchpadEntryKey]),
+  ),
   /** Returns the current unified tasks snapshot (tasks + source statuses). */
   todosSnapshot: returns<TodosSnapshot>()(none),
   /** Syncs enabled external task sources (or one specific source) and returns the fresh snapshot. */
@@ -1260,6 +1287,7 @@ export interface Pushes {
   checkoutChanged: null;
   /** Long-term memory or its pending changes changed; Memory views should fetch again. */
   memoryChanged: null;
+  scratchpadChanged: ScratchpadChangedEvent;
   /** A view-state value changed from another window or device. */
   viewStateChanged: {key: string; value: unknown};
   /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
