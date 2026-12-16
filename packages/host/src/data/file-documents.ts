@@ -1,4 +1,11 @@
-import {mkdirSync, readdirSync, readFileSync, renameSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+} from 'node:fs';
 import {dirname, join} from 'node:path';
 
 import {
@@ -6,7 +13,6 @@ import {
   readLines,
   writeFileAtomic,
 } from '../stores/durable-file';
-import {fileVersion} from '../stores/file-version';
 import type {DocumentStorage, DocumentStore, EntryLog} from './storage';
 
 /** Documents as files in the data folder, each replaced whole and private to the user. */
@@ -28,7 +34,21 @@ export class FileDocuments implements DocumentStore {
   }
 
   async version(name: string): Promise<number> {
-    return fileVersion(this.path(name));
+    const stat = statSync(this.path(name), {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    if (!stat) return 0;
+
+    // Atomic replacements can share an mtime but have different inodes. Include size for appended logs.
+    // Six bytes keep the token exact as a JS number; reserve zero for missing documents.
+    return (
+      1 +
+      createHash('sha256')
+        .update(`${stat.ino}:${stat.mtimeNs}:${stat.size}`)
+        .digest()
+        .readUIntBE(0, 6)
+    );
   }
 
   async setAside(name: string, reason: string): Promise<void> {
