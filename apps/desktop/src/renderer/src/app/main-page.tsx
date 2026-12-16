@@ -34,6 +34,7 @@ import {
   ProjectPage,
   type ProjectTabId,
 } from '@/features/projects';
+import {ScratchpadPage, type ScratchpadState} from '@/features/scratchpad';
 import {SettingsPage, type SettingsTabId} from '@/features/settings';
 import {canNewWorktree, requestNewWorktree} from '@/features/sidebar';
 import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
@@ -65,6 +66,7 @@ const BoardPage = deferred(() =>
 export type MainPageKind =
   | 'todos'
   | 'memory'
+  | 'scratchpad'
   | 'settings'
   | 'usage'
   | 'hub'
@@ -126,6 +128,7 @@ interface Props {
   memory: ReturnType<typeof useMemory>;
   memoryView: MemoryView;
   onMemoryView(view: MemoryView): void;
+  scratchpad: ScratchpadState;
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
   /** Messages the open thread's running turn hasn't taken yet. */
@@ -239,6 +242,14 @@ export function MainPage(props: Props): ReactNode {
             nav.uncover('rail');
             void host.openThread(id);
           }}
+        />
+      );
+
+    case 'scratchpad':
+      return (
+        <ScratchpadPage
+          key={props.scratchpad.selectedPad.id}
+          data={props.scratchpad}
         />
       );
 

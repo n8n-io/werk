@@ -131,6 +131,7 @@ import {
   usePaneLayout,
 } from '@/features/panes';
 import type {ProjectTabId} from '@/features/projects';
+import {ScratchpadNav, useScratchpad} from '@/features/scratchpad';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
@@ -302,6 +303,8 @@ export function App() {
   const showSettings = Boolean(rail);
   const todosOn = useFeatureFlag('todos');
   const showingMemory = rail?.page === 'memory';
+  const showingScratchpad = rail?.page === 'scratchpad';
+  const scratchpad = useScratchpad(showingScratchpad);
   const showingTodos = todosOn && rail?.page === 'todos';
   const todos = useTodos(todosOn);
   const showUsage = Boolean(coverOf(view, 'usage'));
@@ -1716,6 +1719,7 @@ export function App() {
   const mainKind = ((): MainPageKind => {
     if (showingTodos) return 'todos';
     if (showingMemory) return 'memory';
+    if (showingScratchpad) return 'scratchpad';
     if (showSettings) return 'settings';
     if (editingProject !== undefined) return 'project';
     if (showingUsage) return 'usage';
@@ -1847,17 +1851,13 @@ export function App() {
           : openBotOf;
 
   // What the rail marks: the page in front, else what the workspace column lists.
-  const railView: RailView = showingTodos
-    ? {kind: 'todos'}
-    : showingMemory
-      ? {kind: 'memory'}
-      : showSettings
-        ? {kind: 'settings'}
-        : showingUsage || editingProject !== undefined
-          ? {kind: 'none'}
-          : column.section.kind === 'home'
-            ? {kind: 'home'}
-            : {kind: 'project', projectId: column.section.projectId};
+  const railView: RailView = rail
+    ? {kind: rail.page === 'todos' && !todosOn ? 'settings' : rail.page}
+    : showingUsage || editingProject !== undefined
+      ? {kind: 'none'}
+      : column.section.kind === 'home'
+        ? {kind: 'home'}
+        : {kind: 'project', projectId: column.section.projectId};
 
   const openHub = (next: HubView) => {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
@@ -1916,6 +1916,10 @@ export function App() {
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'memory'}});
   };
 
+  const openScratchpad = () => {
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'scratchpad'}});
+  };
+
   const memoryLabel =
     memoryView === 'pending'
       ? 'Overview'
@@ -1923,6 +1927,22 @@ export function App() {
         ? 'This thread'
         : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
           'You');
+
+  const railNav = showingScratchpad
+    ? {
+        title: 'Scratchpad',
+        label: scratchpad.selectedPad.title,
+        content: <ScratchpadNav data={scratchpad} />,
+      }
+    : showingMemory
+      ? {
+          title: 'Memory',
+          label: memoryLabel,
+          content: (
+            <MemoryNav data={memory} view={memoryView} onView={setMemoryView} />
+          ),
+        }
+      : null;
 
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
@@ -2428,9 +2448,9 @@ export function App() {
     }
 
     const activeModel = settings?.models.find(m => m.id === session.modelId);
-    const activeViewName = showSettings
-      ? showingMemory
-        ? 'memory'
+    const activeViewName = rail
+      ? railNav
+        ? rail.page
         : `settings:${settingsTab}`
       : showUsage
         ? 'usage'
@@ -2803,6 +2823,7 @@ export function App() {
       toggleSidebar,
       openTodos: todosOn ? openTodos : undefined,
       openMemory,
+      openScratchpad,
       openSettings,
       threadSubagentModelId: session.threadSubagentModelId,
       selectModel: id => void host.selectModel(id).then(setSettings),
@@ -3355,6 +3376,7 @@ export function App() {
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
                   todoProjects={listedWorkspace.projects}
+                  scratchpad={scratchpad}
                   memory={memory}
                   memoryView={memoryView}
                   onMemoryView={setMemoryView}
@@ -3558,21 +3580,13 @@ export function App() {
                 openBotOf={openBotOf}
                 memoryPendingCount={memory.pending.length}
                 usageTotalLabel={usageTotalLabel}
-                showSettings={showSettings}
+                showSettings={showSettings && !railNav}
                 settingsTab={settingsTab}
                 onSettingsTab={t => {
                   setSettingsProvider(null);
                   setSettingsTab(t);
                 }}
-                showingMemory={showingMemory}
-                memoryLabel={memoryLabel}
-                memoryNav={
-                  <MemoryNav
-                    data={memory}
-                    view={memoryView}
-                    onView={setMemoryView}
-                  />
-                }
+                railNav={railNav}
                 showingUsage={showingUsage}
                 editingProject={editingProject}
                 projectTab={projectTab}
@@ -3594,6 +3608,7 @@ export function App() {
                 onNewBot={() => openHub({page: 'bot', id: null})}
                 onBotSettings={bot => openHub({page: 'bot', id: bot.id})}
                 onOpenMemory={openMemory}
+                onOpenScratchpad={openScratchpad}
                 onOpenSettings={openSettings}
                 onOpenUsage={() =>
                   dispatch({type: 'cover', cover: {kind: 'usage'}})
@@ -3678,9 +3693,7 @@ export function App() {
                 >
                   <Titlebar
                     settingsTab={
-                      showSettings && !showingMemory && !showingTodos
-                        ? settingsTab
-                        : null
+                      railView.kind === 'settings' ? settingsTab : null
                     }
                     settingsPage={
                       settingsTab === 'models'
@@ -3695,6 +3708,9 @@ export function App() {
                     }}
                     todos={showingTodos ? todosLabel : null}
                     memory={showingMemory ? memoryLabel : null}
+                    scratchpad={
+                      showingScratchpad ? scratchpad.selectedPad.title : null
+                    }
                     hub={
                       hubPage &&
                       (() => {
@@ -3815,6 +3831,7 @@ export function App() {
                     onEditProject={openProject}
                     onTodos={openTodos}
                     onMemory={openMemory}
+                    onScratchpad={openScratchpad}
                     onSettings={() => openSettings()}
                     onAccountSettings={() => openSettings('cloud')}
                   />
@@ -3837,9 +3854,7 @@ export function App() {
                       onEditProject={openProject}
                       onOpenCloudSettings={() => openSettings('cloud')}
                       settingsTab={
-                        showSettings && !showingMemory && !showingTodos
-                          ? settingsTab
-                          : null
+                        railView.kind === 'settings' ? settingsTab : null
                       }
                       onSettingsTab={tab => {
                         setSettingsProvider(null);
@@ -3874,15 +3889,7 @@ export function App() {
                       todosNav={
                         showingTodos ? <TodosNav todos={todos} /> : null
                       }
-                      memoryNav={
-                        showingMemory ? (
-                          <MemoryNav
-                            data={memory}
-                            view={memoryView}
-                            onView={setMemoryView}
-                          />
-                        ) : null
-                      }
+                      railNav={railNav}
                       projectTab={editingProject ? projectTab : null}
                       projectName={editingProject?.name ?? ''}
                       onProjectTab={selectProjectTab}

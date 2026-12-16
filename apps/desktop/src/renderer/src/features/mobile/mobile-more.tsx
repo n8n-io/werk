@@ -2,6 +2,7 @@ import {
   BrainIcon,
   CloudIcon,
   DollarSignIcon,
+  NotebookTextIcon,
   SearchIcon,
   SettingsIcon,
   SparklesIcon,
@@ -19,6 +20,7 @@ export const MobileMoreView = memo(function MobileMoreView({
   usageTotalLabel,
   onOpenPalette,
   onOpenMemory,
+  onOpenScratchpad,
   onOpenUsage,
   onOpenSettings,
 }: {
@@ -27,6 +29,7 @@ export const MobileMoreView = memo(function MobileMoreView({
   usageTotalLabel?: string | null;
   onOpenPalette: () => void;
   onOpenMemory: () => void;
+  onOpenScratchpad: () => void;
   onOpenUsage: () => void;
   onOpenSettings: (tab?: SettingsTabId) => void;
 }) {
@@ -66,6 +69,12 @@ export const MobileMoreView = memo(function MobileMoreView({
               ) : undefined
             }
             onClick={onOpenMemory}
+          />
+          <MoreRow
+            icon={<NotebookTextIcon size={16} />}
+            label="Scratchpad"
+            subtitle="Shared ledgers & pads"
+            onClick={onOpenScratchpad}
           />
           <MoreRow
             icon={<DollarSignIcon size={16} />}

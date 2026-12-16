@@ -9,6 +9,7 @@ import {
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
+  NotebookTextIcon,
   PanelLeftIcon,
 } from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
@@ -47,6 +48,7 @@ import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
 import {ProjectTile} from '@/features/projects';
+import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {archiveThreads} from '@/lib/archive';
@@ -66,6 +68,7 @@ export type RailView =
   | {kind: 'project'; projectId: string}
   | {kind: 'todos'}
   | {kind: 'memory'}
+  | {kind: 'scratchpad'}
   | {kind: 'settings'}
   | {kind: 'none'};
 
@@ -74,7 +77,7 @@ const moveProject = (id: string, index: number) =>
 
 /**
  * The app's first layer, left of the column: Home and every workspace as its icon plus a button to add one,
- * then Memory and Settings at the foot. Labels show as tooltips. It stays when the column is hidden.
+ * then Memory, Scratchpad and Settings at the foot. Labels show as tooltips. It stays when the column is hidden.
  */
 export function AppRail({
   view,
@@ -92,6 +95,7 @@ export function AppRail({
   onEditProject,
   onTodos,
   onMemory,
+  onScratchpad,
   onSettings,
   onAccountSettings,
 }: {
@@ -113,6 +117,7 @@ export function AppRail({
   onEditProject: (project: Project) => void;
   onTodos: () => void;
   onMemory: () => void;
+  onScratchpad: () => void;
   onSettings: () => void;
   onAccountSettings: () => void;
 }) {
@@ -396,6 +401,16 @@ export function AppRail({
             dot={memorySuggestions ? NEED_DOT.waiting : null}
           >
             <BrainIcon size={iconSize} />
+          </RailButton>
+          <RailButton
+            label="Scratchpad"
+            showLabel={showNames}
+            active={view.kind === 'scratchpad'}
+            onPointerEnter={ScratchpadPage.preload}
+            onFocus={ScratchpadPage.preload}
+            onClick={onScratchpad}
+          >
+            <NotebookTextIcon size={iconSize} />
           </RailButton>
           <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
           <RailButton
