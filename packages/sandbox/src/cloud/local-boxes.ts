@@ -86,6 +86,14 @@ export function localBoxes(root: string): CloudProvider & {
           child.kill('SIGKILL');
         };
 
+        // A concurrent fork can miss the group signal and keep the output pipes
+        // open. Sweep once more when the shell can no longer spawn children.
+        child.once('exit', (_, signal) => {
+          if (signal === 'SIGKILL' && (timedOut || opts.signal?.aborted)) {
+            killGroup();
+          }
+        });
+
         const timer =
           opts.timeoutMs && opts.timeoutMs > 0
             ? setTimeout(() => {
