@@ -381,6 +381,91 @@ describe('TodoService', () => {
     );
   });
 
+  it('migrates legacy github:<number> overlays to global ids on sync', async () => {
+    const {ctx, threads} = makeMockCtx();
+
+    threads.set('thread-old', {
+      id: 'thread-old',
+      projectId: 'proj-a',
+      title: '#10: Review me',
+      worktreeId: null,
+      placement: 'local',
+      updatedAt: 1,
+    });
+
+    await ctx.storage.documents.write(
+      'todos.json',
+      JSON.stringify({
+        version: 1,
+        localTasks: [],
+        sources: {github: {id: 'github', enabled: true}},
+        remoteCache: {
+          github: [
+            {
+              externalId: '10',
+              key: '#10',
+              url: 'https://github.com/n8n-io/n8n/pull/10',
+              title: 'Review me',
+              completed: false,
+              updatedAt: 1,
+            },
+          ],
+        },
+        overlays: {
+          'github:10': {
+            dismissed: true,
+            linkedThreadId: 'thread-old',
+            plannedFor: 'today',
+            projectId: 'proj-a',
+            checklist: [{id: 'c1', text: 'Check tests', done: true}],
+          },
+          'github:11': {
+            plannedFor: 'tomorrow',
+          },
+        },
+      }),
+    );
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+    await svc.sync('github');
+
+    const tasks = svc.snapshot().tasks.filter(t => t.source === 'github');
+    const reviewMe = tasks.find(t => t.id === 'github:101');
+    const teamReview = tasks.find(t => t.id === 'github:102');
+    const otherTen = tasks.find(t => t.id === 'github:201');
+
+    // Disambiguated by cached URL when two repos share #10.
+    assert.ok(reviewMe);
+    assert.equal(reviewMe.dismissed, true);
+    assert.equal(reviewMe.linkedThreadId, 'thread-old');
+    assert.equal(reviewMe.plannedFor, 'today');
+    assert.equal(reviewMe.projectId, 'proj-a');
+    assert.deepEqual(reviewMe.checklist, [
+      {id: 'c1', text: 'Check tests', done: true},
+    ]);
+
+    // The other repo's #10 does not inherit n8n-io/n8n#10's overlay.
+    assert.ok(otherTen);
+    assert.equal(otherTen.dismissed, false);
+    assert.equal(otherTen.linkedThreadId, null);
+    assert.equal(otherTen.plannedFor, null);
+
+    // Unique number without a cached entry still migrates cleanly.
+    assert.ok(teamReview);
+    assert.equal(teamReview.plannedFor, 'tomorrow');
+
+    // Old github:<number> keys are removed from persisted state.
+    const saved = JSON.parse(
+      (await ctx.storage.documents.read('todos.json')) ?? '{}',
+    ) as {overlays: Record<string, unknown>};
+
+    assert.equal(saved.overlays['github:10'], undefined);
+    assert.equal(saved.overlays['github:11'], undefined);
+    assert.ok(saved.overlays['github:101']);
+    assert.ok(saved.overlays['github:102']);
+  });
+
   it('runs a task in Loop, locks inline workspace switching, and supports move/new-thread/unlink', async () => {
     const {ctx, queued, threads, threadStatuses} = makeMockCtx();
     const svc = new TodoService(ctx);

@@ -365,6 +365,53 @@ export class TodoService {
     };
   }
 
+  /**
+   * Earlier builds keyed GitHub tasks by issue/PR number (`github:10`) instead of GitHub's
+   * global id (`github:2345678901`). On sync, move any legacy `github:<number>` overlay to
+   * the matching synced item so saved thread links, dismissals and plans survive upgrade.
+   */
+  private migrateGithubOverlays(
+    prevCache: RemoteTodoRecord[],
+    nextItems: RemoteTodoRecord[],
+  ): void {
+    const newIds = new Set(nextItems.map(r => r.externalId));
+    const prevByExternalId = new Map(prevCache.map(r => [r.externalId, r]));
+
+    // Group synced items by their bare issue/PR number (`owner/repo#10` -> `10`).
+    const byNumber = new Map<string, RemoteTodoRecord[]>();
+
+    for (const item of nextItems) {
+      const num = item.key?.match(/#(\d+)$/)?.[1];
+      if (!num || num === item.externalId) continue;
+      const list = byNumber.get(num);
+
+      if (list) list.push(item);
+      else byNumber.set(num, [item]);
+    }
+
+    for (const [num, candidates] of byNumber) {
+      if (newIds.has(num)) continue;
+      const oldId = remoteTaskId('github', num);
+      const overlay = this.data.overlays[oldId];
+      if (!overlay) continue;
+
+      const prevUrl = prevByExternalId.get(num)?.url;
+      const match =
+        (prevUrl ? candidates.find(c => c.url === prevUrl) : undefined) ??
+        (candidates.length === 1 ? candidates[0] : undefined);
+
+      if (!match) continue;
+
+      const nextId = remoteTaskId('github', match.externalId);
+
+      if (!this.data.overlays[nextId]) {
+        this.data.overlays[nextId] = overlay;
+      }
+
+      delete this.data.overlays[oldId];
+    }
+  }
+
   private async syncConnectedInBackground(): Promise<void> {
     if (!this.enabled || this.syncing) return;
     const targets = ALL_SOURCE_IDS.filter(id => {
@@ -421,6 +468,13 @@ export class TodoService {
           });
 
           if (res.connectionState === 'connected') {
+            if (id === 'github') {
+              this.migrateGithubOverlays(
+                this.data.remoteCache.github ?? [],
+                res.items,
+              );
+            }
+
             this.data.remoteCache[id] = res.items;
             this.data.lastSyncedAt = now;
           }
