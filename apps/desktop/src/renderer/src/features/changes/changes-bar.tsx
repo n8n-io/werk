@@ -64,14 +64,6 @@ export function ChangesBar({
   threadId?: string | null;
 }) {
   const [message, setMessage] = useState<string | null>(null);
-  const messageInput = useRef<HTMLInputElement>(null);
-  const editing = message !== null;
-
-  // Focus on opening Commit, not when another thread's Git changes bring the field back.
-  useEffect(() => {
-    if (editing) messageInput.current?.focus();
-  }, [editing]);
-
   // Set once the agent's been asked to commit, until the run doing it ends; the bar then only shows that it's committing.
   const [agentCommitting, setAgentCommitting] = useState(false);
   const [prevAsked, setPrevAsked] = useState(false);
@@ -129,6 +121,19 @@ export function ChangesBar({
     else if (sawRun.current || uncommitted === 0) setAgentCommitting(false);
   }, [agentCommitting, running, uncommitted]);
 
+  const committing =
+    busy === 'commit' ||
+    busy === 'agent' ||
+    (agentCommitting && uncommitted > 0);
+
+  // Focus on opening Commit or returning from a warning or failure, not on a Git refresh.
+  const messageInput = useRef<HTMLInputElement>(null);
+  const editing = message !== null && !committing && !flow.warning;
+  useEffect(() => {
+    if (editing && document.activeElement === document.body)
+      messageInput.current?.focus();
+  }, [editing]);
+
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
   // Until git answers, the bar would show every file the thread touched and swap its actions once it does.
   if (git.loading) return null;
@@ -138,11 +143,6 @@ export function ChangesBar({
   const files = `${uncommitted} ${uncommitted === 1 ? 'file' : 'files'}`;
 
   // While a commit is under way, the bar only says so: its counts and actions would be stale or unusable.
-  const committing =
-    busy === 'commit' ||
-    busy === 'agent' ||
-    (agentCommitting && uncommitted > 0);
-
   if (committing) {
     const text = message?.trim();
 
@@ -290,7 +290,7 @@ export function ChangesBar({
           className="border-t border-hairline"
         />
       ) : (
-        editing &&
+        message !== null &&
         canCommit && (
           <form
             onSubmit={submit}
