@@ -218,11 +218,11 @@ let tabs: Tabs | undefined;
 type MainHandlers = AppHandlers & TerminalHandlers;
 let appHandlers: MainHandlers | undefined;
 
-registerDevHubImports(app, process.argv, () => {
+registerDevHubImports(app, process.argv, hasImport => {
   // During startup the window will open normally and check for a pending import on mount.
   if (!appHandlers) return;
   window.show();
-  window.push('threadImportRequested', null);
+  if (hasImport) window.push('threadImportRequested', null);
 });
 
 /** The local server, with the `server` flag on; it asks main for what needs Electron. */
@@ -389,6 +389,8 @@ function safeDispose(step: () => void): void {
 }
 
 async function shutdown(): Promise<void> {
+  // Let a relaunch wait for the data folder instead of forwarding it to a quitting window.
+  if (quitting && app.hasSingleInstanceLock()) app.releaseSingleInstanceLock();
   await account.stopBackgroundSync().catch(() => {});
   safeDispose(() => unregisterVoiceShortcut?.());
   safeDispose(() => terminals?.shutdown());

@@ -43,14 +43,6 @@ export function closeExport(): void {
   set({exporting: null});
 }
 
-export function importError(err: unknown, conveyor: boolean): string {
-  const message = ipcErrorMessage(err);
-
-  return conveyor
-    ? `${message} Go back to the original DevHub page and click Open in Loop again.`
-    : message;
-}
-
 let opening = false;
 let linkWaiting = false;
 
@@ -84,10 +76,11 @@ export async function openImport(source?: 'devhub'): Promise<void> {
     const preview = await api.openThreadImport(source);
     if (preview) set({importing: preview});
   } catch (err) {
+    const message = ipcErrorMessage(err);
     notify(
       source === 'devhub'
-        ? importError(err, true)
-        : `Couldn't open that file: ${ipcErrorMessage(err)}`,
+        ? `${message} Go back to the original DevHub page and click Open in Loop again.`
+        : `Couldn't open that file: ${message}`,
       'error',
     );
   } finally {

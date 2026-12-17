@@ -34,10 +34,16 @@ test('cold argv, macOS open-url and warm second-instance each let the page claim
   assert.equal(preventDefault.mock.callCount(), 1);
   assert.deepEqual(await takeDevHubImport(), Buffer.from('bytes'));
   electron.emit('second-instance', {}, ['Loop', link(), '--flag']);
+  // An ordinary relaunch should focus the window without dropping or repeating a pending import.
+  electron.emit('second-instance', {}, ['Loop']);
   assert.deepEqual(await takeDevHubImport(), Buffer.from('bytes'));
   electron.emit('second-instance', {}, ['Loop', 'loop://thread/1']);
   assert.equal(await takeDevHubImport(), null);
-  assert.equal(wake.mock.callCount(), 3);
+  assert.deepEqual(
+    wake.mock.calls.map(call => call.arguments[0]),
+    [true, true, true, false, false],
+  );
+
   assert.equal(get.mock.callCount(), 3);
 
   for (const call of get.mock.calls) {

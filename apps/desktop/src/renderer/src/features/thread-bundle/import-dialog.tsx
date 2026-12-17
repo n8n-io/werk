@@ -21,15 +21,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {formatTokens} from '@/lib/model-format';
 import {relativeTime} from '@/lib/relative-time';
 
-import {
-  closeImport,
-  importError,
-  listenForImports,
-  useBundleState,
-} from './bundle-store';
+import {closeImport, listenForImports, useBundleState} from './bundle-store';
 import {compareSettings, exporterApp, repoAt, repoLine} from './compare';
 import {NoteQuote, Row, Rows, Section} from './parts';
 
@@ -107,7 +103,7 @@ function ImportContent({
       await host.importThread(preview.token, project.id);
       closeImport(true);
     } catch (err) {
-      setError(importError(err, conveyor));
+      setError(ipcErrorMessage(err));
       setPending(false);
     }
   };

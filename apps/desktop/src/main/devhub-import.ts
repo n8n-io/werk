@@ -91,13 +91,12 @@ export async function takeDevHubImport(): Promise<Uint8Array | null> {
 export function registerDevHubImports(
   app: App,
   argv: string[],
-  wake: () => void,
+  wake: (hasImport: boolean) => void,
 ): void {
-  const receive = (args: string[]) => {
+  const receive = (args: string[], relaunch = false) => {
     const link = args.find(arg => /^loop:\/\/import(?:[/?#]|$)/.test(arg));
-    if (!link) return;
-    pending = link;
-    wake();
+    if (link) pending = link;
+    if (link || relaunch) wake(!!link);
   };
 
   app.on('open-url', (event, url) => {
@@ -105,6 +104,6 @@ export function registerDevHubImports(
     receive([url]);
   });
 
-  app.on('second-instance', (_event, args) => receive(args));
+  app.on('second-instance', (_event, args) => receive(args, true));
   receive(argv);
 }
