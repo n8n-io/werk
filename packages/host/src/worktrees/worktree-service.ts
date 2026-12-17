@@ -1812,17 +1812,20 @@ export function worktreeService(ctx: AppContext) {
       const repo = w.repos[0];
       if (!repo?.branch || repo.branch === repo.baseBranch) return null;
 
-      const [pr, head] = await Promise.all([
-        branchPr(repo.repoRoot, repo.branch),
-        localRepos.headInfo(repo.path),
-      ]);
+      const pr = await branchPr(repo.repoRoot, repo.branch);
+      if (!pr) return null;
+      // The checkout's head only tells whether a pull request that ended is still this checkout's: an open one always
+      // is, so git isn't asked for it. This runs for every worktree on each window focus and turn end.
+      const head =
+        pr.state === 'open' || pr.state === 'draft'
+          ? null
+          : await localRepos.headInfo(repo.path);
 
-      return pr &&
-        prMatchesCheckout(pr, {
-          headSha: head?.sha,
-          headCommitAt: head?.commitAt,
-          worktreeCreatedAt: w.createdAt,
-        })
+      return prMatchesCheckout(pr, {
+        headSha: head?.sha,
+        headCommitAt: head?.commitAt,
+        worktreeCreatedAt: w.createdAt,
+      })
         ? pr
         : null;
     });
