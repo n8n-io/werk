@@ -61,6 +61,7 @@ import {PgOrgEventStore} from './data/pg/pg-org-events';
 import {isPgStorage} from './data/pg/pg-storage';
 import {DocumentScratchpadStorage} from './data/scratchpad-storage';
 import type {Storage} from './data/storage';
+import {watchThreadAt} from './dir-watch';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
@@ -534,6 +535,8 @@ export class AppContext {
       this.mcp =
         env.mcp && env.mcp !== 'disabled' ? env.mcp : emptyMcpRuntime();
     }
+
+    if (env.watchThread) watchThreadAt(env.watchThread);
 
     this.fileWatch = new FileWatch(
       dirs => push('filesChanged', {dirs}),
