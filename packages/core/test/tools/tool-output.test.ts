@@ -10,13 +10,14 @@ import {MockLanguageModelV4} from 'ai/test';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import {Session} from '../../src/control/loop/session.ts';
+import {REVIEW_PROFILE} from '../../src/control/review-profile.ts';
 import {
   INLINE_CHARS,
   isToolOutput,
   PREVIEW_CHARS,
   spillLargeOutput,
 } from '../../src/execution/tool-output.ts';
-import {callsStep, textStep} from '../helpers.ts';
+import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 test('PREVIEW_CHARS is 36_000 and large spills preserve ~36k chars in both start and ends modes', async () => {
   assert.equal(PREVIEW_CHARS, 36_000);
@@ -100,6 +101,67 @@ test("a command's long output is saved whole, beyond what the sandbox keeps, and
   }
 });
 
+test('review previews only shell and search results, retaining the full output and exit status', async t => {
+  const {sandbox, dir} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const lines = Array.from(
+    {length: 30},
+    (_, i) => `hit${i} ${'x'.repeat(280)}`,
+  );
+  const text = lines.join('\n');
+  writeFileSync(path.join(dir, 'sample'), text);
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep(
+        ['run_command', {command: 'cat sample && grep missing sample'}, 'cmd'],
+        ['search', {path: 'sample', pattern: 'hit'}, 'search'],
+        ['read_file', {path: 'sample'}, 'read'],
+      ),
+      textStep('done'),
+    ],
+  });
+
+  const results = new Map<string, string>();
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'read-only',
+    reviewProfile: REVIEW_PROFILE,
+    onEvent(e) {
+      if (e.type === 'tool.finished' && e.output)
+        results.set(e.callId, e.output);
+    },
+  });
+
+  await session.run('inspect');
+  const inline = text.slice(0, 8000);
+  assert.equal(await spillLargeOutput(inline, REVIEW_PROFILE.spill), inline);
+  assert.ok(results.get('read')?.includes('30|hit29'));
+
+  for (const id of ['cmd', 'search']) {
+    const out = results.get(id) ?? '';
+    const file = /saved at (.+?): page/.exec(out)?.[1];
+    assert.ok(file, out.slice(-160));
+    t.after(() => rmSync(file, {force: true}));
+    assert.ok(out.length > 6000 && out.length < 7000);
+    const saved = readFileSync(file, 'utf8');
+
+    if (id === 'cmd') {
+      assert.match(
+        out,
+        /^hit0 .*characters omitted.*hit29 .*\[exit code 1\]$/s,
+      );
+      assert.equal(saved, `${text}\n\n[exit code 1]`);
+    } else {
+      assert.match(out, /^sample:1:hit0/);
+      assert.equal(
+        saved,
+        lines.map((line, i) => `sample:${i + 1}:${line}`).join('\n'),
+      );
+    }
+  }
+});
+
 test('small outputs pass through whole, minifying inline JSON', async () => {
   assert.equal(await spillLargeOutput('short'), 'short');
   assert.equal(
@@ -166,6 +228,7 @@ test('long callIds (e.g. Gemini thought signatures) hash into bounded, collision
     seed: 'A',
     data: 'a'.repeat(INLINE_CHARS + 5_000),
   });
+
   const payloadB = JSON.stringify({
     seed: 'B',
     data: 'b'.repeat(INLINE_CHARS + 5_000),
@@ -182,10 +245,12 @@ test('long callIds (e.g. Gemini thought signatures) hash into bounded, collision
     fileA,
     'expected long callId A to spill to disk without ENAMETOOLONG',
   );
+
   assert.ok(
     fileB,
     'expected long callId B to spill to disk without ENAMETOOLONG',
   );
+
   assert.notEqual(fileA, fileB);
   assert.ok(path.basename(fileA).length <= 84);
   assert.ok(path.basename(fileB).length <= 84);

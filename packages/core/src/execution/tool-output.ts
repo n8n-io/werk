@@ -50,6 +50,8 @@ export interface SpillOptions {
   force?: boolean;
   /** Override the inline threshold (defaults to `INLINE_CHARS`). */
   maxChars?: number;
+  /** Amount of the saved text to show, excluding the retrieval note. */
+  previewChars?: number;
 }
 
 /**
@@ -65,6 +67,7 @@ export async function spillLargeOutput(
     preview = 'start',
     force = false,
     maxChars = INLINE_CHARS,
+    previewChars = PREVIEW_CHARS,
   } = typeof opts === 'string' ? {id: opts} : opts;
 
   if (output.length <= maxChars && !force) {
@@ -101,11 +104,11 @@ export async function spillLargeOutput(
     `All of it is saved at ${file}: page through it with read_file (offset/limit) or search it with the search ` +
     'tool, rather than running it again. If you inspect it with jq or rg via run_command, pass the file path inline without shell variables or redirects.';
 
-  if (text.length <= PREVIEW_CHARS) return `${text}\n\n[${where}]`;
+  if (text.length <= previewChars) return `${text}\n\n[${where}]`;
 
   if (preview === 'ends') {
-    const head = safeSlice(text, 0, PREVIEW_CHARS / 4);
-    const tail = safeSlice(text, -(PREVIEW_CHARS * 3) / 4);
+    const head = safeSlice(text, 0, previewChars / 4);
+    const tail = safeSlice(text, -(previewChars * 3) / 4);
     const omitted = text.length - head.length - tail.length;
 
     return [
@@ -116,7 +119,7 @@ export async function spillLargeOutput(
   }
 
   return [
-    clip(text, PREVIEW_CHARS),
+    clip(text, previewChars),
     '',
     `[The output is ${text.length} characters (${lines} lines); the start is above. ${where}]`,
   ].join('\n');
