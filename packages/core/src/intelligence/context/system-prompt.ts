@@ -27,6 +27,8 @@ export interface PromptSection {
   context?: string;
   /** Reads `context` again; called at each turn, so a change shows up in the next reminder. */
   refreshContext?: () => Promise<string>;
+  /** `context` is about this thread alone, e.g. a folder named after it. */
+  own?: boolean;
   /**
    * A bullet for "How to work", without the leading "- ", for habits that only apply while these tools are offered.
    * It goes right after the first bullet, which is about looking before acting.

@@ -570,7 +570,10 @@ export function pageTools({
               "show_page (in the tool catalog's display namespace) shows",
             )
           : SECTION,
-        ...(folder && {context: `This thread's pages folder: \`${folder}\``}),
+        ...(folder && {
+          context: `This thread's pages folder: \`${folder}\``,
+          own: true,
+        }),
       },
     ],
   };

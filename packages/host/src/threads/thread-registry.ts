@@ -419,6 +419,7 @@ export class ThreadRegistry {
     t.session = new Session({
       ...harness,
       id: threadId,
+      workspaceKey: meta.projectId,
       sandbox,
       jobs: this.jobsOf(threadId),
       readAttachment: attachmentReader(

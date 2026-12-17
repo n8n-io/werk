@@ -34,6 +34,8 @@ export interface ContextSection {
   title: string;
   body: string;
   snapshot?: boolean;
+  /** About this thread alone, not its project or the folder it works in. */
+  own?: boolean;
   /** Which slice of the context panel it counts toward. */
   kind?: 'rules' | 'skills' | 'mcp';
 }
@@ -127,7 +129,12 @@ export async function buildContext(
     const kind =
       s.slot === 'skills' ? 'skills' : s.slot === 'mcp' ? 'mcp' : undefined;
 
-    out.push({title: s.title, body, ...(kind ? {kind} : {})});
+    out.push({
+      title: s.title,
+      body,
+      ...(s.own ? {own: true} : {}),
+      ...(kind ? {kind} : {}),
+    });
   });
 
   if (namespaces)
@@ -161,25 +168,36 @@ export async function buildContext(
 
 const render = (s: {title: string; body: string}) => `# ${s.title}\n${s.body}`;
 
-/** Put the workspace rules and catalog before file lists, Git status and running jobs. */
-export function renderWorkspace(sections: readonly ContextSection[]): {
-  text: string;
-  prefixChars: number;
-} {
-  const shared: string[] = [];
-  const current: string[] = [];
+/**
+ * A first message's context, and how much of it a provider can cache for the project's other threads.
+ * What every thread of the project is told comes first and is cached. The folder it works in (file list, Git status),
+ * what is about the thread alone and the project's instructions follow, the instructions last: with anything between
+ * them and the request, low-effort lookups in them went wrong more often, or were answered less plainly.
+ * With `cacheRules` the instructions are cached too, ahead of the folder, as subagents have had it.
+ */
+export function renderWorkspace(
+  sections: readonly ContextSection[],
+  {cacheRules = false}: {cacheRules?: boolean} = {},
+): {text: string; prefixChars: number} {
+  const cached = (s: ContextSection) =>
+    s.kind === 'rules'
+      ? cacheRules
+      : !s.own &&
+        !s.snapshot &&
+        s.title !== TITLES.environment &&
+        s.title !== TITLES.jobs;
 
-  for (const section of sections) {
-    const target =
-      section.snapshot || section.title === TITLES.jobs ? current : shared;
+  const open = '<context>\n';
+  const first = sections.filter(cached).map(render).join('\n\n');
+  const rest = sections
+    .filter(s => !cached(s))
+    .map(render)
+    .join('\n\n');
 
-    target.push(render(section));
-  }
-
-  const prefix = `<context>\n${shared.join('\n\n')}`;
-  const text = `${[prefix, ...current].join('\n\n')}\n</context>`;
-
-  return {text, prefixChars: prefix.length};
+  return {
+    text: `${open}${[first, rest].filter(Boolean).join('\n\n')}\n</context>`,
+    prefixChars: first ? open.length + first.length : 0,
+  };
 }
 
 /** Include all sections and snapshots in their original order. */
@@ -307,6 +325,7 @@ export function withContextState(
   state: ContextState,
   full = false,
   prefixChars?: number,
+  workspaceKey?: string,
 ): ModelMessage {
   const options = (message.providerOptions ?? {}) as Record<
     string,
@@ -322,9 +341,30 @@ export function withContextState(
         context: state,
         ...(full ? {contextFull: true} : {}),
         ...(prefixChars ? {contextPrefixChars: prefixChars} : {}),
+        ...(full && workspaceKey ? {contextWorkspaceKey: workspaceKey} : {}),
       },
     },
   } as ModelMessage;
+}
+
+/**
+ * The workspace cache key the conversation began under, from the message that told its context. It keeps that one,
+ * even when its thread moves to another project, because that is where what it cached is.
+ */
+export function workspaceKeyOf(
+  messages: readonly ModelMessage[],
+): string | undefined {
+  for (const message of messages) {
+    const rokura = (
+      message.providerOptions as {rokura?: Record<string, unknown>} | undefined
+    )?.rokura;
+
+    const key = rokura?.contextWorkspaceKey;
+    if (typeof key === 'string' && key) return key;
+    if (rokura?.contextFull) return undefined;
+  }
+
+  return undefined;
 }
 
 /** Whether `message` told the whole context. Messages saved before the mark existed are told by how they start. */

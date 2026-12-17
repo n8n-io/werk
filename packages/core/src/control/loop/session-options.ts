@@ -89,6 +89,8 @@ export interface SessionOptions {
   role?: AgentRole;
   /** Groups model calls that share a prompt prefix, for providers that route on it; the session id by default. */
   cacheKey?: string;
+  /** The cache key a project's threads and their subagents share, on providers that keep a cache per key. */
+  workspaceKey?: string;
   /**
    * How the next turn runs, recorded on its `turn.started`. Asked once per turn; returns undefined when nothing changed
    * since the thread's last stamp, so unchanged turns aren't stamped again.

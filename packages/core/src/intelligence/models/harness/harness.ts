@@ -16,6 +16,10 @@ export interface CallInfo {
   sessionId: string;
   /** Groups calls that share a prompt prefix, for providers that route on it. */
   cacheKey: string;
+  /** Groups sessions that start from the same workspace text, for providers that keep a separate cache per key. */
+  workspaceKey?: string;
+  /** The request stands alone, as in `ModelUse.oneShot`. */
+  oneShot?: boolean;
   /** The step within the turn, from 0. */
   step: number;
   /** The model's context window in tokens, when known. */

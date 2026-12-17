@@ -65,6 +65,7 @@ export async function streamBtwAnswer(opts: {
     sessionId: opts.cacheKey ?? 'btw',
     cacheKey: opts.cacheKey ?? 'btw',
     step: 0,
+    oneShot: true,
   };
 
   const transformed = opts.harness

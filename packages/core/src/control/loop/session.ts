@@ -26,12 +26,12 @@ import {
   announcedContext,
   buildContext,
   type ContextSection,
-  renderContext,
   renderWorkspace,
   renderNotes,
   renderReminder,
   stateOf,
   withContextState,
+  workspaceKeyOf,
 } from '../../intelligence/context/context-block.ts';
 import {
   type PromptSizes,
@@ -415,6 +415,7 @@ export class Session {
       }),
       role: opts.role,
       cacheKey: opts.cacheKey,
+      ...(this.opts.workspaceKey && {workspaceKey: this.opts.workspaceKey}),
       // Images its tools return are stored with this thread's; on another model, what it takes isn't known here.
       ...(!opts.model && {
         readAttachment: this.opts.readAttachment,
@@ -1233,17 +1234,16 @@ export class Session {
       ),
     ]);
 
-    // Siblings start with the same workspace and different briefs. Keep each
-    // snapshot after the shared part, even if the files changed between calls.
-    const workspace =
-      !before && this.opts.parentPolicy ? renderWorkspace(sections) : undefined;
+    // Siblings start with the same rules and different file lists, seconds apart, so theirs are cached too.
+    const workspace = before
+      ? undefined
+      : renderWorkspace(sections, {cacheRules: !!this.opts.parentPolicy});
 
     const block = before
       ? renderReminder(before, sections, notes)
-      : [
-          workspace?.text ?? renderContext(sections),
-          ...(notes.length ? [renderNotes(notes)] : []),
-        ].join('\n');
+      : [workspace?.text, ...(notes.length ? [renderNotes(notes)] : [])].join(
+          '\n',
+        );
 
     const message = this.messages[index];
     if (!block || message?.role !== ROLE.user) return sections;
@@ -1257,6 +1257,7 @@ export class Session {
       stateOf(sections),
       !before,
       workspace?.prefixChars,
+      this.opts.workspaceKey,
     );
 
     this.messages[index] =
@@ -1377,9 +1378,11 @@ export class Session {
    */
   private async request(step: number, retryHint?: string) {
     const harness = this.harness;
+    const workspaceKey = workspaceKeyOf(this.messages);
     const call: CallInfo = {
       sessionId: this.id,
       cacheKey: this.opts.cacheKey ?? this.id,
+      ...(workspaceKey && {workspaceKey}),
       step,
       ...(this.opts.contextWindow
         ? {contextWindow: this.opts.contextWindow}

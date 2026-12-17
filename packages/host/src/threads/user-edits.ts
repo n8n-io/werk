@@ -37,6 +37,7 @@ export class UserEdits {
         {
           slot: 'app',
           title: 'Files the user edited',
+          own: true,
           refreshContext: async () => {
             const files = this.list(threadId);
             if (!files.length) return '';

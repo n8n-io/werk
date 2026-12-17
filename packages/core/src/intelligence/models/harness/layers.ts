@@ -1,5 +1,6 @@
 import type {JSONObject} from '@ai-sdk/provider';
 
+import {BIFROST_PROVIDER_ID} from '../bifrost.ts';
 import type {ModelConfig} from '../model-config.ts';
 import type {ModelHarnessLayer} from './harness.ts';
 import {markWorkspace} from './prompt-cache.ts';
@@ -64,10 +65,13 @@ export const anthropic: ModelHarnessLayer = {
   }),
   // Keep steered user messages in their own `user` turn instead of letting @ai-sdk/anthropic merge them into the
   // preceding `tool_result` block, which causes Claude to skip replying and emit more silent tool calls.
-  messages: messages =>
-    markWorkspace(splitSteeredTurns(messages), {
-      anthropic: {cacheControl: {type: 'ephemeral'}},
-    }),
+  messages: (messages, {oneShot}) => {
+    const split = splitSteeredTurns(messages);
+
+    return oneShot
+      ? split
+      : markWorkspace(split, {anthropic: {cacheControl: {type: 'ephemeral'}}});
+  },
   // The tools and system prompt rarely change, so they get a cache point of their own that lasts an hour: after a
   // break longer than the conversation's 5 minutes, only the conversation is cached again. Hour-long points must come
   // before 5-minute ones, which the request-level point at the end always does.
@@ -109,23 +113,43 @@ export const openai: ModelHarnessLayer = {
 
 // The native OpenAI API accepts explicit cache points from GPT-5.6.
 // https://developers.openai.com/api/docs/guides/prompt-caching/
+function takesCachePoints(id: string): boolean {
+  const version = /^(?:openai\/)?gpt-(\d+)(?:\.(\d+))?(?:[-:]|$)/.exec(id);
+  if (!version) return false;
+  const major = Number(version[1]);
+
+  return major > 5 || (major === 5 && Number(version[2]) >= 6);
+}
+
+const workspaceOnOpenAI: Pick<ModelHarnessLayer, 'messages' | 'request'> = {
+  messages: (messages, {oneShot}) =>
+    oneShot
+      ? messages
+      : markWorkspace(messages, {
+          openai: {promptCacheBreakpoint: {mode: 'explicit'}},
+        }),
+  // These models keep a cache per key, so a project's threads share one to read each other's prefix.
+  request: (options, {cacheKey, workspaceKey}) =>
+    workspaceKey && options.openai?.promptCacheKey === cacheKey
+      ? {...options, openai: {...options.openai, promptCacheKey: workspaceKey}}
+      : options,
+};
+
 export const openaiWorkspace: ModelHarnessLayer = {
   name: 'openai-workspace',
+  match: {adapter: 'openai', providerId: 'openai', model: takesCachePoints},
+  ...workspaceOnOpenAI,
+};
+
+// Bifrost's OpenAI endpoint passes the key and the cache points on as they are.
+export const bifrostOpenaiWorkspace: ModelHarnessLayer = {
+  name: 'bifrost-openai-workspace',
   match: {
     adapter: 'openai',
-    providerId: 'openai',
-    model(id) {
-      const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/.exec(id);
-      if (!version) return false;
-      const major = Number(version[1]);
-
-      return major > 5 || (major === 5 && Number(version[2]) >= 6);
-    },
+    providerId: BIFROST_PROVIDER_ID,
+    model: takesCachePoints,
   },
-  messages: messages =>
-    markWorkspace(messages, {
-      openai: {promptCacheBreakpoint: {mode: 'explicit'}},
-    }),
+  ...workspaceOnOpenAI,
 };
 
 export const google: ModelHarnessLayer = {
@@ -201,6 +225,35 @@ export const openrouter: ModelHarnessLayer = {
     images: Math.min(images, OPENROUTER_MAX_IMAGES),
     bytes: Math.min(bytes, OPENROUTER_MAX_IMAGE_BYTES),
   }),
+};
+
+// OpenRouter keeps a session's requests on one upstream provider and under one cache there, and passes cache points
+// on. https://openrouter.ai/docs/guides/best-practices/prompt-caching
+// Only for the upstreams measured to read more of the cache that way: xAI's read less, and the others no more.
+const OPENROUTER_SHARING = /^(?:anthropic\/claude-|google\/gemini-|deepseek\/)/;
+
+export const openrouterWorkspace: ModelHarnessLayer = {
+  name: 'openrouter-workspace',
+  match: {
+    adapter: 'openai-compatible',
+    providerId: 'openrouter',
+    // OpenAI's earlier models route on the key, so a project's threads would crowd one.
+    model: id =>
+      OPENROUTER_SHARING.test(id) ||
+      (id.startsWith('openai/') && takesCachePoints(id)),
+  },
+  messages: (messages, {workspaceKey, oneShot}) =>
+    workspaceKey && !oneShot
+      ? markWorkspace(messages, {
+          openaiCompatible: {cache_control: {type: 'ephemeral'}},
+        })
+      : messages,
+  request: (options, {cacheKey, workspaceKey}) => {
+    const {user, ...rest} = options.openaiCompatible ?? {};
+    if (!workspaceKey || user !== cacheKey) return options;
+
+    return {...options, openaiCompatible: {...rest, session_id: workspaceKey}};
+  },
 };
 
 export const gemini: ModelHarnessLayer = {

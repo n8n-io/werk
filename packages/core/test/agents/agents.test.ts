@@ -45,6 +45,7 @@ function setup(
     chooseModel?: AgentToolsOptions['chooseModel'];
     modelHarness?: AgentToolsOptions['modelHarness'];
     scriptMode?: boolean;
+    workspaceKey?: string;
   } = {},
 ) {
   const {dir, sandbox: baseSandbox} = tempSandbox();
@@ -61,11 +62,19 @@ function setup(
   // Parent and subagent share the mock, so its replies are consumed in the order the calls happen.
   const model = new MockLanguageModelV4({doStream: steps});
   const events: CoreEvent[] = [];
-  const {policy, parentJobs, longRunning: _, ...agentExtra} = extra;
+  const {
+    policy,
+    parentJobs,
+    longRunning: _,
+    workspaceKey,
+    ...agentExtra
+  } = extra;
+
   const session = new Session({
     id: 'thread-1',
     model,
     modelHarness: extra.modelHarness,
+    ...(workspaceKey ? {workspaceKey} : {}),
     sandbox,
     ...(policy ? {policy} : {}),
     ...(parentJobs ? {jobs: parentJobs} : {}),
@@ -222,18 +231,36 @@ test('siblings reuse workspace rules and get their own file list and task', asyn
     children.push({prefix, snapshot, brief});
   }
 
+  const point = {cacheControl: {type: 'ephemeral'}};
   const parent = parts(0);
-  assert.equal(parent.length, 2);
-  assert.equal(parent[0]?.providerOptions?.anthropic, undefined);
+  assert.deepEqual(
+    parent.map(part => part.providerOptions?.anthropic),
+    [point, undefined, undefined],
+  );
+
+  assert.doesNotMatch(String(parent[0]?.text), /Environment|Use the old/);
+  assert.match(
+    String(parent[1]?.text),
+    /^\n\n# Environment\n[^]*Use the old routes\.\n<\/context>$/,
+  );
+
+  assert.equal(parent[2]?.text, 'Find login');
   const [first, second, third, resumed] = children;
   assert.ok(first && second && third && resumed);
-  assert.deepEqual(first.prefix.providerOptions?.anthropic, {
-    cacheControl: {type: 'ephemeral'},
-  });
+  assert.deepEqual(first.prefix.providerOptions?.anthropic, point);
 
   assert.deepEqual(first.prefix, second.prefix);
   assert.match(first.prefix.text, /Use the old routes/);
-  assert.doesNotMatch(first.prefix.text, /Top-level entries|Find login/);
+  assert.doesNotMatch(
+    first.prefix.text,
+    /Environment|Top-level entries|Find login/,
+  );
+
+  assert.match(
+    first.snapshot.text,
+    /^\n\n# Environment\n[^]*Today's date: [^]*\n\n# Top-level entries\n/,
+  );
+
   assert.doesNotMatch(first.snapshot.text, /logout.ts/);
   assert.match(second.snapshot.text, /logout.ts/);
   assert.match(second.brief.text, /Find logout/);
@@ -252,6 +279,43 @@ test('siblings reuse workspace rules and get their own file list and task', asyn
   assert.equal(saved.content[0].text, first.prefix.text + first.snapshot.text);
   assert.equal(saved.content[0].providerOptions, undefined);
   session.dispose();
+});
+
+test("subagents use the thread's workspace cache key on models that keep a cache for each key", async () => {
+  const keys = async (workspaceKey?: string) => {
+    const {session, model} = setup(
+      [
+        spawn('call-1', {task: 'Find login'}),
+        textStep('Report'),
+        textStep('Done'),
+      ],
+      new MemoryAgentStore(),
+      undefined,
+      {
+        modelHarness: modelHarnessFor({
+          adapter: 'openai',
+          providerId: 'openai',
+          modelId: 'gpt-6',
+        }),
+        ...(workspaceKey ? {workspaceKey} : {}),
+      },
+    );
+
+    await session.handle({type: 'session.message', text: 'Find login'});
+    session.dispose();
+
+    return model.doStreamCalls.map(
+      c => c.providerOptions?.openai?.promptCacheKey,
+    );
+  };
+
+  assert.deepEqual(await keys('project-1'), [
+    'project-1',
+    'project-1',
+    'project-1',
+  ]);
+
+  assert.deepEqual(await keys(), ['thread-1', 'thread-1:general', 'thread-1']);
 });
 
 test("a subagent asked to run on another model gets that model, effort and context window; the rest stay the thread's", async () => {

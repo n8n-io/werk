@@ -4,7 +4,12 @@ import {test} from 'node:test';
 import type {ModelMessage} from 'ai';
 import {MockLanguageModelV4, simulateReadableStream} from 'ai/test';
 
-import {buildBtwMessages, streamBtwAnswer} from '../../src/index.ts';
+import {
+  buildBtwMessages,
+  modelHarnessFor,
+  streamBtwAnswer,
+} from '../../src/index.ts';
+import {withContextState} from '../../src/intelligence/context/context-block.ts';
 
 test('buildBtwMessages snapshots history without mutating it and closes unanswered tool calls', () => {
   const history: ModelMessage[] = [
@@ -91,4 +96,69 @@ test('streamBtwAnswer streams deltas without tools and returns full text', async
   assert.deepEqual(deltas, ['It uses ', 'pnpm.']);
   assert.equal(receivedTools, undefined);
   assert.ok(Array.isArray(receivedMessages) && receivedMessages.length >= 2);
+});
+
+test("a side question stands alone, so it asks for no cache points on the thread's workspace", async () => {
+  let prompt: unknown;
+
+  const model = new MockLanguageModelV4({
+    doStream: async options => {
+      prompt = options.prompt;
+
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            {
+              type: 'finish',
+              finishReason: {unified: 'stop', raw: 'stop'},
+              usage: {
+                inputTokens: {
+                  total: 1,
+                  noCache: 1,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: {total: 0, text: 0, reasoning: 0},
+              },
+            },
+          ],
+        }),
+      };
+    },
+  });
+
+  const text = '<context>\nRules\n\nFiles\n</context>';
+  const history = [
+    withContextState(
+      {role: 'user', content: [{type: 'text', text}]},
+      {},
+      true,
+      text.indexOf('Rules') + 'Rules'.length,
+    ),
+  ];
+
+  for (const config of [
+    {adapter: 'anthropic', providerId: 'anthropic', modelId: 'claude'},
+    {adapter: 'openai', providerId: 'openai', modelId: 'gpt-6'},
+  ] as const) {
+    await streamBtwAnswer({
+      model,
+      harness: modelHarnessFor(config),
+      history,
+      question: 'Which rules?',
+      onDelta: () => {},
+    });
+
+    const first = (
+      prompt as {
+        role: string;
+        content: {text: string; providerOptions?: unknown}[];
+      }[]
+    ).find(m => m.role === 'user');
+
+    assert.deepEqual(
+      first?.content.map(part => [part.text, part.providerOptions]),
+      [[text, undefined]],
+    );
+  }
 });
