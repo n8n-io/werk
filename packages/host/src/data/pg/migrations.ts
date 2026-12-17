@@ -734,6 +734,12 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         add column if not exists event_count integer,
         add column if not exists event_count_version bigint;
 
+      -- Temporarily relax FORCE RLS within this migration transaction so non-superuser table owners
+      -- (e.g. Cloud SQL's app role running migrate() without app.account_id) backfill all existing tenants.
+      -- DDL is transactional in PostgreSQL, so no other session ever observes NO FORCE ROW LEVEL SECURITY.
+      alter table thread_logs no force row level security;
+      alter table thread_events no force row level security;
+
       update thread_logs l
       set
         event_count = coalesce((
@@ -745,6 +751,9 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         ), 0),
         event_count_version = l.version
       where l.event_count is null or l.event_count_version is distinct from l.version;
+
+      alter table thread_logs force row level security;
+      alter table thread_events force row level security;
 
       -- Covering partial index so manifestSummary() runs as an Index-Only Scan on thread_logs.
       create index if not exists thread_logs_manifest_idx
@@ -814,24 +823,22 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         on records (account_id, (coalesce((data->>'updatedAt')::bigint, 0)) desc, id)
         where kind = 'threads';
 
-      -- Recency index on org_events for Merge Append with thread messages.
-      create index if not exists org_events_account_occurred_idx
-        on org_events (account_id, occurred_at desc);
-
       -- Covering partial index for PgMemoryStore.scopes() Index-Only Scan.
       create index if not exists memories_account_scope_expires_active_idx
         on memories (account_id, scope_key, expires)
         where status = 'active';
 
       -- SECURITY DEFINER FTS helper memory_api.search_events(...) that enforces tenant + visibility
-      -- isolation internally and uses GIN / updatedAt indexes directly on BOTH local Postgres and
-      -- Cloud SQL (where ALTER FUNCTION ... LEAKPROOF is not permitted).
+      -- isolation internally and uses GIN / updatedAt indexes directly when the owner bypasses RLS
+      -- (local superuser Postgres, or managed Postgres with a separate non-owner runtime role).
+      -- Note: on Cloud SQL where the table owner is also the non-superuser runtime role under FORCE RLS,
+      -- PostgreSQL still treats RLS as a security barrier for non-leakproof @@ until roles are separated.
       -- Uses a two-phase adaptive strategy for thread_messages:
       --   Phase 1: bounded GIN probe (LIMIT 500). If selective (< 500 matches), returns exact top-N
       --            via GIN + PK lookup into records.
-      --   Phase 2: if broad (500+ matches), walks thread records via records_threads_account_updated_idx
-      --            (most recently updated threads first) and laterally fetches matching thread_messages,
-      --            short-circuiting at LIMIT N without scanning all matches.
+      --   Phase 2: if broad (500+ matches), walks up to 250 recently updated thread records via
+      --            records_threads_account_updated_idx and laterally fetches matching thread_messages,
+      --            falling back to the GIN path if none of the 250 most recent threads match.
       do $$
       declare
         base_schema text := current_schema();
@@ -889,7 +896,17 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
                 to_timestamp(coalesce((r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
                 'YYYY-MM-DD'
               ) as occurred_iso
-            from records r
+            from (
+              select r.account_id, r.id, r.data
+              from records r
+              where r.account_id = p_acct
+                and r.kind = 'threads'
+                and (p_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(p_vis_raw, ',')))
+                and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+              order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id
+              limit 250
+            ) r
             join lateral (
               select m.thread_id, m.idx, m.turn_num, m.body, m.search_text
               from thread_messages m
@@ -899,11 +916,6 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               order by m.idx desc
               limit p_lim
             ) m on true
-            where r.account_id = p_acct
-              and r.kind = 'threads'
-              and (p_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(p_vis_raw, ',')))
-              and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
-              and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
             order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id, m.idx desc
             limit p_lim;
           $body$;
@@ -965,8 +977,12 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               ) probe;
             end if;
 
-            if v_probe_count >= v_probe_cap then
-              -- Broad query: walk thread records in updatedAt DESC order and short-circuit at LIMIT.
+            if v_probe_count >= v_probe_cap and exists (
+              select 1 from memory_api._search_thread_events_recent(
+                v_acct, v_vis_raw, v_q, p_since_ms, p_until_ms, 1
+              )
+            ) then
+              -- Broad query with recent hits: walk up to 250 recently updated threads and short-circuit at LIMIT.
               return query
               select * from (
                 select * from memory_api._search_thread_events_recent(
@@ -1007,7 +1023,7 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               order by combined.occurred_at desc, combined.seq desc
               limit v_lim;
             else
-              -- Selective query (< 500 matches): GIN scan finds all matches in ~1-3 ms.
+              -- Selective query (< 500 matches), or fallback when none of the 250 most recent threads matched.
               return query
               select * from (
                 select * from (

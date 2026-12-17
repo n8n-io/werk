@@ -250,20 +250,25 @@ export async function startEmbeddedPostgres(options: {
     persistent,
     // Remakes the binaries' symlinks when their postinstall didn't run (npm skips install scripts it wasn't allowed).
     autoRehydrateSymlinks: true,
-    // Keep Postgres strictly on loopback and tune planner/memory defaults for local SSD/NVMe.
+    // Keep Postgres strictly on loopback and tune planner defaults for local SSD/NVMe.
+    // Only allocate larger buffer pools for persistent non-test clusters so parallel test clusters stay lightweight.
     postgresFlags: [
       '-c',
       'listen_addresses=127.0.0.1',
       '-c',
-      'shared_buffers=256MB',
-      '-c',
-      'effective_cache_size=2GB',
-      '-c',
-      'work_mem=16MB',
-      '-c',
-      'maintenance_work_mem=128MB',
-      '-c',
       'random_page_cost=1.1',
+      ...(persistent && !process.env.NODE_TEST_CONTEXT
+        ? [
+            '-c',
+            'shared_buffers=256MB',
+            '-c',
+            'effective_cache_size=2GB',
+            '-c',
+            'work_mem=16MB',
+            '-c',
+            'maintenance_work_mem=128MB',
+          ]
+        : []),
     ],
     onLog: options.onLog ?? (() => {}),
     onError: err => {

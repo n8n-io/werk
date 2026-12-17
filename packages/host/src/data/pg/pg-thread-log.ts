@@ -278,12 +278,8 @@ export class PgThreadLog implements ThreadLog {
     id: string,
   ): Promise<string> {
     const result = await this.sql.query<{body: string}>(
-      `select '[' || coalesce(string_agg(body::text, ','), '') || ']' as body
-       from (
-         select body from ${table}
-         where account_id = $1 and thread_id = $2
-         order by idx
-       ) sub`,
+      `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+       from ${table} where account_id = $1 and thread_id = $2`,
       [this.accountId, id],
     );
 
@@ -1273,12 +1269,8 @@ export class PgThreadLog implements ThreadLog {
           events = JSON.parse(cached.events) as CoreEvent[];
         } else {
           const eventRows = await tx.query<{body: string}>(
-            `select '[' || coalesce(string_agg(body::text, ','), '') || ']' as body
-             from (
-               select body from thread_events
-               where account_id = $1 and thread_id = $2
-               order by idx
-             ) sub`,
+            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+             from thread_events where account_id = $1 and thread_id = $2`,
             [this.accountId, id],
           );
 
@@ -1828,12 +1820,9 @@ export class PgThreadLog implements ThreadLog {
     }
 
     const msgRows = await this.sql.query<{body: string}>(
-      `select '[' || coalesce(string_agg(body::text, ','), '') || ']' as body
-       from (
-         select body from thread_messages
-         where account_id = $1 and thread_id = $2 and turn_num = $3
-         order by idx
-       ) sub`,
+      `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+       from thread_messages
+       where account_id = $1 and thread_id = $2 and turn_num = $3`,
       [this.accountId, id, turn],
     );
 

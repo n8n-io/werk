@@ -334,12 +334,8 @@ export class PgEntryLog implements EntryLog {
 
   async read<T>(stream: string): Promise<T[]> {
     const rows = await this.sql.query<{body: string}>(
-      `select '[' || coalesce(string_agg(entry::text, ','), '') || ']' as body
-       from (
-         select entry from log_entries
-         where account_id = $1 and stream = $2
-         order by seq
-       ) sub`,
+      `select '[' || coalesce(string_agg(entry::text, ',' order by seq), '') || ']' as body
+       from log_entries where account_id = $1 and stream = $2`,
       [this.accountId, stream],
     );
 
