@@ -94,6 +94,7 @@ import {AgentReviews} from './threads/agent-review';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
+import type {ThreadFollows} from './threads/thread-follows';
 import {ThreadRegistry} from './threads/thread-registry';
 import type {ThreadRoutines} from './threads/thread-routines';
 import {ThreadSnapshots} from './threads/thread-snapshots';
@@ -160,6 +161,7 @@ export class AppContext {
   readonly mcp: McpRuntime;
   /** Managed MCP service for desktop/host config mutations; absent when `env.mcp` overrides MCP. */
   readonly mcpService?: McpService;
+  follows?: ThreadFollows;
   /** The folders the open file tree shows, watched for changes. */
   readonly fileWatch: FileWatch;
   /** The checkout Source Control shows, watched so it refreshes when anything git status shows changes. */
@@ -397,7 +399,10 @@ export class AppContext {
     this.triggers.add(this.loopEvents);
 
     // A deleted thread's schedules go with it, however it was deleted.
-    store.onDeleted = id => this.threadRoutines?.removeThread(id);
+    store.onDeleted = id => {
+      this.threadRoutines?.removeThread(id);
+      this.follows?.removeThread(id);
+    };
 
     store.onArchived = ids => {
       this.loopEvents.archived(ids);
@@ -537,7 +542,11 @@ export class AppContext {
         autoStart: true,
         findIcons: true,
         registry: new McpRegistry(),
-        onChange: () => push('mcpChanged', null),
+        events: env.mcpEvents,
+        onChange: () => {
+          push('mcpChanged', null);
+          this.follows?.sync();
+        },
       });
 
       this.mcp = this.mcpService;
@@ -620,6 +629,7 @@ export class AppContext {
 
         const owner = () => botForThread(this, projectId, threadId);
         if (owner()) list.push(botGate(this, owner));
+        else if (this.follows) list.push(this.follows.replyGate(threadId));
 
         return list;
       },
@@ -633,6 +643,8 @@ export class AppContext {
       onEvent: event => {
         push('event', event);
         this.queue.onEvent(event);
+        if (this.follows && event.type === 'turn.finished')
+          setImmediate(() => this.follows?.idle(event.sessionId));
       },
       onThreadEvent: (threadId, event) => {
         // A reviewer's work is followed by its review, and isn't the user's to remember.
@@ -1102,6 +1114,17 @@ export class AppContext {
     (ctx as {threadRoutines: ThreadRoutines}).threadRoutines =
       await composeThreadRoutines(ctx);
 
+    if (
+      env.mcpEvents &&
+      ctx.mcpService &&
+      !env.ephemeral &&
+      !env.reviewProfile
+    ) {
+      const {ThreadFollows} = await import('./threads/thread-follows');
+      ctx.follows = await ThreadFollows.open(ctx, ctx.mcpService);
+      store.onThreadAccessChanged = () => ctx.follows?.sync();
+    }
+
     ctx.threadRoutines.start();
     ctx.todos.start();
     ctx.triggers.start();
@@ -1373,6 +1396,7 @@ export class AppContext {
   async syncFromDisk(): Promise<void> {
     await this.store.refreshAsync();
     if (await this.settings.refresh()) this.threads.invalidateAll();
+    this.follows?.sync();
   }
 
   private get catalogFile(): string {
@@ -1487,6 +1511,7 @@ export class AppContext {
   }
 
   broadcastSettings(): void {
+    this.follows?.sync();
     this.events.push('settingsChanged', this.settings.toPublic(this.catalog));
   }
 

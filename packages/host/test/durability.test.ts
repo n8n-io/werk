@@ -77,6 +77,80 @@ const finish = (unified: string) => ({
   finishReason: {unified, raw: unified},
 });
 
+test('MCP notices persist before push, retry failures and leave model history alone', async () => {
+  const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
+  const store = await WorkspaceStore.open(null, dir);
+  const project = store.createProject({
+    name: 'updates',
+    sources: [{kind: 'folder', path: work}],
+  });
+
+  const {id} = store.createThread(project.id, 'updates');
+  const pushed: CoreEvent[] = [];
+  const attention: string[] = [];
+  const registry = new ThreadRegistry({
+    settings: await SettingsStore.open(env),
+    store,
+    runtime: () =>
+      ({
+        model: fakeModel([
+          [
+            {type: 'text-start', id: 't'},
+            {type: 'text-delta', id: 't', delta: 'hello'},
+            {type: 'text-end', id: 't'},
+            finish('stop'),
+          ],
+          [finish('stop')],
+          [finish('stop')],
+        ]),
+        sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+        inputs: {image: true, pdf: false},
+      }) as never,
+    extraTools: async () => ({tools: {}}),
+    onEvent: e => pushed.push(e),
+    onAttention: tid => attention.push(tid),
+    onTurnFinished: () => {},
+    onStatusChanged: () => {},
+    onThreadChanged: () => {},
+    onTurnWithdrawn: () => {},
+  });
+
+  const append = (key: string) =>
+    registry.appendMcpUpdate(id, key, 'Source: update', () => true);
+
+  const save = store.saveThread.bind(store);
+
+  store.saveThread = async () => {
+    throw new Error('disk full');
+  };
+
+  await assert.rejects(append('1'), /disk full/);
+  assert.equal(pushed.length, 0);
+  assert.equal(attention.length, 0);
+  store.saveThread = save;
+  assert.deepEqual(await Promise.all([append('1'), append('1')]), [true, true]);
+  assert.equal(registry.liveSession(id), null);
+  registry.discard(id);
+  assert.equal(await append('1'), true);
+  const session = await registry.session(id);
+  assert.equal(await append('2'), true);
+  assert.deepEqual(attention, [id, id]);
+  assert.deepEqual(
+    pushed.map(e => e.seq),
+    [0, 1],
+  );
+
+  assert.deepEqual(await store.loadThread(id), {history: [], events: pushed});
+  assert.deepEqual(session.history, []);
+  const turn = session.run('hello');
+  assert.equal(await append('3'), false);
+  await turn;
+  assert.equal(pushed[2]?.seq, 2);
+  assert.equal(pushed[2]?.type, 'turn.started');
+  await registry.shutdown();
+  assert.equal(await append('3'), false);
+});
+
 test('a turn that dies mid-step keeps its finished steps and is marked interrupted', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
   const store = await WorkspaceStore.open(null, dir);

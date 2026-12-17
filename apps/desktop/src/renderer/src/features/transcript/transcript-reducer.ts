@@ -600,6 +600,17 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         }),
       };
 
+    case 'mcp.update':
+      return {
+        ...state,
+        items: append(state.items, {
+          kind: 'notice',
+          id: localId(),
+          tone: 'info',
+          text: e.message,
+        }),
+      };
+
     // Shown with the turn once it ends (see `turn-end`), not as a row: it says what the agent was given, not what
     // it did.
     case 'memory.recalled':

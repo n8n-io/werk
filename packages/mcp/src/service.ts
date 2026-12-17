@@ -43,6 +43,7 @@ import {
 } from './config.ts';
 import {IconFinder} from './icons.ts';
 import {
+  type BeforeCall,
   callToolRaw,
   type Connection,
   connectionTools,
@@ -56,6 +57,7 @@ import {
   type AuthStore,
   authKey,
   FileAuthStore,
+  grantId,
   isSignedIn,
   markNeedsSignIn,
   needsSignIn,
@@ -83,6 +85,8 @@ export interface McpServiceOptions {
   secrets?: SecretStore;
   /** Start servers as soon as they're configured, so clients can show their status. Otherwise they start with a session. */
   autoStart?: boolean;
+  /** Desktop hosts with durable thread follows only. */
+  events?: boolean;
   /** A server's state changed; clients should fetch their view again. */
   onChange?: () => void;
   /** Where OAuth registrations and tokens are kept. */
@@ -196,7 +200,7 @@ export class McpService {
         : opts.oauthBrokerUrl;
 
     this.allowLocal = opts.allowLocal ?? true;
-    this.manager = new McpManager(this.onChange);
+    this.manager = new McpManager(this.onChange, opts.events);
     this.icons = opts.findIcons ? new IconFinder(this.onChange) : undefined;
     this.catalogSource = new McpCatalogSource({
       registry: opts.registry,
@@ -387,6 +391,24 @@ export class McpService {
     return conns.filter(c => c.state === 'connected');
   }
 
+  /** Pin a follow to this endpoint, expanded headers and OAuth grant, never to a server alias alone. */
+  eventAccount(name: string): string | undefined {
+    const plan = this.plan(this.file()).find(p => p.server.name === name);
+    const url = plan?.launch?.config.url;
+    if (!plan?.launch || !url) return;
+    const grant = hasAuthHeader(plan.launch.config)
+      ? undefined
+      : grantId(this.auth, signInKey(url));
+
+    if (!grant && wantsSignIn(this.auth, plan.launch.config)) return;
+
+    return hash([plan.launchHash, grant]);
+  }
+
+  eventConnection(name: string): Connection | undefined {
+    return this.manager.get(this.key(name));
+  }
+
   /** Host-side raw tool call for background services (e.g. Tasks sync). */
   async callToolRaw(
     serverName: string,
@@ -434,6 +456,7 @@ export class McpService {
   async forSession(
     only?: readonly string[],
     waitMs = this.connectBudgetMs,
+    beforeCall?: BeforeCall,
   ): Promise<ToolProvider> {
     const picked = (name: string) => !only || only.includes(name);
     const all = await this.started(only);
@@ -474,7 +497,7 @@ export class McpService {
                   return conn.instructions;
                 },
                 get tools() {
-                  return connectionTools(conn);
+                  return connectionTools(conn, beforeCall);
                 },
                 ready: () => conn.ready,
                 displayName: tool => mcpToolName(conn.server, tool),
@@ -483,7 +506,7 @@ export class McpService {
                 name: conn.server,
                 summary: mcpSummary(conn),
                 instructions: conn.instructions,
-                tools: connectionTools(conn),
+                tools: connectionTools(conn, beforeCall),
                 displayName: tool => mcpToolName(conn.server, tool),
               };
 

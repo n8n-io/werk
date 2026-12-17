@@ -116,11 +116,17 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       extraGlobalRoots: () => ctx.skillSources.extraRoots(),
     };
 
+    const follows =
+      !headless && !reviewer && env.appTools !== false
+        ? ctx.follows?.forThread(threadId)
+        : undefined;
+
     const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
       ctx.mcp.forSession(
         store.thread(threadId)?.mcpServers,
         opts?.noWait ? 0 : undefined,
+        follows?.beforeCall,
       ),
       memoryOn(store, projectId) && !reviewer
         ? memoryTools({
@@ -248,6 +254,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     return mergeProviders(
       harness,
+      ...(follows ? [follows.guidance] : []),
       store.thread(threadId)?.unattended ? UNATTENDED : askUserTools(),
       botGuidance(
         () => ctx.bots.ofThread(threadId),
@@ -358,7 +365,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       env.appTools === false || !ctx.mcpService
         ? {tools: {}}
         : appTools({
-            mcp: mcpAppTool({service: ctx.mcpService, onChanged}),
+            mcp: mcpAppTool({service: ctx.mcpService, onChanged, follows}),
             settings: {host: ctx.settingsHost, threadId},
             worktree: threadWorktreeHost(ctx, threadId),
             // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a

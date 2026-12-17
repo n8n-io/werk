@@ -7,6 +7,86 @@ export const McpServerName = z
     'Server names use letters, digits, - and _ (at most 40).',
   );
 
+const field = z.string().min(1).max(256);
+const equals = z.record(
+  field,
+  z.union([z.string(), z.number(), z.boolean(), z.null()]),
+);
+
+/** A user-approved projection, never supplied by an occurrence. Only flat fields and literal equality. */
+const noticeRule = z.strictObject({
+  when: equals.optional().describe('Exact payload fields to match.'),
+  label: field.describe('Plain text shown before the optional detail field.'),
+  category: z
+    .enum(['attention', 'outcome'])
+    .optional()
+    .describe(
+      'How to group this notice on the follow card. Omit for general updates.',
+    ),
+  detail: field.optional().describe('One scalar field to show.'),
+  key: field
+    .optional()
+    .describe(
+      'Stable identity field shared with snapshot rows, or $timestamp for the occurrence timestamp.',
+    ),
+  snapshot: z
+    .strictObject({
+      tool: field,
+      arguments: z.record(z.string(), z.unknown()).optional(),
+      rows: field.describe('Array field of the structured result.'),
+      where: equals
+        .optional()
+        .describe('Exact row fields to match, including the followed subject.'),
+      key: field
+        .optional()
+        .describe('Row identity field if different from the event key.'),
+      page: z
+        .strictObject({next: field, before: field})
+        .optional()
+        .describe('Next cursor result field and corresponding request field.'),
+    })
+    .optional(),
+  response: z
+    .strictObject({
+      tool: field,
+      text: field,
+      effect: field
+        .optional()
+        .describe(
+          'Known side effects of sending a reply, in one short sentence.',
+        ),
+    })
+    .optional()
+    .describe(
+      'An existing tool taking the shared key and this text field. Requires a fresh snapshot lookup by key and explicit approval every time.',
+    ),
+});
+
+/** Omit notices for plain push delivery. Rules select important updates and optional current-state reads. */
+export const McpFollow = z.object({
+  name: McpServerName,
+  event: z.string().min(1),
+  arguments: z.record(z.string(), z.unknown()),
+  subject: field
+    .optional()
+    .describe(
+      'Short plain-language name of the exact item being followed, including its identifier.',
+    ),
+  notices: z.array(noticeRule).min(1).max(24).optional(),
+});
+export type McpFollow = z.infer<typeof McpFollow>;
+
+/** Older follows and raw subscriptions need no presentation metadata. */
+export function followSubject(f: McpFollow): string {
+  if (f.subject?.trim()) return f.subject.trim();
+  const name = f.event.replace(/[._-]+/g, ' ');
+  const values = Object.values(f.arguments).filter(
+    value => typeof value === 'string' || typeof value === 'number',
+  );
+
+  return [name.charAt(0).toUpperCase() + name.slice(1), ...values].join(' ');
+}
+
 const vars = z.record(z.string(), z.string());
 
 /**
@@ -141,14 +221,30 @@ export const McpRequest = z.discriminatedUnion('type', [
 ]);
 export type McpRequest = z.infer<typeof McpRequest>;
 
+/** Thread follows are approved through the app tool, never sent to the global MCP settings API. */
+export const McpProposalRequest = z.discriminatedUnion('type', [
+  ...McpRequest.options,
+  McpFollow.extend({
+    type: z.literal('mcp.follow'),
+    /** Account fingerprint at proposal time, not at approval time. */
+    account: z.string(),
+  }),
+  McpFollow.extend({type: z.literal('mcp.unfollow')}),
+]);
+export type McpProposalRequest = z.infer<typeof McpProposalRequest>;
+
 /** A request about one configured server. */
 export type McpServerRequest = Exclude<
   McpRequest,
   {type: 'mcp.list' | 'mcp.setSecret' | 'mcp.importClients'}
 >;
 
-export function isMcpServerRequest(r: McpRequest): r is McpServerRequest {
+export function isMcpServerRequest(
+  r: McpProposalRequest,
+): r is McpServerRequest {
   return (
+    r.type !== 'mcp.follow' &&
+    r.type !== 'mcp.unfollow' &&
     r.type !== 'mcp.list' &&
     r.type !== 'mcp.setSecret' &&
     r.type !== 'mcp.importClients'

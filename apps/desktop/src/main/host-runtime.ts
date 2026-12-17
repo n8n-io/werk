@@ -121,6 +121,12 @@ export class HostRuntime {
     return this.host?.context.placeFolders(place) ?? [];
   }
 
+  resume(): void {
+    if (this.remote) return;
+    if (this.deps.server) this.deps.server.push('resume', null);
+    else this.host?.context.follows?.resume();
+  }
+
   windowFocus(focused: boolean): void {
     if (this.remote) return;
     if (this.deps.server) this.deps.server.push('windowFocus', focused);
@@ -219,6 +225,7 @@ export class HostRuntime {
         ...this.deps.buildInProcessEnv(threadId =>
           this.host?.context.notificationClicked(threadId),
         ),
+        mcpEvents: true,
         ...(this.deps.leftBehind && {legacyDataDirs: [this.deps.leftBehind]}),
       },
       events: this.deps.events,

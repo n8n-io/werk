@@ -9,6 +9,7 @@ import {
   type Transport,
   UnauthorizedError,
 } from '@modelcontextprotocol/client';
+import type {EventsClientExtension} from '@modelcontextprotocol/client/ext/events';
 import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 import {
   decideMcp,
@@ -82,6 +83,9 @@ export interface Connection {
   /** Settles once the connection is up or has failed. */
   readonly ready: Promise<void>;
   client?: Client;
+  events?: EventsClientExtension;
+  /** Called on a fresh active frame, including the SDK's transparent stream reconnects. */
+  readonly active?: Set<(name: string, args: unknown) => void>;
   /** Turns the connection to `needs-auth` when a call is turned away for lack of a sign-in. */
   lostSignIn?: () => void;
   /** Re-initializes a Streamable HTTP session after the server reports the old one expired (HTTP 404). */
@@ -107,7 +111,10 @@ export class McpManager {
     Promise<{client?: Client; note?: string; aborted?: boolean}>
   >();
 
-  constructor(private readonly onChange: () => void = () => {}) {}
+  constructor(
+    private readonly onChange: () => void = () => {},
+    private readonly eventsEnabled = false,
+  ) {}
 
   get(key: string): Connection | undefined {
     return this.connections.get(key);
@@ -132,6 +139,7 @@ export class McpManager {
     let resolveReady!: () => void;
     const conn: Connection = {
       server,
+      ...(this.eventsEnabled && launch.config.url && {active: new Set()}),
       hash: launchHash,
       state: 'starting',
       tools: [],
@@ -311,12 +319,21 @@ export class McpManager {
               : proxied,
         };
 
+        conn.events = undefined;
+
         try {
-          client = await connectClient(
-            new StreamableHTTPClientTransport(url, opts),
-          );
+          const transport = new StreamableHTTPClientTransport(url, opts);
+
+          if (conn.active) {
+            const {eventExtension} = await import('./events.ts');
+            conn.events = eventExtension(transport, conn.active);
+          }
+
+          client = await connectClient(transport, conn.events);
         } catch (err) {
           if (isUnauthorized(err)) throw err;
+
+          conn.events = undefined;
 
           // Servers from before the streamable HTTP transport only speak SSE.
           try {
@@ -385,11 +402,15 @@ export class McpManager {
   }
 }
 
-async function connectClient(transport: Transport): Promise<Client> {
+async function connectClient(
+  transport: Transport,
+  events?: EventsClientExtension,
+): Promise<Client> {
   const client = new Client(
     {name: 'rokura', version: '0.1.0'},
     {
       capabilities: {extensions: {[SKILLS_EXTENSION_ID]: {}}},
+      extensions: events ? [events] : undefined,
       // Auto-probing stdio would start the command twice.
       versionNegotiation:
         transport instanceof StreamableHTTPClientTransport
@@ -576,16 +597,31 @@ function withStderr(message: string, stderr: string): string {
   return tail ? `${message}\n${tail}` : message;
 }
 
-/** The connection's tools, by their names on the server. */
-export function connectionTools(conn: Connection): Tools {
+/** An optional post-approval check. A returned guard pins the call to a single attempt and account. */
+export type BeforeCall = (
+  server: string,
+  tool: string,
+  args: Record<string, unknown>,
+  ctx: Parameters<Tool['run']>[1],
+) => Promise<(() => boolean) | undefined> | undefined;
+
+export function connectionTools(
+  conn: Connection,
+  beforeCall?: BeforeCall,
+): Tools {
   const out: Tools = {};
   if (conn.state !== 'connected') return out;
-  for (const info of conn.tools) out[info.name] ??= mcpTool(conn, info);
+  for (const info of conn.tools)
+    out[info.name] ??= mcpTool(conn, info, beforeCall);
 
   return out;
 }
 
-function mcpTool(conn: Connection, info: McpToolInfo): Tool {
+function mcpTool(
+  conn: Connection,
+  info: McpToolInfo,
+  beforeCall?: BeforeCall,
+): Tool {
   const schema = {...info.inputSchema, type: 'object'} as JSONSchema7;
   const readOnly = info.annotations?.readOnlyHint === true;
   const description =
@@ -613,11 +649,18 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         };
       },
     },
-    run: (
-      input,
-      {signal, callId, subagent, askApproval, approvalScope, steered},
-    ) =>
-      callTool(
+    async run(input, ctx) {
+      const {signal, callId, subagent, askApproval, approvalScope, steered} =
+        ctx;
+
+      const guard = beforeCall?.(
+        conn.server,
+        info.name,
+        input as Record<string, unknown>,
+        ctx,
+      );
+
+      return callTool(
         conn,
         info.name,
         input as Record<string, unknown>,
@@ -627,7 +670,9 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         askApproval,
         approvalScope,
         steered,
-      ),
+        guard && (await guard),
+      );
+    },
   };
 }
 
@@ -770,6 +815,7 @@ export async function callTool(
   askApproval?: AskApprovalFn,
   approvalScope?: string,
   steered?: () => boolean,
+  pinned?: () => boolean,
 ): Promise<ToolResult> {
   const active = conn.current?.() ?? conn;
   let client = active.client;
@@ -797,8 +843,12 @@ export async function callTool(
   }
 
   const label = `${active.server} › ${tool}`;
-  const invoke = (c: Client) =>
-    c.callTool(
+
+  const invoke = (c: Client) => {
+    if (pinned && !pinned())
+      throw new Error('The followed account or connection changed.');
+
+    return c.callTool(
       {name: tool, arguments: input},
       {
         signal,
@@ -806,6 +856,7 @@ export async function callTool(
         resetTimeoutOnProgress: true,
       },
     );
+  };
 
   type CallOutcome =
     | {ok: true; result: CallToolResult}
@@ -867,17 +918,21 @@ export async function callTool(
   let result: CallToolResult;
 
   try {
-    result = await withReadRetries(
-      active,
-      client,
-      tool,
-      signal,
-      invoke,
-      steered,
-    );
+    // A confirmed response is single-use. Never resubmit it on reconnect or sign-in.
+    if (pinned) result = await invoke(client);
+    else
+      result = await withReadRetries(
+        active,
+        client,
+        tool,
+        signal,
+        invoke,
+        steered,
+      );
   } catch (err) {
     // A parallel reconnect must not replay a failed write or reset the retry limit.
-    if (err instanceof TemporaryToolError || signal.aborted) throw err;
+    if (pinned || err instanceof TemporaryToolError || signal.aborted)
+      throw err;
     const outcome = await recover(err);
     if (!outcome.ok) return outcome.failed;
     result = outcome.result;

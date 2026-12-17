@@ -16,7 +16,7 @@ import {
   MCP_CLIENT_METADATA,
 } from '@n8n-loop/protocol/constants';
 
-import {loopHome} from './config.ts';
+import {hash, loopHome} from './config.ts';
 import {oauthCallbackPage} from './oauth-page.ts';
 
 /** Saved OAuth registrations and tokens, by server URL. Desktop encrypts them; `FileAuthStore` keeps a private file. */
@@ -56,6 +56,8 @@ interface Saved {
   /** The redirect the client was registered with; another one needs a new registration. */
   redirectUrl?: string;
   tokens?: OAuthTokens;
+  /** A refresh keeps this grant, a new interactive login never does. */
+  grant?: string;
   /** The server once turned n8n Loop away for lack of a sign-in, so without tokens it's known to need one. */
   needsSignIn?: boolean;
 }
@@ -67,6 +69,13 @@ const loadSaved = (store: AuthStore, key: string): Saved => {
     return {};
   }
 };
+
+/** Older sign-ins have no grant id. Pin those to their original credentials until the next login. */
+export function grantId(store: AuthStore, key: string): string | undefined {
+  const saved = loadSaved(store, key);
+
+  return saved.tokens && (saved.grant ?? hash(saved.tokens));
+}
 
 /** Whether the server at `key` is known to want a sign-in. */
 export const needsSignIn = (store: AuthStore, key: string) =>
@@ -207,6 +216,9 @@ export class OAuthProvider implements OAuthClientProvider {
     this.signal?.throwIfAborted();
     this.save({
       ...this.load(),
+      grant: this.onAuthorize
+        ? this.stateValue
+        : (grantId(this.store, this.key) ?? this.stateValue),
       tokens,
       // A preset client registers nothing, so the tokens mark where its sign-ins land.
       ...(this.preset ? {redirectUrl: this.redirect} : {}),
@@ -248,7 +260,8 @@ export class OAuthProvider implements OAuthClientProvider {
     }
 
     // A preset client can't be registered again: a rejected one needs a new sign-in file, not a new registration.
-    if (scope === 'client' && !this.preset) this.save({tokens: saved.tokens});
+    if (scope === 'client' && !this.preset)
+      this.save({tokens: saved.tokens, grant: saved.grant});
 
     if (scope === 'tokens') {
       this.save({...saved, tokens: undefined});

@@ -15,7 +15,12 @@ import {
 export {HOOK_TRIGGERS, type HookTrigger, HookTriggerSchema};
 import {Schedule} from './host-api/schedule.ts';
 import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
-import {isMcpServerRequest, McpCatalogInfo, McpRequest} from './mcp.ts';
+import {
+  followSubject,
+  isMcpServerRequest,
+  McpCatalogInfo,
+  McpProposalRequest,
+} from './mcp.ts';
 import {describeRule} from './permissions.ts';
 import {
   APPROVAL_POLICIES,
@@ -119,7 +124,7 @@ const ThreadPlace = z.object({
 export const AppProposal = z.discriminatedUnion('domain', [
   z.object({
     domain: z.literal('mcp'),
-    request: McpRequest,
+    request: McpProposalRequest,
     /** `${NAME}` values the config needs that the host had no value for; clients ask the user for them and save them as secrets. */
     missingSecrets: z.array(z.string()).optional(),
     /** The catalog entry the config came from, so clients can name the service and say where to get its secrets. */
@@ -367,7 +372,9 @@ function describeMemory(p: Extract<AppProposal, {domain: 'memory'}>): string {
   }
 }
 
-function describeMcp(r: McpRequest): string {
+function describeMcp(r: McpProposalRequest): string {
+  if (r.type === 'mcp.follow' || r.type === 'mcp.unfollow')
+    return `${r.type === 'mcp.follow' ? 'Follow' : 'Stop following'} ${followSubject(r)} from ${r.name} in this thread`;
   if (!isMcpServerRequest(r)) return r.type;
 
   switch (r.type) {

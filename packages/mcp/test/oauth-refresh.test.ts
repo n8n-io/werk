@@ -40,6 +40,7 @@ async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
   const opened: string[] = [];
 
   const service = new McpService({
+    events: true,
     globalFile,
     auth,
     oauthBrokerUrl: null,
@@ -90,7 +91,7 @@ async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
 }
 
 test('CIMD-only sign-in uses the document URL through PKCE exchange and refresh without registering', async () => {
-  const {oauth, auth, authorization, callPing} = await setupSignedIn({
+  const {oauth, auth, authorization, callPing, service} = await setupSignedIn({
     cimdOnly: true,
     rotateRefreshTokens: true,
   });
@@ -115,10 +116,14 @@ test('CIMD-only sign-in uses the document URL through PKCE exchange and refresh 
   assert.equal(saved.client.client_id, id);
   assert.equal(saved.client.issuer, new URL(oauth.url).origin);
   assert.equal(saved.redirectUrl, authorization.get('redirect_uri'));
+  assert.equal(service.eventConnection('gated')?.events?.supported, false);
+  const pin = service.eventAccount('gated');
+  assert.ok(pin);
 
   oauth.expireAccessToken();
   assert.match((await callPing(1)).output, /pong:access-2:1/);
   assert.equal(oauth.registrations, 0);
+  assert.equal(service.eventAccount('gated'), pin);
   assert.deepEqual(oauth.refreshTokensSeen, ['refresh-1']);
 
   for (const params of oauth.tokenRequests) {

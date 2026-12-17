@@ -63,7 +63,11 @@ export type ServerPush =
 export type ServerCall = 'placeFolders' | 'runningJobs' | 'dispose';
 
 /** Pushes from main to the server. */
-export type MainPush = 'start' | 'windowFocus' | 'notificationClicked';
+export type MainPush =
+  | 'start'
+  | 'windowFocus'
+  | 'notificationClicked'
+  | 'resume';
 
 /** Not an RPC message: main hands the server a window's end of a port as `{t: CLIENT_MESSAGE}`, the port transferred. */
 export const CLIENT_MESSAGE = 'client';

@@ -41,6 +41,16 @@ export const PendingAction = z.discriminatedUnion('kind', [
     input: z.unknown(),
     /** What the call would do, in one plain sentence, when one was written for the card. */
     summary: z.string().max(300).optional(),
+    /** Host-verified context of a one-time reply. The actual text lives in input[textField]. */
+    followReply: z
+      .object({
+        subject: z.string(),
+        item: z.string(),
+        prompt: z.string(),
+        textField: z.string(),
+        effect: z.string().optional(),
+      })
+      .optional(),
     /** Why this action needs approval, when flagged by the auto policy. */
     reason: z.string().max(300).optional(),
   }),
@@ -527,6 +537,13 @@ export const CoreEvent = z.discriminatedUnion('type', [
     type: z.literal('turn.replied'),
     at: z.number().int().nonnegative(),
     text: z.string(),
+  }),
+  /** A passive subscription update, shown only in the transcript. The message includes its source. */
+  z.object({
+    ...base,
+    type: z.literal('mcp.update'),
+    key: z.string(),
+    message: z.string(),
   }),
   /**
    * Observational memory changed what the agent's context is made of: the Observer started or finished writing

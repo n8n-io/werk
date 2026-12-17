@@ -76,6 +76,8 @@ interface LiveThread {
   leaseTimer?: ReturnType<typeof setInterval>;
   /** High-water mark for event sequence numbers after an in-place rewind so new events never reuse dropped seqs. */
   minNextSeq?: number;
+  /** Keep a new turn from overtaking a transcript-only write. */
+  updating?: Promise<void>;
 }
 
 export interface ThreadRegistryDeps {
@@ -299,6 +301,7 @@ export class ThreadRegistry {
       throw new Error('Wait for the agent to finish before editing.');
 
     const t = await this.get(threadId);
+    while (t.updating) await t.updating;
     if (t.session?.running || t.status !== 'idle')
       throw new Error('Wait for the agent to finish before editing.');
 
@@ -375,9 +378,94 @@ export class ThreadRegistry {
     return this.live.get(threadId)?.events ?? [];
   }
 
+  /** A passive notice, never a model message. Publish only once its key is durable. */
+  async appendMcpUpdate(
+    threadId: string,
+    key: string,
+    message: string,
+    valid: () => boolean,
+  ): Promise<boolean> {
+    const {store} = this.deps;
+
+    const ready = () => {
+      const meta = store.thread(threadId);
+
+      return (
+        !this.quitting &&
+        !!meta &&
+        !meta.archivedAt &&
+        (!meta.owner || meta.owner.hostId === store.hostId) &&
+        !this.running(threadId) &&
+        this.status(threadId) === 'idle' &&
+        valid()
+      );
+    };
+
+    if (!ready()) return false;
+    const t = await this.get(threadId);
+    const write = t.writeQueue.then(async () => {
+      const savedHistory = await this.ensureHistory(threadId, t);
+      const owner = await store.threadLeaseOwner(threadId);
+      if (
+        (owner && owner !== store.hostId) ||
+        this.live.get(threadId) !== t ||
+        !ready()
+      )
+        return false;
+      if (t.events.some(e => e.type === 'mcp.update' && e.key === key))
+        return true;
+
+      const history = t.session ? [...t.session.history] : savedHistory;
+
+      const event: CoreEvent = {
+        type: 'mcp.update',
+        sessionId: threadId,
+        key,
+        message,
+        seq:
+          t.session?.reserveEventSeq() ??
+          Math.max(t.events.at(-1)?.seq ?? -1, t.minNextSeq ?? -1) + 1,
+      };
+
+      const events = [...t.events, event];
+      await store.saveThread(threadId, {history, events});
+      if (!store.thread(threadId) || this.live.get(threadId) !== t)
+        return false;
+      t.events.splice(events.length - 1, 0, event);
+      t.fresh = false;
+      t.saved = Math.max(t.saved, events.length);
+
+      if (valid() && !this.quitting) {
+        this.deps.onEvent(event);
+        this.deps.onAttention?.(threadId);
+      }
+
+      t.version = await store.threadVersion(threadId);
+      t.bytes = await store.threadSize(threadId);
+
+      return true;
+    });
+
+    t.writing = true;
+    const next = write
+      .then(
+        () => {},
+        () => {},
+      )
+      .finally(() => {
+        if (t.writeQueue === next) t.writing = false;
+        if (t.updating === next) t.updating = undefined;
+      });
+
+    t.updating = t.writeQueue = next;
+
+    return write;
+  }
+
   /** The thread's session, created with current settings if it has none. */
   async session(threadId: string): Promise<Session> {
     const t = await this.get(threadId);
+    while (t.updating) await t.updating;
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error('Thread not found.');
@@ -1022,6 +1110,15 @@ export class ThreadRegistry {
   private persist(threadId: string): void {
     const t = this.live.get(threadId);
     if (!t) return;
+
+    if (t.updating) {
+      void t.updating.then(() => {
+        if (this.live.get(threadId) === t) this.persist(threadId);
+      });
+
+      return;
+    }
+
     if (t.session) t.history = [...t.session.history];
     const eventsSnapshot = [...t.events];
     const historySnapshot = t.history !== null ? [...t.history] : null;

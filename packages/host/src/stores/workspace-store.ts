@@ -63,6 +63,7 @@ export class WorkspaceStore {
   readonly files: ThreadFiles;
   /** Told of threads just archived, however that happened (by hand, or with their worktree): bots' triggers wait for it. */
   onArchived?: (threadIds: readonly string[]) => void;
+  onThreadAccessChanged?: () => void;
   /** Told of a thread just deleted, however that happened, so what hangs off it (its schedules) goes too. */
   onDeleted?: (threadId: string) => void;
 
@@ -467,6 +468,15 @@ export class WorkspaceStore {
 
     const changed = this.threadIndex.updateMany(ids, patch);
     if (archiving.length) this.onArchived?.(archiving);
+    if (
+      changed &&
+      ('archivedAt' in patch ||
+        'mcpServers' in patch ||
+        'owner' in patch ||
+        'policy' in patch ||
+        'privateTo' in patch)
+    )
+      this.onThreadAccessChanged?.();
 
     return changed;
   }

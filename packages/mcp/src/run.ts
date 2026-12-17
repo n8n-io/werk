@@ -20,12 +20,16 @@ import type {
 import {mcpToolName, type McpView} from '@n8n-loop/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
-import {formatResult} from './manager.ts';
+import {type BeforeCall, formatResult} from './manager.ts';
 import type {RunServer} from './run-config.ts';
 
 /** What a host needs from MCP during turns, exports and lifecycle. Both `McpService` and `RunMcp` implement it. */
 export interface McpRuntime {
-  forSession(only?: readonly string[], waitMs?: number): Promise<ToolProvider>;
+  forSession(
+    only?: readonly string[],
+    waitMs?: number,
+    beforeCall?: BeforeCall,
+  ): Promise<ToolProvider>;
   skillsForSession(only?: readonly string[]): RemoteSkillSource | undefined;
   view(): Pick<McpView, 'servers'>;
   start(): Promise<void>;

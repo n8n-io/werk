@@ -593,11 +593,16 @@ export class Session {
     this.approvals.cancelAll();
   }
 
+  /** Reserves a place in the transcript for a host event without adding to the model's messages. */
+  reserveEventSeq(): number {
+    return this.seq++;
+  }
+
   private emit(event: CoreEventInput): void {
     this.opts.onEvent({
       ...event,
       sessionId: this.id,
-      seq: this.seq++,
+      seq: this.reserveEventSeq(),
     } as CoreEvent);
   }
 
