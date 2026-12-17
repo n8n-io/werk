@@ -1255,11 +1255,15 @@ function PageArtifactView({
     enabled: !isMobile && !comparing,
   });
 
-  // An open thread whose pin this version has no place for shows in the panel.
-  const lostComment = comments.threads.find(
-    t =>
-      t.id === comments.activeId && comments.places.get(t.id)?.found === false,
-  );
+  // An open thread whose pin this version has no place for, or whose element is hidden now, shows in the panel.
+  const lostComment = comments.threads.find(t => {
+    const place = comments.places.get(t.id);
+
+    return (
+      t.id === comments.activeId &&
+      (place?.found === false || place?.hidden === true)
+    );
+  });
 
   // Escape closes the open comment first, then leaves comment mode, then leaves the tab.
   const escape = () => {
