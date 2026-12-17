@@ -1,6 +1,9 @@
 # Packages the electron-vite build in out/ into installers under dist/. Run with `pnpm dist`.
 appId: com.riqwan.rokura
 productName: n8n Loop
+protocols:
+  - name: Open in n8n Loop
+    schemes: [loop]
 copyright: Copyright © 2026 Riqwan
 directories:
   output: dist

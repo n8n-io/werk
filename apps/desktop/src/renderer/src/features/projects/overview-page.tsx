@@ -28,6 +28,7 @@ import {
   cachedWorktreeStatus,
   useThreadPrs,
 } from '@/features/sidebar/use-worktree-status';
+import {importedSourceLabel} from '@/features/thread-bundle/compare';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
@@ -83,16 +84,6 @@ function threadStatus(
   };
 }
 
-function importedSourceLabel(thread: ThreadSummary): string | null {
-  const imported = thread.imported;
-  if (!imported) return null;
-
-  if (imported.source?.kind === 'agent-session')
-    return imported.source.agent === 'claude' ? 'Claude Code' : 'Codex';
-
-  return 'Imported';
-}
-
 function ThreadListRow({
   thread,
   pr,
@@ -111,7 +102,7 @@ function ThreadListRow({
   const needsYou = mark && thread.status !== 'running';
   const status = threadStatus(thread, archived);
   const place = threadPlace(thread, project, localBranch, cloudBranch);
-  const importedFrom = importedSourceLabel(thread);
+  const importedFrom = importedSourceLabel(thread.imported);
 
   return (
     <li>

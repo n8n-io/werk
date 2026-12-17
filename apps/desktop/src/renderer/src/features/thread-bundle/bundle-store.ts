@@ -9,7 +9,7 @@ import {notify} from '@/lib/notify';
 interface BundleState {
   /** The thread being saved as a problem report. */
   exporting: {threadId: string} | null;
-  /** A picked file, read and waiting for the user to choose a project. */
+  /** A validated bundle, waiting for the user to choose a project. */
   importing: ThreadImportPreview | null;
 }
 
@@ -43,16 +43,56 @@ export function closeExport(): void {
   set({exporting: null});
 }
 
-/** Asks for a `.loopthread` file and, once it's read, opens the import dialog for it. */
-export async function openImport(): Promise<void> {
+export function importError(err: unknown, conveyor: boolean): string {
+  const message = ipcErrorMessage(err);
+
+  return conveyor
+    ? `${message} Go back to the original DevHub page and click Open in Loop again.`
+    : message;
+}
+
+let opening = false;
+let linkWaiting = false;
+
+/** Subscribe before checking for a cold launch. Never replace a preview while the user is confirming it. */
+export function listenForImports(): (() => void) | undefined {
   const api = local();
   if (!api) return;
 
+  const check = () => void openImport('devhub');
+
+  const unsubscribe = api.onThreadImportRequested(check);
+  check();
+
+  return unsubscribe;
+}
+
+export async function openImport(source?: 'devhub'): Promise<void> {
+  const api = local();
+  if (!api) return;
+
+  if (opening || state.importing) {
+    if (source === 'devhub') linkWaiting = true;
+
+    return;
+  }
+
+  opening = true;
+  linkWaiting = false;
+
   try {
-    const preview = await api.openThreadImport();
+    const preview = await api.openThreadImport(source);
     if (preview) set({importing: preview});
   } catch (err) {
-    notify(`Couldn't open that file: ${ipcErrorMessage(err)}`, 'error');
+    notify(
+      source === 'devhub'
+        ? importError(err, true)
+        : `Couldn't open that file: ${ipcErrorMessage(err)}`,
+      'error',
+    );
+  } finally {
+    opening = false;
+    if (linkWaiting && !state.importing) void openImport('devhub');
   }
 }
 
@@ -61,4 +101,5 @@ export function closeImport(imported = false): void {
   const token = state.importing?.token;
   set({importing: null});
   if (token && !imported) void host.discardThreadImport(token);
+  if (linkWaiting) void openImport('devhub');
 }

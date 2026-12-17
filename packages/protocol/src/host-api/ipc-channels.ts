@@ -350,5 +350,6 @@ export const pushChannels = {
   accountChanged: 'account:changed',
   scriptsChanged: 'scripts:changed',
   todosChanged: 'todos:changed',
+  threadImportRequested: 'thread:import-requested',
   voiceToggle: 'voice:toggle',
 } as const;

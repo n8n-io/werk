@@ -1,4 +1,3 @@
-import type {AgentSessionAgent} from '@n8n-loop/protocol/host-api/agent-sessions';
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 import {
@@ -15,15 +14,16 @@ import {local as localApi} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
-import {compareSettings, exporterApp, repoLine, windowLine} from './compare';
+import {
+  compareSettings,
+  exporterApp,
+  importedSourceLabel,
+  repoLine,
+  windowLine,
+} from './compare';
 import {NoteQuote} from './parts';
 
 const hiddenKey = (threadId: string) => `imported-banner-hidden:${threadId}`;
-
-const AGENT_LABEL: Record<AgentSessionAgent, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-};
 
 /**
  * Tops an imported thread: where it came from (another Loop export or an external coding agent session), the
@@ -58,7 +58,7 @@ export function ImportedBanner({
   const source = imported.source;
 
   if (source?.kind === 'agent-session') {
-    const agentName = AGENT_LABEL[source.agent];
+    const agentName = importedSourceLabel(imported);
     const shortId = source.sessionId.slice(0, 8);
     const firstRepo = imported.repos[0];
     const repoLabel = firstRepo
@@ -143,8 +143,9 @@ export function ImportedBanner({
   }
 
   const {runtime} = imported;
+  const conveyor = source?.kind === 'conveyor';
   const facts = [
-    exporterApp(imported.app),
+    !conveyor && exporterApp(imported.app),
     ...imported.repos.map(repoLine).filter(Boolean),
     runtime && windowLine(runtime),
   ].filter(Boolean);
@@ -159,7 +160,9 @@ export function ImportedBanner({
     >
       <div className="flex items-center gap-2 px-3.5 py-2 text-[12px]">
         <FileInputIcon size={13} className="shrink-0 text-muted-soft" />
-        <span className="truncate font-medium text-ink">Imported thread</span>
+        <span className="truncate font-medium text-ink">
+          {conveyor ? importedSourceLabel(imported) : 'Imported thread'}
+        </span>
         <span className="shrink-0 text-muted-soft">· exported {agoLabel}</span>
         <button
           type="button"
@@ -182,7 +185,9 @@ export function ImportedBanner({
           {diffs && (
             <div className="grid grid-cols-[90px_1fr_1fr] gap-x-3 gap-y-0.5 type-caption">
               <span />
-              <span className="text-muted-soft">Theirs</span>
+              <span className="text-muted-soft">
+                {conveyor ? 'Conveyor' : 'Theirs'}
+              </span>
               <span className="text-muted-soft">New turns here</span>
               {diffs.map(d => (
                 <Fragment key={d.name}>
@@ -199,8 +204,8 @@ export function ImportedBanner({
           )}
           <div className="type-caption text-muted-soft">
             The first{' '}
-            {imported.turns === 1 ? 'turn' : `${imported.turns} turns`} ran on
-            their computer
+            {imported.turns === 1 ? 'turn' : `${imported.turns} turns`} ran{' '}
+            {conveyor ? 'in Conveyor' : 'on their computer'}
             {imported.noContext
               ? '.'
               : '; the Context page shows them as they were sent.'}

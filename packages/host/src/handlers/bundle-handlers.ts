@@ -6,7 +6,7 @@ import {BUNDLE_EXTENSION} from '@n8n-loop/protocol/host-api/thread-bundle';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {requireDesktop} from '../env';
+import {type DesktopShell, requireDesktop} from '../env';
 import {currentBranch, git} from '../git/git';
 import {
   buildThreadExport,
@@ -36,6 +36,14 @@ type BundleHandlers = Pick<
 const HELD = 4;
 
 const FILTER = {name: 'n8n Loop thread', extensions: [BUNDLE_EXTENSION]};
+
+async function pickBundle(desktop: DesktopShell): Promise<Uint8Array | null> {
+  if (!desktop.pickOpenFile)
+    throw new Error('Opening files needs the desktop app.');
+  const path = await desktop.pickOpenFile(FILTER);
+
+  return path ? readFile(path) : null;
+}
 
 /** Exporting a thread to a `.loopthread` file, and importing one as a new thread. */
 export function bundleHandlers(ctx: AppContext): BundleHandlers {
@@ -107,16 +115,17 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       exports.drop(token);
     },
 
-    async openThreadImport() {
+    async openThreadImport(source) {
       const desktop = requireDesktop(ctx.env);
-      if (!desktop.pickOpenFile)
-        throw new Error('Opening files needs the desktop app.');
-      const path = await desktop.pickOpenFile(FILTER);
-      if (!path) return null;
-      const bundle = readThreadBundle(await readFile(path));
-      const token = imports.add(bundle);
+      const bytes =
+        source === 'devhub'
+          ? await desktop.takeDevHubImport?.()
+          : await pickBundle(desktop);
 
-      return importPreview(ctx.settings, bundle, token);
+      if (!bytes) return null;
+      const bundle = readThreadBundle(bytes, source);
+
+      return importPreview(ctx.settings, bundle, imports.add(bundle));
     },
 
     async importThread(token, projectId) {

@@ -363,8 +363,10 @@ export const invokes = {
   /** Returns the redacted `.loopthread` zip bytes for a prepared export token. */
   readThreadExport: returns<Uint8Array>()(z.tuple([Id])),
   discardThreadExport: returns()(z.tuple([Id])),
-  /** Asks for a `.loopthread` file and reads it, holding it to import by the preview's token; null when they cancel. */
-  openThreadImport: returns<ThreadImportPreview | null>()(none),
+  /** Reads a picked file or the pending desktop link; null on cancel or when there's no link. */
+  openThreadImport: returns<ThreadImportPreview | null>()(
+    z.tuple([z.literal('devhub').optional()]),
+  ),
   /** Adds a read export to a project as a new thread and opens it. */
   importThread: returns()(z.tuple([Id, Id])),
   discardThreadImport: returns()(z.tuple([Id])),
@@ -1457,6 +1459,8 @@ export interface Pushes {
   scriptsChanged: {projectId: string};
   /** Tasks or source sync state changed; Tasks views should fetch the snapshot again. */
   todosChanged: null;
+  /** Main has an Open in Loop link waiting. The signed URL never reaches the page. */
+  threadImportRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
 }

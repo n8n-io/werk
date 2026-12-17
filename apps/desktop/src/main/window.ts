@@ -111,6 +111,14 @@ export class MainWindow {
     return !!this.win && !this.win.isDestroyed() && this.win.isFocused();
   }
 
+  /** On macOS the window may have been closed while the app kept running. */
+  show(): void {
+    if (!this.win) this.open();
+    if (this.win?.isMinimized()) this.win.restore();
+    this.win?.show();
+    this.win?.focus();
+  }
+
   open(): void {
     // In dev, watch-mode restarts would steal focus on every main/core change, so the window opens in the background.
     const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);

@@ -110,6 +110,7 @@ const desktop: DesktopShell = {
   pickSaveFile: (defaultPath, filter, title) =>
     ask('pickSaveFile', defaultPath, filter, title),
   pickOpenFile: filter => ask('pickOpenFile', filter),
+  takeDevHubImport: () => ask('takeDevHubImport'),
   notify: note => tell('notify', note),
   agentsWorking: working => tell('agentsWorking', working),
   openInBrowser: path => ask('openInBrowser', path),

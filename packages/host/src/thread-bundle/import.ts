@@ -24,12 +24,16 @@ import {type BundleFiles, checkEntryName, readZip} from './zip';
 /** A bundle read and checked, ready to add to a project. */
 export interface ReadBundle {
   manifest: BundleManifest;
+  source?: ImportedFrom['source'];
   runtime: BundleRuntime | undefined;
   files: BundleFiles;
 }
 
 /** Opens a `.loopthread` file's bytes; throws naming the problem when it isn't one this app can open. */
-export function readThreadBundle(bytes: Uint8Array): ReadBundle {
+export function readThreadBundle(
+  bytes: Uint8Array,
+  source?: 'devhub',
+): ReadBundle {
   const files = readZip(bytes);
   const raw = parse(files.get('manifest.json'));
   if (!raw || typeof raw !== 'object')
@@ -56,6 +60,7 @@ export function readThreadBundle(bytes: Uint8Array): ReadBundle {
 
   return {
     manifest: manifest.data,
+    source: source === 'devhub' ? {kind: 'conveyor'} : manifest.data.source,
     runtime: runtime.success ? runtime.data : undefined,
     files,
   };
@@ -83,6 +88,7 @@ export function importPreview(
 
   return {
     token,
+    source: bundle.source,
     title: manifest.title,
     app: manifest.app,
     exportedAt: manifest.exportedAt,
@@ -169,7 +175,7 @@ export async function importThreadBundle(
       repos: manifest.repos,
       ...(runtime && {runtime}),
       ...(!hasContext && {noContext: true}),
-      ...(manifest.source && {source: manifest.source}),
+      ...(bundle.source && {source: bundle.source}),
     };
 
     // Pages go in the project folder, outside the thread's own folders, so they're written last.

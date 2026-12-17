@@ -36,6 +36,8 @@ export interface DesktopShell {
     filter: {name: string; extensions: string[]},
     title: string,
   ): Promise<string | null>;
+  /** Downloads a pending Open in Loop link once, or returns null if none was opened. */
+  takeDevHubImport?(): Promise<Uint8Array | null>;
   /** Asks for one file to open; null when they cancel. */
   pickOpenFile?(filter: {
     name: string;

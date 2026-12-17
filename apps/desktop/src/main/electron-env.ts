@@ -20,6 +20,7 @@ import {
   shell,
 } from 'electron';
 
+import {takeDevHubImport} from './devhub-import';
 import {inspectPage} from './page-inspector';
 import {getMainTelemetry} from './telemetry';
 import type {MainWindow} from './window';
@@ -124,6 +125,7 @@ export function desktopShell(
 
       return result.canceled || !result.filePath ? null : result.filePath;
     },
+    takeDevHubImport,
     async pickOpenFile(filter) {
       const win = window.browserWindow;
       if (!win) return null;
@@ -140,12 +142,7 @@ export function desktopShell(
       const note = new Notification({title, body});
 
       note.on('click', () => {
-        // On macOS the window may have been closed while the app kept running.
-        if (!window.browserWindow) window.open();
-        const win = window.browserWindow;
-        if (win?.isMinimized()) win.restore();
-        win?.show();
-        win?.focus();
+        window.show();
         if (threadId) onNotificationClick(threadId);
       });
 

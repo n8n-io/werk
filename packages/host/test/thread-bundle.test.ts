@@ -162,6 +162,7 @@ test('an import is a new thread of mine, on my folders, with their turns kept ou
   assert.equal(meta.modelId, 'mine');
   assert.equal(meta.inheritedTurns, 2);
   assert.equal(meta.imported?.turns, 2);
+  assert.equal(meta.imported?.source, undefined);
   assert.equal(meta.imported?.note, 'tests fail after the fix');
   assert.equal(meta.placement, 'local');
   assert.equal(meta.worktreeId, null);
@@ -187,6 +188,57 @@ test('an import is a new thread of mine, on my folders, with their turns kept ou
       ),
     ),
   );
+});
+
+test('a desktop link uses the bundle preview; only confirming imports a new local thread', async () => {
+  const {bundleHandlers} = await import('../src/handlers/bundle-handlers.ts');
+  const {bytes} = await exportIt(await samsThread());
+  const me = await myApp();
+  const activated: string[] = [];
+  let pending: Uint8Array | null = null;
+  const handlers = bundleHandlers({
+    store: me.store,
+    settings: me.settings,
+    env: {
+      homeDir: me.home,
+      desktop: {takeDevHubImport: async () => pending},
+    },
+    activate: (project: string, id: string) => {
+      assert.equal(project, me.project.id);
+      activated.push(id);
+    },
+  } as never);
+
+  assert.equal(await handlers.openThreadImport('devhub'), null);
+  pending = zipSync({'artifact.loopthread': bytes});
+  await assert.rejects(
+    async () => handlers.openThreadImport('devhub'),
+    /no manifest/,
+  );
+
+  pending = bytes;
+  const preview = await handlers.openThreadImport('devhub');
+  assert.equal(preview?.title, 'tests fail');
+  assert.deepEqual(preview.source, {kind: 'conveyor'});
+  await handlers.discardThreadImport(preview.token);
+  await assert.rejects(
+    async () => handlers.importThread(preview.token, me.project.id),
+    /expired/,
+  );
+
+  const again = await handlers.openThreadImport('devhub');
+  assert.ok(again);
+  assert.equal(me.store.threads.length, 0);
+  assert.deepEqual(activated, []);
+  await handlers.importThread(again.token, me.project.id);
+  assert.equal(me.store.threads.length, 1);
+  const thread = me.store.threads[0];
+  assert.ok(thread);
+  assert.deepEqual(activated, [thread.id]);
+  assert.equal(thread.title, 'tests fail');
+  assert.deepEqual(thread.imported?.source, {kind: 'conveyor'});
+  assert.equal(thread.worktreeId, null);
+  assert.equal(thread.inheritedTurns, 2);
 });
 
 test('a damaged, foreign or newer file is refused with a reason, and nothing is left behind', async () => {

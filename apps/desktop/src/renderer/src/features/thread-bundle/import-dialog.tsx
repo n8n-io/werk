@@ -6,7 +6,7 @@ import {
   GitBranchIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {SettingsSelect} from '@/components/settings-select';
@@ -21,11 +21,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {host} from '@/lib/host';
-import {ipcErrorMessage} from '@/lib/ipc-error';
 import {formatTokens} from '@/lib/model-format';
 import {relativeTime} from '@/lib/relative-time';
 
-import {closeImport, useBundleState} from './bundle-store';
+import {
+  closeImport,
+  importError,
+  listenForImports,
+  useBundleState,
+} from './bundle-store';
 import {compareSettings, exporterApp, repoAt, repoLine} from './compare';
 import {NoteQuote, Row, Rows, Section} from './parts';
 
@@ -44,6 +48,7 @@ export function ImportDialog({
   settings: AppSettings | null | undefined;
 }) {
   const {importing} = useBundleState();
+  useEffect(listenForImports, []);
 
   return (
     <Dialog open={!!importing} onOpenChange={open => !open && closeImport()}>
@@ -81,6 +86,8 @@ function ImportContent({
   const [error, setError] = useState<string | null>(null);
   const project = choices.find(p => p.id === projectId);
   const folder = project && folderOf(project);
+  const conveyor = preview.source?.kind === 'conveyor';
+  const ago = relativeTime(preview.exportedAt);
   const runtime = preview.runtime;
   const differ =
     runtime && settings
@@ -100,7 +107,7 @@ function ImportContent({
       await host.importThread(preview.token, project.id);
       closeImport(true);
     } catch (err) {
-      setError(ipcErrorMessage(err));
+      setError(importError(err, conveyor));
       setPending(false);
     }
   };
@@ -115,15 +122,17 @@ function ImportContent({
         }}
       >
         <DialogHeader>
-          <DialogTitle>Import thread</DialogTitle>
+          <DialogTitle>
+            {conveyor ? 'Import Conveyor session' : 'Import thread'}
+          </DialogTitle>
           <DialogDescription>
             “{preview.title}”, {preview.turns}{' '}
             {preview.turns === 1 ? 'turn' : 'turns'}, exported{' '}
-            {relativeTime(preview.exportedAt) === 'now'
-              ? 'just now'
-              : `${relativeTime(preview.exportedAt)} ago`}{' '}
-            from {exporterApp(preview.app)}. It opens as a thread of yours that
-            you can read, fork and continue.
+            {ago === 'now' ? 'just now' : `${ago} ago`}
+            {!conveyor && ` from ${exporterApp(preview.app)}`}.{' '}
+            {conveyor
+              ? 'It opens as a new thread in Loop. Nothing runs automatically.'
+              : 'It opens as a thread of yours that you can read, fork and continue.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -163,7 +172,7 @@ function ImportContent({
           )}
         </Section>
 
-        <Section title="Their setup">
+        <Section title={conveyor ? 'Conveyor setup' : 'Their setup'}>
           <Rows>
             {runtime ? (
               <Row

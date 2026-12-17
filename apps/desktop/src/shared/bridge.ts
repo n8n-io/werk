@@ -36,6 +36,7 @@ const MAIN_BRIDGE_CALLS = [
   'pickFolders',
   'pickSaveFile',
   'pickOpenFile',
+  'takeDevHubImport',
   'openInBrowser',
   'inspectPage',
   'downscale',

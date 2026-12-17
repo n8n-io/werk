@@ -297,6 +297,8 @@ export class ServerProcess {
         return shell.pickSaveFile?.(a[0], a[1], a[2]) ?? null;
       case 'pickOpenFile':
         return shell.pickOpenFile?.(a[0]) ?? null;
+      case 'takeDevHubImport':
+        return shell.takeDevHubImport?.() ?? null;
       case 'openInBrowser':
         return shell.openInBrowser(a[0]);
       case 'inspectPage':

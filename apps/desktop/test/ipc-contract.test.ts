@@ -20,6 +20,13 @@ test('every channel is unique', () => {
   for (const c of channels) assert.match(c, /^[a-z]+:[a-z-]+$/);
 });
 
+test('thread import accepts the picker or pending desktop link, never a URL or file path', () => {
+  assert.deepEqual(parse('openThreadImport'), []);
+  assert.deepEqual(parse('openThreadImport', 'devhub'), ['devhub']);
+  assert.throws(() => parse('openThreadImport', 'https://example.com'));
+  assert.throws(() => parse('openThreadImport', '/tmp/file.loopthread'));
+});
+
 test('a pull request comment goes only to a pull request URL', () => {
   const place = {projectId: 'p', worktreeId: null};
   parse('postPrComment', place, 'https://github.com/o/r/pull/42', 'Nice');

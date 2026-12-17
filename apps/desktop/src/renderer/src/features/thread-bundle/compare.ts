@@ -1,8 +1,20 @@
 import {APPROVAL_POLICIES, NETWORK_ACCESS} from '@n8n-loop/protocol';
-import type {BundleRuntime} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {
+  BundleRuntime,
+  ImportedFrom,
+} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 
 import {capitalize, formatTokens} from '@/lib/model-format';
+
+export function importedSourceLabel(imported?: ImportedFrom): string | null {
+  if (!imported) return null;
+  const {source} = imported;
+  if (!source) return 'Imported';
+  if (source.kind === 'conveyor') return 'Conveyor session';
+
+  return source.agent === 'claude' ? 'Claude Code' : 'Codex';
+}
 
 export interface SettingDiff {
   name: string;

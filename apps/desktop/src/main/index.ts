@@ -34,6 +34,7 @@ import {
 import {AccountManager, type StoredAccountSession} from './account';
 import {AppBrowser} from './browser';
 import {DataInUseError, DevData} from './dev-data';
+import {registerDevHubImports} from './devhub-import';
 import {
   desktopShell,
   electronEnv,
@@ -99,6 +100,14 @@ const devData = new DevData(
 );
 
 if (DevData.enabled) devData.apply();
+
+// Forward protocol launches before a second packaged copy tries to open the same data folder.
+if (
+  app.isPackaged &&
+  process.platform !== 'darwin' &&
+  !app.requestSingleInstanceLock()
+)
+  app.exit(0);
 
 // The dev build keeps its own user-wide folder (`~/.n8n-loop-dev`: mcp.json, the sign-in file, themes), so adding or
 // changing MCP servers in dev never touches the stable app's `~/.n8n-loop/mcp.json`. It starts with no servers; the
@@ -208,6 +217,13 @@ let tabs: Tabs | undefined;
 /** What main serves: what only the desktop can, and this computer's terminal tabs (the host has the cloud's). */
 type MainHandlers = AppHandlers & TerminalHandlers;
 let appHandlers: MainHandlers | undefined;
+
+registerDevHubImports(app, process.argv, () => {
+  // During startup the window will open normally and check for a pending import on mount.
+  if (!appHandlers) return;
+  window.show();
+  window.push('threadImportRequested', null);
+});
 
 /** The local server, with the `server` flag on; it asks main for what needs Electron. */
 const server = useServer
@@ -474,6 +490,9 @@ app.whenReady().then(async () => {
   mark('electron-ready');
   if (!ensureInApplicationsFolder()) return;
   if (!(await holdDataFolder())) return;
+  // electron-builder declares the scheme in the macOS bundle and Linux desktop entry. NSIS needs this at runtime.
+  if (app.isPackaged && process.platform === 'win32')
+    app.setAsDefaultProtocolClient('loop');
   if (process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);
 

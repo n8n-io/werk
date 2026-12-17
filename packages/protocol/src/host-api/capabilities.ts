@@ -119,6 +119,7 @@ const LOCAL_ONLY_PUSHES = [
   'themesChanged',
   'accountChanged',
   'scriptsChanged',
+  'threadImportRequested',
   'voiceToggle',
 ] as const satisfies readonly PushName[];
 
