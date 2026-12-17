@@ -198,6 +198,8 @@ export interface AgentToolsOptions {
   providerOptions?: ProviderOptions;
   /** `model`'s harness, from `resolveModel`. */
   modelHarness?: ModelHarness;
+  /** The default subagent's effective window; otherwise inherited from the parent session. */
+  contextWindow?: number;
   /**
    * Resolves the model, effort or context limit the main agent asked one subagent to run on, starting from this
    * thread's; throws, saying why, when it can't. Without it, asking for them fails.
@@ -714,7 +716,7 @@ function servicesFor(
 }
 
 async function runAgent(
-  opts: AgentToolsOptions & {contextWindow?: number},
+  opts: AgentToolsOptions,
   type: AgentType,
   input: {description: string; task: string},
   saved: AgentRecord | undefined,

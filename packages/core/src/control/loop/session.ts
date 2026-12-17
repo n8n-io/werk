@@ -396,7 +396,7 @@ export class Session {
       // A child on another model mustn't inherit this model's quirks.
       modelHarness:
         opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
-      ...(opts.contextWindow && {contextWindow: opts.contextWindow}),
+      contextWindow: opts.contextWindow ?? this.opts.contextWindow,
       sandbox: opts.sandbox ?? this.opts.sandbox,
       ...(opts.jobs && {jobs: opts.jobs}),
       policy: narrowerPolicy(asked, this.opts.policy),

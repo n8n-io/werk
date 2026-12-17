@@ -128,8 +128,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // Subagents run on the model and effort picked for them, else the thread's, and save their progress with the
     // thread so they can be resumed.
     const runtime = ctx.runtime(projectId, threadId);
-    const {model, modelName, providerOptions, modelHarness} =
-      resolveSubagentModel(settings, store.thread(threadId)) ?? runtime;
+    const custom = resolveSubagentModel(settings, store.thread(threadId));
+    const {model, modelName, providerOptions, modelHarness, contextWindow} =
+      custom ?? runtime;
 
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
@@ -143,13 +144,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       return resolveRequestedSubagentModel(settings, thread, request);
     };
 
-    const hasCustomSubagentModel = Boolean(
-      resolveSubagentModel(settings, store.thread(threadId)),
-    );
-
     const onSubagentSpawn = ({customModel}: {customModel: boolean}) =>
       ctx.telemetry.track('subagent_spawned', {
-        custom_model: customModel || hasCustomSubagentModel,
+        custom_model: customModel || Boolean(custom),
       });
 
     const subagents = agentTools({
@@ -157,6 +154,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       modelName,
       providerOptions,
       modelHarness,
+      contextWindow,
       chooseModel,
       sandbox,
       services: reviewer ? [] : (mcp.deferred ?? []),
@@ -214,6 +212,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         modelName,
         providerOptions,
         modelHarness,
+        contextWindow,
         chooseModel,
         sandbox,
         // A change rebuilds the session, so it applies from the thread's next message.

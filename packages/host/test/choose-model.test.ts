@@ -38,7 +38,7 @@ async function twoModels() {
 
   const [sonnet, opus] = ids.map(id => settings.model(id)!);
 
-  return {settings, sonnet: sonnet!, opus: opus!, chooseModel};
+  return {settings, sonnet: sonnet!, opus: opus!, chooseModel, credentialId};
 }
 
 test("with nothing asked, it runs on the parent's model, effort and context window", async () => {
@@ -71,6 +71,41 @@ test("another model by name keeps the parent's effort and context window where i
   assert.equal(choice.model.id, opus.id);
   assert.equal(choice.effort, effort);
   assert.equal(choice.contextLimit, Math.min(120_000, opus.contextWindow));
+});
+
+test('configured subagents inherit the effective thread window up to their own window', async () => {
+  const {resolveSubagentModel, resolveRequestedSubagentModel} =
+    await import('../src/runtime.ts');
+
+  const {settings, sonnet, opus, credentialId} = await twoModels();
+  settings.updateModel(sonnet.id, {contextLimit: 80_000});
+  settings.update({subagentModelId: opus.id});
+  const thread = {id: 't', projectId: 'p', modelId: sonnet.id};
+  assert.equal(resolveSubagentModel(settings, thread)?.contextWindow, 80_000);
+
+  const capped = {...thread, contextLimit: 120_000};
+  assert.equal(resolveSubagentModel(settings, capped)?.contextWindow, 120_000);
+  const [small] = settings.addModels(
+    [
+      {
+        kind: 'custom',
+        name: 'Small',
+        modelId: 'small',
+        credentialId,
+        contextWindow: 32_000,
+        reasoning: [],
+      },
+    ],
+    catalog,
+  );
+
+  const child = {...capped, subagentModelId: small};
+  assert.equal(resolveSubagentModel(settings, child)?.contextWindow, 32_000);
+  assert.equal(
+    resolveRequestedSubagentModel(settings, child, {contextLimit: 16_000})
+      .contextWindow,
+    16_000,
+  );
 });
 
 test('effort and context limit can be asked for, and are checked against the model', async () => {

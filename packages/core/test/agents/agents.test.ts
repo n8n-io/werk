@@ -40,6 +40,7 @@ function setup(
     maxConcurrent?: number;
     fullAgents?: boolean;
     policy?: ApprovalPolicy;
+    parentWindow?: number;
     parentJobs?: Jobs;
     longRunning?: boolean;
     chooseModel?: AgentToolsOptions['chooseModel'];
@@ -61,11 +62,19 @@ function setup(
   // Parent and subagent share the mock, so its replies are consumed in the order the calls happen.
   const model = new MockLanguageModelV4({doStream: steps});
   const events: CoreEvent[] = [];
-  const {policy, parentJobs, longRunning: _, ...agentExtra} = extra;
+  const {
+    policy,
+    parentWindow,
+    parentJobs,
+    longRunning: _,
+    ...agentExtra
+  } = extra;
+
   const session = new Session({
     id: 'thread-1',
     model,
     modelHarness: extra.modelHarness,
+    contextWindow: parentWindow,
     sandbox,
     ...(policy ? {policy} : {}),
     ...(parentJobs ? {jobs: parentJobs} : {}),
@@ -260,21 +269,39 @@ test("a subagent asked to run on another model gets that model, effort and conte
   });
 
   const asked: unknown[] = [];
+  const modelHarness = modelHarnessFor({
+    adapter: 'anthropic',
+    providerId: 'anthropic',
+    modelId: 'claude',
+  });
+
+  const requestHook = mock.method(modelHarness, 'request');
   const {model, events, session, store} = setup(
     [
-      spawn('call-1', {task: 'Where?', model: 'opus', effort: 'high'}),
+      spawn('call-1', {
+        task: 'Where?',
+        model: 'opus',
+        effort: 'high',
+        context_limit: 300_000,
+      }),
       spawn('call-2', {task: 'Where?', model: 'gemini'}),
       textStep('Done.'),
     ],
     undefined,
     undefined,
     {
+      parentWindow: 200_000,
       chooseModel: request => {
         asked.push(request);
         if (request.model === 'gemini')
           throw new Error('No enabled model matches "gemini".');
 
-        return {model: other, modelName: 'Opus', contextWindow: 300_000};
+        return {
+          model: other,
+          modelName: 'Opus',
+          contextWindow: request.contextLimit,
+          modelHarness,
+        };
       },
     },
   );
@@ -284,7 +311,12 @@ test("a subagent asked to run on another model gets that model, effort and conte
   // The parent's mock answered only the parent; the subagent ran on the model it was given.
   assert.equal(other.doStreamCalls.length, 1);
   assert.equal(model.doStreamCalls.length, 3);
-  assert.deepEqual(asked, [{model: 'opus', effort: 'high'}, {model: 'gemini'}]);
+  assert.deepEqual(asked, [
+    {model: 'opus', effort: 'high', contextLimit: 300_000},
+    {model: 'gemini'},
+  ]);
+
+  assert.equal(requestHook.mock.calls[0]?.arguments[1].contextWindow, 300_000);
   assert.equal(store.load('call-1')?.model, 'Opus');
   const started = events.find(e => e.type === 'agent.started');
   assert.equal(started?.type === 'agent.started' && started.model, 'Opus');

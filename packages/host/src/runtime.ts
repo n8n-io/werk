@@ -240,6 +240,16 @@ export function resolveMemoryModel(
   return resolveHarnessMemoryModel(settings, catalog, thread, tags);
 }
 
+/** A thread without a saved cap still runs under its model's effective limit. */
+function threadWindow(
+  settings: SettingsStore,
+  thread?: Pick<ThreadMeta, 'modelId' | 'contextLimit'>,
+) {
+  const parent = settings.modelFor(thread?.modelId);
+
+  return parent && effectiveContextWindow(parent, thread?.contextLimit);
+}
+
 /**
  * The model the user picked for subagents, for the thread or else the app, ready to call, at the thread's subagent
  * effort when that model offers it. With no model picked but an effort, the thread's own model at that effort; with
@@ -249,7 +259,12 @@ export function resolveSubagentModel(
   settings: SettingsStore,
   thread?: Pick<
     ThreadMeta,
-    'id' | 'projectId' | 'modelId' | 'subagentModelId' | 'subagentEffort'
+    | 'id'
+    | 'projectId'
+    | 'modelId'
+    | 'contextLimit'
+    | 'subagentModelId'
+    | 'subagentEffort'
   >,
 ) {
   const config =
@@ -272,7 +287,16 @@ export function resolveSubagentModel(
       },
     );
 
-    return {model, modelName: config.name, providerOptions, modelHarness};
+    return {
+      model,
+      modelName: config.name,
+      providerOptions,
+      modelHarness,
+      contextWindow: effectiveContextWindow(
+        config,
+        threadWindow(settings, thread),
+      ),
+    };
   } catch (err) {
     // A subagent model without a key shouldn't stop the thread itself from running.
     console.warn(
@@ -309,7 +333,7 @@ export function resolveRequestedSubagentModel(
     {
       modelId: subagentModel?.id ?? thread.modelId,
       effort: thread.subagentEffort ?? thread.effort,
-      contextLimit: thread.contextLimit,
+      contextLimit: threadWindow(settings, thread),
     },
     request,
   );
