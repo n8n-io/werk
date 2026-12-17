@@ -1,0 +1,28 @@
+apps/cli/test/ephemeral-mcp.test.ts
+  h_b48525a15b2d62 348
+packages/core/src/control/capabilities/tools/search.ts
+  h_b48525a15b2d62 79-80,82-85,144,189,194,217,234
+packages/core/src/control/loop/session.ts
+  h_b48525a15b2d62 1259
+packages/core/src/control/loop/tool-runner.ts
+  h_b48525a15b2d62 269
+packages/core/test/context/system-prompt.test.ts
+  h_b48525a15b2d62 246
+packages/core/test/tools/coding-tools.test.ts
+  h_b48525a15b2d62 127,129,134,137
+packages/core/test/tools/tool-output.test.ts
+  h_b48525a15b2d62 111,155
+packages/host/src/composition/tools.ts
+  h_b48525a15b2d62 81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f94882e514cbac76478f3aa7860b5deaca34a34f",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
