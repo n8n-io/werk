@@ -164,7 +164,7 @@ export function IssueLinkDialog({
                 setQuery(e.target.value);
                 if (error) setError(null);
               }}
-              className="min-w-0 flex-1 bg-transparent text-[12.5px] leading-5 text-ink placeholder:text-muted-soft focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent text-[12px] leading-4 text-ink placeholder:text-muted-soft focus:outline-none"
             />
             <DialogClose
               render={
