@@ -22,6 +22,23 @@ function readText(part: ToolResultPart): string | undefined {
 }
 
 /**
+ * Each call's tool and input as one text to compare by, worked out once per call: the view is built several times a
+ * step, each time over every call of the conversation, and a call's part is never changed once it is in the history.
+ */
+const keyOfCall = new WeakMap<object, string>();
+
+function callKey(call: {toolName: string; input: unknown}): string {
+  let key = keyOfCall.get(call);
+
+  if (key === undefined) {
+    key = canonicalStringify([call.toolName, call.input]);
+    keyOfCall.set(call, key);
+  }
+
+  return key;
+}
+
+/**
  * Keep each distinct read in full. If a later call has the same input and text,
  * point to the full result in this request. Never change an earlier message.
  */
@@ -53,7 +70,7 @@ export function collapseRepeatedReads(
       if (call?.toolName !== part.toolName) continue;
       const text = readText(part);
       if (!text && !previous.size) continue;
-      const key = canonicalStringify([call.toolName, call.input]);
+      const key = callKey(call);
 
       if (!text) {
         previous.delete(key);
