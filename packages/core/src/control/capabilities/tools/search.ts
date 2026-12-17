@@ -76,8 +76,13 @@ const definition = defineTool({
       args.push('-l');
     } else {
       args.push('-n', '--with-filename');
-      if (context !== undefined && context > 0)
+
+      if (context !== undefined && context > 0) {
         args.push('-C', String(context));
+        // Context can itself contain path:line: references. Mark actual matches until counted.
+        if (reviewProfile) args.push('--field-match-separator=\\x00');
+      }
+
       // rg caps each file. Look one match ahead to distinguish a full page from more results.
       if (maxResults !== undefined)
         args.push('-m', String(reviewProfile ? maxResults + 1 : maxResults));
@@ -135,8 +140,8 @@ const definition = defineTool({
     const {text, count, truncated} = limitResults(
       stdout,
       maxResults,
-      Boolean(files_only),
       Boolean(context && context > 0 && !files_only),
+      Boolean(reviewProfile),
     );
 
     const summary = files_only
@@ -180,13 +185,13 @@ const MATCH_LINE = /^.+?:\d+:/;
 function limitResults(
   stdout: string,
   maxResults: number | undefined,
-  filesOnly: boolean,
   hasContext: boolean,
+  markedMatches: boolean,
 ): {text: string; count: number; truncated: boolean} {
   const lines = stdout.split('\n');
   if (lines.at(-1) === '') lines.pop();
 
-  if (filesOnly || !hasContext) {
+  if (!hasContext) {
     const nonEmpty = lines.filter(Boolean);
 
     if (maxResults !== undefined && nonEmpty.length > maxResults) {
@@ -209,7 +214,7 @@ function limitResults(
   let truncated = false;
 
   for (const line of lines) {
-    const isMatch = MATCH_LINE.test(line);
+    const isMatch = markedMatches ? line.includes('\0') : MATCH_LINE.test(line);
 
     if (isMatch) {
       if (maxResults !== undefined && matches >= maxResults) {
@@ -226,7 +231,7 @@ function limitResults(
       }
     }
 
-    kept.push(line);
+    kept.push(markedMatches && isMatch ? line.replaceAll('\0', ':') : line);
   }
 
   return {text: kept.join('\n'), count: matches, truncated};

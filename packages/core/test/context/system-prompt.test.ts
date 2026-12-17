@@ -243,6 +243,7 @@ test('independent review runs mark and route the same rules before checkout and 
       reviewProfile: REVIEW_PROFILE,
       onEvent: () => {},
     });
+
     await session.run(task);
   }
 

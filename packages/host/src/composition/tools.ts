@@ -78,6 +78,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     const learned =
       reviewer || env.reviewProfile ? undefined : ctx.learnedFor(projectId);
+
     const skillOptions = {
       projectDirs: project.dirs,
       home: env.globalSkills === false ? null : undefined,

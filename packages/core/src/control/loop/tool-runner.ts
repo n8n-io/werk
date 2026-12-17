@@ -266,6 +266,7 @@ export class ToolRunner {
     ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> => {
       const limits =
         REVIEW_PREVIEWS.has(toolName) && this.host.opts.reviewProfile?.spill;
+
       const spilled = await spillLargeOutput(r.output, {
         // Independent review agents may reuse a call id. Give each spill its own file.
         id: limits ? undefined : toolCallId,

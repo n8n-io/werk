@@ -345,6 +345,7 @@ test('review defaults reach the CLI agent and its child without allowing writes'
     name: 'spawn_agent',
     args: {description: 'Check sample', task: 'Verify sample'},
   };
+
   const range = {name: 'read_file', args: {path, limit: 201}};
   await f.run(
     undefined,

@@ -124,15 +124,17 @@ test('review clamps integer context and honors an exact match limit', async t =>
   t.after(() => rmSync(root, {recursive: true, force: true}));
   writeFileSync(
     path.join(root, 'sample'),
-    'hit\n'.repeat(31) + 'after\n'.repeat(21),
+    'hit\n'.repeat(31) + 'after:42: detail\n'.repeat(21),
   );
+
   const context = {
     ...ctx(new LocalSandbox({root, isolation: 'none'})),
     reviewProfile: REVIEW_PROFILE,
   };
+
   const result = await reviewSearch.run({...input, max_results: 31}, context);
   assert.match(result.output, /sample:31:hit/);
-  assert.match(result.output, /sample-51-after$/);
+  assert.match(result.output, /sample-51-after:42: detail$/);
   assert.doesNotMatch(result.output, /Truncated/);
 });
 

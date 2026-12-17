@@ -1256,6 +1256,7 @@ export class Session {
       const hash = createHash('sha256')
         .update(workspace.text.slice(0, workspace.prefixChars))
         .digest('hex');
+
       this.opts.cacheKey = `review:${this.opts.parentPolicy ? 'child' : 'parent'}:${hash.slice(0, 24)}`;
     }
 

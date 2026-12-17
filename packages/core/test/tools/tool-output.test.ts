@@ -108,6 +108,7 @@ test('review previews only shell and search results, retaining the full output a
     {length: 30},
     (_, i) => `hit${i} ${'x'.repeat(280)}`,
   );
+
   const text = lines.join('\n');
   writeFileSync(path.join(dir, 'sample'), text);
   const model = new MockLanguageModelV4({
@@ -151,6 +152,7 @@ test('review previews only shell and search results, retaining the full output a
         out,
         /^hit0 .*characters omitted.*hit29 .*\[exit code 1\]$/s,
       );
+
       assert.equal(saved, `${text}\n\n[exit code 1]`);
     } else {
       assert.match(out, /^sample:1:hit0/);
