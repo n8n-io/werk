@@ -1,0 +1,28 @@
+apps/cli/test/host-cli.test.ts
+  h_b48525a15b2d62 463-464,470,479-480,492-562,574
+packages/core/src/control/capabilities/agents/agents.ts
+  h_b48525a15b2d62 21,754
+packages/core/src/control/loop/memory-scheduler.ts
+  h_b48525a15b2d62 45-47,112,125,156-163,177-180,201-203,336,370-372,409,413-415,420-421,428,448,497,667,721,737,760,763-764,778-783,805,823
+packages/core/src/control/loop/session-options.ts
+  h_b48525a15b2d62 27,126,128
+packages/core/src/control/loop/session.ts
+  h_b48525a15b2d62 56,222,314-325,408-410,425,605,673-679,750-757,1179-1180,1204-1207
+packages/core/src/intelligence/context/notes.ts
+  h_b48525a15b2d62 242-248,255-258,289
+packages/core/src/intelligence/memory/marks.ts
+  h_b48525a15b2d62 41-49
+packages/core/test/agents/agents.test.ts
+  h_b48525a15b2d62 9,32-40,189-276,516-544
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1eba08b024006006b0f19cf6251d1abcd765cd6c",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
