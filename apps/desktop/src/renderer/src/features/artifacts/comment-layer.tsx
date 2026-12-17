@@ -1,0 +1,318 @@
+import {
+  COMMENT_FRAME_SOURCE,
+  type CommentAnchor,
+  type CommentFrameMessage,
+  type CommentThread,
+  isUnsent,
+} from '@n8n-loop/protocol/host-api/comments';
+import {
+  PREVIEW_SCHEME,
+  type PreviewMessage,
+} from '@n8n-loop/protocol/host-api/preview';
+import {cn} from 'cn';
+import {
+  type CSSProperties,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+
+import {AGENT_NAME} from './comment-store';
+import {Composer, ThreadView} from './comment-thread';
+import type {Place, Progress} from './use-page-comments';
+
+/** The page's frame: the layer is drawn beside it, in the same box. */
+const frameOf = (layer: HTMLElement | null) =>
+  layer?.parentElement?.querySelector('iframe') ?? null;
+
+/** A message to the page, without its source mark. */
+type FrameMessage = CommentFrameMessage extends infer M
+  ? M extends CommentFrameMessage
+    ? Omit<M, 'source'>
+    : never
+  : never;
+
+/** Sends a message down to the page in the layer's frame. */
+function post(layer: HTMLElement | null, msg: FrameMessage) {
+  frameOf(layer)?.contentWindow?.postMessage(
+    {source: COMMENT_FRAME_SOURCE, ...msg},
+    '*',
+  );
+}
+
+const DRAFT_ID = 'draft';
+const POPOVER_WIDTH = 340;
+/** How far the popover's top sits above its pin's tip. */
+const POPOVER_LIFT = 36;
+
+/**
+ * Where the popover goes beside a pin at `pin` (layer px), in a layer `box` big: right of the pin unless that runs
+ * off, and downward from the top half, upward from the bottom half, so its box for writing stays in view.
+ */
+function placePopover(
+  pin: {left: number; top: number},
+  box: {width: number; height: number},
+): {style: CSSProperties; origin: string} {
+  const right = pin.left + 22 + POPOVER_WIDTH <= box.width + 120;
+  const up = pin.top > box.height / 2;
+  const style: CSSProperties = {
+    left: right ? pin.left + 22 : pin.left - POPOVER_WIDTH - 12,
+    width: POPOVER_WIDTH,
+    ...(up
+      ? {bottom: Math.max(0, box.height - pin.top - 8)}
+      : {top: Math.max(0, pin.top - POPOVER_LIFT)}),
+  };
+
+  return {
+    style,
+    origin: `${right ? '0' : '100%'} ${up ? '100%' : `${POPOVER_LIFT}px`}`,
+  };
+}
+
+const PIN_SHAPE =
+  'absolute grid size-7 -translate-y-full place-items-center rounded-[50%_50%_50%_4px] type-caption font-semibold shadow-(--shadow-md) ring-2';
+
+/** The dot on a pin: the agent works on it (pulses), it waits for the user or the agent, or the agent replied. */
+function PinDot({t, progress}: {t: CommentThread; progress: Progress | null}) {
+  if (progress === 'working')
+    return (
+      <span
+        title={`${AGENT_NAME} is working on it`}
+        className="absolute -top-1 -right-1 size-3"
+      >
+        <span className="absolute inset-0 animate-ping rounded-full bg-cta" />
+        <span className="relative block size-3 rounded-full bg-cta ring-2 ring-canvas" />
+      </span>
+    );
+
+  if (t.status !== 'open') return null;
+  const waits = progress === 'waiting' || isUnsent(t);
+  if (!waits && t.messages.at(-1)?.author !== 'agent') return null;
+
+  return (
+    <span
+      className={cn(
+        'absolute -top-1 -right-1 size-3 rounded-full ring-2 ring-canvas',
+        waits ? 'bg-warning-ink' : 'bg-cta',
+      )}
+    />
+  );
+}
+
+/**
+ * Pins over a page's frame, and the open thread or the new comment beside its pin. Tells the page whether comment
+ * mode is on and which pins to place, and hears back where they are and where the user clicked. A posted comment
+ * folds back into its pin.
+ */
+export function CommentLayer({
+  scale,
+  width,
+  height,
+  commenting,
+  threads,
+  draft,
+  activeId,
+  progress,
+  reveal,
+  onPick,
+  onPlaces,
+  onActive,
+  onCancelDraft,
+  onAdd,
+  onReply,
+  onStatus,
+  onDelete,
+}: {
+  scale: number;
+  /** The page's viewport, in its own px. */
+  width: number;
+  height: number;
+  commenting: boolean;
+  threads: CommentThread[];
+  /** Where the new comment goes, while it's written. */
+  draft: CommentAnchor | null;
+  activeId: string | null;
+  progress: (t: CommentThread) => Progress | null;
+  /** A pin to scroll into view; a new object asks again. */
+  reveal: {id: string} | null;
+  onPick: (anchor: CommentAnchor) => void;
+  onPlaces: (places: Map<string, Place>) => void;
+  onActive: (id: string | null) => void;
+  onCancelDraft: () => void;
+  onAdd: (text: string, sendNow: boolean) => void;
+  onReply: (t: CommentThread, text: string, sendNow: boolean) => void;
+  onStatus: (t: CommentThread, status: 'open' | 'resolved') => void;
+  onDelete: (t: CommentThread) => void;
+}) {
+  const [places, setPlaces] = useState<Map<string, Place>>(new Map());
+  const pins = threads.map(t => ({id: t.id, anchor: t.anchor}));
+  if (draft) pins.push({id: DRAFT_ID, anchor: draft});
+  const pinsKey = JSON.stringify(pins);
+
+  const root = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  // The popover just posted, folding back into its pin.
+  const [leaving, setLeaving] = useState<CSSProperties | null>(null);
+
+  const latest = useRef({commenting, pinsKey, onPick, onPlaces});
+  useLayoutEffect(() => {
+    latest.current = {commenting, pinsKey, onPick, onPlaces};
+  });
+
+  useEffect(() => {
+    post(root.current, {type: 'mode', on: commenting});
+  }, [commenting]);
+
+  useEffect(() => {
+    post(root.current, {type: 'pins', pins: JSON.parse(pinsKey)});
+  }, [pinsKey]);
+
+  useEffect(() => {
+    if (reveal) post(root.current, {type: 'reveal', id: reveal.id});
+  }, [reveal]);
+
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const frame = frameOf(root.current);
+      if (!frame || e.source !== frame.contentWindow) return;
+      const msg = e.data as PreviewMessage;
+      if (msg?.source !== PREVIEW_SCHEME) return;
+
+      if (msg.type === 'comment-pick') latest.current.onPick(msg.anchor);
+      if (msg.type !== 'comment-places') return;
+
+      // An empty report: the page has just loaded, so it gets the mode and the pins again.
+      if (!msg.places.length) {
+        post(root.current, {type: 'mode', on: latest.current.commenting});
+        post(root.current, {
+          type: 'pins',
+          pins: JSON.parse(latest.current.pinsKey),
+        });
+
+        return;
+      }
+
+      const next = new Map(msg.places.map(p => [p.id, p] as const));
+      setPlaces(next);
+      latest.current.onPlaces(next);
+    };
+
+    window.addEventListener('message', onMessage);
+
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  /** A pin's tip in layer px, or null when its element is gone or scrolled out of the page's viewport. */
+  const at = (id: string) => {
+    const p = places.get(id);
+    if (!p?.found) return null;
+    if (p.x < -4 || p.y < -4 || p.x > width + 4 || p.y > height + 4)
+      return null;
+
+    return {left: p.x * scale, top: p.y * scale};
+  };
+
+  const active = draft ? undefined : threads.find(t => t.id === activeId);
+  const openAt = at(draft ? DRAFT_ID : (active?.id ?? ''));
+  const popover =
+    openAt &&
+    placePopover(openAt, {width: width * scale, height: height * scale});
+
+  // Folds the open popover into its pin, so the page is free for the next comment.
+  const collapse = () => {
+    if (!popover || !dialog.current) return;
+    setLeaving({
+      ...popover.style,
+      height: dialog.current.offsetHeight,
+      transformOrigin: popover.origin,
+    });
+  };
+
+  return (
+    <div ref={root} className="pointer-events-none absolute inset-0 z-20">
+      {threads.map(t => {
+        const pos = at(t.id);
+        if (!pos) return null;
+
+        return (
+          <button
+            key={t.id}
+            type="button"
+            aria-label={`Comment #${t.n}`}
+            onClick={() => {
+              onCancelDraft();
+              onActive(activeId === t.id ? null : t.id);
+            }}
+            className={cn(
+              PIN_SHAPE,
+              'pointer-events-auto animate-[comment-pin-in_220ms_var(--ease-out)] transition-transform [transform-origin:0_100%] hover:scale-110',
+              t.status === 'resolved'
+                ? 'bg-surface-strong text-muted-ink ring-hairline-strong'
+                : 'bg-success-ink text-canvas ring-white',
+              activeId === t.id && 'scale-110',
+            )}
+            style={pos}
+          >
+            {t.n}
+            <PinDot t={t} progress={progress(t)} />
+          </button>
+        );
+      })}
+
+      {draft && openAt && (
+        <span
+          aria-hidden
+          className={cn(PIN_SHAPE, 'bg-cta text-on-cta ring-white')}
+          style={openAt}
+        >
+          +
+        </span>
+      )}
+
+      {popover && (draft || active) && (
+        <div
+          ref={dialog}
+          role="dialog"
+          aria-label={active ? `Comment #${active.n}` : 'New comment'}
+          className="pointer-events-auto absolute animate-[rise-in_160ms_var(--ease-out)] overflow-hidden rounded-[16px] border border-hairline-strong bg-surface shadow-(--shadow-lg)"
+          style={popover.style}
+        >
+          {active ? (
+            <ThreadView
+              t={active}
+              found
+              progress={progress(active)}
+              onReply={(text, now) => {
+                collapse();
+                onActive(null);
+                onReply(active, text, now);
+              }}
+              onStatus={s => onStatus(active, s)}
+              onDelete={() => onDelete(active)}
+              onClose={() => onActive(null)}
+            />
+          ) : (
+            <Composer
+              isNew
+              onSubmit={(text, now) => {
+                collapse();
+                onAdd(text, now);
+              }}
+              onCancel={onCancelDraft}
+            />
+          )}
+        </div>
+      )}
+
+      {leaving && (
+        <div
+          aria-hidden
+          className="absolute animate-[comment-collapse_200ms_ease-in_forwards] rounded-[16px] border border-hairline-strong bg-surface shadow-(--shadow-lg)"
+          style={leaving}
+          onAnimationEnd={() => setLeaving(null)}
+        />
+      )}
+    </div>
+  );
+}

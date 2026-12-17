@@ -19,6 +19,7 @@ import {botHandoffTools} from '../bots/bot-handoff';
 import {botSettingsTools} from '../bots/bot-settings-tool';
 import {browserTools} from '../browser';
 import {codeGuideTools} from '../canvas/code-guide';
+import {commentTools} from '../canvas/comment-tools';
 import {pageTools} from '../canvas/page';
 import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
@@ -322,6 +323,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         }),
         directView: Boolean(ctx.bots.ofThread(threadId)),
       }),
+      commentTools({threadDir: store.attachmentsDir(threadId)}),
       ...(env.desktop?.browser
         ? [
             browserTools({

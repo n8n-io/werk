@@ -21,6 +21,7 @@ import type {ListDirOptions} from '@n8n-loop/protocol/host-api/inputs';
 import {previewKey} from '@n8n-loop/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
+import {editComments, readComments} from '../canvas/comments';
 import {previewHasFile} from '../canvas/preview-cas';
 import {isInside} from '../canvas/preview-files';
 import {standalonePage} from '../canvas/save-page';
@@ -67,6 +68,8 @@ export function fileHandlers(
   | 'pagePath'
   | 'openPage'
   | 'savePage'
+  | 'listComments'
+  | 'editComments'
   | 'readFile'
   | 'saveFile'
   | 'listDir'
@@ -401,6 +404,18 @@ export function fileHandlers(
       }
 
       await shell.openInBrowser(file);
+    },
+
+    async listComments(threadId) {
+      if (!store.thread(threadId)) return [];
+
+      return readComments(store.attachmentsDir(threadId));
+    },
+
+    async editComments(threadId, op) {
+      if (!store.thread(threadId)) throw new Error('That thread is gone.');
+
+      return editComments(store.attachmentsDir(threadId), op);
     },
 
     async savePage(threadId, callId, page, title) {

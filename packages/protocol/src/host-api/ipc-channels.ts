@@ -190,6 +190,8 @@ export const invokeChannels = {
   pagePath: 'file:page-path',
   openPage: 'file:open-page',
   savePage: 'file:save-page',
+  listComments: 'comments:list',
+  editComments: 'comments:edit',
   readFile: 'file:read',
   saveFile: 'file:save',
   listDir: 'file:list-dir',

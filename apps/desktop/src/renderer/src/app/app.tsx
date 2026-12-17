@@ -713,6 +713,9 @@ export function App() {
     };
   }, [busy, queued, threadId, send, queue, actOnQueued]);
 
+  // The agent answers comments with a tool call: whenever the transcript moves on, the comments load again.
+  const commentsRevision = `${transcript.items.length}:${transcript.running}`;
+
   // The pages the agent showed in this thread, and the ones open in tabs.
   const artifacts = useItemsDerived(
     transcript.items,
@@ -1017,6 +1020,7 @@ export function App() {
       canSplit: !isMobile,
       onDraft: draft,
       fix: artifactFix,
+      commentsRevision,
       open: (at, split) => {
         const id = openArtifactTab(at);
         if (split) openInSplit(id, split);
@@ -1073,6 +1077,7 @@ export function App() {
       isMobile,
       draft,
       artifactFix,
+      commentsRevision,
       openArtifactTab,
       openFileTab,
       openCommandTab,

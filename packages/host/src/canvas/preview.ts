@@ -25,6 +25,7 @@ import {
 } from '@n8n-loop/protocol/host-api/preview';
 
 import {kitAsset} from './canvas-assets';
+import {COMMENT_BRIDGE} from './comment-bridge';
 import {previewHasFile, readPreviewCasAsset} from './preview-cas';
 import {CONTENT_TYPES, injectScript, isInside} from './preview-files';
 
@@ -39,7 +40,7 @@ const HOST =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{16})$/;
 
 // Pages post their height, errors and unhandled Escape presses to the app; the frame has no other way out.
-const REPORTER = `(() => {
+const PAGE_REPORTER = `(() => {
   const post = (msg) => parent.postMessage({ source: "${PREVIEW_SCHEME}", ...msg }, "*");
   // Kept in the page too, for show_page's check (canvas-check.ts), which reads it once the page has loaded.
   const report = (window.__pageReport = { errors: [], failed: [], blocked: [] });
@@ -151,6 +152,9 @@ const REPORTER = `(() => {
     }
   }
 })();`;
+
+/** Every page gets the reporter, and the comment bridge after it. */
+const REPORTER = `${PAGE_REPORTER}\n${COMMENT_BRIDGE}`;
 
 // Pages may load what's in their own preview, and nothing from the network. When served over HTTP instead of the
 // custom scheme, `httpOrigin` restricts loads to `/_preview/` on the serving origin so a sandboxed page can't reach
