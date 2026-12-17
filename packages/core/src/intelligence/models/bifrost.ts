@@ -141,19 +141,11 @@ export function bifrostModelLookup(
     // 2. Three-segment IDs like `openrouter/google/gemini-2.5-pro` -> try `google` / `gemini-2.5-pro`
     if (restParts.length >= 2) {
       const [innerProvider, ...innerRest] = restParts;
-      const innerId = innerRest.join('/');
-      let nested = findInProvider(catalog, innerProvider!, innerId);
-
-      // OpenRouter spells Claude versions as 5.5, Anthropic as 5-5.
-      if (
-        !nested &&
-        prefix === 'openrouter' &&
-        innerProvider === 'anthropic' &&
-        /^claude-[a-z]+-\d+\.\d+$/.test(innerId)
-      ) {
-        const hyphenated = innerId.replace('.', '-');
-        nested = findInProvider(catalog, innerProvider, hyphenated);
-      }
+      const nested = findInProvider(
+        catalog,
+        innerProvider!,
+        innerRest.join('/'),
+      );
 
       if (nested) {
         return {

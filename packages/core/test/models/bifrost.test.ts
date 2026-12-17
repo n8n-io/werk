@@ -177,23 +177,23 @@ describe('Bifrost gateway helpers', () => {
     assert.equal(unknown.contextWindow, 200_000);
   });
 
-  it('uses Anthropic metadata for dotted OpenRouter Claude versions without changing the request ID', () => {
+  it('uses offline OpenRouter metadata and keeps the dotted Claude ID on the wire', () => {
     const catalog = snapshotCatalog();
     const id = 'openrouter/anthropic/claude-opus-5.5';
     const config = configFromBifrostModel(id, catalog);
-    const opus = catalog.anthropic?.models.find(
-      m => m.id === 'claude-opus-5-5',
-    );
+    const {model} = bifrostModelLookup(catalog, id);
 
-    assert.ok(opus?.cost);
-    assert.ok(config.reasoning?.levels.includes('medium'));
-    assert.equal(config.contextWindow, opus.contextWindow);
-    assert.deepEqual(bifrostModelLookup(catalog, id).model?.cost, opus.cost);
+    assert.equal(model?.providerId, 'openrouter');
+    assert.equal(model.id, 'anthropic/claude-opus-5.5');
+    assert.equal(model.cost?.input, 4);
+    assert.equal(model.cost?.output, 20);
+    assert.equal(config.contextWindow, 1_000_000);
+    assert.equal(config.effort, 'medium');
 
-    const resolved = resolveModel(
-      {...config, effort: 'medium'},
-      {model: 'sk-bf-test-key', baseURL: 'https://bifrost.example.com'},
-    );
+    const resolved = resolveModel(config, {
+      model: 'sk-bf-test-key',
+      baseURL: 'https://bifrost.example.com',
+    });
 
     assert.deepEqual(resolved.providerOptions, {
       openaiCompatible: {reasoningEffort: 'medium'},
@@ -201,25 +201,6 @@ describe('Bifrost gateway helpers', () => {
 
     assert.ok(typeof resolved.model !== 'string');
     assert.equal(resolved.model.modelId, id);
-  });
-
-  it('prefers exact nested IDs and leaves non-Claude versions alone', () => {
-    const catalog = snapshotCatalog();
-    const models = catalog.anthropic?.models;
-    assert.ok(models?.[0]);
-    const exact = {...models[0], id: 'claude-test-1.2'};
-    models.push({...exact, id: 'claude-test-1-2'}, exact);
-    models.push({...exact, id: 'other-1-2'});
-
-    assert.equal(
-      bifrostModelLookup(catalog, 'openrouter/anthropic/claude-test-1.2').model,
-      exact,
-    );
-
-    assert.equal(
-      bifrostModelLookup(catalog, 'openrouter/anthropic/other-1.2').model,
-      undefined,
-    );
   });
 
   it('discovers allowed models from /openai/v1/models and filters non-chat models', async () => {
