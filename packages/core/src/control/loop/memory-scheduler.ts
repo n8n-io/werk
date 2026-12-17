@@ -42,6 +42,9 @@ export interface MemoryOptions extends Partial<MemoryPolicy> {
   observeOnFinish?: boolean;
 }
 
+/** A child gets the window policy, but no observer configuration or long-term memory ports. */
+export type MemoryMode = boolean | MemoryOptions | 'compaction-only';
+
 /**
  * The policy before the model harness adjusts it. Every provider is taken to cache the prompt, and to keep it 5
  * minutes after the last call, unless a harness layer knows better.
@@ -106,7 +109,7 @@ interface MemorySchedulerOptions {
   sandbox: Sandbox;
   contextWindow?: number;
   loadTools?: unknown;
-  memory?: boolean | MemoryOptions;
+  memory?: MemoryMode;
   onMemory?: (event: MemoryEvent) => void;
 }
 
@@ -119,6 +122,7 @@ export interface MemoryHost {
   /** When the last model call ended, which is when the provider's cache was last refreshed. */
   lastCallAt(): number | undefined;
   running(): boolean;
+  signal(): AbortSignal | undefined;
   emit(event: CoreEventInput): void;
   /** The history changed from `index` on; the next checkpoint must cover it. */
   changedFrom(index: number): void;
@@ -149,6 +153,14 @@ export class MemoryScheduler {
 
   constructor(private readonly host: MemoryHost) {}
 
+  get compactionOnly(): boolean {
+    return this.host.opts.memory === 'compaction-only';
+  }
+
+  private get onMemory() {
+    return this.compactionOnly ? undefined : this.host.opts.onMemory;
+  }
+
   /**
    * The share of the window at which this session compacts on its own (`waitAtShare`), or undefined when it doesn't:
    * memory is off, no window is known, or the Observer keeps failing. The agent is then told compaction is coming
@@ -160,6 +172,10 @@ export class MemoryScheduler {
     if (this.observeFailures >= MAX_FORCED_FAILURES) return undefined;
 
     return memory.waitAtShare;
+  }
+
+  atWaitThreshold(memory = this.settings): boolean {
+    return !!memory && this.host.budget.windowShare() >= memory.waitAtShare;
   }
 
   /** Where the conversation last continued from observations, so a note can be given again after each compaction. */
@@ -181,6 +197,9 @@ export class MemoryScheduler {
     const policy = this.host
       .harness()
       .memory({...MEMORY_DEFAULTS}, {contextWindow: opts.contextWindow});
+
+    if (opt === 'compaction-only')
+      return {...policy, model: own, observeOnFinish: false};
 
     return {...policy, model: own, ...(opt === true ? {} : opt)};
   }
@@ -314,7 +333,7 @@ export class MemoryScheduler {
 
     this.host.changedFrom(turnStart);
     this.host.checkpoint();
-    opts.onMemory?.({
+    this.onMemory?.({
       type: MEMORY_EVENT.resumed,
       from,
       observation: found.index,
@@ -348,6 +367,9 @@ export class MemoryScheduler {
   ): void {
     const memory = this.settings;
     if (!memory || this.observing) return;
+    // Only the in-turn paths (including overflow recovery) ask for a non-durable observation.
+    const turn = this.compactionOnly ? this.host.signal() : undefined;
+    if (this.compactionOnly && (!skipDurable || !turn || turn.aborted)) return;
     const {messages, budget, opts} = this.host;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
@@ -384,22 +406,26 @@ export class MemoryScheduler {
     });
 
     const failed = (error: string, takenBack = false) => {
+      if (turn?.aborted) return;
       if (!takenBack) this.observeFailures++;
       const durationMs = Date.now() - startedAt;
       const retrying =
-        !takenBack && this.observeFailures <= MAX_OBSERVER_RETRIES;
+        !this.compactionOnly &&
+        !takenBack &&
+        this.observeFailures <= MAX_OBSERVER_RETRIES;
 
       this.host.emit({
         type: 'memory.updated',
         phase: 'failed',
-        error,
+        // Provider errors can quote the private observer request.
+        ...(!this.compactionOnly && {error}),
         durationMs,
         messages: pending,
         failures: this.observeFailures,
         ...(retrying && {retrying: true}),
       });
 
-      opts.onMemory?.({
+      this.onMemory?.({
         type: MEMORY_EVENT.failed,
         error,
         durationMs,
@@ -419,6 +445,7 @@ export class MemoryScheduler {
       this.observeFailures > 0 ? 1 : MAX_OBSERVER_BATCHES,
       startedAt,
       skipDurable,
+      turn,
     )
       .then(written => {
         if (written) this.observeFailures = 0;
@@ -467,7 +494,7 @@ export class MemoryScheduler {
     if (!memory || !this.host.opts.contextWindow) return;
     const {budget} = this.host;
     const tooFull = () =>
-      budget.windowShare() >= memory.waitAtShare || budget.overLimit() > 0;
+      this.atWaitThreshold(memory) || budget.overLimit() > 0;
 
     // Delay cache-busting mid-turn resume until we're actually near waitAtShare,
     // while still pre-computing observations in the background at observeMidTurnAtShare so resume is instant.
@@ -637,7 +664,7 @@ export class MemoryScheduler {
     this.host.changedFrom(covers - 1);
     this.host.checkpoint();
     budget.unmeasure();
-    opts.onMemory?.({
+    this.onMemory?.({
       type: MEMORY_EVENT.resumed,
       from: covers,
       observation: found.index,
@@ -691,6 +718,7 @@ export class MemoryScheduler {
     maxBatches?: number,
     startedAt = Date.now(),
     skipDurable = false,
+    turn?: AbortSignal,
   ): Promise<boolean> {
     const {messages, opts} = this.host;
     if (!messages[upTo - 1]) return false;
@@ -706,6 +734,7 @@ export class MemoryScheduler {
         ? await opts.memory.longTerm?.().catch(() => undefined)
         : undefined;
 
+    const timeout = AbortSignal.timeout(300_000);
     const result = await observe({
       ...(longTerm && {longTerm}),
       ...(skipDurable && {skipDurable}),
@@ -728,8 +757,10 @@ export class MemoryScheduler {
       // Batches the size of the smaller window, not the memory model's alone: one call over a huge backlog is slow and
       // the first to time out.
       ...(window && {batchTokens: Math.floor(window * OBSERVER_BATCH_SHARE)}),
-      signal: AbortSignal.timeout(300_000),
+      signal: turn ? AbortSignal.any([turn, timeout]) : timeout,
     });
+
+    if (turn?.aborted) return false;
 
     const covers = start + result.count;
     const touched = touchedFiles(
@@ -744,7 +775,12 @@ export class MemoryScheduler {
     const files = await hashFiles(opts.sandbox, touched);
     // The turn it covers was taken back meanwhile. Compared by count, not identity: messages are replaced in place
     // (thinking dropped, resume marks) without being taken back.
-    if (this.takenBack !== takenBack || messages.length < covers) return false;
+    if (
+      turn?.aborted ||
+      this.takenBack !== takenBack ||
+      messages.length < covers
+    )
+      return false;
     const current = messages[covers - 1]!;
     const {
       reflected,
@@ -766,6 +802,7 @@ export class MemoryScheduler {
       usage,
       ...(model && {model}),
       ...(cacheModel && {cacheModel}),
+      ...(this.compactionOnly && {compactionOnly: true}),
     });
 
     this.host.changedFrom(covers - 1);
@@ -783,7 +820,7 @@ export class MemoryScheduler {
       messages: result.count,
     });
 
-    opts.onMemory?.({
+    this.onMemory?.({
       type: MEMORY_EVENT.observed,
       durationMs: Date.now() - startedAt,
       covers,

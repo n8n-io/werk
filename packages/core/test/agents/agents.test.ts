@@ -6,6 +6,7 @@ import path from 'node:path';
 import {mock, test} from 'node:test';
 
 import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
+import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -28,7 +29,15 @@ import {
   modelHarnessFor,
   Session,
 } from '../../src/index.ts';
-import {callsStep, tempSandbox, textStep} from '../helpers.ts';
+import {
+  callChunks,
+  callsStep,
+  tempSandbox,
+  textChunks,
+  textStep,
+  thinkingStep,
+  usage,
+} from '../helpers.ts';
 
 function setup(
   steps: ReturnType<typeof textStep>[],
@@ -175,6 +184,94 @@ test('a subagent works in its own context and only its report reaches the parent
   assert.equal(record?.report, 'login is defined at auth.ts:1.');
   assert.equal(record?.model, 'Test Model');
   assert.ok(record && record.events.length > 0 && record.history.length === 4);
+});
+
+test('child compaction uses only its own model and never saves or shares its notes', async () => {
+  const {sandbox} = tempSandbox();
+  const store = new MemoryAgentStore();
+  const saves: string[] = [];
+  const parent = new MockLanguageModelV4({
+    doStream: [
+      spawn('child', {task: 'Check files'}),
+      textStep('Done.'),
+      spawn('follow', {resume: 'child', task: 'Check again'}),
+      textStep('Done again.'),
+    ],
+  });
+
+  function list(total: number) {
+    const chunks = callChunks(['list_files', {}, `list-${total}`]);
+    const finish = chunks.at(-1);
+    assert.ok(finish?.type === 'finish');
+    finish.usage = {...usage, inputTokens: {...usage.inputTokens, total}};
+
+    return {stream: simulateReadableStream({chunks})};
+  }
+
+  const steps = [
+    list(125_000),
+    list(165_000),
+    thinkingStep('compacted-signature', ...textChunks('Child report.')),
+    textStep('Follow-up report.'),
+  ];
+
+  const child = new MockLanguageModelV4({
+    doStream: async ({tools}) => {
+      if (!tools?.length)
+        return textStep(
+          '<observations>private-summary</observations><durable>[project] private-fact</durable>',
+        );
+
+      const step = steps.shift();
+      assert.ok(step);
+
+      return step;
+    },
+  });
+
+  const observer = new MockLanguageModelV4();
+  const longTerm = mock.fn(async () => 'parent-memory');
+  const onMemory = mock.fn();
+  const session = new Session({
+    model: parent,
+    sandbox,
+    contextWindow: 200_000,
+    memory: {model: {model: observer}, longTerm},
+    onMemory,
+    loadTools: async () =>
+      agentTools({
+        model: child,
+        parentId: 'parent',
+        store: {
+          load: id => store.load(id),
+          save(record) {
+            saves.push(JSON.stringify(record));
+            store.save(record);
+          },
+        },
+      }),
+    onEvent: () => {},
+  });
+
+  await session.run('Delegate.');
+  assert.equal(store.load('child')?.report, 'Child report.');
+  // The 60% observation covers the first step only. At 80%, keep the second step verbatim.
+  const compacted = JSON.stringify(child.doStreamCalls.at(-1)?.prompt);
+  assert.match(compacted, /private-summary/);
+  assert.match(compacted, /list-165000/);
+  assert.doesNotMatch(compacted, /private-fact|list-125000/);
+
+  await session.run('Follow up.');
+  assert.equal(store.load('child')?.report, 'Follow-up report.');
+  const resumed = JSON.stringify(child.doStreamCalls.at(-1)?.prompt);
+  assert.match(resumed, /list-125000/);
+  assert.equal(observer.doStreamCalls.length, 0);
+  assert.equal(longTerm.mock.callCount(), 0);
+  assert.equal(onMemory.mock.callCount(), 0);
+  assert.doesNotMatch(
+    JSON.stringify([saves, parent.doStreamCalls, resumed]),
+    /private-summary|private-fact|compacted-signature/,
+  );
 });
 
 test('siblings reuse workspace rules and get their own file list and task', async () => {
@@ -414,6 +511,35 @@ test('an interrupted subagent resumes from its saved history', async () => {
   const saved = store.load('call-1');
   assert.equal(saved?.status, 'completed');
   assert.equal(saved?.report, 'auth.ts:1');
+});
+
+test('a resumed child at the wait threshold compacts before its first step', async () => {
+  const store = new MemoryAgentStore();
+  store.save(
+    record({
+      status: 'step-limit',
+      history: [
+        {role: 'user', content: 'Check files'},
+        {role: 'assistant', content: 'x'.repeat(595_000)}, // ~170k tokens
+      ],
+    }),
+  );
+
+  const {session, model} = setup(
+    [
+      spawn('follow', {resume: 'call-1', task: 'Check files'}),
+      textStep('<observations>Fresh summary</observations>'),
+      textStep('Finished.'),
+      textStep('Done.'),
+    ],
+    store,
+    [],
+    {parentWindow: 200_000},
+  );
+
+  await session.run('Continue.');
+  assert.equal(store.load('call-1')?.report, 'Finished.');
+  assert.match(JSON.stringify(model.doStreamCalls[2]?.prompt), /Fresh summary/);
 });
 
 test('a subagent that runs out of steps says how to resume it', async () => {

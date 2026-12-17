@@ -18,6 +18,7 @@ import {Jobs} from '../../../execution/jobs.ts';
 import type {Sandbox} from '../../../execution/sandbox.ts';
 import type {NoteSource} from '../../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
+import {withoutCompaction} from '../../../intelligence/memory/marks.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
 import {withUsage} from '../../../intelligence/models/usage/meter.ts';
@@ -750,6 +751,7 @@ async function runAgent(
   }
 
   record.status = 'running';
+  if (saved) record.history = saved.history.map(withoutCompaction);
   // A resumed run may be on a different model than before, if the thread's model changed meanwhile.
   if (opts.modelName) record.model = opts.modelName;
 

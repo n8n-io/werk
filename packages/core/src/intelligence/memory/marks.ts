@@ -38,6 +38,15 @@ export const withObservation = (
 export const withResume = (message: ModelMessage, resume: Resume) =>
   withMarks(message, {resume});
 
+/** A resumable child keeps the original transcript, never a previous run's private summaries or pointers. */
+export function withoutCompaction(message: ModelMessage): ModelMessage {
+  const marks = message.providerOptions?.rokura;
+  if (!marks?.observation && !marks?.resume) return message;
+  const {observation: _, resume: __, ...rokura} = marks;
+
+  return {...message, providerOptions: {...message.providerOptions, rokura}};
+}
+
 /** The newest observation among `messages`, and the index of the message carrying it. */
 export function latestObservation(messages: readonly ModelMessage[]) {
   for (let i = messages.length - 1; i >= 0; i--) {
