@@ -12,11 +12,7 @@ import {
   applyEdits,
   multiEdit,
 } from '../../src/control/capabilities/tools/multi-edit.ts';
-import {
-  reviewSearch,
-  search,
-} from '../../src/control/capabilities/tools/search.ts';
-import {REVIEW_PROFILE} from '../../src/control/review-profile.ts';
+import {search} from '../../src/control/capabilities/tools/search.ts';
 
 function ctx(sandbox: LocalSandbox, callId = 'test-call') {
   return {
@@ -114,11 +110,11 @@ test('search supports literal (-F), files_only (-l), context (-C), max_results, 
   assert.ok(longLine.output.includes('omitted'));
 });
 
-test('review clamps integer context and honors an exact match limit', async t => {
+test('search clamps integer context, excludes context lines from match count, and honors an exact match limit', async t => {
   const input = {pattern: 'hit', context: 30};
-  assert.ok(!search.spec.parse(input).ok);
+  assert.ok(search.spec.parse(input).ok);
   for (const context of [-1, 1.5, 25.5])
-    assert.ok(!reviewSearch.spec.parse({...input, context}).ok);
+    assert.ok(!search.spec.parse({...input, context}).ok);
 
   const root = mkdtempSync(path.join(tmpdir(), 'rokura-search-'));
   t.after(() => rmSync(root, {recursive: true, force: true}));
@@ -127,12 +123,9 @@ test('review clamps integer context and honors an exact match limit', async t =>
     'hit\n'.repeat(31) + 'after:42: detail\n'.repeat(21),
   );
 
-  const context = {
-    ...ctx(new LocalSandbox({root, isolation: 'none'})),
-    reviewProfile: REVIEW_PROFILE,
-  };
-
-  const result = await reviewSearch.run({...input, max_results: 31}, context);
+  const context = ctx(new LocalSandbox({root, isolation: 'none'}));
+  const result = await search.run({...input, max_results: 31}, context);
+  assert.match(result.output, /^\[Clamped context from 30 to 20\.\]\n/);
   assert.match(result.output, /sample:31:hit/);
   assert.match(result.output, /sample-51-after:42: detail$/);
   assert.doesNotMatch(result.output, /Truncated/);

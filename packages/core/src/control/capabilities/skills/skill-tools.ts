@@ -134,7 +134,6 @@ export async function skillsForSession(
   extraGlobalRoots?:
     | readonly SkillRoot[]
     | (() => readonly SkillRoot[] | Promise<readonly SkillRoot[]>),
-  requiredInContext = false,
 ): Promise<ToolProvider> {
   const scanLocal = async () => {
     const extra =
@@ -183,15 +182,11 @@ export async function skillsForSession(
   const body = [
     `The context lists skills for specific tasks. Unless a skill is explicitly required, use it only when the current task clearly matches its purpose and its instructions would materially help. Shared keywords alone aren't enough. If unsure, proceed without it.`,
     `Reuse skill instructions already in context. Otherwise, call ${LOAD_SKILL} with the skill's name before starting the relevant work and follow its instructions.`,
-    ...(requiredInContext ? [] : required),
     ...(learned ? [LEARNED_BODY] : []),
   ].join('\n');
 
   const context = () =>
-    [
-      ...(requiredInContext ? required : []),
-      renderList(byName, remoteByName),
-    ].join('\n');
+    [...required, renderList(byName, remoteByName)].filter(Boolean).join('\n');
 
   const refreshContext = async () => {
     ({local: byName, remote: remoteByName} = await scanAll());

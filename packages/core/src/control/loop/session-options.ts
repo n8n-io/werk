@@ -56,6 +56,8 @@ export interface SessionOptions {
    */
   jobs?: Jobs;
   policy?: ApprovalPolicy;
+  /** Ephemeral one-off run (no persistent project id): share prompt caches by workspace prefix hash. */
+  ephemeral?: boolean;
   reviewProfile?: ReviewProfile;
   /** Maximum model calls per user turn. */
   maxSteps?: number;

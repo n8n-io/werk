@@ -101,7 +101,7 @@ test("a command's long output is saved whole, beyond what the sandbox keeps, and
   }
 });
 
-test('parallel reviews use shared output limits and separate files for the same call id', async t => {
+test('parallel sessions use shared output limits and separate files for the same call id', async t => {
   const {sandbox, dir} = tempSandbox();
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const lines = Array.from(

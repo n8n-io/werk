@@ -14,7 +14,7 @@ import {toolFromDef, fail, ok, type ToolResult} from './define-tool.ts';
 const MAX_READ_LINES = 2000;
 const MAX_LINE_CHARS = 2000;
 // Leave room for numbering and the continuation note, even for a long line in a saved result.
-const REVIEW_PAGE_CHARS = INLINE_CHARS - 128;
+const PAGE_CHARS = INLINE_CHARS - 128;
 /**
  * Largest image handed to the model. Providers take about 5 MB of base64 per image, which is this many bytes; bigger
  * ones would fail the request, not just this call.
@@ -53,8 +53,7 @@ export const readFile = toolFromDef({
       p,
       offset,
       limit ?? reviewProfile?.readLines ?? MAX_READ_LINES,
-      Boolean(reviewProfile),
-      saved && reviewProfile ? REVIEW_PAGE_CHARS : MAX_LINE_CHARS,
+      saved ? PAGE_CHARS : MAX_LINE_CHARS,
     );
   },
 });
@@ -113,18 +112,17 @@ function readLines(
   p: string,
   offset: number,
   limit: number,
-  review: boolean,
   lineChars: number,
 ): ToolResult {
   const all = text.split('\n');
   // A final newline terminates the last line; it doesn't warrant another page.
-  if (review && all.at(-1) === '') all.pop();
-  if (review && offset > all.length)
+  if (all.at(-1) === '') all.pop();
+  if (offset > all.length)
     return ok(
       all.length ? '(end of file)' : '(empty file)',
       `Read ${p} (${all.length} lines)`,
     );
-  const budget = review ? REVIEW_PAGE_CHARS : INLINE_CHARS;
+  const budget = PAGE_CHARS;
   const slice = all.slice(offset - 1, offset - 1 + limit);
   const out: string[] = [];
   let size = 0;

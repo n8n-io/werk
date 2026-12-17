@@ -80,6 +80,7 @@ interface LiveThread {
 
 export interface ThreadRegistryDeps {
   settings: SettingsStore;
+  ephemeral?: boolean;
   reviewProfile?: boolean;
   store: WorkspaceStore;
   runtime(projectId: string, threadId: string | null): Runtime;
@@ -420,12 +421,17 @@ export class ThreadRegistry {
       loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
     });
 
+    const readOnlyEphemeral =
+      Boolean(this.deps.ephemeral) &&
+      (meta.policy ?? this.deps.settings.policy) === 'read-only';
+
     t.session = new Session({
       ...harness,
-      ...(this.deps.reviewProfile && {
-        reviewProfile: REVIEW_PROFILE,
+      ...(this.deps.ephemeral && {ephemeral: true}),
+      ...((readOnlyEphemeral || this.deps.reviewProfile) && {
         tools: reviewerSession.tools,
       }),
+      ...(this.deps.reviewProfile && {reviewProfile: REVIEW_PROFILE}),
       id: threadId,
       sandbox,
       jobs: this.jobsOf(threadId),

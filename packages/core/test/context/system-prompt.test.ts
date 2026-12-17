@@ -10,12 +10,7 @@ import {LocalSandbox} from '@n8n-loop/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
-import {
-  type ExtraTools,
-  modelHarnessFor,
-  REVIEW_PROFILE,
-  Session,
-} from '../../src/index.ts';
+import {type ExtraTools, modelHarnessFor, Session} from '../../src/index.ts';
 import {catalogContext} from '../../src/intelligence/context/catalog.ts';
 import {
   buildContext,
@@ -222,7 +217,7 @@ const userTexts = (m: ModelMessage | undefined) =>
     ? m.content.flatMap(p => (p.type === 'text' ? [p.text] : []))
     : [];
 
-test('independent review runs mark and route the same rules before checkout and task data', async t => {
+test('independent ephemeral runs mark and route the same rules before checkout and task data', async t => {
   const model = new MockLanguageModelV4({doStream: [reply('ok'), reply('ok')]});
   const modelHarness = modelHarnessFor({
     adapter: 'openai',
@@ -240,7 +235,7 @@ test('independent review runs mark and route the same rules before checkout and 
       modelHarness,
       sandbox: sandboxIn(dir),
       policy: 'read-only',
-      reviewProfile: REVIEW_PROFILE,
+      ephemeral: true,
       onEvent: () => {},
     });
 

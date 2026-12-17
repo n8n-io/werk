@@ -3,12 +3,11 @@ import path from 'node:path';
 import {z} from 'zod';
 
 import {isToolOutput} from '../../../execution/tool-output.ts';
-import {defineTool, toolFromDef, fail, ok} from './define-tool.ts';
+import {toolFromDef, fail, ok} from './define-tool.ts';
 
 const MAX_CONTEXT = 20;
-const contextLines = z.number().int().min(0);
 
-const definition = defineTool({
+export const search = toolFromDef({
   description:
     'Search file contents with a regular expression (ripgrep syntax). Returns matching lines with paths and line numbers.',
   readOnly: true,
@@ -34,10 +33,12 @@ const definition = defineTool({
       .boolean()
       .optional()
       .describe('Return only matching file paths, not matching lines'),
-    context: contextLines
-      .max(MAX_CONTEXT)
+    context: z
+      .number()
+      .int()
+      .min(0)
       .optional()
-      .describe('Lines of context to show before and after each match'),
+      .describe(`Lines before and after each match (capped at ${MAX_CONTEXT})`),
     max_results: z
       .number()
       .int()
@@ -62,6 +63,9 @@ const definition = defineTool({
     {sandbox, signal, reviewProfile},
   ) {
     const maxResults = limit ?? reviewProfile?.searchMatches;
+    const clampedContext =
+      context !== undefined && context > MAX_CONTEXT ? MAX_CONTEXT : context;
+
     const args = [
       '--no-heading',
       '--color=never',
@@ -77,15 +81,14 @@ const definition = defineTool({
     } else {
       args.push('-n', '--with-filename');
 
-      if (context !== undefined && context > 0) {
-        args.push('-C', String(context));
+      if (clampedContext !== undefined && clampedContext > 0) {
+        args.push('-C', String(clampedContext));
         // Context can itself contain path:line: references. Mark actual matches until counted.
-        if (reviewProfile) args.push('--field-match-separator=\\x00');
+        args.push('--field-match-separator=\\x00');
       }
 
       // rg caps each file. Look one match ahead to distinguish a full page from more results.
-      if (maxResults !== undefined)
-        args.push('-m', String(reviewProfile ? maxResults + 1 : maxResults));
+      if (maxResults !== undefined) args.push('-m', String(maxResults + 1));
     }
 
     if (ignore_case) args.push('-i');
@@ -140,53 +143,33 @@ const definition = defineTool({
     const {text, count, truncated} = limitResults(
       stdout,
       maxResults,
-      Boolean(context && context > 0 && !files_only),
-      Boolean(reviewProfile),
+      Boolean(clampedContext && clampedContext > 0 && !files_only),
     );
 
     const summary = files_only
       ? `Found ${count} matching file${count === 1 ? '' : 's'} for ${label}`
       : `Found ${count} match${count === 1 ? '' : 'es'} for ${label}`;
 
-    if (!truncated) return ok(text, summary);
-    const notice = `[Truncated at ${maxResults} ${files_only ? 'files' : 'matches'}. Narrow with path or glob, or raise max_results.]`;
+    const headers: string[] = [];
+    if (context !== undefined && context > MAX_CONTEXT)
+      headers.push(`[Clamped context from ${context} to ${MAX_CONTEXT}.]`);
+    if (truncated)
+      headers.push(
+        `[Truncated at ${maxResults} ${files_only ? 'files' : 'matches'}. Narrow with path or glob, or raise max_results.]`,
+      );
 
-    // Keep the continuation visible even when only the start fits in a preview.
+    // Keep notices at the top so they survive preview truncation on large outputs.
     return ok(
-      reviewProfile ? `${notice}\n${text}` : `${text}\n\n${notice}`,
+      headers.length ? `${headers.join('\n')}\n${text}` : text,
       summary,
     );
   },
 });
 
-export const search = toolFromDef(definition);
-
-export const reviewSearch = toolFromDef({
-  ...definition,
-  schema: definition.schema.extend({
-    context: contextLines
-      .optional()
-      .describe(`Lines before and after each match (capped at ${MAX_CONTEXT})`),
-  }),
-  async run(input, ctx) {
-    if (input.context === undefined || input.context <= MAX_CONTEXT)
-      return definition.run(input, ctx);
-    const result = await definition.run({...input, context: MAX_CONTEXT}, ctx);
-
-    return {
-      ...result,
-      output: `[Clamped context from ${input.context} to ${MAX_CONTEXT}.]\n${result.output}`,
-    };
-  },
-});
-
-const MATCH_LINE = /^.+?:\d+:/;
-
 function limitResults(
   stdout: string,
   maxResults: number | undefined,
   hasContext: boolean,
-  markedMatches: boolean,
 ): {text: string; count: number; truncated: boolean} {
   const lines = stdout.split('\n');
   if (lines.at(-1) === '') lines.pop();
@@ -214,7 +197,7 @@ function limitResults(
   let truncated = false;
 
   for (const line of lines) {
-    const isMatch = markedMatches ? line.includes('\0') : MATCH_LINE.test(line);
+    const isMatch = line.includes('\0');
 
     if (isMatch) {
       if (maxResults !== undefined && matches >= maxResults) {
@@ -231,7 +214,7 @@ function limitResults(
       }
     }
 
-    kept.push(markedMatches && isMatch ? line.replaceAll('\0', ':') : line);
+    kept.push(isMatch ? line.replaceAll('\0', ':') : line);
   }
 
   return {text: kept.join('\n'), count: matches, truncated};

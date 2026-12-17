@@ -560,6 +560,7 @@ export class AppContext {
 
     this.threads = new ThreadRegistry({
       settings,
+      ephemeral: this.env.ephemeral,
       reviewProfile: this.env.reviewProfile,
       store,
       runtime: (projectId, threadId) => this.runtime(projectId, threadId),

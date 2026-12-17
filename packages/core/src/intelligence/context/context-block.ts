@@ -164,7 +164,7 @@ const render = (s: {title: string; body: string}) => `# ${s.title}\n${s.body}`;
 /** Put the workspace rules and catalog before file lists, Git status and running jobs. */
 export function renderWorkspace(
   sections: readonly ContextSection[],
-  review = false,
+  ephemeral = false,
 ): {
   text: string;
   prefixChars: number;
@@ -173,13 +173,13 @@ export function renderWorkspace(
   const current: string[] = [];
 
   for (const section of sections) {
-    // Review checkouts can differ in path, date and staged skills. Share only
+    // Independent ephemeral checkouts can differ in path, date and staged skills. Share only
     // project instructions and the tool catalog; keep reminder state intact.
-    if (review && section.kind === 'rules') shared.unshift(render(section));
+    if (ephemeral && section.kind === 'rules') shared.unshift(render(section));
     else if (
       section.snapshot ||
       section.title === TITLES.jobs ||
-      (review && section.title !== TITLES.catalog)
+      (ephemeral && section.title !== TITLES.catalog)
     )
       current.push(render(section));
     else shared.push(render(section));
@@ -188,7 +188,7 @@ export function renderWorkspace(
   const prefix = `<context>\n${shared.join('\n\n')}`;
   const text = `${[prefix, ...current].join('\n\n')}\n</context>`;
 
-  return {text, prefixChars: review && !shared.length ? 0 : prefix.length};
+  return {text, prefixChars: ephemeral && !shared.length ? 0 : prefix.length};
 }
 
 /** Include all sections and snapshots in their original order. */

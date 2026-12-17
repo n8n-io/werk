@@ -76,14 +76,19 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // every project.
     const onChanged = () => ctx.threads.invalidateAll();
 
+    const headless = Boolean(env.ephemeral || env.reviewProfile);
+    const readOnlyHeadless =
+      Boolean(env.reviewProfile) ||
+      (headless &&
+        (store.thread(threadId)?.policy ?? settings.policy) === 'read-only');
+
     const learned =
-      reviewer || env.reviewProfile ? undefined : ctx.learnedFor(projectId);
+      reviewer || headless ? undefined : ctx.learnedFor(projectId);
 
     const skillOptions = {
       projectDirs: project.dirs,
       home: env.globalSkills === false ? null : undefined,
-      appDir: env.reviewProfile ? undefined : env.appSkillsDir,
-      requiredInContext: env.reviewProfile,
+      appDir: headless ? undefined : env.appSkillsDir,
       extraSkills: env.extraSkills,
       // A reviewer may read skills but not write learned ones.
       learned: learned && {store: learned, threadId},
@@ -219,7 +224,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         chooseModel,
         sandbox,
         // A change rebuilds the session, so it applies from the thread's next message.
-        fullAgents: !env.reviewProfile && settings.subagentAccess === 'thread',
+        fullAgents: !readOnlyHeadless && settings.subagentAccess === 'thread',
         limits: settings,
         store: store.agentStore(threadId),
         parentId: threadId,
@@ -235,8 +240,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       scriptMode: settings.featureFlag('scriptMode'),
     });
 
-    // A CLI review has no desktop surfaces or thread-specific Pages folder.
-    if (env.reviewProfile) return harness;
+    // An ephemeral CLI run has no desktop surfaces or thread-specific Pages folder.
+    if (headless) {
+      return env.reviewProfile ? harness : mergeProviders(harness, UNATTENDED);
+    }
 
     return mergeProviders(
       harness,

@@ -138,6 +138,7 @@ export async function connectHost({
       const connection = await boot(scratch, undefined, {
         mcp: run ?? 'disabled',
         appTools: false,
+        ephemeral: true,
         reviewProfile,
         ...(skills && {globalSkills: false}),
         extraSkills: runSkills,
@@ -259,10 +260,14 @@ async function boot(
     notify,
     mcp,
     appTools,
+    ephemeral,
     reviewProfile,
     globalSkills,
     extraSkills,
-  }: Pick<ConnectOptions, 'loadCatalog' | 'notify' | 'reviewProfile'> & {
+  }: Pick<
+    ConnectOptions,
+    'loadCatalog' | 'notify' | 'ephemeral' | 'reviewProfile'
+  > & {
     mcp?: HostEdge['env']['mcp'];
     appTools?: HostEdge['env']['appTools'];
     globalSkills?: HostEdge['env']['globalSkills'];
@@ -302,6 +307,7 @@ async function boot(
       edge.storage = memoryStorage();
       edge.env.mcp = mcp;
       edge.env.appTools = appTools;
+      edge.env.ephemeral = ephemeral;
       edge.env.reviewProfile = reviewProfile;
       edge.env.globalSkills = globalSkills;
       edge.env.extraSkills = extraSkills;

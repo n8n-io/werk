@@ -68,7 +68,7 @@ import {
   ROLE,
 } from '../../shared/constants.ts';
 import {wellFormedDeep} from '../../shared/text.ts';
-import {READ_HISTORY, SEARCH} from '../../shared/tool-names.ts';
+import {READ_HISTORY} from '../../shared/tool-names.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {historyTool} from '../capabilities/history-tool.ts';
 import {
@@ -82,7 +82,6 @@ import {
   commandTools,
   type Tools,
 } from '../capabilities/tools/registry.ts';
-import {reviewSearch, search} from '../capabilities/tools/search.ts';
 import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {reviewRole} from '../review-profile.ts';
@@ -198,9 +197,6 @@ export class Session {
     this.learnedLimits = opts.learnedLimits ?? new Map();
 
     if (opts.reviewProfile) {
-      const tools = opts.tools ?? builtinTools;
-      if (tools[SEARCH] === search)
-        opts.tools = {...tools, [SEARCH]: reviewSearch};
       opts.role = reviewRole(opts.reviewProfile, opts.role);
     }
 
@@ -426,6 +422,7 @@ export class Session {
       sandbox: opts.sandbox ?? this.opts.sandbox,
       ...(opts.jobs && {jobs: opts.jobs}),
       policy: narrowerPolicy(asked, this.opts.policy),
+      ephemeral: this.opts.ephemeral,
       reviewProfile: this.opts.reviewProfile,
       maxSteps: opts.maxSteps,
       // A subagent's job is often only reading, and it has its own step and time limits; nobody is there to continue it.
@@ -1221,7 +1218,9 @@ export class Session {
     )
       this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
     this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
-      catalog: Boolean(this.opts.loadTools) && !this.opts.reviewProfile,
+      catalog:
+        Boolean(this.opts.loadTools) &&
+        (!this.opts.reviewProfile || Boolean(this.extra.deferred?.length)),
     });
 
     return this.systemPrompt;
@@ -1279,20 +1278,20 @@ export class Session {
       ),
     ]);
 
-    // Reviews also share the workspace across independent CLI runs, not just siblings.
-    const review = Boolean(this.opts.reviewProfile);
+    // Subagents and ephemeral runs share the workspace prefix across independent runs.
+    const ephemeral = Boolean(this.opts.ephemeral || this.opts.reviewProfile);
     const workspace =
-      !before && (this.opts.parentPolicy || review)
-        ? renderWorkspace(sections, review)
+      !before && (this.opts.parentPolicy || ephemeral)
+        ? renderWorkspace(sections, ephemeral)
         : undefined;
 
-    if (review && workspace) {
+    if (ephemeral && workspace && workspace.prefixChars > 0) {
       // Route matching prefixes together without a thread id or absolute checkout path.
       const hash = createHash('sha256')
         .update(workspace.text.slice(0, workspace.prefixChars))
         .digest('hex');
 
-      this.opts.cacheKey = `review:${this.opts.parentPolicy ? 'child' : 'parent'}:${hash.slice(0, 24)}`;
+      this.opts.cacheKey = `ephemeral:${this.opts.parentPolicy ? 'child' : 'parent'}:${hash.slice(0, 24)}`;
     }
 
     const block = before

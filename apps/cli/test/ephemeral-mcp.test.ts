@@ -366,6 +366,44 @@ test('review defaults reach the CLI agent and its child without allowing writes'
 
   assert.ok(f.requests.at(-1)?.includes('201|hit'));
   assert.equal(readFileSync(file, 'utf8'), contents);
+  const first = f.requests[0]!;
+  assert.doesNotMatch(first, /"name":"write_file"/);
+  assert.doesNotMatch(first, /"name":"edit_file"/);
+  assert.doesNotMatch(first, /"name":"ask_user"/);
+  assert.doesNotMatch(first, /"name":"scratchpad"/);
+});
+
+test('review profile with MCP keeps tool catalog guidance and staged required skills in context', async t => {
+  const f = await fixture(t);
+  const dir = join(f.home, 'bundle');
+  stage(dir, 'audit', 'review-skill');
+  await f.run(f.server, [done], 'read-only', 0, [
+    '--review-profile',
+    '--skills-dir',
+    dir,
+    '--skills',
+    JSON.stringify([{name: 'audit', required: true}]),
+  ]);
+
+  const raw = f.requests[0]!;
+  const body = JSON.parse(raw.slice(raw.indexOf('}{') + 1));
+  const system = body.messages.find(
+    (m: {role: string}) => m.role === 'system',
+  )?.content;
+
+  const user = body.messages.find(
+    (m: {role: string}) => m.role === 'user',
+  )?.content;
+
+  const userText = typeof user === 'string' ? user : JSON.stringify(user);
+  assert.match(system, /# Tool catalog/);
+  assert.doesNotMatch(system, /call load_skill for audit/);
+  assert.match(
+    userText,
+    /Before starting this task, call load_skill for audit/,
+  );
+
+  assert.match(userText, /fixture \(MCP server\): lookup/);
 });
 
 test('ephemeral ignores HOME MCP without --mcp-config', async t => {

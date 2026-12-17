@@ -252,8 +252,8 @@ export class ToolRunner {
       r: ToolResult,
     ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> => {
       const spilled = await spillLargeOutput(r.output, {
-        // Independent review agents may reuse a call id. Give each spill its own file.
-        id: this.host.opts.reviewProfile ? undefined : toolCallId,
+        // Parallel subagents and concurrent CLI runs can reuse a call id. Give each spill its own file.
+        id: undefined,
         ...r.meta?.spill,
       });
 
