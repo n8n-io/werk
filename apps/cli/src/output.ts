@@ -1,4 +1,4 @@
-import type {CoreEvent, TurnStatus, Usage} from '@n8n-loop/protocol';
+import type {CoreEvent, ToolRound, TurnStatus, Usage} from '@n8n-loop/protocol';
 
 import type {OutputFormat} from './args.ts';
 
@@ -13,6 +13,12 @@ export interface CliResult {
     cacheWriteTokens?: number;
     reasoningTokens?: number;
     calls?: number;
+    batching?: {
+      batchedRounds: number;
+      parallelGroups: number;
+      parallelScripts: number;
+      rounds: ToolRound[];
+    };
     costUnknown?: boolean;
     costEstimated?: boolean;
     knownCostUsd?: number;

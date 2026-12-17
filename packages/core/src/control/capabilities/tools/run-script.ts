@@ -276,6 +276,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
     ) {
       const scriptSteps: ScriptStep[] = [];
       let callCount = 0;
+      let activeHelpers = 0;
+      let peakHelpers = 0;
       let singleRead:
         | {path: string; startLine: number; text: string}
         | undefined;
@@ -343,28 +345,35 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         if (background) return guarded(fn);
 
         return guarded(async (...args: Args): Promise<Result> => {
-          if (scriptSteps.length >= MAX_SCRIPT_STEPS) return fn(...args);
-          const label = subject(args);
-          const step: ScriptStep = {
-            tool,
-            subject:
-              typeof label === 'string'
-                ? clip(label, MAX_STEP_SUBJECT_CHARS)
-                : '',
-            status: 'running',
-          };
-
-          scriptSteps.push(step);
+          // Count outstanding helpers even after the transcript preview fills up.
+          peakHelpers = Math.max(peakHelpers, ++activeHelpers);
+          let step: ScriptStep | undefined;
 
           try {
+            if (scriptSteps.length >= MAX_SCRIPT_STEPS)
+              return await fn(...args);
+
+            const label = subject(args);
+            step = {
+              tool,
+              subject:
+                typeof label === 'string'
+                  ? clip(label, MAX_STEP_SUBJECT_CHARS)
+                  : '',
+              status: 'running',
+            };
+
+            scriptSteps.push(step);
             const result = await fn(...args);
             step.status = 'ok';
             finish?.(step, result);
 
             return result;
           } catch (err) {
-            step.status = 'error';
+            if (step) step.status = 'error';
             throw err;
+          } finally {
+            activeHelpers--;
           }
         });
       };
@@ -1463,7 +1472,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       // Pending operations can settle after timeout or a parallel rejection.
       const metadata = (spill?: ToolSpillHint, value?: unknown) => {
         if (!scriptSteps.length && !fileEdits.length && !spill) return {};
-        const meta: ToolResultMeta = {};
+        const meta: ToolResultMeta = {
+          scriptActivity: {calls: callCount, peak: peakHelpers},
+        };
+
         if (spill) meta.spill = spill;
         if (fileEdits.length) meta.fileEdits = fileEdits;
         if (scriptSteps.length)

@@ -266,7 +266,14 @@ test('ephemeral runs export the checkout without writing thread refs', async t =
   );
 
   writeFileSync(join(cwd, 'pending.txt'), 'uncommitted');
-  await f.run(undefined, [done], 'read-only');
+  const result = await f.run(undefined, [done], 'read-only');
+  assert.deepEqual(result.usage.batching, {
+    batchedRounds: 0,
+    parallelGroups: 0,
+    parallelScripts: 0,
+    rounds: [],
+  });
+
   const bundle = unzipSync(readFileSync(f.session));
   const data = bundle['manifest.json'];
   assert.ok(data);
@@ -289,6 +296,59 @@ function stage(root: string, name: string, marker: string) {
 
   writeFileSync(join(dir, 'notes.txt'), `${marker} resource`);
 }
+
+test('ephemeral batching separates model replies, dispatch groups and script concurrency', async t => {
+  const f = await fixture(t);
+  const dir = join(f.home, 'bundle');
+  const tools = Array.from({length: 9}, (_, i) => {
+    const name = `skill-${i}`;
+    stage(dir, name, 'fixture');
+
+    return {name: 'load_skill', args: {name}};
+  });
+
+  const script = (code: string) => ({
+    name: 'run_script',
+    args: {title: 'inspect', code},
+  });
+
+  const result = await f.run(
+    undefined,
+    [
+      {tools},
+      {
+        tools: [
+          script('await fs.list(); await fs.list()'),
+          script('await Promise.all([fs.list(), fs.list()])'),
+        ],
+      },
+      {tools: [tools[0]]},
+      done,
+    ],
+    'read-only',
+    0,
+    ['--skills-dir', dir],
+  );
+
+  assert.equal(result.usage.calls, 4);
+  assert.deepEqual(result.usage.batching, {
+    batchedRounds: 2,
+    parallelGroups: 1,
+    parallelScripts: 1,
+    rounds: [
+      {requested: 9, groups: [8, 1]},
+      {
+        requested: 2,
+        groups: [1, 1],
+        scripts: [
+          {calls: 2, peak: 1},
+          {calls: 2, peak: 2},
+        ],
+      },
+      {requested: 1, groups: [1]},
+    ],
+  });
+});
 
 test('staged skills follow Conveyor selection, preserve project skills and load files alongside MCP', async t => {
   const f = await fixture(t);
@@ -401,13 +461,17 @@ test('review profile runs in script mode for the CLI agent and its child without
     args: {description: 'Check sample', task: 'Verify sample'},
   };
 
-  await f.run(
+  const result = await f.run(
     undefined,
     [inspect, {tools: [spawn]}, inspect, done, done],
     'read-only',
     0,
     ['--review-profile'],
   );
+
+  // The child runs its own script, but only the parent's rounds belong to this trace.
+  assert.equal(result.usage.batching.rounds.length, 2);
+  assert.equal(result.usage.batching.parallelScripts, 1);
 
   for (const request of [f.requests[1], f.requests[3]]) {
     assert.ok(request);

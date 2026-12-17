@@ -253,6 +253,17 @@ async function trial({
       usage: {calls, inputTokens: calls * 100, outputTokens: calls * 20},
     });
 
+    if (persistent) assert.equal(result.event.usage.batching, undefined);
+    else if (bin === binary) {
+      const {rounds, parallelScripts} = result.event.usage.batching;
+      assert.deepEqual(
+        rounds.map(round => round.requested),
+        steps.map(step => step.tools.length),
+      );
+
+      assert.equal(parallelScripts, review ? 1 : 0);
+    }
+
     assert.deepEqual(result.event.artifacts, preflight ? {} : {session, usage});
     if (!preflight) checkArtifacts(session, usage, result.event);
 

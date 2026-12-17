@@ -95,4 +95,14 @@ Set `BASELINE` to the absolute path of another compatible `loop.mjs` to alternat
 - Session export uses desktop’s secret scrubber and native `.loopthread` format. Review personal data and attachments before sharing. The local CLI writes the file, never a remote caller.
 - Usage JSONL is the host’s v1 ledger, one row per recorded provider attempt for this thread through the terminal event, including memory and subagents. `usage` separates uncached input, cache reads/writes and output (including reasoning). `price` lists USD per million tokens and any tiers; `cost.total` is USD, `cost.estimated` flags fallback rates. Null cost means unknown. The result sums known rows in `usage.knownCostUsd`; `usage.costUsd` is null if any cost is unknown. Use `--one-shot` to avoid background work after the result.
 
+### Comparing batching across prompts
+
+`--ephemeral` includes `usage.batching` in JSON and the final `cli.result` in `stream-json`. Keep it alongside the prompt version, model, effort, cost, elapsed time and task outcome. It adds no prompt text, tool arguments or results. The per-attempt usage JSONL is unchanged.
+
+- `rounds` has one entry per parent model reply with tool calls passed to the session. No tools means `[]`; missing data is not zero. Child calls, provider retries and text-only replies aren't extra tool rounds.
+- `batchedRounds` counts replies with `requested > 1`. Each round's `groups` lists actual dispatch sizes, not completions. For example, `{ "requested": 9, "groups": [8, 1] }` is one batched reply and one `parallelGroups` group of size two or more. Policy and cancellation can prevent dispatch.
+- `parallelScripts` counts foreground scripts with overlapping helpers. In a review, one `run_script` can contain several reads. Its entry in `rounds[].scripts` reports helper `calls` and `peak` outstanding at once, including authorization. A peak of one means sequential helpers, not necessarily wasted inference.
+
+Compare the same diff and check coverage before rewarding fewer rounds. For known independent checks, compare `rounds.length` against the number of required dependency stages. A single-call round alone cannot tell you whether earlier results were needed.
+
 **Review:** accept the differentiated exits and failure on requested artifact errors? Keep one-shot opt-in for resumable `-p` threads? An older attached host rejects the new run options; use a matching host or a fresh data folder.

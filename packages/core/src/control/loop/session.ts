@@ -9,6 +9,7 @@ import {
   type MessageIntent,
   type RecalledEntry,
   STEERED,
+  type ToolRound,
   type TurnStatus,
   type Usage,
 } from '@n8n-loop/protocol';
@@ -651,6 +652,10 @@ export class Session {
     this.abort = abort;
     this.turnIntent = intent;
     const usage: Usage = {inputTokens: 0, outputTokens: 0};
+    const toolRounds: ToolRound[] | undefined = this.opts.ephemeral
+      ? []
+      : undefined;
+
     const startedAt = Date.now();
     const turnStart = this.messages.length;
     this.turnLimits = {};
@@ -702,6 +707,7 @@ export class Session {
         ...(error ? {error} : {}),
         ...(errorSource ? {errorSource} : {}),
         usage,
+        ...(toolRounds && {toolRounds}),
         durationMs: result.durationMs,
         ...(withdrawn ? {withdrawn} : {}),
       });
@@ -995,6 +1001,10 @@ export class Session {
           return await finish('completed');
         }
 
+        // Count once per reply, not per streamed tool.started event or provider attempt.
+        const round = toolRounds && {requested: calls.length, groups: []};
+        if (round) toolRounds.push(round);
+
         // Quick replies that came in while the agent was writing show now, before its calls run.
         this.showReplies();
         await this.watch?.beforeTools();
@@ -1074,6 +1084,7 @@ export class Session {
               abort.signal,
               usage,
               pending,
+              round,
             )
           : new Map<string, ToolResultMeta>();
 

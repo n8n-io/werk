@@ -74,6 +74,22 @@ export const Usage = z.object({
 });
 export type Usage = z.infer<typeof Usage>;
 
+/** One tool-producing reply, before policy checks, and the groups actually dispatched. */
+const ToolRound = z.object({
+  requested: z.number().int().positive(),
+  groups: z.array(z.number().int().positive()),
+  scripts: z
+    .array(
+      z.object({
+        calls: z.number().int().nonnegative(),
+        peak: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
+});
+
+export type ToolRound = z.infer<typeof ToolRound>;
+
 /** How the latest model call fills the context window. Parts sum to `contextTokens`. */
 export const ContextBreakdown = z.object({
   system: z.number().int().nonnegative(),
@@ -707,6 +723,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
      * (already surfaced via `safety.notice`).
      */
     errorSource: z.enum(['sandbox', 'safety']).optional(),
+    /** Ephemeral runs only. Child turns have their own rounds. */
+    toolRounds: z.array(ToolRound).optional(),
     /** The turn's tokens, including those its subagents used. */
     usage: Usage,
     /** How long the turn ran, in milliseconds. Absent in threads saved before it was recorded. */

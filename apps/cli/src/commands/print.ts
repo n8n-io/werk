@@ -83,6 +83,7 @@ export async function runPrint(
     else io.signal?.addEventListener('abort', stop, {once: true});
 
     const finished = await turn.done;
+    const rounds = finished.toolRounds;
     const recorded = calls.slice();
     const spend = latestSpend;
     const {artifacts, errors} = await writeArtifacts(
@@ -113,6 +114,17 @@ export async function runPrint(
               ...(finished.usage ?? {inputTokens: 0, outputTokens: 0}),
             }),
         calls: spend?.calls ?? 0,
+        ...(rounds && {
+          batching: {
+            batchedRounds: rounds.filter(r => r.requested > 1).length,
+            parallelGroups: rounds.flatMap(r => r.groups).filter(n => n > 1)
+              .length,
+            parallelScripts: rounds
+              .flatMap(r => r.scripts ?? [])
+              .filter(s => s.peak > 1).length,
+            rounds,
+          },
+        }),
         costUnknown,
         costEstimated: spend?.estimated ?? false,
         knownCostUsd: spend?.cost ?? 0,

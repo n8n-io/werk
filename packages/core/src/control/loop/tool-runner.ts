@@ -1,7 +1,7 @@
 import {realpathSync} from 'node:fs';
 import path from 'node:path';
 
-import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
+import type {CoreEventInput, ToolRound, Usage} from '@n8n-loop/protocol';
 import type {ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
@@ -95,12 +95,15 @@ export class ToolRunner {
     signal: AbortSignal,
     usage: Usage,
     pending: ToolResultPart[],
+    round?: ToolRound,
   ): Promise<ReadonlyMap<string, ToolResultMeta>> {
     const metas = new Map<string, ToolResultMeta>();
 
     const runOne = async (call: PendingCall) => {
       const {part, meta} = await this.runTool(call, signal, usage);
       if (meta) metas.set(call.toolCallId, meta);
+      if (round && meta?.scriptActivity)
+        (round.scripts ??= []).push(meta.scriptActivity);
       pending.push(part);
       this.host.checkpoint(pending);
     };
@@ -139,6 +142,8 @@ export class ToolRunner {
         for (const p of info.paths) batchPaths.add(p);
         end++;
       }
+
+      round?.groups.push(end === i ? 1 : end - i);
 
       if (end === i) {
         await runOne(calls[i]!);

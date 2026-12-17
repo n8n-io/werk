@@ -1028,6 +1028,7 @@ test('run_script caps traces without limiting script execution', async () => {
     assert.equal(res.ok, true, res.output);
     assert.equal(JSON.parse(res.output).result, 5000);
     assert.equal(res.meta?.scriptSteps?.length, 64);
+    assert.deepEqual(res.meta?.scriptActivity, {calls: 101, peak: 1});
     assert.equal(res.meta?.scriptSteps?.[0]?.output?.length, 2000);
     assert.equal(res.meta?.scriptSteps?.[1]?.subject.length, 256);
     assert.equal(res.meta?.scriptSteps?.[1]?.status, 'error');
