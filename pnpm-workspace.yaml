@@ -18,3 +18,8 @@ allowBuilds:
   esbuild: true
   node-pty: true
   simple-git-hooks: false
+
+minimumReleaseAgeExclude:
+  - '@modelcontextprotocol/core@2.6.0'
+  - '@modelcontextprotocol/server@2.6.0'
+  - '@modelcontextprotocol/client@2.6.0'

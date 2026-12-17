@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {after, test} from 'node:test';
 
-import {auth as authorize} from '@modelcontextprotocol/sdk/client/auth.js';
+import {auth as authorize} from '@modelcontextprotocol/client';
 
 import {
   BUILTIN_CLIENTS,

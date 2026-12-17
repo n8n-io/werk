@@ -3,12 +3,13 @@ import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {createServer, type Server} from 'node:http';
 import path from 'node:path';
 
-import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
+  OAuthClientProvider,
+  OAuthDiscoveryState,
   OAuthTokens,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
+} from '@modelcontextprotocol/client';
 import {writeFileAtomic} from '@n8n-loop/core';
 import {
   DESKTOP_OAUTH_REDIRECT_URI,
@@ -121,6 +122,7 @@ export interface PresetClient {
  */
 export class OAuthProvider implements OAuthClientProvider {
   private verifier = '';
+  private discovery?: OAuthDiscoveryState;
   readonly stateValue = randomBytes(16).toString('hex');
 
   constructor(
@@ -217,6 +219,15 @@ export class OAuthProvider implements OAuthClientProvider {
     this.onAuthorize?.(url);
   }
 
+  // Bind the callback to the issuer discovered for this sign-in, like the PKCE verifier.
+  saveDiscoveryState(state: OAuthDiscoveryState): void {
+    this.discovery = state;
+  }
+
+  discoveryState(): OAuthDiscoveryState | undefined {
+    return this.discovery;
+  }
+
   saveCodeVerifier(verifier: string): void {
     this.verifier = verifier;
   }
@@ -243,7 +254,8 @@ export class OAuthProvider implements OAuthClientProvider {
       clearRefreshCache(this.store, this.key);
     }
 
-    if (scope === 'verifier') this.verifier = '';
+    if (scope === 'all' || scope === 'verifier') this.verifier = '';
+    if (scope === 'all' || scope === 'discovery') this.discovery = undefined;
   }
 
   private load(): Saved {

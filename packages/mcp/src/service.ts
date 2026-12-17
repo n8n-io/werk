@@ -1,6 +1,6 @@
 import os from 'node:os';
 
-import {auth} from '@modelcontextprotocol/sdk/client/auth.js';
+import {auth} from '@modelcontextprotocol/client';
 import type {
   RemoteSkillSource,
   ToolNamespace,

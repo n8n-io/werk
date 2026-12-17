@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {Client} from '@modelcontextprotocol/client';
 import {runScriptTool} from '@n8n-loop/core';
 import {LocalSandbox} from '@n8n-loop/sandbox';
 

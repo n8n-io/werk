@@ -1,14 +1,13 @@
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {
+  Client,
+  StreamableHTTPClientTransport,
+  type Tool as McpToolInfo,
+} from '@modelcontextprotocol/client';
 import {
   DEFAULT_INHERITED_ENV_VARS,
   StdioClientTransport,
-} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import {
-  type CallToolResult,
-  ListToolsResultSchema,
-  type Tool as McpToolInfo,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/client/stdio';
+import {ListToolsResultSchema} from '@modelcontextprotocol/core';
 import type {
   RemoteSkillSource,
   Tool,
@@ -99,11 +98,10 @@ async function callRunTool(
     return fail('MCP tool not granted for this run.');
 
   try {
-    const result = (await conn.client.callTool(
+    const result = await conn.client.callTool(
       {name: tool, arguments: input},
-      undefined,
       {signal, timeout: timeoutMs},
-    )) as CallToolResult;
+    );
 
     const {text, images} = formatResult(result);
     const label = `${conn.server} › ${tool}`;
@@ -308,7 +306,13 @@ export async function connectRunMcp(
     server: RunServer,
   ): Promise<ToolNamespace | undefined> => {
     const {name, required, requiredTools, timeoutMs} = server;
-    const client = new Client({name: 'rokura', version: '0.1.0'});
+    const client = new Client(
+      {name: 'rokura', version: '0.1.0'},
+      {
+        versionNegotiation: server.config.url ? {mode: 'auto'} : undefined,
+      },
+    );
+
     const conn: RunConnection = {
       server: name,
       state: 'starting',

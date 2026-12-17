@@ -711,16 +711,19 @@ async function retryServer(t: TestContext, onFailure?: (key: string) => void) {
     for await (const chunk of req) body += chunk;
     const msg = JSON.parse(body || '{}');
     if (msg.id === undefined) return res.writeHead(202).end();
-    let result: unknown;
+    let result: object;
 
-    if (msg.method === 'initialize') {
+    if (msg.method === 'server/discover') {
       result = {
-        protocolVersion: '2025-06-18',
+        ttlMs: 0,
+        cacheScope: 'private',
+        supportedVersions: ['2026-07-28'],
         capabilities: {tools: {}},
-        serverInfo: {name: 'records', version: '1'},
       };
     } else if (msg.method === 'tools/list') {
       result = {
+        ttlMs: 0,
+        cacheScope: 'private',
         tools: [
           {name: 'read', annotations: {readOnlyHint: true}},
           {name: 'write', annotations: {readOnlyHint: false}},
@@ -751,9 +754,13 @@ async function retryServer(t: TestContext, onFailure?: (key: string) => void) {
       };
     }
 
-    res
-      .writeHead(200, {'content-type': 'application/json'})
-      .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    res.writeHead(200, {'content-type': 'application/json'}).end(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {resultType: 'complete', ...result},
+      }),
+    );
   });
 
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
@@ -771,7 +778,8 @@ async function retryServer(t: TestContext, onFailure?: (key: string) => void) {
 }
 
 test('agent and direct reads recover from temporary HTTP errors', async t => {
-  const {service, calls} = await retryServer(t);
+  const {conn, service, calls} = await retryServer(t);
+  assert.equal(conn.client?.getNegotiatedProtocolVersion(), '2026-07-28');
   const tools = catalogTools((await service.forSession()).deferred ?? []);
   const call = tools.call_tool;
   assert.ok(call);

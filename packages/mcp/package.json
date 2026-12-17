@@ -11,7 +11,8 @@
     "test": "node --import tsx --test 'test/**/*.test.ts'"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/core": "2.6.0",
     "@n8n-loop/core": "workspace:*",
     "@n8n-loop/protocol": "workspace:*",
     "ai": "^7.0.181",
@@ -19,6 +20,7 @@
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.39",
+    "@modelcontextprotocol/server": "2.6.0",
     "@n8n-loop/config": "workspace:*",
     "@n8n-loop/sandbox": "workspace:*"
   }
