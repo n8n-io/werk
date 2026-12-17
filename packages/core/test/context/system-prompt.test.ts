@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -10,7 +10,12 @@ import {LocalSandbox} from '@n8n-loop/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
-import {type ExtraTools, Session} from '../../src/index.ts';
+import {
+  type ExtraTools,
+  modelHarnessFor,
+  REVIEW_PROFILE,
+  Session,
+} from '../../src/index.ts';
 import {catalogContext} from '../../src/intelligence/context/catalog.ts';
 import {
   buildContext,
@@ -216,6 +221,45 @@ const userTexts = (m: ModelMessage | undefined) =>
   m?.role === 'user' && Array.isArray(m.content)
     ? m.content.flatMap(p => (p.type === 'text' ? [p.text] : []))
     : [];
+
+test('independent review runs mark and route the same rules before checkout and task data', async t => {
+  const model = new MockLanguageModelV4({doStream: [reply('ok'), reply('ok')]});
+  const modelHarness = modelHarnessFor({
+    adapter: 'openai',
+    providerId: 'openai',
+    modelId: 'gpt-5.6',
+  });
+
+  for (const task of ['finder', 'verifier']) {
+    const dir = tmp();
+    t.after(() => rmSync(dir, {recursive: true, force: true}));
+    writeFileSync(path.join(dir, 'AGENTS.md'), 'shared rule');
+    writeFileSync(path.join(dir, task), '');
+    const session = new Session({
+      model,
+      modelHarness,
+      sandbox: sandboxIn(dir),
+      policy: 'read-only',
+      reviewProfile: REVIEW_PROFILE,
+      onEvent: () => {},
+    });
+    await session.run(task);
+  }
+
+  const [first, second] = model.doStreamCalls.map(call => {
+    const user = call.prompt.find(m => m.role === 'user');
+    const prefix = user?.content[0];
+    assert.ok(prefix?.type === 'text' && prefix.text.includes('shared rule'));
+    assert.ok(prefix.providerOptions?.openai?.promptCacheBreakpoint);
+    const key = call.providerOptions?.openai?.promptCacheKey;
+    assert.ok(key);
+
+    return {prefix, key};
+  });
+
+  assert.ok(first && second);
+  assert.deepEqual(first, second);
+});
 
 test('a session gives the context once, then only reminders of what changed, with the same system prompt throughout', async () => {
   const dir = tmp();

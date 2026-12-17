@@ -76,14 +76,16 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // every project.
     const onChanged = () => ctx.threads.invalidateAll();
 
+    const learned =
+      reviewer || env.reviewProfile ? undefined : ctx.learnedFor(projectId);
     const skillOptions = {
       projectDirs: project.dirs,
       home: env.globalSkills === false ? null : undefined,
-      appDir: env.appSkillsDir,
+      appDir: env.reviewProfile ? undefined : env.appSkillsDir,
+      requiredInContext: env.reviewProfile,
       extraSkills: env.extraSkills,
       // A reviewer may read skills but not write learned ones.
-      learned: ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
-        learned && {store: learned, threadId})(),
+      learned: learned && {store: learned, threadId},
       sandbox: ctx.isCloudThread(threadId) ? sessionSandbox : undefined,
       callbacks: {
         onUsed: (scope: string) =>
@@ -217,7 +219,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         chooseModel,
         sandbox,
         // A change rebuilds the session, so it applies from the thread's next message.
-        fullAgents: settings.subagentAccess === 'thread',
+        fullAgents: !env.reviewProfile && settings.subagentAccess === 'thread',
         limits: settings,
         store: store.agentStore(threadId),
         parentId: threadId,
@@ -232,6 +234,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       },
       scriptMode: settings.featureFlag('scriptMode'),
     });
+
+    // A CLI review has no desktop surfaces or thread-specific Pages folder.
+    if (env.reviewProfile) return harness;
 
     return mergeProviders(
       harness,

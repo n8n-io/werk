@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 
 import {
   type ApprovalPolicy,
@@ -83,6 +83,7 @@ import {
 import {reviewSearch, search} from '../capabilities/tools/search.ts';
 import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
+import {reviewRole} from '../review-profile.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
   classifyEmptyReply,
@@ -193,9 +194,14 @@ export class Session {
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
     this.learnedLimits = opts.learnedLimits ?? new Map();
-    const tools = opts.tools ?? builtinTools;
-    if (opts.reviewProfile && tools[SEARCH] === search)
-      opts.tools = {...tools, [SEARCH]: reviewSearch};
+
+    if (opts.reviewProfile) {
+      const tools = opts.tools ?? builtinTools;
+      if (tools[SEARCH] === search)
+        opts.tools = {...tools, [SEARCH]: reviewSearch};
+      opts.role = reviewRole(opts.reviewProfile, opts.role);
+    }
+
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
     this.historyTool = historyTool(() => this.messages, opts.loadThreadHistory);
 
@@ -1180,7 +1186,7 @@ export class Session {
     if (this.memory.settings || this.opts.loadThreadHistory)
       this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
     this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
-      catalog: Boolean(this.opts.loadTools),
+      catalog: Boolean(this.opts.loadTools) && !this.opts.reviewProfile,
     });
 
     return this.systemPrompt;
@@ -1238,10 +1244,20 @@ export class Session {
       ),
     ]);
 
-    // Siblings start with the same workspace and different briefs. Keep each
-    // snapshot after the shared part, even if the files changed between calls.
+    // Reviews also share the workspace across independent CLI runs, not just siblings.
+    const review = Boolean(this.opts.reviewProfile);
     const workspace =
-      !before && this.opts.parentPolicy ? renderWorkspace(sections) : undefined;
+      !before && (this.opts.parentPolicy || review)
+        ? renderWorkspace(sections, review)
+        : undefined;
+
+    if (review && workspace) {
+      // Route matching prefixes together without a thread id or absolute checkout path.
+      const hash = createHash('sha256')
+        .update(workspace.text.slice(0, workspace.prefixChars))
+        .digest('hex');
+      this.opts.cacheKey = `review:${this.opts.parentPolicy ? 'child' : 'parent'}:${hash.slice(0, 24)}`;
+    }
 
     const block = before
       ? renderReminder(before, sections, notes)

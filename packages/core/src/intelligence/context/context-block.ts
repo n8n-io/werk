@@ -162,7 +162,10 @@ export async function buildContext(
 const render = (s: {title: string; body: string}) => `# ${s.title}\n${s.body}`;
 
 /** Put the workspace rules and catalog before file lists, Git status and running jobs. */
-export function renderWorkspace(sections: readonly ContextSection[]): {
+export function renderWorkspace(
+  sections: readonly ContextSection[],
+  review = false,
+): {
   text: string;
   prefixChars: number;
 } {
@@ -170,16 +173,22 @@ export function renderWorkspace(sections: readonly ContextSection[]): {
   const current: string[] = [];
 
   for (const section of sections) {
-    const target =
-      section.snapshot || section.title === TITLES.jobs ? current : shared;
-
-    target.push(render(section));
+    // Review checkouts can differ in path, date and staged skills. Share only
+    // project instructions and the tool catalog; keep reminder state intact.
+    if (review && section.kind === 'rules') shared.unshift(render(section));
+    else if (
+      section.snapshot ||
+      section.title === TITLES.jobs ||
+      (review && section.title !== TITLES.catalog)
+    )
+      current.push(render(section));
+    else shared.push(render(section));
   }
 
   const prefix = `<context>\n${shared.join('\n\n')}`;
   const text = `${[prefix, ...current].join('\n\n')}\n</context>`;
 
-  return {text, prefixChars: prefix.length};
+  return {text, prefixChars: review && !shared.length ? 0 : prefix.length};
 }
 
 /** Include all sections and snapshots in their original order. */
