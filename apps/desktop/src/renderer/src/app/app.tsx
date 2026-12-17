@@ -243,6 +243,7 @@ import {
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
 import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
+import {shareStructure} from './share-structure';
 import {type TabSlot, ThreadTabDeck} from './thread-tab-deck';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
@@ -1140,10 +1141,13 @@ export function App() {
     ],
   );
 
+  // A subagent that edited a file changes its item with each later tool call, to the same list of changes: that keeps
+  // the list the panel and the changes bar already drew from.
   const allChanges = useItemsDerived(
     transcript.items,
     touchesFiles,
     fileChanges,
+    shareStructure,
   );
 
   // Open files check whether they changed under them each time the agent edits a file, and when a turn ends (a
