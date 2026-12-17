@@ -243,7 +243,11 @@ test('a command that exits instead of serving MCP says so', async () => {
 
 test('a server that answers 401 asks for a sign-in, unless a token header was set', async () => {
   const http = createServer((_, res) =>
-    res.writeHead(401, {'content-type': 'text/plain'}).end('No token provided'),
+    res
+      .writeHead(401, {'content-type': 'application/json'})
+      .end(
+        JSON.stringify({error: 'invalid_token', error_description: 'Expired'}),
+      ),
   );
 
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
@@ -263,6 +267,7 @@ test('a server that answers 401 asks for a sign-in, unless a token header was se
     assert.equal(oauth?.state, 'needs-auth');
     assert.equal(oauth?.signedIn, false);
     assert.equal(token?.state, 'error');
+    assert.match(token?.error ?? '', /invalid_token: Expired/);
     assert.match(token?.error ?? '', /check the Authorization header/);
     assert.match(
       (await service.forSession()).sections?.[0]?.context ?? '',
@@ -327,14 +332,14 @@ test('a server that lists its tools to anyone but refuses the calls asks for a s
 test("the sign-in callback only accepts the sign-in it's waiting for", async () => {
   const callback = new OAuthCallbackServer();
   const {redirectUrl: redirect} = await callback.reserve();
-  const code = callback.wait('expected', 5_000);
+  const response = callback.wait('expected', 5_000);
   assert.equal((await fetch(`${redirect}?state=other&code=x`)).status, 404);
   assert.match(
     await (await fetch(`${redirect}?state=expected&code=abc`)).text(),
     /Signed in/,
   );
 
-  assert.equal(await code, 'abc');
+  assert.deepEqual(await response, {code: 'abc', iss: undefined});
 
   const denied = assert.rejects(callback.wait('again', 5_000), /access_denied/);
   await fetch(`${redirect}?state=again&error=access_denied`);
@@ -1483,7 +1488,7 @@ async function until(check: () => boolean) {
 }
 
 async function oauthSetup(onOpen?: () => void) {
-  const oauth = await startOAuthServer();
+  const oauth = await startOAuthServer({issuerParameter: true});
   after(() => oauth.close());
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
   after(() => rmSync(base, {recursive: true, force: true}));
@@ -1509,10 +1514,9 @@ async function oauthSetup(onOpen?: () => void) {
   const finishInBrowser = async () => {
     await until(() => opened.length > 0);
     const state = new URL(opened.at(-1)!).searchParams.get('state')!;
-    await until(
-      () =>
-        callback.receive(new URLSearchParams({state, code: 'code-1'})) !== null,
-    );
+    const iss = new URL(oauth.url).origin;
+    const params = new URLSearchParams({state, code: 'code-1', iss});
+    await until(() => callback.receive(params) !== null);
   };
 
   return {oauth, auth, globalFile, service, opened, finishInBrowser};
@@ -1689,7 +1693,7 @@ test('the loopback callback refuses a sign-in that was cancelled', async () => {
 });
 
 test("cancelling one server's sign-in leaves another server's sign-in able to finish", async () => {
-  const first = await startOAuthServer();
+  const first = await startOAuthServer({issuerParameter: true});
   const second = await startOAuthServer();
   after(() => Promise.all([first.close(), second.close()]));
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
@@ -1724,6 +1728,7 @@ test("cancelling one server's sign-in leaves another server's sign-in able to fi
   const callback = new URL(authorization.get('redirect_uri')!);
   callback.searchParams.set('state', authorization.get('state')!);
   callback.searchParams.set('code', 'code-1');
+  callback.searchParams.set('iss', new URL(first.url).origin);
   assert.equal((await fetch(callback)).status, 200);
   await firstSignIn;
 

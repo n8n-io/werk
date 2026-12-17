@@ -490,10 +490,14 @@ function jsonReason(body: string): string | undefined {
 
   const obj = parsed as {
     error?: {message?: unknown} | string;
+    error_description?: unknown;
     result?: unknown;
   } | null;
 
-  if (typeof obj?.error === 'string') return obj.error;
+  if (typeof obj?.error === 'string')
+    return typeof obj.error_description === 'string'
+      ? `${obj.error}: ${obj.error_description}`
+      : obj.error;
   if (typeof obj?.error?.message === 'string') return obj.error.message;
   // Google's way: a refusal carrying an ordinary answer, with no reason in it.
   if (obj?.result !== undefined)
@@ -542,7 +546,20 @@ function needsSignInMessage(
 }
 
 function describeError(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
+  let message = err instanceof Error ? err.message : String(err);
+
+  // Negotiation keeps the refusal in data.text instead of the error message.
+  if (err instanceof SdkHttpError && typeof err.data.text === 'string') {
+    const text = err.data.text;
+
+    if (!message.includes(text)) {
+      const reason = (jsonReason(text) ?? text).slice(0, REFUSAL_BODY_MAX);
+      message = reason.startsWith(`HTTP ${err.status}`)
+        ? reason
+        : `${message}: ${reason}`;
+    }
+  }
+
   if ((err as NodeJS.ErrnoException)?.code === 'ENOENT')
     return `Command not found. ${message}`;
   if (/connection closed/i.test(message))

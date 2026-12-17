@@ -192,7 +192,7 @@ test('ExternalOAuthCallback resolves matching state and rejects unknown or error
   const ok = cb.receive(new URLSearchParams('state=state-1&code=abc123'));
   assert.equal(ok?.status, 200);
   assert.match(ok?.html ?? '', /Signed in/);
-  assert.equal(await pending, 'abc123');
+  assert.deepEqual(await pending, {code: 'abc123', iss: undefined});
 
   const denied = assert.rejects(cb.wait('state-2', 5_000), /access_denied/);
   const errRes = cb.receive(

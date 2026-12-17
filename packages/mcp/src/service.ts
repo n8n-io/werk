@@ -648,7 +648,7 @@ export class McpService {
       signal.throwIfAborted();
 
       if (authResult === 'REDIRECT') {
-        const code = await this.callback.wait(
+        const {code, iss} = await this.callback.wait(
           provider.stateValue,
           SIGN_IN_TIMEOUT_MS,
           signal,
@@ -657,6 +657,7 @@ export class McpService {
         await auth(provider, {
           serverUrl: url,
           authorizationCode: code,
+          iss,
           fetchFn,
         });
       }

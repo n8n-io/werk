@@ -20,6 +20,8 @@ function gate(): Gate {
 export interface OAuthTestServerOptions {
   /** Advertise client metadata documents instead of dynamic registration. */
   cimdOnly?: boolean;
+  /** Require the issuer in the authorization response (RFC 9207). */
+  issuerParameter?: boolean;
   /** Rotate refresh tokens on each refresh and revoke the whole family on reuse. */
   rotateRefreshTokens?: boolean;
   /** Keep the same refresh token across refreshes while still rotating access tokens. */
@@ -110,6 +112,7 @@ export async function startOAuthServer(
       if (pathname.startsWith('/.well-known/oauth-authorization-server'))
         return json(res, 200, {
           issuer: base,
+          authorization_response_iss_parameter_supported: opts.issuerParameter,
           authorization_endpoint: `${base}/authorize`,
           token_endpoint: `${base}/token`,
           ...(opts.cimdOnly

@@ -2,6 +2,7 @@ import {
   Client,
   StreamableHTTPClientTransport,
   type Tool as McpToolInfo,
+  type Transport,
 } from '@modelcontextprotocol/client';
 import {
   DEFAULT_INHERITED_ENV_VARS,
@@ -237,13 +238,13 @@ function clean(value: unknown, scrub: (text: string) => string): unknown {
 }
 
 async function discover(
-  server: RunServer,
+  transport: Transport,
   conn: RunConnection,
   signal: AbortSignal,
 ) {
   const {client, grants, scrub} = conn;
-  const options = {timeout: server.timeoutMs};
-  await client.connect(transportFor(server), options);
+  const options = {timeout: conn.timeoutMs};
+  await client.connect(transport, options);
   if (!client.getServerCapabilities()?.tools) return;
 
   // Don't compile server-provided output validators for ungranted tools.
@@ -328,13 +329,16 @@ export async function connectRunMcp(
       conn.state = 'error';
     };
 
+    let transport: Transport | undefined;
     let closing: Promise<void> | undefined;
 
     const stop = () => {
       conn.state = 'error';
 
       return (closing ??= (async () => {
-        const transport = client.transport;
+        // During server/discover the SDK hasn't attached the transport yet.
+        if (transport && !client.transport)
+          return transport.close().catch(() => {});
         if (
           transport instanceof StreamableHTTPClientTransport &&
           transport.sessionId
@@ -356,8 +360,9 @@ export async function connectRunMcp(
       if (server.unavailable || scrub(name) !== name) {
         failure = 'configuration unavailable';
       } else {
+        transport = transportFor(server);
         await Promise.race([
-          discover(server, conn, startup),
+          discover(transport, conn, startup),
           new Promise<never>((_, reject) => {
             startup.addEventListener('abort', () => reject(new Error()), {
               once: true,

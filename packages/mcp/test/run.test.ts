@@ -144,7 +144,7 @@ test('startup overlaps servers, aborts pending requests and enforces a discovery
     name: 'fixture',
     config: {url: `http://127.0.0.1:${address.port}`},
     required: true,
-    timeoutMs: 3000,
+    timeoutMs: 30_000,
     grants: new Map([['lookup', 'read']]),
     requiredTools: [],
     secrets: [],
@@ -152,9 +152,11 @@ test('startup overlaps servers, aborts pending requests and enforces a discovery
   };
 
   const controller = new AbortController();
-  let requests = 0;
-  http.on('request', () => {
-    if (++requests === 2) controller.abort();
+  const pending: Promise<unknown>[] = [];
+  const signal = AbortSignal.timeout(5_000);
+  http.on('request', (_, res) => {
+    pending.push(once(res, 'close', {signal}));
+    if (pending.length === 2) controller.abort();
   });
 
   await assert.rejects(
@@ -166,9 +168,12 @@ test('startup overlaps servers, aborts pending requests and enforces a discovery
     /cancelled/,
   );
 
-  assert.equal(requests, 2);
+  assert.equal(pending.length, 2);
   await assert.rejects(
     connectRunMcp([{...server, timeoutMs: 100}], undefined, assert.fail),
     /timed out/,
   );
+
+  // Cancellation and timeout must both close the in-flight HTTP probes.
+  await Promise.all(pending);
 });
