@@ -9,7 +9,7 @@ loop --ephemeral --cwd ./checkout \
   --export-session run.loopthread --usage-file calls.jsonl < prompt.txt
 ```
 
-`--ephemeral` implies `--local --one-shot`. Pass a prompt with `-p` or on stdin. The temporary project disables long-term memory. Workspace instructions such as `AGENTS.md` and mid-turn context compaction still apply. It boots a private host without a socket, ignores `LOOP_DATA_DIR` and rejects `--data-dir`. Supply model configuration and credentials at invocation; saved connections and settings are not loaded. Thread state stays in memory; temporary host files (including blobs) are removed on graceful exit, not guaranteed after a hard kill. Only an exported bundle can be resumed by importing it. This is not a sandbox: workspace edits and requested files survive. Omit `--ephemeral` to keep a resumable thread, settings and credentials.
+`--ephemeral` implies `--local --one-shot`. Pass a prompt with `-p` or on stdin. The temporary project disables long-term memory. Workspace instructions such as `AGENTS.md` and mid-turn context compaction still apply. It boots a private host without a socket, ignores `LOOP_DATA_DIR` and rejects `--data-dir`. Supply model configuration and credentials at invocation; saved connections and settings are not loaded. The host does not create Git snapshot refs or turn history for this disposable project. Session exports still capture the checkout branch and commit. Thread state stays in memory; temporary host files (including blobs) are removed on graceful exit, not guaranteed after a hard kill. Only an exported bundle can be resumed by importing it. This is not a sandbox: workspace edits and requested files survive. Omit `--ephemeral` to keep a resumable thread, settings and credentials.
 
 For code reviews, add `--review-profile` to `--ephemeral --policy read-only`. Other combinations are rejected. The agent and its children default to 30 search matches and 200 lines per read. Raise `max_results` or `limit` for more. Search reports when it caps context at 20 lines. `run_command` and `search` use Loop’s standard limits: results up to 40,000 characters stay inline. Larger results include a 36,000-character preview and a path to the full result. The profile puts project rules and the tool catalog before run-specific context and omits desktop tools. It does not change the approval policy, model or effort.
 
@@ -69,13 +69,22 @@ loop --ephemeral --skills-dir "$HARNESS/skills" \
 - With a directory, Loop ignores home skills, keeps built-ins and project skills, and gives selected staged names precedence even after refresh. For repeated names the last entry wins, as in cat-bot. Names must be lowercase letters/digits separated by single hyphens (max 64), matching the folder and any frontmatter name. A description is required. Invalid selections, symlinked skill folders or entry files, and missing selected skills fail before inference (exit 2, `invalid-config`).
 - `required: true` instructs the model to call `load_skill` before work, as in cat-bot; it does not guarantee compliance. Other selected skills load on demand. No remote MCP skills or Git downloads. The runner owns pinning, staging and cleanup. Keep files immutable during the run. Selection controls discovery and `load_skill`, not filesystem access by other tools. Loaded content may appear in exports.
 
-## Offline benchmark
+## Offline benchmarks
 
 ```sh
-pnpm --filter @n8n-loop/cli build && node --import tsx scripts/bench-one-shot.mjs
+pnpm bench:cli           # build and run both suites, seven launches per case
+pnpm bench:cli 30 micro  # isolated fixtures
+pnpm bench:cli 30 cold   # real Loop checkout, read-only
 ```
 
-Seven alternating trials each for persistent, ephemeral without MCP and ephemeral with one required stdio fixture (startup and discovery, no tool call), fresh processes, isolated homes, one localhost SSE response each. The script validates the native session and ledger and reports median time from launch to request, first answer on stdout, `cli.result` with both files, and exit. `shutdown` measures result to exit. The catalog fixture returns HTTP 503 after 200 ms, not real network latency. Set `CATALOG_MS=0` for immediate failure or `BASELINE` to the absolute path of another built `loop.mjs` to alternate builds.
+Every trial launches a fresh Node process with a new home and a scripted localhost SSE model. **Cold means process and host state, not cold filesystem caches, runner provisioning, checkout or real inference.** The Linux `cli-package` CI job runs the installed tarball on PRs and main. It checks the scripted calls, tool success, final answer and requested session and usage files. Timing is reported in the job summary, not gated.
+
+- **Micro:** compare persistent one-shot, ephemeral, stdio MCP discovery and staged skill startup. Ten sequential one-line reads measure the tool loop separately from startup.
+- **Cold:** one temporary local clone of HEAD, prepared outside timing so even older builds cannot write snapshot refs into your checkout. Preflight without artifacts, then a review with `--review-profile`, a required skill, a stdio MCP lookup, a repository read and search, session export and usage ledger.
+
+`request`, `first`, `result` and `exit` are elapsed from launch to the first model request, first answer on stdout, `cli.result` and process close. `step` pools individual intervals from a flushed tool-call response to the next model request, including tool execution and loopback transport. `stream` measures final response flush to first answer, `finalize` first answer to result, and `shutdown` result to close. With seven launches, nearest-rank p95 for launch metrics is the maximum. Use more trials for tail comparisons.
+
+Set `BASELINE` to the absolute path of another compatible `loop.mjs` to alternate both builds for every selected case. `LOOP_BENCH_BIN` selects the candidate. Catalog lookups receive a simulated HTTP 503 after 200 ms (`CATALOG_MS=0` for immediate failure).
 
 ## Result v1
 

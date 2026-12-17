@@ -246,6 +246,39 @@ async function fixture(t: TestContext) {
   };
 }
 
+test('ephemeral runs export the checkout without writing thread refs', async t => {
+  const f = await fixture(t);
+  const cwd = join(f.home, 'work');
+  const env = {...process.env, HOME: f.home};
+  const git = async (...args: string[]) =>
+    (await promisify(execFile)('git', args, {cwd, env})).stdout.trim();
+
+  await git('init', '-b', 'main');
+  await git(
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.org',
+    'commit',
+    '--allow-empty',
+    '-m',
+    'base',
+  );
+
+  writeFileSync(join(cwd, 'pending.txt'), 'uncommitted');
+  await f.run(undefined, [done], 'read-only');
+  const bundle = unzipSync(readFileSync(f.session));
+  const data = bundle['manifest.json'];
+  assert.ok(data);
+  const manifest = JSON.parse(Buffer.from(data).toString());
+  assert.equal(manifest.repos[0].commit, await git('rev-parse', 'HEAD'));
+  assert.equal(manifest.repos[0].branch, 'main');
+  assert.equal(
+    await git('for-each-ref', 'refs/rokura', 'refs/rokura-turns'),
+    '',
+  );
+});
+
 function stage(root: string, name: string, marker: string) {
   const dir = join(root, name);
   mkdirSync(dir, {recursive: true});

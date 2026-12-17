@@ -94,7 +94,10 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       // Every project on a cloud-only host is a repository cloned onto a Daytona machine, so it needs both set up.
       const problem = ctx.env.cloudOnly ? ctx.cloud.setupProblem() : null;
       if (problem) throw new CloudSetupError(problem);
-      const bound = await bindExisting(store, checked);
+      // A private one-turn host has no saved projects to bind or sync across machines.
+      const bound = ctx.env.ephemeral
+        ? undefined
+        : await bindExisting(store, checked);
 
       if (bound) {
         ctx.activate(bound, null);
@@ -111,6 +114,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       });
 
       ctx.activate(project.id, null);
+      if (ctx.env.ephemeral) return;
       void refreshRepoIdentities(store, project.id).catch(err =>
         console.error('Repo identity refresh failed:', err),
       );

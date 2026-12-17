@@ -1,8 +1,9 @@
-// pnpm --filter @n8n-loop/cli build && node --import tsx scripts/bench-one-shot.mjs [trials]
+// pnpm bench:cli [trials] [micro|cold] — see docs/cli-ci-contract.md.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -17,9 +18,37 @@ import {fileURLToPath} from 'node:url';
 import {createFakeModel} from '../.agents/skills/verify-loop/fake-model/server.mjs';
 import {readThreadBundle} from '../packages/host/src/thread-bundle/import.ts';
 
-const binary = fileURLToPath(
-  new URL('../apps/cli/dist/loop.mjs', import.meta.url),
-);
+const binary =
+  process.env.LOOP_BENCH_BIN ??
+  fileURLToPath(new URL('../apps/cli/dist/loop.mjs', import.meta.url));
+
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const lines = Array.from({length: 10}, (_, i) => `fixture line ${i + 1}`);
+const reads = lines.map((_, i) => ({
+  tools: [
+    {name: 'read_file', args: {path: 'input.txt', offset: i + 1, limit: 1}},
+  ],
+}));
+
+const reviewSteps = [
+  {tools: [{name: 'load_skill', args: {name: 'triage'}}]},
+  {
+    expect: 'Read the logs.',
+    tools: [
+      {
+        name: 'call_tool',
+        args: {namespace: 'fixture', tool: 'lookup', arguments: {}},
+      },
+    ],
+  },
+  {
+    expect: 'update-confirmed',
+    tools: [
+      {name: 'read_file', args: {path: 'apps/cli/package.json'}},
+      {name: 'search', args: {path: 'apps/cli/src', pattern: 'cli.result'}},
+    ],
+  },
+];
 
 const prompt = 'Reply with Done. and nothing else.';
 const answer = 'Done.';
@@ -43,29 +72,47 @@ const offline = `data:text/javascript,${encodeURIComponent(`
   };
 `)}`;
 
-async function trial({bin, ephemeral, mcp, skills}) {
+async function trial({
+  bin,
+  suite,
+  persistent,
+  mcp,
+  skills,
+  preflight,
+  review,
+  steps = [],
+}) {
   const root = mkdtempSync(join(tmpdir(), 'loop-bench-'));
-  const cwd = join(root, 'work');
+  const cwd = suite === 'cold' ? checkout : join(root, 'work');
   const session = join(root, 'run.loopthread');
   const usage = join(root, 'usage.jsonl');
   const server = createFakeModel();
 
   try {
-    mkdirSync(cwd);
+    if (suite === 'micro') {
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, 'input.txt'), lines.join('\n'));
+    }
+
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const url = `http://127.0.0.1:${server.address().port}`;
+    const turns = [...steps, {say: answer}];
     const seeded = await fetch(`${url}/__fake/script`, {
       method: 'POST',
       body: JSON.stringify({
-        script: {turns: [{say: answer, usage: {input: 100, output: 20}}]},
+        script: {turns},
       }),
     });
 
     assert.ok(seeded.ok, await seeded.text());
-    let request, first, result;
-    server.on('request', req => {
-      if (req.url.endsWith('/chat/completions')) request = performance.now();
+    const arrivals = [];
+    const finishes = [];
+    let first, result;
+    server.on('request', (req, res) => {
+      if (!req.url.endsWith('/chat/completions')) return;
+      arrivals.push(performance.now());
+      res.once('finish', () => finishes.push(performance.now()));
     });
 
     const config = join(root, 'mcp.json');
@@ -84,6 +131,7 @@ async function trial({bin, ephemeral, mcp, skills}) {
                     import.meta.url,
                   ),
                 ),
+                join(root, 'mcp.log'),
               ],
               required: true,
               timeoutMs: 3000,
@@ -111,9 +159,10 @@ async function trial({bin, ephemeral, mcp, skills}) {
         '--import',
         offline,
         bin,
-        ...(ephemeral
-          ? ['--ephemeral']
-          : ['--local', '--one-shot', '--data-dir', join(root, 'data')]),
+        ...(persistent
+          ? ['--local', '--one-shot', '--data-dir', join(root, 'data')]
+          : ['--ephemeral']),
+        ...(review ? ['--review-profile'] : []),
         ...(mcp ? ['--mcp-config', config] : []),
         ...(skills
           ? [
@@ -131,10 +180,9 @@ async function trial({bin, ephemeral, mcp, skills}) {
         'read-only',
         '--output',
         'stream-json',
-        '--export-session',
-        session,
-        '--usage-file',
-        usage,
+        ...(preflight
+          ? []
+          : ['--export-session', session, '--usage-file', usage]),
       ],
       {
         cwd,
@@ -153,6 +201,7 @@ async function trial({bin, ephemeral, mcp, skills}) {
     let stderr = '',
       pending = '';
 
+    const tools = [];
     child.stderr.setEncoding('utf8').on('data', chunk => (stderr += chunk));
     child.stdout.setEncoding('utf8').on('data', chunk => {
       const now = performance.now();
@@ -162,6 +211,7 @@ async function trial({bin, ephemeral, mcp, skills}) {
       for (const line of lines) {
         const event = JSON.parse(line);
         if (event.type === 'assistant.delta' && event.text) first ??= now;
+        if (event.type === 'tool.finished') tools.push(event);
         if (event.type === 'cli.result') result = {now, event};
       }
     });
@@ -173,34 +223,35 @@ async function trial({bin, ephemeral, mcp, skills}) {
     assert.doesNotMatch(stderr, /blocked fetch:/);
     assert.ok(!readdirSync(root).some(name => name.startsWith('loop-task-')));
     const {requests} = await (await fetch(`${url}/__fake/requests`)).json();
-    assert.equal(requests.length, 1);
-    assert.ok(requests[0].stream && requests[0].tools.length);
-    assert.ok(request && first && result);
+    const calls = turns.length;
+    assert.equal(requests.length, calls);
+    assert.equal(arrivals.length, calls);
+    assert.equal(finishes.length, calls);
+
+    for (const request of requests) {
+      assert.ok(request.stream && request.tools.length);
+      assert.deepEqual(request.flags, []);
+    }
+
+    for (const tool of tools) assert.ok(tool.ok, tool.summary);
+    assert.equal(tools.length, steps.flatMap(step => step.tools).length);
+    assert.ok(first && result);
     assert.partialDeepStrictEqual(result.event, {
       status: 'completed',
       text: answer,
-      artifacts: {session, usage},
-      usage: {calls: 1, inputTokens: 100, outputTokens: 20},
+      usage: {calls, inputTokens: calls * 100, outputTokens: calls * 20},
     });
 
-    const call = JSON.parse(readFileSync(usage, 'utf8'));
-    assert.equal(call.threadId, result.event.sessionId);
-    assert.ok(call.cost.total > 0);
-    assert.equal(call.cost.total, result.event.usage.costUsd);
-    const {files, runtime} = readThreadBundle(readFileSync(session));
-    assert.ok(runtime);
-    const {events} = JSON.parse(
-      Buffer.from(files.get('thread.json')).toString(),
-    );
-
-    assert.ok(JSON.stringify(events).includes(prompt));
-    assert.ok(
-      events.some(e => e.type === 'assistant.delta' && e.text === answer),
-    );
+    assert.deepEqual(result.event.artifacts, preflight ? {} : {session, usage});
+    if (!preflight) checkArtifacts(session, usage, result.event);
 
     return {
       catalog: stderr.match(/catalog lookup/g)?.length ?? 0,
-      request: request - start,
+      request: arrivals[0] - start,
+      // Response flushed → next request received, including local tool work.
+      step: arrivals.slice(1).map((time, i) => time - finishes[i]),
+      stream: first - finishes.at(-1),
+      finalize: result.now - first,
       first: first - start,
       result: result.now - start,
       exit: end - start,
@@ -212,51 +263,114 @@ async function trial({bin, ephemeral, mcp, skills}) {
   }
 }
 
-const trials = Number(process.argv[2] ?? 7);
-assert.ok(Number.isSafeInteger(trials) && trials > 0);
-console.log(
-  process.version,
-  process.platform,
-  process.arch,
-  `ms from launch; shutdown = exit − result; catalog = attempts (${delay} ms 503)`,
-);
+function checkArtifacts(session, usage, result) {
+  const calls = readFileSync(usage, 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
 
-const builds = [
-  {bin: binary, rows: []},
-  {bin: binary, ephemeral: true, rows: []},
-  {bin: binary, ephemeral: true, mcp: true, rows: []},
-  {bin: binary, ephemeral: true, mcp: true, skills: true, rows: []},
-];
+  assert.equal(calls.length, result.usage.calls);
 
-if (process.env.BASELINE) builds.unshift({bin: process.env.BASELINE, rows: []});
+  for (const call of calls) {
+    assert.equal(call.threadId, result.sessionId);
+    assert.ok(call.cost.total > 0);
+  }
 
-for (let i = 0; i < trials; i++) {
-  for (const build of builds) build.rows.push(await trial(build));
-  builds.reverse();
-}
-
-for (const {bin, ephemeral, mcp, skills, rows} of builds) {
-  console.log(
-    bin,
-    ephemeral ? '--ephemeral' : 'persistent',
-    mcp ? '+ stdio MCP' : '',
-    skills ? '+ staged skill' : '',
+  assert.equal(
+    calls.reduce((sum, c) => sum + c.cost.total, 0),
+    result.usage.costUsd,
   );
 
-  const median = {};
+  const {files, runtime} = readThreadBundle(readFileSync(session));
+  assert.ok(runtime);
+  const {events} = JSON.parse(Buffer.from(files.get('thread.json')).toString());
+  assert.ok(JSON.stringify(events).includes(prompt));
+  assert.ok(
+    events.some(e => e.type === 'assistant.delta' && e.text === answer),
+  );
+}
 
-  for (const key of Object.keys(rows[0])) {
-    const values = rows.map(row => row[key]).sort((a, b) => a - b);
-    median[key] =
-      (values[Math.floor((trials - 1) / 2)] + values[Math.floor(trials / 2)]) /
-      2;
+const trials = Number(process.argv[2] ?? 7);
+const suite = process.argv[3];
+assert.ok(Number.isSafeInteger(trials) && trials > 0);
+const scenarios = [
+  {suite: 'micro', name: 'persistent', persistent: true},
+  {suite: 'micro', name: 'ephemeral'},
+  {suite: 'micro', name: 'stdio MCP', mcp: true},
+  {suite: 'micro', name: 'MCP + skill', mcp: true, skills: true},
+  {suite: 'micro', name: '10 reads', steps: reads},
+  {suite: 'cold', name: 'preflight', preflight: true},
+  {
+    suite: 'cold',
+    name: 'review',
+    review: true,
+    mcp: true,
+    skills: true,
+    steps: reviewSteps,
+  },
+].filter(s => !suite || s.suite === suite);
+
+assert.ok(scenarios.length, 'Expected micro or cold');
+const runs = scenarios.flatMap(scenario => {
+  const current = {...scenario, bin: binary, rows: []};
+  if (!process.env.BASELINE) return [current];
+
+  return [
+    current,
+    {
+      ...scenario,
+      name: `${scenario.name} baseline`,
+      bin: process.env.BASELINE,
+      rows: [],
+    },
+  ];
+});
+
+// Older builds write snapshot refs even on read-only runs. Never benchmark them in the user's checkout.
+const checkout =
+  suite === 'micro' ? null : mkdtempSync(join(tmpdir(), 'loop-bench-repo-'));
+
+try {
+  if (checkout)
+    execFileSync('git', ['clone', '--quiet', '--shared', repo, checkout]);
+
+  for (let i = 0; i < trials; i++) {
+    for (const run of i % 2 ? runs.toReversed() : runs) {
+      run.rows.push(await trial(run));
+    }
   }
+} finally {
+  if (checkout) rmSync(checkout, {recursive: true, force: true});
+}
 
-  const table = {...rows, median};
+function summarize(values) {
+  if (!values.length) return '—';
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  const median =
+    values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
 
-  for (const row of Object.values(table)) {
-    for (const key of Object.keys(row)) row[key] = Math.round(row[key]);
-  }
+  const p95 = values[Math.ceil(values.length * 0.95) - 1];
 
-  console.table(table);
+  return `${median.toFixed(1)} / ${p95.toFixed(1)}`;
+}
+
+const keys = Object.keys(runs[0].rows[0]);
+const summary = [
+  `### Headless CLI · ${process.platform} ${process.arch} · Node ${process.version}`,
+  `Median / p95 in ms, ${trials} fresh launches per case. Step pools tool rounds; catalog counts attempts (${delay} ms 503).`,
+  '',
+  `| Scenario | ${keys.join(' | ')} |`,
+  `| --- |${' ---: |'.repeat(keys.length)}`,
+];
+
+for (const run of runs) {
+  const cells = keys.map(key => summarize(run.rows.flatMap(row => row[key])));
+  summary.push(`| ${run.suite}: ${run.name} | ${cells.join(' | ')} |`);
+}
+
+console.log(summary.join('\n'));
+
+if (process.env.GITHUB_STEP_SUMMARY) {
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
 }

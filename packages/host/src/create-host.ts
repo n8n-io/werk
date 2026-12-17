@@ -254,7 +254,7 @@ export async function createHost({
         // MCP server or slow cloud stop can never starve storage close.
         await bounded(
           Promise.allSettled([
-            context.snapshots.flush(busy),
+            context.snapshots?.flush(busy),
             context.cloud.stopAll(),
             context.mcp.close(),
             context.memoryWatch.stop(),

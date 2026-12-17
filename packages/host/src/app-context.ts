@@ -166,8 +166,8 @@ export class AppContext {
   readonly checkoutWatch: CheckoutWatch;
   /** Local-only things kept per checkout, e.g. desktop's terminal tabs; set by the app that runs the host. */
   places: LocalPlaces | undefined;
-  /** Each thread's files, saved to a git ref after its turns, and each turn's changes. */
-  readonly snapshots: ThreadSnapshots;
+  /** Durable threads only: a Git ref and turn history would outlive an ephemeral host. */
+  readonly snapshots?: ThreadSnapshots;
   /** Long-term memory: facts every thread of every project can use, kept by the host. */
   readonly memory!: MemoryStore;
   /** Tidies long-term memory once a day, as proposals the user approves. */
@@ -554,9 +554,12 @@ export class AppContext {
     );
 
     this.checkoutWatch = new CheckoutWatch(() => push('checkoutChanged', null));
-    this.snapshots = new ThreadSnapshots(store, settings, threadId =>
-      this.threadRepos(threadId),
-    );
+
+    if (!env.ephemeral) {
+      this.snapshots = new ThreadSnapshots(store, settings, threadId =>
+        this.threadRepos(threadId),
+      );
+    }
 
     this.threads = new ThreadRegistry({
       settings,
@@ -881,7 +884,7 @@ export class AppContext {
         }
       },
       onTurnFinished: threadId => {
-        void this.snapshots.request(threadId);
+        void this.snapshots?.request(threadId);
         // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
         const meta = store.thread(threadId);
         const cloud = meta && store.project(meta.projectId)?.cloud;

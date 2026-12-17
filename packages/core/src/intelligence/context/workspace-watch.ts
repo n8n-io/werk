@@ -165,14 +165,9 @@ async function folderState(
   sandbox: WorkspaceView,
   dir: string,
 ): Promise<FolderState | undefined> {
-  const scan = await scanGitStatus(sandbox, dir);
-  if (!scan) return undefined;
-
-  const entries = scan.entries.slice(0, MAX_TRACKED);
-  const files = new Map<string, string>();
-
-  // An empty repository has no HEAD yet.
-  const [head] = await Promise.all([
+  // Resolve HEAD while status walks the tree. An empty repository has no HEAD yet.
+  const [scan, head] = await Promise.all([
+    scanGitStatus(sandbox, dir),
     sandbox
       .run('git', ['--no-optional-locks', 'rev-parse', 'HEAD'], {
         cwd: dir,
@@ -182,14 +177,21 @@ async function folderState(
         r => (r.exitCode === 0 ? r.stdout.trim() : undefined),
         () => undefined,
       ),
-    ...entries.map(async ({code, file}) => {
+  ]);
+
+  if (!scan) return undefined;
+  const entries = scan.entries.slice(0, MAX_TRACKED);
+  const files = new Map<string, string>();
+
+  await Promise.all(
+    entries.map(async ({code, file}) => {
       const abs = path.join(scan.toplevel, file);
       const rel = path.relative(dir, abs).split(path.sep).join('/');
       const s = await sandbox.stat(abs);
       const sig = s ? `${code}:${s.size}:${s.mtimeMs}` : `${code}:gone`;
       files.set(rel, sig);
     }),
-  ]);
+  );
 
   return {head, files};
 }

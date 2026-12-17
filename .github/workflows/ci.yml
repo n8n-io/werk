@@ -42,6 +42,8 @@ jobs:
       - name: Smoke-test the installed loop (help, -p, the Terminal-Bench invocation, search, page check, attach over host.sock)
         working-directory: apps/cli
         run: node --import tsx --import @n8n-loop/host/raw-loader scripts/smoke.mjs "$RUNNER_TEMP/loop/bin/loop"
+      - name: Benchmark installed headless CLI (offline)
+        run: LOOP_BENCH_BIN="$RUNNER_TEMP/loop/bin/loop" node --import tsx scripts/bench-one-shot.mjs
 
   postgres:
     runs-on: blacksmith-2vcpu-bmi-node

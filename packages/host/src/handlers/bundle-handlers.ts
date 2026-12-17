@@ -7,7 +7,7 @@ import {BUNDLE_EXTENSION} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
-import {currentBranch, git, isRepo} from '../git/git';
+import {currentBranch, git} from '../git/git';
 import {
   buildThreadExport,
   finishExport,
@@ -168,10 +168,13 @@ class Held<T> {
 async function repoState(
   dir: string,
 ): Promise<{branch: string | null; commit: string} | null> {
-  if (!(await isRepo(dir))) return null;
-  const commit = (await git(dir, ['rev-parse', 'HEAD'])).trim();
+  // Resolving HEAD also tells us whether there's a repository with a commit to export.
+  const [commit, branch] = await Promise.all([
+    git(dir, ['rev-parse', '--verify', 'HEAD']).catch(() => null),
+    currentBranch(dir),
+  ]);
 
-  return {branch: await currentBranch(dir), commit};
+  return commit ? {branch, commit: commit.trim()} : null;
 }
 
 /** The thread's title as a file name: no separators or characters Finder or Explorer refuse. */

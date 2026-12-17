@@ -677,8 +677,8 @@ export class Session {
       withdrawn?: boolean,
       errorSource?: 'sandbox' | 'safety',
     ): Promise<TurnResult> => {
-      // Before the turn reports finishing, which can start the next one right away.
-      await this.watch?.snapshot();
+      // Only a subsequent turn can use this baseline. Keep mid-turn change detection in ephemeral runs.
+      if (!this.opts.ephemeral) await this.watch?.snapshot();
 
       // One-shot threads drain a mid-turn observation. A child discards it when the run ends.
       if (
