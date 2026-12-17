@@ -28,13 +28,16 @@ const subscribeToResize = (onResize: () => void) => {
   return () => window.removeEventListener('resize', onResize);
 };
 
-/** The window's inner width, updated as the window resizes. */
-export const useWindowWidth = () =>
-  useSyncExternalStore(subscribeToResize, () => window.innerWidth);
+/**
+ * What `fit` makes of the window's inner width, worked out again as the window resizes. The component re-renders when
+ * that result changes, not on every frame of a resize.
+ */
+export const useWindowWidth = <T>(fit: (width: number) => T): T =>
+  useSyncExternalStore(subscribeToResize, () => fit(window.innerWidth));
 
-/** The window's inner height, updated as the window resizes. */
-export const useWindowHeight = () =>
-  useSyncExternalStore(subscribeToResize, () => window.innerHeight);
+/** The same for the window's inner height. */
+export const useWindowHeight = <T>(fit: (height: number) => T): T =>
+  useSyncExternalStore(subscribeToResize, () => fit(window.innerHeight));
 
 /** The sidebar's width, kept in localStorage, and whether the user is dragging it right now. Another side panel passes its own key and limits. */
 export function useSidebarWidth({

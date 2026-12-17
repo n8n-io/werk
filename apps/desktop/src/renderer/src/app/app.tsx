@@ -423,12 +423,10 @@ export function App() {
   const [isSidebarOpen, toggleSidebarIn] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
   const railNames = useRailNames();
-  const windowWidth = useWindowWidth();
   const railWidth = railNames ? 72 : 56;
-  const sidebarDrawnWidth = fitSidebarWidth(
-    sidebarWidth.width,
-    windowWidth,
-    railWidth,
+  // Read from the window as fitted, so a resize re-renders the app only while it narrows the sidebar.
+  const sidebarDrawnWidth = useWindowWidth(windowWidth =>
+    fitSidebarWidth(sidebarWidth.width, windowWidth, railWidth),
   );
 
   // The editor-style panel on the page's right: the project's files, agent sessions, source control, checks and ports.
@@ -460,9 +458,8 @@ export function App() {
 
   const panelHeight = usePanelHeight();
   // The page under the window bar (h-10) and above the card's bottom margin (mb-2).
-  const panelDrawnHeight = fitPanelHeight(
-    panelHeight.width,
-    useWindowHeight() - 48,
+  const panelDrawnHeight = useWindowHeight(windowHeight =>
+    fitPanelHeight(panelHeight.width, windowHeight - 48),
   );
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
