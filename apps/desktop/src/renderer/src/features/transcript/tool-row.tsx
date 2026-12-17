@@ -253,7 +253,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
         {job ? (
           <JobStatus job={job} />
         ) : item.status === 'running' ? (
-          <RunningIndicator />
+          <RunningIndicator startedAt={item.startedAt} />
         ) : status === 'error' ? (
           <span className="ml-auto inline-flex shrink-0 items-center rounded-(--radius-sm) bg-danger/12 px-1.5 py-px text-[10.5px] font-medium text-danger">
             Failed
@@ -404,11 +404,12 @@ function JobStatus({job}: {job: JobInfo}) {
   );
 }
 
-/** A running call's spinner and the seconds since this row mounted, at the row's right end. */
-function RunningIndicator() {
+/** A running call's spinner and elapsed seconds since it started, at the row's right end. */
+function RunningIndicator({startedAt}: {startedAt?: number}) {
   const reduced = useReducedMotion();
-  const [start] = useState(() => Date.now());
-  const [now, setNow] = useState(start);
+  const [fallbackStart] = useState(() => Date.now());
+  const start = startedAt ?? fallbackStart;
+  const [now, setNow] = useState(fallbackStart);
   useEffect(() => {
     if (reduced) return;
     const timer = setInterval(() => setNow(Date.now()), 100);
@@ -420,7 +421,9 @@ function RunningIndicator() {
     <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-muted-soft">
       <SpinnerIcon size={12} />
       <span className="font-mono text-[11.5px] tabular-nums">
-        {reduced ? 'Running' : `${((now - start) / 1000).toFixed(1)}s`}
+        {reduced
+          ? 'Running'
+          : `${(Math.max(0, now - start) / 1000).toFixed(1)}s`}
       </span>
     </span>
   );

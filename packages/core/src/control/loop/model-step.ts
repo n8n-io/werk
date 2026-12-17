@@ -261,6 +261,7 @@ export async function runModelStep(
             type: 'tool.started',
             callId: part.id,
             tool: names[part.toolName] ?? part.toolName,
+            at: Date.now(),
           });
 
           break;

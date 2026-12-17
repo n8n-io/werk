@@ -594,6 +594,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     type: z.literal('tool.started'),
     callId: z.string(),
     tool: z.string(),
+    /** When the call started, in ms since the epoch. Absent in threads saved before it was recorded. */
+    at: z.number().int().nonnegative().optional(),
     /**
      * Absent while the model is still writing the call; the same call is started again with its input when it runs.
      */

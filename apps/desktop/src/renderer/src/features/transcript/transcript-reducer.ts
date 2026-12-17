@@ -95,6 +95,8 @@ export type Item =
        */
       streamed?: number;
       status: 'running' | 'ok' | 'error';
+      /** When the call started, in ms since the epoch. Absent in threads saved before it was recorded. */
+      startedAt?: number;
       summary?: string;
       /** The model is still writing the call; it hasn't run yet. */
       writing?: boolean;
@@ -768,7 +770,14 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         return {
           ...update(state, e.callId, item =>
             item.kind === 'tool' && !writing
-              ? {...item, tool: e.tool, input: e.input, writing: undefined}
+              ? {
+                  ...item,
+                  tool: e.tool,
+                  input: e.input,
+                  writing: undefined,
+                  ...(item.startedAt === undefined &&
+                    e.at !== undefined && {startedAt: e.at}),
+                }
               : item,
           ),
           modelStatus: undefined,
@@ -784,6 +793,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           input: e.input,
           output: '',
           status: 'running',
+          ...(e.at !== undefined && {startedAt: e.at}),
           ...(writing && {writing: true}),
         }),
       };

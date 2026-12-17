@@ -125,3 +125,53 @@ test('loading a batch of events matches applying them one by one', () => {
 
   assert.deepEqual(stripIds(batch), stripIds(single));
 });
+
+test('tool items keep the earliest tool.started timestamp across writing and running events', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'run something'}),
+      ev({
+        type: 'tool.started',
+        callId: 'c-stream',
+        tool: 'run_command',
+        at: 1000,
+      }),
+      ev({
+        type: 'tool.started',
+        callId: 'c-stream',
+        tool: 'run_command',
+        at: 2500,
+        input: {command: 'sleep 5'},
+      }),
+      ev({
+        type: 'tool.started',
+        callId: 'c-backfill',
+        tool: 'read_file',
+      }),
+      ev({
+        type: 'tool.started',
+        callId: 'c-backfill',
+        tool: 'read_file',
+        at: 3000,
+        input: {path: 'a.ts'},
+      }),
+      ev({
+        type: 'tool.started',
+        callId: 'c-legacy',
+        tool: 'read_file',
+        input: {path: 'b.ts'},
+      }),
+    ],
+  });
+
+  const tools = t.items.flatMap(i => (i.kind === 'tool' ? [i] : []));
+  assert.deepEqual(
+    tools.map(i => [i.id, i.startedAt, i.writing]),
+    [
+      ['c-stream', 1000, undefined],
+      ['c-backfill', 3000, undefined],
+      ['c-legacy', undefined, undefined],
+    ],
+  );
+});

@@ -1035,6 +1035,7 @@ export class Session {
               type: 'tool.started',
               callId: call.toolCallId,
               tool: call.toolName,
+              at: Date.now(),
               input: call.input,
             });
 

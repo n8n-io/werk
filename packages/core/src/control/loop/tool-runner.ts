@@ -301,6 +301,7 @@ export class ToolRunner {
       type: 'tool.started',
       callId: toolCallId,
       tool: shown?.tool ?? toolName,
+      at: Date.now(),
       input: shown ? shown.input : call.input,
     });
 
