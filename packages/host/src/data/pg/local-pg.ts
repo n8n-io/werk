@@ -250,8 +250,21 @@ export async function startEmbeddedPostgres(options: {
     persistent,
     // Remakes the binaries' symlinks when their postinstall didn't run (npm skips install scripts it wasn't allowed).
     autoRehydrateSymlinks: true,
-    // Keep Postgres strictly on loopback and avoid noisy stdout during normal operation.
-    postgresFlags: ['-c', 'listen_addresses=127.0.0.1'],
+    // Keep Postgres strictly on loopback and tune planner/memory defaults for local SSD/NVMe.
+    postgresFlags: [
+      '-c',
+      'listen_addresses=127.0.0.1',
+      '-c',
+      'shared_buffers=256MB',
+      '-c',
+      'effective_cache_size=2GB',
+      '-c',
+      'work_mem=16MB',
+      '-c',
+      'maintenance_work_mem=128MB',
+      '-c',
+      'random_page_cost=1.1',
+    ],
     onLog: options.onLog ?? (() => {}),
     onError: err => {
       const text = err instanceof Error ? err.message : String(err ?? '');
