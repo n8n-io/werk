@@ -487,7 +487,11 @@ export class MemoryScheduler {
       this.observe(true, this.midTurnCovers(turnStart), false, true);
       await this.observing;
       await this.continueMidTurn(turnStart);
-    } else if (budget.windowShare() >= memory.observeMidTurnAtShare) {
+    } else if (
+      // While an observation runs, `observe` does nothing: no need to work out what the next one would cover.
+      !this.observing &&
+      budget.windowShare() >= memory.observeMidTurnAtShare
+    ) {
       const covers = this.midTurnCovers(turnStart);
       const {messages} = this.host;
       const previous = latestObservation(messages)?.observation;
