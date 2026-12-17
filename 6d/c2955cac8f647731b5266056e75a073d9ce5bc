@@ -1,0 +1,28 @@
+packages/host/src/app-context.ts
+  h_b48525a15b2d62 64,539-540
+packages/host/src/dir-watch-thread.ts
+  h_b48525a15b2d62 1-61
+packages/host/src/dir-watch.ts
+  h_b48525a15b2d62 1-94
+packages/host/src/env.ts
+  h_b48525a15b2d62 206-211
+packages/host/src/file-watch.ts
+  h_b48525a15b2d62 3,109-116,121-125,129-130,132,134-138,140-143,145-147,150-169,172-175,181-182,184-189,216,269,295-296,304-312
+packages/host/test/dir-watch.test.ts
+  h_b48525a15b2d62 1-62
+packages/host/test/file-watch.test.ts
+  h_b48525a15b2d62 9,90-122
+packages/host/test/no-fs.test.ts
+  h_b48525a15b2d62 69,71-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6dc2955cac8f647731b5266056e75a073d9ce5bc",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
