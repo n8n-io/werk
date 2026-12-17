@@ -15,7 +15,12 @@ import {
   type AttachmentView,
 } from '@/components/attachment-chip';
 import {BOT_GUTTER, COLUMN_GUTTER} from '@/components/bot-row';
-import {ArrowUpIcon, PaperclipIcon, StopIcon} from '@/components/icons';
+import {
+  ArrowUpIcon,
+  PaperclipIcon,
+  SpinnerIcon,
+  StopIcon,
+} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
 import type {MentionScope} from '@/features/mentions';
@@ -452,7 +457,9 @@ export function Composer({
                 ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
                 : queueing
                   ? mode.placeholder
-                  : placeholder)
+                  : sending
+                    ? 'Starting…'
+                    : placeholder)
       }
       onChange={onInputChange}
       onSubmit={submit}
@@ -528,7 +535,8 @@ export function Composer({
                   : `Send (${submitShortcut})`
             }
           >
-            <ArrowUpIcon />
+            {/* Sent, and no turn runs yet: the thread, and the worktree it may start in, are being made. */}
+            {sending && !canSend ? <SpinnerIcon size={13} /> : <ArrowUpIcon />}
           </Button>
         )}
         {(running || sending) && (
