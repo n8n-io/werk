@@ -266,6 +266,7 @@ export function botGuidance(
         slot: 'bot',
         title: 'Bots',
         body: SECTION,
+        own: true,
         refreshContext: async () => {
           const bot = botOf();
 

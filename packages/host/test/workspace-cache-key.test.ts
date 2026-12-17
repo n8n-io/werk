@@ -75,7 +75,11 @@ function folder(file: string): string {
 
 test("a project's threads and forks send one cache key and the same tools, system prompt and first part; another project sends its own key", async () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-cache-key-'));
-  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
+  const host = await createHost({
+    env: {...testEnv(dataDir), mcp: 'disabled'},
+    loadCatalog: false,
+  });
+
   const roots = new Map<string, string>();
 
   const rootOf = (projectId: string) => {
@@ -246,6 +250,28 @@ test("a project's threads and forks send one cache key and the same tools, syste
     assert.equal(forked.key, one);
     assert.deepEqual(forked.parts, a.parts);
     assert.deepEqual(forked.before, a.before);
+
+    const savedBot = await client.invoke('saveBot', null, {
+      name: 'Scout',
+      job: 'Watch CI.',
+      mcpServers: [],
+      access: {},
+      policy: 'ask',
+      routines: [],
+    });
+
+    roots.set(savedBot.projectId, rootOf(one));
+
+    const botTurn = await turn(savedBot.threadId, 'bot check', () =>
+      client.invoke('messageThread', savedBot.threadId, {
+        text: 'bot check',
+        attachments: [],
+      }),
+    );
+
+    assert.equal(botTurn.key, savedBot.projectId);
+    assert.ok(!titles(botTurn.parts[0]).includes('Bots'));
+    assert.ok(titles(botTurn.parts[1]).includes('Bots'));
 
     modelId = 'gpt-5.5';
     const older = await start(one, 'older model');

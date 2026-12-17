@@ -143,3 +143,9 @@ test('threads that are not a bot conversation are never hurried', async () => {
   t.advance(BOT_TURN_BUDGET_MS * 10);
   assert.equal(await t.check('step'), undefined);
 });
+
+test('the Bots context section is marked own so it stays out of the shared cached prefix', () => {
+  const section = botGuidance(() => bot).sections?.[0];
+  assert.equal(section?.title, 'Bots');
+  assert.equal(section?.own, true);
+});
