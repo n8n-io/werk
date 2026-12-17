@@ -32,6 +32,9 @@ test('ephemeral runs cannot attach, resume or target a saved data folder', () =>
 
   for (const args of [
     [...flags, 'resume', 'id'],
+    ['--review-profile', '--policy', 'read-only'],
+    [...flags, '--review-profile'],
+    [...flags, '--review-profile', '--policy', 'yolo'],
     ['--skills-dir', 'bundle'],
     [...flags, '--skills', '[]'],
     [...flags, '--skills-dir', 'a', '--skills-dir', 'b'],

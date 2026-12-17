@@ -139,6 +139,7 @@ export async function main(
       local: options.local,
       ephemeral: options.ephemeral,
       ...(options.ephemeral && {
+        reviewProfile: options.reviewProfile,
         mcpConfig: options.mcpConfig,
         skills: options.skills,
         mcpWrites: options.policy === 'yolo',

@@ -57,6 +57,7 @@ export interface CliOptions {
   maxSteps?: number;
   oneShot: boolean;
   ephemeral: boolean;
+  reviewProfile?: boolean;
   mcpConfig?: string;
   skills?: {dir: string; selection?: string};
   exportSession?: string;
@@ -115,6 +116,7 @@ Options:
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
   --one-shot                  -p: skip automatic titling and final memory observation
   --ephemeral                 -p: no saved session (implies --local --one-shot)
+  --review-profile            Compact review tools and context (requires --ephemeral --policy read-only)
   --skills-dir <path>         --ephemeral only: trusted staged skill folders
   --skills <json>             Select [{name,required}] from --skills-dir (default: all)
   --mcp-config <path>         --ephemeral only: exclusive trusted MCP grants (default: none)
@@ -149,6 +151,7 @@ export function parseCliArgs(
       'context-limit': {type: 'string'},
       'one-shot': {type: 'boolean', default: false},
       ephemeral: {type: 'boolean', default: false},
+      'review-profile': {type: 'boolean'},
       'skills-dir': {type: 'string', multiple: true},
       skills: {type: 'string', multiple: true},
       'mcp-config': {type: 'string', multiple: true},
@@ -217,6 +220,11 @@ export function parseCliArgs(
   if (values.skills && (!dir || values.skills.length !== 1))
     throw new Error('Use --skills once with --ephemeral and --skills-dir.');
 
+  if (values['review-profile'] && (!values.ephemeral || policy !== 'read-only'))
+    throw new Error(
+      '--review-profile requires --ephemeral --policy read-only.',
+    );
+
   if (values.ephemeral) {
     if (sub) throw new Error('--ephemeral requires -p or a piped prompt.');
     if (values['data-dir'] !== undefined)
@@ -258,6 +266,7 @@ export function parseCliArgs(
     ...(contextLimit && {contextLimit}),
     oneShot: values.ephemeral || values['one-shot'],
     ephemeral: values.ephemeral,
+    ...(values['review-profile'] && {reviewProfile: true}),
     ...(dir && {skills: {dir, selection: values.skills?.[0]}}),
     ...(mcpConfig && {mcpConfig}),
     maxSteps,

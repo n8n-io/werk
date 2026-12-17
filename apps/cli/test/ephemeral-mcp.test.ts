@@ -327,6 +327,46 @@ test('staged selection defaults to all, [] selects none, unknown skills fail bef
   assert.match(f.requests.at(-1)!, /staged-only summary/);
 });
 
+test('review defaults reach the CLI agent and its child without allowing writes', async t => {
+  const f = await fixture(t);
+  const path = 'sample.txt';
+  const file = join(f.home, 'work', path);
+  const contents = 'hit\n'.repeat(201);
+  writeFileSync(file, contents);
+  const inspect = {
+    tools: [
+      {name: 'read_file', args: {path}},
+      {name: 'search', args: {pattern: 'hit', path, context: 25}},
+      {name: 'run_command', args: {command: `echo edited > ${path}`}},
+    ],
+  };
+
+  const spawn = {
+    name: 'spawn_agent',
+    args: {description: 'Check sample', task: 'Verify sample'},
+  };
+  const range = {name: 'read_file', args: {path, limit: 201}};
+  await f.run(
+    undefined,
+    [inspect, {tools: [spawn, range]}, inspect, done, done],
+    'read-only',
+    0,
+    ['--review-profile'],
+  );
+
+  for (const request of [f.requests[1], f.requests[3]]) {
+    assert.ok(request);
+    assert.match(request, /1 more lines; continue with offset=201/);
+    assert.match(request, /Clamped context from 25 to 20/);
+    assert.match(request, /Truncated at 30 matches.*raise max_results/);
+    assert.doesNotMatch(request, /sample.txt:31:hit/);
+    assert.ok(request.includes('policy runs no command with redirects'));
+  }
+
+  assert.ok(f.requests.at(-1)?.includes('201|hit'));
+  assert.equal(readFileSync(file, 'utf8'), contents);
+});
+
 test('ephemeral ignores HOME MCP without --mcp-config', async t => {
   const f = await fixture(t);
   assert.equal((await f.run()).status, 'completed');

@@ -3,9 +3,12 @@ import path from 'node:path';
 import {z} from 'zod';
 
 import {isToolOutput} from '../../../execution/tool-output.ts';
-import {toolFromDef, fail, ok} from './define-tool.ts';
+import {defineTool, toolFromDef, fail, ok} from './define-tool.ts';
 
-export const search = toolFromDef({
+const MAX_CONTEXT = 20;
+const contextLines = z.number().int().min(0);
+
+const definition = defineTool({
   description:
     'Search file contents with a regular expression (ripgrep syntax). Returns matching lines with paths and line numbers.',
   readOnly: true,
@@ -31,11 +34,8 @@ export const search = toolFromDef({
       .boolean()
       .optional()
       .describe('Return only matching file paths, not matching lines'),
-    context: z
-      .number()
-      .int()
-      .min(0)
-      .max(20)
+    context: contextLines
+      .max(MAX_CONTEXT)
       .optional()
       .describe('Lines of context to show before and after each match'),
     max_results: z
@@ -57,10 +57,11 @@ export const search = toolFromDef({
       literal,
       files_only,
       context,
-      max_results,
+      max_results: limit,
     },
-    {sandbox, signal},
+    {sandbox, signal, reviewProfile},
   ) {
+    const maxResults = limit ?? reviewProfile?.searchMatches;
     const args = [
       '--no-heading',
       '--color=never',
@@ -77,7 +78,9 @@ export const search = toolFromDef({
       args.push('-n', '--with-filename');
       if (context !== undefined && context > 0)
         args.push('-C', String(context));
-      if (max_results !== undefined) args.push('-m', String(max_results));
+      // rg caps each file. Look one match ahead to distinguish a full page from more results.
+      if (maxResults !== undefined)
+        args.push('-m', String(reviewProfile ? maxResults + 1 : maxResults));
     }
 
     if (ignore_case) args.push('-i');
@@ -131,20 +134,44 @@ export const search = toolFromDef({
 
     const {text, count, truncated} = limitResults(
       stdout,
-      max_results,
+      maxResults,
       Boolean(files_only),
       Boolean(context && context > 0 && !files_only),
     );
-
-    const footer = truncated
-      ? `\n\n[Truncated at ${max_results} ${files_only ? 'files' : 'matches'}. Narrow with path or glob, or raise max_results.]`
-      : '';
 
     const summary = files_only
       ? `Found ${count} matching file${count === 1 ? '' : 's'} for ${label}`
       : `Found ${count} match${count === 1 ? '' : 'es'} for ${label}`;
 
-    return ok(text + footer, summary);
+    if (!truncated) return ok(text, summary);
+    const notice = `[Truncated at ${maxResults} ${files_only ? 'files' : 'matches'}. Narrow with path or glob, or raise max_results.]`;
+
+    // Keep the continuation visible even when only the start fits in a preview.
+    return ok(
+      reviewProfile ? `${notice}\n${text}` : `${text}\n\n${notice}`,
+      summary,
+    );
+  },
+});
+
+export const search = toolFromDef(definition);
+
+export const reviewSearch = toolFromDef({
+  ...definition,
+  schema: definition.schema.extend({
+    context: contextLines
+      .optional()
+      .describe(`Lines before and after each match (capped at ${MAX_CONTEXT})`),
+  }),
+  async run(input, ctx) {
+    if (input.context === undefined || input.context <= MAX_CONTEXT)
+      return definition.run(input, ctx);
+    const result = await definition.run({...input, context: MAX_CONTEXT}, ctx);
+
+    return {
+      ...result,
+      output: `[Clamped context from ${input.context} to ${MAX_CONTEXT}.]\n${result.output}`,
+    };
   },
 });
 

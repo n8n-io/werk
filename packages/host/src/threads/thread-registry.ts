@@ -9,6 +9,7 @@ import {
   type Middleware,
   modelView,
   requestPreamble,
+  REVIEW_PROFILE,
   Session,
   type SessionOptions,
 } from '@n8n-loop/core';
@@ -77,6 +78,7 @@ interface LiveThread {
 
 export interface ThreadRegistryDeps {
   settings: SettingsStore;
+  reviewProfile?: boolean;
   store: WorkspaceStore;
   runtime(projectId: string, threadId: string | null): Runtime;
   /** Downscales images tools return before they're stored with the thread; none by default. */
@@ -418,6 +420,10 @@ export class ThreadRegistry {
 
     t.session = new Session({
       ...harness,
+      ...(this.deps.reviewProfile && {
+        reviewProfile: REVIEW_PROFILE,
+        tools: reviewerSession.tools,
+      }),
       id: threadId,
       sandbox,
       jobs: this.jobsOf(threadId),

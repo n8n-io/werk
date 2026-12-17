@@ -24,6 +24,7 @@ import type {ToolImage} from '../capabilities/tools/define-tool.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
 import type {AskApproval} from '../policy/approval-flow.ts';
 import type {Permissions} from '../policy/permission-rules.ts';
+import type {ReviewProfile} from '../review-profile.ts';
 import type {MemoryOptions} from './memory-scheduler.ts';
 import type {Middleware} from './middleware.ts';
 import type {ReadLoopOptions} from './read-loop-guard.ts';
@@ -55,6 +56,7 @@ export interface SessionOptions {
    */
   jobs?: Jobs;
   policy?: ApprovalPolicy;
+  reviewProfile?: ReviewProfile;
   /** Maximum model calls per user turn. */
   maxSteps?: number;
   /**

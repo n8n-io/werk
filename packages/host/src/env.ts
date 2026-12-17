@@ -191,6 +191,8 @@ export interface HostEnv {
   mcp?: import('@n8n-loop/mcp').McpRuntime | 'disabled';
   /** Whether sessions receive Loop's own app-management tools (`loop_*`); defaults to true. */
   appTools?: boolean;
+  /** Private CLI host for an ephemeral, read-only review. */
+  reviewProfile?: boolean;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.

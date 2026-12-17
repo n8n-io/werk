@@ -37,7 +37,7 @@ export const readFile = toolFromDef({
     limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
   }),
   files: ({path}) => [path],
-  async run({path: p, offset = 1, limit = MAX_READ_LINES}, {sandbox}) {
+  async run({path: p, offset = 1, limit}, {sandbox, reviewProfile}) {
     // Large tool outputs are saved outside the workspace; their notes point here to page through them.
     const read = (await isToolOutput(p))
       ? {text: await sandbox.readAbsolute(p)}
@@ -45,7 +45,13 @@ export const readFile = toolFromDef({
 
     if ('result' in read) return read.result;
 
-    return readLines(read.text, p, offset, limit);
+    return readLines(
+      read.text,
+      p,
+      offset,
+      limit ?? reviewProfile?.readLines ?? MAX_READ_LINES,
+      Boolean(reviewProfile),
+    );
   },
 });
 
@@ -103,8 +109,18 @@ function readLines(
   p: string,
   offset: number,
   limit: number,
+  review: boolean,
 ): ToolResult {
   const all = text.split('\n');
+  // A final newline terminates the last line; it doesn't warrant another page.
+  if (review && all.at(-1) === '') all.pop();
+  if (review && offset > all.length)
+    return ok(
+      all.length ? '(end of file)' : '(empty file)',
+      `Read ${p} (${all.length} lines)`,
+    );
+  // Leave room for the paging note so the runner doesn't spill it out of view.
+  const budget = review ? INLINE_CHARS - 100 : INLINE_CHARS;
   const slice = all.slice(offset - 1, offset - 1 + limit);
   const out: string[] = [];
   let size = 0;
@@ -117,7 +133,7 @@ function readLines(
 
     const numbered = `${offset + i}|${clipped}`;
     // Always at least one line, so paging makes progress.
-    if (out.length && size + numbered.length + 1 > INLINE_CHARS) break;
+    if (out.length && size + numbered.length + 1 > budget) break;
     out.push(numbered);
     size += numbered.length + 1;
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -12,7 +12,11 @@ import {
   applyEdits,
   multiEdit,
 } from '../../src/control/capabilities/tools/multi-edit.ts';
-import {search} from '../../src/control/capabilities/tools/search.ts';
+import {
+  reviewSearch,
+  search,
+} from '../../src/control/capabilities/tools/search.ts';
+import {REVIEW_PROFILE} from '../../src/control/review-profile.ts';
 
 function ctx(sandbox: LocalSandbox, callId = 'test-call') {
   return {
@@ -108,6 +112,28 @@ test('search supports literal (-F), files_only (-l), context (-C), max_results, 
   assert.equal(longLine.ok, true);
   assert.ok(longLine.output.includes('minified.js:1:'));
   assert.ok(longLine.output.includes('omitted'));
+});
+
+test('review clamps integer context and honors an exact match limit', async t => {
+  const input = {pattern: 'hit', context: 30};
+  assert.ok(!search.spec.parse(input).ok);
+  for (const context of [-1, 1.5, 25.5])
+    assert.ok(!reviewSearch.spec.parse({...input, context}).ok);
+
+  const root = mkdtempSync(path.join(tmpdir(), 'rokura-search-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  writeFileSync(
+    path.join(root, 'sample'),
+    'hit\n'.repeat(31) + 'after\n'.repeat(21),
+  );
+  const context = {
+    ...ctx(new LocalSandbox({root, isolation: 'none'})),
+    reviewProfile: REVIEW_PROFILE,
+  };
+  const result = await reviewSearch.run({...input, max_results: 31}, context);
+  assert.match(result.output, /sample:31:hit/);
+  assert.match(result.output, /sample-51-after$/);
+  assert.doesNotMatch(result.output, /Truncated/);
 });
 
 test('edit_file and multi_edit report 1-based line numbers on multi-match and nearest-line hints on mismatch', async () => {

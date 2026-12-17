@@ -66,7 +66,7 @@ import {
   ROLE,
 } from '../../shared/constants.ts';
 import {wellFormedDeep} from '../../shared/text.ts';
-import {READ_HISTORY} from '../../shared/tool-names.ts';
+import {READ_HISTORY, SEARCH} from '../../shared/tool-names.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {historyTool} from '../capabilities/history-tool.ts';
 import {
@@ -80,6 +80,7 @@ import {
   commandTools,
   type Tools,
 } from '../capabilities/tools/registry.ts';
+import {reviewSearch, search} from '../capabilities/tools/search.ts';
 import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
@@ -192,6 +193,9 @@ export class Session {
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
     this.learnedLimits = opts.learnedLimits ?? new Map();
+    const tools = opts.tools ?? builtinTools;
+    if (opts.reviewProfile && tools[SEARCH] === search)
+      opts.tools = {...tools, [SEARCH]: reviewSearch};
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
     this.historyTool = historyTool(() => this.messages, opts.loadThreadHistory);
 
@@ -400,6 +404,7 @@ export class Session {
       sandbox: opts.sandbox ?? this.opts.sandbox,
       ...(opts.jobs && {jobs: opts.jobs}),
       policy: narrowerPolicy(asked, this.opts.policy),
+      reviewProfile: this.opts.reviewProfile,
       maxSteps: opts.maxSteps,
       // A subagent's job is often only reading, and it has its own step and time limits; nobody is there to continue it.
       readLoopGuard: false,
