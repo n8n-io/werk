@@ -160,9 +160,12 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       if (store.updateProject(id, requireFolder(input, ctx.env.cloudOnly))) {
         ctx.threads.invalidateAll(id);
-        void refreshRepoIdentities(store, id).catch(err =>
-          console.error('Repo identity refresh failed:', err),
-        );
+
+        if (!ctx.env.ephemeral) {
+          void refreshRepoIdentities(store, id).catch(err =>
+            console.error('Repo identity refresh failed:', err),
+          );
+        }
       } else if (
         Boolean(store.projects.find(p => p.id === id)?.memoryOff) !== memoryWas
       ) {

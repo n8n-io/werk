@@ -68,3 +68,62 @@ test("the turn note lists what changed with git's untracked cache on, at a repos
     '- repo/top.txt (new)',
   ]);
 });
+
+test('mid-turn change detection reports external edits and HEAD moves without a prior turn snapshot', async () => {
+  const root = realpathSync(
+    mkdtempSync(path.join(tmpdir(), 'rokura-ww-step-')),
+  );
+
+  const plain = realpathSync(
+    mkdtempSync(path.join(tmpdir(), 'rokura-ww-nogit-')),
+  );
+
+  sh(root, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(root, 'a.txt'), 'v1\n');
+  sh(root, 'add', '.');
+  sh(
+    root,
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-qm',
+    'base',
+  );
+
+  const sandbox = new LocalSandbox({
+    mounts: [
+      {name: 'repo', path: root},
+      {name: 'plain', path: plain},
+    ],
+    isolation: 'none',
+  });
+
+  const watch = workspaceWatch(sandbox);
+  // Turn 1 starts without a previous turn's snapshot (same baseline as ephemeral runs).
+  assert.equal(await watch.source.check({moment: 'turn'} as never), undefined);
+
+  // External commit + uncommitted edit arrive before the first tool call.
+  writeFileSync(path.join(root, 'a.txt'), 'v2\n');
+  sh(root, 'add', 'a.txt');
+  sh(
+    root,
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-qm',
+    'next',
+  );
+
+  writeFileSync(path.join(root, 'extra.txt'), 'untracked\n');
+
+  await watch.beforeTools();
+  const note = await watch.source.check({moment: 'step'} as never);
+  assert.ok(note && 'text' in note);
+  assert.match(note.text, /While you were working/);
+  assert.match(note.text, /HEAD moved from [0-9a-f]{7} to [0-9a-f]{7}/);
+  assert.match(note.text, /- repo\/extra\.txt \(new\)/);
+});
