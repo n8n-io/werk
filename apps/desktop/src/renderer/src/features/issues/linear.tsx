@@ -9,15 +9,15 @@ import {cn} from '@/lib/utils';
 
 import {issueTooltipLines, type StatusKind, statusKind} from './issue-link';
 
-/** Linear's own status colours. */
+/** Theme-aware semantic status colours so icons stay legible in both Dark and Light themes. */
 const COLOR: Record<StatusKind, string> = {
-  backlog: '#bec2c8',
-  unstarted: '#a6abb4',
-  progress: '#f2c94c',
-  review: '#4cb782',
-  blocked: '#eb5757',
-  done: '#5e6ad2',
-  canceled: '#95a2b3',
+  backlog: 'var(--color-muted-soft)',
+  unstarted: 'var(--color-muted-soft)',
+  progress: 'var(--color-warning-ink)',
+  review: 'var(--color-success-ink)',
+  blocked: 'var(--color-danger)',
+  done: 'var(--color-unread)',
+  canceled: 'var(--color-muted-soft)',
 };
 
 /**

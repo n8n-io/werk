@@ -1,7 +1,7 @@
 import {useSyncExternalStore} from 'react';
 
-/** How a project's Threads list is grouped: by place (Local and its worktrees), or by Linear issue status. */
-export type ThreadGroupBy = 'place' | 'status';
+/** How a project's Threads list is grouped: by worktree/place, by issue status, or by PR status. */
+export type ThreadGroupBy = 'place' | 'status' | 'pr';
 
 const STORAGE_KEY = 'rokura:thread-group-by';
 const listeners = new Set<() => void>();
@@ -9,7 +9,9 @@ let fallback: ThreadGroupBy = 'place';
 
 function read(): ThreadGroupBy {
   try {
-    return localStorage.getItem(STORAGE_KEY) === 'status' ? 'status' : 'place';
+    const v = localStorage.getItem(STORAGE_KEY);
+
+    return v === 'status' || v === 'pr' ? v : 'place';
   } catch {
     return fallback;
   }

@@ -129,6 +129,7 @@ export const invokeChannels = {
   getWorktreePrs: 'worktree:prs',
   getProjectIssues: 'issue:project',
   setThreadIssue: 'issue:set-thread',
+  listRecentIssues: 'issue:recent',
   createWorktree: 'worktree:create',
   listLocalBranches: 'worktree:local-branches',
   listBranches: 'worktree:branches',

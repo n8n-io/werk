@@ -101,8 +101,9 @@ export function groupByStatus({
     (groupOf(w.issueId) ?? none).worktreeIds.push(w.id);
 
   for (const t of mainThreads) {
-    none.mainThreadIds.push(t.id);
-    groupOf(t.issueId)?.mainThreadIds.push(t.id);
+    const g = groupOf(t.issueId);
+    if (g) g.mainThreadIds.push(t.id);
+    else none.mainThreadIds.push(t.id);
   }
 
   const sorted = [...groups.values()]

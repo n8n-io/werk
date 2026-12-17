@@ -40,6 +40,7 @@ import {
   PlaceTree,
   type Removing,
 } from './place-tree';
+import {PrGroupedTree} from './pr-grouped-tree';
 import {
   cloudFallbackThreads,
   cloudSidebarView,
@@ -523,28 +524,38 @@ export function ProjectThreads({
     onImportWorktrees: () => setManaging('outside'),
   };
 
-  // Grouped by issue status, each status gets the same tree for its own places.
-  const Tree = groupBy === 'status' ? StatusGroupedTree : PlaceTree;
-  const tree = (pl: Placement) => (
-    <Tree
-      key={pl}
-      shared={shared}
-      placement={pl}
-      status={pl === 'local' ? localStatus : cloudStatus}
-      prs={pl === 'local' ? localPrs : cloudPrs}
-      folder={folder}
-      cloudItems={cloudMenuItems({
-        project,
-        busy,
-        onOpenPreview: () => setOpeningPreview(true),
-        onEditSecrets: () => setEditingSecrets(true),
-        onOpenCloudSettings,
-        onError: error => setNotice({error}),
-      })}
-      renaming={renaming}
-      onRenaming={setRenaming}
-    />
-  );
+  // Grouped by issue status (only while connected, else falls back to Worktree) or by PR status.
+  const treeFor = (pl: Placement) => {
+    if (groupBy === 'pr') return PrGroupedTree;
+    if (groupBy === 'status' && issues[pl]?.connected) return StatusGroupedTree;
+
+    return PlaceTree;
+  };
+
+  const tree = (pl: Placement) => {
+    const Tree = treeFor(pl);
+
+    return (
+      <Tree
+        key={pl}
+        shared={shared}
+        placement={pl}
+        status={pl === 'local' ? localStatus : cloudStatus}
+        prs={pl === 'local' ? localPrs : cloudPrs}
+        folder={folder}
+        cloudItems={cloudMenuItems({
+          project,
+          busy,
+          onOpenPreview: () => setOpeningPreview(true),
+          onEditSecrets: () => setEditingSecrets(true),
+          onOpenCloudSettings,
+          onError: error => setNotice({error}),
+        })}
+        renaming={renaming}
+        onRenaming={setRenaming}
+      />
+    );
+  };
 
   // Cloud works on a clone of the project's git repository, so on a local host a project without git has no Cloud.
   // On a cloud-only host (`cloudHome`), always show the Cloud tree (once ready) or setup row, plus any synced threads

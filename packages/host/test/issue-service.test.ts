@@ -281,7 +281,12 @@ describe('issue service', () => {
     const t = thread({id: 't1'});
 
     service.setThreadIssue('t1', 'https://linear.app/n8n/issue/CET-5/x');
-    assert.deepEqual(t.issue, {id: 'CET-5', source: 'user'});
+    assert.deepEqual(t.issue, {
+      id: 'CET-5',
+      source: 'user',
+      provider: 'linear',
+    });
+
     service.setThreadIssue('t1', null);
     assert.deepEqual(t.issue, {id: null, source: 'user'});
     assert.throws(() => service.setThreadIssue('t1', 'not an issue'));
@@ -293,6 +298,7 @@ describe('parsing Linear', () => {
   it('reads get_issue as the live server gives it', () => {
     assert.deepEqual(parseIssue(ISSUE, 'CET-1296'), {
       id: 'CET-1296',
+      provider: 'linear',
       title: 'Tool node step',
       url: 'https://linear.app/n8n/issue/CET-1296/tool-node-step',
       status: {name: 'In Progress', type: 'started'},

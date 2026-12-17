@@ -15,7 +15,7 @@ import {
   FolderGit2Icon,
   GitBranchIcon,
 } from 'lucide-react';
-import {type ReactNode, useContext} from 'react';
+import {type ReactNode, useContext, useState} from 'react';
 
 import {MoreIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
 import {
@@ -29,6 +29,7 @@ import {
   groupWorktreesByIssue,
   stripCommonPrefix,
 } from '@/features/issues/group-by-issue';
+import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
@@ -187,6 +188,11 @@ export function PlaceTree({
   const ownsMain = group !== 'status';
   const boardOn = useFeatureFlag('board');
   const issues = useContext(ProjectIssuesContext);
+  const [linkingWorktree, setLinkingWorktree] = useState<{
+    threadId: string;
+    current: string | null;
+  } | null>(null);
+
   const [folds, setFolded] = usePlaceFolds(project.id);
   // Closed starts folded to its one line, so finished work stays out of the way; opening it is remembered.
   const finishedKey = `${pl}:closed-open`;
@@ -527,7 +533,15 @@ export function PlaceTree({
               placement={pl}
               board={isBoardWorktree}
               name={w.name}
-              beforeName={issueId && <IssueChip id={issueId} issue={issue} />}
+              beforeName={
+                issueId && (
+                  <IssueChip
+                    id={issueId}
+                    issue={issue}
+                    showStatus={group !== 'status'}
+                  />
+                )
+              }
               shortName={issue?.title}
               alias={alias}
               // The branch's own PR, whenever `gh` can read it; kept on a closed worktree, where it links the merged PR.
@@ -628,6 +642,27 @@ export function PlaceTree({
                 onRename: () => onRenaming(w.id),
                 onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
                 openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
+                issueId,
+                onLinkIssue:
+                  issues?.[pl]?.connected && own[0]
+                    ? () => {
+                        const first = own[0];
+                        if (first)
+                          setLinkingWorktree({
+                            threadId: first.id,
+                            current: issueId,
+                          });
+                      }
+                    : undefined,
+                onUnlinkIssue:
+                  issueId && own.length > 0
+                    ? () => {
+                        for (const t of own) {
+                          if (t.issue?.id === issueId)
+                            void host.setThreadIssue(t.id, null);
+                        }
+                      }
+                    : undefined,
               })}
             />
             {blocked && localBranch && (
@@ -973,6 +1008,14 @@ export function PlaceTree({
             )}
           </div>
         </div>
+      )}
+      {linkingWorktree && (
+        <IssueLinkDialog
+          threadId={linkingWorktree.threadId}
+          current={linkingWorktree.current}
+          open
+          onOpenChange={open => !open && setLinkingWorktree(null)}
+        />
       )}
     </>
   );

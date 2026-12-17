@@ -42,7 +42,11 @@ import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
 import {useRelativeTimeTick} from '@/lib/relative-time';
-import {setThreadGroupBy, useThreadGroupBy} from '@/lib/thread-group-by';
+import {
+  setThreadGroupBy,
+  type ThreadGroupBy,
+  useThreadGroupBy,
+} from '@/lib/thread-group-by';
 import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
@@ -116,20 +120,62 @@ function NewThreadAction({
   );
 }
 
-/** Groups the Threads list by issue status, or back by place; lit while it groups by status. */
-function GroupByAction({on}: {on: boolean}): ReactNode {
-  const label = on ? 'Group by place' : 'Group by issue status';
+const GROUP_LABEL: Record<ThreadGroupBy, string> = {
+  place: 'Worktree',
+  status: 'Status',
+  pr: 'PR',
+};
+
+/** Groups the Threads list by worktree, issue status (when an issue tracker is connected), or PR status. */
+function GroupByAction({
+  value,
+  issuesConnected,
+}: {
+  value: ThreadGroupBy;
+  issuesConnected: boolean;
+}): ReactNode {
+  const effective: ThreadGroupBy =
+    value === 'status' && !issuesConnected ? 'place' : value;
 
   return (
-    <SidebarAction
-      aria-label={label}
-      title={label}
-      aria-pressed={on}
-      onClick={() => setThreadGroupBy(on ? 'place' : 'status')}
-      className={on ? 'bg-selected text-ink hover:bg-selected' : undefined}
-    >
-      <Rows3Icon size={13} />
-    </SidebarAction>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label="Group threads"
+            title="Group threads"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-control) border border-hairline-soft bg-surface-raised/60 px-1.5 text-[11px] font-medium text-muted-ink transition-colors hover:border-hairline hover:bg-hover hover:text-ink"
+          />
+        }
+      >
+        <Rows3Icon size={11} className="text-muted-soft" />
+        <span>{GROUP_LABEL[effective]}</span>
+        <span className="text-[9px] text-muted-soft">▾</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={6} className="min-w-44">
+        <DropdownMenuItem onClick={() => setThreadGroupBy('place')}>
+          <span className="flex-1">Worktree</span>
+          {effective === 'place' && (
+            <span className="text-[11px] text-muted-soft">✓</span>
+          )}
+        </DropdownMenuItem>
+        {issuesConnected && (
+          <DropdownMenuItem onClick={() => setThreadGroupBy('status')}>
+            <span className="flex-1">Issue status</span>
+            {effective === 'status' && (
+              <span className="text-[11px] text-muted-soft">✓</span>
+            )}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onClick={() => setThreadGroupBy('pr')}>
+          <span className="flex-1">PR status</span>
+          {effective === 'pr' && (
+            <span className="text-[11px] text-muted-soft">✓</span>
+          )}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -323,9 +369,10 @@ export const ProjectColumn = memo(function ProjectColumn({
   );
 
   const groupBy = useThreadGroupBy();
-  // Offered once Linear is connected, and kept while grouping is on so it can always be turned off.
+  const issuesConnected = issues?.connected === true;
+  // Offered on any git project (for Worktree / PR status) and whenever an issue tracker is connected.
   const showGroupBy =
-    !plain && (issues?.connected === true || groupBy === 'status');
+    !plain && (issuesConnected || hasWorktreesOnSide || canCreateWorktree);
 
   const showToolbar =
     showMachineSwitch || canCreateWorktree || canManageWorktrees || showGroupBy;
@@ -437,7 +484,12 @@ export const ProjectColumn = memo(function ProjectColumn({
               </span>
             )}
             <span className="flex items-center gap-px">
-              {showGroupBy && <GroupByAction on={groupBy === 'status'} />}
+              {showGroupBy && (
+                <GroupByAction
+                  value={groupBy}
+                  issuesConnected={issuesConnected}
+                />
+              )}
               {(canCreateWorktree || canManageWorktrees) && (
                 <DropdownMenu>
                   <DropdownMenuTrigger

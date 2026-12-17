@@ -179,6 +179,7 @@ import type {
   PostPrReviewResult,
   PullRequestChoice,
   PlaceTabs,
+  LinearIssue,
   ProjectIssues,
   ProviderSummary,
   QueuedMessage,
@@ -657,6 +658,10 @@ export const invokes = {
    */
   setThreadIssue: returns()(
     z.tuple([Id, z.string().trim().min(1).max(2000).nullable()]),
+  ),
+  /** Assigned and recent Linear issues for the link picker, optionally filtered by a search query. */
+  listRecentIssues: returns<LinearIssue[]>()(
+    z.tuple([z.string().trim().max(200).optional()]),
   ),
   /**
    * A worktree on a new branch, or on an existing local or remote one, with a blank thread open in it. Uncommitted work

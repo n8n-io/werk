@@ -311,14 +311,18 @@ export interface ThreadTopic {
 /** Where a thread's Linear issue link came from, highest priority first (see `ThreadIssueLink`). */
 export type IssueLinkSource = 'user' | 'start' | 'branch' | 'pr' | 'message';
 
+/** Which issue tracker a linked issue belongs to; defaults to 'linear' when omitted in older workspace data. */
+export type IssueProvider = 'linear' | 'github';
+
 /**
- * The Linear issue a thread works on. A source only replaces a link from a lower one; `id: null` with source `user`
+ * The issue a thread works on. A source only replaces a link from a lower one; `id: null` with source `user`
  * means the user unlinked it, so automatic sources don't link it again.
  */
 export interface ThreadIssueLink {
   /** The issue's identifier, like `CET-1296`; null once the user unlinked it. */
   id: string | null;
   source: IssueLinkSource;
+  provider?: IssueProvider;
 }
 
 /** A workflow status of a Linear team, like In Progress (type `started`). */
@@ -332,6 +336,7 @@ export interface LinearStatus {
 export interface LinearIssue {
   /** Its identifier, like `CET-1296`. */
   id: string;
+  provider?: IssueProvider;
   title: string;
   url: string;
   status: LinearStatus;

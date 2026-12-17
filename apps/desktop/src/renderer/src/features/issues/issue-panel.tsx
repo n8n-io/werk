@@ -9,7 +9,7 @@ import {type ReactNode, useState} from 'react';
 import {MoreIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
 import {PanelAction, PanelHeader} from '@/components/panel-header';
-import {Button} from '@/components/ui/button';
+import {Badge} from '@/components/ui/badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -68,30 +68,47 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
           </span>
         }
         actions={
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <PanelAction aria-label="Issue actions" title="Issue actions" />
-              }
-            >
-              <MoreIcon size={14} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              sideOffset={6}
-              className="min-w-52"
-            >
-              <DropdownMenuItem onClick={() => setChanging(true)}>
-                <ReplaceIcon size={13} />
-                Change issue…
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={unlink}>
-                <Link2OffIcon size={13} />
-                Unlink
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <div className="flex items-center gap-0.5">
+            {issue && (
+              <a
+                href={issue.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open in Linear"
+                title="Open in Linear"
+                className="flex size-6 items-center justify-center rounded-(--radius-control) text-muted-soft transition-colors hover:bg-hover hover:text-ink"
+              >
+                <ArrowUpRightIcon size={14} />
+              </a>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <PanelAction
+                    aria-label="Issue actions"
+                    title="Issue actions"
+                  />
+                }
+              >
+                <MoreIcon size={14} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={6}
+                className="min-w-52"
+              >
+                <DropdownMenuItem onClick={() => setChanging(true)}>
+                  <ReplaceIcon size={13} />
+                  Change issue…
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onClick={unlink}>
+                  <Link2OffIcon size={13} />
+                  Unlink
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-6">
@@ -106,10 +123,6 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
                 : `${id} wasn't found in Linear.`}
           </p>
         )}
-        <p className="mt-6 border-t border-hairline-soft pt-2 type-caption text-muted-soft">
-          Changing or unlinking only changes Loop&apos;s link, not the issue in
-          Linear.
-        </p>
       </div>
       {changing && (
         <IssueLinkDialog
@@ -134,11 +147,9 @@ function IssueDetails({
 
   return (
     <>
-      <h2 className="text-[14px] leading-5 font-semibold text-ink">
-        {issue.title}
-      </h2>
+      <h2 className="type-body-strong text-ink">{issue.title}</h2>
 
-      <div className="mt-3 grid grid-cols-[72px_1fr] gap-x-2 text-[12px]">
+      <div className="mt-3 grid grid-cols-[72px_1fr] gap-x-2 type-caption">
         <Field label="Status">
           <StatusIcon status={issue.status} size={13} />
           <span className="truncate">{issue.status.name}</span>
@@ -155,48 +166,33 @@ function IssueDetails({
             <span className="text-muted-ink">No assignee</span>
           )}
         </Field>
-        <Field label="Priority">
-          {noPriority ? (
-            <>
-              <NoPriorityIcon />
-              <span className="text-muted-ink">No priority</span>
-            </>
-          ) : (
+        {!noPriority && (
+          <Field label="Priority">
             <span className="truncate">{issue.priority}</span>
-          )}
-        </Field>
+          </Field>
+        )}
         <Field label="Labels">
           {issue.labels.length ? (
-            issue.labels.map(l => (
-              <span
-                key={l}
-                className="flex h-5 shrink-0 items-center gap-1 rounded-full border border-hairline-soft px-1.5 text-[11px] text-muted-ink"
-              >
-                <span className="size-1.5 rounded-full bg-muted-soft" />
-                {l}
-              </span>
-            ))
+            <span className="flex flex-wrap items-center gap-1">
+              {issue.labels.map(l => (
+                <Badge
+                  key={l}
+                  variant="outline"
+                  className="h-5 rounded-(--radius-chip) border-hairline-soft px-2 text-[11px] font-normal text-muted-ink"
+                >
+                  {l}
+                </Badge>
+              ))}
+            </span>
           ) : (
             <span className="text-muted-ink">None</span>
           )}
         </Field>
       </div>
 
-      <div className="mt-3 flex items-center gap-1.5">
-        <Button
-          size="sm"
-          // Web links in the app window open in the system browser.
-          render={<a href={issue.url} target="_blank" rel="noreferrer" />}
-          nativeButton={false}
-        >
-          Open in Linear
-          <ArrowUpRightIcon />
-        </Button>
-      </div>
-
       {pr && (
         <section className="mt-5">
-          <h3 className="mb-1.5 text-[11px] font-medium tracking-[0.02em] text-muted-soft">
+          <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-soft">
             Pull request
           </h3>
           <a
@@ -216,7 +212,7 @@ function IssueDetails({
       )}
 
       <section className="mt-5">
-        <h3 className="mb-1.5 text-[11px] font-medium tracking-[0.02em] text-muted-soft">
+        <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-soft">
           Description
         </h3>
         {issue.description?.trim() ? (
@@ -252,26 +248,3 @@ const initials = (name: string) =>
     .join('');
 
 /** Linear's "No priority" mark: three dashes. */
-function NoPriorityIcon() {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 14 14"
-      aria-hidden
-      className="shrink-0 text-muted-soft"
-    >
-      {[2, 6, 10].map(x => (
-        <rect
-          key={x}
-          x={x - 0.75}
-          y="6.25"
-          width="2.5"
-          height="1.5"
-          rx="0.5"
-          fill="currentColor"
-        />
-      ))}
-    </svg>
-  );
-}

@@ -14,6 +14,8 @@ import {
   GlobeIcon,
   KeyRoundIcon,
   LaptopIcon,
+  Link2OffIcon,
+  LinkIcon,
 } from 'lucide-react';
 import {Fragment, type ReactNode} from 'react';
 
@@ -45,6 +47,9 @@ export function worktreeMenu({
   onRename,
   onRemove,
   openConflicts,
+  issueId,
+  onLinkIssue,
+  onUnlinkIssue,
 }: {
   project: Project;
   worktree: Worktree;
@@ -65,6 +70,9 @@ export function worktreeMenu({
    */
   onRemove: (force: boolean) => void;
   openConflicts?: () => void;
+  issueId?: string | null;
+  onLinkIssue?: () => void;
+  onUnlinkIssue?: () => void;
 }): ReactNode {
   const isLocal = Boolean(localApi());
   const usable = !busy && !worktree.problem;
@@ -150,6 +158,18 @@ export function worktreeMenu({
         >
           <CopyIcon size={13} />
           Copy branch name
+        </DropdownMenuItem>
+      )}
+      {onLinkIssue && (
+        <DropdownMenuItem onClick={onLinkIssue}>
+          <LinkIcon size={13} />
+          {issueId ? 'Change issue…' : 'Link issue…'}
+        </DropdownMenuItem>
+      )}
+      {issueId && onUnlinkIssue && (
+        <DropdownMenuItem onClick={onUnlinkIssue}>
+          <Link2OffIcon size={13} />
+          Unlink issue
         </DropdownMenuItem>
       )}
     </>,

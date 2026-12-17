@@ -31,8 +31,12 @@ import {couldReplace, issueIdsIn, nextLink, parseIssueRef} from './issue-link';
 
 /** The user's teams change rarely. */
 const TEAMS_MS = 10 * 60_000;
-/** An issue's status moves while the user works on it; the renderer asks about once a minute. */
-const ISSUE_MS = 60_000;
+/** An issue's status moves while the user works on it; cached 2 min to keep background polling light. */
+const ISSUE_MS = 120_000;
+/** Only scan first-message event logs on cold start for threads active within the last 14 days. */
+const MESSAGE_SCAN_WINDOW_MS = 14 * 24 * 60 * 60_000;
+/** Recent/assigned issues list for the picker. */
+const RECENT_MS = 60_000;
 /** A team's workflow statuses change rarely. */
 const STATUSES_MS = 10 * 60_000;
 /** Linear calls at once: enough to overlap the waits, few enough not to be rate limited. */
@@ -57,6 +61,7 @@ export interface IssueService {
     include?: readonly string[],
   ): Promise<ProjectIssues>;
   setThreadIssue(threadId: string, issue: string | null): void;
+  listRecentIssues(query?: string): Promise<LinearIssue[]>;
 }
 
 /** Values kept for a while; a load that fails (gives undefined) isn't kept, so the next ask tries again. */
@@ -98,6 +103,7 @@ export function issueService(
   const teams = new Expiring<ReadonlySet<string>>(TEAMS_MS, now);
   const issues = new Expiring<LinearIssue | null>(ISSUE_MS, now);
   const statuses = new Expiring<LinearStatus[]>(STATUSES_MS, now);
+  const recent = new Expiring<LinearIssue[]>(RECENT_MS, now);
   /** The first message's issue ID (null for none) of threads already read, so each is read once per run of the host. */
   const firstMessageIds = new Map<string, string | null>();
 
@@ -160,6 +166,12 @@ export function issueService(
   ): Promise<string | undefined> {
     if (firstMessageIds.has(t.id))
       return firstMessageIds.get(t.id) ?? undefined;
+
+    if (t.updatedAt > 0 && now() - t.updatedAt > MESSAGE_SCAN_WINDOW_MS) {
+      firstMessageIds.set(t.id, null);
+
+      return undefined;
+    }
 
     const events = await ctx.threads.peekEvents(t.id).catch(() => []);
     const first = events.find(e => e.type === 'turn.started');
@@ -304,11 +316,43 @@ export function issueService(
         'Give a Linear issue ID, like ENG-123, or a link to the issue.',
       );
 
-    ctx.store.updateThread(threadId, {issue: {id, source: 'user'}});
+    ctx.store.updateThread(threadId, {
+      issue: {id, source: 'user', ...(id ? {provider: 'linear'} : {})},
+    });
+
     ctx.broadcastWorkspace();
   };
 
-  return {getProjectIssues, setThreadIssue};
+  const listRecentIssues: IssueService['listRecentIssues'] = async (
+    query?: string,
+  ) => {
+    const mcp = linear();
+    if (!mcp) return [];
+
+    const q = query?.trim() ?? '';
+    const cacheKey = q ? `q:${q.toLowerCase()}` : 'me';
+
+    return (
+      (await recent.get(cacheKey, async () => {
+        const args: Record<string, unknown> = q
+          ? {query: q, limit: 20}
+          : {assignee: 'me', limit: 20};
+
+        const raw = await call(mcp, 'list_issues', args);
+        if (raw === undefined) return undefined;
+
+        const list = Array.isArray(raw)
+          ? raw
+          : extractArray(asRecord(raw) ?? {}, ['issues', 'nodes', 'items']);
+
+        return list
+          .map(item => parseIssue(item, ''))
+          .filter((i): i is LinearIssue => Boolean(i));
+      })) ?? []
+    );
+  };
+
+  return {getProjectIssues, setThreadIssue, listRecentIssues};
 }
 
 /** The PR lookup the sidebar last made for the worktree's branch: through `gh` here, or GitHub's API for Cloud. */
@@ -347,6 +391,7 @@ export function parseIssue(raw: unknown, asked: string): LinearIssue | null {
 
   return {
     id,
+    provider: 'linear',
     title,
     url,
     status: issueStatus(r),

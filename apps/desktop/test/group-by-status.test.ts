@@ -172,7 +172,7 @@ describe('groupByStatus', () => {
     );
   });
 
-  it('shows a linked main-checkout thread under No issue and under its status', () => {
+  it('shows a linked main-checkout thread only under its status, not duplicated under No issue', () => {
     const groups = groupByStatus({
       worktrees: [w('a', 'E-1')],
       mainThreads: [
@@ -186,7 +186,7 @@ describe('groupByStatus', () => {
     });
 
     assert.deepEqual(summary(groups), [
-      'none:main/t1,main/t2',
+      'none:main/t2',
       'status:in progress:a',
       'status:review:main/t1',
     ]);

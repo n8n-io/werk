@@ -36,6 +36,7 @@ interface Entry {
   /** Issues no live thread links to that a reader asked for, like an archived thread's; read with the rest. */
   extras: Set<string>;
   loadedAt: number;
+  savedJson: string | null;
   stop: (() => void) | null;
 }
 
@@ -70,6 +71,7 @@ function entryOf(projectId: string, placement: Placement): Entry {
       again: false,
       extras: new Set(),
       loadedAt: 0,
+      savedJson: null,
       stop: null,
     };
 
@@ -96,10 +98,23 @@ function load(projectId: string, placement: Placement): Promise<void> {
       entry.data = next;
 
       try {
-        localStorage.setItem(
-          cacheKeyOf(projectId, placement),
-          JSON.stringify(next),
-        );
+        // Keep the sidebar reload cache small: omit full markdown descriptions and skip writes when unchanged.
+        const slim: ProjectIssues = {
+          ...next,
+          issues: Object.fromEntries(
+            Object.entries(next.issues).map(([id, item]) => [
+              id,
+              {...item, description: undefined},
+            ]),
+          ),
+        };
+
+        const serialized = JSON.stringify(slim);
+
+        if (serialized !== entry.savedJson) {
+          entry.savedJson = serialized;
+          localStorage.setItem(cacheKeyOf(projectId, placement), serialized);
+        }
       } catch {
         // A full or unavailable storage only costs the head start on the next reload.
       }

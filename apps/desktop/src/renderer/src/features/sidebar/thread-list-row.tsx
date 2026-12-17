@@ -24,6 +24,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {relativeTime, useRelativeTimeTick} from '@/lib/relative-time';
+import {useThreadGroupBy} from '@/lib/thread-group-by';
 import {cn} from '@/lib/utils';
 
 import {
@@ -109,6 +110,7 @@ export const ThreadListRow = memo(function ThreadListRow({
   // Its own issue, when its worktree doesn't already show it: a thread in the main checkout, or one working on another
   // issue than its worktree's. Only in a project's tree, which knows the issues.
   const issues = useContext(ProjectIssuesContext);
+  const groupBy = useThreadGroupBy();
   const issueId = thread.issue?.id ?? null;
   const ownIssue =
     issues &&
@@ -179,6 +181,7 @@ export const ThreadListRow = memo(function ThreadListRow({
         <IssueChip
           id={ownIssue}
           issue={issues?.[thread.placement]?.issues[ownIssue]}
+          showStatus={groupBy !== 'status'}
           className="h-5 px-0.5"
         />
       )}
@@ -241,12 +244,12 @@ export const ThreadListRow = memo(function ThreadListRow({
               <Link2OffIcon size={13} />
               Unlink issue
             </ContextMenuItem>
-          ) : (
+          ) : issues?.[thread.placement]?.connected ? (
             <ContextMenuItem onClick={() => setLinking(true)}>
               <LinkIcon size={13} />
-              Link Linear issue…
+              Link issue…
             </ContextMenuItem>
-          )}
+          ) : null}
           <ContextMenuSeparator />
           <ContextMenuItem onClick={() => void archiveThreads([thread.id])}>
             <ArchiveIcon size={13} />

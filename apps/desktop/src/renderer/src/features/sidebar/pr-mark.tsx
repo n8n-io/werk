@@ -75,7 +75,7 @@ export function PrMark({
             <span
               className={cn(
                 'absolute -right-0.5 -bottom-0.5 size-[5px] rounded-full ring-[1.5px] ring-canvas',
-                dot === 'failure' ? 'bg-danger' : 'bg-amber-500',
+                dot === 'failure' ? 'bg-danger' : 'bg-warning-ink',
               )}
             />
           )}
