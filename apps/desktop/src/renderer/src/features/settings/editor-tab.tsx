@@ -7,10 +7,8 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
-  PartyPopperIcon,
   PlusIcon,
   SunIcon,
-  TypeIcon,
 } from 'lucide-react';
 import {useEffect, useState, useSyncExternalStore} from 'react';
 
@@ -45,11 +43,6 @@ import {setThreadPrStatus, useThreadPrStatus} from '@/lib/thread-pr-status';
 import {linkTarget, setLinkTarget} from '@/lib/transcript-links';
 import {cn} from '@/lib/utils';
 import {markExplicitWebSignOut} from '@/lib/web-session';
-import {
-  isWorkingWords,
-  setWorkingWords,
-  useWorkingWords,
-} from '@/lib/working-words';
 
 import type {Save} from './agent-tab';
 
@@ -83,22 +76,6 @@ const sendKeyOptions = () => {
     },
   ];
 };
-
-const wordOptions = [
-  {
-    value: 'plain',
-    label: 'Plain',
-    description: 'Shows “Thinking…” while the agent works.',
-    icon: <TypeIcon size={12} />,
-  },
-  {
-    value: 'playful',
-    label: 'n8n flavoured',
-    description:
-      'Rotates n8n puns like “Bribing the IF…” and “Code node cooking…”.',
-    icon: <PartyPopperIcon size={12} />,
-  },
-];
 
 /** Canvas, panel and accent of n8n's own theme, per mode, for its swatch. */
 const N8N_SWATCH: Record<ColorMode, Swatch> = {
@@ -499,8 +476,6 @@ export function EditorTab({
   const [links, setLinks] = useState(linkTarget);
   const showPrStatus = useThreadPrStatus();
   const showScratchpad = useRailScratchpad();
-  const words = useWorkingWords();
-  const chosenWords = wordOptions.find(option => option.value === words);
   const sendKey = useSendKey();
   const sendOptions = sendKeyOptions();
   const chosenSendKey = sendOptions.find(option => option.value === sendKey);
@@ -603,12 +578,12 @@ export function EditorTab({
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection
-        title="Transcript"
-        hint="How messages look and behave in a thread."
-      >
-        <SettingsCard>
-          {local() && (
+      {local() && (
+        <SettingsSection
+          title="Transcript"
+          hint="How messages look and behave in a thread."
+        >
+          <SettingsCard>
             <SettingsRow
               title="Open web links in"
               description={`Side by side keeps chat on the left and browser tabs on the right. ${navigator.platform.startsWith('Mac') ? 'Cmd' : 'Ctrl'}-click to use your default browser.`}
@@ -628,26 +603,9 @@ export function EditorTab({
                 }}
               />
             </SettingsRow>
-          )}
-          <SettingsRow
-            title="Working status"
-            description={
-              chosenWords?.description ??
-              'What the transcript says while the agent works.'
-            }
-          >
-            <SettingsSelect
-              aria-label="Working status"
-              label={chosenWords?.label}
-              value={words}
-              options={wordOptions}
-              onValueChange={value => {
-                if (isWorkingWords(value)) setWorkingWords(value);
-              }}
-            />
-          </SettingsRow>
-        </SettingsCard>
-      </SettingsSection>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       <SettingsSection
         title="Privacy"

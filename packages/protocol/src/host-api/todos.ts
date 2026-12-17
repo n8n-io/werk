@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import {Id} from './inputs.ts';
+import {WorkflowStatusType} from './workflow-status.ts';
 
 export const TodoSourceId = z.enum([
   'local',
@@ -19,14 +20,8 @@ export type TodoArchetype = z.infer<typeof TodoArchetype>;
 export const TodoCompletionMode = z.enum(['checkbox', 'workflow', 'dismiss']);
 export type TodoCompletionMode = z.infer<typeof TodoCompletionMode>;
 
-export const TodoStatusType = z.enum([
-  'backlog',
-  'unstarted',
-  'started',
-  'completed',
-  'canceled',
-]);
-export type TodoStatusType = z.infer<typeof TodoStatusType>;
+export const TodoStatusType = WorkflowStatusType;
+export type TodoStatusType = WorkflowStatusType;
 
 export interface TodoStatusOption {
   id: string;

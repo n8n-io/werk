@@ -19,6 +19,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {SettingsSelect} from '@/components/settings-select';
+import {SourceIcon} from '@/components/source-icons';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {NEED_DOT} from '@/features/sidebar/thread-needs';
@@ -26,7 +27,6 @@ import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {formatRelativeUpdated} from './date-filters';
-import {SourceIcon} from './source-icons';
 
 const SOURCE_LABELS: Record<TodoSourceId, string> = {
   local: 'Loop',

@@ -363,6 +363,7 @@ export function BotFacePicker({
         <BotFace face={face} shape={shape} size={32} seed="picker" />
       </PopoverTrigger>
       <PopoverContent
+        aria-label="Bot appearance"
         align="start"
         sideOffset={8}
         className="w-auto gap-1.5 p-3"

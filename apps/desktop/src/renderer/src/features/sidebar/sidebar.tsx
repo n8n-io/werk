@@ -9,6 +9,7 @@ import {
   useProjectTabs,
 } from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
+import {useStableCallback} from '@/lib/hooks';
 import type {Place} from '@/lib/places';
 
 import {HiddenPlaces, HomeColumn, ProjectColumn} from './project-column';
@@ -124,6 +125,13 @@ export function Sidebar({
 
   const settingsTabs = useSettingsTabs();
   const projectTabs = useProjectTabs();
+  // The project column and the thread rows are memoized, and the app makes these anew on each render: they are handed
+  // on with one identity, so a transcript update re-renders neither.
+  const editProject = useStableCallback(onEditProject);
+  const openThread = useStableCallback(onOpenThread);
+  const openConflicts = useStableCallback(onOpenConflicts);
+  const openTerminal = useStableCallback(onOpenTerminal);
+  const openCloudSettings = useStableCallback(onOpenCloudSettings);
 
   if (changesView) {
     return (
@@ -321,11 +329,11 @@ export function Sidebar({
             key={shownProject.id}
             project={shownProject}
             workspace={workspace}
-            onEditProject={onEditProject}
-            onOpenThread={onOpenThread}
-            onOpenConflicts={onOpenConflicts}
-            onOpenTerminal={onOpenTerminal}
-            onOpenCloudSettings={onOpenCloudSettings}
+            onEditProject={editProject}
+            onOpenThread={onOpenThread && openThread}
+            onOpenConflicts={onOpenConflicts && openConflicts}
+            onOpenTerminal={onOpenTerminal && openTerminal}
+            onOpenCloudSettings={onOpenCloudSettings && openCloudSettings}
           />
         ) : (
           <>
@@ -334,7 +342,7 @@ export function Sidebar({
               projectById={projectById}
               threads={liveThreads}
               onNewThread={currentProject ? onNewThread : undefined}
-              onOpenThread={onOpenThread}
+              onOpenThread={onOpenThread && openThread}
             />
             {currentProject && (
               <HiddenPlaces

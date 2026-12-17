@@ -16,6 +16,7 @@ import {
 } from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';
+import {subscribeAccessibility} from '@/lib/accessibility';
 import {host as rokura, terminals} from '@/lib/host';
 import {subscribeTerminalSettings} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
@@ -172,6 +173,7 @@ export function TerminalView({
       }
     };
 
+    const offAccessibility = subscribeAccessibility(applyLook);
     const offTheme = subscribeTheme(applyLook);
     const offSettings = subscribeTerminalSettings(applyLook);
 
@@ -261,6 +263,7 @@ export function TerminalView({
       offInteraction();
       rendering.dispose();
       observer.disconnect();
+      offAccessibility();
       offTheme();
       offSettings();
       offData();

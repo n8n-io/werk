@@ -174,21 +174,42 @@ const render = (s: {title: string; body: string}) => `# ${s.title}\n${s.body}`;
  * what is about the thread alone and the project's instructions follow, the instructions last: with anything between
  * them and the request, low-effort lookups in them went wrong more often, or were answered less plainly.
  * With `cacheRules` the instructions are cached too, ahead of the folder, as subagents have had it.
+ * With `ephemeral`, independent checkouts can differ in path, date and staged skills, so only project instructions
+ * (first) and the tool catalog are cached.
  */
 export function renderWorkspace(
   sections: readonly ContextSection[],
-  {cacheRules = false}: {cacheRules?: boolean} = {},
+  {
+    cacheRules = false,
+    ephemeral = false,
+  }: {cacheRules?: boolean; ephemeral?: boolean} = {},
 ): {text: string; prefixChars: number} {
-  const cached = (s: ContextSection) =>
-    s.kind === 'rules'
-      ? cacheRules
-      : !s.own &&
-        !s.snapshot &&
-        s.title !== TITLES.environment &&
-        s.title !== TITLES.jobs;
+  const cached = (s: ContextSection) => {
+    if (ephemeral) return s.kind === 'rules' || s.title === TITLES.catalog;
+    if (s.kind === 'rules') return cacheRules;
+
+    return (
+      !s.own &&
+      !s.snapshot &&
+      s.title !== TITLES.environment &&
+      s.title !== TITLES.jobs
+    );
+  };
 
   const open = '<context>\n';
-  const first = sections.filter(cached).map(render).join('\n\n');
+  const shared = sections.filter(cached);
+
+  // Independent ephemeral checkouts put rules first so matching instructions share a prefix even if tools differ.
+  if (ephemeral) {
+    shared.sort((a, b) => {
+      if (a.kind === 'rules') return -1;
+      if (b.kind === 'rules') return 1;
+
+      return 0;
+    });
+  }
+
+  const first = shared.map(render).join('\n\n');
   const rest = sections
     .filter(s => !cached(s))
     .map(render)

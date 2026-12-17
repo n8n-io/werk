@@ -9,6 +9,7 @@ import {
   type Middleware,
   modelView,
   requestPreamble,
+  REVIEW_PROFILE,
   Session,
   type SessionOptions,
 } from '@n8n-loop/core';
@@ -69,6 +70,8 @@ interface LiveThread {
   writeQueue: Promise<void>;
   /** Set while a write is in flight so eviction waits for it to land. */
   writing: boolean;
+  /** Just created empty on this host; avoids redundant DB reads before its first turn. */
+  fresh?: boolean;
   /** Periodic lease-renewal timer while a turn is running. */
   leaseTimer?: ReturnType<typeof setInterval>;
   /** High-water mark for event sequence numbers after an in-place rewind so new events never reuse dropped seqs. */
@@ -77,6 +80,8 @@ interface LiveThread {
 
 export interface ThreadRegistryDeps {
   settings: SettingsStore;
+  ephemeral?: boolean;
+  reviewProfile?: boolean;
   store: WorkspaceStore;
   runtime(projectId: string, threadId: string | null): Runtime;
   /** Downscales images tools return before they're stored with the thread; none by default. */
@@ -416,10 +421,19 @@ export class ThreadRegistry {
       loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
     });
 
+    const readOnlyEphemeral =
+      Boolean(this.deps.ephemeral) &&
+      (meta.policy ?? this.deps.settings.policy) === 'read-only';
+
     t.session = new Session({
       ...harness,
+      ...(this.deps.ephemeral && {ephemeral: true}),
+      ...((readOnlyEphemeral || this.deps.reviewProfile) && {
+        tools: reviewerSession.tools,
+      }),
+      ...(this.deps.reviewProfile && {reviewProfile: REVIEW_PROFILE}),
       id: threadId,
-      workspaceKey: meta.projectId,
+      ...(!this.deps.ephemeral && {workspaceKey: meta.projectId}),
       sandbox,
       jobs: this.jobsOf(threadId),
       readAttachment: attachmentReader(
@@ -734,6 +748,80 @@ export class ThreadRegistry {
     return changed;
   }
 
+  /** Seeds a brand-new empty thread into memory so activate + startTurn skip redundant empty DB reads. */
+  seedEmpty(id: string): void {
+    if (this.live.has(id)) return;
+    this.live.set(id, {
+      session: null,
+      history: [],
+      events: [],
+      status: 'idle',
+      asking: new Set(),
+      stale: false,
+      version: 0,
+      saved: 0,
+      bytes: 0,
+      writeQueue: Promise.resolve(),
+      writing: false,
+      fresh: true,
+    });
+
+    this.evict(id);
+  }
+
+  /**
+   * Seeds a freshly forked thread into memory and persists its files + log in the background on `writeQueue`, so
+   * `activate` switches immediately without waiting on Postgres or file copies.
+   */
+  seedFork(
+    id: string,
+    data: ThreadData,
+    persistFork: () => Promise<void>,
+  ): void {
+    const t: LiveThread = {
+      session: null,
+      history: [...data.history],
+      events: [...data.events],
+      status: 'idle',
+      asking: new Set(),
+      stale: false,
+      version: 0,
+      saved: 0,
+      bytes: 0,
+      writeQueue: Promise.resolve(),
+      writing: true,
+    };
+
+    const next = t.writeQueue
+      .then(async () => {
+        if (this.live.get(id) !== t || !this.deps.store.thread(id)) return;
+        await persistFork();
+
+        if (this.live.get(id) !== t || !this.deps.store.thread(id)) {
+          // If the fork was deleted while its background persist was in flight, clean up the orphaned rows/files.
+          if (!this.deps.store.thread(id)) {
+            await this.deps.store.deleteThread(id).catch(() => {});
+          }
+
+          return;
+        }
+
+        t.version = await this.deps.store.threadVersion(id);
+        t.bytes = await this.deps.store.threadSize(id);
+        t.saved = Math.max(t.saved, data.events.length);
+      })
+      .catch(err => {
+        console.error(`Couldn't persist forked thread ${id}:`, err);
+      })
+      .finally(() => {
+        if (t.writeQueue === next) t.writing = false;
+      });
+
+    t.writeQueue = next;
+    this.live.set(id, t);
+    this.evict(id);
+  }
+
   /** Warms a thread's events into memory ahead of a click; a no-op if already loaded or any load is in flight. */
   prefetch(id: string): void {
     if (this.live.has(id) || this.loading.size > 0) return;
@@ -749,6 +837,7 @@ export class ThreadRegistry {
 
     if (existing) {
       if (
+        existing.fresh ||
         existing.session?.running ||
         existing.writing ||
         existing.version === (await this.deps.store.threadVersion(id))
@@ -938,6 +1027,7 @@ export class ThreadRegistry {
     const historySnapshot = t.history !== null ? [...t.history] : null;
 
     const targetSaved = t.events.length;
+    t.fresh = false;
     t.writing = true;
     const next = t.writeQueue
       .then(async () => {

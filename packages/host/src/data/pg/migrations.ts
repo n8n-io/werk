@@ -723,6 +723,389 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
       revoke all on scratchpad_pads, scratchpad_entries from public, loop_memory_reader;
     `,
   },
+  {
+    id: 11,
+    name: 'search_and_manifest_indexes',
+    sql: `
+      -- Denormalize event_count + event_count_version on thread_logs so manifestSummary() avoids a per-thread
+      -- LATERAL lookup into thread_events while staying rollback-safe (older servers bump version without
+      -- updating event_count_version, causing manifestSummary() to fall back to thread_events).
+      alter table thread_logs
+        add column if not exists event_count integer,
+        add column if not exists event_count_version bigint;
+
+      -- Temporarily relax FORCE RLS within this migration transaction so non-superuser table owners
+      -- (e.g. Cloud SQL's app role running migrate() without app.account_id) backfill all existing tenants.
+      -- DDL is transactional in PostgreSQL, so no other session ever observes NO FORCE ROW LEVEL SECURITY.
+      alter table thread_logs no force row level security;
+      alter table thread_events no force row level security;
+
+      update thread_logs l
+      set
+        event_count = coalesce((
+          select e.idx + 1
+          from thread_events e
+          where e.account_id = l.account_id and e.thread_id = l.thread_id
+          order by e.idx desc
+          limit 1
+        ), 0),
+        event_count_version = l.version
+      where l.event_count is null or l.event_count_version is distinct from l.version;
+
+      alter table thread_logs force row level security;
+      alter table thread_events force row level security;
+
+      -- Covering partial index so manifestSummary() runs as an Index-Only Scan on thread_logs.
+      create index if not exists thread_logs_manifest_idx
+        on thread_logs (account_id, thread_id) include (version, event_count, event_count_version)
+        where version > 0;
+
+      -- Tenant-scoped composite GIN index on thread_messages(account_id, search_tsv) when btree_gin is available
+      -- (both embedded Postgres and Cloud SQL ship btree_gin as a trusted extension).
+      -- Serialize extension creation with a transaction-scoped advisory lock so concurrent multi-schema startups
+      -- don't race on pg_extension_name_index, and schema-qualify text_ops for custom search_path schemas.
+      do $$
+      declare
+        ext_schema text;
+      begin
+        perform pg_advisory_xact_lock(hashtext('n8n_loop_btree_gin'));
+        create extension if not exists btree_gin schema public;
+        select n.nspname into ext_schema
+        from pg_extension e
+        join pg_namespace n on n.oid = e.extnamespace
+        where e.extname = 'btree_gin';
+        if ext_schema is not null then
+          execute format(
+            'create index if not exists thread_messages_account_search_tsv_idx on thread_messages using gin (account_id %I.text_ops, search_tsv)',
+            ext_schema
+          );
+        end if;
+      exception
+        when insufficient_privilege or feature_not_supported or undefined_file or undefined_object then
+          null;
+      end
+      $$;
+    `,
+  },
+  {
+    id: 12,
+    name: 'query_memory_and_index_perf',
+    sql: `
+      -- Allow ts_match_vq / ts_match_qv (tsvector @@ tsquery) to push down past security_barrier views
+      -- into GIN indexes where permitted (local embedded Postgres). Cloud roles without superuser skip safely.
+      do $$
+      begin
+        alter function pg_catalog.ts_match_vq(tsvector, tsquery) leakproof;
+        alter function pg_catalog.ts_match_qv(tsquery, tsvector) leakproof;
+      exception
+        when insufficient_privilege then
+          null;
+      end
+      $$;
+
+      -- Fast chronological scans for session summaries / org_events by source_type.
+      create index if not exists org_events_account_source_occurred_idx
+        on org_events (account_id, source_type, occurred_at desc);
+
+      -- Covering active-memory index for PgMemoryStore.find(scopes).
+      create index if not exists memories_account_scope_active_idx
+        on memories (account_id, scope_key, pinned desc, updated_at desc)
+        where status = 'active';
+    `,
+  },
+  {
+    id: 13,
+    name: 'memory_events_indexes_and_search_fn',
+    sql: `
+      -- Recency index on thread records so broad search_events() queries can walk recently updated
+      -- threads in updatedAt DESC order without denormalizing updatedAt onto thread_messages.
+      create index if not exists records_threads_account_updated_idx
+        on records (account_id, (coalesce((data->>'updatedAt')::bigint, 0)) desc, id)
+        where kind = 'threads';
+
+      -- Covering partial index for PgMemoryStore.scopes() Index-Only Scan.
+      create index if not exists memories_account_scope_expires_active_idx
+        on memories (account_id, scope_key, expires)
+        where status = 'active';
+
+      -- SECURITY DEFINER FTS helper memory_api.search_events(...) that enforces tenant + visibility
+      -- isolation internally and uses GIN / updatedAt indexes directly when the owner bypasses RLS
+      -- (local superuser Postgres, or managed Postgres with a separate non-owner runtime role).
+      -- Note: on Cloud SQL where the table owner is also the non-superuser runtime role under FORCE RLS,
+      -- PostgreSQL still treats RLS as a security barrier for non-leakproof @@ until roles are separated.
+      -- Uses a two-phase adaptive strategy for thread_messages:
+      --   Phase 1: bounded GIN probe (LIMIT 500). If selective (< 500 matches), returns exact top-N
+      --            via GIN + PK lookup into records.
+      --   Phase 2: if broad (500+ matches), walks up to 250 recently updated thread records via
+      --            records_threads_account_updated_idx and laterally fetches matching thread_messages,
+      --            falling back to the GIN path if none of the 250 most recent threads match.
+      do $$
+      declare
+        base_schema text := current_schema();
+      begin
+        execute format($fn$
+          create or replace function memory_api._search_thread_events_recent(
+            p_acct text,
+            p_vis_raw text,
+            p_q tsquery,
+            p_since_ms bigint,
+            p_until_ms bigint,
+            p_lim integer
+          )
+          returns table (
+            id text,
+            source_type text,
+            container_id text,
+            turn_num integer,
+            seq integer,
+            role text,
+            title text,
+            body text,
+            author_id text,
+            project_id text,
+            team text,
+            visibility text,
+            source_url text,
+            occurred_at bigint,
+            occurred_iso text
+          )
+          language sql
+          stable
+          security definer
+          set search_path = pg_catalog, %I
+          set enable_bitmapscan = off
+          set enable_hashjoin = off
+          set enable_mergejoin = off
+          as $body$
+            select
+              (m.thread_id || ':' || m.idx::text) as id,
+              'thread'::text as source_type,
+              m.thread_id as container_id,
+              m.turn_num,
+              m.idx as seq,
+              coalesce(m.body->>'role', '') as role,
+              coalesce(r.data->>'title', '') as title,
+              coalesce(m.search_text, '') as body,
+              null::text as author_id,
+              coalesce(r.data->>'projectId', '') as project_id,
+              null::text as team,
+              coalesce(r.data->>'visibility', 'private') as visibility,
+              null::text as source_url,
+              coalesce((r.data->>'updatedAt')::bigint, 0) as occurred_at,
+              to_char(
+                to_timestamp(coalesce((r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+                'YYYY-MM-DD'
+              ) as occurred_iso
+            from (
+              select r.account_id, r.id, r.data
+              from records r
+              where r.account_id = p_acct
+                and r.kind = 'threads'
+                and (p_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(p_vis_raw, ',')))
+                and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+              order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id
+              limit 250
+            ) r
+            join lateral (
+              select m.thread_id, m.idx, m.turn_num, m.body, m.search_text
+              from thread_messages m
+              where m.account_id = r.account_id
+                and m.thread_id = r.id
+                and m.search_tsv @@ p_q
+              order by m.idx desc
+              limit p_lim
+            ) m on true
+            order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id, m.idx desc
+            limit p_lim;
+          $body$;
+        $fn$, base_schema);
+
+        execute format($fn$
+          create or replace function memory_api.search_events(
+            p_query text,
+            p_source_type text default null,
+            p_since_ms bigint default null,
+            p_until_ms bigint default null,
+            p_limit integer default 20
+          )
+          returns table (
+            id text,
+            source_type text,
+            container_id text,
+            turn_num integer,
+            seq integer,
+            role text,
+            title text,
+            body text,
+            author_id text,
+            project_id text,
+            team text,
+            visibility text,
+            source_url text,
+            occurred_at bigint,
+            occurred_iso text
+          )
+          language plpgsql
+          stable
+          security definer
+          set search_path = pg_catalog, %I
+          as $body$
+          declare
+            v_acct text := current_setting('app.account_id', true);
+            v_vis_raw text := coalesce(current_setting('app.visibilities', true), '');
+            v_q tsquery := websearch_to_tsquery('english', coalesce(p_query, ''));
+            v_lim integer := least(greatest(coalesce(p_limit, 20), 1), 100);
+            v_probe_cap integer := 500;
+            v_probe_count integer := 0;
+          begin
+            if p_source_type is null or p_source_type = 'thread' then
+              select count(*) into v_probe_count
+              from (
+                select 1
+                from thread_messages m
+                join records r
+                  on r.account_id = m.account_id
+                 and r.kind = 'threads'
+                 and r.id = m.thread_id
+                where m.account_id = v_acct
+                  and m.search_tsv @@ v_q
+                  and (v_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(v_vis_raw, ',')))
+                  and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                  and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+                limit v_probe_cap
+              ) probe;
+            end if;
+
+            if v_probe_count >= v_probe_cap and exists (
+              select 1 from memory_api._search_thread_events_recent(
+                v_acct, v_vis_raw, v_q, p_since_ms, p_until_ms, 1
+              )
+            ) then
+              -- Broad query with recent hits: walk up to 250 recently updated threads and short-circuit at LIMIT.
+              return query
+              select * from (
+                select * from memory_api._search_thread_events_recent(
+                  v_acct, v_vis_raw, v_q, p_since_ms, p_until_ms, v_lim
+                )
+                union all
+                select * from (
+                  select
+                    e.id,
+                    e.source_type,
+                    coalesce(e.external_id, e.id) as container_id,
+                    null::integer as turn_num,
+                    0::integer as seq,
+                    null::text as role,
+                    e.title,
+                    e.body,
+                    e.author_id,
+                    null::text as project_id,
+                    e.team,
+                    e.visibility,
+                    e.source_url,
+                    e.occurred_at,
+                    to_char(
+                      to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+                      'YYYY-MM-DD'
+                    ) as occurred_iso
+                  from org_events e
+                  where (p_source_type is null or e.source_type = p_source_type)
+                    and e.account_id = v_acct
+                    and e.search_tsv @@ v_q
+                    and (v_vis_raw = '' or e.visibility = any(string_to_array(v_vis_raw, ',')))
+                    and (p_since_ms is null or e.occurred_at >= p_since_ms)
+                    and (p_until_ms is null or e.occurred_at <= p_until_ms)
+                  order by e.occurred_at desc
+                  limit v_lim
+                ) oe
+              ) combined
+              order by combined.occurred_at desc, combined.seq desc
+              limit v_lim;
+            else
+              -- Selective query (< 500 matches), or fallback when none of the 250 most recent threads matched.
+              return query
+              select * from (
+                select * from (
+                  select
+                    (m.thread_id || ':' || m.idx::text) as id,
+                    'thread'::text as source_type,
+                    m.thread_id as container_id,
+                    m.turn_num,
+                    m.idx as seq,
+                    coalesce(m.body->>'role', '') as role,
+                    coalesce(r.data->>'title', '') as title,
+                    coalesce(m.search_text, '') as body,
+                    null::text as author_id,
+                    coalesce(r.data->>'projectId', '') as project_id,
+                    null::text as team,
+                    coalesce(r.data->>'visibility', 'private') as visibility,
+                    null::text as source_url,
+                    coalesce((r.data->>'updatedAt')::bigint, 0) as occurred_at,
+                    to_char(
+                      to_timestamp(coalesce((r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+                      'YYYY-MM-DD'
+                    ) as occurred_iso
+                  from thread_messages m
+                  join records r
+                    on r.account_id = m.account_id
+                   and r.kind = 'threads'
+                   and r.id = m.thread_id
+                  where (p_source_type is null or p_source_type = 'thread')
+                    and m.account_id = v_acct
+                    and m.search_tsv @@ v_q
+                    and (v_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(v_vis_raw, ',')))
+                    and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                    and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+                  order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, m.idx desc
+                  limit v_lim
+                ) th
+                union all
+                select * from (
+                  select
+                    e.id,
+                    e.source_type,
+                    coalesce(e.external_id, e.id) as container_id,
+                    null::integer as turn_num,
+                    0::integer as seq,
+                    null::text as role,
+                    e.title,
+                    e.body,
+                    e.author_id,
+                    null::text as project_id,
+                    e.team,
+                    e.visibility,
+                    e.source_url,
+                    e.occurred_at,
+                    to_char(
+                      to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+                      'YYYY-MM-DD'
+                    ) as occurred_iso
+                  from org_events e
+                  where (p_source_type is null or e.source_type = p_source_type)
+                    and e.account_id = v_acct
+                    and e.search_tsv @@ v_q
+                    and (v_vis_raw = '' or e.visibility = any(string_to_array(v_vis_raw, ',')))
+                    and (p_since_ms is null or e.occurred_at >= p_since_ms)
+                    and (p_until_ms is null or e.occurred_at <= p_until_ms)
+                  order by e.occurred_at desc
+                  limit v_lim
+                ) oe
+              ) combined
+              order by combined.occurred_at desc, combined.seq desc
+              limit v_lim;
+            end if;
+          end;
+          $body$;
+        $fn$, base_schema);
+      end
+      $$;
+
+      revoke all on function memory_api._search_thread_events_recent(text, text, tsquery, bigint, bigint, integer) from public, loop_memory_reader;
+      revoke all on function memory_api.search_events(text, text, bigint, bigint, integer) from public;
+      grant execute on function memory_api.search_events(text, text, bigint, bigint, integer) to loop_memory_reader;
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

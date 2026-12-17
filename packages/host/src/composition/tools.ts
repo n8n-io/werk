@@ -76,14 +76,22 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // every project.
     const onChanged = () => ctx.threads.invalidateAll();
 
+    const headless = Boolean(env.ephemeral || env.reviewProfile);
+    const readOnlyHeadless =
+      Boolean(env.reviewProfile) ||
+      (headless &&
+        (store.thread(threadId)?.policy ?? settings.policy) === 'read-only');
+
+    const learned =
+      reviewer || headless ? undefined : ctx.learnedFor(projectId);
+
     const skillOptions = {
       projectDirs: project.dirs,
       home: env.globalSkills === false ? null : undefined,
-      appDir: env.appSkillsDir,
+      appDir: headless ? undefined : env.appSkillsDir,
       extraSkills: env.extraSkills,
       // A reviewer may read skills but not write learned ones.
-      learned: ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
-        learned && {store: learned, threadId})(),
+      learned: learned && {store: learned, threadId},
       sandbox: ctx.isCloudThread(threadId) ? sessionSandbox : undefined,
       callbacks: {
         onUsed: (scope: string) =>
@@ -128,8 +136,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // Subagents run on the model and effort picked for them, else the thread's, and save their progress with the
     // thread so they can be resumed.
     const runtime = ctx.runtime(projectId, threadId);
-    const {model, modelName, providerOptions, modelHarness} =
-      resolveSubagentModel(settings, store.thread(threadId)) ?? runtime;
+    const custom = resolveSubagentModel(settings, store.thread(threadId));
+    const {model, modelName, providerOptions, modelHarness, contextWindow} =
+      custom ?? runtime;
 
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
@@ -143,13 +152,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       return resolveRequestedSubagentModel(settings, thread, request);
     };
 
-    const hasCustomSubagentModel = Boolean(
-      resolveSubagentModel(settings, store.thread(threadId)),
-    );
-
     const onSubagentSpawn = ({customModel}: {customModel: boolean}) =>
       ctx.telemetry.track('subagent_spawned', {
-        custom_model: customModel || hasCustomSubagentModel,
+        custom_model: customModel || Boolean(custom),
       });
 
     const subagents = agentTools({
@@ -157,6 +162,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       modelName,
       providerOptions,
       modelHarness,
+      contextWindow,
       chooseModel,
       sandbox,
       services: reviewer ? [] : (mcp.deferred ?? []),
@@ -214,10 +220,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         modelName,
         providerOptions,
         modelHarness,
+        contextWindow,
         chooseModel,
         sandbox,
         // A change rebuilds the session, so it applies from the thread's next message.
-        fullAgents: settings.subagentAccess === 'thread',
+        fullAgents: !readOnlyHeadless && settings.subagentAccess === 'thread',
         limits: settings,
         store: store.agentStore(threadId),
         parentId: threadId,
@@ -232,6 +239,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       },
       scriptMode: settings.featureFlag('scriptMode'),
     });
+
+    // An ephemeral CLI run has no desktop surfaces or thread-specific Pages folder.
+    if (headless) {
+      return env.reviewProfile ? harness : mergeProviders(harness, UNATTENDED);
+    }
 
     return mergeProviders(
       harness,

@@ -43,7 +43,7 @@ function errorMessageOf(err: unknown): string | undefined {
 export function createTelemetryAiObserver(
   telemetry: TelemetryClient,
 ): AiCallObserver {
-  return obs => {
+  const observer: AiCallObserver = obs => {
     const isError = obs.status === 'error';
     const errorMessage = errorMessageOf(obs.error);
 
@@ -110,6 +110,12 @@ export function createTelemetryAiObserver(
       });
     }
   };
+
+  // Only AI observability reads the prompt and the reply; with it off (the default) each call would still write out
+  // the whole conversation for nothing.
+  observer.wantsContent = () => telemetry.isAiObservabilityEnabled();
+
+  return observer;
 }
 
 export function composeUsage(

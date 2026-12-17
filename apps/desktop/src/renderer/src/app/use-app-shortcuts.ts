@@ -5,6 +5,10 @@ import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import type {PaletteHandle} from '@/features/command-palette/command-palette';
 import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {useLatest} from '@/lib/hooks';
+import {
+  captureWindowShortcut,
+  isShortcutsCaptureActive,
+} from '@/lib/shortcuts-capture';
 
 import {type PanelShortcut, panelShortcut} from './panel-shortcut';
 import {isSettingsShortcut} from './settings-shortcut';
@@ -41,7 +45,12 @@ function useCaptureKey(onKey: (e: KeyboardEvent) => void, enabled = true) {
 
   useEffect(() => {
     if (!enabled) return;
-    const listener = (e: KeyboardEvent) => latest.current(e);
+
+    const listener = (e: KeyboardEvent) => {
+      if (isShortcutsCaptureActive()) return;
+      latest.current(e);
+    };
+
     window.addEventListener('keydown', listener, true);
 
     return () => window.removeEventListener('keydown', listener, true);
@@ -81,14 +90,29 @@ export function useAppShortcuts({
   // keys so a focused frame or browser tab doesn't swallow them; on the web (where browsers reserve Cmd+W/N/T),
   // Alt+W, Alt+N and Alt+T act as safe equivalents (plus Cmd+W/N/T if the browser/PWA ever lets them through).
   useEffect(
-    () => local?.onCloseKey(() => closeKey.current()),
+    () =>
+      local?.onCloseKey(() => {
+        if (captureWindowShortcut('w')) return;
+        closeKey.current();
+      }),
     [local, closeKey],
   );
 
-  useEffect(() => local?.onNewKey(() => newKey.current()), [local, newKey]);
+  useEffect(
+    () =>
+      local?.onNewKey(() => {
+        if (captureWindowShortcut('n')) return;
+        newKey.current();
+      }),
+    [local, newKey],
+  );
 
   useEffect(
-    () => local?.onNewTabKey(() => newTabKey.current()),
+    () =>
+      local?.onNewTabKey(() => {
+        if (captureWindowShortcut('t')) return;
+        newTabKey.current();
+      }),
     [local, newTabKey],
   );
 
@@ -96,6 +120,7 @@ export function useAppShortcuts({
   useEffect(
     () =>
       local?.onSettingsKey(() => {
+        if (captureWindowShortcut('comma')) return;
         palette.current?.close();
         setQuickOpen(false);
         settingsKey.current();

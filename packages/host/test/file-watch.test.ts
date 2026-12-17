@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {mock, test} from 'node:test';
 
 import {
+  acquireWatch,
   CheckoutWatch,
   coalesce,
   FileWatch,
@@ -84,6 +85,39 @@ test('FileWatch reports the folder of a new file, not churn in .git', async () =
     watch.stop();
     rmSync(root, {recursive: true});
   }
+});
+
+test('a folder let go of and taken again in time keeps its watch', () => {
+  mock.timers.enable({apis: ['setTimeout']});
+  let opened = 0;
+  let closed = 0;
+
+  const watch = () => {
+    opened++;
+
+    return {close: () => closed++};
+  };
+
+  const take = () =>
+    acquireWatch(
+      '/kept/folder',
+      true,
+      undefined,
+      {onEvent: () => {}, onError: () => {}},
+      watch,
+    );
+
+  take()();
+  mock.timers.tick(9999);
+  // As opening another thread of the same checkout does: its watch is stopped, then started again.
+  const release = take();
+  mock.timers.tick(60_000);
+  assert.deepEqual([opened, closed], [1, 0]);
+
+  release();
+  mock.timers.tick(10_000);
+  assert.deepEqual([opened, closed], [1, 1]);
+  mock.timers.reset();
 });
 
 test('FileWatch.start throws for a folder that is gone', () => {

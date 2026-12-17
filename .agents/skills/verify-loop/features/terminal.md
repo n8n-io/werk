@@ -27,7 +27,7 @@ there and the prompt uses the original colors. Reset also clears shell settings.
 To check the Loop colors, set **Terminal theme** to **Automatic**. Then turn off sync.
 
 ```sh
-pnpm loopctl click button 'Sync with terminal' --task my-change
+pnpm loopctl click button '/^Sync with terminal /' --task my-change
 pnpm loopctl click menuitemradio '/^None /' --task my-change
 pnpm loopctl screenshot loop-colors --task my-change
 ```
@@ -45,3 +45,8 @@ To check that a manual choice persists, use a Ghostty profile with `cursor-style
 Select **Block** in **Cursor style**. Change **Sync with terminal** to **None** and
 then back to **Automatic**. Refresh the profile and reload the window. Check that
 **Block** is still selected. Use **Reset** and check that the cursor changes to **Bar**.
+
+To check screen reader output, enable **Terminal and code editor support** under
+**Settings → Accessibility**. Wait for the prompt. If `insert` has no effect on
+the terminal input, use `press 'e c h o Space o k Enter'`. Check that
+`snapshot --root main` contains the output on its own line.

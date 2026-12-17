@@ -5,6 +5,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/todos';
 import {useState} from 'react';
 
+import {SourceIcon} from '@/components/source-icons';
 import {Button} from '@/components/ui/button';
 import {
   Dialog,
@@ -15,8 +16,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {useMcpView} from '@/features/mcp';
-
-import {SourceIcon} from './source-icons';
 
 function SettingRow({
   label,

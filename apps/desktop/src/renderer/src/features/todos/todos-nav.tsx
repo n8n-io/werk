@@ -8,10 +8,10 @@ import {
   PlusIcon,
 } from 'lucide-react';
 
+import {SourceIcon} from '@/components/source-icons';
 import {SidebarNav, SidebarSection} from '@/features/sidebar/sidebar-parts';
 
 import {matchesDateView} from './date-filters';
-import {SourceIcon} from './source-icons';
 import type {TodosState} from './use-todos';
 
 export function TodosNav({todos}: {todos: TodosState}) {

@@ -7,6 +7,7 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useId,
   useRef,
   useState,
 } from 'react';
@@ -360,7 +361,11 @@ export function CommandPalette({
     );
   };
 
+  const listId = useId();
+
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement))
+      return;
     const n = shown.length;
 
     if (e.key === 'Tab' && e.shiftKey && stack.length) {
@@ -396,6 +401,7 @@ export function CommandPalette({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
+        aria-label="Command palette"
         flush
         showCloseButton={false}
         overlayClassName={paletteOverlayClass}
@@ -413,6 +419,13 @@ export function CommandPalette({
           </div>
         )}
         <CommandSearch
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={shown.length > 0}
+          aria-controls={shown.length > 0 ? listId : undefined}
+          aria-activedescendant={
+            shown[active] ? `${listId}-${active}` : undefined
+          }
           autoFocus
           // A row that keeps the palette open (`back`) may open something that grabs focus, like a new thread's
           // composer; take it back so the keys keep working here.
@@ -436,6 +449,9 @@ export function CommandPalette({
         {/* No scrollbar track: the app's is 10px and invisible until scrolling, which left the rows lopsided. */}
         <div
           ref={list}
+          role={shown.length > 0 ? 'listbox' : 'status'}
+          aria-label="Command palette results"
+          id={listId}
           className="max-h-90 overflow-y-auto p-1 [&::-webkit-scrollbar]:w-0"
         >
           {shown.length === 0 && !searching && (
@@ -452,17 +468,35 @@ export function CommandPalette({
 
             const item = (
               <CommandItem
+                role="option"
+                id={`${listId}-${i}`}
+                aria-selected={i === active}
+                tabIndex={-1}
                 data-index={i}
                 active={i === active}
                 className={cn(
                   paletteItemClass,
                   c.detail && 'h-auto py-1.5',
-                  c.expand && 'pr-9',
+                  c.expand && 'relative pr-9',
                 )}
                 onMouseMove={() => setActive(i)}
                 // Focus stays in the search box, so typing still filters after a click opens or leaves a list.
                 onMouseDown={e => e.preventDefault()}
-                onClick={() => choose(c)}
+                title={
+                  c.expand
+                    ? expanded.has(c.id)
+                      ? 'Press Tab to collapse.'
+                      : 'Press Tab to expand.'
+                    : undefined
+                }
+                onClick={event => {
+                  if (
+                    event.target instanceof Element &&
+                    event.target.closest('[data-expand]')
+                  )
+                    toggle(c);
+                  else choose(c);
+                }}
               >
                 {c.icon}
                 {c.detail ? (
@@ -485,34 +519,27 @@ export function CommandPalette({
                 {c.items && (
                   <ChevronRightIcon className="size-3.5 text-muted-ink" />
                 )}
+                {c.expand && (
+                  <span
+                    aria-hidden="true"
+                    data-expand=""
+                    className="absolute top-1.5 right-1.5 rounded-(--radius-xs) p-1.5 text-muted-ink hover:bg-ink/10 hover:text-ink"
+                  >
+                    <ChevronDownIcon
+                      className={cn(
+                        'size-3.5 transition-transform',
+                        !expanded.has(c.id) && '-rotate-90',
+                      )}
+                    />
+                  </span>
+                )}
               </CommandItem>
             );
 
             return (
               <Fragment key={c.id}>
                 {header && <CommandLabel>{header}</CommandLabel>}
-                {c.expand ? (
-                  <div className="relative">
-                    {item}
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={expanded.has(c.id) ? 'Collapse' : 'Expand'}
-                      className="absolute top-1.5 right-1.5 cursor-pointer rounded-(--radius-xs) p-1.5 text-muted-ink hover:bg-ink/10 hover:text-ink"
-                      onMouseMove={() => setActive(i)}
-                      onClick={() => toggle(c)}
-                    >
-                      <ChevronDownIcon
-                        className={cn(
-                          'size-3.5 transition-transform',
-                          !expanded.has(c.id) && '-rotate-90',
-                        )}
-                      />
-                    </button>
-                  </div>
-                ) : (
-                  item
-                )}
+                {item}
                 {expanded.has(c.id) && (
                   // Edge to edge: out past the list's padding to the palette's sides.
                   <div className="-mx-1 mt-1 mb-1">

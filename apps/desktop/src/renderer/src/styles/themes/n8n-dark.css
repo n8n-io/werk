@@ -30,7 +30,7 @@
   --color-hairline: rgb(255 255 255 / 15%);
   --color-hairline-soft: rgb(255 255 255 / 10%);
   --color-hairline-strong: rgb(255 255 255 / 20%);
-  --color-input-border: rgb(255 255 255 / 20%);
+  --color-input-border: rgb(255 255 255 / 44%);
   --color-primary: oklch(78.07% 0.136 5.02);
   --color-primary-active: oklch(68.08% 0.148 5.02);
   --color-primary-border: var(--color-primary);

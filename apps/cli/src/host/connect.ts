@@ -50,6 +50,7 @@ export interface ConnectOptions {
   local?: boolean;
   /** Private in-memory host with a temporary folder for blobs. */
   ephemeral?: boolean;
+  reviewProfile?: boolean;
   mcpConfig?: string;
   skills?: CliOptions['skills'];
   mcpWrites?: boolean;
@@ -76,6 +77,12 @@ const APP_SKILLS_DIR = fileURLToPath(
 /** The canvas kit's files, copied beside the built `loop` (scripts/build.mjs); absent from source, which reads them from the packages. */
 const KIT_DIR = fileURLToPath(new URL('kit', import.meta.url));
 
+/** The folder watcher's thread, built beside the built `loop` (scripts/build.mjs); absent from source, where the host starts its own file. */
+const WATCH_THREAD_BESIDE = new URL('dir-watch-thread.mjs', import.meta.url);
+const WATCH_THREAD = existsSync(WATCH_THREAD_BESIDE)
+  ? fileURLToPath(WATCH_THREAD_BESIDE)
+  : undefined;
+
 /** Data folders this process booted a host on: a second connect attaches to it rather than taking the lock again. */
 const booted = new Set<string>();
 let toldNoIsolation = false;
@@ -88,6 +95,7 @@ export async function connectHost({
   dataDir: flag,
   local = false,
   ephemeral = false,
+  reviewProfile,
   mcpConfig,
   skills,
   mcpWrites = false,
@@ -130,6 +138,8 @@ export async function connectHost({
       const connection = await boot(scratch, undefined, {
         mcp: run ?? 'disabled',
         appTools: false,
+        ephemeral: true,
+        reviewProfile,
         ...(skills && {globalSkills: false}),
         extraSkills: runSkills,
         local: true,
@@ -232,6 +242,7 @@ export function cliEdge(
       sandboxes: localSandboxes('auto'),
       desktop,
       appSkillsDir: APP_SKILLS_DIR,
+      ...(WATCH_THREAD && {watchThread: WATCH_THREAD}),
     },
     startMcpAfterMs: 1_000,
     ...(loadCatalog !== undefined && {loadCatalog}),
@@ -249,9 +260,14 @@ async function boot(
     notify,
     mcp,
     appTools,
+    ephemeral,
+    reviewProfile,
     globalSkills,
     extraSkills,
-  }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
+  }: Pick<
+    ConnectOptions,
+    'loadCatalog' | 'notify' | 'ephemeral' | 'reviewProfile'
+  > & {
     mcp?: HostEdge['env']['mcp'];
     appTools?: HostEdge['env']['appTools'];
     globalSkills?: HostEdge['env']['globalSkills'];
@@ -291,6 +307,8 @@ async function boot(
       edge.storage = memoryStorage();
       edge.env.mcp = mcp;
       edge.env.appTools = appTools;
+      edge.env.ephemeral = ephemeral;
+      edge.env.reviewProfile = reviewProfile;
       edge.env.globalSkills = globalSkills;
       edge.env.extraSkills = extraSkills;
       edge.startMcpAfterMs = undefined;

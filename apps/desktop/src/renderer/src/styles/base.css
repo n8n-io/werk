@@ -45,6 +45,7 @@ body {
  */
 :root {
   --floor-solid: var(--color-floor);
+  --focus-ring-width: 2px;
 }
 
 body[data-platform='darwin'] {
@@ -142,8 +143,75 @@ h3 {
 }
 
 :focus-visible {
-  outline: 3px solid var(--color-focus-ring);
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
   outline-offset: 2px;
+}
+
+/* Reveal controls that normally appear on hover when a keyboard user reaches them. */
+.opacity-0:focus-visible,
+.opacity-0:has(:focus-visible) {
+  opacity: 1 !important;
+}
+
+/* Keep the ring inside controls that touch a scroll boundary. */
+:is(
+  button,
+  a[href],
+  summary,
+  [role='button'],
+  [role='tab'],
+  [role='switch'],
+  [role='separator'],
+  [role='checkbox'],
+  [role='option'],
+  [role='menuitem'],
+  [role='menuitemradio'],
+  [role='menuitemcheckbox']
+):focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring) !important;
+  outline-offset: calc(var(--focus-ring-width) * -1) !important;
+}
+
+/* The composer shows focus on the border of the entire input area. */
+:is(
+    input:not([type='hidden']),
+    textarea,
+    select,
+    [contenteditable='plaintext-only']
+  ):focus-visible:not(
+    [data-composer-box] *,
+    .monaco-editor *,
+    .xterm *,
+    [data-base-ui-focus-guard]
+  ) {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring) !important;
+  outline-offset: 1px !important;
+}
+
+@media (forced-colors: active) {
+  :focus-visible,
+  [data-composer-box]:has([data-composer-input]:focus-visible) {
+    outline: 2px solid Highlight !important;
+  }
+
+  [aria-selected='true'],
+  [aria-pressed='true'],
+  [data-active=''] {
+    border-bottom: 2px solid Highlight !important;
+  }
+
+  [data-slot='switch'] {
+    border: 1px solid ButtonText !important;
+  }
+
+  [data-slot='switch-thumb'] {
+    background: ButtonText !important;
+  }
+
+  .animate-shimmer {
+    background-image: none !important;
+    color: CanvasText !important;
+  }
 }
 
 ::-webkit-scrollbar {
@@ -209,12 +277,21 @@ h3 {
   }
 }
 
-/* Reduced motion has to beat every component's own animation and transition, hence !important. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-  }
+/* A short duration still makes an infinite animation repeat. Stop it completely. */
+:root[data-reduced-motion],
+:root[data-reduced-motion] *,
+:root[data-reduced-motion] *::before,
+:root[data-reduced-motion] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-increased-contrast] [aria-current='page'],
+:root[data-increased-contrast] [aria-selected='true'] {
+  box-shadow: inset 0 -2px var(--color-ink);
+}
+
+:root[data-increased-contrast] ::-webkit-scrollbar-thumb {
+  background-color: var(--color-hairline);
 }

@@ -8,10 +8,11 @@ import {
   SearchIcon,
   XIcon,
 } from 'lucide-react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useId, useMemo, useRef, useState} from 'react';
 
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {ProviderAvatar} from '@/features/settings/provider-avatar';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 export type ProviderId = string;
@@ -98,6 +99,7 @@ export function ConnectStep({
   const [revealKey, setRevealKey] = useState(false);
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
+  const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
 
   const filteredProviders = useMemo(() => {
@@ -174,6 +176,15 @@ export function ConnectStep({
               value={query}
               spellCheck={false}
               aria-label="Search providers"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={filteredProviders.length > 0}
+              aria-controls={filteredProviders.length > 0 ? listId : undefined}
+              aria-activedescendant={
+                filteredProviders[clampedHighlight]
+                  ? `${listId}-${clampedHighlight}`
+                  : undefined
+              }
               placeholder="Search providers…"
               onChange={e => {
                 setQuery(e.target.value);
@@ -193,6 +204,7 @@ export function ConnectStep({
                   setHighlight(Math.max(clampedHighlight - 1, 0));
                 } else if (
                   e.key === 'Enter' &&
+                  !locked &&
                   filteredProviders[clampedHighlight]
                 ) {
                   e.preventDefault();
@@ -217,7 +229,8 @@ export function ConnectStep({
           </div>
           <div
             ref={listRef}
-            role="listbox"
+            id={listId}
+            role={filteredProviders.length > 0 ? 'listbox' : 'status'}
             aria-label="Providers"
             className="max-h-[304px] overflow-y-auto p-1.5"
           >
@@ -231,6 +244,8 @@ export function ConnectStep({
                   data-index={idx}
                   type="button"
                   role="option"
+                  tabIndex={-1}
+                  id={`${listId}-${idx}`}
                   aria-selected={selected}
                   disabled={locked}
                   onMouseEnter={() => setHighlight(idx)}
@@ -248,7 +263,7 @@ export function ConnectStep({
                     {p.detail}
                   </span>
                   {selected && (
-                    <CheckIcon className="size-3.5 shrink-0 text-primary" />
+                    <CheckIcon className="size-3.5 shrink-0 text-attention-ink" />
                   )}
                 </button>
               );
@@ -275,6 +290,8 @@ export function ConnectStep({
           {/* Segmented provider tabs */}
           <div
             role="tablist"
+            tabIndex={-1}
+            onKeyDown={moveTabFocus}
             aria-label="AI providers"
             className="mt-7 flex items-center gap-1 rounded-lg bg-surface-card p-1"
           >
@@ -286,6 +303,7 @@ export function ConnectStep({
                   key={p.id}
                   type="button"
                   role="tab"
+                  tabIndex={active ? 0 : -1}
                   aria-selected={active}
                   disabled={locked}
                   onClick={() => onPickProvider(p.id)}
@@ -391,7 +409,6 @@ export function ConnectStep({
               ) : apiKey.length > 0 ? (
                 <button
                   type="button"
-                  tabIndex={-1}
                   aria-label={revealKey ? 'Hide API key' : 'Show API key'}
                   onClick={() => setRevealKey(v => !v)}
                   className="absolute top-1/2 right-2.5 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-soft transition-colors hover:text-ink"

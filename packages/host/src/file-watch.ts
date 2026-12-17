@@ -1,6 +1,6 @@
-import {type FSWatcher, watch} from 'node:fs';
 import {join, resolve} from 'node:path';
 
+import {type DirWatch, watchDir} from './dir-watch';
 import {git} from './git/git';
 
 /** How long changes are gathered before the folders they touched are pushed. */
@@ -106,62 +106,87 @@ export function throttle(
   };
 }
 
-interface SharedRootListener {
+/**
+ * How long a folder stays watched after its last user let go of it. Opening a thread, and hiding and showing the
+ * window, stop the watches and start them again, on the same folders more often than not; each time for real would
+ * have the system set its watching up again (see `watchDir`), which adds up while its file events service is busy.
+ */
+const RELEASE_DELAY_MS = 10_000;
+
+interface SharedListener {
   onEvent(rel: string | null): void;
   onError(): void;
 }
 
-interface SharedRootEntry {
-  watcher: FSWatcher;
-  listeners: Set<SharedRootListener>;
+interface SharedEntry {
+  watcher: DirWatch;
+  listeners: Set<SharedListener>;
+  /** Closes it, once nobody has used it for `RELEASE_DELAY_MS`. */
+  closing?: NodeJS.Timeout;
 }
 
 /**
- * Shares one recursive `fs.watch` per resolved folder path across `FileWatch` and `CheckoutWatch` instances so the
- * host opens one FSEvents stream per repo root instead of two.
+ * One watch per folder, shared by the `FileWatch` and `CheckoutWatch` instances that want it, so the host opens one
+ * FSEvents stream per repo root instead of two.
  */
-const sharedRoots = new Map<string, SharedRootEntry>();
+const shared = new Map<string, SharedEntry>();
 
-function acquireRootWatch(
+/**
+ * Watches `abs`, with what's under it when `recursive`; with `ignore`, without changes inside folders so named.
+ * Returns what lets go of it. `watch` is `watchDir` everywhere but in tests.
+ */
+export function acquireWatch(
   abs: string,
-  listener: SharedRootListener,
+  recursive: boolean,
+  ignore: readonly string[] | undefined,
+  listener: SharedListener,
+  watch: typeof watchDir = watchDir,
 ): () => void {
-  const key = resolve(abs);
-  let entry = sharedRoots.get(key);
+  const dir = resolve(abs);
+  const key = [dir, recursive, ...(ignore ?? [])].join('\n');
+  let entry = shared.get(key);
 
   if (!entry) {
-    const listeners = new Set<SharedRootListener>();
-    const watcher = watch(key, {recursive: true}, (_event, rel) => {
-      for (const l of Array.from(listeners)) l.onEvent(rel);
-    });
+    const listeners = new Set<SharedListener>();
+    const created: SharedEntry = {
+      listeners,
+      watcher: watch(
+        dir,
+        {recursive, ignore},
+        rel => {
+          for (const l of Array.from(listeners)) l.onEvent(rel);
+        },
+        () => {
+          if (shared.get(key) === created) shared.delete(key);
+          clearTimeout(created.closing);
+          for (const l of Array.from(listeners)) l.onError();
+          listeners.clear();
+        },
+      ),
+    };
 
-    entry = {watcher, listeners};
-    const created = entry;
-
-    watcher.on('error', () => {
-      if (sharedRoots.get(key) === created) sharedRoots.delete(key);
-      watcher.close();
-      for (const l of Array.from(listeners)) l.onError();
-      listeners.clear();
-    });
-
-    sharedRoots.set(key, entry);
+    entry = created;
+    shared.set(key, entry);
   }
 
-  entry.listeners.add(listener);
+  const held = entry;
+  clearTimeout(held.closing);
+  held.closing = undefined;
+  held.listeners.add(listener);
   let released = false;
 
   return () => {
     if (released) return;
     released = true;
-    const current = sharedRoots.get(key);
-    if (!current) return;
-    current.listeners.delete(listener);
+    held.listeners.delete(listener);
+    if (held.listeners.size > 0 || shared.get(key) !== held) return;
 
-    if (current.listeners.size === 0) {
-      sharedRoots.delete(key);
-      current.watcher.close();
-    }
+    held.closing = setTimeout(() => {
+      shared.delete(key);
+      held.watcher.close();
+    }, RELEASE_DELAY_MS);
+
+    held.closing.unref();
   };
 }
 
@@ -188,7 +213,7 @@ export class FileWatch {
     try {
       for (const {name, abs} of roots)
         this.releases.push(
-          acquireRootWatch(abs, {
+          acquireWatch(abs, true, [...IGNORED_SEGMENTS], {
             onEvent: rel => {
               if (rel && isIgnoredChange(rel)) return;
               batch.add(parentDir(name, rel ?? ''));
@@ -241,7 +266,7 @@ export class CheckoutWatch {
     () => {},
   );
 
-  private watchers: FSWatcher[] = [];
+  private releases: (() => void)[] = [];
   /** Bumped by stop, so a start still finding its git folders watches nothing after it. */
   private generation = 0;
 
@@ -267,8 +292,8 @@ export class CheckoutWatch {
     this.generation++;
     this.files.stop();
     this.changed.cancel();
-    for (const w of this.watchers) w.close();
-    this.watchers = [];
+    for (const release of this.releases) release();
+    this.releases = [];
   }
 
   private watch(
@@ -276,13 +301,15 @@ export class CheckoutWatch {
     recursive: boolean,
     wanted: (name: string | null) => boolean,
   ): void {
-    const w = watch(dir, {recursive}, (_event, name) => {
-      if (wanted(name)) this.changed.call();
-    });
-
-    // A git folder that goes away, e.g. a removed worktree's, just stops being watched.
-    w.on('error', () => w.close());
-    this.watchers.push(w);
+    this.releases.push(
+      acquireWatch(dir, recursive, undefined, {
+        onEvent: name => {
+          if (wanted(name)) this.changed.call();
+        },
+        // A git folder that goes away, e.g. a removed worktree's, just stops being watched.
+        onError: () => {},
+      }),
+    );
   }
 }
 

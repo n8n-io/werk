@@ -85,26 +85,36 @@ It is not a log: nothing about what happened or what was learned, which belongs 
 - Keep it short: one line per part and per command
 - Stay within the working-set token budget (~1% of the context window, typically a few hundred to ~2,000 tokens); if it approaches the limit, tighten wording and collapse completed subtasks instead of dropping open items`;
 
-const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wants errors logged, not thrown, in the sync job". Bad: "User stated a preference"
+function guidelines(canReadHistory: boolean): string {
+  const toolDetails = canReadHistory
+    ? 'When a tool input or result is clipped (`[clipped, N chars total]`) or holds large raw details you summarize, preserve its `(turn N, toolCallId <id>)` reference so the agent can fetch the full output with `read_history`'
+    : 'The agent cannot retrieve earlier tool calls. Keep the key details of tool inputs and results inline, and note when a result was clipped';
+
+  const source = canReadHistory
+    ? 'the file path or `(turn N, toolCallId <id>)` for the full text'
+    : 'the file path and line numbers when available';
+
+  return `- Be specific enough for the agent to act on. Good: "User wants errors logged, not thrown, in the sync job". Bad: "User stated a preference"
 - Add 1 to 5 observations per exchange; use terse, dense language
 - Don't repeat what's already observed. Group repeated similar actions (reads, searches) under one parent with sub-bullets for new results
 - If the new messages only re-read or re-check what's already in the previous observations with no new findings, edits, commands, errors or user input, write <observations></observations> instead of logging "continued re-reading" or "no new findings" filler (still update <current-task> and <suggested-response>)
 - When the agent calls tools, observe what was called, why, and what was learned; keep file paths, line numbers, symbols, commands and their outcomes
-- When a tool input or result is clipped (\`[clipped, N chars total]\`) or holds large raw details you summarize, preserve its \`(turn N, toolCallId <id>)\` reference so the agent can fetch the full output with \`read_history\`
+- ${toolDetails}
 - Keep exact identifiers: file paths, function names, error messages, ids, versions, numbers
 - Capture the user's words closely: short messages near-verbatim, long ones summarized with key quotes. The user's statements are authoritative
 - When something changes or replaces an earlier state, say so: "Switched the cache to Redis (replacing the in-memory map)"
 - If the agent gave a detailed answer, observe its content so it could be given again
-- Never copy large file contents, diffs, prompts or long prose verbatim into observations: summarize what changed or was answered (key decisions, sections, symbols) and point to the file path or \`(turn N, toolCallId <id>)\` for the full text
+- Never copy large file contents, diffs, prompts or long prose verbatim into observations: summarize what changed or was answered (key decisions, sections, symbols) and point to ${source}
 - Make ✅ observations say exactly what is now done; prefer concrete outcomes over progress summaries
 - Start each observation with a priority emoji (🔴, 🟡, 🟢) or ✅`;
+}
 
-function buildObserverSystem(includeDurable: boolean): string {
+function buildObserverSystem(includeDurable: boolean, rules: string): string {
   return sections(
     'You are the memory of an AI coding agent. Your observations will be the ONLY information the agent has about earlier parts of this conversation with the user: anything you leave out is forgotten.',
     'Extract observations that will help the agent continue the work.',
     `=== OUTPUT FORMAT ===\n\nYour output MUST use these XML tags.\n\n${OUTPUT_FORMAT}`,
-    `=== GUIDELINES ===\n\n${GUIDELINES}`,
+    `=== GUIDELINES ===\n\n${rules}`,
     includeDurable && `${DURABLE_GUIDELINES}\n\n${DURABLE_FORMAT}`,
     `${WORKING_SET_GUIDELINES}\n\n${WORKING_SET_FORMAT}`,
     "Remember: these observations are the agent's ONLY memory of this conversation. Make them count.",
@@ -112,12 +122,8 @@ function buildObserverSystem(includeDurable: boolean): string {
   );
 }
 
-export const OBSERVER_SYSTEM = buildObserverSystem(true);
-
-/** Leaner Observer system prompt for blocking/emergency mid-turn compactions that skip durable fact extraction. */
-export const OBSERVER_SYSTEM_NO_DURABLE = buildObserverSystem(false);
-
-export const REFLECTOR_SYSTEM = `You are the memory of an AI coding agent, in your reflective role. Another part of you, the observer, writes observations of the conversation with these instructions:
+function buildReflectorSystem(rules: string): string {
+  return `You are the memory of an AI coding agent, in your reflective role. Another part of you, the observer, writes observations of the conversation with these instructions:
 
 <observer-instructions>
 === OUTPUT FORMAT ===
@@ -126,7 +132,7 @@ ${OUTPUT_FORMAT}
 
 === GUIDELINES ===
 
-${GUIDELINES}
+${rules}
 </observer-instructions>
 
 The observations have grown too long. Rewrite them: re-organize and streamline them, merge duplicates and related items, and draw connections and conclusions. Think about what the goal at hand is, whether the work got off track, and how to get back on track.
@@ -135,6 +141,22 @@ IMPORTANT: your reflection becomes the ENTIRE memory. Anything you leave out is 
 - Keep every concrete fact: file paths, symbols, commands, errors, decisions, the user's requests and words, dates and times. Merge duplicates, but never drop specifics
 - Condense older, completed work more aggressively than recent work
 - Keep the same output format, including <current-task> and <suggested-response>`;
+}
+
+const threadRules = guidelines(true);
+export const OBSERVER_SYSTEM = buildObserverSystem(true, threadRules);
+export const OBSERVER_SYSTEM_NO_DURABLE = buildObserverSystem(
+  false,
+  threadRules,
+);
+export const REFLECTOR_SYSTEM = buildReflectorSystem(threadRules);
+
+// Subagents cannot look up old tool results, even after the Reflector rewrites their notes.
+const childRules = guidelines(false);
+export const CHILD_SYSTEMS = {
+  observer: buildObserverSystem(false, childRules),
+  reflector: buildReflectorSystem(childRules),
+};
 
 /**
  * The Observer's request: the memory so far, then the new messages, then the task. All in one message, with the task

@@ -59,6 +59,7 @@ import {StackIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 /** Fixed hues, like Linear's, so a project keeps its color across themes. */
@@ -556,6 +557,7 @@ export function ProjectIconPicker({
         <ProjectTile icon={value ?? undefined} size={32} />
       </PopoverTrigger>
       <PopoverContent
+        aria-label="Workspace icon"
         align="start"
         sideOffset={8}
         className="w-[332px] gap-0 p-0"
@@ -563,12 +565,15 @@ export function ProjectIconPicker({
         <div className="flex flex-col gap-3 p-3">
           <div
             role="tablist"
+            tabIndex={-1}
+            onKeyDown={moveTabFocus}
             aria-label="Icon type"
             className="flex items-center gap-1 rounded-lg bg-floor p-1"
           >
             <button
               type="button"
               role="tab"
+              tabIndex={tab === 'icon' ? 0 : -1}
               aria-selected={tab === 'icon'}
               onClick={() => setTab('icon')}
               className={cn(
@@ -584,6 +589,7 @@ export function ProjectIconPicker({
             <button
               type="button"
               role="tab"
+              tabIndex={tab === 'image' ? 0 : -1}
               aria-selected={tab === 'image'}
               onClick={() => setTab('image')}
               className={cn(

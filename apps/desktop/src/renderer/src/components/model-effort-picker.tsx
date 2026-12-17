@@ -225,7 +225,7 @@ export function ModelEffortPicker({
             'min-w-0 max-w-full px-1.5 text-[0.75rem] font-normal',
             className,
           )}
-          aria-label="Model"
+          aria-label={`Model ${triggerLabel}`}
           onClick={() => setSheetOpen(true)}
         >
           {model?.reasoning && level && (
@@ -234,7 +234,7 @@ export function ModelEffortPicker({
           {fast && model?.supportsFast && (
             <ZapIcon
               size={11}
-              className="shrink-0 text-primary"
+              className="shrink-0 text-attention-ink"
               aria-label="Fast mode"
             />
           )}
@@ -262,6 +262,7 @@ export function ModelEffortPicker({
                         <button
                           key={l}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => pick(modelId, model, l)}
                           className={cn(
                             'rounded-md border px-2.5 py-1 type-caption font-medium transition-colors',
@@ -376,7 +377,7 @@ export function ModelEffortPicker({
                     'max-w-64 px-1.5 text-[0.75rem] font-normal',
                     className,
                   )}
-                  aria-label="Model"
+                  aria-label={`Model ${triggerLabel}`}
                 />
               }
             />
@@ -388,7 +389,7 @@ export function ModelEffortPicker({
           {fast && model?.supportsFast && (
             <ZapIcon
               size={11}
-              className="shrink-0 text-primary"
+              className="shrink-0 text-attention-ink"
               aria-label="Fast mode"
             />
           )}
@@ -398,6 +399,7 @@ export function ModelEffortPicker({
         <TooltipContent>Model</TooltipContent>
       </Tooltip>
       <PopoverContent
+        aria-label="Model and reasoning"
         align={align}
         side="top"
         sideOffset={6}
@@ -481,6 +483,7 @@ export function ModelEffortPicker({
                               }}
                             >
                               <CommandItem
+                                aria-pressed={chosen}
                                 active={at === active}
                                 className={cn(
                                   'min-w-0 flex-1',
@@ -492,7 +495,7 @@ export function ModelEffortPicker({
                                   {r.label}
                                 </span>
                                 {chosen && (
-                                  <CheckIcon className="text-primary!" />
+                                  <CheckIcon className="text-attention-ink!" />
                                 )}
                                 {r.model && (
                                   <CommandMeta className="pl-2">

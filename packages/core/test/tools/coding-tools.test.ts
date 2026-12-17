@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -108,6 +108,27 @@ test('search supports literal (-F), files_only (-l), context (-C), max_results, 
   assert.equal(longLine.ok, true);
   assert.ok(longLine.output.includes('minified.js:1:'));
   assert.ok(longLine.output.includes('omitted'));
+});
+
+test('search clamps integer context, excludes context lines from match count, and honors an exact match limit', async t => {
+  const input = {pattern: 'hit', context: 30};
+  assert.ok(search.spec.parse(input).ok);
+  for (const context of [-1, 1.5, 25.5])
+    assert.ok(!search.spec.parse({...input, context}).ok);
+
+  const root = mkdtempSync(path.join(tmpdir(), 'rokura-search-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  writeFileSync(
+    path.join(root, 'sample'),
+    'hit\n'.repeat(31) + 'after:42: detail\n'.repeat(21),
+  );
+
+  const context = ctx(new LocalSandbox({root, isolation: 'none'}));
+  const result = await search.run({...input, max_results: 31}, context);
+  assert.match(result.output, /^\[Clamped context from 30 to 20\.\]\n/);
+  assert.match(result.output, /sample:31:hit/);
+  assert.match(result.output, /sample-51-after:42: detail$/);
+  assert.doesNotMatch(result.output, /Truncated/);
 });
 
 test('edit_file and multi_edit report 1-based line numbers on multi-match and nearest-line hints on mismatch', async () => {

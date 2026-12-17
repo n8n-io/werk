@@ -9,15 +9,20 @@ import {
   useState,
   useLayoutEffect,
 } from 'react';
-import {createPortal} from 'react-dom';
 
 import {
   AttachmentChip,
   type AttachmentView,
 } from '@/components/attachment-chip';
 import {BOT_GUTTER, COLUMN_GUTTER} from '@/components/bot-row';
-import {ArrowUpIcon, PaperclipIcon, StopIcon} from '@/components/icons';
+import {
+  ArrowUpIcon,
+  PaperclipIcon,
+  SpinnerIcon,
+  StopIcon,
+} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {Dialog, DialogContent} from '@/components/ui/dialog';
 import type {MentionScope} from '@/features/mentions';
 import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -452,7 +457,9 @@ export function Composer({
                 ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
                 : queueing
                   ? mode.placeholder
-                  : placeholder)
+                  : sending
+                    ? 'Starting…'
+                    : placeholder)
       }
       onChange={onInputChange}
       onSubmit={submit}
@@ -528,7 +535,8 @@ export function Composer({
                   : `Send (${submitShortcut})`
             }
           >
-            <ArrowUpIcon />
+            {/* Sent, and no turn runs yet: the thread, and the worktree it may start in, are being made. */}
+            {sending && !canSend ? <SpinnerIcon size={13} /> : <ArrowUpIcon />}
           </Button>
         )}
         {(running || sending) && (
@@ -545,51 +553,50 @@ export function Composer({
     </div>
   );
 
-  const focusSheet =
-    focused && !disabled && typeof document !== 'undefined'
-      ? createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Focus prompt editor"
-            className="fixed inset-0 z-40 flex animate-in items-center justify-center bg-canvas/80 p-8 duration-150 fade-in-0 backdrop-blur-md max-md:p-3"
-            onMouseDown={e => {
-              if (e.target === e.currentTarget) setFocused(false);
-            }}
-          >
-            <div className="relative flex h-[min(80vh,720px)] w-[min(92vw,820px)] animate-in flex-col overflow-hidden rounded-[20px] border border-hairline bg-surface pt-5 pr-5 pb-3.5 pl-6 shadow-(--shadow-lg) duration-150 zoom-in-98 max-md:h-[85dvh] max-md:w-full max-md:pt-4 max-md:pr-4 max-md:pb-3 max-md:pl-4">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="absolute top-3 right-3 z-10 rounded-full text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
-                onMouseDown={e => e.preventDefault()}
-                onClick={() => setFocused(false)}
-                title="Exit focus mode (Esc)"
-                aria-label="Exit focus mode"
-              >
-                <Minimize2Icon className="size-3.5" />
-              </Button>
-              <div className="flex min-h-0 flex-1 flex-col gap-2 pr-8 pb-2">
-                {tray}
-                {attachmentStrip}
-                {inputElement(true)}
-              </div>
-              <div className="shrink-0 pt-2">{toolbar}</div>
-            </div>
-          </div>,
-          document.body,
-        )
-      : null;
+  const focusSheet = focused && (
+    <Dialog open onOpenChange={setFocused}>
+      <DialogContent
+        aria-label="Focus prompt editor"
+        showCloseButton={false}
+        initialFocus={() =>
+          document.querySelector<HTMLElement>(
+            '[role="dialog"] [data-composer-input]',
+          )
+        }
+        overlayClassName="bg-canvas/80 backdrop-blur-md"
+        className="flex h-[min(80vh,720px)] w-[min(92vw,820px)] flex-col overflow-hidden rounded-[20px] pt-5 pr-5 pb-3.5 pl-6 sm:max-w-none max-md:h-[85dvh] max-md:w-full max-md:pt-4 max-md:pr-4 max-md:pb-3 max-md:pl-4"
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="absolute top-3 right-3 z-10 rounded-full text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
+          onMouseDown={e => e.preventDefault()}
+          onClick={() => setFocused(false)}
+          title="Exit focus mode (Esc)"
+          aria-label="Exit focus mode"
+        >
+          <Minimize2Icon className="size-3.5" />
+        </Button>
+        <div className="flex min-h-0 flex-1 flex-col gap-2 pr-8 pb-2">
+          {tray}
+          {attachmentStrip}
+          {inputElement(true)}
+        </div>
+        <div className="shrink-0 pt-2">{toolbar}</div>
+      </DialogContent>
+    </Dialog>
+  );
 
   return (
     <>
       <Stack {...(docked ? {bot} : {className: 'flex flex-col gap-2.5'})}>
         {above}
         <div
+          data-composer-box=""
           className={cn(
             // Relative so it sits over anything above that tucks under its top edge, like the changes bar.
-            'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 max-md:pt-2.5 max-md:pr-2.5 max-md:pb-2 max-md:pl-3 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30',
+            'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 max-md:pt-2.5 max-md:pr-2.5 max-md:pb-2 max-md:pl-3 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus-visible]:border-focus-ring',
             disabled && 'bg-surface-soft shadow-none',
           )}
         >

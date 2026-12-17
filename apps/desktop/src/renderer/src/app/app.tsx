@@ -197,7 +197,7 @@ import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {focusComposerIn, paneContentOf} from '@/lib/focus';
-import {useLatest} from '@/lib/hooks';
+import {useLatest, useStableCallback} from '@/lib/hooks';
 import {
   host,
   local as localApi,
@@ -243,6 +243,7 @@ import {
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
 import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
+import {shareStructure} from './share-structure';
 import {type TabSlot, ThreadTabDeck} from './thread-tab-deck';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
@@ -423,12 +424,10 @@ export function App() {
   const [isSidebarOpen, toggleSidebarIn] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
   const railNames = useRailNames();
-  const windowWidth = useWindowWidth();
   const railWidth = railNames ? 72 : 56;
-  const sidebarDrawnWidth = fitSidebarWidth(
-    sidebarWidth.width,
-    windowWidth,
-    railWidth,
+  // Read from the window as fitted, so a resize re-renders the app only while it narrows the sidebar.
+  const sidebarDrawnWidth = useWindowWidth(windowWidth =>
+    fitSidebarWidth(sidebarWidth.width, windowWidth, railWidth),
   );
 
   // The editor-style panel on the page's right: the project's files, agent sessions, source control, checks and ports.
@@ -460,9 +459,8 @@ export function App() {
 
   const panelHeight = usePanelHeight();
   // The page under the window bar (h-10) and above the card's bottom margin (mb-2).
-  const panelDrawnHeight = fitPanelHeight(
-    panelHeight.width,
-    useWindowHeight() - 48,
+  const panelDrawnHeight = useWindowHeight(windowHeight =>
+    fitPanelHeight(panelHeight.width, windowHeight - 48),
   );
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
@@ -588,6 +586,58 @@ export function App() {
 
   const allBotPeers = useMemo(() => botPeers(botsView), [botsView]);
   const botProjectIds = useBotProjectIds(botsView);
+  // Bots' places and conversations live under Bots, not in the project lists. Kept from one render to the next, so the
+  // sidebar's lists re-render when the workspace changes and not with every update of the transcript.
+  const listed = useMemo(
+    () =>
+      !workspace || botProjectIds.size === 0
+        ? workspace
+        : {
+            ...workspace,
+            projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
+            threads: workspace.threads.filter(
+              t => !botProjectIds.has(t.projectId),
+            ),
+          },
+    [workspace, botProjectIds],
+  );
+
+  // While a page covers the thread (Bots, Usage, the new project form), the sidebar shows no thread or project as open.
+  const listedCovered = useMemo(
+    () =>
+      listed && {
+        ...listed,
+        activeProjectId: null,
+        activeThreadId: null,
+        overview: false,
+        board: false,
+      },
+    [listed],
+  );
+
+  // Each project's threads, for the dot on its rail icon, and the bots' own. Reviews live inside the thread they
+  // review, and a bot's own threads in its conversation. Made again only when the threads change, so the rail and the
+  // Bots section keep theirs from one render to the next.
+  const threadLists = useMemo(() => {
+    const byProject = new Map<string, ThreadSummary[]>();
+    const ofBots: ThreadSummary[] = [];
+
+    for (const t of workspace?.threads ?? []) {
+      if (t.archivedAt || t.reviewOf || t.privateTo) continue;
+
+      if (botProjectIds.has(t.projectId)) {
+        ofBots.push(t);
+        continue;
+      }
+
+      const list = byProject.get(t.projectId);
+      if (list) list.push(t);
+      else byProject.set(t.projectId, [t]);
+    }
+
+    return {threadsByProject: byProject, botThreads: ofBots};
+  }, [workspace?.threads, botProjectIds]);
+
   const draftPlace = useMemo(
     () =>
       session?.projectId && !session.threadId
@@ -625,7 +675,9 @@ export function App() {
 
       return sendMessage(...args);
     },
-    [session, blankKey, sendMessage],
+    // By the thread and not the whole session: that one is made again with each model call (its spend), and every
+    // tool row and file link of the transcript reads what this is part of.
+    [session?.threadId, blankKey, sendMessage],
   );
 
   /** Sends a prompt to the agent, or always queues it behind the running turn (never steering or interrupting). */
@@ -835,9 +887,10 @@ export function App() {
     [newArtifactSplit, pickingNew, tabs.order],
   );
 
+  const goneTab = tabs.gone;
   const tabGoneWithNew = useCallback(
-    (id: string) => id === NEW_ARTIFACT_TAB || tabs.gone(id),
-    [tabs],
+    (id: string) => id === NEW_ARTIFACT_TAB || goneTab(id),
+    [goneTab],
   );
 
   // The thread area's panes: the chat and the tabs can sit side by side or stacked, each pane with its own strip. The
@@ -1088,10 +1141,13 @@ export function App() {
     ],
   );
 
+  // A subagent that edited a file changes its item with each later tool call, to the same list of changes: that keeps
+  // the list the panel and the changes bar already drew from.
   const allChanges = useItemsDerived(
     transcript.items,
     touchesFiles,
     fileChanges,
+    shareStructure,
   );
 
   // Open files check whether they changed under them each time the agent edits a file, and when a turn ends (a
@@ -1579,6 +1635,11 @@ export function App() {
 
   const localPlace = cloudHere ? null : place;
   const projectWorktrees = currentProject?.worktrees ?? EMPTY_WORKTREES;
+  // With one identity, or the panel's memoized contents would be made again on every render; it calls the function
+  // this render defines further down.
+  const onOpenConflicts = useStableCallback((target: Place) =>
+    openConflicts(target),
+  );
 
   const {panelContents, rightPanelHeader, rightPanelTabs} = useRightPanel({
     explorerKey,
@@ -1620,7 +1681,7 @@ export function App() {
     onOpenDiffFile,
     onViewAllChanges,
     onAskAgentText,
-    onOpenConflicts: target => openConflicts(target),
+    onOpenConflicts,
     onOpenPortUrl,
     scheduleThreadId: scheduleThread?.id ?? null,
     scheduleThreadStatus: scheduleThread?.status,
@@ -1662,34 +1723,15 @@ export function App() {
   // The Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
 
-  // While a page covers the thread (Bots, Usage, the new project form), the sidebar shows no thread or
-  // project as open.
-  // Bots' places and conversations live under Bots, not in the project lists.
-  const listedWorkspace =
-    botProjectIds.size === 0
-      ? workspace
-      : {
-          ...workspace,
-          projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
-          threads: workspace.threads.filter(
-            t => !botProjectIds.has(t.projectId),
-          ),
-        };
-
+  const listedWorkspace = listed ?? workspace;
   const activeIsBot = Boolean(
     workspace.activeProjectId && botProjectIds.has(workspace.activeProjectId),
   );
 
   const sidebarWorkspace =
-    hubPage || showingUsage || editingProject === null || activeIsBot
-      ? {
-          ...listedWorkspace,
-          activeProjectId: null,
-          activeThreadId: null,
-          overview: false,
-          board: false,
-        }
-      : listedWorkspace;
+    (hubPage || showingUsage || editingProject === null || activeIsBot
+      ? listedCovered
+      : listed) ?? workspace;
 
   // The conflicts page belongs to one checkout, and shows while that checkout is in view.
   const conflictsOpen =
@@ -1784,24 +1826,7 @@ export function App() {
     return hasItems ? 'transcript' : 'new-thread';
   })();
 
-  // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review, and a bot's own
-  // threads in its conversation.
-  const threadsByProject = new Map<string, ThreadSummary[]>();
-
-  const botThreads: ThreadSummary[] = [];
-
-  for (const t of workspace.threads) {
-    if (t.archivedAt || t.reviewOf || t.privateTo) continue;
-
-    if (botProjectIds.has(t.projectId)) {
-      botThreads.push(t);
-      continue;
-    }
-
-    const list = threadsByProject.get(t.projectId);
-    if (list) list.push(t);
-    else threadsByProject.set(t.projectId, [t]);
-  }
+  const {threadsByProject, botThreads} = threadLists;
 
   // The bot whose conversation is open, if one is.
   const openBotOf =
@@ -3443,7 +3468,14 @@ export function App() {
   };
 
   const mainColumn = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <main
+      id="main-content"
+      onBlur={event => {
+        if (event.target === event.currentTarget)
+          event.currentTarget.removeAttribute('tabindex');
+      }}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       {/* Over every pane, whichever tab is in front: it's about the thread, not the conversation's box. */}
       {isArchived &&
         thread &&
@@ -3495,8 +3527,12 @@ export function App() {
               className="pointer-events-none absolute inset-0"
             />
             <BackdropHostContext.Provider value={backdropHost}>
-              {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- Delegated anchor clicks include keyboard activation; main itself isn't interactive. */}
-              <main
+              {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- Delegated anchor clicks include keyboard activation; The page itself is not interactive. */}
+              <div
+                role="region"
+                aria-label={
+                  mainKind === 'transcript' ? 'Conversation' : 'Page content'
+                }
                 ref={pageRef}
                 onClick={event => {
                   if (mainKind !== 'transcript' || !local) return;
@@ -3565,7 +3601,7 @@ export function App() {
                   rewind={rewind}
                   nav={mainNav}
                 />
-              </main>
+              </div>
             </BackdropHostContext.Provider>
 
             {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
@@ -3686,7 +3722,7 @@ export function App() {
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 
   const hubTitle = hubPage
@@ -3827,6 +3863,18 @@ export function App() {
                   } as CSSProperties
                 }
               >
+                <button
+                  type="button"
+                  className="sr-only focus:fixed focus:top-2 focus:left-1/2 focus:z-50 focus:m-0 focus:h-auto focus:w-auto focus:overflow-visible focus:rounded-md bg-surface focus:px-4 focus:py-2 focus:text-ink focus:[clip:auto] focus:[clip-path:none] [-webkit-app-region:no-drag]"
+                  onClick={() => {
+                    const main = document.getElementById('main-content');
+                    if (!main) return;
+                    main.tabIndex = -1;
+                    main.focus();
+                  }}
+                >
+                  Skip to main content
+                </button>
                 <WindowBar
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
@@ -3990,7 +4038,8 @@ export function App() {
                   />
                   {/* Stays mounted so state like scroll position is kept; hidden snaps immediately without animating width,
           avoiding per-frame layout reflows across the main pane and its ResizeObservers. */}
-                  <div
+                  <aside
+                    aria-label="Sidebar"
                     className="relative mb-2 w-(--sidebar-width) shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] group-data-[sidebar=hidden]/app:hidden"
                     inert={!columnShown}
                   >
@@ -4125,7 +4174,7 @@ export function App() {
                       ref={setArtifactSidebarHost}
                       className="absolute inset-0 z-10 empty:hidden"
                     />
-                  </div>
+                  </aside>
 
                   {/* The background shorthand also overrides any image layers a theme gives [data-chrome]. With the
           sidebar hidden the page is the whole card, so its left corners round too. */}

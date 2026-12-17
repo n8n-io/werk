@@ -30,7 +30,7 @@ export const menuCheckableClass = "pr-8";
 
 /** The check on the right of a chosen row, in the accent. */
 export const menuCheckClass =
-  "pointer-events-none absolute right-2 flex items-center justify-center [&_svg]:text-primary! [&_svg]:size-3.5";
+  "pointer-events-none absolute right-2 flex items-center justify-center [&_svg]:text-attention-ink! [&_svg]:size-3.5";
 
 /** A quiet section heading, e.g. "Branches". */
 export const menuLabelClass =

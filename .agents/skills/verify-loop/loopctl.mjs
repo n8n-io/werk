@@ -57,6 +57,7 @@ const HELP = {
   snapshot:
     '[--interactive] [--root role:name]  accessibility tree as role "name" [ref] lines',
   screenshot: '[label]  PNG of the window',
+  a11y: '[label] [--check]  scan the window with axe. Use --check to fail on violations',
   find: '<role> [name|/re/]  matches with refs and boxes',
   eval: '<js>  run in the renderer (setup/read only, never proof of an action)',
   call: '<method> [json-args-array]  window.n8nLoop[method](...args) (setup/read only)',
@@ -285,6 +286,32 @@ const commands = {
       }
 
       return ok({lines, ...(file ? {file} : {})});
+    }),
+
+  a11y: ({positionals, flags, task}) =>
+    withPage(async cdp => {
+      const {scanAccessibility} =
+        await import('../../../scripts/accessibility.mjs');
+
+      const report = await scanAccessibility(cdp);
+      const file = task && nextFile(task, positionals[0] ?? 'a11y', 'json');
+      if (file) writeFileSync(file, JSON.stringify(report, null, 2) + '\n');
+      const summary = {
+        version: report.version,
+        passed: report.passed.length,
+        violations: report.violations.map(rule => ({
+          id: rule.id,
+          nodes: rule.nodes.length,
+        })),
+        incomplete: report.incomplete.map(rule => rule.id),
+        animations: report.animations.length,
+        ...(file ? {file} : {}),
+      };
+
+      if (flags.check && report.violations.length)
+        throw new LoopctlError('Accessibility violations found', summary);
+
+      return ok(summary);
     }),
 
   screenshot: ({positionals, task}) =>

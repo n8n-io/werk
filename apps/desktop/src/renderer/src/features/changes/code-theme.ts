@@ -1,3 +1,8 @@
+import {
+  reducedMotion,
+  subscribeAccessibility,
+  screenReaderEnabled,
+} from '@/lib/accessibility';
 // Monaco's look, built from the same theme tokens as the transcript's code blocks (syntax.css) and the terminal,
 // so a file reads the same wherever it's shown.
 import {codeFont, cssColor} from '@/lib/code-style';
@@ -72,11 +77,28 @@ function defineCodeTheme(): void {
 /** The theme and type every Monaco editor in the app uses. */
 export function codeEditorOptions(): Pick<
   monaco.editor.IStandaloneEditorConstructionOptions,
-  'theme' | 'fontFamily' | 'fontSize' | 'lineHeight'
+  | 'theme'
+  | 'fontFamily'
+  | 'fontSize'
+  | 'lineHeight'
+  | 'cursorBlinking'
+  | 'accessibilitySupport'
 > {
   if (!defined) {
     defineCodeTheme();
     defined = true;
+    subscribeAccessibility(() => {
+      defineCodeTheme();
+      monaco.editor.setTheme(CODE_THEME);
+
+      for (const editor of monaco.editor.getEditors()) {
+        editor.updateOptions({
+          accessibilitySupport: screenReaderEnabled() ? 'on' : 'auto',
+          cursorBlinking: reducedMotion() ? 'solid' : 'blink',
+        });
+      }
+    });
+
     subscribeTheme(() => {
       defineCodeTheme();
       monaco.editor.setTheme(CODE_THEME);
@@ -87,6 +109,8 @@ export function codeEditorOptions(): Pick<
 
   return {
     theme: CODE_THEME,
+    accessibilitySupport: screenReaderEnabled() ? 'on' : 'auto',
+    cursorBlinking: reducedMotion() ? 'solid' : 'blink',
     fontFamily: font.family,
     fontSize: font.size,
     lineHeight: font.lineHeight,

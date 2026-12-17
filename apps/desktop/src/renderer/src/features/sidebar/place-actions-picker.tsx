@@ -157,6 +157,7 @@ export function PlaceActionsPicker({
         </PopoverTrigger>
       )}
       <PopoverContent
+        aria-label="Workspace actions"
         align={align}
         side={side}
         sideOffset={4}

@@ -4,13 +4,14 @@ import {type ReactElement, type ReactNode, useContext} from 'react';
 import {BOT_ROW} from '@/components/bot-row';
 import {ThreadsContext} from '@/features/threads/threads-context';
 import {host} from '@/lib/host';
+import {flash} from '@/lib/motion';
 import {cn} from '@/lib/utils';
 
 import {BotAskCard} from './bot-ask-card';
 import {type BotPeer, BotPeersContext} from './bot-peers-context';
 import type {ToolItem} from './group-items';
 import {answerIn, useOtherThread} from './other-thread';
-import {flash, revealIn, useRevealTarget} from './reveal';
+import {revealIn, useRevealTarget} from './reveal';
 import {UserMessageText} from './user-message-text';
 
 function usePeer(by: {id?: string; name?: string}): BotPeer | undefined {

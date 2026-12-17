@@ -2,6 +2,7 @@ import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon, LaptopIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 import {sideNeed} from './thread-needs';
@@ -23,6 +24,8 @@ export function MachineSwitch({
   return (
     <span
       role="tablist"
+      tabIndex={-1}
+      onKeyDown={moveTabFocus}
       aria-label="Machine"
       className="inline-flex shrink-0 items-center gap-0.5 rounded-(--radius-xs) bg-hairline-soft/60 p-0.5"
     >
@@ -45,6 +48,7 @@ export function MachineSwitch({
             key={side}
             type="button"
             role="tab"
+            tabIndex={on ? 0 : -1}
             aria-selected={on}
             title={need ? `Show ${name}: ${need.text}` : `Show ${name}`}
             aria-label={need ? `${name}, ${need.text}` : name}

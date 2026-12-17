@@ -175,19 +175,23 @@ export async function skillsForSession(
   const approvalSetKey = (ctx: RunContext, approvalKey: string) =>
     `${ctx.approvalScope ?? ''}\0${approvalKey}`;
 
+  const required = (extraSkills ?? [])
+    .filter(s => s.required)
+    .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`);
+
   const body = [
     `The context lists skills for specific tasks. Unless a skill is explicitly required, use it only when the current task clearly matches its purpose and its instructions would materially help. Shared keywords alone aren't enough. If unsure, proceed without it.`,
     `Reuse skill instructions already in context. Otherwise, call ${LOAD_SKILL} with the skill's name before starting the relevant work and follow its instructions.`,
-    ...(extraSkills ?? [])
-      .filter(s => s.required)
-      .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`),
     ...(learned ? [LEARNED_BODY] : []),
   ].join('\n');
+
+  const context = () =>
+    [...required, renderList(byName, remoteByName)].filter(Boolean).join('\n');
 
   const refreshContext = async () => {
     ({local: byName, remote: remoteByName} = await scanAll());
 
-    return renderList(byName, remoteByName);
+    return context();
   };
 
   const loadSkill = toolFromDef({
@@ -419,7 +423,7 @@ export async function skillsForSession(
         slot: 'skills',
         title: 'Skills',
         body,
-        context: renderList(byName, remoteByName),
+        context: context(),
         refreshContext,
       },
     ],

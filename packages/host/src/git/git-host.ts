@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
@@ -32,24 +33,47 @@ const gitEnv = (
 
 /** Caps concurrent local `git` child processes so a multi-hook refresh burst cannot saturate CPU/I/O on large repos. */
 export const MAX_CONCURRENT_GIT = 8;
+/** Extra slots reserved for user-initiated git operations so background status/commit polling cannot starve them. */
+const HIGH_PRIORITY_EXTRA = 2;
+const gitPriority = new AsyncLocalStorage<'high' | 'normal'>();
+
+/** Runs `work` with interactive git priority (reserved slots + queued ahead of background git calls). */
+export function withGitPriority<T>(
+  priority: 'high' | 'normal',
+  work: () => Promise<T>,
+): Promise<T> {
+  return gitPriority.run(priority, work);
+}
+
 let activeGit = 0;
-const gitWaiters: (() => void)[] = [];
+const highGitWaiters: (() => void)[] = [];
+const normalGitWaiters: (() => void)[] = [];
 
 export async function withGitSlot<T>(work: () => Promise<T>): Promise<T> {
-  if (activeGit < MAX_CONCURRENT_GIT) {
+  const high = gitPriority.getStore() === 'high';
+  const limit = high
+    ? MAX_CONCURRENT_GIT + HIGH_PRIORITY_EXTRA
+    : MAX_CONCURRENT_GIT;
+
+  if (activeGit < limit) {
     activeGit++;
   } else {
-    await new Promise<void>(resolve => gitWaiters.push(resolve));
+    await new Promise<void>(resolve =>
+      (high ? highGitWaiters : normalGitWaiters).push(resolve),
+    );
   }
 
   try {
     return await work();
   } finally {
-    const next = gitWaiters.shift();
+    // High-priority waiters can take any freed slot; normal waiters only take slots within MAX_CONCURRENT_GIT.
+    const next =
+      highGitWaiters.shift() ??
+      (activeGit <= MAX_CONCURRENT_GIT ? normalGitWaiters.shift() : undefined);
 
     if (next) {
       // Hand the slot directly to the next waiter without decrementing `activeGit`, so a synchronous
-      // caller arriving in the microtask gap cannot steal the slot and exceed MAX_CONCURRENT_GIT.
+      // caller arriving in the microtask gap cannot steal the slot and exceed the cap.
       next();
     } else {
       activeGit--;

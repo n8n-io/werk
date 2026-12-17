@@ -13,6 +13,7 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {ChangeCard, ExcerptCard} from '@/features/changes/change-card';
 import {McpLogo} from '@/features/mcp';
 import {CommandTerminal} from '@/features/terminal';
+import {useReducedMotion} from '@/lib/accessibility';
 import {cn} from '@/lib/utils';
 
 import {type EditStrings, multiEditStrings} from './edit-input';
@@ -405,19 +406,21 @@ function JobStatus({job}: {job: JobInfo}) {
 
 /** A running call's spinner and the seconds since this row mounted, at the row's right end. */
 function RunningIndicator() {
+  const reduced = useReducedMotion();
   const [start] = useState(() => Date.now());
   const [now, setNow] = useState(start);
   useEffect(() => {
+    if (reduced) return;
     const timer = setInterval(() => setNow(Date.now()), 100);
 
     return () => clearInterval(timer);
-  }, []);
+  }, [reduced]);
 
   return (
     <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-muted-soft">
       <SpinnerIcon size={12} />
       <span className="font-mono text-[11.5px] tabular-nums">
-        {((now - start) / 1000).toFixed(1)}s
+        {reduced ? 'Running' : `${((now - start) / 1000).toFixed(1)}s`}
       </span>
     </span>
   );

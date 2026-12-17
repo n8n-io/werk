@@ -75,6 +75,7 @@ export function NewTaskPopover({
         New task
       </PopoverTrigger>
       <PopoverContent
+        aria-label="New task"
         align="end"
         sideOffset={8}
         className="w-[440px] max-w-[calc(100vw-2rem)] gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-within:border-hairline-strong/30"

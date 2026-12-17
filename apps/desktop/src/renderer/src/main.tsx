@@ -4,6 +4,7 @@ import {createRoot} from 'react-dom/client';
 
 import {Toaster} from '@/components/ui/sonner';
 import {TooltipProvider} from '@/components/ui/tooltip';
+import {applyAccessibility} from '@/lib/accessibility';
 import {host, local} from '@/lib/host';
 import {showScrollbarsWhileScrolling} from '@/lib/scrollbars';
 import {telemetry, TelemetrySync} from '@/lib/telemetry';
@@ -34,6 +35,7 @@ local()?.onFrameEscape(() => {
   );
 });
 
+applyAccessibility();
 applyTheme();
 showScrollbarsWhileScrolling();
 // Pre-warm local terminal appearance in the background so the first terminal tab opens immediately.

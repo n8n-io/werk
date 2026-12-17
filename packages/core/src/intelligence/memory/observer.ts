@@ -12,6 +12,7 @@ import {meteredSteps} from '../models/usage/meter.ts';
 import type {DurableCandidate} from './long-term.ts';
 import {turnStarts} from './marks.ts';
 import {
+  CHILD_SYSTEMS,
   notesShare,
   OBSERVER_SYSTEM,
   OBSERVER_SYSTEM_NO_DURABLE,
@@ -99,6 +100,8 @@ export interface ObserveInput {
   longTerm?: string;
   /** Skip durable-fact extraction and long-term memory context to cut latency on blocking/emergency compactions. */
   skipDurable?: boolean;
+  /** Subagents have neither long-term memory nor a history tool. */
+  compactionOnly?: boolean;
   signal?: AbortSignal;
 }
 
@@ -219,8 +222,17 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
         Math.max(0, thinkingTokens - THINKING_TOKENS) * THINKING_MS_PER_TOKEN,
     );
 
+  const systems = input.compactionOnly
+    ? CHILD_SYSTEMS
+    : {
+        observer: input.skipDurable
+          ? OBSERVER_SYSTEM_NO_DURABLE
+          : OBSERVER_SYSTEM,
+        reflector: REFLECTOR_SYSTEM,
+      };
+
   const ask = async (
-    system: string,
+    kind: 'observer' | 'reflector',
     prompt: string,
     {
       // Reasoning tokens count against maxOutputTokens, so give the Observer room to think on top of its text cap.
@@ -231,14 +243,13 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
       totalMs,
     }: {maxOutputTokens?: number; totalMs?: number} = {},
   ): Promise<Memory & {durable: DurableCandidate[]}> => {
-    const kind = system === REFLECTOR_SYSTEM ? 'reflector' : 'observer';
     const result = await trackedCall(input.memory, kind, async () => {
       let failure: unknown;
       // Streamed, so a call is judged by whether it's still writing rather than by how long it has taken.
       const stream = streamText({
         model: input.memory.model,
         providerOptions: input.memory.providerOptions,
-        system,
+        system: systems[kind],
         // The transcript quotes tool output, which may hold a string cut mid-character; one would fail the request.
         messages: [{role: ROLE.user, content: wellFormed(prompt)}],
         temperature: 0.3,
@@ -347,7 +358,7 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
         reflectToTokens,
         {maxOutput, thinkingTokens},
         async (prompt, maxOutputTokens) => {
-          const {durable: _, ...log} = await ask(REFLECTOR_SYSTEM, prompt, {
+          const {durable: _, ...log} = await ask('reflector', prompt, {
             maxOutputTokens,
             totalMs: reflectMs,
           });
@@ -384,11 +395,11 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     while (true) {
       try {
         observed = await ask(
-          input.skipDurable ? OBSERVER_SYSTEM_NO_DURABLE : OBSERVER_SYSTEM,
+          'observer',
           observerPrompt(memory, messages.slice(count, end), input.longTerm, {
             turnOffset,
             workingSetTokens: input.workingSetTokens,
-            skipDurable: input.skipDurable,
+            skipDurable: input.compactionOnly || input.skipDurable,
           }),
         );
 

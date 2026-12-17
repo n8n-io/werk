@@ -1,6 +1,7 @@
 import {useEffect} from 'react';
 
 import {local} from '@/lib/host';
+import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
 
 import {
   editorSelection,
@@ -31,6 +32,7 @@ export function useFindShortcut(view: string): void {
     const mac = navigator.platform.startsWith('Mac');
 
     const onKey = (e: KeyboardEvent) => {
+      if (isShortcutsCaptureActive()) return;
       const action = findShortcut(e, mac);
       if (!action) return;
       // Before Monaco sees it, so its own find widget never opens.

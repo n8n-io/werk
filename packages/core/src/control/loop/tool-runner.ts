@@ -21,6 +21,7 @@ import {
 } from '../capabilities/tools/define-tool.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
 import type {ApprovalFlow} from '../policy/approval-flow.ts';
+import type {ReviewProfile} from '../review-profile.ts';
 import {chain, type Middleware, type ToolCallInfo} from './middleware.ts';
 import type {ChildOptions, ChildRun} from './types.ts';
 
@@ -60,6 +61,7 @@ export interface PendingCall {
 /** The session options running tools reads. */
 interface ToolRunnerOptions {
   middleware?: Middleware[];
+  reviewProfile?: ReviewProfile;
   modelInputs?: ModelInputs;
   saveImage?: (image: ToolImage) => Promise<{id: string; mediaType: string}>;
   sandbox: SpawnContext['sandbox'];
@@ -250,7 +252,8 @@ export class ToolRunner {
       r: ToolResult,
     ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> => {
       const spilled = await spillLargeOutput(r.output, {
-        id: toolCallId,
+        // Parallel subagents and concurrent CLI runs can reuse a call id. Give each spill its own file.
+        id: undefined,
         ...r.meta?.spill,
       });
 
@@ -313,6 +316,7 @@ export class ToolRunner {
     // sees the policy.
     const runCtx: SpawnContext = {
       sandbox: this.host.opts.sandbox,
+      reviewProfile: this.host.opts.reviewProfile,
       signal,
       callId: toolCallId,
       ...(jobs && {jobs}),

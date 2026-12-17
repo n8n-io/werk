@@ -460,6 +460,80 @@ test('run-only flags without a prompt on a TTY return JSON invalid-config', asyn
   });
 });
 
+/** Exercise the CLI's own ephemeral host, not the shared host with a configured subagent model. */
+async function ephemeral(prompt: string, usage: string, ...args: string[]) {
+  const stdout = capture();
+  const stderr = capture();
+  const code = await main(
+    [
+      '-p',
+      prompt,
+      '--ephemeral',
+      '--model',
+      'custom/fake-compaction',
+      '--base-url',
+      fakeUrl,
+      '--output',
+      'json',
+      '--usage-file',
+      usage,
+      ...args,
+    ],
+    {
+      stdin: new PassThrough(),
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+      env,
+      cwd: work,
+    },
+  );
+
+  assert.equal(code, 0, stderr.text || stdout.text);
+  const rows = readFileSync(usage, 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+
+  return {result: JSON.parse(stdout.text), rows};
+}
+
+test('a default ephemeral read-only child compacts in its own 200k window', async () => {
+  await script([
+    {
+      tools: [
+        {
+          name: 'spawn_agent',
+          args: {description: 'List files', task: 'Check the folder.'},
+        },
+      ],
+    },
+    {
+      tools: [{name: 'list_files', args: {}}],
+      usage: {input: 165_000, output: 100},
+    },
+    {say: '<observations>Private child summary.</observations>'},
+    {expect: 'Private child summary.', say: 'Folder checked.'},
+    {expect: 'Folder checked.', say: 'Done.'},
+  ]);
+
+  const {result, rows} = await ephemeral(
+    'delegate',
+    join(dataDir, 'child-compacted.jsonl'),
+    '--policy',
+    'read-only',
+  );
+
+  assert.equal(result.text, 'Done.');
+  assert.doesNotMatch(JSON.stringify(result), /Private child summary/);
+  assert.deepEqual(
+    rows.map(r => r.feature),
+    ['agent', 'subagent', 'memory.observer', 'subagent', 'agent'],
+  );
+
+  assert.ok(rows[1].agentId);
+  assert.equal(rows[2].agentId, rows[1].agentId);
+});
+
 test('ephemeral runs compact mid-turn and record observer usage and session export', async () => {
   const sessionFile = join(dataDir, 'ephemeral-compacted.loopthread');
   const usageFile = join(dataDir, 'ephemeral-compacted.jsonl');
@@ -475,39 +549,17 @@ test('ephemeral runs compact mid-turn and record observer usage and session expo
     {say: 'Compacted answer.', usage: {input: 8_000, output: 60}},
   ]);
 
-  const stdout = capture();
-  const stderr = capture();
-  const code = await main(
-    [
-      '-p',
-      'list files',
-      '--ephemeral',
-      '--model',
-      'custom/fake-compaction',
-      '--base-url',
-      fakeUrl,
-      '--context-limit',
-      '50000',
-      '--policy',
-      'yolo',
-      '--output',
-      'json',
-      '--export-session',
-      sessionFile,
-      '--usage-file',
-      usageFile,
-    ],
-    {
-      stdin: new PassThrough(),
-      stdout: stdout.stream,
-      stderr: stderr.stream,
-      env,
-      cwd: work,
-    },
+  const {result, rows} = await ephemeral(
+    'list files',
+    usageFile,
+    '--context-limit',
+    '50000',
+    '--policy',
+    'yolo',
+    '--export-session',
+    sessionFile,
   );
 
-  assert.equal(code, 0, stderr.text || stdout.text);
-  const result = JSON.parse(stdout.text);
   assert.equal(result.status, 'completed');
   assert.equal(result.text, 'Compacted answer.');
   assert.deepEqual(result.artifacts, {session: sessionFile, usage: usageFile});
@@ -518,13 +570,8 @@ test('ephemeral runs compact mid-turn and record observer usage and session expo
     ),
   );
 
-  const rows = readFileSync(usageFile, 'utf8')
-    .trim()
-    .split('\n')
-    .map(line => JSON.parse(line));
-
   assert.deepEqual(
-    rows.map((r: {feature: string}) => r.feature),
+    rows.map(r => r.feature),
     ['agent', 'memory.observer', 'agent'],
   );
 

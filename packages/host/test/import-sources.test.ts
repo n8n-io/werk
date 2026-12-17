@@ -13,8 +13,9 @@ import {DatabaseSync} from 'node:sqlite';
 import {after, test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
-import {findSetups, liftSecrets, parseJsonc} from '../src/import-sources.ts';
+import {findSetups, liftSecrets} from '../src/import-sources.ts';
 import {connectInMemory, createHost} from '../src/index.ts';
+import {parseJsonc} from '../src/jsonc.ts';
 import {testEnv} from './host-env.ts';
 
 const dirs: string[] = [];

@@ -193,7 +193,7 @@ function BotDragGhost({drag, bots}: {drag: BotTreeDrag; bots: readonly Bot[]}) {
         <span
           className={cn(
             'shrink-0 truncate rounded-(--radius-xs) px-1.5 py-px text-[10.5px] font-medium',
-            badge.tone === 'primary' && 'bg-primary/15 text-primary',
+            badge.tone === 'primary' && 'bg-primary/15 text-attention-ink',
             badge.tone === 'danger' && 'bg-danger/15 text-danger',
             badge.tone === 'muted' && 'bg-hairline-soft text-muted-ink',
           )}
@@ -612,7 +612,7 @@ export function BotsSection({
                             />
                           )}
                           {target?.valid && target.kind === 'into' ? (
-                            <span className="shrink-0 rounded-(--radius-xs) bg-primary/20 px-1.5 py-px text-[10px] font-medium text-primary">
+                            <span className="shrink-0 rounded-(--radius-xs) bg-primary/20 px-1.5 py-px text-[10px] font-medium text-attention-ink">
                               Nest
                             </span>
                           ) : waitText ? (
@@ -697,7 +697,7 @@ export function BotsSection({
               className={cn(
                 'mt-1.5 flex h-8 shrink-0 items-center justify-center rounded-(--radius-sm) border border-dashed text-[11px] font-medium transition-colors',
                 drop?.kind === 'top-level-end'
-                  ? 'border-primary bg-primary/12 text-primary'
+                  ? 'border-primary bg-primary/12 text-attention-ink'
                   : 'border-hairline-soft text-muted-soft/80',
               )}
             >

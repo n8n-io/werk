@@ -1071,7 +1071,7 @@ function ViewportMenu({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        aria-label="Preview size and zoom"
+        aria-label={`Preview size and zoom ${label}${showZoom ? ' · ' + zoomPercent + '%' : ''}`}
         className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-hairline-soft bg-surface px-2.5 type-caption text-ink tabular-nums transition-colors hover:bg-floor-hover"
       >
         <span>{label}</span>
@@ -1083,7 +1083,11 @@ function ViewportMenu({
         )}
         <ChevronDownIcon size={12} className="text-muted-ink" />
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-56 gap-1 p-1.5">
+      <PopoverContent
+        aria-label="Preview size and zoom"
+        align="end"
+        className="w-56 gap-1 p-1.5"
+      >
         <div className="flex flex-col">
           <button
             type="button"

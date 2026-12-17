@@ -1,6 +1,6 @@
 import type {BranchPr, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {ArchiveIcon, CopyIcon, PencilIcon} from 'lucide-react';
-import {type ReactNode, useContext, useState} from 'react';
+import {memo, type ReactNode, useContext, useState} from 'react';
 
 import {ComposeIcon} from '@/components/icons';
 import {
@@ -14,7 +14,7 @@ import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
-import {relativeTime} from '@/lib/relative-time';
+import {relativeTime, useRelativeTimeTick} from '@/lib/relative-time';
 import {useThreadPrStatus} from '@/lib/thread-pr-status';
 import {cn} from '@/lib/utils';
 
@@ -26,7 +26,7 @@ import {
   SidebarRowActions,
   SidebarRowMain,
 } from './sidebar-parts';
-import {hasMark} from './thread-needs';
+import {hasMark, sideNeed} from './thread-needs';
 import {ThreadPr} from './thread-pr';
 import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
@@ -40,8 +40,10 @@ import {ProjectPrs} from './use-worktree-status';
  * `title` is the row's tooltip, the thread's title by default. `note` is a quiet word after the title, such as its
  * board stage. A right-click opens its menu: a new sub-thread drafted under it, rename, copy its ID, and
  * archive.
+ * Memoized, so a busy workspace re-renders only the rows that changed: each row mounts a context menu, and a list of
+ * them is the most costly part of the sidebar to draw again.
  */
-export function ThreadListRow({
+export const ThreadListRow = memo(function ThreadListRow({
   thread,
   active,
   prefix,
@@ -77,12 +79,15 @@ export function ThreadListRow({
   const projectPrs = useContext(ProjectPrs);
   const linked =
     pr ?? (thread.worktreeId ? projectPrs[thread.worktreeId] : null);
+
   const mark = hasMark(thread);
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
   const [renaming, setRenaming] = useState(false);
   const topicHover = useThreadTopicHover(thread, renaming);
+  // Its age moves on with nothing else to re-render the row.
+  useRelativeTimeTick();
 
   // Sub-threads go one level deep, so a sub-thread can't take one of its own; nor can a bot's own threads or archived
   // ones. The host says so for any other it refuses.
@@ -117,13 +122,15 @@ export function ThreadListRow({
         dimmed &&
           !active &&
           !needsYou &&
-          'opacity-[0.55] transition-[background-color,opacity] hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none',
+          'opacity-[0.85] transition-[background-color,opacity] hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none',
       )}
     >
       {renaming ? (
         <RenameInput initial={thread.title} onDone={rename} />
       ) : (
         <SidebarRowMain
+          aria-current={active ? 'page' : undefined}
+          aria-description={mark ? sideNeed([thread])?.label : undefined}
           className="gap-2 pr-1"
           title={topicHover.hasTopics ? undefined : title}
           onClick={open}
@@ -164,7 +171,7 @@ export function ThreadListRow({
         <SidebarAction
           onClick={() => void archiveThreads([thread.id])}
           title="Archive"
-          aria-label="Archive thread"
+          aria-label={`Archive thread ${thread.title}`}
         >
           <ArchiveIcon size={12} />
         </SidebarAction>
@@ -233,7 +240,7 @@ export function ThreadListRow({
       {children}
     </li>
   );
-}
+});
 
 /** The title, editable in place: Enter or leaving it saves, Escape keeps the old one. */
 function RenameInput({

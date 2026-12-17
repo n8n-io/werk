@@ -1,5 +1,6 @@
 import {createContext} from 'react';
 
+import {flash} from '../../lib/motion';
 import type {Item} from './transcript-reducer';
 
 type ToolItem = Extract<Item, {kind: 'tool'}>;
@@ -119,12 +120,5 @@ export function showJobRow(
   )
     d.open = true;
 
-  row.scrollIntoView({block: 'center', behavior: 'smooth'});
-  row.animate(
-    [
-      {backgroundColor: 'var(--color-surface-strong)'},
-      {backgroundColor: 'transparent'},
-    ],
-    {duration: 1400, easing: 'ease-out'},
-  );
+  flash(row);
 }

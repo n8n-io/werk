@@ -27,6 +27,7 @@ import {
 
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 type TabId = 'workspace' | 'import' | 'bot';
@@ -504,7 +505,14 @@ export function Welcome({
         </div>
 
         <div className="mt-7 grid w-full grid-cols-1 gap-4 md:grid-cols-[224px_minmax(0,1fr)] md:items-start">
-          <div role="tablist" className="flex flex-col gap-1">
+          <div
+            role="tablist"
+            tabIndex={-1}
+            aria-label="Loop features"
+            aria-orientation="vertical"
+            onKeyDown={moveTabFocus}
+            className="flex flex-col gap-1"
+          >
             {tabs.map(t => {
               const Icon = t.icon;
               const isSelected = tab === t.id;
@@ -513,6 +521,7 @@ export function Welcome({
                 <button
                   key={t.id}
                   role="tab"
+                  tabIndex={isSelected ? 0 : -1}
                   type="button"
                   aria-selected={isSelected}
                   onClick={() => {

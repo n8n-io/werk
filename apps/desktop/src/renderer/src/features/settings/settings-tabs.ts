@@ -1,7 +1,9 @@
 import {
+  AccessibilityIcon,
   CloudIcon,
   DownloadIcon,
   FlaskConicalIcon,
+  KeyboardIcon,
   MonitorIcon,
   PlugIcon,
   SparklesIcon,
@@ -26,7 +28,16 @@ export const SETTINGS_TABS = [
     icon: MonitorIcon,
     blurb: 'Set how n8n Loop looks and reads on this device.',
     keywords:
-      'appearance theme dark mode light workspace names rail sidebar overview thread lists show pr status pull request compact rows composer send enter cmd shortcut working status words transcript web links browser privacy telemetry analytics crash reports',
+      'appearance theme dark mode light workspace names rail sidebar overview thread lists show pr status pull request compact rows composer send enter cmd shortcut transcript web links browser privacy telemetry analytics crash reports',
+  },
+  {
+    id: 'accessibility',
+    label: 'Accessibility',
+    icon: AccessibilityIcon,
+    blurb:
+      'Choose how Loop shows activity and supports screen readers on this device.',
+    keywords:
+      'a11y reduced reduce motion animation animations flashing spinner thinking working status words plain off transcript contrast visibility screen reader voiceover terminal announcements progress',
   },
   {
     id: 'terminal',
@@ -35,6 +46,15 @@ export const SETTINGS_TABS = [
     blurb: 'Colors, fonts, rendering, and shell settings for terminal tabs.',
     keywords:
       'terminal automatic sync ghostty iterm2 kitty alacritty wezterm warp vscode cursor zed theme colors padding contrast rendering bold weight gpu images clipboard copy paste osc 52 mouse pointer scrolling font nerd font family size line height cursor blink shell zsh bash fish startup command env environment scrollback option meta',
+  },
+  {
+    id: 'shortcuts',
+    label: 'Shortcuts',
+    icon: KeyboardIcon,
+    blurb:
+      'Hover or click a highlighted key — or press a key on your keyboard — to see what it does.',
+    keywords:
+      'keyboard shortcuts hotkeys keybindings keys cmd ctrl palette panel terminal tabs find composer',
   },
   {
     id: 'models',

@@ -1041,7 +1041,9 @@ export const ComposerInput = forwardRef<
               }
             }
 
+            // Only with a suggestion to accept: the box is read on every key otherwise, for nothing.
             if (
+              suggestion &&
               el.current &&
               acceptsPromptSuggestion(e, {
                 suggestion,

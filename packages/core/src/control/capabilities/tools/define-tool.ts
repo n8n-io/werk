@@ -13,6 +13,7 @@ import type {ToolResult} from '../../../shared/tool-result.ts';
 import type {Spawn} from '../../loop/types.ts';
 import type {Authorization} from '../../policy/approval-flow.ts';
 import type {Decision} from '../../policy/approval-policy.ts';
+import type {ReviewProfile} from '../../review-profile.ts';
 
 /**
  * What a tool's approval check gets: the policy and a read-only look at the workspace. It decides; it can't write files
@@ -32,6 +33,7 @@ export interface PolicyContext {
 /** What running a tool gets: the sandbox to act in, but never the policy. Approval has already happened. */
 export interface RunContext {
   sandbox: Sandbox;
+  reviewProfile?: ReviewProfile;
   signal: AbortSignal;
   onOutput: (chunk: string) => void;
   /** The model's id for this call. */

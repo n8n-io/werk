@@ -191,6 +191,10 @@ export interface HostEnv {
   mcp?: import('@n8n-loop/mcp').McpRuntime | 'disabled';
   /** Whether sessions receive Loop's own app-management tools (`loop_*`); defaults to true. */
   appTools?: boolean;
+  /** Private in-memory headless CLI host (omits desktop UI surfaces and shares prompt caches by prefix hash). */
+  ephemeral?: boolean;
+  /** Compact read-only review defaults (200-line reads, 30-match searches, concise review role). */
+  reviewProfile?: boolean;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.
@@ -203,6 +207,12 @@ export interface HostEnv {
    * `skills` folder, copied into the installed app. Absent for none.
    */
   appSkillsDir?: string;
+  /**
+   * The folder watcher's thread (`dir-watch-thread.ts`) as the app's build wrote it: an app that bundles the host builds
+   * that file as a program of its own. Absent where the host runs from source (tests, the server), which starts the file
+   * itself.
+   */
+  watchThread?: string;
   /** Whether sessions load skills from the user's home folder (`~/.agents/skills`); defaults to true. */
   globalSkills?: boolean;
   /** Additional pre-resolved skills injected into every session (e.g. staged runner skills). */

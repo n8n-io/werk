@@ -2,6 +2,7 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 
 import {FindBar} from '@/features/find/find-bar';
+import {applyAccessibility} from '@/lib/accessibility';
 import {host} from '@/lib/host';
 import {applyTheme} from '@/lib/theme';
 
@@ -13,6 +14,7 @@ import './styles/index.css';
  */
 
 document.body.dataset.platform = host.platform;
+applyAccessibility();
 applyTheme();
 
 createRoot(document.getElementById('root')!).render(

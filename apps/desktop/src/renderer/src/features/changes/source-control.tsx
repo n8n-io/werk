@@ -73,6 +73,7 @@ import {
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
@@ -1368,12 +1369,19 @@ export const SourceControl = memo(function SourceControl({
         )}
 
         {/* 3-way underline tabs */}
-        <div className="mt-2.5 flex items-center gap-5" role="tablist">
+        <div
+          className="mt-2.5 flex items-center gap-5"
+          role="tablist"
+          tabIndex={-1}
+          aria-label="Source control"
+          onKeyDown={moveTabFocus}
+        >
           {tabs.map(t => (
             <button
               key={t.id}
               type="button"
               role="tab"
+              tabIndex={tab === t.id ? 0 : -1}
               aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
               className={cn(

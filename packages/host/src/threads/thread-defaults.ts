@@ -84,20 +84,26 @@ export interface ModelChoice {
  * parent's context cap up to its own window. Throws, saying why, when a request doesn't fit what's enabled.
  */
 export function chooseModel(
-  settings: Pick<SettingsStore, 'models' | 'modelFor'>,
+  settings: Pick<SettingsStore, 'models' | 'modelFor' | 'favoriteModels'>,
   parent: Pick<ThreadMeta, 'modelId' | 'effort' | 'contextLimit'> | undefined,
   request: ModelRequest,
   /** The model when none is asked for; the parent's by default. */
   fallbackId: string | null | undefined = parent?.modelId,
 ): ModelChoice {
+  const current = settings.modelFor(fallbackId);
+  // One name can cover several routes to the same model: take the one in use, else the one the user pinned.
   const model = request.model?.trim()
     ? pick(
         settings.models,
         request.model,
         m => [m.name, m.id, m.modelId],
         'enabled model',
+        [
+          m => m.id === current?.id,
+          m => settings.favoriteModels.some(f => f.modelId === m.id),
+        ],
       )
-    : settings.modelFor(fallbackId);
+    : current;
 
   if (!model) throw new Error('There is no model to run it on.');
   const parentModel = parent && settings.modelFor(parent.modelId);

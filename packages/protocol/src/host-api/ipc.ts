@@ -115,6 +115,7 @@ import {
   WorktreeName,
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
+import {type LinkPreviewResult, LinkPreviewUrl} from './link-preview.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type AgentReviewRun,
@@ -1274,6 +1275,8 @@ export const invokes = {
   todosUpdateSource: returns<TodoSourceStatus>()(
     z.tuple([TodoSourceUpdateInput]),
   ),
+  /** A hover card's details for a link to an item in a connected app (a Linear issue, a GitHub issue or pull request), read from its MCP server. */
+  linkPreview: returns<LinkPreviewResult>()(z.tuple([LinkPreviewUrl])),
   /** Exchanges a WebRTC SDP offer for an OpenAI Realtime SDP answer using the host's configured OpenAI API key. */
   voiceRealtimeConnect: returns<VoiceRealtimeConnectResult>()(
     z.tuple([VoiceRealtimeConnectInput]),

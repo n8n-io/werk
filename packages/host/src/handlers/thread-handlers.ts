@@ -336,10 +336,15 @@ export function threadHandlers(
       if (ctx.bots.ofProject(meta.projectId))
         throw new Error('A bot has just the one conversation.');
       const source = await ctx.threads.data(id);
-      const fork = await store.forkThread(id, turns, forkId =>
+      const {
+        thread: fork,
+        data,
+        persist,
+      } = store.prepareFork(id, turns, forkId =>
         forkThreadData(source, turns, forkId),
       );
 
+      ctx.threads.seedFork(fork.id, data, persist);
       ctx.activate(fork.projectId, fork.id);
     },
 
@@ -524,6 +529,8 @@ export function threadHandlers(
               store.thread(draftParentId) && {startedBy: draftParentId}),
           },
         ).id;
+
+        ctx.threads.seedEmpty(threadId);
       }
 
       if (ctx.threads.running(threadId))

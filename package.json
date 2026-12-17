@@ -24,6 +24,7 @@
   "devDependencies": {
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "^24.19.0",
+    "axe-core": "4.14.1",
     "knip": "^6.44.1",
     "lint-staged": "^17.6.0",
     "oxfmt": "^0.75.0",

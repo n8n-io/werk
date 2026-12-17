@@ -18,6 +18,7 @@ import {
   SidebarTop,
 } from '@/features/sidebar';
 import {host} from '@/lib/host';
+import {scrollBehavior} from '@/lib/motion';
 import {useIsMobile} from '@/lib/use-is-mobile';
 
 import {activeGuideReference, guideExcerpt} from './code-guide-model';
@@ -207,9 +208,7 @@ function CodeGuideContent({
   const jumpToStep = (i: number) => {
     if (isMobile) setStepsOpen(false);
     sections.current[i]?.scrollIntoView({
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        ? 'instant'
-        : 'smooth',
+      behavior: scrollBehavior(),
       block: 'start',
     });
   };

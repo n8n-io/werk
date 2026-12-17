@@ -115,6 +115,7 @@ function SettingsCard({className, ...props}: ComponentProps<'div'>) {
 function SettingsRow({
   title,
   description,
+  descriptionId,
   icon,
   children,
   className,
@@ -122,6 +123,7 @@ function SettingsRow({
 }: Omit<ComponentProps<'div'>, 'title'> & {
   title: ReactNode;
   description?: ReactNode;
+  descriptionId?: string;
   /** Shown before the title, e.g. a logo. */
   icon?: ReactNode;
 }) {
@@ -137,7 +139,10 @@ function SettingsRow({
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="type-small font-medium text-ink">{title}</div>
         {description && (
-          <div className="type-small text-pretty text-muted-ink">
+          <div
+            id={descriptionId}
+            className="type-small text-pretty text-muted-ink"
+          >
             {description}
           </div>
         )}
