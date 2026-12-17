@@ -18,6 +18,8 @@ import {
   useState,
 } from 'react';
 
+import {COMMENT_BOX} from '@/features/comments';
+
 import {AGENT_NAME} from './comment-store';
 import {Composer, ThreadView} from './comment-thread';
 import type {Place, Progress} from './use-page-comments';
@@ -42,7 +44,13 @@ function post(layer: HTMLElement | null, msg: FrameMessage) {
 }
 
 const DRAFT_ID = 'draft';
-const POPOVER_WIDTH = 340;
+/** As wide as Loop's other comment boxes. */
+const POPOVER_WIDTH = 360;
+
+/** What a new comment is pinned on, quoted above its text: the element's text, or its tag when it has none. */
+const draftQuote = (a: CommentAnchor) =>
+  a.kind === 'element' ? a.text || `<${a.tag}>` : undefined;
+
 /** How far the popover's top sits above its pin's tip. */
 const POPOVER_LIFT = 36;
 
@@ -275,7 +283,12 @@ export function CommentLayer({
           ref={dialog}
           role="dialog"
           aria-label={active ? `Comment #${active.n}` : 'New comment'}
-          className="pointer-events-auto absolute animate-[rise-in_160ms_var(--ease-out)] overflow-hidden rounded-[16px] border border-hairline-strong bg-surface shadow-(--shadow-lg)"
+          className={cn(
+            'pointer-events-auto absolute animate-[rise-in_160ms_var(--ease-out)] overflow-hidden',
+            active
+              ? 'rounded-[16px] border border-hairline bg-surface shadow-(--shadow-md)'
+              : COMMENT_BOX,
+          )}
           style={popover.style}
         >
           {active ? (
@@ -295,6 +308,7 @@ export function CommentLayer({
           ) : (
             <Composer
               isNew
+              quote={draft ? draftQuote(draft) : undefined}
               onSubmit={(text, now) => {
                 collapse();
                 onAdd(text, now);
@@ -308,7 +322,7 @@ export function CommentLayer({
       {leaving && (
         <div
           aria-hidden
-          className="absolute animate-[comment-collapse_200ms_ease-in_forwards] rounded-[16px] border border-hairline-strong bg-surface shadow-(--shadow-lg)"
+          className="absolute animate-[comment-collapse_200ms_ease-in_forwards] rounded-[16px] border border-hairline bg-surface shadow-(--shadow-md)"
           style={leaving}
           onAnimationEnd={() => setLeaving(null)}
         />

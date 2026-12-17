@@ -13,7 +13,10 @@ import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 import {createPortal} from 'react-dom';
 
 import {Button} from '@/components/ui/button';
+import {cn} from '@/lib/utils';
 
+import {COMMENT_BOX} from './comment-box';
+import {CommentEditor} from './comment-editor';
 import {
   anyAnchored,
   keepRange,
@@ -28,7 +31,6 @@ import {
   onOfferedSelection,
   type QuoteSource,
 } from './offer';
-import {QuoteExcerpt} from './quote-excerpt';
 import {sourceOf} from './sources';
 import {trayUi, useThreadComments} from './thread-comments';
 
@@ -350,13 +352,8 @@ function CommentBox({
   onSave: (text: string) => void;
   onCancel: () => void;
 }) {
-  const [text, setText] = useState('');
   const W = 360;
   const below = rect.bottom + 230 < window.innerHeight;
-
-  const submit = () => {
-    if (text.trim()) onSave(text.trim());
-  };
 
   return (
     <div
@@ -368,46 +365,17 @@ function CommentBox({
           ? {top: rect.bottom + 8}
           : {bottom: window.innerHeight - rect.top + 8}),
       }}
-      className="fixed z-50 flex animate-in flex-col gap-2 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) duration-100 fade-in-0 focus-within:border-hairline-strong/30"
+      className={cn(
+        'fixed z-50 animate-in duration-100 fade-in-0',
+        COMMENT_BOX,
+      )}
     >
-      <QuoteExcerpt quote={source.quote} code={source.code} />
-      <textarea
-        autoFocus
-        value={text}
-        rows={2}
-        placeholder="Add a comment…"
-        className="block min-h-[44px] w-full resize-none bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
-        onChange={e => setText(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            submit();
-          }
-
-          if (e.key === 'Escape') onCancel();
-        }}
+      <CommentEditor
+        quote={source.quote}
+        code={source.code}
+        onSave={onSave}
+        onCancel={onCancel}
       />
-      <div className="flex items-center gap-1.5">
-        <span className="type-caption text-muted-soft">
-          ↵ to add · Esc to cancel
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-auto rounded-full text-muted-ink"
-          onClick={onCancel}
-        >
-          Cancel
-        </Button>
-        <Button
-          size="sm"
-          className="rounded-full px-3.5"
-          disabled={!text.trim()}
-          onClick={submit}
-        >
-          Add
-        </Button>
-      </div>
     </div>
   );
 }

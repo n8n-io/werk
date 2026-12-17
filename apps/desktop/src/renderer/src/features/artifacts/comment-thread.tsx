@@ -3,14 +3,9 @@ import {
   isUnsent,
 } from '@n8n-loop/protocol/host-api/comments';
 import {cn} from 'cn';
-import {
-  ArrowUpIcon,
-  CheckIcon,
-  ClockIcon,
-  LoaderCircleIcon,
-  XIcon,
-} from 'lucide-react';
-import {useEffect, useRef, useState} from 'react';
+import {CheckIcon, ClockIcon, LoaderCircleIcon, XIcon} from 'lucide-react';
+
+import {CommentEditor} from '@/features/comments';
 
 import {AGENT_NAME, useSendNow} from './comment-store';
 import type {Progress} from './use-page-comments';
@@ -87,83 +82,42 @@ export function StateTag({
 }
 
 /**
- * Where a comment or a reply is written. Enter posts it, Shift+Enter starts a new line. With "Send to Loop" ticked
- * it goes to the agent at once; unticked, it stays unsent until the user sends it from the bar under the page.
+ * Where a comment or a reply is written: Loop's usual comment box, with a "Send to Loop" tick. Ticked, the comment
+ * goes to the agent at once; unticked, it stays unsent until the user sends it from the bar under the page.
  */
 export function Composer({
+  quote,
   isNew,
   onSubmit,
   onCancel,
 }: {
+  /** What the comment is pinned on, shown above the text. */
+  quote?: string;
   isNew: boolean;
   onSubmit: (text: string, sendNow: boolean) => void;
   onCancel: () => void;
 }) {
-  const [text, setText] = useState('');
   const [sendNow, setSendNow] = useSendNow();
-  const area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    area.current?.focus({preventScroll: true});
-  }, []);
-
-  const submit = () => {
-    const t = text.trim();
-    if (!t) return;
-    onSubmit(t, sendNow);
-    setText('');
-  };
 
   return (
-    <div className="px-3 py-2.5">
-      {sendNow && (
-        <span className="mb-1 inline-block rounded-md bg-accent-3/20 px-1.5 type-small text-cta">
-          {MENTION}
-        </span>
-      )}
-      <textarea
-        ref={area}
-        aria-label={isNew ? 'Comment' : 'Reply'}
-        value={text}
-        placeholder={isNew ? 'Add a comment' : 'Reply'}
-        rows={2}
-        onChange={e => setText(e.target.value)}
-        onKeyDown={e => {
-          // The page tab has its own keys (C, Escape); typing here must not reach them.
-          e.stopPropagation();
-
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            submit();
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            onCancel();
-          }
-        }}
-        className="block w-full resize-none border-0 bg-transparent type-small text-ink outline-none placeholder:text-muted-soft"
-      />
-      <div className="mt-1 flex items-center gap-2">
-        <label className="flex cursor-pointer items-center gap-2 type-small whitespace-nowrap text-ink select-none">
+    <CommentEditor
+      quote={quote}
+      placeholder={isNew ? 'Add a comment…' : 'Reply…'}
+      submitLabel={isNew ? 'Add' : 'Reply'}
+      onSave={text => onSubmit(text, sendNow)}
+      onCancel={onCancel}
+      footer={
+        <label className="flex cursor-pointer items-center gap-2 type-caption whitespace-nowrap text-ink select-none">
           <input
             type="checkbox"
             checked={sendNow}
             onChange={e => setSendNow(e.target.checked)}
-            className="size-4 accent-(--color-cta)"
+            className="size-3.5 accent-(--color-cta)"
           />
           Send to {AGENT_NAME}
         </label>
-        <span className="flex-1" />
-        <button
-          type="button"
-          aria-label={sendNow ? `Send to ${AGENT_NAME}` : 'Post'}
-          title={sendNow ? `Send to ${AGENT_NAME} (↵)` : 'Post, unsent (↵)'}
-          disabled={!text.trim()}
-          onClick={submit}
-          className="grid size-7 place-items-center rounded-full bg-cta text-on-cta transition-opacity disabled:opacity-30"
-        >
-          <ArrowUpIcon size={14} />
-        </button>
-      </div>
-    </div>
+      }
+    />
   );
 }
 
@@ -258,7 +212,7 @@ export function ThreadView({
           </div>
         )}
       </div>
-      <div className="border-t border-hairline-soft">
+      <div className="flex flex-col gap-2 border-t border-hairline-soft pt-3 pr-3 pb-2 pl-4">
         <Composer
           key={t.messages.length}
           isNew={false}

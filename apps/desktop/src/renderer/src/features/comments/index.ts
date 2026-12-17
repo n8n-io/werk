@@ -1,4 +1,6 @@
 export {QuoteCapture} from './capture';
+export {COMMENT_BOX} from './comment-box';
+export {CommentEditor} from './comment-editor';
 export {
   commentsMessage,
   pendingCount,
