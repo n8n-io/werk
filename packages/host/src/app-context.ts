@@ -432,24 +432,34 @@ export class AppContext {
     };
 
     this.commitWatch = new GitCommitWatcher({
-      active: () =>
-        this.bots
-          .all()
-          .some(b =>
+      // Both run on every workspace broadcast, and each read of the bots copies them all: one read each, not one per
+      // project.
+      active: () => {
+        const bots = this.bots.all();
+
+        if (
+          bots.some(b =>
             b.triggers?.some(
               t => t.enabled && t.when.event === 'git.committed',
             ),
-          ) ||
-        store.projects.some(
+          )
+        )
+          return true;
+
+        const botProjects = new Set(bots.map(b => b.projectId));
+
+        return store.projects.some(
           p =>
-            !this.bots.ofProject(p.id) &&
+            !botProjects.has(p.id) &&
             p.hooks?.some(h => h.enabled && h.trigger === 'git:commit'),
-        ),
+        );
+      },
       listRepos: () => {
         if (env.cloudOnly) return [];
+        const botProjects = new Set(this.bots.all().map(b => b.projectId));
 
         return store.projects.flatMap(p =>
-          this.bots.ofProject(p.id)
+          botProjects.has(p.id)
             ? []
             : p.sources.flatMap(s =>
                 s.kind === 'folder'
