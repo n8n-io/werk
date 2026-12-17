@@ -101,67 +101,72 @@ test("a command's long output is saved whole, beyond what the sandbox keeps, and
   }
 });
 
-test('review previews only shell and search results, retaining the full output and exit status', async t => {
+test('parallel reviews use shared output limits and separate files for the same call id', async t => {
   const {sandbox, dir} = tempSandbox();
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const lines = Array.from(
-    {length: 30},
+    {length: 150},
     (_, i) => `hit${i} ${'x'.repeat(280)}`,
   );
 
   const text = lines.join('\n');
+  const matches = lines.map((line, i) => `sample:${i + 1}:${line}`).join('\n');
   writeFileSync(path.join(dir, 'sample'), text);
-  const model = new MockLanguageModelV4({
-    doStream: [
-      callsStep(
-        ['run_command', {command: 'cat sample && grep missing sample'}, 'cmd'],
-        ['search', {path: 'sample', pattern: 'hit'}, 'search'],
-        ['read_file', {path: 'sample'}, 'read'],
-      ),
-      textStep('done'),
-    ],
-  });
 
-  const results = new Map<string, string>();
-  const session = new Session({
-    model,
-    sandbox,
-    policy: 'read-only',
-    reviewProfile: REVIEW_PROFILE,
-    onEvent(e) {
-      if (e.type === 'tool.finished' && e.output)
-        results.set(e.callId, e.output);
-    },
-  });
+  async function review(...calls: Parameters<typeof callsStep>) {
+    const results = new Map<string, string>();
+    const session = new Session({
+      model: new MockLanguageModelV4({
+        doStream: [callsStep(...calls), textStep('done')],
+      }),
+      sandbox,
+      policy: 'read-only',
+      reviewProfile: REVIEW_PROFILE,
+      onEvent(e) {
+        if (e.type === 'tool.finished' && e.output)
+          results.set(e.callId, e.output);
+      },
+    });
 
-  await session.run('inspect');
-  const inline = text.slice(0, 8000);
-  assert.equal(await spillLargeOutput(inline, REVIEW_PROFILE.spill), inline);
-  assert.ok(results.get('read')?.includes('30|hit29'));
+    await session.run('inspect');
 
-  for (const id of ['cmd', 'search']) {
-    const out = results.get(id) ?? '';
+    return results;
+  }
+
+  const [shell, search] = await Promise.all([
+    review(
+      ['run_command', {command: 'head -n 130 sample'}, 'inline'],
+      ['run_command', {command: 'cat sample && grep missing sample'}, 'large'],
+    ),
+    review(
+      ['search', {path: 'sample', pattern: 'hit', max_results: 130}, 'inline'],
+      ['search', {path: 'sample', pattern: 'hit', max_results: 150}, 'large'],
+    ),
+  ]);
+
+  // Both results exceed the preview size but still fit inline.
+  assert.ok(shell.get('inline')?.includes(lines.slice(0, 130).join('\n')));
+  assert.ok(search.get('inline')?.endsWith(`sample:130:${lines[129]}`));
+
+  const cmd = shell.get('large') ?? '';
+  const hits = search.get('large') ?? '';
+
+  function savedPath(out: string) {
     const file = /saved at (.+?): page/.exec(out)?.[1];
     assert.ok(file, out.slice(-160));
     t.after(() => rmSync(file, {force: true}));
-    assert.ok(out.length > 6000 && out.length < 7000);
-    const saved = readFileSync(file, 'utf8');
+    assert.ok(out.length > PREVIEW_CHARS && out.length < INLINE_CHARS);
 
-    if (id === 'cmd') {
-      assert.match(
-        out,
-        /^hit0 .*characters omitted.*hit29 .*\[exit code 1\]$/s,
-      );
-
-      assert.equal(saved, `${text}\n\n[exit code 1]`);
-    } else {
-      assert.match(out, /^sample:1:hit0/);
-      assert.equal(
-        saved,
-        lines.map((line, i) => `sample:${i + 1}:${line}`).join('\n'),
-      );
-    }
+    return file;
   }
+
+  const cmdFile = savedPath(cmd);
+  const searchFile = savedPath(hits);
+  assert.notEqual(cmdFile, searchFile);
+  assert.match(cmd, /^hit0 .*characters omitted.*hit149 .*\[exit code 1\]$/s);
+  assert.ok(hits.startsWith(matches.slice(0, PREVIEW_CHARS)));
+  assert.equal(readFileSync(cmdFile, 'utf8'), `${text}\n\n[exit code 1]`);
+  assert.equal(readFileSync(searchFile, 'utf8'), matches);
 });
 
 test('small outputs pass through whole, minifying inline JSON', async () => {

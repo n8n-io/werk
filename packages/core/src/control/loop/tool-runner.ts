@@ -12,12 +12,6 @@ import {
 } from '../../intelligence/attachments.ts';
 import {DEFAULT_MODEL_INPUTS, OUTPUT, PART} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
-import {
-  COMMAND_OUTPUT,
-  COMMAND_STOP,
-  RUN_COMMAND,
-  SEARCH,
-} from '../../shared/tool-names.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {
   fail,
@@ -33,13 +27,6 @@ import type {ChildOptions, ChildRun} from './types.ts';
 
 /** Cap on tool output copied into events, so large reads don't flood clients. */
 const MAX_EVENT_OUTPUT = 50_000;
-
-const REVIEW_PREVIEWS = new Set<string>([
-  RUN_COMMAND,
-  COMMAND_OUTPUT,
-  COMMAND_STOP,
-  SEARCH,
-]);
 
 /** Most calls from one model reply that run at the same time. */
 const MAX_PARALLEL_CALLS = 8;
@@ -264,14 +251,10 @@ export class ToolRunner {
     const finish = async (
       r: ToolResult,
     ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> => {
-      const limits =
-        REVIEW_PREVIEWS.has(toolName) && this.host.opts.reviewProfile?.spill;
-
       const spilled = await spillLargeOutput(r.output, {
         // Independent review agents may reuse a call id. Give each spill its own file.
-        id: limits ? undefined : toolCallId,
+        id: this.host.opts.reviewProfile ? undefined : toolCallId,
         ...r.meta?.spill,
-        ...limits,
       });
 
       const finalResult = spilled === r.output ? r : {...r, output: spilled};
