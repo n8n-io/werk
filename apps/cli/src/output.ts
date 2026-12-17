@@ -13,12 +13,7 @@ export interface CliResult {
     cacheWriteTokens?: number;
     reasoningTokens?: number;
     calls?: number;
-    batching?: {
-      batchedRounds: number;
-      parallelGroups: number;
-      parallelScripts: number;
-      rounds: ToolRound[];
-    };
+    toolRounds?: ToolRound[];
     costUnknown?: boolean;
     costEstimated?: boolean;
     knownCostUsd?: number;

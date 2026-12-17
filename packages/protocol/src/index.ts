@@ -74,18 +74,18 @@ export const Usage = z.object({
 });
 export type Usage = z.infer<typeof Usage>;
 
+const ScriptActivity = z.object({
+  calls: z.number().int().nonnegative(),
+  peak: z.number().int().nonnegative(),
+});
+
+export type ScriptActivity = z.infer<typeof ScriptActivity>;
+
 /** One tool-producing reply, before policy checks, and the groups actually dispatched. */
 const ToolRound = z.object({
   requested: z.number().int().positive(),
   groups: z.array(z.number().int().positive()),
-  scripts: z
-    .array(
-      z.object({
-        calls: z.number().int().nonnegative(),
-        peak: z.number().int().nonnegative(),
-      }),
-    )
-    .optional(),
+  scripts: z.array(ScriptActivity).optional(),
 });
 
 export type ToolRound = z.infer<typeof ToolRound>;

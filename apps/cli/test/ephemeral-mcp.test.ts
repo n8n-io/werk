@@ -267,12 +267,7 @@ test('ephemeral runs export the checkout without writing thread refs', async t =
 
   writeFileSync(join(cwd, 'pending.txt'), 'uncommitted');
   const result = await f.run(undefined, [done], 'read-only');
-  assert.deepEqual(result.usage.batching, {
-    batchedRounds: 0,
-    parallelGroups: 0,
-    parallelScripts: 0,
-    rounds: [],
-  });
+  assert.deepEqual(result.usage.toolRounds, []);
 
   const bundle = unzipSync(readFileSync(f.session));
   const data = bundle['manifest.json'];
@@ -331,23 +326,18 @@ test('ephemeral batching separates model replies, dispatch groups and script con
   );
 
   assert.equal(result.usage.calls, 4);
-  assert.deepEqual(result.usage.batching, {
-    batchedRounds: 2,
-    parallelGroups: 1,
-    parallelScripts: 1,
-    rounds: [
-      {requested: 9, groups: [8, 1]},
-      {
-        requested: 2,
-        groups: [1, 1],
-        scripts: [
-          {calls: 2, peak: 1},
-          {calls: 2, peak: 2},
-        ],
-      },
-      {requested: 1, groups: [1]},
-    ],
-  });
+  assert.deepEqual(result.usage.toolRounds, [
+    {requested: 9, groups: [8, 1]},
+    {
+      requested: 2,
+      groups: [1, 1],
+      scripts: [
+        {calls: 2, peak: 1},
+        {calls: 2, peak: 2},
+      ],
+    },
+    {requested: 1, groups: [1]},
+  ]);
 });
 
 test('staged skills follow Conveyor selection, preserve project skills and load files alongside MCP', async t => {
@@ -470,8 +460,8 @@ test('review profile runs in script mode for the CLI agent and its child without
   );
 
   // The child runs its own script, but only the parent's rounds belong to this trace.
-  assert.equal(result.usage.batching.rounds.length, 2);
-  assert.equal(result.usage.batching.parallelScripts, 1);
+  assert.equal(result.usage.toolRounds.length, 2);
+  assert.deepEqual(result.usage.toolRounds[0].scripts, [{calls: 4, peak: 2}]);
 
   for (const request of [f.requests[1], f.requests[3]]) {
     assert.ok(request);

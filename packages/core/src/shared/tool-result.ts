@@ -1,4 +1,8 @@
-import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
+import type {
+  ScriptActivity,
+  ScriptStep,
+  ToolFileEdit,
+} from '@n8n-loop/protocol';
 
 /** Hint for how the model boundary (`ToolRunner`) should spill an oversized tool output to disk. */
 export interface ToolSpillHint {
@@ -22,7 +26,7 @@ export interface ToolResultMeta {
   fileEdits?: ToolFileEdit[];
   scriptSteps?: ScriptStep[];
   /** Foreground script helpers, independent of the bounded transcript preview. */
-  scriptActivity?: {calls: number; peak: number};
+  scriptActivity?: ScriptActivity;
   /** Optional spilling hint applied at the model boundary (`ToolRunner`). */
   spill?: ToolSpillHint;
   /** A command that kept running as a background job after its call returned: the job's id. */

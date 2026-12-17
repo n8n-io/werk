@@ -992,6 +992,7 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
   const events: CoreEvent[] = [];
 
   const session = new Session({
+    ephemeral: true,
     model: new MockLanguageModelV4({
       doStream: [
         // Step 1: mixed batch — read_file should run, git commit should be soft-blocked once
@@ -1021,6 +1022,12 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
   });
 
   await session.handle({type: 'session.message', text: 'wrap up the work'});
+
+  const turn = events.find(e => e.type === 'turn.finished');
+  assert.deepEqual(turn?.toolRounds, [
+    {requested: 2, groups: [1]},
+    {requested: 1, groups: [1]},
+  ]);
 
   // Step 1 results: c1 ran and returned file contents, c2 was soft-blocked with the rule, in original order [c1, c2]
   const toolMessages = session.history.filter(m => m.role === 'tool');

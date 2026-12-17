@@ -97,12 +97,11 @@ Set `BASELINE` to the absolute path of another compatible `loop.mjs` to alternat
 
 ### Comparing batching across prompts
 
-`--ephemeral` includes `usage.batching` in JSON and the final `cli.result` in `stream-json`. Keep it alongside the prompt version, model, effort, cost, elapsed time and task outcome. It adds no prompt text, tool arguments or results. The per-attempt usage JSONL is unchanged.
+`--ephemeral` adds `usage.toolRounds` to JSON and the final `cli.result` in `stream-json`. Each entry represents one parent reply with tool calls, excluding retries, child turns and text-only replies. `[]` means no tool calls; an absent field means no measurement. The trace contains counts only. The usage JSONL is unchanged.
 
-- `rounds` has one entry per parent model reply with tool calls passed to the session. No tools means `[]`; missing data is not zero. Child calls, provider retries and text-only replies aren't extra tool rounds.
-- `batchedRounds` counts replies with `requested > 1`. Each round's `groups` lists actual dispatch sizes, not completions. For example, `{ "requested": 9, "groups": [8, 1] }` is one batched reply and one `parallelGroups` group of size two or more. Policy and cancellation can prevent dispatch.
-- `parallelScripts` counts foreground scripts with overlapping helpers. In a review, one `run_script` can contain several reads. Its entry in `rounds[].scripts` reports helper `calls` and `peak` outstanding at once, including authorization. A peak of one means sequential helpers, not necessarily wasted inference.
+- `{ "requested": 9, "groups": [8, 1] }` means the model batched nine calls in one reply and Loop dispatched them in two groups. These are dispatch sizes, not successful completions. Policy or cancellation can prevent dispatch.
+- A foreground `run_script` can batch work inside one call. Its entry in `scripts` gives total `calls` and `peak` simultaneous outstanding file, shell and catalog calls, including authorization but excluding background job controls.
 
-Compare the same diff and check coverage before rewarding fewer rounds. For known independent checks, compare `rounds.length` against the number of required dependency stages. A single-call round alone cannot tell you whether earlier results were needed.
+Compare rounds for the same task, model and effort alongside coverage, cost and elapsed time. A single-call reply alone does not prove a missed opportunity.
 
 **Review:** accept the differentiated exits and failure on requested artifact errors? Keep one-shot opt-in for resumable `-p` threads? An older attached host rejects the new run options; use a matching host or a fresh data folder.

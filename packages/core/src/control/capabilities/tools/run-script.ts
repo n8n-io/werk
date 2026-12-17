@@ -345,14 +345,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         if (background) return guarded(fn);
 
         return guarded(async (...args: Args): Promise<Result> => {
-          // Count outstanding helpers even after the transcript preview fills up.
-          peakHelpers = Math.max(peakHelpers, ++activeHelpers);
           let step: ScriptStep | undefined;
 
-          try {
-            if (scriptSteps.length >= MAX_SCRIPT_STEPS)
-              return await fn(...args);
-
+          if (scriptSteps.length < MAX_SCRIPT_STEPS) {
             const label = subject(args);
             step = {
               tool,
@@ -364,9 +359,19 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             };
 
             scriptSteps.push(step);
+          }
+
+          // Count outstanding helpers even after the transcript preview fills up.
+          activeHelpers++;
+          peakHelpers = Math.max(peakHelpers, activeHelpers);
+
+          try {
             const result = await fn(...args);
-            step.status = 'ok';
-            finish?.(step, result);
+
+            if (step) {
+              step.status = 'ok';
+              finish?.(step, result);
+            }
 
             return result;
           } catch (err) {
@@ -1471,7 +1476,6 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
       // Pending operations can settle after timeout or a parallel rejection.
       const metadata = (spill?: ToolSpillHint, value?: unknown) => {
-        if (!scriptSteps.length && !fileEdits.length && !spill) return {};
         const meta: ToolResultMeta = {
           scriptActivity: {calls: callCount, peak: peakHelpers},
         };

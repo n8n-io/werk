@@ -981,7 +981,15 @@ test('run_script traces parallel calls in start order without exposing file or c
     ]);
 
     assert.equal(res.meta?.fileEdits?.length, 2);
-    assert.doesNotMatch(res.output, /scriptSteps|private|boom/);
+    assert.doesNotMatch(res.output, /scriptSteps|scriptActivity|private|boom/);
+
+    const earlyFailure = await tool.run(
+      {title: 'early failure', code: 'throw Error("failed")'},
+      ctx,
+    );
+
+    assert.equal(earlyFailure.ok, false);
+    assert.deepEqual(earlyFailure.meta?.scriptActivity, {calls: 0, peak: 0});
 
     const failure = await tool.run(
       {

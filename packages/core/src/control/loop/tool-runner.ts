@@ -143,7 +143,7 @@ export class ToolRunner {
         end++;
       }
 
-      round?.groups.push(end === i ? 1 : end - i);
+      round?.groups.push(Math.max(1, end - i));
 
       if (end === i) {
         await runOne(calls[i]!);
