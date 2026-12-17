@@ -712,8 +712,14 @@ export class PgThreadLog implements ThreadLog {
         const eventCount = Number(sizeRows[0]?.ev_cnt ?? 0);
 
         const verRows = await tx.query<{version: string}>(
-          `insert into thread_logs (account_id, thread_id, version, size, event_count) values ($1, $2, nextval('versions'), $3, $4)
-           on conflict (account_id, thread_id) do update set version = excluded.version, size = excluded.size, event_count = excluded.event_count
+          `with v as (select nextval('versions') as ver)
+           insert into thread_logs (account_id, thread_id, version, size, event_count, event_count_version)
+           select $1, $2, v.ver, $3, $4, v.ver from v
+           on conflict (account_id, thread_id) do update
+             set version = excluded.version,
+                 size = excluded.size,
+                 event_count = excluded.event_count,
+                 event_count_version = excluded.event_count_version
            returning version::text as version`,
           [this.accountId, id, size, eventCount],
         );
@@ -934,10 +940,17 @@ export class PgThreadLog implements ThreadLog {
         }
 
         const res = await tx.query<{thread_id: string; version: string}>(
-          `insert into thread_logs (account_id, thread_id, version, size, event_count)
-           select $1, u.tid, nextval('versions'), u.sz, u.ev_cnt
-           from unnest($2::text[], $3::int[], $4::int[]) as u(tid, sz, ev_cnt)
-           on conflict (account_id, thread_id) do update set version = excluded.version, size = excluded.size, event_count = excluded.event_count
+          `insert into thread_logs (account_id, thread_id, version, size, event_count, event_count_version)
+           select $1, s.tid, s.ver, s.sz, s.ev_cnt, s.ver
+           from (
+             select u.tid, nextval('versions') as ver, u.sz, u.ev_cnt
+             from unnest($2::text[], $3::int[], $4::int[]) as u(tid, sz, ev_cnt)
+           ) s
+           on conflict (account_id, thread_id) do update
+             set version = excluded.version,
+                 size = excluded.size,
+                 event_count = excluded.event_count,
+                 event_count_version = excluded.event_count_version
            returning thread_id, version::text as version`,
           [
             this.accountId,
@@ -1024,8 +1037,14 @@ export class PgThreadLog implements ThreadLog {
 
     const eventCount = evtPrefix + tailEvents.length;
     const res = await tx.query<{version: string}>(
-      `insert into thread_logs (account_id, thread_id, version, size, event_count) values ($1, $2, nextval('versions'), $3, $4)
-       on conflict (account_id, thread_id) do update set version = excluded.version, size = excluded.size, event_count = excluded.event_count
+      `with v as (select nextval('versions') as ver)
+       insert into thread_logs (account_id, thread_id, version, size, event_count, event_count_version)
+       select $1, $2, v.ver, $3, $4, v.ver from v
+       on conflict (account_id, thread_id) do update
+         set version = excluded.version,
+             size = excluded.size,
+             event_count = excluded.event_count,
+             event_count_version = excluded.event_count_version
        returning version::text as version`,
       [this.accountId, id, size, eventCount],
     );
@@ -1313,8 +1332,8 @@ export class PgThreadLog implements ThreadLog {
 
   /**
    * Batched `{id, version, events}` summary for every saved thread (`version > 0`) in one query.
-   * Reads denormalized `event_count` via the covering partial index on `thread_logs` (Index-Only Scan),
-   * falling back to `thread_events` only for legacy unbackfilled rows where `event_count is null`.
+   * Reads denormalized `event_count` via the covering partial index on `thread_logs` (Index-Only Scan)
+   * when `event_count_version = version`, falling back to `thread_events` for legacy or rollback-stale rows.
    */
   async manifestSummary(): Promise<
     Array<{id: string; version: number; events: number}>
@@ -1327,17 +1346,17 @@ export class PgThreadLog implements ThreadLog {
       `select
          l.thread_id,
          l.version::text as version,
-         coalesce(
-           l.event_count,
-           (
+         case
+           when l.event_count is not null and l.event_count_version = l.version
+             then l.event_count
+           else coalesce((
              select e.idx + 1
              from thread_events e
              where e.account_id = $1 and e.thread_id = l.thread_id
              order by e.idx desc
              limit 1
-           ),
-           0
-         )::text as events
+           ), 0)
+         end::text as events
        from thread_logs l
        where l.account_id = $1 and l.version > 0
        order by l.thread_id`,
@@ -1610,7 +1629,6 @@ export class PgThreadLog implements ThreadLog {
 
       const minRankParam = params.push(minRank);
       const limitParam = params.push(limit);
-      const candidateLimit = Math.max(400, limit * 30);
       const rows = await this.sql.query<{
         thread_id: string;
         idx: number;
@@ -1628,7 +1646,6 @@ export class PgThreadLog implements ThreadLog {
            where m.account_id = $1
              ${threadClause}
              and m.search_tsv @@ ${tsExpr}
-           limit ${candidateLimit}
          ),
          dedup as (
            select distinct on (c.thread_id)
@@ -1692,7 +1709,6 @@ export class PgThreadLog implements ThreadLog {
         : '';
 
       const limitParam = params.push(limit);
-      const candidateLimit = Math.max(400, limit * 30);
       const rows = await this.sql.query<{
         thread_id: string;
         idx: number;
@@ -1719,7 +1735,6 @@ export class PgThreadLog implements ThreadLog {
                from unnest(pt.tsqs) as tsq
                where m.search_tsv @@ tsq
              ) >= $4
-           limit ${candidateLimit}
          ),
          dedup as (
            select distinct on (c.thread_id)
