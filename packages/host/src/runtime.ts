@@ -240,14 +240,19 @@ export function resolveMemoryModel(
   return resolveHarnessMemoryModel(settings, catalog, thread, tags);
 }
 
-/** A thread without a saved cap still runs under its model's effective limit. */
-function threadWindow(
+/** Inherit the thread's actual window. A different subagent model can have a smaller limit of its own. */
+function subagentWindow(
   settings: SettingsStore,
-  thread?: Pick<ThreadMeta, 'modelId' | 'contextLimit'>,
-) {
+  thread: Pick<ThreadMeta, 'modelId' | 'contextLimit'> | undefined,
+  child: ModelConfig,
+): number {
   const parent = settings.modelFor(thread?.modelId);
+  if (!parent) return effectiveContextWindow(child);
+  const inherited = effectiveContextWindow(parent, thread?.contextLimit);
 
-  return parent && effectiveContextWindow(parent, thread?.contextLimit);
+  return parent.id === child.id
+    ? inherited
+    : Math.min(inherited, effectiveContextWindow(child));
 }
 
 /**
@@ -292,10 +297,7 @@ export function resolveSubagentModel(
       modelName: config.name,
       providerOptions,
       modelHarness,
-      contextWindow: effectiveContextWindow(
-        config,
-        threadWindow(settings, thread),
-      ),
+      contextWindow: subagentWindow(settings, thread, config),
     };
   } catch (err) {
     // A subagent model without a key shouldn't stop the thread itself from running.
@@ -333,7 +335,7 @@ export function resolveRequestedSubagentModel(
     {
       modelId: subagentModel?.id ?? thread.modelId,
       effort: thread.subagentEffort ?? thread.effort,
-      contextLimit: threadWindow(settings, thread),
+      contextLimit: thread.contextLimit,
     },
     request,
   );
@@ -352,6 +354,9 @@ export function resolveRequestedSubagentModel(
     modelName: choice.model.name,
     providerOptions,
     modelHarness,
-    contextWindow: effectiveContextWindow(connected, choice.contextLimit),
+    contextWindow:
+      request.contextLimit === undefined
+        ? subagentWindow(settings, thread, choice.model)
+        : choice.contextLimit,
   };
 }

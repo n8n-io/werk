@@ -85,6 +85,14 @@ test('configured subagents inherit the effective thread window up to their own w
 
   const capped = {...thread, contextLimit: 120_000};
   assert.equal(resolveSubagentModel(settings, capped)?.contextWindow, 120_000);
+  settings.updateModel(opus.id, {contextLimit: 48_000});
+  assert.equal(resolveSubagentModel(settings, capped)?.contextWindow, 48_000);
+  assert.equal(
+    resolveRequestedSubagentModel(settings, capped, {contextLimit: 90_000})
+      .contextWindow,
+    90_000,
+  );
+
   const [small] = settings.addModels(
     [
       {
