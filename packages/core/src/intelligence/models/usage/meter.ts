@@ -61,8 +61,14 @@ export interface AiCallObservation {
   error?: unknown;
 }
 
-/** Provider-agnostic observer notified once per model call when it ends. Must not throw. */
-export type AiCallObserver = (observation: AiCallObservation) => void;
+/**
+ * Provider-agnostic observer notified once per model call when it ends. Must not throw.
+ * `wantsContent` says whether it reads a call's `input` and `output`: when it answers false as a call starts, they are
+ * left out, since writing out the whole prompt on every call costs time that grows with the conversation.
+ */
+export type AiCallObserver = ((observation: AiCallObservation) => void) & {
+  wantsContent?: () => boolean;
+};
 
 /** What a model call is for and whose it is, so the ledger can say where spend went. */
 export interface UsageTags {
@@ -353,6 +359,13 @@ function emitObservation(
   }
 }
 
+/** Whether the call's observer reads its prompt and reply (see `AiCallObserver`). */
+function observesContent(tags: UsageTags): boolean {
+  const observer = tags.observer ?? aiObserver;
+
+  return Boolean(observer) && (observer?.wantsContent?.() ?? true);
+}
+
 /** Records one call with the meter, priced at the model's rates now. Returns what it used and cost. */
 function record(
   config: ModelConfig,
@@ -433,7 +446,8 @@ export function meteringMiddleware(
       const tags = usageTags();
       const startedAt = Date.now();
       const hasObserver = Boolean(tags.observer ?? aiObserver);
-      const input = hasObserver ? serializePrompt(params.prompt) : undefined;
+      const withContent = observesContent(tags);
+      const input = withContent ? serializePrompt(params.prompt) : undefined;
 
       try {
         const result = await doGenerate();
@@ -446,7 +460,9 @@ export function meteringMiddleware(
             status: 'ok',
             stopReason: finishReasonString(result.finishReason),
             input,
-            output: serializeGenerateContent(result.content),
+            output: withContent
+              ? serializeGenerateContent(result.content)
+              : undefined,
           });
         }
 
@@ -476,7 +492,8 @@ export function meteringMiddleware(
       const tags = usageTags();
       const startedAt = Date.now();
       const hasObserver = Boolean(tags.observer ?? aiObserver);
-      const input = hasObserver ? serializePrompt(params.prompt) : undefined;
+      const withContent = observesContent(tags);
+      const input = withContent ? serializePrompt(params.prompt) : undefined;
       const signal = params.abortSignal;
       let settled = false;
       let failed = false;
@@ -487,7 +504,7 @@ export function meteringMiddleware(
       const toolCalls: AiObservedMessagePart[] = [];
 
       const buildStreamOutput = (): AiObservedMessage[] | undefined => {
-        if (!hasObserver) return undefined;
+        if (!withContent) return undefined;
         const parts: AiObservedMessagePart[] = [];
         if (reasoningBuf) parts.push({type: 'reasoning', text: reasoningBuf});
         if (textBuf) parts.push({type: 'text', text: textBuf});
@@ -571,7 +588,9 @@ export function meteringMiddleware(
               ) {
                 firstTokenAt = Date.now();
               }
+            }
 
+            if (withContent) {
               if (value.type === 'text-delta') {
                 textBuf += value.delta;
               } else if (value.type === 'reasoning-delta') {
