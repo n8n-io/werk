@@ -12,6 +12,8 @@ export interface ServerStart {
   homeDir: string;
   legacyDataDirs?: string[];
   appSkillsDir: string;
+  /** The folder watcher's thread, as the build wrote it beside main. */
+  watchThread: string;
   app: {version: string; electron?: string};
   featureFlags?: Partial<Record<FeatureFlagId, boolean>>;
   /** Where the login shell's PATH is cached; absent in the dev build, which already has the terminal's. */

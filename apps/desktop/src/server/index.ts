@@ -179,6 +179,7 @@ async function start(config: ServerStart): Promise<void> {
       desktop,
       app: config.app,
       appSkillsDir: config.appSkillsDir,
+      watchThread: config.watchThread,
       featureFlags: config.featureFlags,
     },
     // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
