@@ -727,21 +727,28 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
     id: 11,
     name: 'search_and_manifest_indexes',
     sql: `
-      -- Denormalize event_count on thread_logs so manifestSummary() avoids a per-thread LATERAL lookup into thread_events.
-      alter table thread_logs add column if not exists event_count integer;
+      -- Denormalize event_count + event_count_version on thread_logs so manifestSummary() avoids a per-thread
+      -- LATERAL lookup into thread_events while staying rollback-safe (older servers bump version without
+      -- updating event_count_version, causing manifestSummary() to fall back to thread_events).
+      alter table thread_logs
+        add column if not exists event_count integer,
+        add column if not exists event_count_version bigint;
+
       update thread_logs l
-      set event_count = coalesce((
-        select e.idx + 1
-        from thread_events e
-        where e.account_id = l.account_id and e.thread_id = l.thread_id
-        order by e.idx desc
-        limit 1
-      ), 0)
-      where l.event_count is null;
+      set
+        event_count = coalesce((
+          select e.idx + 1
+          from thread_events e
+          where e.account_id = l.account_id and e.thread_id = l.thread_id
+          order by e.idx desc
+          limit 1
+        ), 0),
+        event_count_version = l.version
+      where l.event_count is null or l.event_count_version is distinct from l.version;
 
       -- Covering partial index so manifestSummary() runs as an Index-Only Scan on thread_logs.
       create index if not exists thread_logs_manifest_idx
-        on thread_logs (account_id, thread_id) include (version, event_count)
+        on thread_logs (account_id, thread_id) include (version, event_count, event_count_version)
         where version > 0;
 
       -- Tenant-scoped composite GIN index on thread_messages(account_id, search_tsv) when btree_gin is available
@@ -799,107 +806,15 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
   },
   {
     id: 13,
-    name: 'memory_events_denorm_and_search_fn',
+    name: 'memory_events_indexes_and_search_fn',
     sql: `
-      -- 1. Denormalize occurred_at and visibility onto thread_messages so ORDER BY occurred_at DESC
-      --    and visibility filtering on memory_api.events can use an index on thread_messages directly
-      --    without joining and sorting hundreds of thousands of rows against records.
-      alter table thread_messages
-        add column if not exists occurred_at bigint not null default 0,
-        add column if not exists visibility text not null default 'private';
+      -- Recency index on thread records so broad search_events() queries can walk recently updated
+      -- threads in updatedAt DESC order without denormalizing updatedAt onto thread_messages.
+      create index if not exists records_threads_account_updated_idx
+        on records (account_id, (coalesce((data->>'updatedAt')::bigint, 0)) desc, id)
+        where kind = 'threads';
 
-      update thread_messages m
-      set
-        occurred_at = coalesce((r.data->>'updatedAt')::bigint, 0),
-        visibility = coalesce(r.data->>'visibility', 'private')
-      from records r
-      where r.account_id = m.account_id
-        and r.kind = 'threads'
-        and r.id = m.thread_id
-        and (
-          m.occurred_at <> coalesce((r.data->>'updatedAt')::bigint, 0)
-          or m.visibility <> coalesce(r.data->>'visibility', 'private')
-        );
-
-      -- Keep thread_messages(occurred_at, visibility) in sync automatically on inserts and thread record updates.
-      do $$
-      declare
-        base_schema text := current_schema();
-      begin
-        execute format($fn$
-          create or replace function %I.sync_thread_message_meta()
-          returns trigger
-          language plpgsql
-          as $body$
-          declare
-            rec_data json;
-          begin
-            if new.occurred_at = 0 then
-              select r.data into rec_data
-              from %I.records r
-              where r.account_id = new.account_id
-                and r.kind = 'threads'
-                and r.id = new.thread_id;
-              if rec_data is not null then
-                new.occurred_at := coalesce((rec_data->>'updatedAt')::bigint, 0);
-                new.visibility := coalesce(rec_data->>'visibility', 'private');
-              end if;
-            end if;
-            return new;
-          end;
-          $body$;
-        $fn$, base_schema, base_schema);
-
-        execute format($fn$
-          create or replace function %I.propagate_thread_record_meta()
-          returns trigger
-          language plpgsql
-          as $body$
-          declare
-            new_ts bigint := coalesce((new.data->>'updatedAt')::bigint, 0);
-            new_vis text := coalesce(new.data->>'visibility', 'private');
-            old_ts bigint;
-            old_vis text;
-          begin
-            if new.kind <> 'threads' then
-              return new;
-            end if;
-            if tg_op = 'UPDATE' then
-              old_ts := coalesce((old.data->>'updatedAt')::bigint, 0);
-              old_vis := coalesce(old.data->>'visibility', 'private');
-              if old_ts = new_ts and old_vis = new_vis then
-                return new;
-              end if;
-            end if;
-            update %I.thread_messages
-            set occurred_at = new_ts, visibility = new_vis
-            where account_id = new.account_id
-              and thread_id = new.id
-              and (occurred_at <> new_ts or visibility <> new_vis);
-            return new;
-          end;
-          $body$;
-        $fn$, base_schema, base_schema);
-      end
-      $$;
-
-      drop trigger if exists thread_messages_sync_meta_trg on thread_messages;
-      create trigger thread_messages_sync_meta_trg
-        before insert on thread_messages
-        for each row execute function sync_thread_message_meta();
-
-      drop trigger if exists records_propagate_thread_meta_trg on records;
-      create trigger records_propagate_thread_meta_trg
-        after insert or update of data on records
-        for each row
-        when (new.kind = 'threads')
-        execute function propagate_thread_record_meta();
-
-      -- Recency index on thread_messages so ORDER BY occurred_at DESC LIMIT N short-circuits on common terms.
-      create index if not exists thread_messages_account_occurred_idx
-        on thread_messages (account_id, occurred_at desc, idx desc);
-
-      -- Recency index on org_events for Merge Append with thread_messages.
+      -- Recency index on org_events for Merge Append with thread messages.
       create index if not exists org_events_account_occurred_idx
         on org_events (account_id, occurred_at desc);
 
@@ -908,81 +823,15 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         on memories (account_id, scope_key, expires)
         where status = 'active';
 
-      -- Update memory_api.events to read occurred_at and visibility directly from thread_messages
-      -- while preserving security_barrier = true and the outer subquery wrapper for UNION ALL isolation.
-      create or replace view memory_api.events
-      with (security_barrier = true) as
-      select * from (
-        select
-          (m.thread_id || ':' || m.idx::text) as id,
-          'thread'::text as source_type,
-          m.thread_id as container_id,
-          m.turn_num,
-          m.idx as seq,
-          coalesce(m.body->>'role', '') as role,
-          coalesce(r.data->>'title', '') as title,
-          coalesce(m.search_text, '') as body,
-          null::text as author_id,
-          coalesce(r.data->>'projectId', '') as project_id,
-          null::text as team,
-          m.visibility,
-          null::text as source_url,
-          m.occurred_at,
-          to_char(
-            to_timestamp(m.occurred_at / 1000.0) at time zone 'UTC',
-            'YYYY-MM-DD'
-          ) as occurred_iso,
-          m.search_tsv
-        from thread_messages m
-        join records r
-          on r.account_id = m.account_id
-         and r.kind = 'threads'
-         and r.id = m.thread_id
-        where m.account_id = current_setting('app.account_id', true)
-          and (
-            coalesce(current_setting('app.visibilities', true), '') = ''
-            or m.visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
-          )
-        union all
-        select
-          e.id,
-          e.source_type,
-          coalesce(e.external_id, e.id) as container_id,
-          null::integer as turn_num,
-          0::integer as seq,
-          null::text as role,
-          e.title,
-          e.body,
-          e.author_id,
-          null::text as project_id,
-          e.team,
-          e.visibility,
-          e.source_url,
-          e.occurred_at,
-          to_char(
-            to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
-            'YYYY-MM-DD'
-          ) as occurred_iso,
-          e.search_tsv
-        from org_events e
-        where e.account_id = current_setting('app.account_id', true)
-          and (
-            coalesce(current_setting('app.visibilities', true), '') = ''
-            or e.visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
-          )
-      ) as _events;
-
-      grant select on memory_api.events to loop_memory_reader;
-
-      -- 2. SECURITY DEFINER FTS helper memory_api.search_events(...) that enforces tenant + visibility
-      --    isolation internally and uses GIN / occurred_at indexes directly on BOTH local Postgres and
-      --    Cloud SQL (where ALTER FUNCTION ... LEAKPROOF is not permitted).
-      --    Uses a two-phase adaptive strategy for thread_messages:
-      --      Phase 1: bounded GIN probe (LIMIT 500). If selective (< 500 matches), returns exact top-N
-      --               in ~1–3 ms.
-      --      Phase 2: if broad (500+ matches), switches to a scoped index scan on
-      --               thread_messages_account_occurred_idx (enable_bitmapscan = off) that short-circuits
-      --               at LIMIT N in ~1–5 ms regardless of total DB size.
+      -- SECURITY DEFINER FTS helper memory_api.search_events(...) that enforces tenant + visibility
+      -- isolation internally and uses GIN / updatedAt indexes directly on BOTH local Postgres and
+      -- Cloud SQL (where ALTER FUNCTION ... LEAKPROOF is not permitted).
+      -- Uses a two-phase adaptive strategy for thread_messages:
+      --   Phase 1: bounded GIN probe (LIMIT 500). If selective (< 500 matches), returns exact top-N
+      --            via GIN + PK lookup into records.
+      --   Phase 2: if broad (500+ matches), walks thread records via records_threads_account_updated_idx
+      --            (most recently updated threads first) and laterally fetches matching thread_messages,
+      --            short-circuiting at LIMIT N without scanning all matches.
       do $$
       declare
         base_schema text := current_schema();
@@ -1018,6 +867,8 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
           security definer
           set search_path = pg_catalog, %I
           set enable_bitmapscan = off
+          set enable_hashjoin = off
+          set enable_mergejoin = off
           as $body$
             select
               (m.thread_id || ':' || m.idx::text) as id,
@@ -1031,28 +882,30 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               null::text as author_id,
               coalesce(r.data->>'projectId', '') as project_id,
               null::text as team,
-              m.visibility,
+              coalesce(r.data->>'visibility', 'private') as visibility,
               null::text as source_url,
-              m.occurred_at,
+              coalesce((r.data->>'updatedAt')::bigint, 0) as occurred_at,
               to_char(
-                to_timestamp(m.occurred_at / 1000.0) at time zone 'UTC',
+                to_timestamp(coalesce((r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
                 'YYYY-MM-DD'
               ) as occurred_iso
-            from (
-              select m.account_id, m.thread_id, m.idx, m.turn_num, m.body, m.search_text, m.visibility, m.occurred_at
+            from records r
+            join lateral (
+              select m.thread_id, m.idx, m.turn_num, m.body, m.search_text
               from thread_messages m
-              where m.account_id = p_acct
+              where m.account_id = r.account_id
+                and m.thread_id = r.id
                 and m.search_tsv @@ p_q
-                and (p_vis_raw = '' or m.visibility = any(string_to_array(p_vis_raw, ',')))
-                and (p_since_ms is null or m.occurred_at >= p_since_ms)
-                and (p_until_ms is null or m.occurred_at <= p_until_ms)
-              order by m.occurred_at desc, m.idx desc
+              order by m.idx desc
               limit p_lim
-            ) m
-            join records r
-              on r.account_id = m.account_id
-             and r.kind = 'threads'
-             and r.id = m.thread_id;
+            ) m on true
+            where r.account_id = p_acct
+              and r.kind = 'threads'
+              and (p_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(p_vis_raw, ',')))
+              and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+              and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+            order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id, m.idx desc
+            limit p_lim;
           $body$;
         $fn$, base_schema);
 
@@ -1099,17 +952,21 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               from (
                 select 1
                 from thread_messages m
+                join records r
+                  on r.account_id = m.account_id
+                 and r.kind = 'threads'
+                 and r.id = m.thread_id
                 where m.account_id = v_acct
                   and m.search_tsv @@ v_q
-                  and (v_vis_raw = '' or m.visibility = any(string_to_array(v_vis_raw, ',')))
-                  and (p_since_ms is null or m.occurred_at >= p_since_ms)
-                  and (p_until_ms is null or m.occurred_at <= p_until_ms)
+                  and (v_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(v_vis_raw, ',')))
+                  and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                  and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
                 limit v_probe_cap
               ) probe;
             end if;
 
             if v_probe_count >= v_probe_cap then
-              -- Broad query: use the occurred_at DESC index scan with LIMIT short-circuit.
+              -- Broad query: walk thread records in updatedAt DESC order and short-circuit at LIMIT.
               return query
               select * from (
                 select * from memory_api._search_thread_events_recent(
@@ -1166,29 +1023,26 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
                     null::text as author_id,
                     coalesce(r.data->>'projectId', '') as project_id,
                     null::text as team,
-                    m.visibility,
+                    coalesce(r.data->>'visibility', 'private') as visibility,
                     null::text as source_url,
-                    m.occurred_at,
+                    coalesce((r.data->>'updatedAt')::bigint, 0) as occurred_at,
                     to_char(
-                      to_timestamp(m.occurred_at / 1000.0) at time zone 'UTC',
+                      to_timestamp(coalesce((r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
                       'YYYY-MM-DD'
                     ) as occurred_iso
-                  from (
-                    select m.account_id, m.thread_id, m.idx, m.turn_num, m.body, m.search_text, m.visibility, m.occurred_at
-                    from thread_messages m
-                    where (p_source_type is null or p_source_type = 'thread')
-                      and m.account_id = v_acct
-                      and m.search_tsv @@ v_q
-                      and (v_vis_raw = '' or m.visibility = any(string_to_array(v_vis_raw, ',')))
-                      and (p_since_ms is null or m.occurred_at >= p_since_ms)
-                      and (p_until_ms is null or m.occurred_at <= p_until_ms)
-                    order by m.occurred_at desc, m.idx desc
-                    limit v_lim
-                  ) m
+                  from thread_messages m
                   join records r
                     on r.account_id = m.account_id
                    and r.kind = 'threads'
                    and r.id = m.thread_id
+                  where (p_source_type is null or p_source_type = 'thread')
+                    and m.account_id = v_acct
+                    and m.search_tsv @@ v_q
+                    and (v_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(v_vis_raw, ',')))
+                    and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                    and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+                  order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, m.idx desc
+                  limit v_lim
                 ) th
                 union all
                 select * from (
