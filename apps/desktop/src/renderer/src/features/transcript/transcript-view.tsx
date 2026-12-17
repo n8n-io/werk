@@ -1722,6 +1722,18 @@ function ResolveRequest({
   );
 }
 
+/**
+ * A user's message, which can't be edited while a turn runs. It reads that itself, like the commit card: read in every
+ * transcript item, each turn's start and end would re-render them all.
+ */
+function UserMessage(
+  props: Omit<React.ComponentProps<typeof EditableUserMessage>, 'disabled'>,
+) {
+  const {running} = useContext(CommitsContext);
+
+  return <EditableUserMessage {...props} disabled={running} />;
+}
+
 /** A reply; while it's the one streaming, a code block it ends in is left unhighlighted until it closes. */
 function AssistantText({id, text}: {id: string; text: string}) {
   const streaming = useContext(StreamingContext) === id;
@@ -1792,7 +1804,6 @@ function GroupedItemBody({
   marks,
   activityMemory,
 }: GroupedItemProps) {
-  const {running} = useContext(CommitsContext);
   const inBot = useContext(InBotContext);
   const {color: botColor, name: botName} = useContext(BotColorContext);
   const botAvatar = useContext(BotAvatarContext);
@@ -2075,10 +2086,9 @@ function GroupedItemBody({
             <ReviewMessageCard review={review} />
           ) : (
             item.text && (
-              <EditableUserMessage
+              <UserMessage
                 tint={botColor}
                 text={item.text}
-                disabled={running}
                 onRewind={
                   onRewind &&
                   rewindTurn !== undefined &&
