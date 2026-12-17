@@ -132,6 +132,7 @@ export interface PresetClient {
  */
 export class OAuthProvider implements OAuthClientProvider {
   private verifier = '';
+  private exchangingCode = false;
   private discovery?: OAuthDiscoveryState;
   readonly stateValue = randomBytes(16).toString('hex');
 
@@ -216,13 +217,15 @@ export class OAuthProvider implements OAuthClientProvider {
     this.signal?.throwIfAborted();
     this.save({
       ...this.load(),
-      grant: this.onAuthorize
+      grant: this.exchangingCode
         ? this.stateValue
         : (grantId(this.store, this.key) ?? this.stateValue),
       tokens,
       // A preset client registers nothing, so the tokens mark where its sign-ins land.
       ...(this.preset ? {redirectUrl: this.redirect} : {}),
     });
+
+    this.exchangingCode = false;
   }
 
   redirectToAuthorization(url: URL): void {
@@ -246,6 +249,9 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   codeVerifier(): string {
+    // Even an explicit sign-in can just refresh or stamp the issuer. Only a code exchange reads the PKCE verifier.
+    this.exchangingCode = true;
+
     return this.verifier;
   }
 

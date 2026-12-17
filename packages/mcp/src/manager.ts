@@ -597,13 +597,15 @@ function withStderr(message: string, stderr: string): string {
   return tail ? `${message}\n${tail}` : message;
 }
 
-/** An optional post-approval check. A returned guard pins the call to a single attempt and account. */
+/** Resolve local references to the approved input and pin the call to a single attempt and account. */
 export type BeforeCall = (
   server: string,
   tool: string,
   args: Record<string, unknown>,
   ctx: Parameters<Tool['run']>[1],
-) => Promise<(() => boolean) | undefined> | undefined;
+) =>
+  | Promise<{input: Record<string, unknown>; pinned: () => boolean}>
+  | undefined;
 
 export function connectionTools(
   conn: Connection,
@@ -653,7 +655,7 @@ function mcpTool(
       const {signal, callId, subagent, askApproval, approvalScope, steered} =
         ctx;
 
-      const guard = beforeCall?.(
+      const guard = await beforeCall?.(
         conn.server,
         info.name,
         input as Record<string, unknown>,
@@ -663,14 +665,14 @@ function mcpTool(
       return callTool(
         conn,
         info.name,
-        input as Record<string, unknown>,
+        guard?.input ?? (input as Record<string, unknown>),
         signal,
         callId,
         subagent,
         askApproval,
         approvalScope,
         steered,
-        guard && (await guard),
+        guard?.pinned,
       );
     },
   };

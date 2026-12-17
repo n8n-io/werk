@@ -18,7 +18,12 @@ interface EventsFixture {
   close(): Promise<void>;
   disconnect(): void;
   emit(data: Record<string, unknown>, eventId: string): void;
-  questions: {runId: number; askId: number; question: string; jobId: number}[];
+  questions: {
+    runId: number;
+    askId: number | string;
+    question: string;
+    jobId: number;
+  }[];
   history: {runId: number; status: string; outcome: string}[];
   inbox: {runId: number; kind: string; since: string}[];
   calls: {name: string; args: Record<string, unknown>}[];
@@ -38,13 +43,14 @@ function result(structuredContent: Record<string, unknown>) {
 
 function registerTools(server: McpServer, fixture: EventsFixture) {
   const annotations = {readOnlyHint: true};
+  const itemId = z.union([z.number().int(), z.string()]);
 
   server.registerTool(
     'list_conveyor_questions',
     {
       annotations,
       inputSchema: z.object({
-        askId: z.number().int().optional(),
+        askId: itemId.optional(),
         before: z.number().optional(),
       }),
     },
@@ -85,7 +91,7 @@ function registerTools(server: McpServer, fixture: EventsFixture) {
 
   server.registerTool(
     'answer_conveyor_question',
-    {inputSchema: z.object({askId: z.number().int(), reply: z.string()})},
+    {inputSchema: z.object({askId: itemId, reply: z.string()})},
     ({askId}) => {
       const index = fixture.questions.findIndex(q => q.askId === askId);
       if (index === -1) return result({recorded: false});

@@ -69,6 +69,13 @@ export function McpProposalCard({
     );
   }
 
+  if (threadEvent && status === 'approved' && result?.status === 'error')
+    return (
+      <ProposalNote icon={<CircleAlertIcon size={12} />}>
+        {result.summary ?? 'Could not change this follow.'}
+      </ProposalNote>
+    );
+
   // Only the newest server change has live settings. Thread events never change the server.
   if (status === 'approved' && (!live || threadEvent))
     return (

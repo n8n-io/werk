@@ -34,7 +34,12 @@ export interface McpAppToolOptions {
     events(name: string): Promise<unknown>;
     list(): unknown;
     account(name: string): string;
-    change(input: McpFollow, account: string, stop: boolean): Promise<string>;
+    /** Null means no saved follow matched the unfollow request. */
+    change(
+      input: McpFollow,
+      account: string,
+      stop: boolean,
+    ): Promise<string | null>;
   };
   /** An approved request changed which servers sessions get; hosts reload their sessions' tools. */
   onChanged?: (req: McpRequest) => void;
@@ -256,6 +261,9 @@ export function mcpAppTool(opts: McpAppToolOptions) {
         stop ? '' : req.account,
         stop,
       );
+
+      if (output === null)
+        return fail('No matching follow in this thread. Nothing was stopped.');
 
       return ok(
         output,
