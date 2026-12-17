@@ -748,6 +748,7 @@ export class MemoryScheduler {
     const result = await observe({
       ...(longTerm && {longTerm}),
       ...(skipDurable && {skipDurable}),
+      compactionOnly: this.compactionOnly,
       memory: memory.model,
       previous,
       messages: before.slice(start),
