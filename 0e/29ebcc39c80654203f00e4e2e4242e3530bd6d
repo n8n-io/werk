@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_b48525a15b2d62 427-429,461-462
+apps/desktop/src/renderer/src/features/sidebar/use-sidebar-width.ts
+  h_b48525a15b2d62 31-36,38-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0e29ebcc39c80654203f00e4e2e4242e3530bd6d",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

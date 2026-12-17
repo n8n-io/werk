@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_b48525a15b2d62 246,1144-1145,1150
+apps/desktop/src/renderer/src/app/use-items-derived.ts
+  h_b48525a15b2d62 9-10,16,27
+apps/desktop/src/renderer/src/features/changes/file-changes.ts
+  h_b48525a15b2d62 47-52,115-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fad22e54441212ff0c82dd518d7e14b7926c2529",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
