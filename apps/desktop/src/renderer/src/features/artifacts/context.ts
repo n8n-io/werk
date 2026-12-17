@@ -8,10 +8,15 @@ import type {ArtifactAt, Artifacts} from './model';
 export interface ArtifactFix {
   /** A turn is running, so a fix queues instead of sending. */
   busy: boolean;
-  /** Sends `text`, or queues it, replacing a fix for the same artifact (`key`) already waiting. */
-  send: (text: string, key: string) => void;
+  /**
+   * Sends `text`, or queues it, replacing a fix for the same artifact (`key`) already waiting. Resolves whether it was
+   * sent or queued; false when it failed or the user stopped it before the turn began.
+   */
+  send: (text: string, key: string) => Promise<boolean>;
   /** A fix for `key` is waiting in the queue. */
   queued: (key: string) => boolean;
+  /** The running turn is the one the fix for `key` started. */
+  running: (key: string) => boolean;
   /** Takes the fix for `key` back out of the queue. */
   unqueue: (key: string) => void;
 }

@@ -112,13 +112,15 @@ export function anchorLabel(a: CommentAnchor): string {
 }
 
 /**
- * The message that takes comments to the agent: each thread's new messages, with where its pin is. The agent answers
- * with reply_to_comment, so the reply shows on the pin.
+ * The message that takes comments to the agent: each thread's new messages, with where its pin is, on which page of
+ * the artifact (its file, and its label when the version has several pages). The agent answers with
+ * reply_to_comment, so the reply shows on the pin.
  */
 export function commentsMessage(
   title: string,
   version: number,
   threads: readonly CommentThread[],
+  page?: {file: string; label?: string},
 ): string {
   const parts = threads.map(t => {
     const fresh = t.messages.filter(
@@ -139,8 +141,12 @@ export function commentsMessage(
     return `#${t.n} ${where}${t.version !== version ? `, made on v${t.version}` : ''}${context}\n${lines}`;
   });
 
+  const which = page
+    ? `, ${page.label ? `page "${page.label}", ` : ''}file \`${page.file}\``
+    : '';
+
   return [
-    `${threads.length === 1 ? 'A comment' : `${threads.length} comments`} on the page "${title}" (v${version}):`,
+    `${threads.length === 1 ? 'A comment' : `${threads.length} comments`} on the page "${title}" (v${version}${which}):`,
     ...parts,
     `Answer each with ${REPLY_TO_COMMENT} (its # number). If the page must change, show a new version with show_page and say so in the reply.`,
   ].join('\n\n');
@@ -160,7 +166,19 @@ export interface CommentPickMessage {
  */
 export interface CommentPlacesMessage {
   type: 'comment-places';
-  places: {id: string; x: number; y: number; found: boolean}[];
+  /** `hidden` when the element is there but not drawn (a closed menu or tab), so its pin is not shown. */
+  places: {
+    id: string;
+    x: number;
+    y: number;
+    found: boolean;
+    hidden?: boolean;
+  }[];
+}
+
+/** A page posts this once it has loaded (a new frame or a reload), so the app sends it the mode and the pins again. */
+export interface CommentReadyMessage {
+  type: 'comment-ready';
 }
 
 /** Marks the messages the app posts down to a page's frame. */

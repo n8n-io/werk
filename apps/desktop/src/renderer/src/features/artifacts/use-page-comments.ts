@@ -5,7 +5,7 @@ import {
   type CommentThread,
   isUnsent,
 } from '@n8n-loop/protocol/host-api/comments';
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 
 import {notify} from '@/lib/notify';
 
@@ -16,11 +16,15 @@ import {
 } from './comment-store';
 import {useArtifacts} from './context';
 
-/** Where a pin is in the page's viewport, as the page reports it; `found: false` when its element is gone. */
+/**
+ * Where a pin is in the page's viewport, as the page reports it; `found: false` when its element is gone, `hidden`
+ * when it is there but not drawn.
+ */
 export interface Place {
   x: number;
   y: number;
   found: boolean;
+  hidden?: boolean;
 }
 
 /** Where a sent comment is: the agent works on it now, or it waits behind the response that runs. */
@@ -40,12 +44,15 @@ const sentKeys = new Map<string, string>();
 export function usePageComments({
   group,
   page,
+  pageLabel,
   title,
   version,
   enabled,
 }: {
   group: string;
   page: string;
+  /** The page's label, when the version has several. */
+  pageLabel?: string;
   title: string;
   version: number;
   enabled: boolean;
@@ -61,6 +68,20 @@ export function usePageComments({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [places, setPlaces] = useState<Map<string, Place>>(new Map());
   const [reveal, setReveal] = useState<{id: string} | null>(null);
+  // A send still on its way, so a double click doesn't send the same comments twice.
+  const sending = useRef(false);
+
+  // Another page or version is shown in the same tab: what was picked or open on the last one doesn't carry over.
+  const shown = `${group}\n${page}\n${version}`;
+  const [lastShown, setLastShown] = useState(shown);
+
+  if (lastShown !== shown) {
+    setLastShown(shown);
+    setDraft(null);
+    setActiveId(null);
+    setPlaces(new Map());
+    setReveal(null);
+  }
 
   const open = threads.filter(t => t.status === 'open');
   const unsent = open.filter(isUnsent);
@@ -68,23 +89,44 @@ export function usePageComments({
   const progress = (t: CommentThread): Progress | null => {
     if (!fix || !awaitsReply(t)) return null;
     const key = sentKeys.get(t.id);
-    if (key && fix.queued(key)) return 'waiting';
+    if (!key) return null;
+    if (fix.queued(key)) return 'waiting';
 
-    return fix.busy ? 'working' : null;
+    // Only while the turn that carried it runs: a later turn is not working on it.
+    return fix.running(key) ? 'working' : null;
   };
 
   const send = async (list: CommentThread[]) => {
-    if (!threadId || !fix || !list.length) return;
-    const key = `loop-comments:${++sends}`;
-    fix.send(commentsMessage(title, version, list), key);
-    for (const t of list) sentKeys.set(t.id, key);
-    await editThreadComments(threadId, {op: 'sent', ids: list.map(t => t.id)});
-    const what = list.length === 1 ? 'The comment' : `${list.length} comments`;
-    notify(
-      fix.busy
-        ? `${what} will go to ${AGENT_NAME} after the current response`
-        : `${what} went to ${AGENT_NAME}`,
-    );
+    if (!threadId || !fix || !list.length || sending.current) return;
+    sending.current = true;
+
+    try {
+      const key = `loop-comments:${++sends}`;
+      const queues = fix.busy;
+      const message = commentsMessage(title, version, list, {
+        file: page,
+        label: pageLabel,
+      });
+
+      // Marked sent only once the message went out or into the queue; else the comments stay unsent to send again.
+      if (!(await fix.send(message, key))) return;
+      for (const t of list) sentKeys.set(t.id, key);
+      await editThreadComments(threadId, {
+        op: 'sent',
+        ids: list.map(t => t.id),
+      });
+
+      const what =
+        list.length === 1 ? 'The comment' : `${list.length} comments`;
+
+      notify(
+        queues
+          ? `${what} will go to ${AGENT_NAME} after the current response`
+          : `${what} went to ${AGENT_NAME}`,
+      );
+    } finally {
+      sending.current = false;
+    }
   };
 
   return {

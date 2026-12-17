@@ -139,6 +139,30 @@ test('the tools list only what the user sent, and answer on the pin', async () =
   assert.equal(readComments(d)[0]!.status, 'resolved');
 });
 
+test('the message names the page of the artifact the comments are on', () => {
+  const d = dir();
+  const [t] = add(d, 'Bigger');
+  const text = commentsMessage('Options', 3, [t!], {
+    file: 'b.html',
+    label: 'Option B',
+  });
+
+  assert.match(
+    text,
+    /^A comment on the page "Options" \(v3, page "Option B", file `b\.html`\):/,
+  );
+});
+
+test('the agent resolving keeps a thread open while the user has an unsent follow-up', () => {
+  const d = dir();
+  const [t] = add(d, 'Why is this 0?');
+  editComments(d, {op: 'sent', ids: [t!.id]});
+  editComments(d, {op: 'reply', id: t!.id, text: 'And the other one?'});
+
+  assert.equal(replyAsAgent(d, 1, 'Fixed.', true).status, 'open');
+  assert.equal(readComments(d)[0]!.status, 'open');
+});
+
 test('the page bridge is valid script', () => {
   assert.doesNotThrow(() => new Function(COMMENT_BRIDGE));
 });

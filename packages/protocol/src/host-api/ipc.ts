@@ -861,14 +861,14 @@ export const invokes = {
       z.enum(['reveal', 'browser']),
     ]),
   ),
-  /**
-   * Asks where to save a `show_page` page, suggesting its title, and writes it there as one HTML file that works on its
-   * own; null when the user cancels.
-   */
   /** The comment threads on a thread's page artifacts. */
   listComments: returns<CommentThread[]>()(z.tuple([Id])),
   /** Adds, answers, resolves or deletes a comment thread, or marks queued comments sent; returns them all. */
   editComments: returns<CommentThread[]>()(z.tuple([Id, CommentOp])),
+  /**
+   * Asks where to save a `show_page` page, suggesting its title, and writes it there as one HTML file that works on its
+   * own; null when the user cancels.
+   */
   savePage: returns<string | null>()(
     z.tuple([
       Id,

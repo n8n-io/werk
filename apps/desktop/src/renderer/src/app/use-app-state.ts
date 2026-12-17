@@ -820,7 +820,8 @@ export function useAppState(callbacks: Callbacks) {
   /**
    * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages
    * the app wrote (with an intent) are just dropped. With `threadId` it goes to that thread even if another one was
-   * opened since it was asked for, e.g. an agent commit that waited for git to stage its files.
+   * opened since it was asked for, e.g. an agent commit that waited for git to stage its files. Resolves whether a
+   * turn started with it.
    */
   const send = useCallback(
     async (
@@ -828,13 +829,15 @@ export function useAppState(callbacks: Callbacks) {
       attachments: PendingAttachment[],
       intent?: MessageIntent,
       threadId?: string | null,
-    ) => {
+    ): Promise<boolean> => {
       const attempt = {stopped: false};
       attemptRef.current = attempt;
       setSending(true);
 
       const giveBack = () => {
         if (!intent) setRestored({text, files: attachments});
+
+        return false;
       };
 
       if (!intent) lastSent.current = {text, files: attachments};
@@ -872,16 +875,20 @@ export function useAppState(callbacks: Callbacks) {
           clearFreshWorktree(projectId, placement);
         }
 
-        if (!started) giveBack();
-        else if (!intent) {
+        if (!started) return giveBack();
+
+        if (!intent) {
           telemetry.track('message_sent', {
             is_new_thread: !threadId && !ws?.activeThreadId,
             has_attachments: attachments.length > 0,
           });
         }
+
+        return true;
       } catch (err) {
-        giveBack();
         dispatch({type: 'error', text: ipcErrorMessage(err)});
+
+        return giveBack();
       } finally {
         if (attemptRef.current === attempt) {
           attemptRef.current = null;
@@ -901,14 +908,17 @@ export function useAppState(callbacks: Callbacks) {
     [],
   );
 
-  /** Queues a message for when the running turn finishes. Pass `mode: 'queue'` to always queue instead of following `messageWhileRunning`. */
+  /**
+   * Queues a message for when the running turn finishes. Pass `mode: 'queue'` to always queue instead of following
+   * `messageWhileRunning`. Resolves whether the host took it.
+   */
   const queue = useCallback(
     async (
       text: string,
       attachments: PendingAttachment[],
       intent?: MessageIntent,
       mode?: MessageWhileRunning,
-    ) => {
+    ): Promise<boolean> => {
       try {
         await host.queueMessage({
           text,
@@ -916,8 +926,12 @@ export function useAppState(callbacks: Callbacks) {
           ...(intent ? {intent} : {}),
           ...(mode ? {mode} : {}),
         });
+
+        return true;
       } catch (err) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
+
+        return false;
       }
     },
     [dispatch],

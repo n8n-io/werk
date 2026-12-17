@@ -188,10 +188,9 @@ export function CommentLayer({
       if (msg?.source !== PREVIEW_SCHEME) return;
 
       if (msg.type === 'comment-pick') latest.current.onPick(msg.anchor);
-      if (msg.type !== 'comment-places') return;
 
-      // An empty report: the page has just loaded, so it gets the mode and the pins again.
-      if (!msg.places.length) {
+      // The page has just loaded, so it gets the mode and the pins again.
+      if (msg.type === 'comment-ready') {
         post(root.current, {type: 'mode', on: latest.current.commenting});
         post(root.current, {
           type: 'pins',
@@ -200,6 +199,8 @@ export function CommentLayer({
 
         return;
       }
+
+      if (msg.type !== 'comment-places') return;
 
       const next = new Map(msg.places.map(p => [p.id, p] as const));
       setPlaces(next);
@@ -214,7 +215,7 @@ export function CommentLayer({
   /** A pin's tip in layer px, or null when its element is gone or scrolled out of the page's viewport. */
   const at = (id: string) => {
     const p = places.get(id);
-    if (!p?.found) return null;
+    if (!p?.found || p.hidden) return null;
     if (p.x < -4 || p.y < -4 || p.x > width + 4 || p.y > height + 4)
       return null;
 

@@ -65,6 +65,8 @@ export const COMMENT_BRIDGE = `(() => {
         if (a.kind === "point") return { id: p.id, x: a.x - scrollX, y: a.y - scrollY, found: true };
         const el = find(a);
         if (!el) return { id: p.id, x: 0, y: 0, found: false };
+        // There but not drawn (a closed menu or tab): its box is all zeros, so the pin waits until it shows again.
+        if (!el.getClientRects().length) return { id: p.id, x: 0, y: 0, found: true, hidden: true };
         const r = el.getBoundingClientRect();
         return { id: p.id, x: r.left + r.width * a.fx, y: r.top + r.height * a.fy, found: true };
       }),
@@ -95,7 +97,7 @@ export const COMMENT_BRIDGE = `(() => {
   addEventListener("resize", later);
   addEventListener("DOMContentLoaded", () => {
     // Says the page is there (a reload or a new frame), so the app sends the mode and the pins again.
-    report();
+    post({ type: "comment-ready" });
     new MutationObserver((records) => {
       if (records.some((r) => r.target !== hover)) later();
     }).observe(root, { subtree: true, childList: true, attributes: true, characterData: true });

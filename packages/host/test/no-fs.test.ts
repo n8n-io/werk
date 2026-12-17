@@ -40,6 +40,8 @@ const ALLOWED: Record<string, string> = {
   'canvas/canvas-assets.ts': 'blobs',
   'canvas/canvas-theme.ts': 'blobs',
   'canvas/code-guide.ts': 'blobs',
+  'canvas/comments.ts':
+    "blobs: a thread's page comments, kept next to its saved pages",
   'canvas/page.ts': 'blobs',
   'canvas/preview-cas.ts': 'blobs: content-addressed preview assets on disk',
   'canvas/preview-files.ts': 'blobs',

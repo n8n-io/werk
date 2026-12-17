@@ -214,7 +214,7 @@ export function ThreadView({
       </div>
       <div className="flex flex-col gap-2 border-t border-hairline-soft pt-3 pr-3 pb-2 pl-4">
         <Composer
-          key={t.messages.length}
+          key={t.id}
           isNew={false}
           onSubmit={onReply}
           onCancel={onClose}

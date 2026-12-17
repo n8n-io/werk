@@ -627,11 +627,10 @@ export function App() {
 
   /** Sends a prompt to the agent, or always queues it behind the running turn (never steering or interrupting). */
   const askAgent = useCallback(
-    (text: string, intent?: MessageIntent) => {
+    async (text: string, intent?: MessageIntent): Promise<void> => {
       if ((transcript.running || sending) && session?.threadId)
-        return queue(text, [], intent, 'queue');
-
-      return send(text, [], intent, session?.threadId);
+        await queue(text, [], intent, 'queue');
+      else await send(text, [], intent, session?.threadId);
     },
     [transcript.running, sending, session?.threadId, queue, send],
   );
@@ -687,31 +686,55 @@ export function App() {
   const threadContext = useThreadContext(contextThread);
 
   // An artifact's Fix it: sends straight away, or queues behind the running turn, replacing a queued fix for the same
-  // version instead of piling up another.
+  // version instead of piling up another. A fix is found by the text it went with, or by its key when the text names it.
   const busy = transcript.running || sending;
   const threadId = session?.threadId ?? null;
+  const fixTexts = useRef(new Map<string, string>());
+  const lastUserText = useMemo(() => {
+    const last = transcript.items.findLast(item => item.kind === 'user');
+
+    return last?.kind === 'user' ? last.text : null;
+  }, [transcript.items]);
+
   const artifactFix = useMemo((): ArtifactFix => {
+    const sameText = (text: string, key: string) => {
+      const sent = fixTexts.current.get(key);
+
+      return sent !== undefined && text.trim() === sent.trim();
+    };
+
     const waiting = (key: string) =>
-      queued.find(m => !m.steering && m.text.includes(key));
+      queued.find(
+        m => !m.steering && (sameText(m.text, key) || m.text.includes(key)),
+      );
 
     return {
       busy,
-      send: (text: string, key: string) => {
-        if (!busy || !threadId) return void send(text, []);
-        const old = waiting(key);
+      send: async (text: string, key: string) => {
+        if (!busy || !threadId) {
+          fixTexts.current.set(key, text);
 
-        void (async () => {
-          if (old) await actOnQueued(old.id, 'remove');
-          await queue(text, [], undefined, 'queue');
-        })();
+          return send(text, []);
+        }
+
+        const old = waiting(key);
+        fixTexts.current.set(key, text);
+        if (old) await actOnQueued(old.id, 'remove');
+
+        return queue(text, [], undefined, 'queue');
       },
       queued: (key: string) => !!waiting(key),
+      running: (key: string) =>
+        busy &&
+        !waiting(key) &&
+        lastUserText !== null &&
+        sameText(lastUserText, key),
       unqueue: (key: string) => {
         const old = waiting(key);
         if (old) void actOnQueued(old.id, 'remove');
       },
     };
-  }, [busy, queued, threadId, send, queue, actOnQueued]);
+  }, [busy, queued, threadId, send, queue, actOnQueued, lastUserText]);
 
   // The agent answers comments with a tool call: whenever the transcript moves on, the comments load again.
   const commentsRevision = `${transcript.items.length}:${transcript.running}`;

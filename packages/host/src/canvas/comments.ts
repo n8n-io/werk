@@ -12,6 +12,7 @@ import {
   type CommentMessage,
   type CommentOp,
   type CommentThread,
+  isUnsent,
   MAX_COMMENT_THREADS,
 } from '@n8n-loop/protocol/host-api/comments';
 
@@ -121,7 +122,10 @@ export function editComments(
   return threads;
 }
 
-/** The agent's answer on thread #n; resolves it too when asked. */
+/**
+ * The agent's answer on thread #n; resolves it too when asked, unless the user has written more there that the
+ * agent has not seen yet, which would then drop out of the threads to send.
+ */
 export function replyAsAgent(
   threadDir: string,
   n: number,
@@ -133,7 +137,7 @@ export function replyAsAgent(
   const t = threads.find(x => x.n === n);
   if (!t) throw new Error(`There is no comment #${n} in this thread.`);
   t.messages.push(message('agent', text, 'sent', now));
-  if (resolve) t.status = 'resolved';
+  if (resolve && !isUnsent(t)) t.status = 'resolved';
   writeComments(threadDir, threads);
 
   return t;

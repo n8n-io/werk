@@ -1249,6 +1249,7 @@ function PageArtifactView({
   const comments = usePageComments({
     group: artifact.group,
     page: page.file,
+    pageLabel: v.pages.length > 1 ? page.label : undefined,
     title: v.title,
     version: v.n,
     enabled: !isMobile && !comparing,
