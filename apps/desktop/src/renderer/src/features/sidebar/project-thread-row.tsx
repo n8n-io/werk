@@ -1,5 +1,6 @@
 import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import {memo} from 'react';
 
 import {useFeatureFlag} from '@/features/feature-flags';
 
@@ -7,9 +8,9 @@ import {ThreadListRow} from './thread-list-row';
 
 /**
  * A thread in its project's sidebar list: one line, and when it is on the project's board, its stage as a quiet word
- * after its title.
+ * after its title. Memoized like the row it draws.
  */
-export function ProjectThreadRow({
+export const ProjectThreadRow = memo(function ProjectThreadRow({
   project,
   thread,
   active,
@@ -47,4 +48,4 @@ export function ProjectThreadRow({
       {children}
     </ThreadListRow>
   );
-}
+});

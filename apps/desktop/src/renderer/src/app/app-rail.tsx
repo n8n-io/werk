@@ -12,7 +12,7 @@ import {
   NotebookTextIcon,
   PanelLeftIcon,
 } from 'lucide-react';
-import type {ComponentProps, ReactNode} from 'react';
+import {type ComponentProps, memo, type ReactNode} from 'react';
 
 import {
   BrainIcon,
@@ -54,6 +54,7 @@ import {SettingsPage} from '@/features/settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
+import {useStableCallback} from '@/lib/hooks';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
@@ -77,30 +78,7 @@ export type RailView =
 const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
 
-/**
- * The app's first layer, left of the column: Home and every workspace as its icon plus a button to add one,
- * then Memory, Scratchpad and Settings at the foot. Labels show as tooltips. It stays when the column is hidden.
- */
-export function AppRail({
-  view,
-  projects,
-  threadsByProject,
-  todosPending = 0,
-  memorySuggestions,
-  creatingProject,
-  onHome,
-  onProject,
-  onNewProject,
-  onNewThreadInProject,
-  onOpenProjectOverview,
-  onOpenProjectBoard,
-  onEditProject,
-  onTodos,
-  onMemory,
-  onScratchpad,
-  onSettings,
-  onAccountSettings,
-}: {
+interface AppRailProps {
   view: RailView;
   projects: readonly Project[];
   /** Each project's listed threads, for the dot that says what they need. */
@@ -122,7 +100,83 @@ export function AppRail({
   onScratchpad: () => void;
   onSettings: () => void;
   onAccountSettings: () => void;
-}) {
+}
+
+/**
+ * The app's first layer, left of the column: Home and every workspace as its icon plus a button to add one,
+ * then Memory, Scratchpad and Settings at the foot. Labels show as tooltips. It stays when the column is hidden.
+ *
+ * The app re-renders with every update of the open thread's transcript and makes these handlers anew each time. The
+ * rail is memoized on what it shows, so each handler goes to it with one identity that calls the newest.
+ */
+export function AppRail(props: AppRailProps): ReactNode {
+  const onHome = useStableCallback(props.onHome);
+  const onProject = useStableCallback(props.onProject);
+  const onNewProject = useStableCallback(props.onNewProject);
+  const onNewThreadInProject = useStableCallback(props.onNewThreadInProject);
+  const onOpenProjectOverview = useStableCallback(props.onOpenProjectOverview);
+  const onOpenProjectBoard = useStableCallback(props.onOpenProjectBoard);
+  const onEditProject = useStableCallback(props.onEditProject);
+  const onTodos = useStableCallback(props.onTodos);
+  const onMemory = useStableCallback(props.onMemory);
+  const onScratchpad = useStableCallback(props.onScratchpad);
+  const onSettings = useStableCallback(props.onSettings);
+  const onAccountSettings = useStableCallback(props.onAccountSettings);
+
+  return (
+    <Rail
+      {...props}
+      onHome={onHome}
+      onProject={onProject}
+      onNewProject={onNewProject}
+      onNewThreadInProject={onNewThreadInProject}
+      onOpenProjectOverview={onOpenProjectOverview}
+      onOpenProjectBoard={onOpenProjectBoard}
+      onEditProject={onEditProject}
+      onTodos={onTodos}
+      onMemory={onMemory}
+      onScratchpad={onScratchpad}
+      onSettings={onSettings}
+      onAccountSettings={onAccountSettings}
+    />
+  );
+}
+
+/** What a view marks as current, as text: the app makes the view anew on each render, so it's compared by this. */
+const viewKey = (view: RailView) =>
+  view.kind === 'project' ? `project:${view.projectId}` : view.kind;
+
+function sameRail(a: AppRailProps, b: AppRailProps): boolean {
+  const keys = Object.keys(a) as (keyof AppRailProps)[];
+
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(key =>
+      key === 'view' ? viewKey(a.view) === viewKey(b.view) : a[key] === b[key],
+    )
+  );
+}
+
+const Rail = memo(function Rail({
+  view,
+  projects,
+  threadsByProject,
+  todosPending = 0,
+  memorySuggestions,
+  creatingProject,
+  onHome,
+  onProject,
+  onNewProject,
+  onNewThreadInProject,
+  onOpenProjectOverview,
+  onOpenProjectBoard,
+  onEditProject,
+  onTodos,
+  onMemory,
+  onScratchpad,
+  onSettings,
+  onAccountSettings,
+}: AppRailProps) {
   const share = useBranding() === 'share';
   const showNames = useRailNames();
   const showScratchpad = useRailScratchpad();
@@ -440,7 +494,7 @@ export function AppRail({
       </ContextMenuContent>
     </ContextMenu>
   );
-}
+}, sameRail);
 
 /** What the coffee button's tooltip says under its name. */
 function keepAwakeStatus({mode, active}: KeepAwakeState): string {
