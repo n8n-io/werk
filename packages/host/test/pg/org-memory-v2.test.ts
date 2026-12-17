@@ -326,6 +326,21 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
 
       assert.equal(barrierMemories.rows.length, 0);
 
+      // search_events(...) SECURITY DEFINER helper must enforce tenant + visibility ACLs and return FTS hits.
+      const searchHidden = await runMemorySql(
+        baseSqlOpts,
+        "SELECT id FROM search_events('TOP_SECRET_OTHER_TENANT', null, null, null, 20)",
+      );
+
+      assert.equal(searchHidden.rows.length, 0);
+
+      const searchPublic = await runMemorySql(
+        baseSqlOpts,
+        "SELECT id, source_type, container_id, turn_num FROM search_events('RLY', null, null, null, 20)",
+      );
+
+      assert.ok(searchPublic.rows.length > 0);
+
       // Valid SQL shapes (bare views, comma-joins, parenthesized joins) must pass and execute cleanly.
       assert.equal(validateMemorySql('SELECT id FROM memories LIMIT 5'), null);
       const staffSqlOpts = {
