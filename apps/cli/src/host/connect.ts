@@ -76,6 +76,12 @@ const APP_SKILLS_DIR = fileURLToPath(
 /** The canvas kit's files, copied beside the built `loop` (scripts/build.mjs); absent from source, which reads them from the packages. */
 const KIT_DIR = fileURLToPath(new URL('kit', import.meta.url));
 
+/** The folder watcher's thread, built beside the built `loop` (scripts/build.mjs); absent from source, where the host starts its own file. */
+const WATCH_THREAD_BESIDE = new URL('dir-watch-thread.mjs', import.meta.url);
+const WATCH_THREAD = existsSync(WATCH_THREAD_BESIDE)
+  ? fileURLToPath(WATCH_THREAD_BESIDE)
+  : undefined;
+
 /** Data folders this process booted a host on: a second connect attaches to it rather than taking the lock again. */
 const booted = new Set<string>();
 let toldNoIsolation = false;
@@ -232,6 +238,7 @@ export function cliEdge(
       sandboxes: localSandboxes('auto'),
       desktop,
       appSkillsDir: APP_SKILLS_DIR,
+      ...(WATCH_THREAD && {watchThread: WATCH_THREAD}),
     },
     startMcpAfterMs: 1_000,
     ...(loadCatalog !== undefined && {loadCatalog}),
