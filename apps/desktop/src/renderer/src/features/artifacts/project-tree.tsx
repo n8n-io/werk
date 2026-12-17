@@ -653,7 +653,12 @@ export function ProjectTree({
   };
 
   const onTreeKeyDown = (e: KeyboardEvent) => {
-    if (editing) return;
+    if (
+      editing ||
+      !(e.target instanceof HTMLElement) ||
+      !e.target.hasAttribute('data-file-row')
+    )
+      return;
     const idx = entryRows.findIndex(r => r.path === cursor);
 
     if (e.key === 'ArrowDown') {
@@ -697,6 +702,7 @@ export function ProjectTree({
   const editInput = (
     <input
       autoFocus
+      aria-label={editing?.kind === 'new-folder' ? 'Folder name' : 'File name'}
       value={draft}
       onFocus={e => e.currentTarget.select()}
       onChange={e => setDraft(e.target.value)}
@@ -781,6 +787,10 @@ export function ProjectTree({
               <button
                 type="button"
                 title={path}
+                data-file-row=""
+                aria-expanded={e.dir ? open : undefined}
+                aria-current={path === selected ? 'page' : undefined}
+                onFocus={() => setCursor(path)}
                 ref={el => {
                   if (el) rowRefs.current.set(path, el);
                   else rowRefs.current.delete(path);
@@ -1003,7 +1013,7 @@ export function ProjectTree({
         <ContextMenuTrigger
           render={
             <SidebarScroll
-              role="tree"
+              aria-label="File explorer"
               className="pt-2"
               onKeyDown={onTreeKeyDown}
               onDragOver={ev => {

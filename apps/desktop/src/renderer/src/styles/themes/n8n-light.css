@@ -23,11 +23,11 @@
   --color-prose: var(--color-body-strong);
   --color-muted: oklch(38.67% 0 89.88);
   /* Darker than n8n's neutral-600 so 12px meta text clears 4.5:1 on the sidebar and hovered rows. */
-  --color-muted-soft: oklch(50% 0 89.88);
+  --color-muted-soft: oklch(46% 0 89.88);
   --color-hairline: rgb(0 0 0 / 10%);
   --color-hairline-soft: rgb(0 0 0 / 8%);
   --color-hairline-strong: rgb(0 0 0 / 20%);
-  --color-input-border: rgb(0 0 0 / 20%);
+  --color-input-border: rgb(0 0 0 / 48%);
   --color-primary: oklch(78.07% 0.136 5.02);
   --color-primary-active: oklch(68.08% 0.148 5.02);
   --color-primary-border: var(--color-primary);
@@ -80,7 +80,7 @@
   --color-diff-delete-word: oklch(44.46% 0.1774 26.79 / 0.14);
   --color-diff-delete-ink: var(--color-error-ink);
   --color-selection: oklch(78.07% 0.136 5.02 / 0.4);
-  --color-focus-ring: rgb(0 0 0 / 40%);
+  --color-focus-ring: oklch(44% 0.16 260);
   --color-overlay: rgb(0 0 0 / 40%);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 6%);
   --shadow-md: 0 8px 24px rgb(0 0 0 / 6%);

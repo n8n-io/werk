@@ -481,16 +481,39 @@ export class WorkspaceStore {
     cut: (forkId: string) => ThreadData,
     title?: string,
   ): Promise<ThreadMeta> {
+    const {thread, persist} = this.prepareFork(sourceId, turns, cut, title);
+    await persist();
+
+    return thread;
+  }
+
+  /**
+   * Registers a forked thread's metadata and cuts its in-memory data immediately, returning a `persist` callback that
+   * copies its files and writes its messages/events to storage. Lets the host switch the UI at once while storage
+   * catches up on the thread's serialized write queue.
+   */
+  prepareFork(
+    sourceId: string,
+    turns: number,
+    cut: (forkId: string) => ThreadData,
+    title?: string,
+  ): {thread: ThreadMeta; data: ThreadData; persist: () => Promise<void>} {
     this.file.refresh();
     const source = this.thread(sourceId);
     if (!source) throw new Error('Thread not found.');
     const id = randomUUID();
     const data = cut(id);
-    this.files.copyForFork(sourceId, id, !!source.imported);
     const thread = this.threadIndex.fork(source, id, turns, title);
-    await this.saveThread(id, data);
+    const imported = !!source.imported;
 
-    return thread;
+    return {
+      thread,
+      data,
+      persist: async () => {
+        await this.files.copyForFork(sourceId, id, imported);
+        await this.saveThread(id, data);
+      },
+    };
   }
 
   deleteThread(id: string): Promise<void> {

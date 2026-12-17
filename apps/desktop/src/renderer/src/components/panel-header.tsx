@@ -1,5 +1,6 @@
 import type {ComponentProps, ReactNode} from 'react';
 
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 /**
@@ -79,12 +80,19 @@ export function PanelSubTabs<T extends string>({
   tabs: readonly PanelSubTab<T>[];
 }) {
   return (
-    <div className="flex items-center gap-5" role="tablist">
+    <div
+      className="flex items-center gap-5"
+      role="tablist"
+      tabIndex={-1}
+      aria-label="Panel views"
+      onKeyDown={moveTabFocus}
+    >
       {tabs.map(t => (
         <button
           key={t.id}
           type="button"
           role="tab"
+          tabIndex={value === t.id ? 0 : -1}
           aria-selected={value === t.id}
           onClick={() => onChange(t.id)}
           className={cn(

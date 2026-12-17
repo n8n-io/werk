@@ -62,6 +62,7 @@ export function MentionPicker({
       }}
     >
       <PopoverContent
+        aria-label="Mentions"
         anchor={anchor}
         side={side}
         align="start"

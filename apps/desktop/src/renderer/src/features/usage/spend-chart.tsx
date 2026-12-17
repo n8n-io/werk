@@ -9,6 +9,7 @@ import {
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {usd, usdCents} from '@/lib/cost';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 import {
@@ -274,6 +275,8 @@ export function SpendChart({
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <div
             role="tablist"
+            tabIndex={-1}
+            onKeyDown={moveTabFocus}
             aria-label="Chart metric"
             data-usage-metric-group
             className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline-soft bg-surface-card p-0.5"
@@ -286,6 +289,7 @@ export function SpendChart({
                   key={opt.value}
                   type="button"
                   role="tab"
+                  tabIndex={active ? 0 : -1}
                   aria-selected={active}
                   data-usage-metric-pill={active ? 'active' : undefined}
                   onClick={() => onMetricChange(opt.value)}

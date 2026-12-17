@@ -10,6 +10,7 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {ChangeCard} from '@/features/changes/change-card';
 import {WithSplitMenu} from '@/features/panes';
 import {host} from '@/lib/host';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 import type {Item} from './transcript-reducer';
@@ -308,6 +309,9 @@ function ReadableValue({
           <div className={cn(topBorder && 'border-t border-hairline-soft')}>
             <div
               role="tablist"
+              tabIndex={-1}
+              aria-label="Result fields"
+              onKeyDown={moveTabFocus}
               className="flex items-center gap-1 overflow-x-auto bg-surface-soft/50 px-2.5 py-1.5"
             >
               {entries.map(([k]) => {
@@ -318,6 +322,7 @@ function ReadableValue({
                     key={k}
                     type="button"
                     role="tab"
+                    tabIndex={active ? 0 : -1}
                     aria-selected={active}
                     onClick={() => setSelectedKey(k)}
                     className={cn(

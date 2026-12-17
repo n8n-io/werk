@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {MAX_CONCURRENT_GIT, withGitSlot} from '../src/git/git-host.ts';
+import {
+  MAX_CONCURRENT_GIT,
+  withGitPriority,
+  withGitSlot,
+} from '../src/git/git-host.ts';
 
 test('withGitSlot caps concurrency under a synchronous Promise.all burst and waiter handoff', async () => {
   let active = 0;
@@ -65,4 +69,37 @@ test('withGitSlot releases the slot when work rejects', async () => {
 
   assert.equal(active, 0);
   assert.equal(maxActive, MAX_CONCURRENT_GIT);
+});
+
+test('withGitPriority(high) bypasses a saturated normal queue via reserved slots', async () => {
+  const release: (() => void)[] = [];
+  const hold = () =>
+    withGitSlot(
+      () =>
+        new Promise<void>(resolve => {
+          release.push(resolve);
+        }),
+    );
+
+  // Fill all MAX_CONCURRENT_GIT normal slots and queue extra normal callers behind them.
+  const background = Array.from({length: MAX_CONCURRENT_GIT + 3}, () => hold());
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(release.length, MAX_CONCURRENT_GIT);
+
+  // A high-priority interactive call should complete immediately without waiting for any normal slot.
+  let highDone = false;
+  await withGitPriority('high', () =>
+    withGitSlot(async () => {
+      highDone = true;
+    }),
+  );
+
+  assert.equal(highDone, true);
+
+  while (release.length > 0) {
+    release.shift()!();
+    await new Promise(res => setTimeout(res, 5));
+  }
+
+  await Promise.all(background);
 });

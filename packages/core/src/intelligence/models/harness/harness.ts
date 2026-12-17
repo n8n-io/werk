@@ -1,6 +1,7 @@
 import type {ModelMessage, SystemModelMessage, ToolSet} from 'ai';
 
 import type {ImageLimits} from '../../attachments.ts';
+import type {MemoryModel} from '../../memory/types.ts';
 import type {ModelConfig, ProviderOptions} from '../model-config.ts';
 
 /** Which models a harness layer applies to. Every field given must match; an empty rule matches every model. */
@@ -112,6 +113,8 @@ export interface ModelHarnessLayer {
 
 /** The layers that apply to one model, folded into one set of hooks. */
 export interface ModelHarness {
+  /** Output and thinking budgets when this model compacts its own context. */
+  compactionLimits?: Pick<MemoryModel, 'maxOutput' | 'thinkingTokens'>;
   /** The layers applied, outermost first, e.g. ["base", "anthropic"]. */
   layers: string[];
   providerOptions(config: ModelConfig, use?: ModelUse): ProviderOptions;

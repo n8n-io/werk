@@ -172,6 +172,9 @@ importers:
       '@types/node':
         specifier: ^24.19.0
         version: 24.19.1
+      axe-core:
+        specifier: 4.14.1
+        version: 4.14.1
       knip:
         specifier: ^6.44.1
         version: 6.44.1
@@ -2783,6 +2786,10 @@ packages:
 
   aws4@1.13.2:
     resolution: {integrity: sha512-lHe62zvbTB5eEABUVi/AwVh0ZKY9rMMDhmm+eeyuuUQbQ3+J+fONVQOZyj+DdrvD4BY33uYniyRJ4UJIaSKAfw==}
+
+  axe-core@4.14.1:
+    resolution: {integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==}
+    engines: {node: '>=4'}
 
   bail@2.0.2:
     resolution: {integrity: sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw==}
@@ -7651,6 +7658,8 @@ snapshots:
   atomically@1.7.0: {}
 
   aws4@1.13.2: {}
+
+  axe-core@4.14.1: {}
 
   bail@2.0.2: {}
 

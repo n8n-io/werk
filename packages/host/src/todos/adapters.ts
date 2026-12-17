@@ -10,6 +10,7 @@ import type {
   TodoStatusType,
 } from '@n8n-loop/protocol/host-api/todos';
 
+import {asRecord, asString, parseJsonLoose} from '../mcp-results';
 import {LINEAR_DEFAULT_STATUSES, NOTION_DEFAULT_STATUSES} from './capabilities';
 
 const execFileAsync = promisify(execFile);
@@ -95,39 +96,6 @@ function mcpConnectionState(
     default:
       return 'disconnected';
   }
-}
-
-function parseJsonLoose(text: string, structured?: unknown): unknown {
-  if (structured !== undefined) return structured;
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    // Try extracting a JSON object/array block if wrapped in prose or fences.
-    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
-
-    if (fenced?.[1]) {
-      try {
-        return JSON.parse(fenced[1]);
-      } catch {
-        // ignore
-      }
-    }
-
-    return null;
-  }
-}
-
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return v && typeof v === 'object' && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
-}
-
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' && v.trim() ? v.trim() : undefined;
 }
 
 function extractArray(parsed: unknown, keys: string[]): unknown[] {

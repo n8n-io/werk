@@ -50,6 +50,7 @@ export function SettingsSelect({
   groups,
   heading,
   'aria-label': ariaLabel,
+  'aria-describedby': describedBy,
 }: {
   /** A quiet question or title at the top of the menu. */
   heading?: string;
@@ -69,6 +70,7 @@ export function SettingsSelect({
   options?: SettingsOption[];
   groups?: {label: string; options: SettingsOption[]}[];
   'aria-label'?: string;
+  'aria-describedby'?: string;
 }) {
   const chosen = [...options, ...(groups ?? []).flatMap(g => g.options)].find(
     o => o.value === value,
@@ -143,8 +145,8 @@ export function SettingsSelect({
   const trigger = (
     <MenuPrimitive.Trigger
       disabled={disabled}
+      aria-describedby={describedBy}
       title={tooltip ? undefined : title}
-      aria-label={ariaLabel}
       className={cn(
         'group/select inline-flex max-w-56 items-center gap-2 rounded-(--radius-control) text-ink transition-colors duration-(--duration-fast) outline-none',
         'focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50',
@@ -159,7 +161,10 @@ export function SettingsSelect({
       {(chosen?.icon ?? icon) && (
         <OptionIcon>{chosen?.icon ?? icon}</OptionIcon>
       )}
-      {!iconOnly && <span className="min-w-0 truncate">{label}</span>}
+      {ariaLabel && ariaLabel !== label && (
+        <span className="sr-only">{ariaLabel}</span>
+      )}
+      <span className={iconOnly ? 'sr-only' : 'min-w-0 truncate'}>{label}</span>
       <ChevronDownIcon
         size={14}
         className="shrink-0 text-muted-ink transition-transform duration-(--duration-fast) group-data-popup-open/select:rotate-180"

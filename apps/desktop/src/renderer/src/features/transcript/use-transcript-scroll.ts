@@ -1,5 +1,7 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 
+import {scrollBehavior} from '../../lib/motion';
+
 /** Where the reader was in a thread they scrolled up in: a turn by its index (and segment key), and how far its top was below the view's. */
 /** Extra turns kept above a saved scroll place so scrolling slightly up doesn't trigger an immediate load. */
 export const KEEP_PLACE_BUFFER = 2;
@@ -322,11 +324,14 @@ export function useFollowEnd(
           jumping.current = false;
           atEnd.current?.();
         } else {
-          scroller.scrollTo({top: scroller.scrollHeight, behavior: 'smooth'});
+          scroller.scrollTo({
+            top: scroller.scrollHeight,
+            behavior: scrollBehavior(),
+          });
         }
       } else {
         jumping.current = false;
-        end.current?.scrollIntoView({block: 'end', behavior: 'smooth'});
+        end.current?.scrollIntoView({block: 'end', behavior: scrollBehavior()});
         atEnd.current?.();
       }
     },

@@ -1,4 +1,5 @@
 import {
+  AccessibilityIcon,
   CloudIcon,
   DownloadIcon,
   FlaskConicalIcon,
@@ -26,7 +27,16 @@ export const SETTINGS_TABS = [
     icon: MonitorIcon,
     blurb: 'Set how n8n Loop looks and reads on this device.',
     keywords:
-      'appearance theme dark mode light workspace names rail sidebar overview thread lists show pr status pull request compact rows composer send enter cmd shortcut working status words transcript web links browser privacy telemetry analytics crash reports',
+      'appearance theme dark mode light workspace names rail sidebar overview thread lists show pr status pull request compact rows composer send enter cmd shortcut transcript web links browser privacy telemetry analytics crash reports',
+  },
+  {
+    id: 'accessibility',
+    label: 'Accessibility',
+    icon: AccessibilityIcon,
+    blurb:
+      'Choose how Loop shows activity and supports screen readers on this device.',
+    keywords:
+      'a11y reduced reduce motion animation animations flashing spinner thinking working status words plain off transcript contrast visibility screen reader voiceover terminal announcements progress',
   },
   {
     id: 'terminal',

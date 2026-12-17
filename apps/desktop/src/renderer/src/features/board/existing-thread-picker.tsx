@@ -158,6 +158,7 @@ export function ExistingThreadPicker({
         Existing thread
       </PopoverTrigger>
       <PopoverContent
+        aria-label="Choose a thread"
         align="end"
         sideOffset={6}
         className={cn(commandPanelClass, 'w-[380px]')}

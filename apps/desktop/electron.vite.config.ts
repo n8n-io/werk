@@ -47,6 +47,11 @@ export default defineConfig({
           index: path.resolve(root, 'src/main/index.ts'),
           // The local server, run as a utility process when the `server` flag is on (src/server/index.ts).
           server: path.resolve(root, 'src/server/index.ts'),
+          // The folder watcher's thread, which the host starts from a file of its own (packages/host/src/dir-watch.ts).
+          'dir-watch-thread': path.resolve(
+            root,
+            '../../packages/host/src/dir-watch-thread.ts',
+          ),
         },
       },
     },

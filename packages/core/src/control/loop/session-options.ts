@@ -25,7 +25,7 @@ import type {Tools} from '../capabilities/tools/registry.ts';
 import type {AskApproval} from '../policy/approval-flow.ts';
 import type {Permissions} from '../policy/permission-rules.ts';
 import type {ReviewProfile} from '../review-profile.ts';
-import type {MemoryOptions} from './memory-scheduler.ts';
+import type {MemoryMode} from './memory-scheduler.ts';
 import type {Middleware} from './middleware.ts';
 import type {ReadLoopOptions} from './read-loop-guard.ts';
 import type {Checkpoint} from './types.ts';
@@ -125,9 +125,9 @@ export interface SessionOptions {
   watchWorkspace?: boolean | {intervalMs: number};
   /**
    * Observational memory: condense long threads while their prompt cache is warm, and resume from that after the cache
-   * expires. On by default for sessions with extra tools (the main agent's), off for subagents.
+   * expires. On by default for sessions with extra tools. Subagents only compact within the current run.
    */
-  memory?: boolean | MemoryOptions;
+  memory?: MemoryMode;
   /** Sources of notes beyond the session's own, asked alongside them; e.g. a subagent's time limit. */
   notes?: readonly NoteSource[];
   /** What the memory did and what it cost, e.g. for logging. */

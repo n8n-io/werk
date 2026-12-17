@@ -5,10 +5,10 @@ import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
 /** The sidebar column. */
-function SidebarFrame({className, ...props}: ComponentProps<'aside'>) {
+function SidebarFrame({className, ...props}: ComponentProps<'div'>) {
   return (
     // The background shorthand also overrides any image layers a theme gives [data-chrome].
-    <aside
+    <div
       data-chrome="sidebar"
       className={cn(
         'flex h-full w-(--sidebar-width,250px) flex-col border-r border-hairline-soft [background:var(--color-canvas)]',

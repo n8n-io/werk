@@ -162,5 +162,8 @@ it. When you find a new path or gotcha, add it to that file.
   --then-type … --then-press Enter`.
 - Disclosure rows like "Worked for 1s" are role `DisclosureTriangle`, not `button`.
 - The app retries provider errors: one failing request needs four `error` turns to reach the error card.
+- When other windows cover the test window, Chromium runs its timers about once a second and paints no frames,
+  though `document.hidden` is false. Sub-second timing (hover delays, exit animations) stretches: wait a few seconds
+  before asserting, or make the step slow enough that throttling can't hide it.
 - Don't click anything that opens a native dialog (folder pickers, "Create personal project"): loopctl can't drive
   them, and some write to your real home folder. Use `seed project` instead.

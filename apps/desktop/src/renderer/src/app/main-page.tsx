@@ -767,7 +767,7 @@ function Transcript({
               : undefined
           }
           keyFix={frozen ? undefined : keyFix}
-          onEditWorkingWords={() => nav.openSettings('editor')}
+          onEditWorkingWords={() => nav.openSettings('accessibility')}
           onAnswer={frozen ? async () => {} : answer}
           bot={
             bot

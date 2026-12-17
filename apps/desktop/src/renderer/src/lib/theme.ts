@@ -101,10 +101,13 @@ function updateTheme(): void {
   root.classList.toggle('dark', mode === 'dark');
 
   // Unlayered, so it wins over the themes' layered tokens whatever the selectors' specificity.
+  // Keep it before `#accessibility-contrast` so Increase contrast overrides user theme tokens too.
   if (themeCss && !style) {
     style = document.createElement('style');
     style.id = 'user-theme';
-    document.head.append(style);
+    const contrast = document.getElementById?.('accessibility-contrast');
+    if (contrast) contrast.before(style);
+    else document.head.append(style);
   }
 
   if (style && style.textContent !== themeCss) style.textContent = themeCss;

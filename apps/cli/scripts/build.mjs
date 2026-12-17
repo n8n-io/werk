@@ -72,6 +72,20 @@ await build({
 chmodSync(outfile, 0o755);
 
 /**
+ * The folder watcher's thread (packages/host/src/dir-watch.ts), which the host starts from a file of its own: built
+ * beside the bundle, where src/host/connect.ts finds it.
+ */
+await build({
+  entryPoints: [resolve(dirname(hostPackage), 'dir-watch-thread.ts')],
+  outfile: resolve(root, 'dist/dir-watch-thread.mjs'),
+  bundle: true,
+  platform: 'node',
+  target: 'node24',
+  format: 'esm',
+  logLevel: 'info',
+});
+
+/**
  * The canvas kit's files (packages/host/src/canvas/canvas-assets.ts), which the bundle can't find from where it is:
  * copied beside it, as the app's build does, for checking pages the agent shows.
  */

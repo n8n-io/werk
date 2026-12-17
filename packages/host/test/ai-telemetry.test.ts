@@ -154,4 +154,18 @@ describe('createTelemetryAiObserver', () => {
     assert.equal(errors[0]?.properties.error_source, 'model_call');
     assert.equal(errors[0]?.properties.provider, 'openai');
   });
+
+  it('asks for the prompt and reply of calls only while AI observability is on', () => {
+    const telemetry = createTelemetryClient({
+      adapter: makeRecorder().adapter,
+      enabled: true,
+      aiObservabilityEnabled: false,
+      defaultDistinctId: 'host_1',
+    });
+
+    const observer = createTelemetryAiObserver(telemetry);
+    assert.equal(observer.wantsContent?.(), false);
+    telemetry.setAiObservabilityEnabled(true);
+    assert.equal(observer.wantsContent?.(), true);
+  });
 });

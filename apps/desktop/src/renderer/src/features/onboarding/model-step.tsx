@@ -1,6 +1,6 @@
 import type {CatalogModelSummary} from '@n8n-loop/protocol/host-api/types';
 import {CheckIcon, Loader2Icon, SearchIcon, XIcon} from 'lucide-react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useId, useMemo, useRef, useState} from 'react';
 
 import {cn} from '@/lib/utils';
 
@@ -26,6 +26,7 @@ export function ModelStep({
   onNext: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
 
   // Sort once per catalog change rather than on every search keystroke.
@@ -45,9 +46,10 @@ export function ModelStep({
       .slice(0, 10);
   }, [sorted, query]);
 
+  const currentIdx = shown.findIndex(m => m.id === modelId);
+
   const moveSelection = (delta: number) => {
     if (shown.length === 0) return;
-    const currentIdx = shown.findIndex(m => m.id === modelId);
     const nextIdx =
       currentIdx === -1
         ? 0
@@ -111,6 +113,13 @@ export function ModelStep({
               autoFocus
               type="text"
               aria-label="Search models"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={shown.length > 0}
+              aria-controls={shown.length > 0 ? listId : undefined}
+              aria-activedescendant={
+                shown[currentIdx] ? `${listId}-${currentIdx}` : undefined
+              }
               placeholder="Search models…"
               value={query}
               spellCheck={false}
@@ -122,9 +131,10 @@ export function ModelStep({
                 } else if (e.key === 'ArrowUp') {
                   e.preventDefault();
                   moveSelection(-1);
-                } else if (e.key === 'Enter' && modelId.trim() && !busy) {
+                } else if (e.key === 'Enter' && !busy) {
                   e.preventDefault();
-                  onNext();
+                  if (currentIdx >= 0) onNext();
+                  else if (shown[0]) setModelId(shown[0].id);
                 }
               }}
               className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-muted-soft focus:outline-none"
@@ -142,11 +152,12 @@ export function ModelStep({
           </div>
           <div
             ref={listRef}
-            role="listbox"
+            id={listId}
+            role={shown.length > 0 ? 'listbox' : 'status'}
             aria-label="Models"
             className="max-h-[280px] overflow-y-auto p-1.5"
           >
-            {shown.map(m => {
+            {shown.map((m, idx) => {
               const active = m.id === modelId;
               const bifrostPrefix =
                 provider === BIFROST && m.id.includes('/')
@@ -158,6 +169,8 @@ export function ModelStep({
                   key={m.id}
                   type="button"
                   role="option"
+                  tabIndex={-1}
+                  id={`${listId}-${idx}`}
                   aria-selected={active}
                   onClick={() => setModelId(m.id)}
                   className={cn(
@@ -168,7 +181,7 @@ export function ModelStep({
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="flex size-4 shrink-0 items-center justify-center">
                       {active && (
-                        <CheckIcon className="size-3.5 text-primary" />
+                        <CheckIcon className="size-3.5 text-attention-ink" />
                       )}
                     </span>
                     <span
@@ -213,7 +226,9 @@ export function ModelStep({
       )}
 
       {error && (
-        <p className="mt-3 text-center text-[12px] text-error-ink">{error}</p>
+        <p role="alert" className="mt-3 text-center text-[12px] text-error-ink">
+          {error}
+        </p>
       )}
 
       <div className="mt-8 flex justify-center">

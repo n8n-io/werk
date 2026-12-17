@@ -54,6 +54,7 @@ export function SkillPicker({
       }}
     >
       <PopoverContent
+        aria-label="Skills"
         anchor={anchor}
         side={side}
         align="start"

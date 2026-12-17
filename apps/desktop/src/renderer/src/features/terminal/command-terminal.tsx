@@ -11,6 +11,11 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useArtifacts} from '@/features/artifacts/context';
 import {offerSelection} from '@/features/comments/offer';
 import {type Edge, WithSplitMenu} from '@/features/panes';
+import {
+  increasedContrast,
+  screenReaderEnabled,
+  subscribeAccessibility,
+} from '@/lib/accessibility';
 import {describeQuote} from '@/lib/comments-message';
 import {host as rokura} from '@/lib/host';
 import {subscribeTerminalSettings} from '@/lib/terminal-settings';
@@ -211,12 +216,18 @@ export function CommandTerminal({
 
   useEffect(() => {
     const el = host.current!;
+    const look = terminalLook();
     const t = new Terminal({
-      ...terminalLook(),
+      ...look,
       rows: MAX_ROWS,
       disableStdin: true,
       convertEol: true,
       cursorBlink: false,
+      minimumContrastRatio: Math.max(
+        increasedContrast() ? 7 : 1,
+        look.minimumContrastRatio,
+      ),
+      screenReaderMode: screenReaderEnabled(),
       cursorInactiveStyle: 'none',
       scrollback: 5_000,
     });
@@ -269,8 +280,18 @@ export function CommandTerminal({
       t.options.fontFamily = next.fontFamily;
       t.options.fontSize = next.fontSize;
       t.options.lineHeight = next.lineHeight;
+      t.options.minimumContrastRatio = Math.max(
+        increasedContrast() ? 7 : 1,
+        next.minimumContrastRatio,
+      );
+
       if (metricsChanged) refit(t, fit);
     };
+
+    const offAccessibility = subscribeAccessibility(() => {
+      applyLook();
+      t.options.screenReaderMode = screenReaderEnabled();
+    });
 
     const offTheme = subscribeTheme(applyLook);
     const offSettings = subscribeTerminalSettings(applyLook);
@@ -332,6 +353,7 @@ export function CommandTerminal({
       document.removeEventListener('mouseup', onUp);
       offSelection.dispose();
       observer.disconnect();
+      offAccessibility();
       offTheme();
       offSettings();
       t.dispose();

@@ -79,6 +79,7 @@ export function ThreadSchedules({
         <span className="tabular-nums">{label}</span>
       </PopoverTrigger>
       <PopoverContent
+        aria-label="Thread schedules"
         align="start"
         sideOffset={6}
         className="max-h-[calc(var(--available-height)-0.5rem)] w-[22rem] gap-0 p-1.5"

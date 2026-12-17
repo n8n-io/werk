@@ -9,6 +9,8 @@ import {
 } from 'react';
 import {createPortal} from 'react-dom';
 
+import {useReducedMotion} from '@/lib/accessibility';
+import {useLatest} from '@/lib/hooks';
 import {cn} from '@/lib/utils';
 
 const DISMISS_DISTANCE_PX = 88;
@@ -38,6 +40,8 @@ export function MobileSheet({
   children: ReactNode;
 }): ReactNode {
   const titleId = useId();
+  const close = useLatest(onClose);
+  const reduced = useReducedMotion();
   const [rendered, setRendered] = useState(open);
   const [visible, setVisible] = useState(false);
   const [dragY, setDragY] = useState(0);
@@ -71,13 +75,16 @@ export function MobileSheet({
       setDragging(false);
     });
 
-    const timer = window.setTimeout(() => setRendered(false), EXIT_MS);
+    const timer = window.setTimeout(
+      () => setRendered(false),
+      reduced ? 0 : EXIT_MS,
+    );
 
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
     };
-  }, [open]);
+  }, [open, reduced]);
 
   // Escape key, body scroll lock, focus management, and visualViewport tracking.
   useEffect(() => {
@@ -88,13 +95,17 @@ export function MobileSheet({
         ? document.activeElement
         : null;
 
+    // The sheet is a portal. Keep the page behind it out of the tab order.
+    const root = document.getElementById('root');
+    const wasInert = root?.inert ?? false;
+    if (root) root.inert = true;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        close.current();
       }
     };
 
@@ -122,11 +133,12 @@ export function MobileSheet({
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKey, true);
       vv?.removeEventListener('resize', syncViewport);
+      if (root) root.inert = wasInert;
       document.body.style.overflow = prevOverflow;
       setViewportH(null);
       previousFocusRef.current?.focus?.({preventScroll: true});
     };
-  }, [open, onClose]);
+  }, [open, close]);
 
   const onDragStart = (e: PointerEvent<HTMLDivElement>) => {
     // Ignore taps on interactive buttons inside the header.
@@ -182,7 +194,7 @@ export function MobileSheet({
         : {transform: 'translateY(100%)'};
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex flex-col justify-end">
+    <div inert={!open} className="fixed inset-0 z-50 flex flex-col justify-end">
       <div
         aria-hidden
         onClick={onClose}

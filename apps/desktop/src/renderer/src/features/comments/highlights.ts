@@ -5,6 +5,8 @@
  */
 import type {SavedQuote} from '@n8n-loop/protocol/host-api/review';
 
+import {reducedMotion} from '../../lib/accessibility';
+import {scrollBehavior} from '../../lib/motion';
 import {findAnchor, itemElements, stillThere} from './sources';
 
 const ranges = new Map<string, Range>();
@@ -99,8 +101,8 @@ export function reveal(q: SavedQuote): void {
   // A tool row's output lives in a <details>: open it again if it was closed since.
   const details = el.closest('details');
   if (details && !details.open) details.open = true;
-  el.scrollIntoView({block: 'center', behavior: 'smooth'});
-  if (!range || !supported()) return;
+  el.scrollIntoView({block: 'center', behavior: scrollBehavior()});
+  if (reducedMotion() || !range || !supported()) return;
   CSS.highlights.set('quote-flash', new Highlight(range));
   clearTimeout(flashTimer);
   flashTimer = window.setTimeout(

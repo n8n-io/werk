@@ -20,6 +20,7 @@ import {
 import {ProviderAvatar} from '@/features/settings/provider-avatar';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 import {PixelDither} from './home';
@@ -267,6 +268,8 @@ export function InlineModelConnect({
 
         <div
           role="tablist"
+          tabIndex={-1}
+          onKeyDown={moveTabFocus}
           aria-label="AI providers"
           className="mt-6 flex items-center gap-1 rounded-lg bg-surface-card p-1"
         >
@@ -278,6 +281,7 @@ export function InlineModelConnect({
                 key={p.id}
                 type="button"
                 role="tab"
+                tabIndex={active ? 0 : -1}
                 aria-selected={active}
                 disabled={busy}
                 onClick={() => {
@@ -375,7 +379,6 @@ export function InlineModelConnect({
             {!connectedModel && apiKey.length > 0 && (
               <button
                 type="button"
-                tabIndex={-1}
                 aria-label={revealKey ? 'Hide API key' : 'Show API key'}
                 onClick={() => setRevealKey(v => !v)}
                 className="absolute top-1/2 right-2.5 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-soft transition-colors hover:text-ink"

@@ -161,6 +161,14 @@ export function QuoteCapture() {
       show(offer),
     );
 
+    // The context click of the current press (right-click, or Ctrl+click on macOS), to tell whether it opened a menu
+    // (one prevents the default, the browser's own menu). Cleared on each press.
+    let lastContext: MouseEvent | null = null;
+
+    const onContext = (e: MouseEvent) => {
+      lastContext = e;
+    };
+
     const onUp = (e: MouseEvent) => {
       if (isOurs(e.target)) return;
       // A terminal or editor offers its own selection.
@@ -170,10 +178,17 @@ export function QuoteCapture() {
       )
         return;
       // After the click has settled the selection.
-      setTimeout(() => show(fromDom()));
+      setTimeout(() => {
+        // On macOS a context click selects the word or link under it. When it opened a menu (a link's, a file's), that
+        // selection isn't text to quote, and the pill's Copy would copy a link's text instead of its address. Not
+        // keyed on the button: a Ctrl+click is a context click whose mouseup reports the left button.
+        if (lastContext?.defaultPrevented) return;
+        show(fromDom());
+      });
     };
 
     const onDown = (e: MouseEvent) => {
+      lastContext = null;
       if (isOurs(e.target)) return;
       if (stateRef.current?.mode === 'pill') setState(null);
     };
@@ -220,6 +235,7 @@ export function QuoteCapture() {
       frame = requestAnimationFrame(() => setTick(n => n + 1));
     };
 
+    document.addEventListener('contextmenu', onContext);
     document.addEventListener('mouseup', onUp);
     document.addEventListener('mousedown', onDown);
     document.addEventListener('click', onClick);
@@ -230,6 +246,7 @@ export function QuoteCapture() {
     return () => {
       offOffers();
       cancelAnimationFrame(frame);
+      document.removeEventListener('contextmenu', onContext);
       document.removeEventListener('mouseup', onUp);
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('click', onClick);

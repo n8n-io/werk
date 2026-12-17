@@ -1,14 +1,24 @@
-import type {TodoSourceId} from '@n8n-loop/protocol/host-api/todos';
+import type {ReactElement} from 'react';
+
+/** The apps there's a logo for: Tasks' sources and the apps whose links show a preview. */
+export type IconSource =
+  | 'local'
+  | 'todoist'
+  | 'reminders'
+  | 'linear'
+  | 'github'
+  | 'notion'
+  | 'gmail';
 
 export function SourceIcon({
   source,
   size = 14,
   className = '',
 }: {
-  source: TodoSourceId;
+  source: IconSource;
   size?: number;
   className?: string;
-}) {
+}): ReactElement {
   switch (source) {
     case 'local':
       return (

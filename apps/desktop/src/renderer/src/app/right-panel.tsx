@@ -108,7 +108,11 @@ export function PanelTabs({
           />
         }
       >
-        <TabsList variant="line" className={cn(side && 'gap-1')}>
+        <TabsList
+          aria-label="Panel tools"
+          variant="line"
+          className={cn(side && 'gap-1')}
+        >
           {tabs.map(id => {
             const {title, icon: Icon} = TAB_INFO[id];
             const shortcut = tabShortcut(id);
@@ -299,6 +303,7 @@ export function PanelAside({
 
   return (
     <aside
+      aria-label={bottom ? 'Bottom panel' : 'Right panel'}
       style={bottom ? {height: size.width} : {width: size.width}}
       className={cn(
         'relative flex shrink-0 border-hairline-soft [background:var(--color-canvas)]',

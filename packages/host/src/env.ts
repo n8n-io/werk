@@ -205,6 +205,12 @@ export interface HostEnv {
    * `skills` folder, copied into the installed app. Absent for none.
    */
   appSkillsDir?: string;
+  /**
+   * The folder watcher's thread (`dir-watch-thread.ts`) as the app's build wrote it: an app that bundles the host builds
+   * that file as a program of its own. Absent where the host runs from source (tests, the server), which starts the file
+   * itself.
+   */
+  watchThread?: string;
   /** Whether sessions load skills from the user's home folder (`~/.agents/skills`); defaults to true. */
   globalSkills?: boolean;
   /** Additional pre-resolved skills injected into every session (e.g. staged runner skills). */

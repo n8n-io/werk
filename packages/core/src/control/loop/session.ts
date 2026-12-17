@@ -53,11 +53,13 @@ import {
 import {buildSystemPrompt} from '../../intelligence/context/system-prompt.ts';
 import {workspaceWatch} from '../../intelligence/context/workspace-watch.ts';
 import {modelView, withTime} from '../../intelligence/memory/index.ts';
+import {marksOf, withoutCompaction} from '../../intelligence/memory/marks.ts';
 import type {
   CallInfo,
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
+import {withUsage} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
 import {
   DEFAULT_MODEL_INPUTS,
@@ -228,6 +230,7 @@ export class Session {
       harness: () => this.harness,
       lastCallAt: () => this.lastCallAt,
       running: () => this.running,
+      signal: () => this.abort?.signal,
       emit,
       changedFrom: index => this.changedFrom(index),
       checkpoint: () => this.checkpoint(),
@@ -319,7 +322,18 @@ export class Session {
 
   /** The conversation so far, in a form that can be passed back as `history`. */
   get history(): readonly ModelMessage[] {
-    return this.messages;
+    return this.memory.compactionOnly ? this.savedHistory(0) : this.messages;
+  }
+
+  private savedHistory(at: number): ModelMessage[] {
+    const messages = this.messages.slice(at);
+    if (!this.memory.compactionOnly) return messages;
+    // Thinking signed against a compacted prompt can't be replayed against the full transcript.
+    const first = this.messages.find(m => marksOf(m).resume);
+    const resume = marksOf(first).resume;
+    if (resume) dropSignedThinking(messages, resume.from - at);
+
+    return messages.map(withoutCompaction);
   }
 
   /** Entry point for all client messages, regardless of transport. */
@@ -402,11 +416,13 @@ export class Session {
     const child = new Session({
       id: opts.id,
       model: opts.model ?? this.opts.model,
-      providerOptions: opts.providerOptions ?? this.opts.providerOptions,
+      providerOptions:
+        opts.providerOptions ??
+        (opts.model ? undefined : this.opts.providerOptions),
       // A child on another model mustn't inherit this model's quirks.
       modelHarness:
         opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
-      ...(opts.contextWindow && {contextWindow: opts.contextWindow}),
+      contextWindow: opts.contextWindow ?? this.opts.contextWindow,
       sandbox: opts.sandbox ?? this.opts.sandbox,
       ...(opts.jobs && {jobs: opts.jobs}),
       policy: narrowerPolicy(asked, this.opts.policy),
@@ -418,11 +434,11 @@ export class Session {
         maxImages: this.opts.maxImages,
       }),
       tools: opts.tools,
+      memory: 'compaction-only',
       // A catalog of its own, without what else comes with extra tools: it's still a child, not a main agent.
       ...(deferred && {
         loadTools: async () => ({tools: {}, deferred}),
         watchWorkspace: false,
-        memory: false,
       }),
       role: opts.role,
       cacheKey: opts.cacheKey,
@@ -598,7 +614,7 @@ export class Session {
     this.checkpointed = this.messages.length;
     this.opts.onCheckpoint({
       at,
-      messages: this.messages.slice(at),
+      messages: this.savedHistory(at),
       pending: [...pending],
     });
   }
@@ -666,8 +682,13 @@ export class Session {
       // Before the turn reports finishing, which can start the next one right away.
       await this.watch?.snapshot();
 
-      // When post-turn observation is skipped, wait for any in-flight mid-turn observation before reporting finished.
-      if (!observeOnFinish && status !== 'failed' && !abort.signal.aborted) {
+      // One-shot threads drain a mid-turn observation. A child discards it when the run ends.
+      if (
+        !observeOnFinish &&
+        !this.memory.compactionOnly &&
+        status !== 'failed' &&
+        !abort.signal.aborted
+      ) {
         await this.memory.drain(abort.signal);
       }
 
@@ -738,7 +759,14 @@ export class Session {
 
       // Over the window, continuing from observations is the one way to fit, whether or not the cache expired: they're
       // brought up to date first, so they cover everything before this message.
-      const over = this.budget.overLimit() > 0 || this.overflowed;
+      // A resumed child has the raw transcript but none of the previous run's private summaries.
+      const over =
+        this.budget.overLimit() > 0 ||
+        this.overflowed ||
+        (turnStart > 0 &&
+          this.memory.compactionOnly &&
+          this.memory.atWaitThreshold());
+
       this.overflowed = false;
 
       if (over) {
@@ -829,6 +857,13 @@ export class Session {
             m => m.model,
             {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
             async () => {
+              const call = () =>
+                this.modelStep(abort.signal, usage, step, false, 0, retryHint);
+
+              // After compaction the prompt includes the child's private summary.
+              const privateView =
+                this.memory.compactionOnly && this.memory.compactions() > 0;
+
               ({
                 calls,
                 answered,
@@ -837,14 +872,9 @@ export class Session {
                 finishReason,
                 servedModelId,
                 safetyMarker,
-              } = await this.modelStep(
-                abort.signal,
-                usage,
-                step,
-                false,
-                0,
-                retryHint,
-              ));
+              } = await (privateView
+                ? withUsage({privateContent: true}, call)
+                : call()));
             },
           );
         } catch (err) {
@@ -1160,6 +1190,8 @@ export class Session {
         errorSource(err),
       );
     } finally {
+      // An unused background summary mustn't hold up the report or write after the child returns.
+      if (this.memory.compactionOnly && this.memory.observing) abort.abort();
       this.abort = undefined;
       this.pendingResults = [];
       for (const steer of this.steers.splice(0)) steer.asking?.abort();
@@ -1183,7 +1215,10 @@ export class Session {
     );
 
     // Always offered when memory or cross-thread history reading is on, so the tool list doesn't change (and break the cache) on a resume.
-    if (this.memory.settings || this.opts.loadThreadHistory)
+    if (
+      !this.memory.compactionOnly &&
+      (this.memory.settings || this.opts.loadThreadHistory)
+    )
       this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
     this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
       catalog: Boolean(this.opts.loadTools) && !this.opts.reviewProfile,

@@ -323,6 +323,16 @@ export class Bots {
     return structuredClone(this.cache);
   }
 
+  /**
+   * One bot, copied, without copying the whole file: lookups run once per project on every workspace change and per
+   * thread event, so cloning every bot each time made them cost bots × projects.
+   */
+  private find(match: (b: StoredBot) => boolean): StoredBot | undefined {
+    const bot = this.cache.bots.find(match);
+
+    return bot && structuredClone(bot);
+  }
+
   private update<T>(change: (data: BotsFile) => T): T {
     const data = this.read();
     const result = change(data);
@@ -562,7 +572,7 @@ export class Bots {
 
   /** The bot whose conversation this is, if any. */
   ofThread(threadId: string): StoredBot | undefined {
-    return this.read().bots.find(b => b.threadId === threadId);
+    return this.find(b => b.threadId === threadId);
   }
 
   all(): readonly StoredBot[] {
@@ -615,7 +625,7 @@ export class Bots {
 
   /** The bot that lives in this project, if any. */
   ofProject(projectId: string): StoredBot | undefined {
-    return this.read().bots.find(b => b.projectId === projectId);
+    return this.find(b => b.projectId === projectId);
   }
 
   save(id: string | null, input: BotInput): Bot {

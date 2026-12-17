@@ -23,6 +23,7 @@ import {
 import {gitRoots, refreshWorktreeBranches} from '../git/branch-sync';
 import * as conflicts from '../git/conflicts';
 import {type Git, isRefLockError, localRepos, splitRemoteRef} from '../git/git';
+import {withGitPriority} from '../git/git-host';
 import {GitLocks} from '../git/git-locks';
 import type {GitPlace} from '../git/git-queue';
 import {byRefs} from '../git/ref-cache';
@@ -1176,63 +1177,68 @@ export function worktreeService(ctx: AppContext) {
     placement: Placement,
     text: string,
   ): Promise<string | null> =>
-    exclusive(
-      projectId,
-      placement,
-      async () => {
-        const m = machineFor(projectId, placement);
-        const roots = await m.roots();
-        const first = roots[0];
-        if (!first) return null;
-        if (placement === 'cloud') await checkCloudDiskSpace(projectId);
+    withGitPriority('high', () =>
+      exclusive(
+        projectId,
+        placement,
+        async () => {
+          const m = machineFor(projectId, placement);
+          const roots = await m.roots();
+          const first = roots[0];
+          if (!first) return null;
+          if (placement === 'cloud') await checkCloudDiskSpace(projectId);
 
-        const id = randomUUID();
-        await wt.fetchDefaultBranches(roots, m.g);
+          const id = randomUUID();
+          // Refresh remote-tracking refs in the background at normal priority so creating a new worktree doesn't block on network git fetch.
+          void withGitPriority('normal', () =>
+            wt.fetchDefaultBranches(roots, m.g),
+          ).catch(() => {});
 
-        const slug = branchFromMessage(text);
-        let branch = slug ? `rokura/${slug}` : `rokura/${id.slice(0, 8)}`;
+          const slug = branchFromMessage(text);
+          let branch = slug ? `rokura/${slug}` : `rokura/${id.slice(0, 8)}`;
 
-        if (slug) {
-          const taken = (
-            await Promise.all(roots.map(r => m.g.branchExists(r, branch)))
-          ).some(Boolean);
+          if (slug) {
+            const taken = (
+              await Promise.all(roots.map(r => m.g.branchExists(r, branch)))
+            ).some(Boolean);
 
-          if (taken) branch = `rokura/${id.slice(0, 8)}`;
-        }
+            if (taken) branch = `rokura/${id.slice(0, 8)}`;
+          }
 
-        let repos: WorktreeRepo[];
+          let repos: WorktreeRepo[];
 
-        try {
-          repos = await wt.createWorktrees(
-            roots,
-            m.placeFor(id, branch),
-            branch,
-            undefined,
-            m.g,
-            m.copy,
-            {preferRemoteDefault: true},
-          );
-        } catch (err) {
-          throw placement === 'cloud' ? classifyCloudGitError(err) : err;
-        }
+          try {
+            repos = await wt.createWorktrees(
+              roots,
+              m.placeFor(id, branch),
+              branch,
+              undefined,
+              m.g,
+              m.copy,
+              {preferRemoteDefault: true},
+            );
+          } catch (err) {
+            throw placement === 'cloud' ? classifyCloudGitError(err) : err;
+          }
 
-        store.addWorktree(projectId, {
-          id,
-          createdAt: Date.now(),
-          repos,
-          ...(placement === 'cloud' && {placement: 'cloud' as const}),
-        });
+          store.addWorktree(projectId, {
+            id,
+            createdAt: Date.now(),
+            repos,
+            ...(placement === 'cloud' && {placement: 'cloud' as const}),
+          });
 
-        if (placement === 'local') {
-          void ctx.scripts.runHooksForTrigger(
-            {projectId, worktreeId: id, placement: 'local'},
-            'worktree:create',
-          );
-        }
+          if (placement === 'local') {
+            void ctx.scripts.runHooksForTrigger(
+              {projectId, worktreeId: id, placement: 'local'},
+              'worktree:create',
+            );
+          }
 
-        return id;
-      },
-      true,
+          return id;
+        },
+        true,
+      ),
     );
 
   const fetch: Handlers['fetchBranches'] = async (projectId, placement) => {
@@ -1812,17 +1818,20 @@ export function worktreeService(ctx: AppContext) {
       const repo = w.repos[0];
       if (!repo?.branch || repo.branch === repo.baseBranch) return null;
 
-      const [pr, head] = await Promise.all([
-        branchPr(repo.repoRoot, repo.branch),
-        localRepos.headInfo(repo.path),
-      ]);
+      const pr = await branchPr(repo.repoRoot, repo.branch);
+      if (!pr) return null;
+      // The checkout's head only tells whether a pull request that ended is still this checkout's: an open one always
+      // is, so git isn't asked for it. This runs for every worktree on each window focus and turn end.
+      const head =
+        pr.state === 'open' || pr.state === 'draft'
+          ? null
+          : await localRepos.headInfo(repo.path);
 
-      return pr &&
-        prMatchesCheckout(pr, {
-          headSha: head?.sha,
-          headCommitAt: head?.commitAt,
-          worktreeCreatedAt: w.createdAt,
-        })
+      return prMatchesCheckout(pr, {
+        headSha: head?.sha,
+        headCommitAt: head?.commitAt,
+        worktreeCreatedAt: w.createdAt,
+      })
         ? pr
         : null;
     });

@@ -6,9 +6,12 @@ import {describe, it} from 'node:test';
 
 import {historyTool} from '@n8n-loop/core';
 
+import {startEmbeddedPostgres} from '../../src/data/pg/local-pg';
+import {migrate} from '../../src/data/pg/migrations';
 import {openStorage} from '../../src/data/pg/open-storage';
 import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
 import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';
+import {SharedPgPool} from '../../src/data/pg/server-sql';
 import {
   memorySqlTool,
   runMemorySql,
@@ -326,6 +329,21 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
 
       assert.equal(barrierMemories.rows.length, 0);
 
+      // search_events(...) SECURITY DEFINER helper must enforce tenant + visibility ACLs and return FTS hits.
+      const searchHidden = await runMemorySql(
+        baseSqlOpts,
+        "SELECT id FROM search_events('TOP_SECRET_OTHER_TENANT', null, null, null, 20)",
+      );
+
+      assert.equal(searchHidden.rows.length, 0);
+
+      const searchPublic = await runMemorySql(
+        baseSqlOpts,
+        "SELECT id, source_type, container_id, turn_num FROM search_events('RLY', null, null, null, 20)",
+      );
+
+      assert.ok(searchPublic.rows.length > 0);
+
       // Valid SQL shapes (bare views, comma-joins, parenthesized joins) must pass and execute cleanly.
       assert.equal(validateMemorySql('SELECT id FROM memories LIMIT 5'), null);
       const staffSqlOpts = {
@@ -509,6 +527,146 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       assert.match(wideRes.output, /truncated at 1 row/);
     } finally {
       await storage.close?.();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('backfills Migration 11 under non-superuser FORCE RLS and handles broad search_events with only old matches', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-rls-mig11-'));
+    const cluster = await startEmbeddedPostgres({
+      databaseDir: dir,
+      persistent: false,
+    });
+
+    const superPool = new SharedPgPool(cluster.url, {max: 2});
+    let appPool: SharedPgPool | undefined;
+
+    try {
+      // Create a Cloud-SQL-like non-superuser, NOBYPASSRLS role that owns the schema,
+      // with loop_memory_reader pre-provisioned and granted with SET privilege.
+      await superPool.forSchema().exec(`
+        create role cloud_loop login password 'cloudpw' nosuperuser nobypassrls createrole;
+        create role loop_memory_reader nologin nobypassrls nosuperuser nocreatedb nocreaterole;
+        grant loop_memory_reader to cloud_loop;
+        create schema cloud_app authorization cloud_loop;
+        grant all on schema cloud_app to cloud_loop;
+        grant create on database postgres to cloud_loop;
+      `);
+
+      const appUrl = new URL(cluster.url);
+      appUrl.username = 'cloud_loop';
+      appUrl.password = 'cloudpw';
+      appPool = new SharedPgPool(appUrl.toString(), {max: 4});
+
+      const adminSql = appPool.forSchema('cloud_app');
+      await migrate(adminSql);
+
+      // Seed two tenants with pre-Migration-11 thread_logs (event_count NULL) and thread_events.
+      for (const [acct, tid, count] of [
+        ['acct-a', 't-a', 3],
+        ['acct-b', 't-b', 5],
+      ] as const) {
+        const acctSql = appPool.forAccount(acct, 'cloud_app');
+        await acctSql.transaction(async tx => {
+          await tx.query(
+            `insert into thread_logs (account_id, thread_id, version, size, event_count, event_count_version)
+             values ($1, $2, 10, 100, null, null)`,
+            [acct, tid],
+          );
+
+          for (let i = 0; i < count; i++) {
+            await tx.query(
+              `insert into thread_events (account_id, thread_id, idx, hash, body, seq)
+               values ($1, $2, $3::int, $4, '{}'::json, $3::bigint)`,
+              [acct, tid, i, `h-${i}`],
+            );
+          }
+        });
+      }
+
+      // Re-run Migration 11 as non-superuser adminSql (no app.account_id set), just like Cloud SQL startup.
+      await adminSql.query('delete from schema_migrations where id = 11');
+      const ran = await migrate(adminSql);
+      assert.deepEqual(ran, [11]);
+
+      // Verify both tenants were backfilled and FORCE RLS is still enabled on both tables.
+      for (const [acct, tid, expectedCount] of [
+        ['acct-a', 't-a', 3],
+        ['acct-b', 't-b', 5],
+      ] as const) {
+        const logRows: Array<{
+          event_count: number | null;
+          event_count_version: string | null;
+        }> = await appPool
+          .forAccount(acct, 'cloud_app')
+          .query(
+            'select event_count, event_count_version::text as event_count_version from thread_logs where thread_id = $1',
+            [tid],
+          );
+
+        assert.equal(logRows[0]?.event_count, expectedCount);
+        assert.equal(logRows[0]?.event_count_version, '10');
+      }
+
+      const rlsRows = await adminSql.query<{
+        relname: string;
+        relforcerowsecurity: boolean;
+      }>(
+        `select c.relname, c.relforcerowsecurity
+         from pg_class c
+         join pg_namespace n on n.oid = c.relnamespace
+         where n.nspname = 'cloud_app' and c.relname in ('thread_logs', 'thread_events')
+         order by c.relname`,
+      );
+
+      assert.deepEqual(rlsRows, [
+        {relname: 'thread_events', relforcerowsecurity: true},
+        {relname: 'thread_logs', relforcerowsecurity: true},
+      ]);
+
+      // Verify search_events() Phase 2 fallback: 510 matches in 1 old thread + 260 newer non-matching threads
+      // must still return 20 matches rather than 0 rows or timing out.
+      const acctSql = appPool.forAccount('acct-a', 'cloud_app');
+      await acctSql.transaction(async tx => {
+        await tx.query(
+          `insert into records (account_id, kind, id, pos, data, rev)
+           values ('acct-a', 'threads', 't-old-broad', 1, '{"id":"t-old-broad","title":"Old broad","visibility":"org","updatedAt":1000}'::json, 1)`,
+        );
+
+        await tx.query(
+          `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num)
+           select 'acct-a', 't-old-broad', g, 'h' || g, '{"role":"user"}'::json, 'oldbroadneedle message ' || g, 1
+           from generate_series(0, 509) g`,
+        );
+
+        await tx.query(
+          `insert into records (account_id, kind, id, pos, data, rev)
+           select
+             'acct-a',
+             'threads',
+             't-newer-' || g,
+             g + 10,
+             json_build_object('id', 't-newer-' || g, 'title', 'Newer ' || g, 'visibility', 'org', 'updatedAt', 1000000 + g),
+             1
+           from generate_series(1, 260) g`,
+        );
+      });
+
+      const broadHits = await runMemorySql(
+        {
+          sql: acctSql,
+          accountId: 'acct-a',
+          visibilities: ['org'],
+        },
+        "SELECT id, container_id FROM search_events('oldbroadneedle', 'thread', null, null, 20)",
+      );
+
+      assert.equal(broadHits.rows.length, 20);
+      assert.ok(broadHits.rows.every(r => r.container_id === 't-old-broad'));
+    } finally {
+      await appPool?.close().catch(() => {});
+      await superPool.close().catch(() => {});
+      await cluster.stop().catch(() => {});
       rmSync(dir, {recursive: true, force: true});
     }
   });

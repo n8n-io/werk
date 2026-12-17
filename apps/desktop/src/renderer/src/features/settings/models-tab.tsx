@@ -268,6 +268,7 @@ function FavoriteModelsSection({
               }
             />
             <PopoverContent
+              aria-label="Choose a model"
               align="end"
               sideOffset={6}
               className={cn(commandPanelClass, 'w-[34rem]')}
@@ -318,7 +319,7 @@ function FavoriteModelsSection({
                                     {m.name}
                                   </span>
                                   {isFav && (
-                                    <CheckIcon className="text-primary!" />
+                                    <CheckIcon className="text-attention-ink!" />
                                   )}
                                   <CommandMeta className="pl-2">
                                     {formatTokens(

@@ -294,6 +294,7 @@ export const invokeChannels = {
   todosUnlinkThread: 'todos:unlink-thread',
   todosPostComment: 'todos:post-comment',
   todosUpdateSource: 'todos:update-source',
+  linkPreview: 'links:preview',
   voiceRealtimeConnect: 'voice:realtime-connect',
   voiceMicStatus: 'voice:mic-status',
   voiceRequestMicPermission: 'voice:request-mic-permission',

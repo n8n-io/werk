@@ -18,6 +18,7 @@ import {BotFace} from '@/features/bots/bot-face';
 import {ProjectGlyph} from '@/features/projects';
 import {SidebarNav, SidebarSection} from '@/features/sidebar/sidebar-parts';
 import {usd, usdCents} from '@/lib/cost';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 import {
@@ -1208,6 +1209,8 @@ function BreakdownSection({
         {tabs.length > 1 ? (
           <div
             role="tablist"
+            tabIndex={-1}
+            onKeyDown={moveTabFocus}
             aria-label="Cost breakdown"
             className="inline-flex min-w-0 items-center gap-1 rounded-(--radius-control) border border-hairline-soft bg-surface-card p-0.5"
           >
@@ -1219,6 +1222,7 @@ function BreakdownSection({
                   key={tab.id}
                   type="button"
                   role="tab"
+                  tabIndex={selected ? 0 : -1}
                   aria-selected={selected}
                   onClick={() => onTabChange(tab.id)}
                   className={cn(

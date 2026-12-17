@@ -4,6 +4,7 @@ import {Page, PageBody} from '@/components/page';
 import {SettingsHeader} from '@/components/settings-group';
 import {McpPanel} from '@/features/mcp';
 
+import {AccessibilityTab} from './accessibility-tab';
 import {AgentTab, type Save} from './agent-tab';
 import {CloudTab} from './cloud-tab';
 import {EditorTab} from './editor-tab';
@@ -61,6 +62,7 @@ export function SettingsPage({
             onSave={onSave}
           />
         )}
+        {tab === 'accessibility' && <AccessibilityTab blurb={current.blurb} />}
         {tab === 'terminal' && <TerminalTab blurb={current.blurb} />}
         {tab === 'models' && (
           <ModelsTab

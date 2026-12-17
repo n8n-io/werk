@@ -87,6 +87,7 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
 
           <div
             role="tablist"
+            aria-orientation="vertical"
             aria-label="Loop features"
             className="flex flex-col gap-1"
           >

@@ -267,11 +267,11 @@ export function BranchPicker({
               ? undefined
               : (triggerTitle ?? (repo ? `${repo}'s branches` : 'Branches'))
           }
-          aria-label={
-            triggerTitle ?? (repo ? `${repo}'s branches` : 'Branches')
-          }
           className={triggerClassName}
         >
+          <span className="sr-only">
+            {triggerTitle ?? (repo ? `${repo}'s branches` : 'Branches')}
+          </span>
           {trigger}
         </PopoverTrigger>
       ) : (
@@ -294,6 +294,7 @@ export function BranchPicker({
         </PopoverTrigger>
       )}
       <PopoverContent
+        aria-label="Switch or create a branch"
         align="start"
         side={side}
         sideOffset={4}
@@ -366,7 +367,7 @@ export function BranchPicker({
                   <PlusIcon size={14} className="shrink-0 text-muted-ink" />
                   <span className="min-w-0 flex-1 truncate">
                     Create branch{' '}
-                    <span className="font-medium text-primary">{q}</span>
+                    <span className="font-medium text-attention-ink">{q}</span>
                   </span>
                   <span className="shrink-0 type-caption text-muted-soft">
                     from {current ?? 'HEAD'}
@@ -394,15 +395,18 @@ export function BranchPicker({
                 const isCurrent = b.name === current;
 
                 return (
-                  <div
+                  <button
                     key={b.name}
-                    role="button"
-                    tabIndex={-1}
+                    type="button"
+                    aria-current={isCurrent || undefined}
                     {...hover(i)}
                     onClick={() => run(items[i])}
-                    onKeyDown={e =>
-                      e.key === 'Enter' && run(items[i], e.metaKey || e.ctrlKey)
-                    }
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                        e.preventDefault();
+                        run(items[i], true);
+                      }
+                    }}
                     title={
                       isCurrent
                         ? `${place} is on ${b.name}`
@@ -443,9 +447,12 @@ export function BranchPicker({
                       </span>
                     )}
                     {isCurrent && (
-                      <CheckIcon size={14} className="shrink-0 text-primary!" />
+                      <CheckIcon
+                        size={14}
+                        className="shrink-0 text-attention-ink!"
+                      />
                     )}
-                  </div>
+                  </button>
                 );
               })}
           </div>

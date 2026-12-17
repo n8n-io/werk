@@ -176,19 +176,30 @@ function appSkillsDir(): string {
 }
 
 /**
+ * The folder watcher's thread (packages/host/src/dir-watch.ts), which the build writes beside main as a program of its
+ * own (electron.vite.config.ts).
+ */
+const WATCH_THREAD = join(__dirname, 'dir-watch-thread.js');
+
+/**
  * What the host is told about where it runs that plain values can carry, so the server process gets the same as an
- * in-process host: the current userData folder (which the dev build can switch), the app and its skills. Flags start
- * from the host's defaults (`bootHost`).
+ * in-process host: the current userData folder (which the dev build can switch), the app, its skills and its watch
+ * thread. Flags start from the host's defaults (`bootHost`).
  */
 export function hostBasics(): Pick<
   HostEnv,
-  'dataDir' | 'homeDir' | 'app' | 'appSkillsDir'
-> & {app: NonNullable<HostEnv['app']>; appSkillsDir: string} {
+  'dataDir' | 'homeDir' | 'app' | 'appSkillsDir' | 'watchThread'
+> & {
+  app: NonNullable<HostEnv['app']>;
+  appSkillsDir: string;
+  watchThread: string;
+} {
   return {
     dataDir: app.getPath('userData'),
     homeDir: homedir(),
     app: {version: app.getVersion(), electron: process.versions.electron},
     appSkillsDir: appSkillsDir(),
+    watchThread: WATCH_THREAD,
   };
 }
 

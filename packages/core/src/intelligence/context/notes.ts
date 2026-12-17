@@ -239,14 +239,23 @@ export function contextWindowNotes(
  * `changed` names the files the observations rely on that changed since they were written.
  */
 export function memoryNotes(
-  {observations, currentTask, suggestedResponse, workingSet}: Observation,
+  {
+    observations,
+    currentTask,
+    suggestedResponse,
+    workingSet,
+    compactionOnly,
+  }: Observation & {compactionOnly?: boolean},
   changed: readonly string[],
   midTurn: boolean,
 ): string[] {
   return [
     'The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.',
     `<observations>\n${observations}\n</observations>`,
-    "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened. Call read_history to see a turn or tool result in full when you need details the observations left out.",
+    "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened." +
+      (compactionOnly
+        ? ''
+        : ' Call read_history to see a turn or tool result in full when you need details the observations left out.'),
     ...(workingSet
       ? [
           `The plan you are carrying out and the commands found to work, as of the observations:\n<working-set>\n${workingSet}\n</working-set>`,
@@ -277,6 +286,7 @@ export function stepBudgetNotes(maxSteps: number): NoteSource {
     at: ['step'],
     check({step = 0}) {
       const left = maxSteps - (step + 1);
+
       if (maxSteps < 10 && left === 1) {
         return {
           key: '1',

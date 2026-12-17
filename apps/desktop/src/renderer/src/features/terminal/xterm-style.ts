@@ -5,6 +5,11 @@ import {
   presetColors,
   type TerminalTheme,
 } from '../../../../shared/terminal-themes';
+import {
+  reducedMotion,
+  screenReaderEnabled,
+  increasedContrast,
+} from '../../lib/accessibility';
 import {cssColor, terminalFont} from '../../lib/code-style';
 import {
   getExplicitTerminalSettings,
@@ -168,6 +173,7 @@ type TerminalOptions = TerminalLook &
       | 'fastScrollSensitivity'
       | 'cursorStyle'
       | 'cursorBlink'
+      | 'screenReaderMode'
       | 'macOptionClickForcesSelection'
       | 'macOptionIsMeta'
       | 'scrollOnUserInput'
@@ -189,10 +195,13 @@ export function terminalOptions(): TerminalOptions {
     fontWeight: user.fontWeight ?? look.fontWeight,
     fontWeightBold: user.fontWeightBold,
     drawBoldTextInBrightColors: user.drawBoldTextInBrightColors,
-    minimumContrastRatio:
+    minimumContrastRatio: Math.max(
+      increasedContrast() ? 7 : 1,
       user.minimumContrastRatio ?? look.minimumContrastRatio,
+    ),
     cursorStyle: user.cursorStyle,
-    cursorBlink: user.cursorBlink,
+    screenReaderMode: screenReaderEnabled(),
+    cursorBlink: user.cursorBlink && !reducedMotion(),
     macOptionClickForcesSelection: true,
     macOptionIsMeta: user.macOptionIsMeta,
     scrollSensitivity: user.scrollSensitivity,

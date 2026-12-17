@@ -40,9 +40,11 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
 import type {WaitingSource} from '@/features/bots/bot-tree';
 import {StartedThreadsCard} from '@/features/threads/started-card';
+import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
 import {totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
+import {scrollBehavior, flash} from '@/lib/motion';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
@@ -91,7 +93,6 @@ import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {type ResolveOutcome, resolveOutcomes} from './resolve-outcomes';
 import {ResolveRequestCard} from './resolve-request';
-import {flash} from './reveal';
 import {ReviewMessageCard} from './review-message';
 import {SentAttachment, SentImageChip} from './sent-attachments';
 import {startedThreadIds} from './started-thread-ids';
@@ -162,18 +163,13 @@ const STACK_USER_BUBBLES = cn(
   '[&>:has(>[data-user-bubble]:last-child)+[data-user-bubble]]:-mt-2',
 );
 
-/**
- * A working line: "Thinking…" in plain mode, otherwise an n8n pun that starts at random and moves to another every
- * few seconds.
- */
-function WorkingLabel() {
-  const words = useWorkingWords();
+/** Only mount the timer when the user wants rotating words. */
+function RotatingWords() {
   const [index, setIndex] = useState(() =>
     Math.floor(Math.random() * WORKING_LINES.length),
   );
 
   useEffect(() => {
-    if (words === 'plain') return;
     const id = setInterval(() => {
       setIndex(
         i =>
@@ -183,12 +179,97 @@ function WorkingLabel() {
     }, WORKING_INTERVAL_MS);
 
     return () => clearInterval(id);
-  }, [words]);
+  }, []);
+
+  return <span aria-hidden="true">{WORKING_LINES[index]}</span>;
+}
+
+function WorkingLabel({
+  startedAt,
+  status,
+  onEdit,
+}: {
+  startedAt?: number;
+  status?: ModelStatus | null;
+  onEdit?: () => void;
+}) {
+  const words = useWorkingWords();
+  const reduced = useReducedMotion();
+  const rotate = words === 'playful' && !reduced;
 
   return (
-    <span className="animate-thinking">
-      {words === 'plain' ? 'Thinking…' : WORKING_LINES[index]}
-    </span>
+    <>
+      <Mascot
+        size={24}
+        animated={false}
+        expression={rotate ? 'thinking' : 'default'}
+      />
+      {rotate ? (
+        <RotatingWords />
+      ) : (
+        words !== 'off' && <span aria-hidden="true">Thinking…</span>
+      )}
+      {rotate && startedAt !== undefined && <TurnClock startedAt={startedAt} />}
+      {status && <ModelStatusNote status={status} reduced={!rotate} />}
+      {rotate && !status && onEdit && <WorkingWordsHint onEdit={onEdit} />}
+    </>
+  );
+}
+
+/** Announce a change of state once. Keep streamed text and timers out of the live region. */
+function TurnStatus({
+  running,
+  awaiting,
+  retrying,
+  items,
+  lastUser,
+}: {
+  running: boolean;
+  awaiting: ReturnType<typeof awaitingUser>;
+  retrying: boolean;
+  items: Item[];
+  lastUser?: string;
+}) {
+  const {announceProgress} = useAccessibility();
+  const region = useRef<HTMLSpanElement>(null);
+  const previous = useRef({running: false, lastUser});
+
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = {running, lastUser};
+
+    const setMessage = (text: string) => {
+      if (region.current && region.current.textContent !== text)
+        region.current.textContent = text;
+    };
+
+    if (running) {
+      if (awaiting === 'answers') setMessage('Waiting for your answers.');
+      else if (awaiting === 'approval')
+        setMessage('Waiting for your approval.');
+      else setMessage(retrying ? 'Retrying the request.' : 'Working.');
+    } else if (before.running) {
+      const end = items.at(-1);
+      const notice = end?.kind === 'turn-end' ? items.at(-2) : end;
+      // A stop before the first token removes the prompt and restores the previous turn.
+      if (
+        lastUser !== before.lastUser ||
+        (end?.kind === 'turn-end' && end.stopped)
+      )
+        setMessage('Response stopped.');
+      else if (notice?.kind === 'notice')
+        setMessage(notice.tone === 'error' ? '' : notice.text);
+      else setMessage('Response complete.');
+    }
+  }, [running, awaiting, retrying, items, lastUser]);
+
+  return (
+    <span
+      ref={region}
+      role={announceProgress ? 'status' : undefined}
+      aria-atomic="true"
+      className="sr-only"
+    />
   );
 }
 
@@ -243,14 +324,31 @@ function TurnClock({startedAt}: {startedAt: number}) {
 }
 
 /** Inline note next to `Thinking…` when a model request is slow to answer or retrying. */
-function ModelStatusNote({status}: {status: ModelStatus}) {
+function ModelStatusNote({
+  status,
+  reduced,
+}: {
+  status: ModelStatus;
+  reduced: boolean;
+}) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
+    if (reduced) {
+      if (status.phase !== 'waiting' || status.attempt > 1) return;
+      const target = status.at + SLOW_WAIT_MS;
+      const id = setTimeout(
+        () => setNow(Math.max(Date.now(), target)),
+        Math.max(0, target - Date.now()),
+      );
+
+      return () => clearTimeout(id);
+    }
+
     const id = setInterval(() => setNow(Date.now()), 1_000);
 
     return () => clearInterval(id);
-  }, [status.at, status.phase, status.attempt]);
+  }, [reduced, status.at, status.phase, status.attempt]);
 
   const elapsedMs = Math.max(0, now - status.at);
 
@@ -262,7 +360,9 @@ function ModelStatusNote({status}: {status: ModelStatus}) {
 
     const reason = status.reason ? `${status.reason} · ` : '';
     const timing =
-      remainingSec > 0 ? `retrying in ${remainingSec}s` : 'retrying';
+      !reduced && remainingSec > 0
+        ? `retrying in ${remainingSec}s`
+        : 'retrying';
 
     return (
       <span className="inline-flex items-center gap-1.5 text-warn tabular-nums">
@@ -279,7 +379,7 @@ function ModelStatusNote({status}: {status: ModelStatus}) {
 
   if (status.attempt > 1) {
     const secs = Math.floor(elapsedMs / 1_000);
-    const suffix = elapsedMs >= SLOW_WAIT_MS ? ` · ${secs}s` : '';
+    const suffix = !reduced && elapsedMs >= SLOW_WAIT_MS ? ` · ${secs}s` : '';
 
     return (
       <span className="inline-flex items-center gap-1.5 text-muted-soft tabular-nums">
@@ -296,7 +396,11 @@ function ModelStatusNote({status}: {status: ModelStatus}) {
   return (
     <span className="inline-flex items-center gap-1.5 text-muted-soft tabular-nums">
       <span aria-hidden="true">·</span>
-      <span>Waiting for response ({Math.floor(elapsedMs / 1_000)}s)</span>
+      <span>
+        {reduced
+          ? 'Waiting for response'
+          : `Waiting for response (${Math.floor(elapsedMs / 1_000)}s)`}
+      </span>
     </span>
   );
 }
@@ -304,9 +408,7 @@ function ModelStatusNote({status}: {status: ModelStatus}) {
 /** Once ever, next to the n8n puns: a way to switch them off in settings, or to keep them and never see this again. */
 function WorkingWordsHint({onEdit}: {onEdit: () => void}) {
   const seen = useWorkingWordsHintSeen();
-  const words = useWorkingWords();
-
-  if (seen || words !== 'playful') return null;
+  if (seen) return null;
 
   return (
     <span className="inline-flex items-center gap-0.5">
@@ -314,6 +416,7 @@ function WorkingWordsHint({onEdit}: {onEdit: () => void}) {
         variant="ghost"
         size="xs"
         className="font-normal text-muted-soft"
+        aria-label="Edit spinner words"
         onClick={() => {
           markWorkingWordsHintSeen();
           onEdit();
@@ -325,6 +428,7 @@ function WorkingWordsHint({onEdit}: {onEdit: () => void}) {
         variant="ghost"
         size="xs"
         className="font-normal text-muted-soft"
+        aria-label="Dismiss spinner words hint"
         onClick={markWorkingWordsHintSeen}
       >
         Dismiss
@@ -744,7 +848,10 @@ export function TranscriptView({
 
       if (follow.jumping()) {
         if (prev.threadId === threadId && hidden !== prev.hidden) {
-          scroller.scrollTo({top: scroller.scrollHeight, behavior: 'smooth'});
+          scroller.scrollTo({
+            top: scroller.scrollHeight,
+            behavior: scrollBehavior(),
+          });
         }
 
         return;
@@ -842,6 +949,14 @@ export function TranscriptView({
 
   return (
     <InBotContext.Provider value={isBot}>
+      <TurnStatus
+        key={threadId}
+        running={running}
+        awaiting={awaiting}
+        retrying={modelStatus?.phase === 'retrying'}
+        lastUser={lastUser}
+        items={items}
+      />
       <BotColorContext.Provider value={botColor}>
         <BotAvatarContext.Provider value={bot?.avatar}>
           <BotPeersContext.Provider value={peers}>
@@ -988,7 +1103,7 @@ export function TranscriptView({
                                             />
                                           )}
                                           {running && !bot && (
-                                            <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
+                                            <div className="inline-flex flex-wrap items-center gap-2.5 type-small text-muted-ink">
                                               {awaiting ? (
                                                 <>
                                                   <Mascot
@@ -1002,32 +1117,11 @@ export function TranscriptView({
                                                   </span>
                                                 </>
                                               ) : (
-                                                <>
-                                                  <Mascot
-                                                    size={24}
-                                                    expression="thinking"
-                                                  />
-                                                  <WorkingLabel />
-                                                  {turnStartedAt !==
-                                                    undefined && (
-                                                    <TurnClock
-                                                      startedAt={turnStartedAt}
-                                                    />
-                                                  )}
-                                                  {modelStatus && (
-                                                    <ModelStatusNote
-                                                      status={modelStatus}
-                                                    />
-                                                  )}
-                                                  {!modelStatus &&
-                                                    onEditWorkingWords && (
-                                                      <WorkingWordsHint
-                                                        onEdit={
-                                                          onEditWorkingWords
-                                                        }
-                                                      />
-                                                    )}
-                                                </>
+                                                <WorkingLabel
+                                                  startedAt={turnStartedAt}
+                                                  status={modelStatus}
+                                                  onEdit={onEditWorkingWords}
+                                                />
                                               )}
                                             </div>
                                           )}
@@ -1628,6 +1722,18 @@ function ResolveRequest({
   );
 }
 
+/**
+ * A user's message, which can't be edited while a turn runs. It reads that itself, like the commit card: read in every
+ * transcript item, each turn's start and end would re-render them all.
+ */
+function UserMessage(
+  props: Omit<React.ComponentProps<typeof EditableUserMessage>, 'disabled'>,
+) {
+  const {running} = useContext(CommitsContext);
+
+  return <EditableUserMessage {...props} disabled={running} />;
+}
+
 /** A reply; while it's the one streaming, a code block it ends in is left unhighlighted until it closes. */
 function AssistantText({id, text}: {id: string; text: string}) {
   const streaming = useContext(StreamingContext) === id;
@@ -1698,7 +1804,6 @@ function GroupedItemBody({
   marks,
   activityMemory,
 }: GroupedItemProps) {
-  const {running} = useContext(CommitsContext);
   const inBot = useContext(InBotContext);
   const {color: botColor, name: botName} = useContext(BotColorContext);
   const botAvatar = useContext(BotAvatarContext);
@@ -1981,10 +2086,9 @@ function GroupedItemBody({
             <ReviewMessageCard review={review} />
           ) : (
             item.text && (
-              <EditableUserMessage
+              <UserMessage
                 tint={botColor}
                 text={item.text}
-                disabled={running}
                 onRewind={
                   onRewind &&
                   rewindTurn !== undefined &&
@@ -2276,11 +2380,13 @@ function BotStatusLine({
   modelStatus?: ModelStatus | null;
 }) {
   const steps = useMemo(() => botSteps(items), [items]);
+  const words = useWorkingWords();
+  const reduced = useReducedMotion();
   const text = awaiting
     ? awaiting === 'answers'
       ? 'Waiting for your answers'
       : 'Waiting for your go-ahead'
-    : (bot.status ?? 'Working on it');
+    : (bot.status ?? (words === 'off' ? null : 'Working on it'));
 
   return (
     <div
@@ -2289,35 +2395,40 @@ function BotStatusLine({
       className={cn(BOT_ROW, '-mt-1.5 items-center py-1')}
     >
       <span className="flex size-[22px] shrink-0">{bot.avatar}</span>
-      <Tooltip>
-        <TooltipTrigger render={<span className="cursor-default px-4" />}>
-          <span
-            className={cn(
-              'type-body',
-              awaiting
-                ? 'text-muted-ink'
-                : // Light passing over the words, left to right, while it works.
-                  'animate-shimmer bg-[linear-gradient(90deg,var(--color-muted-soft)_0%,var(--color-muted-soft)_40%,var(--color-ink)_50%,var(--color-muted-soft)_60%,var(--color-muted-soft)_100%)] bg-size-[250%_100%] bg-clip-text text-transparent',
-            )}
+      {text && (
+        <Tooltip>
+          <TooltipTrigger render={<span className="cursor-default px-4" />}>
+            <span
+              className={cn(
+                'type-body',
+                awaiting || reduced || words !== 'playful'
+                  ? 'text-muted-ink'
+                  : // Light passing over the words, left to right, while it works.
+                    'animate-shimmer bg-[linear-gradient(90deg,var(--color-muted-soft)_0%,var(--color-muted-soft)_40%,var(--color-ink)_50%,var(--color-muted-soft)_60%,var(--color-muted-soft)_100%)] bg-size-[250%_100%] bg-clip-text text-transparent',
+              )}
+            >
+              {text}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent
+            side="bottom"
+            align="start"
+            className="max-w-80 flex-col items-start gap-1 py-2"
           >
-            {text}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent
-          side="bottom"
-          align="start"
-          className="max-w-80 flex-col items-start gap-1 py-2"
-        >
-          {steps.length > 0 ? (
-            steps.map(s => <span key={s}>{s}</span>)
-          ) : (
-            <span>Getting started</span>
-          )}
-        </TooltipContent>
-      </Tooltip>
+            {steps.length > 0 ? (
+              steps.map(s => <span key={s}>{s}</span>)
+            ) : (
+              <span>Getting started</span>
+            )}
+          </TooltipContent>
+        </Tooltip>
+      )}
       {!awaiting && modelStatus && (
         <span className="type-small">
-          <ModelStatusNote status={modelStatus} />
+          <ModelStatusNote
+            status={modelStatus}
+            reduced={reduced || words !== 'playful'}
+          />
         </span>
       )}
     </div>

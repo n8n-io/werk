@@ -1,5 +1,7 @@
 import {type RefObject, useLayoutEffect, useRef} from 'react';
 
+import {reducedMotion} from './accessibility';
+
 const DURATION = 280;
 const EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
@@ -63,11 +65,7 @@ export function useGlide(
 
     tops.current = after;
 
-    if (
-      before.size === 0 ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
-      return;
+    if (before.size === 0 || reducedMotion()) return;
 
     rows.forEach((row, i) => {
       const id = ids[i];

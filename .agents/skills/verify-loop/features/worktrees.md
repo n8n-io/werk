@@ -71,3 +71,12 @@ under "Worktrees on disk"; Enter adds them. Their menu says "Remove from n8n Loo
   sidebar lacks; it opens a multi-select (options are `option "/<branch>/"`, click or space ticks, `press Meta+a`
   ticks all, Enter adds). `wait-for text` doesn't see the dialog's "N of M selected" header; read it with
   `snapshot --root dialog`. A fresh launch keeps folders outside `repos/`, so `rm -rf` old outside worktrees first.
+
+## Keyboard access to Manage worktrees
+
+Press Meta+K and enter `worktrees` in the command search field. Press Enter.
+Use `snapshot --root dialog` to check the **Manage worktrees** dialog.
+Tab and Shift+Tab move between the search field, the tabs and the actions.
+On the tabs, use the left and right arrow keys to move focus. Press Enter
+to select a tab. In the search field, use the up and down arrow keys to
+move through results. Space selects a row when the search field is empty.

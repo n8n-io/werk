@@ -240,6 +240,21 @@ export function resolveMemoryModel(
   return resolveHarnessMemoryModel(settings, catalog, thread, tags);
 }
 
+/** Inherit the thread's actual window. A different subagent model can have a smaller limit of its own. */
+function subagentWindow(
+  settings: SettingsStore,
+  thread: Pick<ThreadMeta, 'modelId' | 'contextLimit'> | undefined,
+  child: ModelConfig,
+): number {
+  const parent = settings.modelFor(thread?.modelId);
+  if (!parent) return effectiveContextWindow(child);
+  const inherited = effectiveContextWindow(parent, thread?.contextLimit);
+
+  return parent.id === child.id
+    ? inherited
+    : Math.min(inherited, effectiveContextWindow(child));
+}
+
 /**
  * The model the user picked for subagents, for the thread or else the app, ready to call, at the thread's subagent
  * effort when that model offers it. With no model picked but an effort, the thread's own model at that effort; with
@@ -249,7 +264,12 @@ export function resolveSubagentModel(
   settings: SettingsStore,
   thread?: Pick<
     ThreadMeta,
-    'id' | 'projectId' | 'modelId' | 'subagentModelId' | 'subagentEffort'
+    | 'id'
+    | 'projectId'
+    | 'modelId'
+    | 'contextLimit'
+    | 'subagentModelId'
+    | 'subagentEffort'
   >,
 ) {
   const config =
@@ -272,7 +292,13 @@ export function resolveSubagentModel(
       },
     );
 
-    return {model, modelName: config.name, providerOptions, modelHarness};
+    return {
+      model,
+      modelName: config.name,
+      providerOptions,
+      modelHarness,
+      contextWindow: subagentWindow(settings, thread, config),
+    };
   } catch (err) {
     // A subagent model without a key shouldn't stop the thread itself from running.
     console.warn(
@@ -328,6 +354,9 @@ export function resolveRequestedSubagentModel(
     modelName: choice.model.name,
     providerOptions,
     modelHarness,
-    contextWindow: effectiveContextWindow(connected, choice.contextLimit),
+    contextWindow:
+      request.contextLimit === undefined
+        ? subagentWindow(settings, thread, choice.model)
+        : choice.contextLimit,
   };
 }

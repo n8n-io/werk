@@ -141,7 +141,11 @@ export function MemoryChip({
           </>
         )}
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80">
+      <PopoverContent
+        aria-label="Memory updates"
+        align="start"
+        className="w-80"
+      >
         <div className="flex flex-col gap-2">
           <div className="type-small font-medium text-ink">
             {resumes.length === 1

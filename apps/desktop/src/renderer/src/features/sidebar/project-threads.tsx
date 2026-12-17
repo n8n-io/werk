@@ -7,8 +7,9 @@ import type {
   Workspace,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {type ReactNode, useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
+import {shareStructure} from '@/app/share-structure';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import {host} from '@/lib/host';
@@ -163,6 +164,12 @@ export function ProjectThreads({
     'cloud',
   );
 
+  // Every thread row reads its pull request from here: a new object on each render would re-render them all.
+  const projectPrs = useMemo(
+    () => ({...localPrs, ...cloudPrs}),
+    [localPrs, cloudPrs],
+  );
+
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
   const {busy, notice, setNotice, run, reload} = git;
   /** The machine a new worktree is being named for, or null. */
@@ -188,8 +195,9 @@ export function ProjectThreads({
     let live = true;
     host
       .listOutsideWorktrees(project.id)
-      .then(list => live && setOutside(list))
-      .catch(() => live && setOutside([]));
+      // The same list keeps the one already drawn from, so the places don't draw again.
+      .then(list => live && setOutside(prev => shareStructure(prev, list)))
+      .catch(() => live && setOutside(prev => shareStructure(prev, [])));
 
     return () => {
       live = false;
@@ -576,7 +584,7 @@ export function ProjectThreads({
   return (
     <div className="space-y-1">
       {/* Git work running in a place says so on that place's row. */}
-      <ProjectPrs.Provider value={{...localPrs, ...cloudPrs}}>
+      <ProjectPrs.Provider value={projectPrs}>
         <div aria-busy={busy}>{nodes}</div>
       </ProjectPrs.Provider>
 

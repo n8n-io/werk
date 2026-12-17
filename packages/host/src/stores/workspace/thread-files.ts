@@ -1,4 +1,5 @@
-import {cpSync, existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs';
+import {cp} from 'node:fs/promises';
 import {dirname, join, relative, sep} from 'node:path';
 import {gunzipSync, gzipSync} from 'node:zlib';
 
@@ -346,31 +347,40 @@ export class ThreadFiles {
   }
 
   /** Copies what a fork keeps of its source: attachments and subagents, and an import's files when it was one. */
-  copyForFork(sourceId: string, id: string, imported: boolean): void {
+  async copyForFork(
+    sourceId: string,
+    id: string,
+    imported: boolean,
+  ): Promise<void> {
+    const copies: Promise<void>[] = [];
     const attachments = this.attachmentsDir(sourceId);
 
     if (existsSync(attachments)) {
-      cpSync(attachments, this.attachmentsDir(id), {
-        recursive: true,
-        filter: src => {
-          const rel = relative(attachments, src).split(sep).join('/');
-          if (!rel) return true;
-          if (rel === 'browser' || rel.startsWith('browser/')) return false;
-          if (/^previews\/[^/]+\.thumbs(?:\/|$)/.test(rel)) return false;
+      copies.push(
+        cp(attachments, this.attachmentsDir(id), {
+          recursive: true,
+          filter: src => {
+            const rel = relative(attachments, src).split(sep).join('/');
+            if (!rel) return true;
+            if (rel === 'browser' || rel.startsWith('browser/')) return false;
+            if (/^previews\/[^/]+\.thumbs(?:\/|$)/.test(rel)) return false;
 
-          return true;
-        },
-      });
+            return true;
+          },
+        }),
+      );
     }
 
     // Subagent transcripts too, so the fork can show them and resume an interrupted one.
     const agents = this.agentsDir(sourceId);
     this.flushAgentSaves(agents);
     if (existsSync(agents))
-      cpSync(agents, this.agentsDir(id), {recursive: true});
+      copies.push(cp(agents, this.agentsDir(id), {recursive: true}));
     const importedDir = this.importedDir(sourceId);
     if (imported && existsSync(importedDir))
-      cpSync(importedDir, this.importedDir(id), {recursive: true});
+      copies.push(cp(importedDir, this.importedDir(id), {recursive: true}));
+
+    await Promise.all(copies);
   }
 
   /** Removes everything kept for the thread. */

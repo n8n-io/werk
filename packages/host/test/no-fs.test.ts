@@ -66,8 +66,10 @@ const ALLOWED: Record<string, string> = {
   'workspace/workspace-fs.ts':
     "the project's folders: LocalWorkspaceFS reads and writes project files",
   'handlers/file-handlers.ts': "the project's folders",
-  'file-watch.ts':
+  'dir-watch.ts':
     "the project's folders: watched so the explorer shows changes",
+  'dir-watch-thread.ts':
+    "the project's folders: the thread that does the watching",
   'handlers/ports-handlers.ts':
     "the project's folders: matching a server's working folder to a checkout",
   'handlers/project-handlers.ts': 'the Personal folder',
