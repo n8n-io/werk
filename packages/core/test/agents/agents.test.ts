@@ -6,7 +6,7 @@ import path from 'node:path';
 import {mock, test} from 'node:test';
 
 import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
-import {simulateReadableStream} from 'ai';
+import {simulateReadableStream, wrapLanguageModel} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -26,7 +26,11 @@ import {
   type AgentRecord,
   type AgentToolsOptions,
   agentTools,
+  type AiCallObservation,
+  configFromCustom,
+  meteringMiddleware,
   modelHarnessFor,
+  resolveModel,
   Session,
 } from '../../src/index.ts';
 import {
@@ -229,6 +233,20 @@ test('child compaction uses only its own model and never saves or shares its not
     },
   });
 
+  const telemetry: AiCallObservation[] = [];
+  const config = configFromCustom('child', {
+    name: 'Child',
+    modelId: 'child',
+    adapter: 'anthropic',
+    contextWindow: 200_000,
+    reasoning: [],
+  });
+
+  const {modelHarness} = resolveModel(
+    {...config, maxOutput: 8192},
+    {model: 'fake'},
+  );
+
   const observer = new MockLanguageModelV4();
   const longTerm = mock.fn(async () => 'parent-memory');
   const onMemory = mock.fn();
@@ -240,7 +258,13 @@ test('child compaction uses only its own model and never saves or shares its not
     onMemory,
     loadTools: async () =>
       agentTools({
-        model: child,
+        modelHarness,
+        model: wrapLanguageModel({
+          model: child,
+          middleware: meteringMiddleware(config, {
+            observer: event => telemetry.push(event),
+          }),
+        }),
         parentId: 'parent',
         store: {
           load: id => store.load(id),
@@ -268,8 +292,12 @@ test('child compaction uses only its own model and never saves or shares its not
   assert.equal(observer.doStreamCalls.length, 0);
   assert.equal(longTerm.mock.callCount(), 0);
   assert.equal(onMemory.mock.callCount(), 0);
+  const summary = child.doStreamCalls.find(c => !c.tools?.length);
+  assert.equal(summary?.maxOutputTokens, 8192);
+  const measured = telemetry.find(e => e.feature === 'memory.observer');
+  assert.equal(measured?.usage?.input, 10);
   assert.doesNotMatch(
-    JSON.stringify([saves, parent.doStreamCalls, resumed]),
+    JSON.stringify([saves, parent.doStreamCalls, resumed, telemetry]),
     /private-summary|private-fact|compacted-signature/,
   );
 });

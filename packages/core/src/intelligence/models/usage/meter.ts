@@ -77,6 +77,8 @@ export interface UsageTags {
   traceId?: string;
   /** Optional parent span ID for nested calls (e.g. subagents). */
   parentSpanId?: string;
+  /** Keep metering and timings, but never send private prompts, replies or raw errors to AI observers. */
+  privateContent?: boolean;
   /** Per-scope AI call observer (overrides process-wide observer for multi-tenant hosts). */
   observer?: AiCallObserver;
 }
@@ -344,9 +346,11 @@ function emitObservation(
         : {}),
       usage: meteredResult.usage,
       cost: meteredResult.cost,
-      ...(details.input ? {input: details.input} : {}),
-      ...(details.output ? {output: details.output} : {}),
-      ...(details.error !== undefined ? {error: details.error} : {}),
+      ...(!tags.privateContent && {
+        ...(details.input ? {input: details.input} : {}),
+        ...(details.output ? {output: details.output} : {}),
+        ...(details.error !== undefined ? {error: details.error} : {}),
+      }),
     });
   } catch {
     // Observability must never break model calls.

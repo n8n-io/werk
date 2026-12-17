@@ -1,5 +1,6 @@
 import {wrapLanguageModel} from 'ai';
 
+import {memoryLimits} from '../memory/observer.ts';
 import {adapters} from './adapters/registry.ts';
 import {
   BIFROST_PROVIDER_ID,
@@ -123,7 +124,10 @@ export function resolveModel(
     model,
     label: `${config.providerName}: ${config.name}`,
     contextWindow: effectiveContextWindow(config),
-    modelHarness,
+    modelHarness: {
+      ...modelHarness,
+      compactionLimits: memoryLimits({...effectiveConfig, effort}),
+    },
     ...(Object.keys(options).length > 0 ? {providerOptions: options} : {}),
   };
 }

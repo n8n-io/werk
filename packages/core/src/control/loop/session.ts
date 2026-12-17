@@ -59,6 +59,7 @@ import type {
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
+import {withUsage} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
 import {
   DEFAULT_MODEL_INPUTS,
@@ -845,6 +846,13 @@ export class Session {
             m => m.model,
             {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
             async () => {
+              const call = () =>
+                this.modelStep(abort.signal, usage, step, false, 0, retryHint);
+
+              // After compaction the prompt includes the child's private summary.
+              const privateView =
+                this.memory.compactionOnly && this.memory.compactions() > 0;
+
               ({
                 calls,
                 answered,
@@ -853,14 +861,9 @@ export class Session {
                 finishReason,
                 servedModelId,
                 safetyMarker,
-              } = await this.modelStep(
-                abort.signal,
-                usage,
-                step,
-                false,
-                0,
-                retryHint,
-              ));
+              } = await (privateView
+                ? withUsage({privateContent: true}, call)
+                : call()));
             },
           );
         } catch (err) {

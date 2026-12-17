@@ -22,6 +22,7 @@ import type {
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
+import {withUsage} from '../../intelligence/models/usage/meter.ts';
 import {MEMORY_EVENT, ROLE} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
 import {estimateTokens} from '../../shared/units.ts';
@@ -194,12 +195,18 @@ export class MemoryScheduler {
       ...(opts.contextWindow && {contextWindow: opts.contextWindow}),
     };
 
-    const policy = this.host
-      .harness()
-      .memory({...MEMORY_DEFAULTS}, {contextWindow: opts.contextWindow});
+    const harness = this.host.harness();
+    const policy = harness.memory(
+      {...MEMORY_DEFAULTS},
+      {contextWindow: opts.contextWindow},
+    );
 
     if (opt === 'compaction-only')
-      return {...policy, model: own, observeOnFinish: false};
+      return {
+        ...policy,
+        model: {...own, ...harness.compactionLimits},
+        observeOnFinish: false,
+      };
 
     return {...policy, model: own, ...(opt === true ? {} : opt)};
   }
@@ -439,14 +446,17 @@ export class MemoryScheduler {
     // After a turn, a backlog too big for a few Observer calls is caught up over the next turns (or in chunks by
     // `condense`, so each chunk checkpoints its progress instead of risking a single timeout losing all of it).
     // After a failure, one call at a time, so each try is short and its work kept.
-    this.observing = this.writeObservation(
-      memory,
-      covers,
-      this.observeFailures > 0 ? 1 : MAX_OBSERVER_BATCHES,
-      startedAt,
-      skipDurable,
-      turn,
-    )
+    const write = () =>
+      this.writeObservation(
+        memory,
+        covers,
+        this.observeFailures > 0 ? 1 : MAX_OBSERVER_BATCHES,
+        startedAt,
+        skipDurable,
+        turn,
+      );
+
+    this.observing = (turn ? withUsage({privateContent: true}, write) : write())
       .then(written => {
         if (written) this.observeFailures = 0;
         else failed('The turn it covered was taken back meanwhile', true);
