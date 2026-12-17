@@ -1,0 +1,20 @@
+apps/desktop/electron.vite.config.ts
+  h_b48525a15b2d62 50-54
+apps/desktop/src/main/electron-env.ts
+  h_b48525a15b2d62 178-183,186-187,191-196,202
+apps/desktop/src/server/index.ts
+  h_b48525a15b2d62 182
+apps/desktop/src/shared/bridge.ts
+  h_b48525a15b2d62 15-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1e3ba69f3bab85110bd5f38d9512201a4b4ff01b",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}
