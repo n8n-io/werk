@@ -2,6 +2,7 @@ import type {Observation, RecalledEntry} from '@n8n-loop/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import {OUTPUT, PART} from '../../shared/constants.ts';
+import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {renderNotes} from './context-block.ts';
 
 /**
@@ -20,6 +21,7 @@ export interface NoteCall {
   input: unknown;
   /** False when the call ended in an error or was denied; omitted when not tracked. */
   ok?: boolean;
+  meta?: ToolResultMeta;
 }
 
 /**

@@ -48,10 +48,15 @@ export function appendCommitTrailers(
 
   if (!fresh.length) return message;
 
-  const lastLine = trimmed.split('\n').at(-1) ?? '';
-  const separator = /^[A-Za-z][A-Za-z0-9-]*:\s+\S/.test(lastLine)
-    ? '\n'
-    : '\n\n';
+  const lines = trimmed.split('\n');
+  const lastBlank = lines.findLastIndex(l => l.trim() === '');
+  const trailerBlock =
+    lastBlank >= 0 &&
+    lines
+      .slice(lastBlank + 1)
+      .every(l => /^[A-Za-z][A-Za-z0-9-]*:\s+\S/.test(l));
+
+  const separator = trailerBlock ? '\n' : '\n\n';
 
   return trimmed + separator + fresh.join('\n');
 }
@@ -121,12 +126,33 @@ export class CommitAttributionTracker {
             if (call.ok === false) return false;
 
             if (call.tool === 'run_command') {
+              if (call.meta?.job !== undefined) return false;
+
+              if (
+                call.meta?.exitCode !== undefined &&
+                call.meta.exitCode !== 0
+              ) {
+                return false;
+              }
+
               const command = inputString(call.input, 'command');
 
               return command !== undefined && GIT_COMMIT.test(command);
             }
 
             if (call.tool === 'run_script') {
+              const steps = call.meta?.scriptSteps;
+
+              if (steps?.length) {
+                return steps.some(
+                  step =>
+                    step.tool === 'run_command' &&
+                    step.status !== 'error' &&
+                    (step.exitCode === undefined || step.exitCode === 0) &&
+                    GIT_COMMIT.test(step.subject),
+                );
+              }
+
               const code = inputString(call.input, 'code');
 
               return code !== undefined && GIT_COMMIT.test(code);

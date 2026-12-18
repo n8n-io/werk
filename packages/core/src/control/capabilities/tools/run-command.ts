@@ -248,6 +248,7 @@ export function runCommandTool({
           summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
           meta: {
             spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})},
+            ...(r.exitCode !== null ? {exitCode: r.exitCode} : {}),
           },
         };
       }
@@ -287,7 +288,10 @@ export function runCommandTool({
         ok: !r.timedOut,
         output,
         summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
-        meta: {spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})}},
+        meta: {
+          spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})},
+          ...(r.exitCode !== null ? {exitCode: r.exitCode} : {}),
+        },
       };
     },
   });

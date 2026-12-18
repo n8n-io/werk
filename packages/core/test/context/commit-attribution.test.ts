@@ -252,4 +252,77 @@ test('appendCommitTrailers joins any existing git trailer block without a blank 
     appendCommitTrailers('fix bug\n\nSigned-off-by: Alice <a@x>', 'Self', []),
     'fix bug\n\nSigned-off-by: Alice <a@x>\nCo-Authored-By: Self <noreply@n8n-loop.local>',
   );
+
+  // A conventional subject-only message has no blank line, so trailers get their own paragraph.
+  assert.equal(
+    appendCommitTrailers('feat: add search', 'Self', []),
+    'feat: add search\n\nCo-Authored-By: Self <noreply@n8n-loop.local>',
+  );
+
+  // A body paragraph ending in a colon-prefixed line that is not a standalone trailer block still gets a blank line.
+  assert.equal(
+    appendCommitTrailers(
+      'feat: add search\n\nBody line\nNote: see docs',
+      'Self',
+      [],
+    ),
+    'feat: add search\n\nBody line\nNote: see docs\n\nCo-Authored-By: Self <noreply@n8n-loop.local>',
+  );
+});
+
+test('non-zero exit codes on run_command and run_script keep subagent credit', async () => {
+  const t = tracker();
+  const source = t.noteSource();
+
+  t.recordSubagent('Helper');
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_command',
+        input: {command: 'git commit -m fix'},
+        ok: true,
+        meta: {exitCode: 1},
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
+
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_script',
+        input: {code: "await sh('git commit -m fix')"},
+        ok: true,
+        meta: {
+          scriptSteps: [
+            {
+              tool: 'run_command',
+              subject: 'git commit -m fix',
+              status: 'error',
+              exitCode: 1,
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
+
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_command',
+        input: {command: 'git commit -m fix'},
+        ok: true,
+        meta: {exitCode: 0},
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, []);
 });
