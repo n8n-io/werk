@@ -1147,12 +1147,12 @@ export const invokes = {
   fullDiskAccessStatus: returns<boolean>()(none),
   /** macOS only: opens System Settings to Privacy & Security > Full Disk Access. */
   openFullDiskAccessSettings: returns()(none),
-  /** macOS only: whether `loop` is on PATH as a link to this app's agent CLI (`ShellCommandStatus`). */
-  shellCommandStatus: returns<ShellCommandStatus>()(none),
+  /** macOS only: whether `loop` is on PATH as a link to this app's agent CLI (`CliInstallStatus`). */
+  cliInstallStatus: returns<CliInstallStatus>()(none),
   /** macOS only: links `loop` on PATH to this app's agent CLI, asking for an admin password when needed. Replaces another `loop` there only with `true`. */
-  installShellCommand: returns<ShellCommandStatus>()(z.tuple([z.boolean()])),
+  installCli: returns<CliInstallStatus>()(z.tuple([z.boolean()])),
   /** macOS only: removes `loop` from PATH when it's this app's link; anything else there stays. */
-  uninstallShellCommand: returns<ShellCommandStatus>()(none),
+  uninstallCli: returns<CliInstallStatus>()(none),
   /** When this computer is kept from sleeping, and whether it is right now. */
   keepAwake: returns<KeepAwakeState>()(none),
   /** Chooses when this computer is kept from sleeping; saved on this computer only. */
@@ -1532,7 +1532,7 @@ export interface KeepAwakeState {
  * Whether `loop` is on PATH as this app's agent CLI: `installed` is a link at `path` to this app's launcher,
  * `other` is anything else there (`target` when it's a link), and `unavailable` says why this app can't install it.
  */
-export type ShellCommandStatus =
+export type CliInstallStatus =
   | {
       state: 'unavailable';
       reason: 'not-mac' | 'not-packaged' | 'not-in-applications';

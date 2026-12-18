@@ -16,24 +16,24 @@ import {join} from 'node:path';
 import {before, mock, test} from 'node:test';
 import {promisify} from 'node:util';
 
-import type {ShellCommandEnv} from '../src/main/shell-command.ts';
+import type {CliInstallEnv} from '../src/main/cli-install.ts';
 
 mock.module('electron', {exports: {app: {}}});
 
-type Env = ShellCommandEnv;
+type Env = CliInstallEnv;
 
-let mod: typeof import('../src/main/shell-command.ts');
+let mod: typeof import('../src/main/cli-install.ts');
 
 before(async () => {
-  mod = await import('../src/main/shell-command.ts');
+  mod = await import('../src/main/cli-install.ts');
 });
 
 /** The module under test, on `env`. */
-const shellCommand = (env: Env) => mod.shellCommand(env);
+const cliInstall = (env: Env) => mod.cliInstall(env);
 
 /** A fake machine: the app's launcher and a `bin` folder in a temp folder, with an admin runner that runs as this user. */
 function machine(overrides: Partial<Env> = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shell-command-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cli-install-')));
   const launcher = join(root, 'n8n Loop.app/Contents/Resources/bin/loop');
   mkdirSync(join(launcher, '..'), {recursive: true});
   writeFileSync(launcher, '#!/bin/sh\necho app\n', {mode: 0o755});
@@ -73,7 +73,7 @@ function onDisk(path: string): string {
 test('status is missing when nothing is at the target', () => {
   const m = machine();
 
-  assert.deepEqual(shellCommand(m.env).status(), {
+  assert.deepEqual(cliInstall(m.env).status(), {
     state: 'missing',
     path: m.target,
   });
@@ -81,7 +81,7 @@ test('status is missing when nothing is at the target', () => {
 
 test("status is installed for this app's link", async () => {
   const m = machine();
-  const status = await shellCommand(m.env).install(false);
+  const status = await cliInstall(m.env).install(false);
 
   assert.deepEqual(status, {state: 'installed', path: m.target});
   assert.equal(onDisk(m.target), `link → ${m.launcher}`);
@@ -90,7 +90,7 @@ test("status is installed for this app's link", async () => {
 
 test("uninstall removes only this app's link", async () => {
   const m = machine();
-  const command = shellCommand(m.env);
+  const command = cliInstall(m.env);
   await command.install(false);
 
   assert.deepEqual(await command.uninstall(), {
@@ -117,7 +117,7 @@ test('a cancelled admin prompt rejects and leaves the target untouched', async (
   chmodSync(m.bin, 0o555);
 
   try {
-    await assert.rejects(shellCommand(m.env).install(false), {
+    await assert.rejects(cliInstall(m.env).install(false), {
       message: 'Installation cancelled.',
     });
 
@@ -131,7 +131,7 @@ test('another file at the target is reported as other and kept without replace',
   const m = machine();
   mkdirSync(m.bin, {recursive: true});
   writeFileSync(m.target, '#!/bin/sh\necho old\n', {mode: 0o755});
-  const command = shellCommand(m.env);
+  const command = cliInstall(m.env);
 
   assert.deepEqual(command.status(), {state: 'other', path: m.target});
   await assert.rejects(command.install(false), /already exists/);
@@ -153,7 +153,7 @@ test('a link to another app is other, with where it points', () => {
     m.target,
   );
 
-  assert.deepEqual(shellCommand(m.env).status(), {
+  assert.deepEqual(cliInstall(m.env).status(), {
     state: 'other',
     path: m.target,
     target: '/Applications/Old Loop.app/Contents/Resources/bin/loop',
@@ -174,12 +174,12 @@ test('a folder that needs a password installs and uninstalls through the admin r
   };
 
   chmodSync(m.bin, 0o555);
-  assert.equal((await shellCommand(env).install(false)).state, 'installed');
+  assert.equal((await cliInstall(env).install(false)).state, 'installed');
   assert.equal(onDisk(m.target), `link → ${m.launcher}`);
   assert.deepEqual(m.admin, [[m.launcher, m.target, m.bin]]);
 
   chmodSync(m.bin, 0o555);
-  assert.equal((await shellCommand(env).uninstall()).state, 'missing');
+  assert.equal((await cliInstall(env).uninstall()).state, 'missing');
   assert.equal(onDisk(m.target), 'nothing');
   assert.deepEqual(m.admin[1], [m.launcher, m.target]);
 });
@@ -187,13 +187,13 @@ test('a folder that needs a password installs and uninstalls through the admin r
 test('a missing bin folder is created by the install', async () => {
   const m = machine();
 
-  assert.equal((await shellCommand(m.env).install(false)).state, 'installed');
+  assert.equal((await cliInstall(m.env).install(false)).state, 'installed');
   assert.equal(onDisk(m.target), `link → ${m.launcher}`);
 });
 
 test('install and uninstall can run twice with the same result', async () => {
   const m = machine();
-  const command = shellCommand(m.env);
+  const command = cliInstall(m.env);
 
   await command.install(false);
   assert.equal((await command.install(false)).state, 'installed');
@@ -207,7 +207,7 @@ test('a folder at the target is never replaced', async () => {
   const m = machine();
   mkdirSync(m.target, {recursive: true});
 
-  await assert.rejects(shellCommand(m.env).install(true), /is a folder/);
+  await assert.rejects(cliInstall(m.env).install(true), /is a folder/);
   assert.ok(lstatSync(m.target).isDirectory());
 });
 
@@ -221,7 +221,7 @@ test('installed names an earlier loop on PATH that a new terminal runs instead',
   // Not executable, so a shell skips it.
   writeFileSync(join(plain, 'loop'), 'text');
 
-  const command = shellCommand({
+  const command = cliInstall({
     ...m.env,
     searchPath: () => [plain, npm, m.bin].join(':'),
   });
@@ -233,7 +233,7 @@ test('installed names an earlier loop on PATH that a new terminal runs instead',
   });
 
   // After the target on PATH, another loop doesn't shadow it.
-  const after = shellCommand({
+  const after = cliInstall({
     ...m.env,
     searchPath: () => [m.bin, npm].join(':'),
   });
@@ -250,7 +250,7 @@ test('unavailable says why, and install refuses with nothing written', async () 
 
   for (const [overrides, reason] of cases) {
     const m = machine(overrides);
-    const command = shellCommand(m.env);
+    const command = cliInstall(m.env);
 
     assert.deepEqual(command.status(), {state: 'unavailable', reason});
     await assert.rejects(command.install(true), /can't install/);

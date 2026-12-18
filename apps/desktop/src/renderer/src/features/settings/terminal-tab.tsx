@@ -1,4 +1,4 @@
-import type {ShellCommandStatus} from '@n8n-loop/protocol/host-api/ipc';
+import type {CliInstallStatus} from '@n8n-loop/protocol/host-api/ipc';
 import type {
   InstalledFont,
   TerminalShellConfig,
@@ -144,9 +144,9 @@ const TerminalSample = deferred(() =>
   import('./terminal-sample').then(m => m.TerminalSample),
 );
 
-/** Why this app can't put `loop` on PATH, by `ShellCommandStatus` reason. */
-const SHELL_COMMAND_UNAVAILABLE: Record<
-  Extract<ShellCommandStatus, {state: 'unavailable'}>['reason'],
+/** Why this app can't put `loop` on PATH, by `CliInstallStatus` reason. */
+const CLI_UNAVAILABLE: Record<
+  Extract<CliInstallStatus, {state: 'unavailable'}>['reason'],
   string
 > = {
   'not-mac': 'Available in n8n Loop for macOS.',
@@ -154,11 +154,11 @@ const SHELL_COMMAND_UNAVAILABLE: Record<
   'not-in-applications': 'Move n8n Loop to Applications to install it.',
 };
 
-/** What the Shell command row says for `status`. */
-function shellCommandDescription(status: ShellCommandStatus | null): string {
+/** What the Loop CLI row says for `status`. */
+function cliDescription(status: CliInstallStatus | null): string {
   switch (status?.state) {
     case 'unavailable':
-      return SHELL_COMMAND_UNAVAILABLE[status.reason];
+      return CLI_UNAVAILABLE[status.reason];
     case 'installed':
       return status.shadowedBy
         ? `Installed at ${status.path}, but a new terminal runs ${status.shadowedBy} first.`
@@ -166,23 +166,23 @@ function shellCommandDescription(status: ShellCommandStatus | null): string {
     case 'other':
       return `${status.path} belongs to something else.`;
     default:
-      return "Run n8n Loop's agent from any terminal as loop.";
+      return 'Run n8n Loop from any terminal as loop.';
   }
 }
 
 /** Puts `loop` on PATH as this app's agent CLI, or takes it off; read again when the window regains focus. */
-function ShellCommandRow({
+function CliInstallRow({
   api,
 }: {
   api: NonNullable<ReturnType<typeof local>>;
 }): ReactElement {
-  const [status, setStatus] = useState<ShellCommandStatus | null>(null);
+  const [status, setStatus] = useState<CliInstallStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
 
   const refresh = useCallback(() => {
-    void api.shellCommandStatus().then(
+    void api.cliInstallStatus().then(
       next => mounted.current && setStatus(next),
       (err: unknown) => mounted.current && setError(ipcErrorMessage(err)),
     );
@@ -199,7 +199,7 @@ function ShellCommandRow({
     };
   }, [refresh]);
 
-  const run = async (call: () => Promise<ShellCommandStatus>) => {
+  const run = async (call: () => Promise<CliInstallStatus>) => {
     setBusy(true);
     setError(null);
 
@@ -226,17 +226,17 @@ function ShellCommandRow({
     )
       return;
 
-    void run(() => api.installShellCommand(replace));
+    void run(() => api.installCli(replace));
   };
 
   return (
     // After the Environment list, which isn't a row, so the rows' own divider doesn't apply.
     <SettingsRow
-      title="Shell command"
+      title="Loop CLI"
       className="border-t border-hairline-soft"
       description={
         <>
-          {shellCommandDescription(status)}
+          {cliDescription(status)}
           {error && (
             <span role="alert" className="mt-1 block text-danger">
               {error}
@@ -249,14 +249,14 @@ function ShellCommandRow({
         <Button
           variant="outline"
           disabled={busy}
-          onClick={() => void run(() => api.uninstallShellCommand())}
+          onClick={() => void run(() => api.uninstallCli())}
         >
-          Uninstall Shell Command
+          Uninstall CLI
         </Button>
       )}
       {(status?.state === 'missing' || status?.state === 'other') && (
         <Button variant="outline" disabled={busy} onClick={install}>
-          Install Shell Command
+          Install CLI
         </Button>
       )}
     </SettingsRow>
@@ -798,7 +798,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
               )}
             </div>
 
-            <ShellCommandRow api={localApi} />
+            <CliInstallRow api={localApi} />
           </SettingsCard>
         </SettingsSection>
       )}

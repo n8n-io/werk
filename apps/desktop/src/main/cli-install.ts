@@ -14,11 +14,11 @@ import {
 import {delimiter, dirname, join} from 'node:path';
 
 import type {Handlers} from '@n8n-loop/host';
-import type {ShellCommandStatus} from '@n8n-loop/protocol/host-api/ipc';
+import type {CliInstallStatus} from '@n8n-loop/protocol/host-api/ipc';
 import {app} from 'electron';
 
 /** Where `loop` goes: on every Mac's PATH through `/etc/paths`, as VS Code's `code` does. */
-const SHELL_COMMAND_PATH = '/usr/local/bin/loop';
+const CLI_LINK_PATH = '/usr/local/bin/loop';
 
 /** The app's launcher for its agent CLI, inside the bundle (`resources/bin/loop`, shipped by electron-builder.yml). */
 const LAUNCHER = 'bin/loop';
@@ -39,7 +39,7 @@ const USER_CANCELED = '(-128)';
 /** The password prompt was dismissed: nothing ran. */
 export class AdminCancelled extends Error {}
 
-export interface ShellCommandEnv {
+export interface CliInstallEnv {
   platform: NodeJS.Platform;
   isPackaged: boolean;
   inApplications: boolean;
@@ -54,12 +54,12 @@ export interface ShellCommandEnv {
 }
 
 /** `loop` on PATH: what's there, and putting this app's link there or taking it off. */
-interface ShellCommand {
-  status(): ShellCommandStatus;
+interface CliInstall {
+  status(): CliInstallStatus;
   /** Rejects, with nothing written, when something else is there and `replace` is false. */
-  install(replace: boolean): Promise<ShellCommandStatus>;
+  install(replace: boolean): Promise<CliInstallStatus>;
   /** Rejects, with nothing removed, when what's there isn't this app's link. */
-  uninstall(): Promise<ShellCommandStatus>;
+  uninstall(): Promise<CliInstallStatus>;
 }
 
 const errorCode = (err: unknown) => (err as NodeJS.ErrnoException)?.code;
@@ -82,10 +82,10 @@ function isExecutableFile(path: string): boolean {
  * Puts `loop` on PATH as a link to this app's launcher, so it runs the agent CLI that ships in the app and follows it
  * through updates. Every call ends by reading the disk again, so callers show what's there, not what was meant.
  */
-export function shellCommand(env: ShellCommandEnv): ShellCommand {
+export function cliInstall(env: CliInstallEnv): CliInstall {
   const {launcher, target} = env;
 
-  function unavailable(): ShellCommandStatus | undefined {
+  function unavailable(): CliInstallStatus | undefined {
     if (env.platform !== 'darwin')
       return {state: 'unavailable', reason: 'not-mac'};
     if (!env.isPackaged) return {state: 'unavailable', reason: 'not-packaged'};
@@ -109,7 +109,7 @@ export function shellCommand(env: ShellCommandEnv): ShellCommand {
     return undefined;
   }
 
-  function status(): ShellCommandStatus {
+  function status(): CliInstallStatus {
     const off = unavailable();
     if (off) return off;
 
@@ -160,7 +160,7 @@ export function shellCommand(env: ShellCommandEnv): ShellCommand {
     }
   }
 
-  async function install(replace: boolean): Promise<ShellCommandStatus> {
+  async function install(replace: boolean): Promise<CliInstallStatus> {
     const before = status();
 
     if (before.state === 'unavailable')
@@ -187,7 +187,7 @@ export function shellCommand(env: ShellCommandEnv): ShellCommand {
     return status();
   }
 
-  async function uninstall(): Promise<ShellCommandStatus> {
+  async function uninstall(): Promise<CliInstallStatus> {
     const before = status();
     if (before.state === 'missing' || before.state === 'unavailable')
       return before;
@@ -238,28 +238,28 @@ function runAsAdmin(script: string, args: string[]): Promise<void> {
   });
 }
 
-type ShellCommandHandlers = Pick<
+type CliInstallHandlers = Pick<
   Handlers,
-  'shellCommandStatus' | 'installShellCommand' | 'uninstallShellCommand'
+  'cliInstallStatus' | 'installCli' | 'uninstallCli'
 >;
 
-export function shellCommandHandlers(): ShellCommandHandlers {
+export function cliInstallHandlers(): CliInstallHandlers {
   const command = () =>
-    shellCommand({
+    cliInstall({
       platform: process.platform,
       isPackaged: app.isPackaged,
       inApplications:
         process.platform === 'darwin' && app.isInApplicationsFolder(),
       launcher: join(process.resourcesPath, LAUNCHER),
-      target: SHELL_COMMAND_PATH,
+      target: CLI_LINK_PATH,
       // Main adopts the login shell's PATH at startup (index.ts), so this is what a new terminal searches.
       searchPath: () => process.env.PATH,
       runAsAdmin,
     });
 
   return {
-    shellCommandStatus: () => command().status(),
-    installShellCommand: replace => command().install(replace),
-    uninstallShellCommand: () => command().uninstall(),
+    cliInstallStatus: () => command().status(),
+    installCli: replace => command().install(replace),
+    uninstallCli: () => command().uninstall(),
   };
 }

@@ -48,7 +48,7 @@ electronLanguages: [en]
 mac:
   category: public.app-category.developer-tools
   # `loop` in a terminal (Settings › Terminal › Shell): the agent CLI's build (apps/cli/scripts/build.mjs) in
-  # Resources/cli, and the launcher /usr/local/bin/loop links to (src/main/shell-command.ts) in Resources/bin.
+  # Resources/cli, and the launcher /usr/local/bin/loop links to (src/main/cli-install.ts) in Resources/bin.
   extraResources:
     - from: ../cli/dist
       to: cli
