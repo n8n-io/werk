@@ -3,12 +3,39 @@ import type {Handlers} from '../dispatcher';
 import {
   buildFeedbackEnvelope,
   createFeedbackDelivery,
+  type FeedbackDelivery,
 } from '../feedback/feedback-delivery';
+
+function disabledFeedbackDelivery(message: string): FeedbackDelivery {
+  return {
+    configured: false,
+    submit: async envelope => ({
+      submissionId: envelope.submissionId,
+      status: 'rejected',
+      reason: 'invalid_configuration',
+      message,
+    }),
+  };
+}
 
 export function feedbackHandlers(
   ctx: AppContext,
+  env: Record<string, string | undefined> = process.env,
 ): Pick<Handlers, 'submitFeedback'> {
-  const delivery = createFeedbackDelivery();
+  let delivery: FeedbackDelivery;
+
+  try {
+    delivery = createFeedbackDelivery(env);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Invalid feedback configuration.';
+
+    console.warn(
+      `[feedback] Invalid feedback configuration; feedback disabled: ${message}`,
+    );
+
+    delivery = disabledFeedbackDelivery(message);
+  }
 
   return {
     submitFeedback: input => {

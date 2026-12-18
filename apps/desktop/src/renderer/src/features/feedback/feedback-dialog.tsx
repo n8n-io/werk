@@ -89,6 +89,7 @@ export function FeedbackDialog({
       {open && (
         <FeedbackForm
           key={nonce}
+          nonce={nonce}
           initialCategory={category}
           onReportProblem={onReportProblem}
         />
@@ -98,9 +99,11 @@ export function FeedbackDialog({
 }
 
 function FeedbackForm({
+  nonce,
   initialCategory,
   onReportProblem,
 }: {
+  nonce: number;
   initialCategory: FeedbackCategory;
   onReportProblem?: () => void;
 }) {
@@ -154,7 +157,7 @@ function FeedbackForm({
               : 'Idea sent — thank you!',
           );
 
-          closeFeedback();
+          closeFeedback(nonce);
         }
 
         return;
@@ -207,7 +210,7 @@ function FeedbackForm({
         )}
 
         <DialogFooter>
-          <Button size="sm" onClick={closeFeedback}>
+          <Button size="sm" onClick={() => closeFeedback()}>
             Done
           </Button>
         </DialogFooter>
@@ -313,7 +316,7 @@ function FeedbackForm({
             ['esc', 'Cancel'],
           ]}
         >
-          <Button variant="ghost" size="sm" onClick={closeFeedback}>
+          <Button variant="ghost" size="sm" onClick={() => closeFeedback()}>
             Cancel
           </Button>
           <Button type="submit" size="sm" disabled={!trimmed || submitting}>

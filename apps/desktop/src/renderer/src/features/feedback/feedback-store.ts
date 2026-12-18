@@ -31,6 +31,7 @@ export function openFeedback(category: FeedbackCategory = 'bug'): void {
   set({open: true, category, nonce: state.nonce + 1});
 }
 
-export function closeFeedback(): void {
+export function closeFeedback(expectedNonce?: number): void {
+  if (expectedNonce !== undefined && state.nonce !== expectedNonce) return;
   set({open: false});
 }

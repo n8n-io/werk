@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import type {AppContext} from '../src/app-context';
 import {
   buildFeedbackEnvelope,
   createFeedbackDelivery,
@@ -8,6 +9,7 @@ import {
   DEFAULT_FEEDBACK_URL,
   parseFeedbackUrl,
 } from '../src/feedback/feedback-delivery';
+import {feedbackHandlers} from '../src/handlers/feedback-handlers';
 
 const SAMPLE_ID = '11111111-2222-4333-8444-555555555555';
 
@@ -180,5 +182,25 @@ describe('createN8nFeedback', () => {
     assert.equal(delivery.configured, false);
     const receipt = await delivery.submit(makeEnvelope());
     assert.equal(receipt.status, 'rejected');
+  });
+});
+
+describe('feedbackHandlers', () => {
+  it('does not throw on invalid feedback env config and returns a rejected receipt', async () => {
+    const ctx = {env: {app: {version: '0.12.0'}}} as AppContext;
+    const handlers = feedbackHandlers(ctx, {
+      LOOP_FEEDBACK_URL: 'http://localhost:5678/webhook/feedback',
+    });
+
+    const receipt = await handlers.submitFeedback({
+      category: 'bug',
+      feedback: 'Test report',
+      submissionId: SAMPLE_ID,
+    });
+
+    assert.equal(receipt.submissionId, SAMPLE_ID);
+    assert.equal(receipt.status, 'rejected');
+    assert.equal(receipt.reason, 'invalid_configuration');
+    assert.match(receipt.message ?? '', /HTTPS/);
   });
 });
