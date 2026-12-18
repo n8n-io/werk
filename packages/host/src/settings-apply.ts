@@ -294,7 +294,14 @@ export function startCredentialCheck(
             fingerprint,
           );
 
-          if (!nextFingerprint) return;
+          if (!nextFingerprint) {
+            settings.setCredentialCheck(id, {ok: false, fingerprint});
+            startCredentialCheck(ctx, id);
+            ctx.broadcastSettings();
+
+            return;
+          }
+
           fingerprint = nextFingerprint;
 
           discoveredModels = await discoverClaudeSubscriptionModels(

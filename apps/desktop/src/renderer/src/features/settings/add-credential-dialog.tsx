@@ -163,6 +163,8 @@ export function AddCredentialDialog({
   }, [onCancelSignIn]);
 
   useEffect(() => {
+    closedRef.current = false;
+
     return () => {
       closedRef.current = true;
       const active = signingInProviderRef.current;
