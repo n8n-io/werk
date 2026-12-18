@@ -48,6 +48,7 @@ import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
 import {useRelativeTimeTick} from '@/lib/relative-time';
+import {shortcutHint} from '@/lib/shortcuts';
 import {
   effectiveThreadGroupBy,
   setThreadGroupBy,
@@ -94,7 +95,7 @@ import {
   useWorktreeStatus,
 } from './use-worktree-status';
 
-const NEW_THREAD_KEY = navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N';
+const NEW_THREAD_KEY = shortcutHint('new-thread');
 
 /** New thread, beside its list's caption; lit while the new thread view is open. */
 function NewThreadAction({

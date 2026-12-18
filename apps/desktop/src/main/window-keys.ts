@@ -1,5 +1,10 @@
 import type {TabKeyAction} from '@n8n-loop/protocol/host-api/ipc';
 
+import {
+  type ShortcutId,
+  fromElectronInput,
+  matchesShortcut,
+} from '../shared/shortcuts';
 import type {KeyInput} from './find-keys';
 
 export type WindowKeyPush = 'closeKey' | 'newKey' | 'newTabKey' | 'settingsKey';
@@ -11,25 +16,26 @@ interface MouseInput {
   button?: string;
 }
 
-/** The Cmd+ (Ctrl+ elsewhere) keys main takes from any frame of the window, and the push each sends the page. */
-const WINDOW_KEYS: Partial<Record<string, WindowKeyPush>> = {
-  w: 'closeKey',
-  n: 'newKey',
-  t: 'newTabKey',
-  ',': 'settingsKey',
-};
+/** The shortcuts main takes from any frame of the window, and the push each sends the page. */
+const WINDOW_KEYS: [ShortcutId, WindowKeyPush][] = [
+  ['close-tab', 'closeKey'],
+  ['new-thread', 'newKey'],
+  ['new-tab', 'newTabKey'],
+  ['settings', 'settingsKey'],
+];
 
 /** Cmd+W, Cmd+N, Cmd+T and Cmd+, on macOS (Ctrl elsewhere), with no other modifier; null for any other key. */
 export function windowKeyPush(
   input: KeyInput,
   platform: string,
 ): WindowKeyPush | null {
-  const mod = platform === 'darwin' ? input.meta : input.control;
-  const other = platform === 'darwin' ? input.control : input.meta;
-  if (input.type !== 'keyDown' || !mod || other || input.alt || input.shift)
-    return null;
+  if (input.type !== 'keyDown') return null;
+  const press = fromElectronInput(input);
+  const env = {mac: platform === 'darwin', local: true};
 
-  return WINDOW_KEYS[input.key.toLowerCase()] ?? null;
+  return (
+    WINDOW_KEYS.find(([id]) => matchesShortcut(id, press, env))?.[1] ?? null
+  );
 }
 
 /**
@@ -42,43 +48,17 @@ export function windowTabKey(
   input: KeyInput,
   platform: string,
 ): TabKeyAction | null {
-  if (input.type !== 'keyDown' || input.alt) return null;
-
-  if (input.control && !input.meta && input.key === 'Tab') {
-    return {kind: 'cycle', step: input.shift ? -1 : 1};
-  }
-
-  const mod = platform === 'darwin' ? input.meta : input.control;
-  const other = platform === 'darwin' ? input.control : input.meta;
-  if (!mod || other) return null;
-
-  if (input.shift) {
-    if (
-      input.code === 'BracketLeft' ||
-      input.key === '[' ||
-      input.key === '{'
-    ) {
-      return {kind: 'cycle', step: -1};
-    }
-
-    if (
-      input.code === 'BracketRight' ||
-      input.key === ']' ||
-      input.key === '}'
-    ) {
-      return {kind: 'cycle', step: 1};
-    }
-
-    return null;
-  }
-
+  if (input.type !== 'keyDown') return null;
+  const press = fromElectronInput(input);
+  const env = {mac: platform === 'darwin', local: true};
+  if (matchesShortcut('next-tab', press, env)) return {kind: 'cycle', step: 1};
+  if (matchesShortcut('prev-tab', press, env)) return {kind: 'cycle', step: -1};
+  if (!matchesShortcut('pick-project', press, env)) return null;
   const digit =
     /^Digit([1-9])$/.exec(input.code ?? '')?.[1] ??
     /^([1-9])$/.exec(input.key)?.[1];
 
-  if (!digit) return null;
-
-  return {kind: 'workspace', index: Number(digit)};
+  return digit ? {kind: 'workspace', index: Number(digit)} : null;
 }
 
 /** Mouse Back and Forward side buttons on press or release; null for every other button or mouse event. */

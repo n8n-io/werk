@@ -13,6 +13,7 @@ import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 import {createPortal} from 'react-dom';
 
 import {Button} from '@/components/ui/button';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {COMMENT_BOX} from './comment-box';
@@ -214,10 +215,10 @@ export function QuoteCapture() {
 
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if (e.key === 'q') {
+      if (isShortcut(e, 'quote-selection')) {
         e.preventDefault();
         quote();
-      } else if (e.key === 'c') {
+      } else if (isShortcut(e, 'comment-selection')) {
         e.preventDefault();
         comment();
       } else if (e.key === 'Escape') setState(null);

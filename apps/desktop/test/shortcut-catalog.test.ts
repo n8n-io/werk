@@ -24,6 +24,7 @@ import {
   isShortcutsCaptureActive,
   registerShortcutsCapture,
 } from '../src/renderer/src/lib/shortcuts-capture.ts';
+import type {ShortcutId} from '../src/shared/shortcuts.ts';
 
 function toKeyboardEvent(
   binding: ShortcutBinding,
@@ -99,7 +100,7 @@ test('catalog matches real Loop matchers for window, panel, find, settings, and 
   const byId = new Map(SHORTCUT_ENTRIES.map(e => [e.id, e]));
 
   // Window keys handled in Electron main
-  const windowCases: [string, string][] = [
+  const windowCases: [ShortcutId, string][] = [
     ['close-tab', 'closeKey'],
     ['new-thread', 'newKey'],
     ['new-tab', 'newTabKey'],
@@ -153,7 +154,7 @@ test('catalog matches real Loop matchers for window, panel, find, settings, and 
   }
 
   // Right panel shortcuts
-  const panelCases: [string, string][] = [
+  const panelCases: [ShortcutId, string][] = [
     ['toggle-panel', 'toggle'],
     ['panel-files', 'files'],
     ['panel-search', 'search'],
@@ -180,7 +181,7 @@ test('catalog matches real Loop matchers for window, panel, find, settings, and 
   }
 
   // Find shortcuts
-  const findCases: [string, string][] = [
+  const findCases: [ShortcutId, string][] = [
     ['find', 'open'],
     ['find-next', 'next'],
     ['find-prev', 'previous'],
@@ -290,7 +291,14 @@ test('looks up shortcuts bound to modifier keys, multi-key ranges, and filters b
   const digit3 = shortcutsForKey(SHORTCUT_ENTRIES, '3', true);
   assert.deepEqual(
     digit3.map(e => e.id),
-    ['jump-tab'],
+    ['pick-project', 'artefact-page'],
+  );
+
+  // An alternate's keys lead to its shortcut too: Cmd+Shift+] as well as Ctrl+Tab is Next tab.
+  const macBracket = shortcutsForKey(SHORTCUT_ENTRIES, 'bracket-right', true);
+  assert.deepEqual(
+    macBracket.map(e => e.id),
+    ['next-tab'],
   );
 
   const macPanels = filterShortcuts(SHORTCUT_ENTRIES, 'panels', true);
@@ -387,7 +395,7 @@ test('matchesAnyShortcut matches exact modifier bindings and ignores unbound mod
     true,
   );
 
-  // Ctrl+C / Cmd+C and Ctrl+A / Cmd+A are not Loop shortcuts even though bare C is bound
+  // Cmd+C (Ctrl+C) is the image viewer's copy; Cmd+A (Ctrl+A) is no Loop shortcut
   for (const isMac of [true, false]) {
     assert.equal(
       matchesAnyShortcut(
@@ -402,7 +410,7 @@ test('matchesAnyShortcut matches exact modifier bindings and ignores unbound mod
         entries,
         isMac,
       ),
-      false,
+      true,
     );
 
     assert.equal(

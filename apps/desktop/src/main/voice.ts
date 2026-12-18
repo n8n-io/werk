@@ -2,10 +2,12 @@ import type {Handlers} from '@n8n-loop/host';
 import type {VoiceMicStatus} from '@n8n-loop/protocol/host-api/ipc';
 import {globalShortcut, shell, systemPreferences} from 'electron';
 
+import {shortcutAccelerator} from '../shared/shortcuts';
+
 export const MICROPHONE_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone';
 
-export const VOICE_GLOBAL_SHORTCUT = 'CommandOrControl+Shift+Space';
+export const VOICE_GLOBAL_SHORTCUT = shortcutAccelerator('voice-global');
 
 type VoiceMainHandlers = Pick<
   Handlers,

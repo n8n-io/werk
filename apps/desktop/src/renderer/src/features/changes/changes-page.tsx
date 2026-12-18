@@ -45,6 +45,7 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {WithSplitMenu} from '@/features/panes';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {AgentReview} from './agent-review';
@@ -1403,7 +1404,7 @@ export function ReviewMenu({
                     setOpen(false);
                   }
 
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  if (isShortcut(e, 'submit-field')) {
                     e.preventDefault();
                     submit();
                   }

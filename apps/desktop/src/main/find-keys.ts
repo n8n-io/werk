@@ -1,3 +1,5 @@
+import {fromElectronInput, matchesShortcut} from '../shared/shortcuts';
+
 /** What a key press means to find: open the bar, go to the next or previous match, or close it. */
 export type FindKey = 'open' | 'next' | 'previous' | 'close';
 
@@ -17,12 +19,11 @@ export function findKey(input: KeyInput, platform: string): FindKey | null {
   if (input.type !== 'keyDown') return null;
   if (input.key === 'Escape' && !input.meta && !input.control && !input.alt)
     return 'close';
-  const mod = platform === 'darwin' ? input.meta : input.control;
-  const other = platform === 'darwin' ? input.control : input.meta;
-  if (!mod || other || input.alt) return null;
-  const key = input.key.toLowerCase();
-  if (key === 'f' && !input.shift) return 'open';
-  if (key === 'g') return input.shift ? 'previous' : 'next';
+  const press = fromElectronInput(input);
+  const env = {mac: platform === 'darwin', local: true};
+  if (matchesShortcut('find', press, env)) return 'open';
+  if (matchesShortcut('find-next', press, env)) return 'next';
+  if (matchesShortcut('find-prev', press, env)) return 'previous';
 
   return null;
 }

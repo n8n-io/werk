@@ -32,6 +32,7 @@ import {archiveThreads} from '@/lib/archive';
 import {formatArchiveAge} from '@/lib/archive-time';
 import {host} from '@/lib/host';
 import {notify} from '@/lib/notify';
+import {shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 /** Matches the title bar's breadcrumb items, so the path reads as one line. */
@@ -315,7 +316,7 @@ function ThreadStep({
                     <ComposeIcon size={13} />
                     New thread
                     <span className={menuMetaClass}>
-                      {navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N'}
+                      {shortcutHint('new-thread')}
                     </span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />

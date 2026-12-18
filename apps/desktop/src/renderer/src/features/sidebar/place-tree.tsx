@@ -35,6 +35,7 @@ import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {type Activity, ActivityLine} from './activity-line';
@@ -850,13 +851,10 @@ export function PlaceTree({
               role="presentation"
               className="relative"
               onKeyDown={e => {
-                if (!canReorder || isRenaming || !e.altKey || !e.shiftKey)
+                if (!canReorder || isRenaming || !isShortcut(e, 'reorder-item'))
                   return;
-
-                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  sort.moveBy(key, e.key === 'ArrowUp' ? -1 : 1);
-                }
+                e.preventDefault();
+                sort.moveBy(key, e.key === 'ArrowUp' ? -1 : 1);
               }}
             >
               {item.kind === 'worktree'

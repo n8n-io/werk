@@ -7,6 +7,7 @@ import {type KeyboardEvent, type ReactNode, useState} from 'react';
 
 import {ComposeIcon, TerminalIcon} from '@/components/icons';
 import {ArtifactIcon} from '@/features/artifacts';
+import {shortcutHint} from '@/lib/shortcuts';
 
 /** One of the thread's artifacts, as the page lists it. */
 export interface ArtifactChoice {
@@ -26,10 +27,9 @@ export interface OpenTabChoice {
 /** Kinds that are coming: listed so the palette shows where it's going, but not selectable yet. */
 const SOON: {key: string; icon: ReactNode; title: string}[] = [];
 
-const IS_MAC = navigator.platform.startsWith('Mac');
-const NEW_THREAD_KEY = IS_MAC ? '⌘N' : 'Ctrl+N';
-const TERMINAL_KEY = IS_MAC ? '⌃`' : 'Ctrl+`';
-const EXPLORER_KEY = IS_MAC ? '⇧⌘E' : 'Ctrl+Shift+E';
+const NEW_THREAD_KEY = shortcutHint('new-thread');
+const TERMINAL_KEY = shortcutHint('toggle-terminal');
+const EXPLORER_KEY = shortcutHint('panel-files');
 
 const ROW =
   'flex w-full cursor-pointer items-center gap-3 rounded-(--radius-sm) px-3 py-2 text-left outline-none transition-colors duration-(--duration-fast)';

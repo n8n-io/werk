@@ -5,6 +5,7 @@ import {
   ArrowUpDownIcon,
   ArrowUpIcon,
   Columns2Icon,
+  CopyIcon,
   CornerDownLeftIcon,
   EraserIcon,
   FileSearchIcon,
@@ -43,6 +44,7 @@ import {
   type ShortcutCategory,
   type ShortcutEntry,
   type ShortcutIconName,
+  formatAlternateKeys,
   formatShortcutKeys,
 } from './shortcut-catalog';
 import type {ShortcutGroup} from './use-shortcuts-view';
@@ -79,6 +81,7 @@ const SHORTCUT_ICONS: Record<ShortcutIconName, LucideIcon> = {
   comment: MessageSquarePlusIcon,
   eraser: EraserIcon,
   save: SaveIcon,
+  copy: CopyIcon,
   'zoom-in': ZoomInIcon,
   'zoom-out': ZoomOutIcon,
   'zoom-reset': RotateCcwIcon,
@@ -98,18 +101,26 @@ function categoryLabel(category: ShortcutCategory): string {
   );
 }
 
-function KeyCombo({entry, isMac}: {entry: ShortcutEntry; isMac: boolean}) {
-  const tokens = formatShortcutKeys(entry, isMac);
+function Keycaps({tokens}: {tokens: readonly string[]}) {
+  return tokens.map((token, i) => (
+    <kbd
+      key={`${token}-${i}`}
+      className="inline-grid h-[26px] min-w-[26px] place-items-center rounded-(--radius-xs) border border-hairline-strong bg-surface-soft px-1.5 font-sans text-[12px] font-medium text-ink shadow-[0_1px_0_var(--color-hairline-strong)]"
+    >
+      {token}
+    </kbd>
+  ));
+}
 
+function KeyCombo({entry, isMac}: {entry: ShortcutEntry; isMac: boolean}) {
   return (
     <span className="inline-flex shrink-0 items-center gap-1">
-      {tokens.map((token, i) => (
-        <kbd
-          key={`${token}-${i}`}
-          className="inline-grid h-[26px] min-w-[26px] place-items-center rounded-(--radius-xs) border border-hairline-strong bg-surface-soft px-1.5 font-sans text-[12px] font-medium text-ink shadow-[0_1px_0_var(--color-hairline-strong)]"
-        >
-          {token}
-        </kbd>
+      <Keycaps tokens={formatShortcutKeys(entry, isMac)} />
+      {formatAlternateKeys(entry, isMac).map(tokens => (
+        <span key={tokens.join('+')} className="inline-flex items-center gap-1">
+          <span className="px-0.5 type-caption text-muted-ink">or</span>
+          <Keycaps tokens={tokens} />
+        </span>
       ))}
     </span>
   );

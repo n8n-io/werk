@@ -10,6 +10,7 @@ import {createRoot, type Root} from 'react-dom/client';
 
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipTrigger, TooltipContent} from '@/components/ui/tooltip';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {codeEditorOptions} from './code-theme';
@@ -1230,7 +1231,7 @@ function DraftCard({
           onChangeText(next);
         }}
         onKeyDown={e => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
+          if (isShortcut(e, 'submit-field')) submit();
           if (e.key === 'Escape') onCancel();
         }}
       />

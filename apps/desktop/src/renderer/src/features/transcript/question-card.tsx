@@ -23,6 +23,7 @@ import {Markdown} from '@/components/markdown';
 import {Kbd} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
 import {focusArrived} from '@/lib/focus';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import type {ApprovalItem} from './group-items';
@@ -223,7 +224,7 @@ function Pending({
     )
       return;
     const fieldset = target?.closest('fieldset') ?? null;
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) next();
+    if (isShortcut(e, 'submit-field')) next();
     else if (e.key === 'ArrowDown' && rows.length)
       moveCursor(Math.min(rows.length - 1, at + 1), fieldset);
     else if (e.key === 'ArrowUp' && rows.length)

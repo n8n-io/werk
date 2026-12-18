@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {local} from '@/lib/host';
+import {isShortcut} from '@/lib/shortcuts';
 
 import {OpenAIRealtimeClient} from './realtime-client';
 import {executeVoiceTool} from './voice-actions';
@@ -316,9 +317,7 @@ export function useVoiceControl(enabled = true): VoiceControlState {
     if (!enabled) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const mod = navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey;
-
-      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'v') {
+      if (isShortcut(e, 'voice-toggle')) {
         e.preventDefault();
         toggle();
 
@@ -335,7 +334,7 @@ export function useVoiceControl(enabled = true): VoiceControlState {
       }
 
       if (
-        e.code === 'Space' &&
+        isShortcut(e, 'voice-ptt') &&
         modeRef.current === 'ptt' &&
         !e.repeat &&
         !isEditableTarget(e.target)
@@ -347,7 +346,7 @@ export function useVoiceControl(enabled = true): VoiceControlState {
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (
-        e.code === 'Space' &&
+        isShortcut(e, 'voice-ptt') &&
         modeRef.current === 'ptt' &&
         statusRef.current !== 'idle'
       ) {

@@ -28,6 +28,7 @@ import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {sendKeyLabel, useSendKey} from '@/lib/send-key';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
@@ -350,12 +351,7 @@ export function Composer({
       if (e.key === 'Escape' && focused) {
         e.preventDefault();
         setFocused(false);
-      } else if (
-        (e.metaKey || e.ctrlKey) &&
-        e.shiftKey &&
-        !e.altKey &&
-        e.key.toLowerCase() === 'x'
-      ) {
+      } else if (isShortcut(e, 'focus-composer')) {
         const target = e.target as HTMLElement | null;
         if (!focused && target?.closest?.('.xterm, [role="dialog"]')) return;
         e.preventDefault();

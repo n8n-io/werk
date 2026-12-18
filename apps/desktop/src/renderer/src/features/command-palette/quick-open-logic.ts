@@ -1,14 +1,8 @@
-/** Whether a key press is Cmd+P (Ctrl+P elsewhere), the quick-open shortcut. */
-export function isQuickOpenShortcut(
-  e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>,
-  mac: boolean,
-): boolean {
-  const mod = mac ? e.metaKey : e.ctrlKey;
-  const other = mac ? e.ctrlKey : e.metaKey;
+import {type KeyPress, matchesShortcut} from '../../../../shared/shortcuts';
 
-  return (
-    mod && !other && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p'
-  );
+/** Whether a key press is Cmd+P (Ctrl+P elsewhere), the quick-open shortcut. */
+export function isQuickOpenShortcut(e: KeyPress, mac: boolean): boolean {
+  return matchesShortcut('quick-open', e, {mac});
 }
 
 /** A path as a file name and the folder it's in. */

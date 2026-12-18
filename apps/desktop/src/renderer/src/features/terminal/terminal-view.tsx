@@ -22,6 +22,7 @@ import {subscribeTerminalSettings} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
+import {matchesShortcut} from '../../../../shared/shortcuts';
 import {installTerminalInteraction} from './terminal-interaction';
 import {createFileLinkProvider, openTerminalUrl} from './terminal-links';
 import {registerTerminalOscHandlers} from './terminal-osc';
@@ -34,12 +35,6 @@ function isMacPlatform(): boolean {
     rokura.platform === 'darwin' ||
     (rokura.platform === 'web' &&
       /Mac|iPhone|iPad|iPod/i.test(navigator.platform))
-  );
-}
-
-function isPlainEscape(e: KeyboardEvent): boolean {
-  return (
-    e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
   );
 }
 
@@ -203,7 +198,12 @@ export function TerminalView({
     // - ⌘Up / ⌘Down (Ctrl+Shift+Up/Down): jump between OSC 133 shell prompts
     // - Escape (outside full-screen TUIs): blur the terminal so app shortcuts like ⌘K take over
     t.attachCustomKeyEventHandler(e => {
-      if (isPlainEscape(e) && t.buffer.active.type === 'normal') {
+      const env = {mac};
+
+      if (
+        matchesShortcut('terminal-blur', e, env) &&
+        t.buffer.active.type === 'normal'
+      ) {
         if (e.type === 'keydown') {
           e.preventDefault();
           t.blur();
@@ -212,11 +212,7 @@ export function TerminalView({
         return false;
       }
 
-      const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey;
-      if (!mod || e.altKey) return true;
-      const key = e.key.toLowerCase();
-
-      if (key === 'k') {
+      if (matchesShortcut('terminal-clear', e, env)) {
         if (e.type === 'keydown') {
           e.preventDefault();
           t.clear();
@@ -226,7 +222,7 @@ export function TerminalView({
         return false;
       }
 
-      if (key === 'f') {
+      if (matchesShortcut('terminal-search', e, env)) {
         if (e.type === 'keydown') {
           e.preventDefault();
           setSearchOpen(true);
@@ -236,9 +232,13 @@ export function TerminalView({
         return false;
       }
 
-      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      let step: -1 | 0 | 1 = 0;
+      if (matchesShortcut('terminal-prev-prompt', e, env)) step = -1;
+      else if (matchesShortcut('terminal-next-prompt', e, env)) step = 1;
+
+      if (step) {
         if (e.type === 'keydown') {
-          const jumped = oscHandlers.jump(e.key === 'ArrowUp' ? -1 : 1);
+          const jumped = oscHandlers.jump(step);
 
           if (jumped) {
             e.preventDefault();

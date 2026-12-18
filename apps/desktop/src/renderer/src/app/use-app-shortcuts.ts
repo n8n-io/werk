@@ -5,6 +5,7 @@ import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import type {PaletteHandle} from '@/features/command-palette/command-palette';
 import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {useLatest} from '@/lib/hooks';
+import {type ShortcutId, isShortcut} from '@/lib/shortcuts';
 import {
   captureWindowShortcut,
   isShortcutsCaptureActive,
@@ -83,7 +84,7 @@ export function useAppShortcuts({
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. The shell never sees it.
   useCaptureKey(e => {
-    if (!e.ctrlKey || e.metaKey || e.altKey || e.code !== 'Backquote') return;
+    if (!isShortcut(e, 'toggle-terminal')) return;
     e.preventDefault();
     e.stopPropagation();
     onToggleTerminal();
@@ -146,29 +147,19 @@ export function useAppShortcuts({
 
   useCaptureKey(e => {
     if (local) return;
-    if (e.shiftKey) return;
-    const altOnly = e.altKey && !e.metaKey && !e.ctrlKey;
-    const modOnly = isMac()
-      ? e.metaKey && !e.ctrlKey && !e.altKey
-      : e.ctrlKey && !e.metaKey && !e.altKey;
+    const webKeys: [ShortcutId, {current: () => void}][] = [
+      ['close-tab', closeKey],
+      ['new-thread', newKey],
+      ['new-tab', newTabKey],
+    ];
 
-    if (!altOnly && !modOnly) return;
+    const action = webKeys.find(([id]) => isShortcut(e, id))?.[1];
+    if (!action) return;
     // In a terminal, Alt+W/N/T may be shell bindings; only take them outside xterm.
-    if (altOnly && (e.target as Element | null)?.closest?.('.xterm')) return;
-
-    if (e.code === 'KeyW') {
-      e.preventDefault();
-      e.stopPropagation();
-      closeKey.current();
-    } else if (e.code === 'KeyN') {
-      e.preventDefault();
-      e.stopPropagation();
-      newKey.current();
-    } else if (e.code === 'KeyT') {
-      e.preventDefault();
-      e.stopPropagation();
-      newTabKey.current();
-    }
+    if (e.altKey && (e.target as Element | null)?.closest?.('.xterm')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    action.current();
   }, !local);
 
   // Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+[ / ] switch tabs; Cmd+1…9 switches workspaces in the rail (Slack /
@@ -198,8 +189,7 @@ export function useAppShortcuts({
 
   // Cmd+K (Ctrl+K elsewhere) opens the command palette.
   useCaptureKey(e => {
-    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+    if (!isShortcut(e, 'palette')) return;
     // In a terminal, Cmd+K clears the screen (and Ctrl+K kills to end of line).
     if ((e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();
@@ -209,24 +199,25 @@ export function useAppShortcuts({
 
   // Cmd+D (split right) and Cmd+Shift+D (split down), as in iTerm: opens the new-artefact page in a split pane.
   useCaptureKey(e => {
-    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || e.altKey || e.code !== 'KeyD') return;
+    let edge: 'right' | 'bottom' | null = null;
+    if (isShortcut(e, 'split-right')) edge = 'right';
+    else if (isShortcut(e, 'split-down')) edge = 'bottom';
+    if (!edge) return;
     // On non-Mac, Ctrl+D in a terminal sends EOF to the shell.
     if (
       !isMac() &&
-      !e.shiftKey &&
+      edge === 'right' &&
       (e.target as Element | null)?.closest?.('.xterm')
     )
       return;
     e.preventDefault();
     e.stopPropagation();
-    onSplitKey(e.shiftKey ? 'bottom' : 'right');
+    onSplitKey(edge);
   });
 
   // Cmd+E (Ctrl+E elsewhere) opens the palette on every thread, to switch by typing part of a title or place.
   useCaptureKey(e => {
-    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || e.altKey || e.shiftKey || e.code !== 'KeyE') return;
+    if (!isShortcut(e, 'switch-thread')) return;
     // A terminal's Ctrl+E is the shell's (end of line).
     if (!isMac() && (e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();

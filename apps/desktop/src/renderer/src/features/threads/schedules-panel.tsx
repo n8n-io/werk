@@ -36,6 +36,7 @@ import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {
@@ -587,7 +588,7 @@ function ScheduleForm({
         onKeyDown={e => {
           if (e.key === 'Escape') onCancel();
 
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          if (isShortcut(e, 'submit-field')) {
             e.preventDefault();
             onSave();
           }

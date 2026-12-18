@@ -1,10 +1,7 @@
+import {type KeyPress, matchesShortcut} from '../../../../shared/shortcuts';
+
 /** The parts of a key press that decide whether it takes the suggestion. */
-export interface SuggestionKey {
-  key: string;
-  shiftKey: boolean;
-  altKey: boolean;
-  ctrlKey: boolean;
-  metaKey: boolean;
+export interface SuggestionKey extends KeyPress {
   /** An IME is composing: the key belongs to it. */
   isComposing?: boolean;
 }
@@ -23,9 +20,9 @@ export function acceptsPromptSuggestion(
 ): boolean {
   if (!state.suggestion || !state.empty || state.pickerOpen) return false;
   if (e.isComposing) return false;
-  if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
 
-  return e.key === 'Tab' || e.key === 'ArrowRight';
+  // The same keys on every platform.
+  return matchesShortcut('accept-suggestion', e, {mac: false});
 }
 
 /**

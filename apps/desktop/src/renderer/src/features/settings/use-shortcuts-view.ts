@@ -14,6 +14,7 @@ import {
   type ShortcutFilter,
   activeKeyIdsForShortcut,
   bindingForPlatform,
+  boundKeyIdsForShortcut,
   buildKeyboardRows,
   buildShortcutEntries,
   eventToKeyId,
@@ -57,11 +58,12 @@ function collectKeyIds(
   entries: readonly ShortcutEntry[],
   isMac: boolean,
   includeModifierMirrors = false,
+  keyIdsOf = activeKeyIdsForShortcut,
 ): ReadonlySet<string> {
   const ids = new Set<string>();
 
   for (const entry of entries) {
-    for (const keyId of activeKeyIdsForShortcut(entry, isMac)) {
+    for (const keyId of keyIdsOf(entry, isMac)) {
       ids.add(keyId);
     }
   }
@@ -150,7 +152,7 @@ export function useShortcutsView() {
   );
 
   const boundKeyIds = useMemo(
-    () => collectKeyIds(visibleShortcuts, isMac, true),
+    () => collectKeyIds(visibleShortcuts, isMac, true, boundKeyIdsForShortcut),
     [visibleShortcuts, isMac],
   );
 
@@ -160,7 +162,11 @@ export function useShortcutsView() {
     for (const entry of visibleShortcuts) {
       const binding = bindingForPlatform(entry, isMac);
       if (!binding) continue;
-      for (const keyId of binding.keyIds) ids.add(keyId);
+      const alternates = isMac ? entry.alternates.mac : entry.alternates.win;
+
+      for (const {keyIds} of [binding, ...alternates]) {
+        for (const keyId of keyIds) ids.add(keyId);
+      }
     }
 
     return ids;
@@ -253,6 +259,8 @@ export function useShortcutsView() {
       }
 
       if (event.key === 'Escape') return;
+      // Selected text keeps its keys (Cmd+C copies it), as in the image viewer.
+      if (window.getSelection()?.toString()) return;
 
       if (matchesAnyShortcut(event, currentHostShortcuts, currentHostIsMac)) {
         event.preventDefault();

@@ -73,6 +73,7 @@ import {
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
@@ -1216,7 +1217,7 @@ export const SourceControl = memo(function SourceControl({
               value={message}
               onChange={e => setMessage(e.target.value)}
               onKeyDown={e => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                if (isShortcut(e, 'submit-field')) {
                   e.preventDefault();
                   if (canCommit) void commit();
                 }

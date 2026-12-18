@@ -25,6 +25,7 @@ import {
   useMentionDirectory,
   useMentionResults,
 } from '@/features/mentions';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {
@@ -1002,13 +1003,16 @@ export const ComposerInput = forwardRef<
             if (e.nativeEvent.isComposing) return;
 
             // ⌘Z, ⇧⌘Z and Ctrl+Y (Ctrl+Z, Ctrl+Shift+Z elsewhere) go to the box's own history.
-            const mod = e.metaKey || e.ctrlKey;
-            const k = e.key.toLowerCase();
-
-            if (mod && !e.altKey && (k === 'z' || (k === 'y' && e.ctrlKey))) {
+            if (isShortcut(e, 'composer-undo')) {
               e.preventDefault();
-              if (k === 'z' && !e.shiftKey) undo();
-              else redo();
+              undo();
+
+              return;
+            }
+
+            if (isShortcut(e, 'composer-redo')) {
+              e.preventDefault();
+              redo();
 
               return;
             }
@@ -1057,15 +1061,14 @@ export const ComposerInput = forwardRef<
               return;
             }
 
-            if (e.key === 'Enter' && onSubmit) {
-              const shouldSubmit = submitWithMod
-                ? mod && !e.shiftKey && !e.altKey
-                : !e.shiftKey;
-
-              if (shouldSubmit) {
-                e.preventDefault();
-                onSubmit();
-              }
+            if (
+              onSubmit &&
+              isShortcut(e, 'send-message', {
+                sendKey: submitWithMod ? 'mod-enter' : 'enter',
+              })
+            ) {
+              e.preventDefault();
+              onSubmit();
             }
           }}
         />

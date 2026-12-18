@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/tooltip';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
+import {shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {panelShortcutLabel} from './panel-shortcut';
@@ -160,9 +161,7 @@ export function WindowBar({
               <span>
                 {voiceActive ? 'Stop voice control' : 'Voice control'}
               </span>
-              <TooltipShortcut>
-                {MAC ? '⇧⌘Space' : 'Ctrl+Shift+Space'}
-              </TooltipShortcut>
+              <TooltipShortcut>{shortcutHint('voice-global')}</TooltipShortcut>
             </TooltipContent>
           </Tooltip>
         ) : null}

@@ -24,6 +24,7 @@ import {formatSyncBytes as formatBytes} from '@/lib/account';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
 
 import {closeExport, useBundleState} from './bundle-store';
 import {Row, Rows, Section} from './parts';
@@ -130,7 +131,7 @@ function ExportContent({threadId}: {threadId: string}) {
             value={note}
             onChange={e => setNote(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              if (isShortcut(e, 'submit-field')) {
                 e.preventDefault();
                 void save();
               }
