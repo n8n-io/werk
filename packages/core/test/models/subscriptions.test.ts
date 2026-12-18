@@ -501,6 +501,215 @@ test('chatgptSignIn settles on malformed post-state callback, maps OAuth errors,
   await assert.rejects(() => timedOut, /timed out/i);
 });
 
+test('chatgptSignIn retries once with issued client_id on 400 invalid_grant and preserves scrubbed token errors', async () => {
+  const {publicKey, privateKey} = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+
+  const jwk = publicKey.export({format: 'jwk'}) as Record<string, unknown>;
+  const originalFetch = globalThis.fetch;
+  resetChatGptJwksCache();
+
+  try {
+    // 1) First 400 invalid_grant triggers 302 retry with retained client_id, fresh state/nonce/PKCE, no agent_name_hint.
+    const tokenRequests: Array<URLSearchParams> = [];
+    let activeNonce = '';
+
+    globalThis.fetch = (async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (url === 'https://auth.openai.com/.well-known/jwks.json') {
+        return new Response(
+          JSON.stringify({
+            keys: [{...jwk, kid: 'k1', use: 'sig', alg: 'RS256'}],
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }
+
+      if (url === 'https://auth.openai.com/api/accounts/oauth/token') {
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        tokenRequests.push(params);
+
+        if (tokenRequests.length === 1) {
+          return new Response(JSON.stringify({error: 'invalid_grant'}), {
+            status: 400,
+            headers: {'content-type': 'application/json'},
+          });
+        }
+
+        const now = Math.floor(Date.now() / 1000);
+        const idToken = createSignedJwt(
+          privateKey,
+          {alg: 'RS256', kid: 'k1'},
+          {
+            iss: 'https://auth.openai.com',
+            aud: 'oaiapp_fixture',
+            sub: 'user_retry_ok',
+            email: 'retry@example.com',
+            nonce: activeNonce,
+            exp: now + 300,
+          },
+        );
+
+        return new Response(
+          JSON.stringify({
+            access_token: 'access_after_retry',
+            refresh_token: 'refresh_after_retry',
+            id_token: idToken,
+            expires_in: 3600,
+            scope: 'openid chatgpt.tokens.use.direct',
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }
+
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    const result = await chatgptSignIn({
+      signal: new AbortController().signal,
+      timeoutMs: 5_000,
+      openUrl: async raw => {
+        const firstAuth = new URL(raw);
+        assert.equal(
+          firstAuth.searchParams.get('client_id'),
+          'dynamic_agent_client',
+        );
+
+        assert.equal(firstAuth.searchParams.get('agent_name_hint'), 'n8n Loop');
+
+        const firstState = firstAuth.searchParams.get('state')!;
+        const firstNonce = firstAuth.searchParams.get('nonce')!;
+        const firstChallenge = firstAuth.searchParams.get('code_challenge')!;
+        const redirectUri = new URL(
+          firstAuth.searchParams.get('redirect_uri')!,
+        );
+
+        const cb1 = new URL(redirectUri.href);
+        cb1.searchParams.set('state', firstState);
+        cb1.searchParams.set('code', 'code_attempt_1');
+        cb1.searchParams.set('client_id', 'oaiapp_fixture');
+
+        const res1 = await originalFetch(cb1, {redirect: 'manual'});
+        assert.equal(res1.status, 302);
+        assert.equal(res1.headers.get('cache-control'), 'no-store');
+        assert.equal(res1.headers.get('referrer-policy'), 'no-referrer');
+
+        const retryAuth = new URL(res1.headers.get('location')!);
+        assert.equal(retryAuth.searchParams.get('client_id'), 'oaiapp_fixture');
+        assert.equal(retryAuth.searchParams.has('agent_name_hint'), false);
+        assert.notEqual(retryAuth.searchParams.get('state'), firstState);
+        assert.notEqual(retryAuth.searchParams.get('nonce'), firstNonce);
+        assert.notEqual(
+          retryAuth.searchParams.get('code_challenge'),
+          firstChallenge,
+        );
+
+        activeNonce = retryAuth.searchParams.get('nonce')!;
+
+        // Stale attempt-1 state must be rejected.
+        const staleRes = await originalFetch(cb1, {redirect: 'manual'});
+        assert.equal(staleRes.status, 400);
+
+        // Second callback with omitted client_id uses the retained client_id.
+        const cb2 = new URL(redirectUri.href);
+        cb2.searchParams.set('state', retryAuth.searchParams.get('state')!);
+        cb2.searchParams.set('code', 'code_attempt_2');
+        const res2 = await originalFetch(cb2, {redirect: 'manual'});
+        assert.equal(res2.status, 200);
+      },
+    });
+
+    assert.equal(tokenRequests.length, 2);
+    assert.equal(tokenRequests[0]?.get('client_id'), 'oaiapp_fixture');
+    assert.equal(tokenRequests[1]?.get('client_id'), 'oaiapp_fixture');
+    assert.equal(result.clientId, 'oaiapp_fixture');
+    assert.equal(result.accountId, 'user_retry_ok');
+    assert.equal(result.access, 'access_after_retry');
+
+    // 2) Second 400 invalid_grant stops after 2 attempts, preserves metadata, and scrubs code/verifier.
+    let secondAttempts = 0;
+
+    globalThis.fetch = (async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (url === 'https://auth.openai.com/api/accounts/oauth/token') {
+        secondAttempts += 1;
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        const leakedCode = params.get('code') ?? '';
+        const leakedVerifier = params.get('code_verifier') ?? '';
+
+        return new Response(
+          JSON.stringify({
+            error: 'invalid_grant',
+            error_reason: 'code_expired',
+            error_description: `Bad grant for ${leakedCode} and ${leakedVerifier}`,
+          }),
+          {
+            status: 400,
+            headers: {
+              'content-type': 'application/json',
+              'x-request-id': 'req_test_123',
+            },
+          },
+        );
+      }
+
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    let caught: Error | undefined;
+
+    try {
+      await chatgptSignIn({
+        signal: new AbortController().signal,
+        timeoutMs: 5_000,
+        openUrl: async raw => {
+          const firstAuth = new URL(raw);
+          const redirectUri = new URL(
+            firstAuth.searchParams.get('redirect_uri')!,
+          );
+
+          const cb1 = new URL(redirectUri.href);
+          cb1.searchParams.set('state', firstAuth.searchParams.get('state')!);
+          cb1.searchParams.set('code', 'secret_code_1');
+          cb1.searchParams.set('client_id', 'oaiapp_fail');
+          const res1 = await originalFetch(cb1, {redirect: 'manual'});
+          assert.equal(res1.status, 302);
+
+          const retryAuth = new URL(res1.headers.get('location')!);
+          const cb2 = new URL(redirectUri.href);
+          cb2.searchParams.set('state', retryAuth.searchParams.get('state')!);
+          cb2.searchParams.set('code', 'secret_code_2');
+          const res2 = await originalFetch(cb2, {redirect: 'manual'});
+          assert.equal(res2.status, 400);
+        },
+      });
+    } catch (err) {
+      caught = err as Error;
+    }
+
+    assert.equal(secondAttempts, 2);
+    assert.ok(caught);
+    assert.match(caught.message, /HTTP 400, invalid_grant, code_expired/);
+    assert.doesNotMatch(caught.message, /secret_code_2/);
+    assert.match(caught.message, /\[redacted\]/);
+    const cause = caught.cause as {
+      attempts?: number;
+      requestId?: string;
+      reason?: string;
+    };
+
+    assert.equal(cause.attempts, 2);
+    assert.equal(cause.requestId, 'req_test_123');
+    assert.equal(cause.reason, 'code_expired');
+  } finally {
+    resetChatGptJwksCache();
+    globalThis.fetch = originalFetch;
+  }
+});
+
 function createFakeClaudeScript(dir: string): string {
   const scriptPath = join(dir, 'claude');
 

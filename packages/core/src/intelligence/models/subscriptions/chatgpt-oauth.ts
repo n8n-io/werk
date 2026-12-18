@@ -62,12 +62,88 @@ const tokenSchema = z.object({
   scope: z.string().max(2000).optional(),
 });
 
+const tokenIdentifier = z
+  .string()
+  .regex(/^[a-z0-9_.-]{1,64}$/i)
+  .optional()
+  .catch(undefined);
+
+const tokenText = z.string().trim().min(1).max(500).optional().catch(undefined);
+const tokenRequestId = z
+  .string()
+  .regex(/^[A-Za-z0-9_.:-]{1,128}$/)
+  .optional()
+  .catch(undefined);
+
+function scrubErrorText(text: string, secrets: string[]): string {
+  let result = text.replace(/\s+/g, ' ').trim();
+
+  for (const secret of secrets) {
+    if (!secret) continue;
+    result = result.split(secret).join('[redacted]');
+    const encoded = encodeURIComponent(secret);
+
+    if (encoded !== secret) {
+      result = result.split(encoded).join('[redacted]');
+    }
+  }
+
+  return result.slice(0, 500);
+}
+
+function tokenErrorDetails(payload: unknown, secrets: string[]) {
+  const object =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : {};
+
+  const nested =
+    object.error &&
+    typeof object.error === 'object' &&
+    !Array.isArray(object.error)
+      ? (object.error as Record<string, unknown>)
+      : object.detail &&
+          typeof object.detail === 'object' &&
+          !Array.isArray(object.detail)
+        ? (object.detail as Record<string, unknown>)
+        : undefined;
+
+  const code =
+    tokenIdentifier.parse(object.error) ??
+    tokenIdentifier.parse(nested?.code) ??
+    tokenIdentifier.parse(object.error_code);
+
+  const reason =
+    tokenIdentifier.parse(object.error_reason) ??
+    tokenIdentifier.parse(nested?.type) ??
+    tokenIdentifier.parse(object.subcode);
+
+  const rawDescription =
+    tokenText.parse(object.error_description) ??
+    tokenText.parse(nested?.message) ??
+    tokenText.parse(object.detail) ??
+    tokenText.parse(object.message);
+
+  const description = rawDescription
+    ? scrubErrorText(rawDescription, secrets)
+    : undefined;
+
+  return {code, reason, description};
+}
+
 class TokenRejected extends Error {
   constructor(
     readonly statusCode: number,
     readonly code?: string,
+    readonly reason?: string,
+    readonly description?: string,
+    readonly requestId?: string,
   ) {
-    super('The ChatGPT token request was rejected.');
+    super(
+      description
+        ? `The ChatGPT token request was rejected (HTTP ${statusCode}): ${description}`
+        : `The ChatGPT token request was rejected (HTTP ${statusCode}).`,
+    );
   }
 }
 
@@ -230,11 +306,26 @@ async function exchangeTokens(
   });
 
   if (!response.ok) {
-    const code = z
-      .object({error: z.string().regex(/^[a-z_]{1,64}$/)})
-      .safeParse(await response.json().catch(() => undefined)).data?.error;
+    const secrets = [body.code, body.code_verifier, body.refresh_token].filter(
+      (value): value is string => Boolean(value),
+    );
 
-    throw new TokenRejected(response.status, code);
+    const {code, reason, description} = tokenErrorDetails(
+      await response.json().catch(() => undefined),
+      secrets,
+    );
+
+    const requestId = tokenRequestId.parse(
+      response.headers.get('x-request-id'),
+    );
+
+    throw new TokenRejected(
+      response.status,
+      code,
+      reason,
+      description,
+      requestId,
+    );
   }
 
   const token = tokenSchema.parse(await response.json());
@@ -331,24 +422,48 @@ export async function chatgptSignIn(input: {
     );
 
   const saved = input.previous;
-  const state = randomToken();
-  const nonce = randomToken();
-  const verifier = randomToken();
+  let activeState = randomToken();
+  let activeNonce = randomToken();
+  let activeVerifier = randomToken();
+  let attempt = 0;
+  let retainedClientId: string | undefined;
   let settled = false;
   let claimed = false;
 
-  let grant!: (value: {code: string; clientId: string}) => void;
-  let refuse!: (error: Error) => void;
-  const granted = new Promise<{code: string; clientId: string}>(
-    (resolve, reject) => {
-      grant = resolve;
-      refuse = reject;
-    },
-  );
+  interface Grant {
+    code: string;
+    clientId: string;
+    redirect?: (url: string) => void;
+  }
 
-  granted.catch(() => {});
+  let pendingGrant:
+    | {resolve: (value: Grant) => void; reject: (error: Error) => void}
+    | undefined;
 
-  const onAbort = () => refuse(abortError());
+  const nextGrant = () => {
+    const promise = new Promise<Grant>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(abortError());
+
+        return;
+      }
+
+      pendingGrant = {resolve, reject};
+    });
+
+    promise.catch(() => {});
+
+    return promise;
+  };
+
+  let granted = nextGrant();
+
+  const onAbort = () => {
+    const target = pendingGrant;
+    pendingGrant = undefined;
+    target?.reject(abortError());
+  };
+
   signal.addEventListener('abort', onAbort, {once: true});
 
   const expected = new URL('http://127.0.0.1:1455/auth/callback');
@@ -356,11 +471,13 @@ export async function chatgptSignIn(input: {
   const failCallback = (message: string): never => {
     const err = new Error(message);
     claimed = true;
-    refuse(err);
+    const target = pendingGrant;
+    pendingGrant = undefined;
+    target?.reject(err);
     throw err;
   };
 
-  const complete = (callback: URL) => {
+  const complete = (callback: URL, redirect?: (url: string) => void) => {
     if (settled || claimed || signal.aborted) {
       throw new Error(
         'This sign-in request has expired. Start a new connection.',
@@ -374,7 +491,7 @@ export async function chatgptSignIn(input: {
       callback.password ||
       callback.hash ||
       callback.searchParams.getAll('state').length !== 1 ||
-      callback.searchParams.get('state') !== state
+      callback.searchParams.get('state') !== activeState
     ) {
       throw new Error('This sign-in callback is invalid or was declined.');
     }
@@ -401,7 +518,7 @@ export async function chatgptSignIn(input: {
         );
       }
 
-      const safeCode = /^[a-z0-9_-]{1,64}$/i.test(errorCode)
+      const safeCode = /^[a-z0-9_.-]{1,64}$/i.test(errorCode)
         ? errorCode
         : 'unknown_error';
 
@@ -410,10 +527,11 @@ export async function chatgptSignIn(input: {
 
     const codes = callback.searchParams.getAll('code');
     const issued = callback.searchParams.getAll('client_id');
-    const clientId = saved
+    const knownClientId = saved?.clientId ?? retainedClientId;
+    const clientId = knownClientId
       ? issued.length === 0 ||
-        (issued.length === 1 && issued[0] === saved.clientId)
-        ? saved.clientId
+        (issued.length === 1 && issued[0] === knownClientId)
+        ? knownClientId
         : undefined
       : issued.length === 1 && issued[0] && issued[0] !== REGISTRATION_CLIENT_ID
         ? issued[0]
@@ -424,7 +542,9 @@ export async function chatgptSignIn(input: {
     }
 
     claimed = true;
-    grant({code: codes[0]!, clientId: clientId!});
+    const target = pendingGrant;
+    pendingGrant = undefined;
+    target?.resolve({code: codes[0]!, clientId: clientId!, redirect});
   };
 
   const exchangeRef: {current?: Promise<ChatGptOAuth>} = {};
@@ -444,11 +564,45 @@ export async function chatgptSignIn(input: {
         return;
       }
 
-      complete(callback);
-      void exchangeRef.current?.then(
-        () => send(200),
-        () => send(400),
+      let redirected = false;
+      let settleResponse!: (
+        outcome: {status: number} | {redirect: string},
+      ) => void;
+
+      const turn = new Promise<{status: number} | {redirect: string}>(
+        resolve => {
+          settleResponse = resolve;
+        },
       );
+
+      complete(callback, location => {
+        redirected = true;
+        settleResponse({redirect: location});
+      });
+
+      void exchangeRef.current?.then(
+        () => {
+          if (!redirected) settleResponse({status: 200});
+        },
+        () => {
+          if (!redirected) settleResponse({status: 400});
+        },
+      );
+
+      void turn.then(outcome => {
+        if ('redirect' in outcome) {
+          res.writeHead(302, {
+            Location: outcome.redirect,
+            'Cache-Control': 'no-store',
+            'Referrer-Policy': 'no-referrer',
+            Connection: 'close',
+          });
+
+          res.end();
+        } else {
+          send(outcome.status);
+        }
+      });
     } catch {
       send(400);
     }
@@ -497,76 +651,147 @@ export async function chatgptSignIn(input: {
   }
 
   expected.port = String((server.address() as AddressInfo).port);
-  const url = new URL(`${ISSUER}/api/accounts/authorize`);
-  url.search = new URLSearchParams({
-    client_id: saved?.clientId ?? REGISTRATION_CLIENT_ID,
-    ...(saved
-      ? {
-          id_token_hint: saved.idToken,
-          ...(saved.email ? {login_hint: saved.email} : {}),
-        }
-      : {agent_name_hint: 'n8n Loop'}),
-    ext_agent_host_id: `urn:uuid:${normalizeHostUuid(input.hostId)}`,
-    response_type: 'code',
-    redirect_uri: expected.href,
-    scope: `openid profile email offline_access resource.invoke ${PLAN_SCOPE}`,
-    resource: RESOURCE,
-    state,
-    nonce,
-    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
-    code_challenge_method: 'S256',
-  }).toString();
+  const hostUuid = normalizeHostUuid(input.hostId);
+
+  const authorizeUrl = (params: {
+    clientId?: string;
+    state: string;
+    nonce: string;
+    verifier: string;
+  }) => {
+    const target = new URL(`${ISSUER}/api/accounts/authorize`);
+    target.search = new URLSearchParams({
+      client_id: params.clientId ?? REGISTRATION_CLIENT_ID,
+      ...(saved
+        ? {
+            id_token_hint: saved.idToken,
+            ...(saved.email ? {login_hint: saved.email} : {}),
+          }
+        : params.clientId
+          ? {}
+          : {agent_name_hint: 'n8n Loop'}),
+      ext_agent_host_id: `urn:uuid:${hostUuid}`,
+      response_type: 'code',
+      redirect_uri: expected.href,
+      scope: `openid profile email offline_access resource.invoke ${PLAN_SCOPE}`,
+      resource: RESOURCE,
+      state: params.state,
+      nonce: params.nonce,
+      code_challenge: createHash('sha256')
+        .update(params.verifier)
+        .digest('base64url'),
+      code_challenge_method: 'S256',
+    }).toString();
+
+    return target.href;
+  };
+
+  const url = authorizeUrl({
+    clientId: saved?.clientId,
+    state: activeState,
+    nonce: activeNonce,
+    verifier: activeVerifier,
+  });
 
   const exchange = (async (): Promise<ChatGptOAuth> => {
     try {
-      const {code, clientId} = await granted;
-      const token = await exchangeTokens(
-        {
-          grant_type: 'authorization_code',
-          client_id: clientId,
-          code,
-          code_verifier: verifier,
-          redirect_uri: expected.href,
-        },
-        signal,
-      );
+      for (;;) {
+        const {code, clientId, redirect} = await granted;
 
-      if (!token.refresh_token) throw new Error('Missing refresh token.');
-      if (!token.id_token) throw new Error('Missing ID token.');
-      const verified = await verifyChatGptIdToken(
-        token.id_token,
-        clientId,
-        nonce,
-        signal,
-      );
+        try {
+          const token = await exchangeTokens(
+            {
+              grant_type: 'authorization_code',
+              client_id: clientId,
+              code,
+              code_verifier: activeVerifier,
+              redirect_uri: expected.href,
+            },
+            signal,
+          );
 
-      if (signal.aborted) throw abortError();
+          if (!token.refresh_token) throw new Error('Missing refresh token.');
+          if (!token.id_token) throw new Error('Missing ID token.');
+          const verified = await verifyChatGptIdToken(
+            token.id_token,
+            clientId,
+            activeNonce,
+            signal,
+          );
 
-      if (saved && verified.sub !== saved.accountId) {
-        throw new Error(
-          'That’s a different ChatGPT account. Add it as a new connection instead.',
-        );
+          if (signal.aborted) throw abortError();
+
+          if (saved && verified.sub !== saved.accountId) {
+            throw new Error(
+              'That’s a different ChatGPT account. Add it as a new connection instead.',
+            );
+          }
+
+          return {
+            type: 'chatgpt_oauth',
+            access: token.access_token,
+            refresh: token.refresh_token,
+            expires: Date.now() + token.expires_in * 1000,
+            accountId: verified.sub,
+            clientId,
+            idToken: token.id_token,
+            ...(verified.email ? {email: verified.email} : {}),
+          };
+        } catch (error) {
+          if (
+            error instanceof TokenRejected &&
+            error.statusCode === 400 &&
+            error.code === 'invalid_grant' &&
+            attempt === 0 &&
+            redirect &&
+            !signal.aborted
+          ) {
+            attempt = 1;
+            retainedClientId = clientId;
+            activeState = randomToken();
+            activeNonce = randomToken();
+            activeVerifier = randomToken();
+            claimed = false;
+            granted = nextGrant();
+            redirect(
+              authorizeUrl({
+                clientId: retainedClientId,
+                state: activeState,
+                nonce: activeNonce,
+                verifier: activeVerifier,
+              }),
+            );
+
+            continue;
+          }
+
+          throw error;
+        }
       }
-
-      return {
-        type: 'chatgpt_oauth',
-        access: token.access_token,
-        refresh: token.refresh_token,
-        expires: Date.now() + token.expires_in * 1000,
-        accountId: verified.sub,
-        clientId,
-        idToken: token.id_token,
-        ...(verified.email ? {email: verified.email} : {}),
-      };
     } catch (error) {
       if (signal.aborted) {
         throw abortError();
       }
 
-      if (error instanceof TokenRejected && error.code === 'invalid_grant') {
-        throw new Error(
-          'OpenAI didn’t approve this connection. Use a ChatGPT Plus or Pro plan, or add an API key.',
-        );
+      if (error instanceof TokenRejected) {
+        const cause =
+          attempt > 0 ? Object.assign(error, {attempts: attempt + 1}) : error;
+
+        if (error.description) {
+          throw new Error(
+            `ChatGPT sign-in was rejected (HTTP ${error.statusCode}${error.code ? `, ${error.code}` : ''}${error.reason ? `, ${error.reason}` : ''}): ${error.description}`,
+            {cause},
+          );
+        }
+
+        if (error.code === 'invalid_grant') {
+          throw new Error(
+            'OpenAI didn’t approve this connection. Use a ChatGPT Plus or Pro plan, or add an API key.',
+            {cause},
+          );
+        }
+
+        throw new Error(error.message, {cause});
       }
 
       if (error instanceof Error) throw error;
@@ -578,7 +803,7 @@ export async function chatgptSignIn(input: {
   exchange.catch(() => {});
 
   try {
-    await input.openUrl(url.href);
+    await input.openUrl(url);
   } catch (error) {
     clearTimeout(deadline);
     controller.abort();
