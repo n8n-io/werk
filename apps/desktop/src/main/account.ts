@@ -604,8 +604,12 @@ export class AccountManager {
               ? err.message
               : `Couldn't copy account data down: ${String(err)}`;
 
-          await hooks.onCopyDownError?.(err);
-          this.emit();
+          try {
+            await hooks.onCopyDownError?.(err);
+          } finally {
+            this.emit();
+          }
+
           throw err;
         }
       } finally {
@@ -628,11 +632,13 @@ export class AccountManager {
     this.error = undefined;
     this.save();
 
-    if (wasRemote) {
-      await hooks.onSignedOut();
+    try {
+      if (wasRemote) {
+        await hooks.onSignedOut();
+      }
+    } finally {
+      this.emit();
     }
-
-    this.emit();
 
     return this.status();
   }

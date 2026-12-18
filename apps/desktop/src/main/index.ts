@@ -549,8 +549,8 @@ app.whenReady().then(async () => {
 
     const bootLocalOnce = async () => {
       if (localBooted) return;
-      localBooted = true;
       await runtime.bootLocal(() => tabs);
+      localBooted = true;
     };
 
     const copyDown = account
