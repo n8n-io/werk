@@ -1,3 +1,4 @@
+import type {ShellCommandStatus} from '@n8n-loop/protocol/host-api/ipc';
 import type {
   InstalledFont,
   TerminalShellConfig,
@@ -27,6 +28,7 @@ import {Switch} from '@/components/ui/switch';
 import {useReducedMotion} from '@/lib/accessibility';
 import {deferred} from '@/lib/deferred';
 import {local} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {refreshTerminalDefaults} from '@/lib/terminal-defaults';
 import {
   isDefaultTerminalSettings,
@@ -141,6 +143,125 @@ const stripEnvIds = (rows: EnvRow[]): TerminalShellEnvVar[] =>
 const TerminalSample = deferred(() =>
   import('./terminal-sample').then(m => m.TerminalSample),
 );
+
+/** Why this app can't put `loop` on PATH, by `ShellCommandStatus` reason. */
+const SHELL_COMMAND_UNAVAILABLE: Record<
+  Extract<ShellCommandStatus, {state: 'unavailable'}>['reason'],
+  string
+> = {
+  'not-mac': 'Available in n8n Loop for macOS.',
+  'not-packaged': 'Available in the installed app, not in a dev build.',
+  'not-in-applications': 'Move n8n Loop to Applications to install it.',
+};
+
+/** What the Shell command row says for `status`. */
+function shellCommandDescription(status: ShellCommandStatus | null): string {
+  switch (status?.state) {
+    case 'unavailable':
+      return SHELL_COMMAND_UNAVAILABLE[status.reason];
+    case 'installed':
+      return status.shadowedBy
+        ? `Installed at ${status.path}, but a new terminal runs ${status.shadowedBy} first.`
+        : `Installed at ${status.path}.`;
+    case 'other':
+      return `${status.path} belongs to something else.`;
+    default:
+      return "Run n8n Loop's agent from any terminal as loop.";
+  }
+}
+
+/** Puts `loop` on PATH as this app's agent CLI, or takes it off; read again when the window regains focus. */
+function ShellCommandRow({
+  api,
+}: {
+  api: NonNullable<ReturnType<typeof local>>;
+}): ReactElement {
+  const [status, setStatus] = useState<ShellCommandStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  const refresh = useCallback(() => {
+    void api.shellCommandStatus().then(
+      next => mounted.current && setStatus(next),
+      (err: unknown) => mounted.current && setError(ipcErrorMessage(err)),
+    );
+  }, [api]);
+
+  useEffect(() => {
+    mounted.current = true;
+    refresh();
+    window.addEventListener('focus', refresh);
+
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('focus', refresh);
+    };
+  }, [refresh]);
+
+  const run = async (call: () => Promise<ShellCommandStatus>) => {
+    setBusy(true);
+    setError(null);
+
+    try {
+      const next = await call();
+      if (mounted.current) setStatus(next);
+    } catch (err) {
+      if (!mounted.current) return;
+      setError(ipcErrorMessage(err));
+      refresh();
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const install = () => {
+    const replace = status?.state === 'other';
+
+    if (
+      replace &&
+      !confirm(
+        `Replace ${status.path}? It isn't n8n Loop's. n8n Loop puts its own loop command there instead.`,
+      )
+    )
+      return;
+
+    void run(() => api.installShellCommand(replace));
+  };
+
+  return (
+    // After the Environment list, which isn't a row, so the rows' own divider doesn't apply.
+    <SettingsRow
+      title="Shell command"
+      className="border-t border-hairline-soft"
+      description={
+        <>
+          {shellCommandDescription(status)}
+          {error && (
+            <span role="alert" className="mt-1 block text-danger">
+              {error}
+            </span>
+          )}
+        </>
+      }
+    >
+      {status?.state === 'installed' && (
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => void run(() => api.uninstallShellCommand())}
+        >
+          Uninstall Shell Command
+        </Button>
+      )}
+      {(status?.state === 'missing' || status?.state === 'other') && (
+        <Button variant="outline" disabled={busy} onClick={install}>
+          Install Shell Command
+        </Button>
+      )}
+    </SettingsRow>
+  );
+}
 
 export function TerminalTab({blurb}: {blurb: string}): ReactElement {
   const settings = useTerminalSettings();
@@ -676,6 +797,8 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
                 </div>
               )}
             </div>
+
+            <ShellCommandRow api={localApi} />
           </SettingsCard>
         </SettingsSection>
       )}

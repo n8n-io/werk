@@ -55,6 +55,7 @@ import {KeepAwake} from './keep-awake';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
 import {savedFeatureFlags, serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
+import {shellCommandHandlers} from './shell-command';
 import {elapsedMs, finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
 import {getMainTelemetry, shutdownMainTelemetry} from './telemetry';
@@ -338,6 +339,7 @@ function bootApp(): void {
     ...devDataHandlers(devData, restart),
     ...updater.handlers(),
     ...fullDiskAccessHandlers(),
+    ...shellCommandHandlers(),
     ...keepAwake.handlers(),
     ...voiceHandlers(),
     ...accountHandlers(account, {
