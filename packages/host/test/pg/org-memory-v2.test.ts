@@ -17,6 +17,7 @@ import {
   runMemorySql,
   validateMemorySql,
 } from '../../src/memory/memory-sql-tool';
+import {compileRecallEvidence} from '../../src/memory/recall-evidence-tool';
 import {searchThreads} from '../../src/memory/thread-search';
 import type {WorkspaceStore} from '../../src/stores/workspace-store';
 
@@ -787,6 +788,63 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       );
 
       assert.equal(excludedHits.rows.length, 0);
+
+      // 5. End-to-end compileRecallEvidence against Postgres: lookup, update_check recency, until, and ACL isolation.
+      await pgStorage.sql.query(
+        `insert into records (account_id, kind, id, rev, pos, data)
+         values ($1, 'threads', 't-private-secret', 1, 3, $2::json)`,
+        [
+          pgStorage.accountId,
+          JSON.stringify({
+            id: 't-private-secret',
+            title: 'Private secret thread',
+            projectId: 'p1',
+            updatedAt: jun1,
+            visibility: 'team:restricted-only',
+          }),
+        ],
+      );
+
+      await storage.threadLog.write('t-private-secret', {
+        events: [],
+        history: [
+          {
+            role: 'user' as const,
+            content: 'januaryneedle SECRET_ACL_TOKEN_7721',
+            providerOptions: {rokura: {at: jun1}},
+          },
+        ],
+      });
+
+      const lookupPack = await compileRecallEvidence(sqlOpts, {
+        queries: ['januaryneedle', 'juneneedle'],
+        intent: 'lookup',
+      });
+
+      assert.match(lookupPack.text, /januaryneedle/);
+      assert.match(lookupPack.text, /juneneedle/);
+      assert.doesNotMatch(lookupPack.text, /SECRET_ACL_TOKEN_7721/);
+
+      const updatePack = await compileRecallEvidence(sqlOpts, {
+        queries: ['januaryneedle', 'juneneedle'],
+        intent: 'update_check',
+      });
+
+      const junePos = updatePack.text.indexOf('juneneedle');
+      const janPos = updatePack.text.indexOf('januaryneedle');
+      assert.ok(
+        junePos !== -1 && janPos !== -1 && junePos < janPos,
+        'update_check should rank the newer June event ahead of January',
+      );
+
+      const boundedPack = await compileRecallEvidence(sqlOpts, {
+        queries: ['januaryneedle', 'juneneedle'],
+        intent: 'timeline',
+        until: '2026-03-01T10:00:00.000Z',
+      });
+
+      assert.match(boundedPack.text, /januaryneedle/);
+      assert.doesNotMatch(boundedPack.text, /juneneedle/);
     } finally {
       await storage.close();
       rmSync(dir, {recursive: true, force: true});
