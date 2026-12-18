@@ -1310,6 +1310,7 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
                 and r.kind = 'threads'
                 and (p_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(p_vis_raw, ',')))
                 and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
               order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id
               limit 1000
             ) r
@@ -1519,11 +1520,20 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               return;
             end if;
 
-            -- Fallback: if strict AND query returned 0 rows and query has >= 2 tokens, try ranked OR (>= 2 matching terms).
+            -- Fallback: if strict AND query returned 0 rows and query has >= 2 tokens (and no exclusion operators), try ranked OR (>= 2 matching terms).
+            if coalesce(p_query, '') ~ '(^|\\s)-[^\\s]' then
+              return;
+            end if;
+
             select array_agg(distinct tok) into v_or_terms
             from (
               select lower(tok) as tok
-              from unnest(regexp_split_to_array(coalesce(p_query, ''), '[^A-Za-z0-9_]+')) as tok
+              from unnest(
+                regexp_split_to_array(
+                  regexp_replace(coalesce(p_query, ''), '(^|\\s)-\\S+', ' ', 'g'),
+                  '[^A-Za-z0-9_]+'
+                )
+              ) as tok
               where length(tok) >= 2
               limit 12
             ) t;

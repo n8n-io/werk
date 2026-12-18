@@ -26,6 +26,7 @@ import {type JournalEntry, recoverThread} from '../threads/thread-recovery';
 import type {Batch} from './backend';
 import type {BlobStore} from './blob-store';
 import {
+  computeMessageOccurredAt,
   computeMessageTurnNumbers,
   extractMessageSearchText,
   type ThreadSearchHit,
@@ -740,6 +741,7 @@ export function createRemoteStorage(
       const packed = packHistory(data.history);
       const searchTexts = data.history.map(extractMessageSearchText);
       const turnNums = computeMessageTurnNumbers(data.history);
+      const occurredAts = computeMessageOccurredAt(data.history);
       const compacted = compactEvents(data.events);
       const messageHashes = packed.map(hashJson);
       const eventHashes = compacted.map(hashJson);
@@ -755,6 +757,7 @@ export function createRemoteStorage(
           body,
           searchText: searchTexts[msgFrom + i] ?? '',
           turnNum: turnNums[msgFrom + i] ?? 1,
+          occurredAt: occurredAts[msgFrom + i] ?? null,
         })),
         evtFrom,
         events: compacted.slice(evtFrom),

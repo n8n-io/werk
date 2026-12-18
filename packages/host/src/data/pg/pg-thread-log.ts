@@ -625,6 +625,12 @@ export class PgThreadLog implements ThreadLog {
           [this.accountId, id, patch.msgFrom],
         );
 
+        const fallbackOccurredAts = patch.messages.some(
+          m => m.occurredAt === undefined,
+        )
+          ? computeMessageOccurredAt(patch.messages.map(m => m.body) as History)
+          : undefined;
+
         for (let i = 0; i < msgRows.length; i += UNNEST_CHUNK) {
           const chunk = msgRows.slice(i, i + UNNEST_CHUNK);
           const idxs: number[] = [];
@@ -632,6 +638,7 @@ export class PgThreadLog implements ThreadLog {
           const bodies: string[] = [];
           const searches: string[] = [];
           const turns: (number | null)[] = [];
+          const occurredAts: (number | null)[] = [];
 
           for (let j = 0; j < chunk.length; j++) {
             const r = chunk[j]!;
@@ -641,12 +648,17 @@ export class PgThreadLog implements ThreadLog {
             bodies.push(r.json);
             searches.push(src.searchText ?? '');
             turns.push(src.turnNum ?? 1);
+            occurredAts.push(
+              src.occurredAt !== undefined
+                ? src.occurredAt
+                : (fallbackOccurredAts?.[i + j] ?? null),
+            );
           }
 
           await tx.query(
-            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num)
-             select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num
-             from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[]) as u(idx, hash, body, search_text, turn_num)`,
+            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+             select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num, u.occurred_at
+             from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bigint[]) as u(idx, hash, body, search_text, turn_num, occurred_at)`,
             [
               this.accountId,
               id,
@@ -655,6 +667,7 @@ export class PgThreadLog implements ThreadLog {
               pgTextArray(bodies),
               pgTextArray(searches),
               pgIntArray(turns),
+              pgIntArray(occurredAts),
             ],
           );
         }

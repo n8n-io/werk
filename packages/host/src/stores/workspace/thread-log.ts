@@ -30,8 +30,13 @@ export interface ThreadLogPatch {
   baseVersion?: number;
   /** Number of unchanged prefix rows in `thread_messages`; rows at `idx >= msgFrom` are replaced. */
   msgFrom: number;
-  /** Packed messages starting at `msgFrom`, with precomputed search text and 1-based turn number. */
-  messages: readonly {body: unknown; searchText: string; turnNum: number}[];
+  /** Packed messages starting at `msgFrom`, with precomputed search text, 1-based turn number, and optional ms timestamp. */
+  messages: readonly {
+    body: unknown;
+    searchText: string;
+    turnNum: number;
+    occurredAt?: number | null;
+  }[];
   /** Number of unchanged prefix rows in `thread_events`; rows at `idx >= evtFrom` are replaced. */
   evtFrom: number;
   /** Compacted events starting at `evtFrom`. */
