@@ -413,8 +413,8 @@ export function AddCredentialDialog({
           {useSubscription ? (
             <p className="type-small leading-relaxed text-muted-ink">
               {providerId === 'anthropic'
-                ? 'Connects through your local Claude Code CLI using your Claude Pro or Max plan. If you are not signed in yet, Claude Code will open your browser to sign in.'
-                : 'Opens OpenAI in your browser to sign in with your ChatGPT Plus or Pro account. No API key needed.'}
+                ? 'Connects through your local Claude Code CLI using your Claude Pro or Max plan. If you already have an Anthropic API key, existing models stay on that key until you switch them in Settings.'
+                : 'Opens OpenAI in your browser to sign in with your ChatGPT Plus or Pro account. If you already have an OpenAI API key, existing models stay on that key until you switch them in Settings.'}
             </p>
           ) : useAdc ? (
             <>

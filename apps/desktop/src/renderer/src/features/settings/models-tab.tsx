@@ -57,7 +57,11 @@ import {cn} from '@/lib/utils';
 
 import {AddCredentialDialog} from './add-credential-dialog';
 import type {Save} from './agent-tab';
-import {modelAuthBadge} from './credential-state';
+import {
+  credentialAuthBadge,
+  modelAuthBadge,
+  modelGroupLabel,
+} from './credential-state';
 import {CredentialStatusDot} from './credential-status';
 import {ModelControls} from './model-controls';
 import {ProviderAvatar} from './provider-avatar';
@@ -457,7 +461,7 @@ function FavoriteModelsSection({
             const eff = fav.effort ?? m.effort;
             const ctx = fav.contextLimit ?? m.contextLimit ?? m.contextWindow;
             const detail = [
-              m.providerName,
+              modelGroupLabel(m, credentials),
               m.reasoning && eff ? effortLabel(m, eff) : null,
               m.supportsFast && (fav.fast ?? m.fast) ? 'Fast' : null,
               `${formatTokens(ctx)} context`,
@@ -714,31 +718,42 @@ export function ModelsTab({
           </SettingsCard>
         ) : (
           <SettingsCard>
-            {settings.credentials.map(c => (
-              <SettingsRow
-                key={c.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setOpen(c.id)}
-                onKeyDown={e => {
-                  if (e.key !== 'Enter' && e.key !== ' ') return;
-                  e.preventDefault();
-                  setOpen(c.id);
-                }}
-                className="group/row cursor-pointer rounded-(--radius-xs) focus-visible:outline-2 focus-visible:outline-ring"
-                icon={
-                  <ProviderAvatar providerId={c.providerId} name={c.name} />
-                }
-                title={c.name}
-                description={connectedDetail(c)}
-              >
-                <CredentialStatusDot credential={c} />
-                <ChevronRightIcon
-                  size={14}
-                  className="text-muted-ink transition-colors group-hover/row:text-ink"
-                />
-              </SettingsRow>
-            ))}
+            {settings.credentials.map(c => {
+              const authBadge = credentialAuthBadge(c, settings.credentials);
+
+              return (
+                <SettingsRow
+                  key={c.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setOpen(c.id)}
+                  onKeyDown={e => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                    e.preventDefault();
+                    setOpen(c.id);
+                  }}
+                  className="group/row cursor-pointer rounded-(--radius-xs) focus-visible:outline-2 focus-visible:outline-ring"
+                  icon={
+                    <ProviderAvatar providerId={c.providerId} name={c.name} />
+                  }
+                  title={
+                    <span className="flex items-center gap-2">
+                      <span>{c.name}</span>
+                      {authBadge && (
+                        <Badge variant="secondary">{authBadge}</Badge>
+                      )}
+                    </span>
+                  }
+                  description={connectedDetail(c)}
+                >
+                  <CredentialStatusDot credential={c} />
+                  <ChevronRightIcon
+                    size={14}
+                    className="text-muted-ink transition-colors group-hover/row:text-ink"
+                  />
+                </SettingsRow>
+              );
+            })}
           </SettingsCard>
         )}
       </SettingsSection>

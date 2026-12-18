@@ -52,6 +52,48 @@ export function modelAuthBadge(
   return null;
 }
 
+/**
+ * Group label for a model in pickers so subscription-backed models ("Claude plan", "ChatGPT plan")
+ * are visually separated from API-key models ("Anthropic (API key)", "OpenAI (API key)").
+ */
+export function modelGroupLabel(
+  model: Pick<ModelSummary, 'credentialId' | 'providerId' | 'providerName'>,
+  credentials?: readonly CredentialSummary[],
+): string {
+  if (!credentials?.length || !model.credentialId) return model.providerName;
+  const cred = credentials.find(c => c.id === model.credentialId);
+  if (!cred) return model.providerName;
+
+  if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
+
+  const hasSiblingSubscription = credentials.some(
+    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+  );
+
+  if (hasSiblingSubscription) return `${model.providerName} (API key)`;
+
+  return model.providerName;
+}
+
+/**
+ * Short auth badge for a credential row in Settings so subscription plans and API keys
+ * for the same provider are immediately distinct.
+ */
+export function credentialAuthBadge(
+  cred: CredentialSummary,
+  credentials: readonly CredentialSummary[],
+): string | null {
+  if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
+
+  const hasSiblingSubscription = credentials.some(
+    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+  );
+
+  return hasSiblingSubscription ? 'API key' : null;
+}
+
 export function hasCredentialAuth(c: CredentialSummary): boolean {
   return (
     c.hasKey ||

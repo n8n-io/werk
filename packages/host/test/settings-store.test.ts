@@ -2097,7 +2097,7 @@ test('disconnecting a subscription restores adopted catalog models, settings, se
   }
 });
 
-test('removing overlapping subscriptions out of order restores the remaining API key credential', async () => {
+test('removing overlapping subscriptions out of order restores the prior keyless credential', async () => {
   const {SettingsStore, catalog} = await load();
   const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-overlap-'));
 
@@ -2105,8 +2105,8 @@ test('removing overlapping subscriptions out of order restores the remaining API
     const store = await SettingsStore.open(testEnv(tmp));
     store.setCatalog(catalog);
 
-    // 1. Save Anthropic API key K, with one saved catalog model and other virtual catalog models.
-    const apiKeyId = store.addCredential(
+    // 1. Save an Anthropic credential whose key is unreadable (keyless), with one saved catalog model.
+    const oldCredId = store.addCredential(
       {
         providerId: 'anthropic',
         name: 'Anthropic Key',
@@ -2121,17 +2121,26 @@ test('removing overlapping subscriptions out of order restores the remaining API
           kind: 'catalog',
           providerId: 'anthropic',
           modelId: 'claude-sonnet-4-6',
-          credentialId: apiKeyId,
+          credentialId: oldCredId,
         },
       ],
       catalog,
     );
 
     assert.ok(savedCatalogId);
-    const virtualCatalogId = 'anthropic/claude-opus-4-6';
+    await store.flush();
 
-    // 2. Connect subscription A (adopts saved model from K and creates rows for remaining catalog models).
-    const subA = store.saveSubscriptionCredential({
+    // Simulate a keyless prior credential (e.g. another machine's keychain) so subscription A adopts it.
+    writeFileSync(
+      path.join(tmp, 'auth.json'),
+      JSON.stringify({version: 1, credentials: {}}),
+    );
+
+    const reopened = await SettingsStore.open(testEnv(tmp));
+    reopened.setCatalog(catalog);
+
+    // 2. Connect subscription A (adopts saved model from the keyless credential).
+    const subA = reopened.saveSubscriptionCredential({
       providerId: 'anthropic',
       authKind: 'claude-subscription',
       accountEmail: 'a@example.com',
@@ -2145,8 +2154,19 @@ test('removing overlapping subscriptions out of order restores the remaining API
       }),
     });
 
-    // 3. Connect subscription B (adopts catalog rows from A).
-    const subB = store.saveSubscriptionCredential({
+    assert.equal(reopened.model(savedCatalogId)?.credentialId, subA);
+
+    // Simulate subscription A becoming unusable on another device so subscription B adopts the row from A.
+    await reopened.flush();
+    writeFileSync(
+      path.join(tmp, 'auth.json'),
+      JSON.stringify({version: 1, credentials: {}}),
+    );
+
+    const reopened2 = await SettingsStore.open(testEnv(tmp));
+    reopened2.setCatalog(catalog);
+
+    const subB = reopened2.saveSubscriptionCredential({
       providerId: 'anthropic',
       authKind: 'claude-subscription',
       accountEmail: 'b@example.com',
@@ -2160,24 +2180,14 @@ test('removing overlapping subscriptions out of order restores the remaining API
       }),
     });
 
-    assert.equal(store.model(savedCatalogId)?.credentialId, subB);
-    assert.equal(store.model(virtualCatalogId)?.credentialId, subB);
+    assert.equal(reopened2.model(savedCatalogId)?.credentialId, subB);
 
-    // 4. Remove A first, then remove B.
-    store.removeCredential(subA);
-    store.removeCredential(subB);
+    // 3. Remove A first, then remove B.
+    reopened2.removeCredential(subA);
+    reopened2.removeCredential(subB);
 
-    // Saved model restores its binding to K; virtual model is not left as an unbound row shadowing K.
-    assert.equal(store.model(savedCatalogId)?.credentialId, apiKeyId);
-    assert.equal(
-      store.connection(savedCatalogId)?.keys.model,
-      'sk-ant-api03-key',
-    );
-
-    assert.equal(
-      store.connection(virtualCatalogId)?.keys.model,
-      'sk-ant-api03-key',
-    );
+    // Saved model restores its original binding to oldCredId instead of dangling on subA or being deleted.
+    assert.equal(reopened2.model(savedCatalogId)?.credentialId, oldCredId);
   } finally {
     rmSync(tmp, {recursive: true, force: true});
   }
@@ -2327,7 +2337,7 @@ test('SettingsStore disambiguates duplicate default subscription credential name
   }
 });
 
-test('SettingsStore routes supported catalog models to a newly added subscription alongside an API key', async () => {
+test('SettingsStore keeps working API-key models until switched manually to a subscription', async () => {
   const {SettingsStore, catalog, providers} = await load();
   const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-routing-'));
 
@@ -2353,7 +2363,7 @@ test('SettingsStore routes supported catalog models to a newly added subscriptio
     assert.equal(store.model(firstModelId)?.credentialId, apiKeyId);
     assert.equal(store.model(secondModelId)?.credentialId, apiKeyId);
 
-    // Connecting a new Claude subscription rebinds supported catalog models to the subscription.
+    // Connecting a new Claude subscription leaves working API-key models untouched.
     const subId = store.saveSubscriptionCredential({
       providerId: 'anthropic',
       authKind: 'claude-subscription',
@@ -2365,8 +2375,14 @@ test('SettingsStore routes supported catalog models to a newly added subscriptio
       }),
     });
 
+    assert.equal(store.model(firstModelId)?.credentialId, apiKeyId);
+    assert.equal(store.model(secondModelId)?.credentialId, apiKeyId);
+    assert.equal(store.connection(firstModelId)?.keys.model, 'sk-ant-api-123');
+
+    // Users manually switch models they want on the subscription.
+    store.updateModel(firstModelId, {credentialId: subId});
+    store.updateModel(secondModelId, {credentialId: subId});
     assert.equal(store.model(firstModelId)?.credentialId, subId);
-    assert.equal(store.model(secondModelId)?.credentialId, subId);
     assert.equal(
       store.connection(firstModelId)?.keys.subscription?.kind,
       'claude-cli',
@@ -2381,7 +2397,7 @@ test('SettingsStore routes supported catalog models to a newly added subscriptio
     assert.equal(store.model(secondModelId)?.credentialId, apiKeyId);
     assert.equal(store.connection(secondModelId)?.keys.model, 'sk-ant-api-123');
 
-    // Users can still switch individual models back to the API key, and reconnecting preserves that choice.
+    // Reconnecting preserves the user's manual credential choices.
     store.updateModel(firstModelId, {credentialId: apiKeyId});
     assert.equal(store.model(firstModelId)?.credentialId, apiKeyId);
 
@@ -2400,5 +2416,191 @@ test('SettingsStore routes supported catalog models to a newly added subscriptio
     assert.equal(store.model(firstModelId)?.credentialId, apiKeyId);
   } finally {
     rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test('subscription rollback handles originally unbound models, deleted prior credentials, and keepModels=true', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  const tmpUnbound = mkdtempSync(
+    path.join(tmpdir(), 'rokura-sub-rollback-unbound-'),
+  );
+
+  const tmpKeys = mkdtempSync(path.join(tmpdir(), 'rokura-sub-rollback-keys-'));
+
+  try {
+    // Part A: Originally unbound catalog model (e.g. env-var-authenticated before subscription sign-in).
+    const unboundStore = await SettingsStore.open(testEnv(tmpUnbound));
+    unboundStore.setCatalog(catalog);
+
+    const [unboundModelId] = unboundStore.addModels(
+      [
+        {
+          kind: 'catalog',
+          providerId: 'anthropic',
+          modelId: 'claude-sonnet-4-6',
+        },
+      ],
+      catalog,
+    );
+
+    assert.ok(unboundModelId);
+    assert.equal(unboundStore.model(unboundModelId)?.credentialId, undefined);
+
+    const unboundSubId = unboundStore.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'unbound@example.com',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-unbound',
+        email: 'unbound@example.com',
+      }),
+    });
+
+    assert.equal(
+      unboundStore.model(unboundModelId)?.credentialId,
+      unboundSubId,
+    );
+
+    // Removing with keepModels = false keeps the adopted model and restores it to unbound.
+    unboundStore.removeCredential(unboundSubId);
+    assert.ok(unboundStore.model(unboundModelId));
+    assert.equal(unboundStore.model(unboundModelId)?.credentialId, undefined);
+
+    // Part B: Deleted prior credential + keepModels = true on disconnect.
+    const initialStore = await SettingsStore.open(testEnv(tmpKeys));
+    initialStore.setCatalog(catalog);
+
+    const survivingKeyId = initialStore.addCredential(
+      {
+        providerId: 'anthropic',
+        name: 'Surviving Key',
+        apiKey: 'sk-ant-api03-surviving',
+      },
+      providers,
+    );
+
+    const deletedKeyId = initialStore.addCredential(
+      {
+        providerId: 'anthropic',
+        name: 'Soon Deleted Key',
+        apiKey: 'sk-ant-api03-deleted',
+      },
+      providers,
+    );
+
+    const [survivingModelId, deletedKeyModelId] = initialStore.addModels(
+      [
+        {
+          kind: 'catalog',
+          providerId: 'anthropic',
+          modelId: 'claude-opus-4-6',
+          credentialId: survivingKeyId,
+        },
+        {
+          kind: 'catalog',
+          providerId: 'anthropic',
+          modelId: 'claude-haiku-4-5',
+          credentialId: deletedKeyId,
+        },
+      ],
+      catalog,
+    );
+
+    assert.ok(survivingModelId);
+    assert.ok(deletedKeyModelId);
+
+    // Make both prior credentials keyless (e.g. synced from another machine) so the subscription adopts them.
+    await initialStore.flush();
+    writeFileSync(
+      path.join(tmpKeys, 'auth.json'),
+      JSON.stringify({version: 1, credentials: {}}),
+    );
+
+    const store = await SettingsStore.open(testEnv(tmpKeys));
+    store.setCatalog(catalog);
+
+    const subId = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'rollback@example.com',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-rollback',
+        email: 'rollback@example.com',
+      }),
+    });
+
+    assert.equal(store.model(survivingModelId)?.credentialId, subId);
+    assert.equal(store.model(deletedKeyModelId)?.credentialId, subId);
+
+    const [subCustomId] = store.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Custom Sub Model',
+          modelId: 'claude-sonnet-4-6',
+          credentialId: subId,
+          contextWindow: 200_000,
+          reasoning: [],
+        },
+      ],
+      catalog,
+    );
+
+    assert.ok(subCustomId);
+
+    // Delete one prior credential while the subscription owns its adopted model.
+    store.removeCredential(deletedKeyId);
+
+    // Remove the subscription with keepModels = false (default).
+    store.removeCredential(subId);
+
+    assert.equal(store.model(survivingModelId)?.credentialId, survivingKeyId);
+    assert.ok(store.model(deletedKeyModelId));
+    assert.equal(store.model(deletedKeyModelId)?.credentialId, undefined);
+    assert.equal(store.model(subCustomId), undefined);
+
+    // Reconnect and remove with keepModels = true: subscription-created model is kept (unbound)
+    // and adopted models still restore their surviving or unbound bindings.
+    const sub2Id = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'rollback2@example.com',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-rollback-2',
+        email: 'rollback2@example.com',
+      }),
+    });
+
+    const [sub2CustomId] = store.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Kept Sub Model',
+          modelId: 'claude-sonnet-4-6',
+          credentialId: sub2Id,
+          contextWindow: 200_000,
+          reasoning: [],
+        },
+      ],
+      catalog,
+    );
+
+    assert.ok(sub2CustomId);
+    assert.equal(store.model(survivingModelId)?.credentialId, sub2Id);
+    assert.equal(store.model(deletedKeyModelId)?.credentialId, sub2Id);
+
+    store.removeCredential(sub2Id, true);
+
+    assert.equal(store.model(survivingModelId)?.credentialId, survivingKeyId);
+    assert.ok(store.model(deletedKeyModelId));
+    assert.equal(store.model(deletedKeyModelId)?.credentialId, undefined);
+    assert.ok(store.model(sub2CustomId));
+    assert.equal(store.model(sub2CustomId)?.credentialId, undefined);
+  } finally {
+    rmSync(tmpUnbound, {recursive: true, force: true});
+    rmSync(tmpKeys, {recursive: true, force: true});
   }
 });

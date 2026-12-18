@@ -1104,31 +1104,19 @@ export class SettingsStore {
       ...(input.accountPlan ? {accountPlan: input.accountPlan} : {}),
     };
 
-    const hasCompetingCredential = this.data.credentials.some(
-      c =>
-        c.providerId === credential.providerId &&
-        c.adapter === credential.adapter &&
-        this.credentialHasAuth(c.id),
-    );
-
     this.data.credentials.push(credential);
     this.setCredentialKey(credential.id, this.encrypt(input.secretJson));
 
+    // Only adopt existing catalog models that have no working credential; never silently
+    // reassign models that already have a working API key or another working subscription.
     const adopted: Record<string, string | null> = {};
-    const hasAuth = this.credentialHasAuth(credential.id);
-    const supportedModelIds = hasAuth
-      ? new Set(this.catalogIds(credential))
-      : new Set<string>();
 
     for (const m of this.data.models) {
       if (
         m.source === 'catalog' &&
         m.providerId === credential.providerId &&
         m.adapter === credential.adapter &&
-        m.id === `${m.providerId}/${m.modelId}` &&
-        (hasAuth
-          ? supportedModelIds.size === 0 || supportedModelIds.has(m.modelId)
-          : !m.credentialId || !this.credentialHasAuth(m.credentialId))
+        (!m.credentialId || !this.credentialHasAuth(m.credentialId))
       ) {
         adopted[m.id] = m.credentialId ?? null;
         m.credentialId = credential.id;
@@ -1137,22 +1125,6 @@ export class SettingsStore {
 
     if (Object.keys(adopted).length > 0) {
       credential.adoptedModelBindings = adopted;
-    }
-
-    if (hasAuth && hasCompetingCredential) {
-      for (const modelId of supportedModelIds) {
-        const id = `${credential.providerId}/${modelId}`;
-        if (this.data.models.some(m => m.id === id)) continue;
-        const config = configFromCatalog(
-          this.catalog,
-          credential.providerId,
-          modelId,
-        );
-
-        if (config) {
-          this.data.models.push({...config, credentialId: credential.id});
-        }
-      }
     }
 
     this.save();

@@ -183,8 +183,12 @@ test('autoSmallModelConfig falls back when DEFAULT_SMALL_MODELS is not on a Chat
       }),
     });
 
-    // Move the default small model off the subscription onto the API key so it's not bound to the subscription.
-    settings.updateModel(`openai/${openaiSmallId}`, {credentialId: apiKeyId});
+    // Switch gpt-5-large to the ChatGPT subscription while the default small model stays on the API key.
+    settings.updateModel('openai/gpt-5-large', {credentialId: subId});
+    assert.equal(
+      settings.model(`openai/${openaiSmallId}`)?.credentialId,
+      apiKeyId,
+    );
 
     const conn = settings.connection('openai/gpt-5-large')!;
     assert.equal(conn.config.credentialId, subId);
