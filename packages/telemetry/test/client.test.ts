@@ -243,7 +243,7 @@ describe('TelemetryClient', () => {
       });
 
     opened(false);
-    client.identify('acct_1', {email: 'person@example.com'});
+    client.identify('acct_1');
     opened(true);
     client.reset();
     client.setDefaultDistinctId('host_install-1');
@@ -612,6 +612,7 @@ describe('Browser telemetry', () => {
           properties?: Record<string, unknown>;
         }) => unknown)
       | undefined;
+
     const captured: Array<{
       event: string;
       properties: Record<string, unknown>;
@@ -658,6 +659,7 @@ describe('Browser telemetry', () => {
       is_signed_in: false,
       host_mode: 'local-server',
     });
+
     client.identify('acct_q');
     client.track('app_opened', {is_signed_in: true, host_mode: 'local-server'});
     client.reset();
