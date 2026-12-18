@@ -247,6 +247,11 @@ describe('coding-ledger deterministic reducer', () => {
           input: {command: 'cmd-stop'},
         },
         {toolCallId: 'c3', toolName: 'run_command', input: {command: 'cmd-bg'}},
+        {
+          toolCallId: 'c4',
+          toolName: 'run_command',
+          input: {command: 'cmd-bg2'},
+        },
       ]),
       toolResultMsg([
         {
@@ -262,7 +267,13 @@ describe('coding-ledger deterministic reducer', () => {
         {
           toolCallId: 'c3',
           toolName: 'run_command',
-          value: 'Server started and running in the background (job_123)',
+          value: 'Started as job job_123. Use command_output to check on it.',
+        },
+        {
+          toolCallId: 'c4',
+          toolName: 'run_command',
+          value:
+            'Still running after 2m, so it keeps running as job job_456. All of its output goes to /tmp/job.log.',
         },
       ]),
     ];
@@ -274,7 +285,13 @@ describe('coding-ledger deterministic reducer', () => {
         ['cmd-to', 'timed_out', false],
         ['cmd-stop', 'stopped', false],
         ['cmd-bg', 'running', false],
+        ['cmd-bg2', 'running', false],
       ],
+    );
+
+    assert.deepEqual(
+      ledger.failingCommands.map(c => c.command),
+      ['cmd-to'],
     );
 
     const rendered = renderCodingLedger(ledger) ?? '';
@@ -318,6 +335,11 @@ describe('coding-ledger deterministic reducer', () => {
                     status: 'error',
                     exitCode: 2,
                     output: 'Error: unused var',
+                  },
+                  {
+                    tool: 'run_command',
+                    subject: 'rm -rf /',
+                    status: 'denied',
                   },
                 ],
               },

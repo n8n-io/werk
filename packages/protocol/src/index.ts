@@ -493,7 +493,7 @@ export const ScriptStep = z.object({
   tool: z.string(),
   subject: z.string(),
   count: z.number().optional(),
-  status: z.enum(['ok', 'error', 'running']),
+  status: z.enum(['ok', 'error', 'running', 'denied']),
   output: z.string().optional(),
   exitCode: z.number().optional(),
 });

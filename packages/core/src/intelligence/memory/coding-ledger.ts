@@ -199,7 +199,14 @@ function classifyCommandStatus(
   if (exitCode !== undefined && exitCode !== 0) return 'fail';
   if (/\[timed out\]/i.test(text)) return 'timed_out';
   if (/\[stopped\]/i.test(text)) return 'stopped';
-  if (/running in the background/i.test(text)) return 'running';
+
+  if (
+    /(?:^Started as job |keeps running as job |running in the background)/i.test(
+      text,
+    )
+  ) {
+    return 'running';
+  }
 
   return 'fail';
 }
@@ -329,7 +336,7 @@ export function reduceCodingLedger(
         const steps = readScriptSteps(part);
 
         for (const step of steps) {
-          if (!step.subject) continue;
+          if (!step.subject || step.status === 'denied') continue;
 
           if (READ_TOOLS.has(step.tool) && step.status === 'ok') {
             recordFileRead(files, step.subject);

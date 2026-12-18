@@ -332,6 +332,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         };
       };
 
+      class StepDeniedError extends Error {}
+
       // Reserve slots before validation/approval so parallel calls retain start order.
       // Only shell commands opt into output capture, never files or catalog payloads.
       const traced = <Args extends unknown[], Result>(
@@ -363,7 +365,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
             return result;
           } catch (err) {
-            step.status = 'error';
+            step.status = err instanceof StepDeniedError ? 'denied' : 'error';
             throw err;
           }
         });
@@ -449,7 +451,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             const auth = await baseCtx.authorizeTool(tool, parsed.input, name);
 
             if ('refused' in auth) {
-              throw new Error(auth.refused.reason);
+              throw new StepDeniedError(auth.refused.reason);
             }
 
             if (auth.approved) {
@@ -462,7 +464,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             tool.policy.approval ||
             !tool.policy.readOnly
           ) {
-            throw new Error(
+            throw new StepDeniedError(
               `Tool ${name} requires approval and cannot run without session authorization`,
             );
           }
