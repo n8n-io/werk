@@ -77,12 +77,15 @@ export {
 } from './intelligence/models/model-config.ts';
 export {
   type ClaudeCliAuth,
+  type ClaudePickerModel,
   claudeChildEnv,
   claudeCliAuthSchema,
   claudeCliRefresh,
   claudeInvocation,
+  claudePickerModels,
   claudeSignIn,
   createClaudeCodeFetch,
+  discoverClaudeSubscriptionModels,
   parseClaudeCliAuth,
   resolveClaudeCli,
 } from './intelligence/models/subscriptions/claude-cli.ts';

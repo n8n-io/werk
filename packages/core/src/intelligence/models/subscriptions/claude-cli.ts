@@ -32,6 +32,8 @@ import {PassThrough, Readable} from 'node:stream';
 
 import {z} from 'zod';
 
+import type {Catalog, CatalogModel} from '../catalog.ts';
+
 const INSTALL_HINT =
   'n8n Loop could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash` on macOS or Linux, or `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows. Then run `claude auth login` and connect again.';
 
@@ -435,7 +437,7 @@ async function resolveClaudeCliAsync(
     fallback ??= candidate;
   }
 
-  if (useCache) {
+  if (useCache && fallback) {
     resolvedCliCache = {command: fallback, checkedAt: Date.now()};
   }
 
@@ -805,12 +807,11 @@ export async function claudeSignIn(input: {
 export async function claudeCliRefresh(
   credential: ClaudeCliAuth,
   signal?: AbortSignal,
+  commandOverride?: string,
 ): Promise<ClaudeCliAuth> {
-  const command = await resolveClaudeCliAsync(
-    process.env,
-    process.platform,
-    signal,
-  );
+  const command =
+    commandOverride ??
+    (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
   if (!command) throw new Error(INSTALL_HINT);
   const status = await readAuthStatus(command, credential.configDir, signal);
@@ -830,6 +831,129 @@ export async function claudeCliRefresh(
   }
 
   return next;
+}
+
+const pickerModelSchema = z.object({
+  value: z.string().min(1).max(200),
+  resolvedModel: z.string().min(1).max(200).optional(),
+  displayName: z.string().max(200).optional(),
+});
+
+export type ClaudePickerModel = z.infer<typeof pickerModelSchema>;
+
+export async function claudePickerModels(
+  configDir?: string,
+  options: {command?: string; signal?: AbortSignal} = {},
+): Promise<ClaudePickerModel[] | undefined> {
+  const command =
+    options.command ??
+    (await resolveClaudeCliAsync(
+      process.env,
+      process.platform,
+      options.signal,
+    ));
+
+  if (!command || options.signal?.aborted) return undefined;
+  const env = claudeChildEnv(configDir);
+  delete env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+  delete env.DISABLE_TELEMETRY;
+
+  const child = claudeSpawn(
+    command,
+    [
+      '-p',
+      '--model',
+      'sonnet',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--tools',
+      '',
+      '--setting-sources',
+      '',
+      '--strict-mcp-config',
+      '--mcp-config',
+      '{"mcpServers":{}}',
+      '--disable-slash-commands',
+      '--no-session-persistence',
+    ],
+    {
+      env,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    },
+  );
+
+  return new Promise(resolve => {
+    let settled = false;
+
+    const finish = (value: ClaudePickerModel[] | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      killTree(child);
+      resolve(value);
+    };
+
+    const onAbort = () => finish(undefined);
+    options.signal?.addEventListener('abort', onAbort, {once: true});
+
+    const timer = setTimeout(() => finish(undefined), 30_000);
+    timer.unref();
+    const lines = createInterface({input: child.stdout!});
+    lines.on('line', line => {
+      if (!line.startsWith('{')) return;
+
+      try {
+        const row = JSON.parse(line) as {
+          type?: string;
+          response?: {response?: {models?: unknown}};
+        };
+
+        if (row.type !== 'control_response') return;
+        const models = z
+          .array(pickerModelSchema)
+          .safeParse(row.response?.response?.models);
+
+        finish(models.success ? models.data : undefined);
+      } catch {
+        // Ignore non-JSON or partial lines.
+      }
+    });
+
+    child.on('error', () => finish(undefined));
+    child.on('close', () => finish(undefined));
+    child.stdin!.on('error', () => {});
+    child.stdin!.end(
+      `${JSON.stringify({
+        type: 'control_request',
+        request_id: 'loop-picker',
+        request: {subtype: 'initialize'},
+      })}\n`,
+    );
+  });
+}
+
+export async function discoverClaudeSubscriptionModels(
+  configDir: string | undefined,
+  catalog: Catalog,
+  options: {command?: string; signal?: AbortSignal} = {},
+): Promise<CatalogModel[] | undefined> {
+  const local = catalog.anthropic?.models ?? [];
+  if (!local.length) return undefined;
+  const offered = await claudePickerModels(configDir, options);
+  if (!offered?.length) return undefined;
+  const ids = new Set(
+    offered.flatMap(model => [model.value, model.resolvedModel ?? '']),
+  );
+
+  const matched = local.filter(model => ids.has(model.id));
+
+  return matched.length ? matched : local;
 }
 
 type Block = Record<string, unknown>;

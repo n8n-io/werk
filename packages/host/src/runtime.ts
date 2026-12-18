@@ -85,7 +85,15 @@ export function resolveRuntime(
   const thread = threadId ? store.thread(threadId) : undefined;
   const config = settings.modelFor(thread?.modelId);
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
-  const {config: connected, keys, env} = settings.connection(config.id)!;
+  const connection = settings.connection(config.id);
+
+  if (!connection) {
+    throw new Error(
+      `The model "${config.name}" is not available on this device. Reconnect your Claude subscription or pick another model in Settings.`,
+    );
+  }
+
+  const {config: connected, keys, env} = connection;
   const effort = threadEffort(connected, thread?.effort);
   const fast = threadFast(connected, thread?.fast);
   // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
@@ -277,7 +285,17 @@ export function resolveSubagentModel(
     (thread?.subagentEffort ? settings.modelFor(thread.modelId) : undefined);
 
   if (!config) return undefined;
-  const {config: connected, keys, env} = settings.connection(config.id)!;
+  const connection = settings.connection(config.id);
+
+  if (!connection) {
+    console.warn(
+      `Subagents fall back to the thread's model: "${config.name}" is not available on this device.`,
+    );
+
+    return undefined;
+  }
+
+  const {config: connected, keys, env} = connection;
   const effort = threadEffort(connected, thread?.subagentEffort);
 
   try {
@@ -340,7 +358,15 @@ export function resolveRequestedSubagentModel(
     request,
   );
 
-  const {config: connected, keys, env} = settings.connection(choice.model.id)!;
+  const connection = settings.connection(choice.model.id);
+
+  if (!connection) {
+    throw new Error(
+      `The model "${choice.model.name}" is not available on this device. Reconnect your Claude subscription or pick another model in Settings.`,
+    );
+  }
+
+  const {config: connected, keys, env} = connection;
   const {model, providerOptions, modelHarness} = resolveModel(
     {...connected, ...(choice.effort && {effort: choice.effort})},
     keys,

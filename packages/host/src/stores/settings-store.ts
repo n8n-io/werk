@@ -93,6 +93,8 @@ interface StoredCredential {
   apiKey?: string;
   /** Bifrost routes from the last successful check of this key. Other metadata comes from the current catalog. */
   gatewayModelIds?: string[];
+  /** Models offered by a Claude subscription from the last successful CLI discovery. */
+  subscriptionModelIds?: string[];
   /** The last connection check of this key and endpoint; dropped when either changes. */
   check?: {ok: boolean; message?: string};
 }
@@ -633,6 +635,15 @@ export class SettingsStore {
   private catalogIds(c: StoredCredential): string[] {
     if (!this.credentialHasAuth(c.id)) return [];
     if (c.providerId === BIFROST_PROVIDER_ID) return c.gatewayModelIds ?? [];
+
+    if (
+      c.authKind === 'claude-subscription' &&
+      c.subscriptionModelIds &&
+      c.subscriptionModelIds.length > 0
+    ) {
+      return c.subscriptionModelIds;
+    }
+
     const provider = this.catalog[c.providerId];
 
     return provider?.adapter === c.adapter
@@ -656,6 +667,15 @@ export class SettingsStore {
         m.providerId === BIFROST_PROVIDER_ID &&
         c?.gatewayModelIds &&
         !c.gatewayModelIds.includes(m.modelId)
+      )
+        continue;
+
+      if (
+        m.source === 'catalog' &&
+        c?.authKind === 'claude-subscription' &&
+        c.subscriptionModelIds &&
+        c.subscriptionModelIds.length > 0 &&
+        !c.subscriptionModelIds.includes(m.modelId)
       )
         continue;
       const fastMode = modelFastMode(this.catalog, m);
@@ -1012,6 +1032,7 @@ export class SettingsStore {
       existing.accountEmail = input.accountEmail;
       existing.accountPlan = input.accountPlan;
       existing.hostId = this.installHostId;
+      delete existing.subscriptionModelIds;
       delete existing.check;
       this.setCredentialKey(existing.id, this.encrypt(input.secretJson));
       this.save();
@@ -1047,6 +1068,29 @@ export class SettingsStore {
     this.save();
 
     return credential.id;
+  }
+
+  /** Updates refreshed subscription metadata and auth payload without clearing check state; returns the new fingerprint. */
+  refreshSubscriptionMetadata(
+    id: string,
+    input: {
+      accountEmail?: string;
+      accountPlan?: string;
+      secretJson: string;
+    },
+  ): string | undefined {
+    const existing = this.data.credentials.find(c => c.id === id);
+
+    if (!existing || existing.authKind !== 'claude-subscription') {
+      return undefined;
+    }
+
+    existing.accountEmail = input.accountEmail;
+    existing.accountPlan = input.accountPlan;
+    this.setCredentialKey(existing.id, this.encrypt(input.secretJson));
+    this.save();
+
+    return this.credentialFingerprint(existing);
   }
 
   private isLocalSubscriptionUsable(credential: StoredCredential): boolean {
@@ -1713,10 +1757,11 @@ export class SettingsStore {
     return null;
   }
 
-  /** Returns the decrypted gateway target for live model discovery (e.g. Bifrost). */
+  /** Returns the decrypted target for live model discovery (e.g. Bifrost or Claude subscription). */
   credentialDiscoveryTarget(id: string):
     | {
         providerId: string;
+        authKind?: CredentialAuthKind;
         baseURL?: string;
         apiKey?: string;
         fingerprint: string;
@@ -1727,6 +1772,7 @@ export class SettingsStore {
 
     return {
       providerId: credential.providerId,
+      authKind: credential.authKind,
       baseURL: credential.baseURL,
       apiKey: this.decrypt(this.auth.credentials?.[id]),
       fingerprint: this.credentialFingerprint(credential),
@@ -1764,6 +1810,13 @@ export class SettingsStore {
       credential.providerId === BIFROST_PROVIDER_ID
     )
       credential.gatewayModelIds = result.models.map(m => m.id);
+    if (
+      result.ok &&
+      result.models &&
+      result.models.length > 0 &&
+      credential.authKind === 'claude-subscription'
+    )
+      credential.subscriptionModelIds = result.models.map(m => m.id);
     credential.check = result.ok
       ? {ok: true}
       : {ok: false, message: result.message};

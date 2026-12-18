@@ -68,8 +68,11 @@ export function ProviderPage({
   const [reconnecting, setReconnecting] = useState(false);
   const isBifrost = c.providerId === 'bifrost';
   const subscriptionProvider = subscriptionProviderFor(c);
+  const canDiscoverSubscription =
+    c.authKind === 'claude-subscription' && c.hasKey && Boolean(local());
+
   const [discovering, setDiscovering] = useState(
-    isBifrost && c.hasKey && !!c.baseURL,
+    (isBifrost && c.hasKey && !!c.baseURL) || canDiscoverSubscription,
   );
 
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
@@ -81,8 +84,8 @@ export function ProviderPage({
   useEffect(() => {
     let cancelled = false;
 
-    if (isBifrost) {
-      if (!c.hasKey || !c.baseURL) return;
+    if (isBifrost || canDiscoverSubscription) {
+      if (isBifrost && (!c.hasKey || !c.baseURL)) return;
 
       void host
         .discoverCredentialModels(c.id)
@@ -114,13 +117,20 @@ export function ProviderPage({
     return () => {
       cancelled = true;
     };
-  }, [c.id, c.providerId, c.baseURL, c.hasKey, isBifrost]);
+  }, [
+    c.id,
+    c.providerId,
+    c.baseURL,
+    c.hasKey,
+    isBifrost,
+    canDiscoverSubscription,
+  ]);
 
   const refresh = () => {
     if (refreshing || discovering) return;
     setRefreshing(true);
 
-    if (isBifrost) {
+    if (isBifrost || canDiscoverSubscription) {
       setDiscoveryError(null);
       void host
         .discoverCredentialModels(c.id)

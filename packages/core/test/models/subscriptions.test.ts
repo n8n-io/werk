@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {chmodSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
@@ -10,7 +11,10 @@ import {MockLanguageModelV4} from 'ai/test';
 
 import {
   claudeChildEnv,
+  claudeCliRefresh,
+  claudePickerModels,
   createClaudeCodeFetch,
+  discoverClaudeSubscriptionModels,
   parseClaudeCliAuth,
   resolveModel,
   setUsageMeter,
@@ -366,4 +370,134 @@ test('meteringMiddleware records explicit zero cost for subscription calls so do
     total: 0,
     estimated: false,
   });
+});
+
+test('claudePickerModels and discoverClaudeSubscriptionModels filter catalog models, and claudeCliRefresh updates metadata or rejects account switches', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-picker-'));
+  const scriptPath = join(dir, 'fake-claude.mjs');
+  writeFileSync(
+    scriptPath,
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({
+    loggedIn: true,
+    authMethod: 'claude.ai',
+    email: process.env.FAKE_EMAIL || 'alice@example.com',
+    subscriptionType: process.env.FAKE_PLAN || 'max',
+  }));
+  process.exit(0);
+}
+let buf = '';
+process.stdin.on('data', chunk => {
+  buf += chunk.toString();
+  if (!buf.includes('\\n')) return;
+  console.log(JSON.stringify({
+    type: 'control_response',
+    response: {
+      response: {
+        models: [
+          {value: 'sonnet', resolvedModel: 'claude-sonnet-4-6', displayName: 'Sonnet 4.6'},
+          {value: 'haiku', resolvedModel: 'claude-haiku-4-5', displayName: 'Haiku 4.5'},
+        ],
+      },
+    },
+  }));
+  process.exit(0);
+});
+`,
+    'utf8',
+  );
+
+  chmodSync(scriptPath, 0o755);
+
+  try {
+    const picker = await claudePickerModels(undefined, {command: scriptPath});
+    assert.equal(picker?.length, 2);
+    assert.equal(picker?.[0]?.resolvedModel, 'claude-sonnet-4-6');
+
+    const catalog = {
+      anthropic: {
+        id: 'anthropic',
+        name: 'Anthropic',
+        adapter: 'anthropic' as const,
+        env: ['ANTHROPIC_API_KEY'],
+        models: [
+          {
+            id: 'claude-opus-4-6',
+            providerId: 'anthropic',
+            name: 'Claude Opus 4.6',
+            contextWindow: 200_000,
+            maxOutput: 16_384,
+            reasoning: {
+              levels: ['low', 'medium', 'high'],
+              via: 'effort' as const,
+            },
+            releaseDate: '2026-01-01',
+            input: ['text'] as Array<'text'>,
+          },
+          {
+            id: 'claude-sonnet-4-6',
+            providerId: 'anthropic',
+            name: 'Claude Sonnet 4.6',
+            contextWindow: 200_000,
+            maxOutput: 16_384,
+            reasoning: {
+              levels: ['low', 'medium', 'high'],
+              via: 'effort' as const,
+            },
+            releaseDate: '2026-01-01',
+            input: ['text'] as Array<'text'>,
+          },
+        ],
+      },
+    };
+
+    const discovered = await discoverClaudeSubscriptionModels(
+      undefined,
+      catalog,
+      {command: scriptPath},
+    );
+
+    assert.deepEqual(
+      discovered?.map(m => m.id),
+      ['claude-sonnet-4-6'],
+    );
+
+    const aliceAccountId = createHash('sha256')
+      .update('alice@example.com')
+      .digest('hex')
+      .slice(0, 32);
+
+    const refreshed = await claudeCliRefresh(
+      {
+        type: 'claude_cli',
+        accountId: aliceAccountId,
+        email: 'alice@example.com',
+        plan: 'pro',
+      },
+      undefined,
+      scriptPath,
+    );
+
+    assert.equal(refreshed.plan, 'max');
+    assert.equal(refreshed.accountId, aliceAccountId);
+
+    await assert.rejects(
+      () =>
+        claudeCliRefresh(
+          {
+            type: 'claude_cli',
+            accountId: 'bob@example.com',
+            email: 'bob@example.com',
+            plan: 'pro',
+          },
+          undefined,
+          scriptPath,
+        ),
+      /different account/i,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 });

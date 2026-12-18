@@ -1,6 +1,9 @@
 import {
   BIFROST_PROVIDER_ID,
+  claudeCliAuthSchema,
+  claudeCliRefresh,
   discoverBifrostModels,
+  discoverClaudeSubscriptionModels,
   listProviders,
   minimalReasoning,
   resolveModel,
@@ -265,6 +268,56 @@ export function startCredentialCheck(
   }
 
   settings.setCredentialCheck(id, 'checking');
+
+  if (probe.keys.subscription?.kind === 'claude-cli') {
+    const stored = claudeCliAuthSchema.safeParse(
+      settings.subscriptionSecret(id),
+    ).data;
+
+    void (async () => {
+      let fingerprint = probe.fingerprint;
+      let discoveredModels:
+        | Awaited<ReturnType<typeof discoverClaudeSubscriptionModels>>
+        | undefined;
+
+      try {
+        if (stored) {
+          const refreshed = await claudeCliRefresh(stored);
+          fingerprint =
+            settings.refreshSubscriptionMetadata(id, {
+              accountEmail: refreshed.email,
+              accountPlan: refreshed.plan,
+              secretJson: JSON.stringify(refreshed),
+            }) ?? fingerprint;
+
+          discoveredModels = await discoverClaudeSubscriptionModels(
+            refreshed.configDir,
+            ctx.catalog,
+          );
+        }
+
+        await testModelConnection(
+          resolveModel(minimalReasoning(probe.config), probe.keys, {}),
+        );
+
+        settings.setCredentialCheck(id, {
+          ok: true,
+          fingerprint,
+          ...(discoveredModels ? {models: discoveredModels} : {}),
+        });
+      } catch (err: unknown) {
+        settings.setCredentialCheck(id, {
+          ok: false,
+          message: err instanceof Error ? err.message : 'The check failed.',
+          fingerprint,
+        });
+      }
+
+      ctx.broadcastSettings();
+    })();
+
+    return;
+  }
 
   void testModelConnection(
     resolveModel(minimalReasoning(probe.config), probe.keys, {}),

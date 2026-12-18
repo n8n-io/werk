@@ -2,8 +2,10 @@ import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
   claudeCliAuthSchema,
+  claudeCliRefresh,
   claudeSignIn,
   discoverBifrostModels,
+  discoverClaudeSubscriptionModels,
   listProviders,
   minimalReasoning,
   resolveModel,
@@ -254,6 +256,63 @@ export function settingsHandlers(
       settings.refresh();
       const target = settings.credentialDiscoveryTarget(credentialId);
       if (!target) throw new Error('Credential not found.');
+
+      if (target.authKind === 'claude-subscription') {
+        if (ctx.env.cloudOnly) {
+          throw new Error(
+            'Claude subscription discovery is only available on the local desktop app.',
+          );
+        }
+
+        const stored = claudeCliAuthSchema.safeParse(
+          settings.subscriptionSecret(credentialId),
+        ).data;
+
+        if (!stored) {
+          throw new Error(
+            'Claude subscription credentials are not available on this device.',
+          );
+        }
+
+        const refreshed = await claudeCliRefresh(stored);
+        const fingerprint =
+          settings.refreshSubscriptionMetadata(credentialId, {
+            accountEmail: refreshed.email,
+            accountPlan: refreshed.plan,
+            secretJson: JSON.stringify(refreshed),
+          }) ?? target.fingerprint;
+
+        await ctx.refreshCatalog();
+        const models =
+          (await discoverClaudeSubscriptionModels(
+            refreshed.configDir,
+            ctx.catalog,
+          )) ??
+          ctx.catalog.anthropic?.models ??
+          [];
+
+        settings.setCredentialCheck(credentialId, {
+          ok: true,
+          fingerprint,
+          ...(models.length > 0 ? {models} : {}),
+        });
+
+        ctx.broadcastSession(false);
+        ctx.broadcastSettings();
+
+        return models.map(
+          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+          }),
+        );
+      }
+
       if (target.providerId !== BIFROST_PROVIDER_ID) return [];
       if (!target.baseURL)
         throw new Error('Set a Bifrost gateway URL to discover models.');

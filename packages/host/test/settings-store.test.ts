@@ -1542,6 +1542,31 @@ test('Claude subscription credentials store encrypted auth, expose summary field
       undefined,
     );
 
+    // Active refresh updates subscription metadata and discovered models filter offered catalog models.
+    const refreshedFingerprint = store.refreshSubscriptionMetadata(claudeId, {
+      accountEmail: 'claude@example.com',
+      accountPlan: 'max',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc_claude',
+        email: 'claude@example.com',
+        plan: 'max',
+      }),
+    });
+
+    assert.ok(refreshedFingerprint);
+    store.setCredentialCheck(claudeId, {
+      ok: true,
+      fingerprint: refreshedFingerprint,
+      models: [catalog.anthropic!.models[0]!],
+    });
+
+    assert.equal(
+      store.toPublic(catalog).credentials.find(c => c.id === claudeId)
+        ?.accountPlan,
+      'max',
+    );
+
     // Cloud-only hosts cannot resolve synced local Claude subscription credentials.
     await store.flush();
     const cloudStore = await SettingsStore.open({
