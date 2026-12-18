@@ -144,8 +144,14 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // thread so they can be resumed.
     const runtime = ctx.runtime(projectId, threadId);
     const custom = resolveSubagentModel(settings, store.thread(threadId));
-    const {model, modelName, providerOptions, modelHarness, contextWindow} =
-      custom ?? runtime;
+    const {
+      model,
+      modelName,
+      effort,
+      providerOptions,
+      modelHarness,
+      contextWindow,
+    } = custom ?? runtime;
 
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
@@ -173,6 +179,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const subagents = agentTools({
       model,
       modelName,
+      effort,
       providerOptions,
       modelHarness,
       contextWindow,
@@ -233,6 +240,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       subagents: {
         model,
         modelName,
+        effort,
         providerOptions,
         modelHarness,
         contextWindow,

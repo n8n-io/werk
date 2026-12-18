@@ -336,6 +336,7 @@ export function resolveSubagentModel(
     return {
       model,
       modelName: config.name,
+      effort,
       providerOptions,
       modelHarness,
       contextWindow: subagentWindow(settings, thread, config),
@@ -401,6 +402,7 @@ export function resolveRequestedSubagentModel(
   return {
     model,
     modelName: choice.model.name,
+    effort: threadEffort(connected, choice.effort),
     providerOptions,
     modelHarness,
     contextWindow:

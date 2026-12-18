@@ -326,3 +326,80 @@ test('non-zero exit codes on run_command and run_script keep subagent credit', a
 
   assert.deepEqual(t.trailers()?.assistedLabels, []);
 });
+
+test('truncated run_script traces still clear credit when the full code commits', async () => {
+  const t = tracker();
+  const source = t.noteSource();
+
+  // 64 recorded steps (trace cap reached) with commit happening afterward in code.
+  t.recordSubagent('Helper');
+  const sixtyFour = Array.from({length: 64}, (_, i) => ({
+    tool: 'read_file',
+    subject: `file-${i}.ts`,
+    status: 'ok' as const,
+  }));
+
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_script',
+        input: {code: "await sh('git commit -m fix')"},
+        ok: true,
+        meta: {scriptSteps: sixtyFour},
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, []);
+
+  // Clipped subject (>256 chars) where 'commit' was after the truncation point.
+  t.recordSubagent('Helper');
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_script',
+        input: {code: "await sh('git add long-path && git commit -m fix')"},
+        ok: true,
+        meta: {
+          scriptSteps: [
+            {
+              tool: 'run_command',
+              subject: 'git add ' + 'a/'.repeat(130) + '…',
+              status: 'ok',
+              exitCode: 0,
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, []);
+
+  // Clipped subject that failed still keeps credit.
+  t.recordSubagent('Helper');
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_script',
+        input: {code: "await sh('git commit -m " + 'x'.repeat(260) + "')"},
+        ok: true,
+        meta: {
+          scriptSteps: [
+            {
+              tool: 'run_command',
+              subject: 'git commit -m ' + 'x'.repeat(240) + '…',
+              status: 'error',
+              exitCode: 1,
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
+});

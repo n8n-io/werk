@@ -185,6 +185,8 @@ export interface SubagentModelRequest {
 export interface SubagentModel {
   model: LanguageModel;
   modelName: string;
+  /** Resolved reasoning effort for this subagent, when known from model config. */
+  effort?: string | null;
   providerOptions?: ProviderOptions;
   modelHarness?: ModelHarness;
   /** Its context window in tokens. */
@@ -196,6 +198,8 @@ export interface AgentToolsOptions {
   model?: LanguageModel;
   /** `model`'s name as people know it, e.g. "Claude Sonnet 4.5", for showing which model a subagent ran on. */
   modelName?: string;
+  /** Resolved reasoning effort for the default subagent model, when known from model config. */
+  effort?: string | null;
   providerOptions?: ProviderOptions;
   /** `model`'s harness, from `resolveModel`. */
   modelHarness?: ModelHarness;
@@ -635,10 +639,13 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
 
         opts.onFinish?.({
           modelName: runOn ? runOn.modelName : (opts.modelName ?? ''),
-          effort: subagentEffort(
-            runOn ? runOn.providerOptions : opts.providerOptions,
-            request?.effort,
-          ),
+          effort: runOn
+            ? runOn.effort !== undefined
+              ? runOn.effort
+              : subagentEffort(runOn.providerOptions, request?.effort)
+            : opts.effort !== undefined
+              ? opts.effort
+              : subagentEffort(opts.providerOptions, request?.effort),
         });
 
         if (!match) return result;

@@ -142,18 +142,30 @@ export class CommitAttributionTracker {
 
             if (call.tool === 'run_script') {
               const steps = call.meta?.scriptSteps;
+              const code = inputString(call.input, 'code');
 
               if (steps?.length) {
-                return steps.some(
-                  step =>
-                    step.tool === 'run_command' &&
-                    step.status !== 'error' &&
-                    (step.exitCode === undefined || step.exitCode === 0) &&
-                    GIT_COMMIT.test(step.subject),
-                );
-              }
+                const stepOk = (step: (typeof steps)[number]) =>
+                  step.tool === 'run_command' &&
+                  step.status !== 'error' &&
+                  (step.exitCode === undefined || step.exitCode === 0);
 
-              const code = inputString(call.input, 'code');
+                if (
+                  steps.some(
+                    step => stepOk(step) && GIT_COMMIT.test(step.subject),
+                  )
+                ) {
+                  return true;
+                }
+
+                // run_script caps traces at 64 steps and clips subjects at 256 chars with '…'.
+                const hasUnrecordedSteps = steps.length >= 64;
+                const hasClippedRun = steps.some(
+                  step => stepOk(step) && step.subject.endsWith('…'),
+                );
+
+                if (!hasUnrecordedSteps && !hasClippedRun) return false;
+              }
 
               return code !== undefined && GIT_COMMIT.test(code);
             }
