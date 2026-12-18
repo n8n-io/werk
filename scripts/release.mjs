@@ -17,7 +17,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-const releasesRepo = 'riqwan/loop-releases';
+const releasesRepo = 'n8n-io/loop-releases';
 const notaryProfile = process.env.APPLE_KEYCHAIN_PROFILE || 'rokura-notary';
 
 const args = process.argv.slice(2);
