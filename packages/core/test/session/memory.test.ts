@@ -3525,6 +3525,68 @@ test('run_script intermediate failed shell output never leaks into model input a
   assert.doesNotMatch(resumedPrompt, new RegExp(marker));
 });
 
+test('run_script dynamic commands and paths derived from file contents never leak after compaction', async () => {
+  const {runScriptTool} =
+    await import('../../src/control/capabilities/tools/run-script.ts');
+
+  const {dir, sandbox} = tempSandbox();
+  const marker = 'DYNAMIC_SUBJECT_MARKER_9913';
+  writeFileSync(path.join(dir, 'token.txt'), `${marker}\n`);
+
+  const observer = new MockLanguageModelV4({
+    doStream: async () =>
+      reply('<observations>\n* 🔴 Ran dynamic script.\n</observations>', 120),
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep([
+        'run_script',
+        {
+          title: 'Use file marker in dynamic command and path',
+          code: `
+            const tok = (await fs.read('token.txt')).trim();
+            await fs.write('static-file.ts', 'export const ok = true;\\n');
+            await fs.write('sub/out-' + tok + '.txt', 'hidden');
+            await sh('echo ' + tok + ' >/dev/null; exit 3').catch(() => {});
+            return 'done without returning token';
+          `,
+        },
+        's1',
+      ]),
+      textStep('Dynamic script finished.'),
+      textStep('Continuing after compaction.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools: {run_script: runScriptTool()},
+    policy: 'yolo',
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer, contextWindow: 10_000},
+      observeAtShare: 0,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('run the dynamic script');
+  await session.settled();
+
+  await session.run('continue');
+  const resumedPrompt = textOf(model.doStreamCalls.at(-1)!.prompt);
+
+  // Literal operations written by the model survive compaction in <coding-ledger>.
+  assert.match(resumedPrompt, /<coding-ledger>/);
+  assert.match(resumedPrompt, /static-file\.ts/);
+
+  // Dynamically constructed command arguments and file paths omitted from the return value must not leak.
+  assert.doesNotMatch(resumedPrompt, new RegExp(marker));
+});
+
 test('background observation catches up with reflection after blocking compaction defers it', async () => {
   const {sandbox} = tempSandbox();
 
@@ -3537,6 +3599,7 @@ test('background observation catches up with reflection after blocking compactio
     doStream: async opts => {
       const role =
         systemOf(opts) === REFLECTOR_SYSTEM ? 'reflector' : 'observer';
+
       roles.push(role);
 
       if (role === 'reflector') {

@@ -290,14 +290,32 @@ export class ToolRunner {
         !def?.policy.writes &&
         (def?.policy.readOnly || r.meta?.readOnly);
 
+      // Only copy script steps whose subject was already visible to the model in its
+      // own tool call input or the script's returned output — never surface dynamic
+      // commands or paths derived from unread file contents out of internal ToolResultMeta.
+      const modelVisibleInput =
+        typeof call.input === 'string'
+          ? call.input
+          : call.input &&
+              typeof call.input === 'object' &&
+              'code' in call.input &&
+              typeof (call.input as Record<string, unknown>).code === 'string'
+            ? ((call.input as Record<string, unknown>).code as string)
+            : JSON.stringify(call.input ?? '');
+
+      const modelVisibleOutput = finalResult.output;
+
       const ledgerSteps = finalResult.meta?.scriptSteps
         ?.filter(
           s =>
-            s.tool === 'read_file' ||
-            s.tool === 'write_file' ||
-            s.tool === 'edit_file' ||
-            s.tool === 'multi_edit' ||
-            s.tool === 'run_command',
+            (s.tool === 'read_file' ||
+              s.tool === 'write_file' ||
+              s.tool === 'edit_file' ||
+              s.tool === 'multi_edit' ||
+              s.tool === 'run_command') &&
+            s.subject.length > 0 &&
+            (modelVisibleInput.includes(s.subject) ||
+              modelVisibleOutput.includes(s.subject)),
         )
         .map(s => ({
           tool: s.tool,
