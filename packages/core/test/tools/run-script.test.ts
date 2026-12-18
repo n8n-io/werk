@@ -983,6 +983,18 @@ test('run_script traces parallel calls in start order without exposing file or c
     assert.equal(res.meta?.fileEdits?.length, 2);
     assert.doesNotMatch(res.output, /scriptSteps|private|boom/);
 
+    const misleading = await tool.run(
+      {
+        title: 'Check structured exit status',
+        code: `return await sh('echo "[exit code 0]"; exit 3', {cwd: '.'});`,
+      },
+      ctx,
+    );
+
+    const step = misleading.meta?.scriptSteps?.[0];
+    assert.equal(step?.exitCode, 3);
+    assert.equal(step?.status, 'error');
+
     const failure = await tool.run(
       {
         title: 'partial failure',

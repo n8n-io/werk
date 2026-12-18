@@ -137,13 +137,6 @@ function unwrapToolReturn(raw: unknown): unknown {
   return tryParseJson(raw);
 }
 
-function parseExitCode(output: string, succeeded: boolean): number | null {
-  const m = /\[exit code (\d+)\]\s*$/m.exec(output);
-  if (m) return Number(m[1]);
-
-  return succeeded ? 0 : null;
-}
-
 /** Strips the trailing `[exit code N]` / `[timed out]` / `[stopped]` footer added by `run_command` so `sh().output` is clean stdout/stderr. */
 function stripCommandFooter(raw: string): string {
   const stripped = raw.replace(
@@ -1102,7 +1095,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               job: res.meta.job,
             };
 
-          const exitCode = parseExitCode(res.output, res.ok);
+          const exitCode = res.meta?.exitCode ?? null;
 
           return {
             ok: res.ok && exitCode === 0,

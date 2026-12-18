@@ -269,6 +269,9 @@ export class ToolRunner {
         ok: finalResult.ok,
         summary: finalResult.summary,
         output,
+        ...(finalResult.meta?.exitCode !== undefined && {
+          exitCode: finalResult.meta.exitCode,
+        }),
         ...(finalResult.meta?.fileEdits?.length
           ? {fileEdits: finalResult.meta.fileEdits}
           : {}),

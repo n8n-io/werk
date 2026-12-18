@@ -636,6 +636,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     callId: z.string(),
     ok: z.boolean(),
     summary: z.string(),
+    /** Exit status of a completed foreground command, independent of tool success. */
+    exitCode: z.number().int().optional(),
     /** The result the model saw, possibly truncated. Absent when the tool never ran. */
     output: z.string().optional(),
     /** File edits made inside a compound tool such as `run_script` or `spawn_agent`, in order. */
