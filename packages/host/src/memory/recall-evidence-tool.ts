@@ -15,12 +15,183 @@ import {runMemorySql, type MemorySqlOptions} from './memory-sql-tool';
  */
 
 export interface RecallEvidenceOptions extends MemorySqlOptions {
-  /** Default character budget for the returned evidence pack (default 14,000). */
+  /** Default character budget for the returned evidence pack (default 18,000). */
   maxChars?: number;
 }
 
-const DEFAULT_MAX_CHARS = 14_000;
+const DEFAULT_MAX_CHARS = 18_000;
 const MAX_QUERIES = 5;
+const MAX_EXCERPT_CHARS = 1_100;
+const FETCH_BODY_CHARS = 6_000;
+
+const STOP_WORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'that',
+  'this',
+  'have',
+  'what',
+  'when',
+  'where',
+  'which',
+  'about',
+  'into',
+  'your',
+  'were',
+  'been',
+  'will',
+  'would',
+  'could',
+  'should',
+  'there',
+  'their',
+  'them',
+  'then',
+  'than',
+]);
+
+/**
+ * Extracts a compact, query-centered excerpt from a potentially long message body so
+ * tables, numbers, or code blocks later in the message are not lost to prefix clipping.
+ */
+export function extractQueryCenteredExcerpt(
+  body: string,
+  queries: readonly string[],
+  maxChars = MAX_EXCERPT_CHARS,
+): string {
+  const clean = body.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+
+  const terms = [
+    ...new Set(
+      queries
+        .flatMap(q => q.toLowerCase().split(/[^a-z0-9_./-]+/))
+        .filter(t => t.length >= 3 && !STOP_WORDS.has(t)),
+    ),
+  ];
+
+  if (terms.length === 0) return `${clean.slice(0, maxChars - 1)}…`;
+
+  const lower = clean.toLowerCase();
+  const hitPositions: number[] = [];
+
+  for (const term of terms) {
+    let idx = lower.indexOf(term);
+    let count = 0;
+
+    while (idx !== -1 && count < 6) {
+      hitPositions.push(idx);
+      idx = lower.indexOf(term, idx + term.length);
+      count++;
+    }
+  }
+
+  if (hitPositions.length === 0) return `${clean.slice(0, maxChars - 1)}…`;
+
+  hitPositions.sort((a, b) => a - b);
+
+  const leadChars = 200;
+  const windowSize = Math.max(300, maxChars - leadChars - 10);
+  let bestStart = hitPositions[0]!;
+  let bestCount = 0;
+  let right = 0;
+
+  for (let left = 0; left < hitPositions.length; left++) {
+    const startPos = hitPositions[left]!;
+
+    while (
+      right < hitPositions.length &&
+      hitPositions[right]! - startPos <= windowSize
+    ) {
+      right++;
+    }
+
+    const count = right - left;
+
+    if (count > bestCount) {
+      bestCount = count;
+      bestStart = startPos;
+    }
+  }
+
+  if (bestStart < leadChars + 120) {
+    return `${clean.slice(0, maxChars - 1)}…`;
+  }
+
+  const winStart = Math.max(
+    leadChars,
+    bestStart - Math.floor(windowSize * 0.25),
+  );
+
+  const winEnd = Math.min(clean.length, winStart + windowSize);
+  const prefix = clean.slice(0, leadChars).trimEnd();
+  const middle = clean.slice(winStart, winEnd).trim();
+  const suffix = winEnd < clean.length ? '…' : '';
+
+  return `${prefix} … ${middle}${suffix}`;
+}
+
+/**
+ * Selects up to `limit` events while ensuring coverage across containers (threads/sessions)
+ * instead of letting one chatty thread crowd out the rest of the timeline.
+ */
+export function selectDiverseEvents<
+  T extends {
+    id: string;
+    container_id: string;
+    occurred_at: number;
+    seq: number | null;
+  },
+>(
+  sorted: readonly T[],
+  limit: number,
+  intent: 'lookup' | 'timeline' | 'summary' | 'update_check' | undefined,
+): T[] {
+  if (sorted.length <= limit) return [...sorted];
+
+  const isChronological = intent === 'timeline' || intent === 'summary';
+  const maxPerContainer = isChronological ? 2 : 3;
+
+  const primary: T[] = [];
+  const overflow: T[] = [];
+  const perContainer = new Map<string, number>();
+
+  for (const row of sorted) {
+    const count = perContainer.get(row.container_id) ?? 0;
+
+    if (count < maxPerContainer) {
+      perContainer.set(row.container_id, count + 1);
+      primary.push(row);
+    } else {
+      overflow.push(row);
+    }
+  }
+
+  if (isChronological && primary.length > limit) {
+    // Stratified sampling across the chronological span so early, middle, and late sessions all appear.
+    const chrono = [...primary].sort(
+      (a, b) => a.occurred_at - b.occurred_at || (a.seq ?? 0) - (b.seq ?? 0),
+    );
+
+    const sampled: T[] = [];
+    const step = (chrono.length - 1) / Math.max(1, limit - 1);
+
+    for (let i = 0; i < limit; i++) {
+      sampled.push(chrono[Math.round(i * step)]!);
+    }
+
+    return sampled;
+  }
+
+  if (primary.length >= limit) {
+    return primary.slice(0, limit);
+  }
+
+  return [...primary, ...overflow.slice(0, limit - primary.length)];
+}
 
 function sqlQuote(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
@@ -96,7 +267,7 @@ export async function compileRecallEvidence(
   const eventPromises = queries.map(q =>
     runMemorySql(
       opts,
-      `select id, source_type, container_id, turn_num, seq, role, title, left(body, 900) as body, occurred_at, occurred_iso
+      `select id, source_type, container_id, turn_num, seq, role, title, left(body, ${FETCH_BODY_CHARS}) as body, occurred_at, occurred_iso
        from search_events(${sqlQuote(q)}, ${sourceSql}, ${sinceSql}, ${untilSql}, ${perQueryLimit})`,
     ).then(res => ({query: q, rows: res.rows})),
   );
@@ -153,6 +324,30 @@ export async function compileRecallEvidence(
     summaryPromise,
   ]);
 
+  // Zero-LLM fallback: when summaries/timeline are requested and no session_summary rows exist,
+  // fetch a compact chronological thread index (1 line per thread) so broad queries see the full arc.
+  let threadIndexRows: Record<string, unknown>[] = [];
+
+  if (wantSummaries && summaryResult.rows.length === 0) {
+    const indexRes = await runMemorySql(
+      opts,
+      `select container_id,
+              max(title) as title,
+              min(occurred_iso) as first_iso,
+              max(occurred_iso) as last_iso,
+              max(turn_num) as turns
+       from events
+       where source_type = 'thread'
+         ${sinceMs !== null ? `and occurred_at >= ${sinceMs}` : ''}
+         ${untilMs !== null ? `and occurred_at <= ${untilMs}` : ''}
+       group by container_id
+       order by min(occurred_at) asc
+       limit 40`,
+    ).catch(() => ({rows: [] as Record<string, unknown>[]}));
+
+    threadIndexRows = indexRes.rows;
+  }
+
   // Merge and deduplicate event rows across queries, boosting rows matched by multiple phrasings.
   const byId = new Map<string, EvidenceRow>();
 
@@ -206,10 +401,8 @@ export async function compileRecallEvidence(
     );
   }
 
-  const topEvents = merged.slice(
-    0,
-    Math.min(30, Math.max(10, input.limit ?? 18)),
-  );
+  const targetLimit = Math.min(30, Math.max(10, input.limit ?? 18));
+  const topEvents = selectDiverseEvents(merged, targetLimit, input.intent);
 
   // Optional 1-hop context expansion for top 3 thread hits (±1 turn window)
   const expandedSnippets = new Map<string, string>();
@@ -225,7 +418,7 @@ export async function compileRecallEvidence(
         const hi = (h.turn_num ?? 1) + 1;
         const win = await runMemorySql(
           opts,
-          `select turn_num, role, left(body, 600) as body
+          `select turn_num, role, left(body, ${FETCH_BODY_CHARS}) as body
            from events
            where source_type = 'thread'
              and container_id = ${sqlQuote(h.container_id)}
@@ -240,7 +433,7 @@ export async function compileRecallEvidence(
             win.rows
               .map(
                 r =>
-                  `  [t${r.turn_num} ${r.role}] ${String(r.body ?? '').replace(/\s+/g, ' ')}`,
+                  `  [t${r.turn_num} ${r.role}] ${extractQueryCenteredExcerpt(String(r.body ?? ''), queries, 750)}`,
               )
               .join('\n'),
           );
@@ -290,6 +483,15 @@ export async function compileRecallEvidence(
     pushSection(
       `## Session Summaries (${summaryResult.rows.length})\n${sumLines.join('\n')}`,
     );
+  } else if (threadIndexRows.length > 0) {
+    const idxLines = threadIndexRows.map(
+      r =>
+        `- [${r.first_iso} .. ${r.last_iso} | ${r.container_id} | ${r.turns ?? '?'} turns] ${r.title ?? '(untitled)'}`,
+    );
+
+    pushSection(
+      `## Chronological Thread Index (${threadIndexRows.length})\n${idxLines.join('\n')}`,
+    );
   }
 
   if (topEvents.length > 0) {
@@ -299,7 +501,12 @@ export async function compileRecallEvidence(
           ? `${e.container_id} turn ${e.turn_num}${e.role ? ` (${e.role})` : ''}`
           : `${e.source_type}:${e.container_id}`;
 
-      const header = `- [${e.occurred_iso} | ${loc}${e.title ? ` | ${e.title}` : ''}] ${e.body.replace(/\s+/g, ' ')}`;
+      const excerpt = extractQueryCenteredExcerpt(
+        e.body,
+        e.matchedQueries.length > 0 ? e.matchedQueries : queries,
+      );
+
+      const header = `- [${e.occurred_iso} | ${loc}${e.title ? ` | ${e.title}` : ''}] ${excerpt}`;
       const ctx = expandedSnippets.get(e.id);
 
       return ctx ? `${header}\n${ctx}` : header;
