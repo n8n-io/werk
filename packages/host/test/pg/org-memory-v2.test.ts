@@ -670,4 +670,126 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  it('stores per-message occurred_at across saves/rewrites/patches and enforces until + exclusions in search_events', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-org-mem-m14-'));
+    const {storage} = await openStorage(dir, true);
+
+    try {
+      const pgStorage = storage as unknown as {
+        sql: import('../../src/data/pg/sql').Sql;
+        accountId: string;
+      };
+
+      const jan1 = Date.UTC(2026, 0, 1, 10, 0, 0);
+      const mar1 = Date.UTC(2026, 2, 1, 10, 0, 0);
+      const jun1 = Date.UTC(2026, 5, 1, 10, 0, 0);
+      const threadUpdated = Date.UTC(2026, 6, 1, 10, 0, 0);
+
+      await pgStorage.sql.query(
+        `insert into records (account_id, kind, id, rev, pos, data)
+         values ($1, 'threads', 't-multiday', 1, 1, $2::json),
+                ($1, 'threads', 't-legacy', 1, 2, $3::json)`,
+        [
+          pgStorage.accountId,
+          JSON.stringify({
+            id: 't-multiday',
+            title: 'Multi-day thread',
+            projectId: 'p1',
+            updatedAt: threadUpdated,
+            visibility: 'org',
+          }),
+          JSON.stringify({
+            id: 't-legacy',
+            title: 'Legacy null timestamp thread',
+            projectId: 'p1',
+            updatedAt: mar1,
+            visibility: 'org',
+          }),
+        ],
+      );
+
+      // 1. Legacy row with occurred_at IS NULL falls back to thread updatedAt in events view.
+      await pgStorage.sql.query(
+        `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+         values ($1, 't-legacy', 0, 'h-leg', '{"role":"user"}'::json, 'legacyfallbacktoken alpha beta', 1, null)`,
+        [pgStorage.accountId],
+      );
+
+      const sqlOpts = {
+        sql: pgStorage.sql,
+        accountId: pgStorage.accountId,
+        visibilities: ['org'] as const,
+      };
+
+      const legacyRes = await runMemorySql(
+        sqlOpts,
+        "SELECT occurred_at FROM events WHERE container_id = 't-legacy'",
+      );
+
+      assert.equal(legacyRes.rows.length, 1);
+      assert.equal(Number(legacyRes.rows[0]!.occurred_at), mar1);
+
+      // 2. Multi-day thread with rokura.at marks gets per-message occurred_at on save + incremental append.
+      const day1History = [
+        {
+          role: 'user' as const,
+          content: 'januaryneedle alpha beta',
+          providerOptions: {rokura: {at: jan1}},
+        },
+        {role: 'assistant' as const, content: 'Noted januaryneedle.'},
+      ];
+
+      await storage.threadLog.write('t-multiday', {
+        events: [],
+        history: day1History,
+      });
+
+      const day2History = [
+        ...day1History,
+        {
+          role: 'user' as const,
+          content: 'juneneedle update',
+          providerOptions: {rokura: {at: jun1}},
+        },
+        {role: 'assistant' as const, content: 'Noted juneneedle.'},
+      ];
+
+      await storage.threadLog.write('t-multiday', {
+        events: [],
+        history: day2History,
+      });
+
+      const multiRows = await runMemorySql(
+        sqlOpts,
+        "SELECT turn_num, occurred_at, body FROM events WHERE container_id = 't-multiday' ORDER BY seq",
+      );
+
+      assert.equal(multiRows.rows.length, 4);
+      assert.equal(Number(multiRows.rows[0]!.occurred_at), jan1);
+      assert.equal(Number(multiRows.rows[1]!.occurred_at), jan1);
+      assert.equal(Number(multiRows.rows[2]!.occurred_at), jun1);
+      assert.equal(Number(multiRows.rows[3]!.occurred_at), jun1);
+
+      // 3. search_events with p_until_ms = mar1 still finds jan1 message even though thread updatedAt is jul1.
+      const untilHits = await runMemorySql(
+        sqlOpts,
+        `SELECT container_id, occurred_at FROM search_events('januaryneedle', 'thread', null, ${mar1}, 10)`,
+      );
+
+      assert.equal(untilHits.rows.length, 2);
+      assert.ok(untilHits.rows.every(r => Number(r.occurred_at) === jan1));
+
+      // 4. OR fallback must not turn excluded `-beta` into a required match when all `alpha` rows contain `beta`.
+      const excludedHits = await runMemorySql(
+        sqlOpts,
+        "SELECT id FROM search_events('alpha -beta', 'thread', null, null, 10)",
+      );
+
+      assert.equal(excludedHits.rows.length, 0);
+    } finally {
+      await storage.close();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });
