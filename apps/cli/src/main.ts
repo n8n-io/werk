@@ -64,6 +64,11 @@ function noticeOldSessions(dataDir: string, err: (text: string) => void): void {
   }
 }
 
+declare const __LOOP_VERSION__: string | undefined;
+
+/** The release this `loop` ships with, the desktop app's version, which scripts/build.mjs injects; `dev` from source. */
+const VERSION = typeof __LOOP_VERSION__ === 'string' ? __LOOP_VERSION__ : 'dev';
+
 /** Runs `loop` with `argv` (without node and the script); resolves to the exit code. */
 export async function main(
   argv: readonly string[],
@@ -90,6 +95,12 @@ export async function main(
 
   if (options.help) {
     out(HELP_TEXT);
+
+    return 0;
+  }
+
+  if (options.version) {
+    out(`${VERSION}\n`);
 
     return 0;
   }

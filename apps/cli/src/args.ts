@@ -43,6 +43,7 @@ function positiveInt(
 
 export interface CliOptions {
   help: boolean;
+  version: boolean;
   command: CliCommand;
   /** What follows the subcommand, e.g. `set model x` for `loop settings set model x`. */
   args: string[];
@@ -133,6 +134,7 @@ Options:
                               use --ephemeral or a fresh --data-dir to avoid saving it in the app
   --data-dir <dir>            Data folder (default: LOOP_DATA_DIR, else the app's)
   --local                     Keep data in the data folder even when signed in
+  --version                   Show the version
   -h, --help                  Show this help
 `;
 
@@ -148,6 +150,7 @@ export function parseCliArgs(
     allowNegative: true,
     options: {
       help: {type: 'boolean', short: 'h', default: false},
+      version: {type: 'boolean', default: false},
       prompt: {type: 'string', short: 'p'},
       cwd: {type: 'string'},
       model: {type: 'string'},
@@ -284,6 +287,7 @@ export function parseCliArgs(
 
   return {
     help: values.help,
+    version: values.version,
     command,
     args: sub ? rest : [],
     ...(prompt !== undefined && {prompt}),

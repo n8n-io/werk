@@ -1,5 +1,9 @@
 import {main} from './main.ts';
 
+// The app's launcher (apps/desktop/resources/bin/loop) runs `loop` with the app's binary as Node. Shells and tools
+// started from here mustn't inherit that, or every Electron app they open (VS Code, the app itself) starts as Node.
+delete process.env.ELECTRON_RUN_AS_NODE;
+
 // Host diagnostics (including memory observations) must not interleave with CLI output.
 console.info = console.error;
 console.log = console.error;
