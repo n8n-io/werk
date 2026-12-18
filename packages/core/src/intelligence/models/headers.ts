@@ -27,7 +27,8 @@ export function sessionIdForTags(tags: UsageTags = {}): string {
 
 /** Custom HTTP headers keyed by provider ID. */
 export const PROVIDER_HEADERS: Record<string, ProviderHeaderBuilder> = {
-  [BIFROST_PROVIDER_ID]: ctx => (ctx.apiKey ? {'x-bf-vk': ctx.apiKey} : {}),
+  [BIFROST_PROVIDER_ID]: (ctx): Record<string, string> =>
+    ctx.apiKey ? {'x-bf-vk': ctx.apiKey} : {},
   [OPENCODE_GO_PROVIDER_ID]: ctx => ({
     'x-opencode-session': ctx.sessionId,
     'user-agent': LOOP_USER_AGENT,
