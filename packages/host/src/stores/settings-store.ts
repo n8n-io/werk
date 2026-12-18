@@ -182,6 +182,8 @@ interface StoredSettings {
   autoPullDefaultBranch?: boolean;
   /** The empty composer offers the agent's guess at the next message after a finished turn; on when absent. */
   promptSuggestions?: boolean;
+  /** End git commit messages with Co-Authored-By and Assisted-By trailers for the model and subagents that wrote them; off when absent. */
+  commitAttribution?: boolean;
   /** Patterns of ignored files new worktrees copy, in every project; `DEFAULT_WORKTREE_COPY` when absent. */
   worktreeCopy?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
@@ -613,6 +615,10 @@ export class SettingsStore {
     return this.data.promptSuggestions ?? true;
   }
 
+  get commitAttribution(): boolean {
+    return this.data.commitAttribution ?? false;
+  }
+
   get worktreeCopy(): readonly string[] {
     return this.data.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
   }
@@ -1006,6 +1012,8 @@ export class SettingsStore {
       this.data.autoPullDefaultBranch = u.autoPullDefaultBranch;
     if (u.promptSuggestions !== undefined)
       this.data.promptSuggestions = u.promptSuggestions;
+    if (u.commitAttribution !== undefined)
+      this.data.commitAttribution = u.commitAttribution;
     if (u.worktreeCopy !== undefined)
       this.data.worktreeCopy = u.worktreeCopy
         .map(p => p.trim())
@@ -2128,6 +2136,7 @@ export class SettingsStore {
       startThreadsIn: this.startThreadsIn,
       autoPullDefaultBranch: this.autoPullDefaultBranch,
       promptSuggestions: this.promptSuggestions,
+      commitAttribution: this.commitAttribution,
       worktreeCopy: [...this.worktreeCopy],
       archiveRetentionDays: this.archiveRetentionDays,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,

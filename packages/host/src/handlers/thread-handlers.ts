@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {basename} from 'node:path';
 
 import {
+  appendCommitTrailers,
   generateThreadTitle,
   minimalReasoning,
   resolveModel,
@@ -1023,7 +1024,19 @@ export function threadHandlers(
     },
 
     async commitStaged(at, message) {
-      return threadGit(at).commitStaged(message);
+      if (typeof at !== 'string') return threadGit(at).commitStaged(message);
+      const tracker = ctx.commitAttributionFor(at);
+      const trailers = tracker.trailers();
+      const finalMessage = trailers
+        ? appendCommitTrailers(
+            message,
+            trailers.selfLabel,
+            trailers.assistedLabels,
+          )
+        : message;
+
+      await threadGit(at).commitStaged(finalMessage);
+      tracker.clear();
     },
 
     async getFileDiff(at, path, stage, base) {

@@ -176,6 +176,7 @@ function memoryHost() {
     startThreadsIn: 'checkout',
     autoPullDefaultBranch: false,
     promptSuggestions: true,
+    commitAttribution: false,
     worktreeCopy: ['.env*'],
     featureFlags: {
       cloud: false,

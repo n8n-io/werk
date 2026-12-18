@@ -229,6 +229,8 @@ export interface AgentToolsOptions {
   timeoutMs?: number;
   /** Called when a subagent actually starts running (not for cached reports). */
   onSpawn?: (info: {customModel: boolean}) => void;
+  /** Called after a subagent finishes running (not for cached reports), with the model and effort it actually ran on. */
+  onFinish?: (info: {modelName: string; effort?: string | null}) => void;
   /** When true and the subagent has connected service namespaces, attach `run_script` for batching calls. */
   scriptMode?: boolean;
 }
@@ -631,6 +633,14 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
           report,
         );
 
+        opts.onFinish?.({
+          modelName: runOn ? runOn.modelName : (opts.modelName ?? ''),
+          effort: subagentEffort(
+            runOn?.providerOptions ?? opts.providerOptions,
+            request?.effort,
+          ),
+        });
+
         if (!match) return result;
 
         return {
@@ -682,6 +692,41 @@ const MODEL_INPUTS = {
       "A cap on its context window in tokens, up to the model's window. Only when the user asked for one; the thread's when absent",
     ),
 };
+
+/** The effort a subagent ran at, read from its provider options (or what it was asked for): the levels the
+ * harnesses pass through, under each provider's own field name. Absent when the model reasons no other way. */
+function subagentEffort(
+  providerOptions: ProviderOptions | undefined,
+  requested?: string,
+): string | null {
+  if (requested) return requested;
+  if (!providerOptions) return null;
+
+  const options = providerOptions as Record<string, unknown>;
+
+  const nested = (name: string): Record<string, unknown> | undefined => {
+    const value = options[name];
+
+    return value && typeof value === 'object'
+      ? (value as Record<string, unknown>)
+      : undefined;
+  };
+
+  const level = (value: unknown): string | undefined =>
+    typeof value === 'string' && value ? value : undefined;
+
+  return (
+    level(nested('openai')?.reasoningEffort) ??
+    level(nested('openai-compatible')?.reasoningEffort) ??
+    level(nested('anthropic')?.effort) ??
+    level(
+      nested('google')?.thinkingConfig &&
+        (nested('google')?.thinkingConfig as Record<string, unknown>)
+          ?.thinkingLevel,
+    ) ??
+    null
+  );
+}
 
 /** What a call asked to run on, or undefined to run as the thread's subagents do. */
 function modelRequest(input: {

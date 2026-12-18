@@ -300,6 +300,8 @@ export const SettingsView = z.object({
    * the box. Each guess is one extra request to the small model. On by default.
    */
   promptSuggestions: z.boolean(),
+  /** End git commit messages with Co-Authored-By and Assisted-By trailers for the model and subagents that wrote them. Off by default. */
+  commitAttribution: z.boolean(),
   /**
    * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
    * checkout, in every project; a project can add to them or replace them.
