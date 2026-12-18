@@ -135,6 +135,7 @@ describe('coding-ledger deterministic reducer', () => {
       ledger.readOnlyFiles[0]!.path,
       'packages/host/src/memory/thread-search.ts',
     );
+
     assert.equal(ledger.readOnlyFiles[0]!.lastLineRange, 'L1-80');
 
     assert.equal(ledger.commands.length, 2);
@@ -151,6 +152,7 @@ describe('coding-ledger deterministic reducer', () => {
       rendered,
       /packages\/host\/src\/data\/pg\/migrations\.ts.*edited x1/,
     );
+
     assert.match(rendered, /coding-ledger\.ts.*created/);
     assert.match(rendered, /FAIL \(exit 1\)/);
   });
@@ -162,5 +164,186 @@ describe('coding-ledger deterministic reducer', () => {
     ]);
 
     assert.equal(renderCodingLedger(ledger), undefined);
+  });
+
+  it('ignores execution-denied, not-run, cancelled, and interrupted calls', () => {
+    const history: ModelMessage[] = [
+      toolCallMsg([
+        {
+          toolCallId: 'd1',
+          toolName: 'write_file',
+          input: {path: 'denied.ts', content: 'x'},
+        },
+        {
+          toolCallId: 'd2',
+          toolName: 'edit_file',
+          input: {path: 'not-run.ts', old_string: 'a', new_string: 'b'},
+        },
+        {
+          toolCallId: 'd3',
+          toolName: 'edit_file',
+          input: {path: 'cancelled.ts', old_string: 'a', new_string: 'b'},
+        },
+        {
+          toolCallId: 'd4',
+          toolName: 'run_command',
+          input: {command: 'pnpm test'},
+        },
+      ]),
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'd1',
+            toolName: 'write_file',
+            output: {type: 'execution-denied', reason: 'User declined'},
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'd2',
+            toolName: 'edit_file',
+            output: {
+              type: 'text',
+              value: 'Not run: n8n Loop stopped before this call ran.',
+            },
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'd3',
+            toolName: 'edit_file',
+            output: {
+              type: 'text',
+              value: 'Cancelled: the user stopped the agent.',
+            },
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'd4',
+            toolName: 'run_command',
+            output: {
+              type: 'text',
+              value:
+                'Interrupted: n8n Loop stopped while this call was running.',
+            },
+          },
+        ],
+      },
+    ];
+
+    const ledger = reduceCodingLedger(history);
+    assert.equal(ledger.modifiedFiles.length, 0);
+    assert.equal(ledger.commands.length, 0);
+    assert.equal(renderCodingLedger(ledger), undefined);
+  });
+
+  it('classifies timed-out, stopped, and backgrounded commands without marking them ok', () => {
+    const history: ModelMessage[] = [
+      toolCallMsg([
+        {toolCallId: 'c1', toolName: 'run_command', input: {command: 'cmd-to'}},
+        {
+          toolCallId: 'c2',
+          toolName: 'run_command',
+          input: {command: 'cmd-stop'},
+        },
+        {toolCallId: 'c3', toolName: 'run_command', input: {command: 'cmd-bg'}},
+      ]),
+      toolResultMsg([
+        {
+          toolCallId: 'c1',
+          toolName: 'run_command',
+          value: 'running tests...\n[timed out]',
+        },
+        {
+          toolCallId: 'c2',
+          toolName: 'run_command',
+          value: 'partial output\n[stopped]',
+        },
+        {
+          toolCallId: 'c3',
+          toolName: 'run_command',
+          value: 'Server started and running in the background (job_123)',
+        },
+      ]),
+    ];
+
+    const ledger = reduceCodingLedger(history);
+    assert.deepEqual(
+      ledger.commands.map(c => [c.command, c.status, c.ok]),
+      [
+        ['cmd-to', 'timed_out', false],
+        ['cmd-stop', 'stopped', false],
+        ['cmd-bg', 'running', false],
+      ],
+    );
+
+    const rendered = renderCodingLedger(ledger) ?? '';
+    assert.match(rendered, /cmd-to.*-> TIMED OUT/);
+    assert.match(rendered, /cmd-stop.*-> STOPPED/);
+    assert.match(rendered, /cmd-bg.*-> RUNNING/);
+  });
+
+  it('records nested file and shell operations from run_script scriptSteps', () => {
+    const history: ModelMessage[] = [
+      toolCallMsg([
+        {
+          toolCallId: 's1',
+          toolName: 'run_script',
+          input: {title: 'Edit and test', code: '...'},
+        },
+      ]),
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 's1',
+            toolName: 'run_script',
+            output: {type: 'text', value: '{"result": true}'},
+            providerOptions: {
+              rokura: {
+                scriptSteps: [
+                  {tool: 'read_file', subject: 'src/a.ts', status: 'ok'},
+                  {tool: 'edit_file', subject: 'src/b.ts', status: 'ok'},
+                  {tool: 'write_file', subject: 'src/c.ts', status: 'error'},
+                  {
+                    tool: 'run_command',
+                    subject: 'pnpm test',
+                    status: 'ok',
+                    exitCode: 0,
+                  },
+                  {
+                    tool: 'run_command',
+                    subject: 'pnpm lint',
+                    status: 'error',
+                    exitCode: 2,
+                    output: 'Error: unused var',
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    ];
+
+    const ledger = reduceCodingLedger(history);
+    assert.deepEqual(
+      ledger.readOnlyFiles.map(f => f.path),
+      ['src/a.ts'],
+    );
+
+    assert.deepEqual(
+      ledger.modifiedFiles.map(f => [f.path, f.action]),
+      [['src/b.ts', 'edited']],
+    );
+
+    assert.deepEqual(
+      ledger.commands.map(c => [c.command, c.status, c.exitCode]),
+      [
+        ['pnpm test', 'ok', 0],
+        ['pnpm lint', 'fail', 2],
+      ],
+    );
   });
 });

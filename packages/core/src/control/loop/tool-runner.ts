@@ -283,14 +283,39 @@ export class ToolRunner {
       );
 
       // Save the decision with this result. The tool catalog can change between turns.
-      if (
+      const isReadOnly =
         r.ok &&
         !r.images?.length &&
         !r.meta?.fileEdits?.length &&
         !def?.policy.writes &&
-        (def?.policy.readOnly || r.meta?.readOnly)
-      ) {
-        result.part.providerOptions = {rokura: {readOnly: true}};
+        (def?.policy.readOnly || r.meta?.readOnly);
+
+      const ledgerSteps = finalResult.meta?.scriptSteps
+        ?.filter(
+          s =>
+            s.tool === 'read_file' ||
+            s.tool === 'write_file' ||
+            s.tool === 'edit_file' ||
+            s.tool === 'multi_edit' ||
+            s.tool === 'run_command',
+        )
+        .map(s => ({
+          tool: s.tool,
+          subject: s.subject,
+          status: s.status,
+          ...(s.exitCode !== undefined ? {exitCode: s.exitCode} : {}),
+          ...(s.status === 'error' && s.output
+            ? {output: s.output.slice(0, 300)}
+            : {}),
+        }));
+
+      if (isReadOnly || ledgerSteps?.length) {
+        result.part.providerOptions = {
+          rokura: {
+            ...(isReadOnly ? {readOnly: true} : {}),
+            ...(ledgerSteps?.length ? {scriptSteps: ledgerSteps} : {}),
+          },
+        };
       }
 
       return result;

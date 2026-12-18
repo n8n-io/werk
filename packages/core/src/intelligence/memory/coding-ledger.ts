@@ -24,9 +24,17 @@ export interface LedgerFileEntry {
   lastLineRange?: string;
 }
 
+export type LedgerCommandStatus =
+  | 'ok'
+  | 'fail'
+  | 'timed_out'
+  | 'stopped'
+  | 'running';
+
 export interface LedgerCommandEntry {
   command: string;
   exitCode?: number;
+  status: LedgerCommandStatus;
   ok: boolean;
   runs: number;
   errorSnippet?: string;
@@ -58,6 +66,7 @@ const EDIT_TOOLS = new Set([
   'multiEdit',
   'patch_file',
 ]);
+
 const CMD_TOOLS = new Set(['run_command', 'runCommand', 'bash', 'shell']);
 
 interface PendingCall {
@@ -129,6 +138,149 @@ function touchOrder<K, V>(map: Map<K, V>, key: K, value: V): void {
   map.set(key, value);
 }
 
+interface RecordedScriptStep {
+  tool: string;
+  subject: string;
+  status: string;
+  exitCode?: number;
+  output?: string;
+}
+
+const ABORTED_OR_DENIED_PREFIX = /^(?:Not run|Cancelled|Interrupted):/;
+
+function isOutputOfType(output: unknown, type: string): boolean {
+  return Boolean(
+    output &&
+    typeof output === 'object' &&
+    'type' in output &&
+    (output as Record<string, unknown>).type === type,
+  );
+}
+
+function readScriptSteps(part: unknown): RecordedScriptStep[] {
+  if (!part || typeof part !== 'object') return [];
+  const providerOptions = (part as Record<string, unknown>).providerOptions;
+  if (!providerOptions || typeof providerOptions !== 'object') return [];
+  const rokura = (providerOptions as Record<string, unknown>).rokura;
+  if (!rokura || typeof rokura !== 'object') return [];
+  const raw = (rokura as Record<string, unknown>).scriptSteps;
+  if (!Array.isArray(raw)) return [];
+
+  const steps: RecordedScriptStep[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+
+    if (
+      typeof obj.tool === 'string' &&
+      typeof obj.subject === 'string' &&
+      typeof obj.status === 'string'
+    ) {
+      steps.push({
+        tool: obj.tool,
+        subject: obj.subject,
+        status: obj.status,
+        ...(typeof obj.exitCode === 'number' ? {exitCode: obj.exitCode} : {}),
+        ...(typeof obj.output === 'string' ? {output: obj.output} : {}),
+      });
+    }
+  }
+
+  return steps;
+}
+
+function classifyCommandStatus(
+  text: string,
+  exitCode: number | undefined,
+  isError: boolean,
+): LedgerCommandStatus {
+  if (!isError && exitCode === 0) return 'ok';
+  if (exitCode !== undefined && exitCode !== 0) return 'fail';
+  if (/\[timed out\]/i.test(text)) return 'timed_out';
+  if (/\[stopped\]/i.test(text)) return 'stopped';
+  if (/running in the background/i.test(text)) return 'running';
+
+  return 'fail';
+}
+
+function recordFileRead(
+  files: Map<string, LedgerFileEntry>,
+  path: string,
+  range?: string,
+): void {
+  const prev = files.get(path);
+  const resolvedRange = range ?? prev?.lastLineRange;
+
+  touchOrder(files, path, {
+    path,
+    action:
+      prev?.action === 'edited' || prev?.action === 'created'
+        ? prev.action
+        : 'read',
+    edits: prev?.edits ?? 0,
+    reads: (prev?.reads ?? 0) + 1,
+    ...(resolvedRange ? {lastLineRange: resolvedRange} : {}),
+  });
+}
+
+function recordFileWrite(
+  files: Map<string, LedgerFileEntry>,
+  path: string,
+): void {
+  const prev = files.get(path);
+  touchOrder(files, path, {
+    path,
+    action: prev ? 'edited' : 'created',
+    edits: (prev?.edits ?? 0) + 1,
+    reads: prev?.reads ?? 0,
+  });
+}
+
+function recordFileEdit(
+  files: Map<string, LedgerFileEntry>,
+  path: string,
+): void {
+  const prev = files.get(path);
+  touchOrder(files, path, {
+    path,
+    action: prev?.action === 'created' ? 'created' : 'edited',
+    edits: (prev?.edits ?? 0) + 1,
+    reads: prev?.reads ?? 0,
+  });
+}
+
+function recordCommand(
+  commands: Map<string, LedgerCommandEntry>,
+  rawCommand: string,
+  status: LedgerCommandStatus,
+  exitCode: number | undefined,
+  outputText: string,
+): void {
+  const rawCmd = rawCommand.replace(/\s+/g, ' ').trim();
+  if (!rawCmd) return;
+  const cmd =
+    rawCmd.length > MAX_CMD_CHARS
+      ? `${rawCmd.slice(0, MAX_CMD_CHARS)}…`
+      : rawCmd;
+
+  const ok = status === 'ok';
+  const prev = commands.get(cmd);
+  const errorSnippet =
+    status === 'fail' || status === 'timed_out'
+      ? extractFailureSnippet(outputText)
+      : undefined;
+
+  touchOrder(commands, cmd, {
+    command: cmd,
+    ...(exitCode !== undefined ? {exitCode} : {}),
+    status,
+    ok,
+    runs: (prev?.runs ?? 0) + 1,
+    ...(errorSnippet ? {errorSnippet} : {}),
+  });
+}
+
 /**
  * Pure deterministic reduction of a conversation's `ModelMessage[]` history into a `CodingLedger`.
  * Safe to run on any prefix of `messages` (e.g. `messages.slice(0, resume.from)`).
@@ -160,42 +312,71 @@ export function reduceCodingLedger(
       pending.delete(part.toolCallId);
 
       const text = resultText(part.output);
+      const isDeniedOrAborted =
+        isOutputOfType(part.output, OUTPUT.executionDenied) ||
+        ABORTED_OR_DENIED_PREFIX.test(text);
+
+      if (isDeniedOrAborted) continue;
+
       const isError =
-        (part.output &&
-          typeof part.output === 'object' &&
-          'type' in part.output &&
-          part.output.type === OUTPUT.errorText) ||
+        isOutputOfType(part.output, OUTPUT.errorText) ||
+        isOutputOfType(part.output, OUTPUT.errorJson) ||
         text.startsWith('Error:');
 
       const {toolName, input} = call;
+
+      if (toolName === 'run_script') {
+        const steps = readScriptSteps(part);
+
+        for (const step of steps) {
+          if (!step.subject) continue;
+
+          if (READ_TOOLS.has(step.tool) && step.status === 'ok') {
+            recordFileRead(files, step.subject);
+          } else if (WRITE_TOOLS.has(step.tool) && step.status === 'ok') {
+            recordFileWrite(files, step.subject);
+          } else if (EDIT_TOOLS.has(step.tool) && step.status === 'ok') {
+            recordFileEdit(files, step.subject);
+          } else if (CMD_TOOLS.has(step.tool)) {
+            const stepStatus: LedgerCommandStatus =
+              step.status === 'running'
+                ? 'running'
+                : step.status === 'ok' && step.exitCode === 0
+                  ? 'ok'
+                  : step.status === 'ok' && step.exitCode === undefined
+                    ? 'running'
+                    : 'fail';
+
+            recordCommand(
+              commands,
+              step.subject,
+              stepStatus,
+              step.exitCode,
+              step.output ?? '',
+            );
+          }
+        }
+
+        continue;
+      }
 
       if (
         READ_TOOLS.has(toolName) &&
         typeof input.path === 'string' &&
         !isError
       ) {
-        const path = input.path;
-        const prev = files.get(path);
         const offset =
           typeof input.offset === 'number' ? input.offset : undefined;
+
         const limit = typeof input.limit === 'number' ? input.limit : undefined;
         const range =
           offset !== undefined && limit !== undefined
             ? `L${offset}-${offset + limit - 1}`
             : offset !== undefined
               ? `L${offset}+`
-              : prev?.lastLineRange;
+              : undefined;
 
-        touchOrder(files, path, {
-          path,
-          action:
-            prev?.action === 'edited' || prev?.action === 'created'
-              ? prev.action
-              : 'read',
-          edits: prev?.edits ?? 0,
-          reads: (prev?.reads ?? 0) + 1,
-          ...(range ? {lastLineRange: range} : {}),
-        });
+        recordFileRead(files, input.path, range);
 
         continue;
       }
@@ -205,14 +386,7 @@ export function reduceCodingLedger(
         typeof input.path === 'string' &&
         !isError
       ) {
-        const path = input.path;
-        const prev = files.get(path);
-        touchOrder(files, path, {
-          path,
-          action: prev ? 'edited' : 'created',
-          edits: (prev?.edits ?? 0) + 1,
-          reads: prev?.reads ?? 0,
-        });
+        recordFileWrite(files, input.path);
 
         continue;
       }
@@ -222,38 +396,15 @@ export function reduceCodingLedger(
         typeof input.path === 'string' &&
         !isError
       ) {
-        const path = input.path;
-        const prev = files.get(path);
-        touchOrder(files, path, {
-          path,
-          action: prev?.action === 'created' ? 'created' : 'edited',
-          edits: (prev?.edits ?? 0) + 1,
-          reads: prev?.reads ?? 0,
-        });
+        recordFileEdit(files, input.path);
 
         continue;
       }
 
       if (CMD_TOOLS.has(toolName) && typeof input.command === 'string') {
-        const rawCmd = input.command.replace(/\s+/g, ' ').trim();
-        if (!rawCmd) continue;
-        const cmd =
-          rawCmd.length > MAX_CMD_CHARS
-            ? `${rawCmd.slice(0, MAX_CMD_CHARS)}…`
-            : rawCmd;
-
         const exitCode = parseExitCode(text);
-        const ok = !isError && (exitCode === undefined || exitCode === 0);
-        const prev = commands.get(cmd);
-        const errorSnippet = ok ? undefined : extractFailureSnippet(text);
-
-        touchOrder(commands, cmd, {
-          command: cmd,
-          ...(exitCode !== undefined ? {exitCode} : {}),
-          ok,
-          runs: (prev?.runs ?? 0) + 1,
-          ...(errorSnippet ? {errorSnippet} : {}),
-        });
+        const status = classifyCommandStatus(text, exitCode, isError);
+        recordCommand(commands, input.command, status, exitCode, text);
       }
     }
   }
@@ -268,7 +419,9 @@ export function reduceCodingLedger(
     .slice(-MAX_READ_FILES);
 
   const allCommands = [...commands.values()].slice(-MAX_COMMANDS);
-  const failingCommands = allCommands.filter(c => !c.ok);
+  const failingCommands = allCommands.filter(
+    c => c.status === 'fail' || c.status === 'timed_out',
+  );
 
   return {modifiedFiles, readOnlyFiles, commands: allCommands, failingCommands};
 }
@@ -306,11 +459,22 @@ export function renderCodingLedger(ledger: CodingLedger): string | undefined {
     lines.push('Commands run:');
 
     for (const c of ledger.commands.slice(-8)) {
-      const status = c.ok
-        ? 'ok'
-        : `FAIL${c.exitCode !== undefined ? ` (exit ${c.exitCode})` : ''}`;
+      const status =
+        c.status === 'ok'
+          ? 'ok'
+          : c.status === 'timed_out'
+            ? 'TIMED OUT'
+            : c.status === 'stopped'
+              ? 'STOPPED'
+              : c.status === 'running'
+                ? 'RUNNING'
+                : `FAIL${c.exitCode !== undefined ? ` (exit ${c.exitCode})` : ''}`;
 
-      const detail = !c.ok && c.errorSnippet ? ` — ${c.errorSnippet}` : '';
+      const detail =
+        (c.status === 'fail' || c.status === 'timed_out') && c.errorSnippet
+          ? ` — ${c.errorSnippet}`
+          : '';
+
       lines.push(`- \`${c.command}\` -> ${status}${detail}`);
     }
   }

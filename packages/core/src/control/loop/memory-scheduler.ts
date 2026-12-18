@@ -797,21 +797,28 @@ export class MemoryScheduler {
 
     // Use the file hashes captured before `observe()` ran so edits made while the Observer
     // was in flight are accurately flagged by `changedFiles()` on resume.
+    // For partial observations, any covered file pushed past the 40-file cap by the uncovered
+    // tail is missing from `preFiles`; hash those covered paths rather than dropping them.
     const files =
       covers === upTo
         ? preFiles
-        : (() => {
-            const coveredSet = new Set(
-              touchedFiles(
-                messages.slice(0, covers),
-                name => this.host.toolByModelName(name)?.spec,
-              ),
+        : await (async () => {
+            const coveredPaths = touchedFiles(
+              messages.slice(0, covers),
+              name => this.host.toolByModelName(name)?.spec,
             );
 
             const filtered: Record<string, string> = {};
+            const missing: string[] = [];
 
-            for (const [filePath, hash] of Object.entries(preFiles)) {
-              if (coveredSet.has(filePath)) filtered[filePath] = hash;
+            for (const filePath of coveredPaths) {
+              if (filePath in preFiles)
+                filtered[filePath] = preFiles[filePath]!;
+              else missing.push(filePath);
+            }
+
+            if (missing.length > 0) {
+              Object.assign(filtered, await hashFiles(opts.sandbox, missing));
             }
 
             return filtered;
