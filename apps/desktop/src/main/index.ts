@@ -499,22 +499,8 @@ app.whenReady().then(async () => {
   account.init();
   keepAwake.reload();
 
-  // Cloud mode is disabled on desktop: copy any synced cloud threads down to local storage and sign out before booting.
-  if (account.usesRemoteHost) {
-    await account
-      .signOut({
-        onSignedOut: async () => {},
-        copyDown: true,
-      })
-      .catch((err: unknown) => {
-        console.error(
-          '[account] could not copy cloud data down on launch:',
-          err,
-        );
-      });
-  }
-
-  const signedIn = account.current;
+  const needsCopyDown = account.usesRemoteHost;
+  const signedIn = needsCopyDown ? null : account.current;
   const telemetry = getMainTelemetry();
 
   if (signedIn?.accountId) {
@@ -534,7 +520,59 @@ app.whenReady().then(async () => {
     startup_ms: elapsedMs(),
   });
 
-  if (server) {
+  // Read on every call: the dev build rebuilds the host when it switches data folder.
+  const dispatcher = new Dispatcher(
+    () => ({...runtime.handlers(), ...appHandlers}) as Handlers,
+    (name, err) => {
+      getMainTelemetry().captureError(err, {
+        error_source: 'host_rpc',
+        method: name,
+        handled: true,
+      });
+    },
+  );
+
+  // Register main IPC handlers before opening the window so launch copy-down progress (`accountStatus`) works immediately.
+  bootApp();
+  // The find bar's page may only drive find; the window's may make every call.
+  ipcAdapter(
+    dispatcher,
+    (e, name) => window.isTrustedSender(e) || find.isBarCall(e, name),
+  );
+
+  window.onClosed = () => runtime.stopFileWatch();
+
+  if (needsCopyDown) {
+    // Cloud mode is disabled on desktop: open the window first so copy-down progress is visible,
+    // then boot the local host once the copy-down settles (whether it succeeded or failed).
+    let localBooted = false;
+
+    const bootLocalOnce = async () => {
+      if (localBooted) return;
+      localBooted = true;
+      await runtime.bootLocal(() => tabs);
+    };
+
+    const copyDown = account
+      .signOut({
+        onSignedOut: bootLocalOnce,
+        onCopyDownError: async err => {
+          console.error(
+            '[account] could not copy cloud data down on launch:',
+            err,
+          );
+
+          await bootLocalOnce();
+        },
+        copyDown: true,
+      })
+      .catch(() => {});
+
+    window.open();
+    mark('window-created');
+    await copyDown;
+    await bootLocalOnce();
+  } else if (server) {
     // Started before the window, so it reads its files while Chromium loads the page.
     void runtime.bootLocal(() => tabs);
     window.open();
@@ -551,25 +589,6 @@ app.whenReady().then(async () => {
     threadId => threadAttachmentsDir(app.getPath('userData'), threadId),
     () => stagedDir(app.getPath('userData')),
     () => runtime.previewAuth(),
-  );
-
-  window.onClosed = () => runtime.stopFileWatch();
-  // Read on every call: the dev build rebuilds the host when it switches data folder.
-  const dispatcher = new Dispatcher(
-    () => ({...runtime.handlers(), ...appHandlers}) as Handlers,
-    (name, err) => {
-      getMainTelemetry().captureError(err, {
-        error_source: 'host_rpc',
-        method: name,
-        handled: true,
-      });
-    },
-  );
-
-  // The find bar's page may only drive find; the window's may make every call.
-  ipcAdapter(
-    dispatcher,
-    (e, name) => window.isTrustedSender(e) || find.isBarCall(e, name),
   );
 
   const contents = window.browserWindow?.webContents;

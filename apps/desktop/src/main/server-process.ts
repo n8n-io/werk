@@ -61,6 +61,7 @@ export class ServerProcess {
   private hasBeenReady = false;
   private lastStartError: string | undefined;
   private readonly waitingContents = new Set<WebContents>();
+  private startWaiters: (() => void)[] = [];
   private restartTimer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -101,6 +102,10 @@ export class ServerProcess {
     // A start that fails is reported through `exit`; nobody may be awaiting it.
     this.ready.catch(() => {});
 
+    const waiters = this.startWaiters;
+    this.startWaiters = [];
+    for (const wake of waiters) wake();
+
     child.on('message', data => peer.receive(data));
     child.on('exit', code => this.exited(child, peer, code));
     peer.push('start' satisfies MainPush, config);
@@ -137,6 +142,22 @@ export class ServerProcess {
     if (!this.waitingContents.has(contents)) {
       this.waitingContents.add(contents);
       contents.once('destroyed', () => this.waitingContents.delete(contents));
+    }
+
+    // A window opened before `start()` (e.g. during launch copy-down) waits here until the server starts.
+    if (!this.ready) {
+      await new Promise<void>(resolve => {
+        const done = () => {
+          const idx = this.startWaiters.indexOf(done);
+          if (idx >= 0) this.startWaiters.splice(idx, 1);
+          resolve();
+        };
+
+        this.startWaiters.push(done);
+        contents.once('destroyed', done);
+      });
+
+      if (contents.isDestroyed() || !this.ready) return;
     }
 
     try {
@@ -177,6 +198,9 @@ export class ServerProcess {
     this.crashes = 0;
     this.lastStartError = undefined;
     this.waitingContents.clear();
+    const waiters = this.startWaiters;
+    this.startWaiters = [];
+    for (const wake of waiters) wake();
     const child = this.child;
     const peer = this.peer;
     if (!child || !peer) return;

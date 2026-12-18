@@ -547,6 +547,8 @@ export class AccountManager {
     onSignedOut: () => Promise<void>;
     /** Override `autoSync` to force copying cloud data down before signing out (e.g. disabling cloud mode on launch). */
     copyDown?: boolean;
+    /** Runs before emitting the failed status so callers (e.g. launch copy-down) can boot local storage first. */
+    onCopyDownError?: (err: unknown) => Promise<void>;
   }): Promise<AccountStatus> {
     const active = this.session;
 
@@ -559,20 +561,14 @@ export class AccountManager {
     }
 
     const wasRemote = this.usesRemoteHost;
+    const shouldCopyDown = wasRemote && (hooks.copyDown ?? this.autoSync);
 
-    // Stop any background upload before copying down cloud state so local Postgres has no concurrent reader.
-    await this.stopBackgroundSync();
-    this.clearPendingSync();
-
+    // Mark busy synchronously before the first `await` so a window opened right after sees the copy-down immediately.
     this.busy = 'signing-out';
     this.error = undefined;
-    this.emit();
 
-    if (wasRemote && (hooks.copyDown ?? this.autoSync)) {
-      const controller = new AbortController();
-      this.authSyncAbort = controller;
-
-      this.setSyncProgress({
+    if (shouldCopyDown) {
+      this.syncProgress = {
         direction: 'download',
         stage: 'preparing',
         label: 'Checking cloud data to copy down…',
@@ -580,7 +576,18 @@ export class AccountManager {
         total: 0,
         bytesDone: 0,
         bytesTotal: 0,
-      });
+      };
+    }
+
+    this.emit();
+
+    // Stop any background upload before copying down cloud state so local Postgres has no concurrent reader.
+    await this.stopBackgroundSync();
+    this.clearPendingSync();
+
+    if (shouldCopyDown) {
+      const controller = new AbortController();
+      this.authSyncAbort = controller;
 
       try {
         await this.assertNoRunningCloudTurn(active, controller.signal);
@@ -597,6 +604,7 @@ export class AccountManager {
               ? err.message
               : `Couldn't copy account data down: ${String(err)}`;
 
+          await hooks.onCopyDownError?.(err);
           this.emit();
           throw err;
         }
@@ -605,10 +613,11 @@ export class AccountManager {
       }
     }
 
-    // Revoke on the server (best effort — even if unreachable, proceed to sign out locally).
+    // Revoke on the server (best effort — bounded so an unresponsive server never stalls sign-out or startup).
     await fetch(`${active.serverUrl}${API_ROUTES.signOut}`, {
       method: 'POST',
       headers: {authorization: `Bearer ${active.token}`},
+      signal: AbortSignal.timeout(5_000),
     }).catch(() => {});
 
     this.session = null;
