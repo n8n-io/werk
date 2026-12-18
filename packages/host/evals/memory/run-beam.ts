@@ -54,12 +54,13 @@ import {
   MEMORY_SQL_GUIDANCE,
   memorySqlTool,
 } from '../../src/memory/memory-sql-tool';
+import {recallEvidenceTool} from '../../src/memory/recall-evidence-tool';
 import {searchThreads} from '../../src/memory/thread-search';
 import {SettingsStore} from '../../src/stores/settings-store';
 import type {WorkspaceStore} from '../../src/stores/workspace-store';
 
 type BeamSplit = '100K' | '500K' | '1M' | '10M';
-type Arm = 'fixed' | 'sql';
+type Arm = 'fixed' | 'sql' | 'recall';
 
 const SPLIT_COUNTS: Record<BeamSplit, number> = {
   '100K': 20,
@@ -125,6 +126,11 @@ interface QuestionResult {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  /** End-to-end agent answer latency (excludes LLM judge time). */
+  agentLatencyMs: number;
+  /** LLM judge latency for this question. */
+  judgeLatencyMs: number;
+  /** Total latency (agent + judge) kept for backward compatibility. */
   latencyMs: number;
   error?: string;
 }
@@ -141,8 +147,23 @@ interface ArmSummary {
   avgOutputTokens: number;
   avgTotalTokens: number;
   totalTokens: number;
+  avgAgentLatencyMs: number;
+  avgJudgeLatencyMs: number;
   avgLatencyMs: number;
   errors: number;
+}
+
+interface IngestionStats {
+  split: BeamSplit;
+  chatId: number;
+  sessions: number;
+  messages: number;
+  approxTokens: number;
+  seedMs: number;
+  observerMs?: number;
+  observerInputTokens?: number;
+  observerOutputTokens?: number;
+  observerCached?: boolean;
 }
 
 interface BeamReport {
@@ -152,6 +173,7 @@ interface BeamReport {
   arms: Arm[];
   targets: Array<{split: BeamSplit; chatId: number}>;
   maxPerCat: number;
+  ingestion?: IngestionStats[];
   summaries: ArmSummary[];
   results: QuestionResult[];
 }
@@ -478,6 +500,14 @@ function summarizeArm(
 
   const totalTokens = rows.reduce((s, r) => s + r.totalTokens, 0);
   const avgTotalTokens = Math.round(totalTokens / n);
+  const avgAgentLatencyMs = Math.round(
+    rows.reduce((s, r) => s + (r.agentLatencyMs ?? r.latencyMs), 0) / n,
+  );
+
+  const avgJudgeLatencyMs = Math.round(
+    rows.reduce((s, r) => s + (r.judgeLatencyMs ?? 0), 0) / n,
+  );
+
   const avgLatencyMs = Math.round(
     rows.reduce((s, r) => s + r.latencyMs, 0) / n,
   );
@@ -520,6 +550,8 @@ function summarizeArm(
     avgOutputTokens,
     avgTotalTokens,
     totalTokens,
+    avgAgentLatencyMs,
+    avgJudgeLatencyMs,
     avgLatencyMs,
     errors,
   };
@@ -535,7 +567,7 @@ async function main() {
   const armsArg = parseFlag(argv, '--arms') ?? 'fixed,sql';
   const arms = armsArg
     .split(',')
-    .filter((a): a is Arm => a === 'fixed' || a === 'sql');
+    .filter((a): a is Arm => a === 'fixed' || a === 'sql' || a === 'recall');
 
   const concurrency = Math.max(
     1,
@@ -639,6 +671,7 @@ async function main() {
   console.log(`Cache dir:        ${cacheDir}\n`);
 
   const allResults: QuestionResult[] = [];
+  const ingestionStats: IngestionStats[] = [];
   const completedKeys = new Set<string>();
 
   const resultKey = (
@@ -658,6 +691,7 @@ async function main() {
       arms,
       targets,
       maxPerCat,
+      ...(ingestionStats.length > 0 ? {ingestion: ingestionStats} : {}),
       summaries: arms.map(a => summarizeArm(a, allResults)),
       results: allResults,
     };
@@ -801,9 +835,19 @@ async function main() {
                 firstUserSnippet = cleaned.slice(0, 72);
               }
 
+              const msgTime = m.time_anchor
+                ? parseTimeAnchor(
+                    m.time_anchor,
+                    baseEpoch + (bIdx + 1) * 86_400_000,
+                  )
+                : undefined;
+
               msgs.push({
                 role: m.role === 'assistant' ? 'assistant' : 'user',
                 content: contentWithAnchor,
+                ...(msgTime !== undefined
+                  ? {providerOptions: {rokura: {at: msgTime}}}
+                  : {}),
               });
 
               totalChars += contentWithAnchor.length;
@@ -863,6 +907,16 @@ async function main() {
 
         const seedMs = performance.now() - seedStart;
         const approxTokens = Math.round(totalChars / 4);
+        const chatIngestion: IngestionStats = {
+          split: target.split,
+          chatId: target.chatId,
+          sessions: threadMetas.length,
+          messages: totalMessages,
+          approxTokens,
+          seedMs: Math.round(seedMs),
+        };
+
+        ingestionStats.push(chatIngestion);
         console.log(
           `Seeded ${threadMetas.length} sessions, ${totalMessages} messages (~${(approxTokens / 1000).toFixed(0)}k tokens) in ${Math.round(seedMs)}ms`,
         );
@@ -883,6 +937,8 @@ async function main() {
             title: string;
             updatedAt: number;
             observations: string;
+            inputTokens?: number;
+            outputTokens?: number;
             durable: Array<{
               scope?: string;
               topic: string;
@@ -896,6 +952,17 @@ async function main() {
             obsList = JSON.parse(
               readFileSync(obsCachePath, 'utf8'),
             ) as CachedSessionObs[];
+
+            chatIngestion.observerCached = true;
+            chatIngestion.observerInputTokens = obsList.reduce(
+              (s, o) => s + (o.inputTokens ?? 0),
+              0,
+            );
+
+            chatIngestion.observerOutputTokens = obsList.reduce(
+              (s, o) => s + (o.outputTokens ?? 0),
+              0,
+            );
 
             console.log(
               `Loaded cached Observer summaries (${obsList.length} sessions) from ${obsCachePath}`,
@@ -917,6 +984,8 @@ async function main() {
                 title: t.title,
                 updatedAt: t.updatedAt,
                 observations: res.observations.trim(),
+                inputTokens: res.usage.inputTokens,
+                outputTokens: res.usage.outputTokens,
                 durable: res.durable.map(d => ({
                   scope: d.scope,
                   topic: d.topic,
@@ -931,8 +1000,21 @@ async function main() {
               'utf8',
             );
 
+            const obsMs = performance.now() - obsStart;
+            chatIngestion.observerCached = false;
+            chatIngestion.observerMs = Math.round(obsMs);
+            chatIngestion.observerInputTokens = obsList.reduce(
+              (s, o) => s + (o.inputTokens ?? 0),
+              0,
+            );
+
+            chatIngestion.observerOutputTokens = obsList.reduce(
+              (s, o) => s + (o.outputTokens ?? 0),
+              0,
+            );
+
             console.log(
-              `Observed ${obsList.length} sessions in ${((performance.now() - obsStart) / 1000).toFixed(1)}s (cached to ${obsCachePath})`,
+              `Observed ${obsList.length} sessions in ${(obsMs / 1000).toFixed(1)}s (${chatIngestion.observerInputTokens.toLocaleString()} in + ${chatIngestion.observerOutputTokens.toLocaleString()} out, cached to ${obsCachePath})`,
             );
           }
 
@@ -1081,6 +1163,17 @@ async function main() {
                     tools: {},
                     loadTools: async () => memProvider,
                     loadThreadHistory: historyReader,
+                    ...(l0MemoryContext
+                      ? {
+                          sections: [
+                            {
+                              slot: 'memory' as const,
+                              title: 'Remembered preferences & instructions',
+                              body: l0MemoryContext,
+                            },
+                          ],
+                        }
+                      : {}),
                     watchWorkspace: false,
                     memory: false,
                     onEvent,
@@ -1089,6 +1182,63 @@ async function main() {
                   const prompt = [
                     'Answer the user question below using ONLY the past conversation history stored in your memory/past-threads archive.',
                     'Always search past threads first using `memory(action: "search", query: ...)` (try multiple concise keyword queries if the first misses) and inspect relevant turns with `read_history(thread_id: ..., turn: ...)`.',
+                    'If the user made contradictory statements across sessions, explicitly point out both statements. If facts were updated later, use the latest value (check session numbers and dates). If there is no evidence in the past conversations, clearly state that there is no information about it.',
+                    'Follow any user preferences or instructions found in the past conversations. Answer directly and concisely.',
+                    '',
+                    `User question: ${item.q.question}`,
+                  ].join('\n');
+
+                  const turn = await session.run(prompt);
+                  answer = turn.text.trim();
+                  inputTokens = turn.usage.inputTokens;
+                  outputTokens = turn.usage.outputTokens;
+                } else if (arm === 'recall') {
+                  const sqlOpts = {
+                    sql: pgStorage.sql,
+                    accountId: pgStorage.accountId,
+                    visibilities: ['private', 'org'] as const,
+                  };
+
+                  const recallTool = recallEvidenceTool(sqlOpts);
+                  const sqlTool = memorySqlTool(sqlOpts);
+
+                  const session = new Session({
+                    model: resolved.model,
+                    modelId: chosenModel.id,
+                    providerOptions: resolved.providerOptions,
+                    modelHarness: resolved.modelHarness,
+                    sandbox,
+                    policy: 'yolo' as ApprovalPolicy,
+                    maxSteps,
+                    tools: {
+                      recall_evidence: recallTool,
+                      query_memory: sqlTool,
+                    },
+                    sections: [
+                      {
+                        slot: 'memory',
+                        title: 'Querying memory',
+                        body: 'Prefer `recall_evidence` first with 2–4 varied lexical queries (synonyms, entity names, exact terms) to get a deduplicated, ranked evidence pack in ONE tool call. Use `query_memory` only as a follow-up for custom SQL aggregation, exact turn windows, or chronological scans.',
+                      },
+                      ...(l0MemoryContext
+                        ? [
+                            {
+                              slot: 'memory' as const,
+                              title: 'Remembered preferences & instructions',
+                              body: l0MemoryContext,
+                            },
+                          ]
+                        : []),
+                    ],
+                    watchWorkspace: false,
+                    memory: false,
+                    onEvent,
+                  });
+
+                  const prompt = [
+                    'Answer the user question below using ONLY the past conversation history stored in Postgres.',
+                    'Start with a SINGLE `recall_evidence` call passing 2–5 varied lexical queries (exact keywords, synonyms, entity names) and appropriate `intent` (`lookup`, `timeline`, `summary`, or `update_check`, plus `expandContext: true` when surrounding turn context helps).',
+                    'Only call `query_memory` if you need a follow-up exact turn window, full message body, or custom SQL scan.',
                     'If the user made contradictory statements across sessions, explicitly point out both statements. If facts were updated later, use the latest value (check session numbers and dates). If there is no evidence in the past conversations, clearly state that there is no information about it.',
                     'Follow any user preferences or instructions found in the past conversations. Answer directly and concisely.',
                     '',
@@ -1157,6 +1307,8 @@ async function main() {
                 error = err instanceof Error ? err.message : String(err);
               }
 
+              const agentLatencyMs = Math.round(performance.now() - qStart);
+              let judgeLatencyMs = 0;
               let score = 0;
               let rubricScores: {
                 item: string;
@@ -1165,6 +1317,8 @@ async function main() {
               }[] = [];
 
               if (!error) {
+                const jStart = performance.now();
+
                 try {
                   const judged = await judgeAnswer(
                     resolvedJudge.model,
@@ -1177,6 +1331,8 @@ async function main() {
                 } catch (err) {
                   error = `Judge error: ${err instanceof Error ? err.message : String(err)}`;
                 }
+
+                judgeLatencyMs = Math.round(performance.now() - jStart);
               }
 
               const latencyMs = Math.round(performance.now() - qStart);
@@ -1188,7 +1344,7 @@ async function main() {
                   : score.toFixed(2);
 
               console.log(
-                `    [${arm}] ${target.split}/${target.chatId} ${item.category.padEnd(25)} -> ${badge} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ''} tok:${totalTokens} ${(latencyMs / 1000).toFixed(1)}s)${error ? ` ERR: ${error.slice(0, 80)}` : ''}`,
+                `    [${arm}] ${target.split}/${target.chatId} ${item.category.padEnd(25)} -> ${badge} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ''} tok:${totalTokens} agent:${(agentLatencyMs / 1000).toFixed(1)}s judge:${(judgeLatencyMs / 1000).toFixed(1)}s)${error ? ` ERR: ${error.slice(0, 80)}` : ''}`,
               );
 
               return {
@@ -1209,6 +1365,8 @@ async function main() {
                 inputTokens,
                 outputTokens,
                 totalTokens,
+                agentLatencyMs,
+                judgeLatencyMs,
                 latencyMs,
                 ...(error ? {error} : {}),
               };
@@ -1247,7 +1405,7 @@ async function main() {
 
   for (const s of summaries) {
     console.log(
-      `${s.arm.toUpperCase().padEnd(6)} | score: ${(s.avgScore * 100).toFixed(1)}% (${s.totalQuestions} q) | tools: ${s.avgToolCalls.toFixed(1)} | sqlErr: ${s.sqlErrors} | avgTok: ${s.avgTotalTokens.toLocaleString()} (${s.avgInputTokens.toLocaleString()} in + ${s.avgOutputTokens.toLocaleString()} out) | totalTok: ${s.totalTokens.toLocaleString()} | avgLat: ${(s.avgLatencyMs / 1000).toFixed(1)}s`,
+      `${s.arm.toUpperCase().padEnd(6)} | score: ${(s.avgScore * 100).toFixed(1)}% (${s.totalQuestions} q) | tools: ${s.avgToolCalls.toFixed(1)} | sqlErr: ${s.sqlErrors} | avgTok: ${s.avgTotalTokens.toLocaleString()} (${s.avgInputTokens.toLocaleString()} in + ${s.avgOutputTokens.toLocaleString()} out) | totalTok: ${s.totalTokens.toLocaleString()} | agentLat: ${(s.avgAgentLatencyMs / 1000).toFixed(1)}s (judge: ${(s.avgJudgeLatencyMs / 1000).toFixed(1)}s)`,
     );
 
     const splitLine = Object.entries(s.bySplit)
