@@ -73,6 +73,7 @@ export class ServerProcess {
 
   /** Starts the server on `config`; resolves once it serves calls. */
   start(config: ServerStart): Promise<void> {
+    const hadPendingRestart = this.restartTimer !== undefined;
     clearTimeout(this.restartTimer);
     this.restartTimer = undefined;
     if (this.child && this.ready) return this.ready;
@@ -105,6 +106,16 @@ export class ServerProcess {
 
     // A start that fails is reported through `exit`; nobody may be awaiting it.
     this.ready.catch(() => {});
+
+    if (hadPendingRestart) {
+      const ready = this.ready;
+      void ready.then(
+        () => {
+          if (this.ready === ready && !this.stopping) this.onRestart();
+        },
+        () => {},
+      );
+    }
 
     const waiters = this.startWaiters;
     this.startWaiters = [];
