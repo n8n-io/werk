@@ -35,6 +35,13 @@ function compactType(prop: Record<string, unknown>, depth = 0): string {
     return prop.enum.map(v => JSON.stringify(v)).join('|');
   }
 
+  // Too many values to list: still show that the field takes only certain values.
+  if (Array.isArray(prop.enum) && prop.enum.length > 5) {
+    const base = typeof prop.type === 'string' ? prop.type : 'string';
+
+    return `${base}(${prop.enum.length} options)`;
+  }
+
   const t = prop.type;
 
   if (t === 'array') {
@@ -134,11 +141,11 @@ export function catalogContext(
   });
 
   if (hasSignatures && hasRunScript) {
-    return `${body}\n\nIf a tool's full parameter signature is shown above, you can skip ${FIND_TOOLS}; still call ${FIND_TOOLS} when parameters are truncated (...+N) or typed as object, or before using a tool with its own script/DSL API.`;
+    return `${body}\n\nIf a tool's full parameter signature is shown above, you can skip ${FIND_TOOLS}; still call ${FIND_TOOLS} when parameters are truncated (...+N), typed as object or shown as (N options), or before using a tool with its own script/DSL API.`;
   }
 
   if (hasSignatures) {
-    return `${body}\n\nNote: When a tool's full parameter signature is shown above, call it directly with ${CALL_TOOL} without calling ${FIND_TOOLS} first; still call ${FIND_TOOLS} when parameters are truncated (...+N) or typed as object, or before using a tool with its own script/DSL API.`;
+    return `${body}\n\nNote: When a tool's full parameter signature is shown above, call it directly with ${CALL_TOOL} without calling ${FIND_TOOLS} first; still call ${FIND_TOOLS} when parameters are truncated (...+N), typed as object or shown as (N options), or before using a tool with its own script/DSL API.`;
   }
 
   return body;

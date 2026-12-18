@@ -769,3 +769,50 @@ test('catalogContext expands small inline object shapes in compact signatures', 
 
   assert.match(out, /still call find_tools when parameters are truncated/);
 });
+
+test('catalogContext shows an option count for enums too long to list in compact signatures', () => {
+  const out = catalogContext(
+    [
+      {
+        name: 'loop',
+        tools: {
+          loop_threads: {
+            spec: {
+              jsonSchema: {
+                type: 'object',
+                required: ['action'],
+                properties: {
+                  action: {
+                    type: 'string',
+                    enum: [
+                      'start',
+                      'message',
+                      'update',
+                      'list',
+                      'show',
+                      'schedule',
+                    ],
+                  },
+                  mode: {enum: ['a', 'b', 'c', 'd', 'e', 'f', 'g']},
+                  stage: {
+                    type: 'string',
+                    enum: ['todo', 'doing', 'review', 'done', 'archived'],
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
+    true,
+  );
+
+  assert.ok(
+    out.includes(
+      'loop_threads(action: string(6 options), mode?: string(7 options), stage?: "todo"|"doing"|"review"|"done"|"archived")',
+    ),
+  );
+
+  assert.match(out, /shown as \(N options\)/);
+});
