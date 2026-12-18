@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   existsSync,
+  readFileSync,
   mkdtempSync,
   realpathSync,
   writeFileSync,
@@ -563,6 +564,40 @@ test('skill feedback requires confirmation of the exact previous use in this thr
   assert.equal(cases[0]?.version, 1);
   assert.deepEqual(cases[0]?.feedback, {kind: 'mistake', expected: input.text});
   assert.equal((await reopened.runs('deploy')).length, 1);
+});
+
+test('a damaged eval log recovers later cases, a torn tail and new ratings on the next write', async () => {
+  const {store} = setup();
+  const item = {
+    threadId: 't1',
+    version: 1,
+    outcome: 'used' as const,
+    task: 'Deploy',
+    at: 1,
+  };
+  await store.addEval('deploy', item);
+  const path = join(store.dir, '.meta', 'deploy', 'evals.jsonl');
+  const later = {...item, at: 2};
+  writeFileSync(
+    path,
+    `${JSON.stringify(item)}\n{broken\n${JSON.stringify(later)}\n{"at":`,
+  );
+  assert.deepEqual(await store.evals('deploy'), [item, later]);
+  const newest = {...item, at: 3};
+  await store.logRun('deploy', newest);
+  await store.addEval('deploy', newest);
+  assert.deepEqual(
+    readFileSync(path, 'utf8')
+      .trim()
+      .split('\n')
+      .map(s => JSON.parse(s)),
+    [item, later, newest],
+  );
+  await store.recordFeedback('deploy', newest, {kind: 'verified'});
+  assert.equal(
+    (await store.evals('deploy')).at(-1)?.feedback?.kind,
+    'verified',
+  );
 });
 
 test('feedback cannot target a stale or redacted case, leak secrets, or be counted twice', async () => {

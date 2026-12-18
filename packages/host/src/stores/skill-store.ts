@@ -491,7 +491,7 @@ export class SkillStore implements LearnedSkills {
   addEval(name: string, ev: SkillEval): Promise<void> {
     return this.serial(() => {
       const path = join(this.ensureMetaDir(name), 'evals.jsonl');
-      const clean = {
+      const clean: SkillEval = {
         at: ev.at,
         threadId: ev.threadId,
         version: ev.version,
@@ -506,12 +506,14 @@ export class SkillStore implements LearnedSkills {
           .length
       )
         return;
-      appendLineDurable(path, JSON.stringify(clean));
+      // Rewrite this small window atomically. An append after a torn last line would lose the new case too.
+      const cases = [...readCases(path), clean];
       // Reserve half of the window for rated cases so ordinary activity doesn't crowd them out.
-      const cases = readLines<SkillEval>(path);
       const max = LEARNED_LIMITS.evals;
 
-      if (cases.length > max * 1.5) {
+      let keep = cases;
+
+      if (cases.length > max) {
         const rated = new Set(
           cases.filter(e => e.feedback).slice(-Math.floor(max / 2)),
         );
@@ -520,14 +522,16 @@ export class SkillStore implements LearnedSkills {
           .filter(e => !rated.has(e))
           .slice(-(max - rated.size));
 
-        const keep = cases.filter(e => rated.has(e) || recent.includes(e));
-        writeFileAtomic(path, keep.map(e => `${JSON.stringify(e)}\n`).join(''));
+        const newest = new Set(recent);
+        keep = cases.filter(e => rated.has(e) || newest.has(e));
       }
+
+      writeFileAtomic(path, keep.map(e => `${JSON.stringify(e)}\n`).join(''));
     });
   }
 
   async evals(name: string): Promise<SkillEval[]> {
-    return readLines<SkillEval>(join(this.metaDir(name), 'evals.jsonl'));
+    return readCases(join(this.metaDir(name), 'evals.jsonl'));
   }
 
   recordFeedback(
@@ -581,6 +585,30 @@ export class SkillStore implements LearnedSkills {
         `Not saved: it looks like it contains a secret (${[...new Set(kinds)].join(', ')}). Refer to it by the name of the setting or environment variable instead.`,
       );
   }
+}
+
+/** Unlike a revision log, cases are independent. Recover valid rows on either side of a damaged line. */
+function readCases(path: string): SkillEval[] {
+  if (!existsSync(path)) return [];
+  const cases: SkillEval[] = [];
+
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    if (!line) continue;
+
+    try {
+      const item = JSON.parse(line) as SkillEval;
+      if (
+        typeof item?.task === 'string' &&
+        typeof item.threadId === 'string' &&
+        Number.isFinite(item.at)
+      )
+        cases.push(item);
+    } catch {
+      // Skip just this row. The next write repairs the file.
+    }
+  }
+
+  return cases;
 }
 
 /** The skill version the history ends at: its last `SKILL.md` revision's, 0 when none. */

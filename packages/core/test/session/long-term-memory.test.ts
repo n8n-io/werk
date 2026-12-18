@@ -529,9 +529,14 @@ test('a gated correction and a subsequent undo invalidate cached system rules', 
       last,
     });
 
+  assert.equal(await check(original.id.slice(-8)), undefined);
   const before = await check();
   assert.ok(before);
   assert.match(before.text, /staging dashboard/);
+  current = {...original, version: 2, pinned: true};
+  notify();
+  await recall.check({moment: 'turn', text: ''});
+  assert.equal(await check(before.key), undefined);
   const input = {
     action: 'update',
     entry_id: original.id,
@@ -551,6 +556,9 @@ test('a gated correction and a subsequent undo invalidate cached system rules', 
   const reverted = await check(after.key);
   assert.ok(reverted);
   assert.match(reverted.text, /staging dashboard/);
+  current = {...current, details: [{key: 'region', value: 'EU'}]};
+  notify();
+  assert.ok(await check(reverted.key));
   stop();
 });
 

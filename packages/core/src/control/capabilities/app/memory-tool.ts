@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+
 import {
   APP_TOOLS,
   type MemoryChange,
@@ -213,8 +215,13 @@ export interface ThreadSearchHit {
 
 /** How many recalled entries a thread remembers having been told, so none is told twice. */
 const RECALLED_KEPT = 80;
-/** A correction (or undo) must be heard even if the thread was already told the old rule. */
-const recallKey = (e: MemoryEntry) => `${e.id.slice(-8)}:${e.version}`;
+
+/** Pinning or checking an entry changes its version but not the rule the agent heard. */
+function recallKey(e: MemoryEntry): string {
+  const content = JSON.stringify([e.text, e.details ?? []]);
+
+  return `${e.id.slice(-8)}:${createHash('sha256').update(content).digest('hex').slice(0, 16)}`;
+}
 
 /** One of the agent's adds or updates, as the gate sees it. */
 interface MemoryWrite {
@@ -309,7 +316,9 @@ export async function memoryTools(
   };
 
   // Rules for a moment told in the current turn, so a second UI edit doesn't repeat the first one's.
-  const toldThisTurn = new Set<string>();
+  const toldThisTurn = new Map<string, string>();
+  // Older threads saved only the id suffix. Bind it to the first content seen in this session.
+  const legacy = new Map<string, string>();
 
   // Outside systems by name only: their facts matter in the threads that touch them, found by search.
   const systems = (
@@ -387,7 +396,7 @@ export async function memoryTools(
 
       const phase = moment === 'turn' ? 'turn' : 'step';
       const told = last ? last.split(',').filter(Boolean) : [];
-      const toldSet = new Set(told);
+      const latest = new Map(told.map(key => [key.split(':')[0], key]));
       const now = new Set(subject.moments);
       const touchedSystems = new Set(subject.systems);
       const isDue = (e: MemoryEntry) => Boolean(e.when?.some(w => now.has(w)));
@@ -400,25 +409,36 @@ export async function memoryTools(
       ];
 
       const picked = pool
-        .filter(
-          e =>
-            (isDue(e) || isSystemMatch(e)) &&
-            !toldThisTurn.has(recallKey(e)) &&
-            !toldSet.has(recallKey(e)),
-        )
+        .filter(e => {
+          if (!isDue(e) && !isSystemMatch(e)) return false;
+          const id = e.id.slice(-8);
+          const key = recallKey(e);
+
+          if (latest.get(id) === id) {
+            if (!legacy.has(id)) legacy.set(id, key);
+            latest.set(id, legacy.get(id) ?? key);
+          }
+
+          return (toldThisTurn.get(id) ?? latest.get(id)) !== key;
+        })
         .slice(0, moment === 'turn' ? RECALL_PER_TURN : RECALL_PER_STEP);
 
       if (!picked.length) return undefined;
 
       if (moment !== 'pre-step') {
-        for (const e of picked) toldThisTurn.add(recallKey(e));
+        for (const e of picked) toldThisTurn.set(e.id.slice(-8), recallKey(e));
       }
 
       opts.onRecalled?.(picked.map(e => e.id));
 
-      const nextTold = [...new Set([...told, ...picked.map(recallKey)])].slice(
-        -RECALLED_KEPT,
-      );
+      // Replace the previous digest rather than accumulating versions: undo must surface again.
+      for (const e of picked) {
+        const id = e.id.slice(-8);
+        latest.delete(id);
+        latest.set(id, recallKey(e));
+      }
+
+      const nextTold = [...latest.values()].slice(-RECALLED_KEPT);
 
       return {
         key: nextTold.join(','),
