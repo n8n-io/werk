@@ -269,31 +269,52 @@ test('createChatGptFetch rejects non-OpenAI origins, disables redirects, and pro
   assert.deepEqual(seenRedirects, ['error']);
 });
 
-test('createChatGptFetch preserves SSE error events for non-streaming calls instead of returning 502', async () => {
-  const wrapped = createChatGptFetch({
-    getAccessToken: async () => 'valid-token',
-    baseFetch: async () =>
-      new Response(
-        'event: error\ndata: {"type":"error","error":{"code":"rate_limit_exceeded","message":"Too many requests"}}\n\n',
-        {
+test('createChatGptFetch maps SSE error events for non-streaming calls to retryable or client statuses', async () => {
+  const callWithEvent = async (payload: string) => {
+    const wrapped = createChatGptFetch({
+      getAccessToken: async () => 'valid-token',
+      baseFetch: async () =>
+        new Response(`event: error\ndata: ${payload}\n\n`, {
           status: 200,
           headers: {'content-type': 'text/event-stream'},
-        },
-      ),
-  });
+        }),
+    });
 
-  const res = await wrapped('https://api.openai.com/v1/responses', {
-    method: 'POST',
-    body: JSON.stringify({model: 'gpt-5', input: [], stream: false}),
-  });
+    return wrapped('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      body: JSON.stringify({model: 'gpt-5', input: [], stream: false}),
+    });
+  };
 
-  assert.equal(res.status, 429);
-  const body = (await res.json()) as {
+  const rateLimited = await callWithEvent(
+    '{"type":"error","error":{"code":"rate_limit_exceeded","message":"Too many requests"}}',
+  );
+
+  assert.equal(rateLimited.status, 429);
+  const rateBody = (await rateLimited.json()) as {
     error?: {code?: string; message?: string};
   };
 
-  assert.equal(body.error?.code, 'rate_limit_exceeded');
-  assert.equal(body.error?.message, 'Too many requests');
+  assert.equal(rateBody.error?.code, 'rate_limit_exceeded');
+  assert.equal(rateBody.error?.message, 'Too many requests');
+
+  const transient = await callWithEvent(
+    '{"type":"error","code":"server_error","message":"Upstream overloaded"}',
+  );
+
+  assert.equal(transient.status, 502);
+  const transientBody = (await transient.json()) as {
+    error?: {code?: string; message?: string};
+  };
+
+  assert.equal(transientBody.error?.code, 'server_error');
+  assert.equal(transientBody.error?.message, 'Upstream overloaded');
+
+  const clientErr = await callWithEvent(
+    '{"type":"error","code":"context_length_exceeded","message":"Too long"}',
+  );
+
+  assert.equal(clientErr.status, 400);
 });
 
 test('chatgptRefresh retains existing refresh token when omitted and accepts omitted scope', async () => {

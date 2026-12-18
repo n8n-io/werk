@@ -635,6 +635,48 @@ export async function chatgptRefresh(
   }
 }
 
+const CLIENT_STREAM_ERROR_CODES = new Set([
+  'context_length_exceeded',
+  'content_policy_violation',
+  'invalid_image',
+  'invalid_prompt',
+  'invalid_request_error',
+  'invalid_value',
+  'model_not_found',
+  'unsupported_parameter',
+]);
+
+function statusForStreamError(streamError: {
+  code?: string;
+  type?: string;
+  status?: number;
+}): number {
+  if (
+    typeof streamError.status === 'number' &&
+    streamError.status >= 400 &&
+    streamError.status < 600
+  ) {
+    return streamError.status;
+  }
+
+  if (
+    streamError.code === 'rate_limit_exceeded' ||
+    streamError.code === 'insufficient_quota'
+  ) {
+    return 429;
+  }
+
+  if (
+    streamError.type === 'invalid_request_error' ||
+    (streamError.code !== undefined &&
+      CLIENT_STREAM_ERROR_CODES.has(streamError.code))
+  ) {
+    return 400;
+  }
+
+  return 502;
+}
+
 /** Collects an OpenAI Responses SSE stream into the final `response` JSON object for non-streaming (`generateText`) callers. */
 async function collectResponsesSseToJson(
   response: Response,
@@ -720,15 +762,7 @@ async function collectResponsesSseToJson(
 
   if (!completed) {
     if (streamError) {
-      const status =
-        typeof streamError.status === 'number' &&
-        streamError.status >= 400 &&
-        streamError.status < 600
-          ? streamError.status
-          : streamError.code === 'rate_limit_exceeded' ||
-              streamError.code === 'insufficient_quota'
-            ? 429
-            : 400;
+      const status = statusForStreamError(streamError);
 
       return new Response(
         JSON.stringify({
