@@ -1,6 +1,8 @@
 import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
+  chatGptOAuthSchema,
+  chatgptSignIn,
   claudeCliAuthSchema,
   claudeCliRefresh,
   claudeSignIn,
@@ -197,14 +199,14 @@ export function settingsHandlers(
       }
 
       if (credentialId) {
-        const existing = settings.credentials.find(c => c.id === credentialId);
-        if (!existing) throw new Error('Credential not found.');
-
-        if (existing.authKind !== 'claude-subscription') {
-          throw new Error(
-            'Cannot reconnect a non-subscription credential as a Claude subscription.',
-          );
-        }
+        settings.refresh();
+        settings.assertSubscriptionReconnectTarget(
+          credentialId,
+          provider,
+          provider === 'anthropic'
+            ? 'claude-subscription'
+            : 'chatgpt-subscription',
+        );
       }
 
       activeSignIns.get(provider)?.abort();
@@ -212,26 +214,67 @@ export function settingsHandlers(
       activeSignIns.set(provider, controller);
 
       try {
+        if (provider === 'anthropic') {
+          const previous = credentialId
+            ? claudeCliAuthSchema.safeParse(
+                settings.subscriptionSecret(credentialId),
+              ).data
+            : undefined;
+
+          const auth = await claudeSignIn({
+            signal: controller.signal,
+            previous,
+          });
+
+          if (controller.signal.aborted) {
+            throw new Error('Claude sign-in was canceled.');
+          }
+
+          const id = settings.saveSubscriptionCredential({
+            providerId: 'anthropic',
+            authKind: 'claude-subscription',
+            accountEmail: auth.email,
+            accountPlan: auth.plan,
+            secretJson: JSON.stringify(auth),
+            credentialId,
+          });
+
+          ctx.threads.invalidateAll();
+          startCredentialCheck(ctx, id);
+          ctx.broadcastSettings();
+
+          return publicSettings();
+        }
+
+        const openUrl = ctx.env.desktop?.openExternal;
+
+        if (!openUrl) {
+          throw new Error(
+            'ChatGPT sign-in requires the desktop app to open your browser.',
+          );
+        }
+
         const previous = credentialId
-          ? claudeCliAuthSchema.safeParse(
+          ? chatGptOAuthSchema.safeParse(
               settings.subscriptionSecret(credentialId),
             ).data
           : undefined;
 
-        const auth = await claudeSignIn({
+        const auth = await chatgptSignIn({
           signal: controller.signal,
+          hostId: settings.hostId,
           previous,
+          openUrl: url => openUrl(url),
         });
 
         if (controller.signal.aborted) {
-          throw new Error('Claude sign-in was canceled.');
+          throw new Error('ChatGPT sign-in was canceled.');
         }
 
         const id = settings.saveSubscriptionCredential({
-          providerId: 'anthropic',
-          authKind: 'claude-subscription',
+          providerId: 'openai',
+          authKind: 'chatgpt-subscription',
           accountEmail: auth.email,
-          accountPlan: auth.plan,
           secretJson: JSON.stringify(auth),
           credentialId,
         });
@@ -355,14 +398,17 @@ export function settingsHandlers(
       if (!connection) throw new Error('Model not found.');
       const config = {...connection.config};
 
+      const existingCred = config.credentialId
+        ? settings.credentials.find(c => c.id === config.credentialId)
+        : undefined;
+
       if (
         connection.keys.subscription ||
-        (config.credentialId &&
-          settings.credentials.find(c => c.id === config.credentialId)
-            ?.authKind === 'claude-subscription')
+        existingCred?.authKind === 'claude-subscription' ||
+        existingCred?.authKind === 'chatgpt-subscription'
       ) {
         throw new Error(
-          'This model uses a Claude subscription. Reconnect your Claude subscription in Settings → Models instead of entering an API key.',
+          'Subscription credentials cannot be updated with an API key. Reconnect your subscription or add an API key credential instead.',
         );
       }
 

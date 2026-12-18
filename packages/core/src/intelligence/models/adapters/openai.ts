@@ -1,5 +1,9 @@
 import {createOpenAI} from '@ai-sdk/openai';
 
+import {
+  CHATGPT_API_BASE_URL,
+  createChatGptFetch,
+} from '../subscriptions/chatgpt-oauth.ts';
 import type {Adapter} from './adapter.ts';
 import {guardedFetch} from './request-guard.ts';
 
@@ -23,11 +27,22 @@ function withExtraBody(extra: Record<string, unknown>): typeof guardedFetch {
 }
 
 export const openai: Adapter = {
-  create: (id, {apiKey, baseURL, headers, extraBody}) =>
-    createOpenAI({
-      apiKey,
-      baseURL,
-      headers,
-      fetch: extraBody ? withExtraBody(extraBody) : guardedFetch,
-    })(id),
+  create: (id, {apiKey, baseURL, headers, extraBody, subscription}) =>
+    subscription?.kind === 'chatgpt-oauth'
+      ? createOpenAI({
+          apiKey: 'chatgpt-subscription',
+          baseURL: CHATGPT_API_BASE_URL,
+          headers,
+          fetch: createChatGptFetch({
+            getAccessToken: subscription.getAccessToken,
+            extraBody,
+            baseFetch: guardedFetch,
+          }),
+        })(id)
+      : createOpenAI({
+          apiKey,
+          baseURL,
+          headers,
+          fetch: extraBody ? withExtraBody(extraBody) : guardedFetch,
+        })(id),
 };

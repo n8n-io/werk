@@ -83,7 +83,10 @@ export function AddCredentialDialog({
     'subscription' | 'api-key'
   >('subscription');
 
-  const [signingIn, setSigningIn] = useState(false);
+  const [signingInProvider, setSigningInProvider] =
+    useState<SubscriptionProvider | null>(null);
+
+  const signingIn = signingInProvider !== null;
   const [project, setProject] = useState('');
   const [location, setLocation] = useState('global');
   const [error, setError] = useState<string | null>(null);
@@ -96,7 +99,8 @@ export function AddCredentialDialog({
   const provider = providers.find(p => p.id === providerId);
   const custom = providerId === CUSTOM;
   const isBifrost = providerId === BIFROST;
-  const isSubscriptionProvider = local() && providerId === 'anthropic';
+  const isSubscriptionProvider =
+    local() && (providerId === 'anthropic' || providerId === 'openai');
 
   const useSubscription =
     isSubscriptionProvider && subscriptionAuth === 'subscription';
@@ -134,7 +138,7 @@ export function AddCredentialDialog({
   }, [providers]);
 
   const choose = (id: string | null) => {
-    if (!id) return;
+    if (!id || signingIn) return;
     setProviderId(id);
     setBaseURL('');
     setError(null);
@@ -151,8 +155,8 @@ export function AddCredentialDialog({
       Boolean(custom || provider);
 
   const handleClose = () => {
-    if (signingIn && providerId === 'anthropic') {
-      void onCancelSignIn(providerId);
+    if (signingInProvider) {
+      void onCancelSignIn(signingInProvider);
     }
 
     onClose();
@@ -161,17 +165,21 @@ export function AddCredentialDialog({
   const submit = async () => {
     if (!valid) return;
 
-    if (useSubscription && providerId === 'anthropic') {
+    if (
+      useSubscription &&
+      (providerId === 'anthropic' || providerId === 'openai')
+    ) {
+      const targetProvider: SubscriptionProvider = providerId;
       setError(null);
-      setSigningIn(true);
+      setSigningInProvider(targetProvider);
 
       try {
-        await onSignIn(providerId);
+        await onSignIn(targetProvider);
         onClose();
       } catch (err) {
         setError(ipcErrorMessage(err));
       } finally {
-        setSigningIn(false);
+        setSigningInProvider(null);
       }
 
       return;
@@ -256,6 +264,7 @@ export function AddCredentialDialog({
                 value={providerId}
                 onValueChange={choose}
                 groups={groups}
+                disabled={signingIn}
                 searchPlaceholder="Search providers"
               />
             </Field>
@@ -288,15 +297,19 @@ export function AddCredentialDialog({
               </FieldLabel>
               <Select
                 value={subscriptionAuth}
+                disabled={signingIn}
                 onValueChange={value => {
-                  if (!value) return;
+                  if (!value || signingIn) return;
                   setSubscriptionAuth(value as 'subscription' | 'api-key');
                   setError(null);
                 }}
                 items={[
                   {
                     value: 'subscription',
-                    label: 'Claude subscription (Pro / Max)',
+                    label:
+                      providerId === 'anthropic'
+                        ? 'Claude subscription (Pro / Max)'
+                        : 'ChatGPT subscription (Plus / Pro)',
                   },
                   {value: 'api-key', label: 'API key'},
                 ]}
@@ -309,7 +322,9 @@ export function AddCredentialDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="subscription">
-                    Claude subscription (Pro / Max)
+                    {providerId === 'anthropic'
+                      ? 'Claude subscription (Pro / Max)'
+                      : 'ChatGPT subscription (Plus / Pro)'}
                   </SelectItem>
                   <SelectItem value="api-key">API key</SelectItem>
                 </SelectContent>
@@ -348,9 +363,9 @@ export function AddCredentialDialog({
           )}
           {useSubscription ? (
             <p className="type-small leading-relaxed text-muted-ink">
-              Connects through your local Claude Code CLI using your Claude Pro
-              or Max plan. If you are not signed in yet, Claude Code will open
-              your browser to sign in.
+              {providerId === 'anthropic'
+                ? 'Connects through your local Claude Code CLI using your Claude Pro or Max plan. If you are not signed in yet, Claude Code will open your browser to sign in.'
+                : 'Opens OpenAI in your browser to sign in with your ChatGPT Plus or Pro account. No API key needed.'}
             </p>
           ) : useAdc ? (
             <>
@@ -549,7 +564,9 @@ export function AddCredentialDialog({
               {useSubscription
                 ? signingIn
                   ? 'Waiting for sign-in…'
-                  : 'Sign in with Claude'
+                  : providerId === 'anthropic'
+                    ? 'Sign in with Claude'
+                    : 'Sign in with ChatGPT'
                 : fixedProvider
                   ? 'Connect'
                   : 'Add credential'}

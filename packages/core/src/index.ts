@@ -76,6 +76,14 @@ export {
   modelInputs,
 } from './intelligence/models/model-config.ts';
 export {
+  type ChatGptOAuth,
+  chatGptOAuthSchema,
+  chatgptRefresh,
+  chatgptSignIn,
+  createChatGptFetch,
+  parseChatGptOAuth,
+} from './intelligence/models/subscriptions/chatgpt-oauth.ts';
+export {
   type ClaudeCliAuth,
   type ClaudePickerModel,
   claudeChildEnv,

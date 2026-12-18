@@ -1394,7 +1394,7 @@ test('favoriteModels persist with per-favorite effort and context defaults', asy
   }
 });
 
-test('Claude subscription credentials store encrypted auth, expose summary fields, and reject sk-ant-oat keys', async () => {
+test('Claude and ChatGPT subscription credentials store encrypted auth, expose summary fields, and reject sk-ant-oat keys', async () => {
   const {SettingsStore, catalog} = await load();
   const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-settings-subs-'));
 
@@ -1435,13 +1435,81 @@ test('Claude subscription credentials store encrypted auth, expose summary field
       }),
     });
 
+    const chatgptId = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'chatgpt@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'eyJ.access',
+        refresh: 'rt_refresh',
+        expires: Date.now() + 3_600_000,
+        accountId: 'acc_gpt',
+        clientId: 'client_gpt',
+        idToken: 'eyJ.id',
+        email: 'chatgpt@example.com',
+      }),
+    });
+
     const pub = store.toPublic(catalog);
     const claudePub = pub.credentials.find(c => c.id === claudeId);
+    const chatgptPub = pub.credentials.find(c => c.id === chatgptId);
 
     assert.equal(claudePub?.authKind, 'claude-subscription');
     assert.equal(claudePub?.accountEmail, 'claude@example.com');
     assert.equal(claudePub?.accountPlan, 'max');
     assert.equal(claudePub?.hasKey, true);
+
+    assert.equal(chatgptPub?.authKind, 'chatgpt-subscription');
+    assert.equal(chatgptPub?.accountEmail, 'chatgpt@example.com');
+    assert.equal(chatgptPub?.hasKey, true);
+
+    // openaiConnection() is for API-key features (embeddings/whisper), not ChatGPT OAuth.
+    const prevOpenAiKey = process.env.OPENAI_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+
+    try {
+      assert.equal(store.openaiConnection(), null);
+    } finally {
+      if (prevOpenAiKey !== undefined) {
+        process.env.OPENAI_API_KEY = prevOpenAiKey;
+      }
+    }
+
+    // secretValues() yields individual OAuth tokens in addition to the raw JSON blob.
+    const secrets = [...store.secretValues()];
+    assert.ok(secrets.includes('eyJ.access'));
+    assert.ok(secrets.includes('rt_refresh'));
+    assert.ok(secrets.includes('eyJ.id'));
+
+    // Reconnecting validates credential existence, provider, and authKind.
+    assert.throws(
+      () =>
+        store.saveSubscriptionCredential({
+          providerId: 'openai',
+          authKind: 'chatgpt-subscription',
+          secretJson: '{}',
+          credentialId: claudeId,
+        }),
+      /does not match/i,
+    );
+
+    assert.throws(
+      () =>
+        store.saveSubscriptionCredential({
+          providerId: 'openai',
+          authKind: 'chatgpt-subscription',
+          secretJson: '{}',
+          credentialId: 'missing-id',
+        }),
+      /not found/i,
+    );
+
+    // Subscription credentials cannot be overwritten with an API key.
+    assert.throws(
+      () => store.updateCredential(chatgptId, {apiKey: 'sk-should-fail'}),
+      /cannot be edited/i,
+    );
 
     // Subscription credentials supply ModelKeys.subscription when resolving models.
     const claudeModelId = store.addModels(
@@ -1460,6 +1528,30 @@ test('Claude subscription credentials store encrypted auth, expose summary field
 
     const claudeConn = store.connection(claudeModelId);
     assert.equal(claudeConn?.keys.subscription?.kind, 'claude-cli');
+
+    const chatgptModelId = store.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'ChatGPT Sub',
+          modelId: 'gpt-5',
+          credentialId: chatgptId,
+          contextWindow: 400_000,
+          reasoning: [],
+        },
+      ],
+      catalog,
+    )[0]!;
+
+    const chatgptConn = store.connection(chatgptModelId);
+    assert.equal(chatgptConn?.keys.subscription?.kind, 'chatgpt-oauth');
+
+    if (chatgptConn?.keys.subscription?.kind === 'chatgpt-oauth') {
+      assert.equal(
+        await chatgptConn.keys.subscription.getAccessToken(),
+        'eyJ.access',
+      );
+    }
 
     // Reloading from disk preserves subscription metadata and secrets.
     await store.flush();
@@ -1491,10 +1583,9 @@ test('Claude subscription credentials store encrypted auth, expose summary field
       'My Claude Plan',
     );
 
-    assert.equal(
-      store.connection(claudeModelId)?.keys.subscription?.accountId,
-      'acc_claude',
-    );
+    const claudeSub = store.connection(claudeModelId)?.keys.subscription;
+    assert.equal(claudeSub?.kind, 'claude-cli');
+    assert.equal(claudeSub.accountId, 'acc_claude');
 
     // Reconnecting a non-subscription credential as a Claude subscription is rejected.
     const apiCredId = store.addCredential(
@@ -1610,6 +1701,162 @@ test('Claude subscription credentials store encrypted auth, expose summary field
     assert.equal(cloudStore.connection(claudeModelId), undefined);
     assert.equal(cloudStore.credentialProbe(claudeId, catalog), undefined);
   } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test('SettingsStore keeps credential check fingerprint across ChatGPT refresh and guards refresh races', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-chatgpt-refresh-'));
+  const originalFetch = globalThis.fetch;
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+
+    const chatgptId = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'chatgpt@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'access_v1',
+        refresh: 'refresh_v1',
+        expires: Date.now() - 10_000,
+        accountId: 'acc_gpt',
+        clientId: 'client_gpt',
+        idToken: 'id_v1',
+        email: 'chatgpt@example.com',
+      }),
+    });
+
+    const modelId = store.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'ChatGPT Sub',
+          modelId: 'gpt-5',
+          credentialId: chatgptId,
+          contextWindow: 400_000,
+          reasoning: [],
+        },
+      ],
+      catalog,
+    )[0]!;
+
+    // 1) Refreshing a token during a credential check must not invalidate the check fingerprint.
+    const checkTarget = store.credentialProbe(chatgptId, catalog);
+    assert.ok(checkTarget);
+
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'access_v2',
+          refresh_token: 'refresh_v2',
+          expires_in: 3600,
+          scope: 'openid chatgpt.tokens.use.direct',
+        }),
+        {status: 200, headers: {'content-type': 'application/json'}},
+      );
+
+    const conn = store.connection(modelId);
+    assert.equal(conn?.keys.subscription?.kind, 'chatgpt-oauth');
+
+    if (conn?.keys.subscription?.kind === 'chatgpt-oauth') {
+      assert.equal(await conn.keys.subscription.getAccessToken(), 'access_v2');
+    }
+
+    store.setCredentialCheck(chatgptId, {
+      ok: true,
+      fingerprint: checkTarget.fingerprint,
+    });
+
+    const afterCheck = store
+      .toPublic(catalog)
+      .credentials.find(c => c.id === chatgptId);
+
+    assert.equal(afterCheck?.status, 'connected');
+
+    // 2) Reconnecting while a refresh is in flight must not be overwritten by the stale refresh.
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>(resolve => {
+      releaseRefresh = resolve;
+    });
+
+    globalThis.fetch = async () => {
+      await refreshGate;
+
+      return new Response(
+        JSON.stringify({
+          access_token: 'stale_access',
+          refresh_token: 'stale_refresh',
+          expires_in: 3600,
+          scope: 'openid chatgpt.tokens.use.direct',
+        }),
+        {status: 200, headers: {'content-type': 'application/json'}},
+      );
+    };
+
+    const inflight =
+      conn?.keys.subscription?.kind === 'chatgpt-oauth'
+        ? conn.keys.subscription.getAccessToken(true)
+        : Promise.resolve('');
+
+    store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'chatgpt@example.com',
+      credentialId: chatgptId,
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'reconnected_access',
+        refresh: 'reconnected_refresh',
+        expires: Date.now() + 3_600_000,
+        accountId: 'acc_gpt',
+        clientId: 'client_gpt',
+        idToken: 'id_v2',
+        email: 'chatgpt@example.com',
+      }),
+    });
+
+    releaseRefresh();
+    assert.equal(await inflight, 'reconnected_access');
+    assert.equal(
+      (store.subscriptionSecret(chatgptId) as {refresh?: string})?.refresh,
+      'reconnected_refresh',
+    );
+
+    // 3) Removing a credential while a refresh is in flight must not resurrect its secret.
+    let releaseDeleteRefresh!: () => void;
+    const deleteGate = new Promise<void>(resolve => {
+      releaseDeleteRefresh = resolve;
+    });
+
+    globalThis.fetch = async () => {
+      await deleteGate;
+
+      return new Response(
+        JSON.stringify({
+          access_token: 'ghost_access',
+          refresh_token: 'ghost_refresh',
+          expires_in: 3600,
+          scope: 'openid chatgpt.tokens.use.direct',
+        }),
+        {status: 200, headers: {'content-type': 'application/json'}},
+      );
+    };
+
+    const deleteInflight =
+      conn?.keys.subscription?.kind === 'chatgpt-oauth'
+        ? conn.keys.subscription.getAccessToken(true)
+        : Promise.resolve('');
+
+    store.removeCredential(chatgptId);
+    releaseDeleteRefresh();
+
+    await assert.rejects(() => deleteInflight, /Reconnect/i);
+    assert.equal(store.subscriptionSecret(chatgptId), undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
     rmSync(tmp, {recursive: true, force: true});
   }
 });

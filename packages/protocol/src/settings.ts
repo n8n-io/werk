@@ -127,10 +127,11 @@ export const CredentialAuthKind = z.enum([
   'api-key',
   'vertex-adc',
   'claude-subscription',
+  'chatgpt-subscription',
 ]);
 export type CredentialAuthKind = z.infer<typeof CredentialAuthKind>;
 
-export const SubscriptionProvider = z.enum(['anthropic']);
+export const SubscriptionProvider = z.enum(['anthropic', 'openai']);
 export type SubscriptionProvider = z.infer<typeof SubscriptionProvider>;
 
 /** A saved key and endpoint that any number of models can point to. Never contains the key itself. */
