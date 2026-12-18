@@ -532,27 +532,15 @@ app.whenReady().then(async () => {
     startup_ms: elapsedMs(),
   });
 
-  const remoteStorage =
-    signedIn && account.usesRemoteHost
-      ? {serverUrl: signedIn.serverUrl, token: signedIn.token}
-      : undefined;
-
-  if (remoteStorage) {
-    // Best-effort sync of local `gh auth token` at launch when signed in.
-    void account.syncGhToken().catch(() => {});
-    // Resume any pending background upload from an earlier fast sign-in.
-    account.resumeBackgroundSyncIfNeeded();
-  }
-
   if (server) {
-    // Started before the window, so it reads its files (or connects to Cloud SQL) while Chromium loads the page.
-    void runtime.bootLocal(() => tabs, remoteStorage);
+    // Started before the window, so it reads its files while Chromium loads the page.
+    void runtime.bootLocal(() => tabs);
     window.open();
     mark('window-created');
   } else {
     window.open();
     mark('window-created');
-    await runtime.bootLocal(() => tabs, remoteStorage);
+    await runtime.bootLocal(() => tabs);
   }
 
   mark('host-built');

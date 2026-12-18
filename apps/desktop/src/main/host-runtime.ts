@@ -233,6 +233,10 @@ export class HostRuntime {
       startMcpAfterMs: 1_000,
     });
 
+    if (!remoteStorage && built.context.settings.featureFlag('cloud')) {
+      await built.context.settings.update({featureFlags: {cloud: false}});
+    }
+
     this.deps.onRuntimeChanged();
     built.context.places = getTabs();
     built.context.windowFocus(this.deps.isWindowFocused());

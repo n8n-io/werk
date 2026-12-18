@@ -5,7 +5,7 @@ import {
 } from '@n8n-loop/protocol';
 import {useCallback, useSyncExternalStore} from 'react';
 
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 
 export {FEATURE_FLAGS, type FeatureFlagId};
 
@@ -49,6 +49,7 @@ function subscribe(listener: () => void) {
 const snapshot = () => flags;
 
 function setFlag(id: FeatureFlagId, on: boolean) {
+  if (id === 'cloud' && local()) return;
   // Shown at once; the host's settings event confirms it.
   if (flags) apply({...flags, [id]: on});
 
@@ -61,7 +62,8 @@ function setFlag(id: FeatureFlagId, on: boolean) {
 export function useFeatureFlags() {
   const current = useSyncExternalStore(subscribe, snapshot);
   const enabled = useCallback(
-    (id: FeatureFlagId) => current?.[id] ?? false,
+    (id: FeatureFlagId) =>
+      id === 'cloud' && local() ? false : (current?.[id] ?? false),
     [current],
   );
 

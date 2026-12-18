@@ -44,8 +44,7 @@ export function RailAccountButton({
     message: string;
   } | null>(null);
 
-  if (!local() || !status) return null;
-  if (!cloudMode && !status.signedIn) return null;
+  if (!local() || !status || !cloudMode) return null;
 
   const signedIn = status.signedIn;
   const pendingInitialSync = signedIn && !isCloudActive(status);

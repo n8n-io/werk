@@ -188,6 +188,10 @@ async function start(config: ServerStart): Promise<void> {
     startMcpAfterMs: 1_000,
   });
 
+  if (!config.remoteStorage && built.context.settings.featureFlag('cloud')) {
+    await built.context.settings.update({featureFlags: {cloud: false}});
+  }
+
   // Terminal tabs live in main with their shells; the host only ever tells it to close some.
   built.context.places = {
     closePlace: (place: Place) => tell('closePlace', place),
