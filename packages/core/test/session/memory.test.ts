@@ -3587,6 +3587,66 @@ test('run_script dynamic commands and paths derived from file contents never lea
   assert.doesNotMatch(resumedPrompt, new RegExp(marker));
 });
 
+test('run_script long clipped commands and escaped-character commands survive compaction in coding ledger', async () => {
+  const {runScriptTool} =
+    await import('../../src/control/capabilities/tools/run-script.ts');
+
+  const {sandbox} = tempSandbox();
+  const longCmd = `echo ${'longcmdarg_'.repeat(30)} >/dev/null; exit 4`;
+  assert.ok(longCmd.length > 256);
+
+  const observer = new MockLanguageModelV4({
+    doStream: async () =>
+      reply(
+        '<observations>\n* 🔴 Ran long and escaped checks.\n</observations>',
+        120,
+      ),
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep([
+        'run_script',
+        {
+          title: 'Run long and escaped commands',
+          code: `
+            await sh(${JSON.stringify(longCmd)}).catch(() => {});
+            await sh("printf \\"foo\\\\(\\" >/dev/null; exit 5").catch(() => {});
+            return 'checks done';
+          `,
+        },
+        's1',
+      ]),
+      textStep('Checks finished.'),
+      textStep('Continuing after compaction.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools: {run_script: runScriptTool()},
+    policy: 'yolo',
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer, contextWindow: 10_000},
+      observeAtShare: 0,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('run checks');
+  await session.settled();
+
+  await session.run('continue');
+  const resumedPrompt = textOf(model.doStreamCalls.at(-1)!.prompt);
+
+  assert.match(resumedPrompt, /<coding-ledger>/);
+  assert.match(resumedPrompt, /longcmdarg_.*FAIL \(exit 4\)/);
+  assert.match(resumedPrompt, /printf .*foo.*FAIL \(exit 5\)/);
+});
+
 test('background observation catches up with reflection after blocking compaction defers it', async () => {
   const {sandbox} = tempSandbox();
 

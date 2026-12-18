@@ -313,9 +313,7 @@ export class ToolRunner {
               s.tool === 'edit_file' ||
               s.tool === 'multi_edit' ||
               s.tool === 'run_command') &&
-            s.subject.length > 0 &&
-            (modelVisibleInput.includes(s.subject) ||
-              modelVisibleOutput.includes(s.subject)),
+            isSubjectVisible(s.subject, modelVisibleInput, modelVisibleOutput),
         )
         .map(s => ({
           tool: s.tool,
@@ -455,4 +453,34 @@ export class ToolRunner {
       return note(`it couldn't be stored (${errorMessage(err)})`);
     }
   }
+}
+
+/**
+ * Checks whether a `run_script` trace subject was already visible to the model in its
+ * own call input or the script's returned output. Handles subjects clipped by `traced()`
+ * (trailing `…` at >=64 chars) and escaped JS/JSON string forms.
+ */
+function isSubjectVisible(
+  subject: string,
+  input: string,
+  output: string,
+): boolean {
+  if (!subject) return false;
+  const unclipped =
+    subject.length >= 64 && subject.endsWith('…')
+      ? subject.slice(0, -1)
+      : subject;
+
+  const candidates = [
+    unclipped,
+    JSON.stringify(unclipped).slice(1, -1),
+    unclipped
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+      .replace(/\t/g, '\\t'),
+  ];
+
+  return candidates.some(c => input.includes(c) || output.includes(c));
 }
