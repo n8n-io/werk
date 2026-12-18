@@ -1,19 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import * as fc from 'fast-check';
+
 import {ToolTextGuard} from '../../src/control/loop/tool-text.ts';
+
+function checkStream(chunks: string[], expected: string, leaked: boolean) {
+  const guard = new ToolTextGuard();
+  const visible =
+    chunks.map(chunk => guard.push(chunk)).join('') + guard.finish();
+
+  assert.equal(visible, expected);
+  assert.equal(guard.leaked, leaked);
+}
 
 // Every two-chunk partition (including inside surrogate pairs), plus a stream
 // of individual UTF-16 units, must make the same decision as a single delta.
 function checkChunks(text: string, expected = text) {
-  function check(chunks: string[]) {
-    const guard = new ToolTextGuard();
-    const visible =
-      chunks.map(chunk => guard.push(chunk)).join('') + guard.finish();
-
-    assert.equal(visible, expected, JSON.stringify(chunks));
-    assert.equal(guard.leaked, expected !== text);
-  }
+  const check = (chunks: string[]) =>
+    checkStream(chunks, expected, expected !== text);
 
   for (let i = 0; i <= text.length; i++)
     check([text.slice(0, i), text.slice(i)]);
@@ -55,4 +60,81 @@ test('chunking leaves prose, near misses and code examples untouched', () => {
     'word '.repeat(60) + header,
   ])
     checkChunks(ordinary);
+});
+
+const prose = fc.string({unit: 'grapheme', maxLength: 80});
+const gap = fc.stringMatching(/^[ \t]{1,4}$/);
+const header = fc
+  .record({
+    indent: fc.integer({min: 0, max: 3}),
+    stray: fc.option(
+      fc.tuple(
+        fc.string({
+          unit: fc.constantFrom('a', '까', '𐐀', 'ण', '്', '_', '8'),
+          minLength: 1,
+          maxLength: 32,
+        }),
+        gap,
+      ),
+    ),
+    tool: fc.stringMatching(/^[a-zA-Z0-9_.-]{1,64}$/),
+    separator: fc.oneof(gap, fc.constant(':')),
+  })
+  .map(
+    ({indent, stray, tool, separator}) =>
+      ' '.repeat(indent) +
+      (stray?.join('') ?? '') +
+      'to=functions.' +
+      tool +
+      separator +
+      'commentary',
+  );
+
+// Cut anywhere, including inside a surrogate pair. Let fast-check shrink both
+// the reply and the set of cuts if a chunking changes what gets through.
+function chunked(replies: fc.Arbitrary<{text: string; expected: string}>) {
+  return replies.chain(({text, expected}) =>
+    fc
+      .subarray(Array.from({length: text.length + 1}, (_, i) => i))
+      .map(cuts => ({
+        chunks: [...cuts, text.length].map((end, i) =>
+          text.slice(cuts[i - 1] ?? 0, end),
+        ),
+        expected,
+      })),
+  );
+}
+
+test('arbitrary partitions discard the entire leaked line and everything after it', () => {
+  const replies = fc
+    .tuple(prose, header, fc.string({unit: 'binary'}))
+    .map(([intro, call, payload]) => {
+      const expected = intro ? 'Intro: ' + intro + '\n\n' : '';
+
+      return {text: expected + call + ' ' + payload, expected};
+    });
+
+  fc.assert(
+    fc.property(chunked(replies), ({chunks, expected}) =>
+      checkStream(chunks, expected, true),
+    ),
+    {numRuns: 1000},
+  );
+});
+
+test('arbitrary partitions preserve Unicode prose, near misses and fenced examples', () => {
+  const replies = fc
+    .oneof(
+      prose,
+      header.map(call => call + '2'),
+      header.map(call => '~~~text\n' + call + ' {}\n~~~'),
+    )
+    .map(text => ({text, expected: text}));
+
+  fc.assert(
+    fc.property(chunked(replies), ({chunks, expected}) =>
+      checkStream(chunks, expected, false),
+    ),
+    {numRuns: 1000},
+  );
 });
