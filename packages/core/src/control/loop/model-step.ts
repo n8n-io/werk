@@ -31,6 +31,7 @@ import {createRepairToolCall} from './repair-tool-call.ts';
 import {hasSafetyLimitMarker, isSafetyFinishReason} from './safety.ts';
 import type {SessionOptions} from './session-options.ts';
 import type {PendingCall} from './tool-runner.ts';
+import {ToolTextGuard} from './tool-text.ts';
 
 /**
  * Stream parts that don't mean the model just sent new output: the SDK emits them
@@ -95,11 +96,11 @@ function trackToolInputDelta(stats: ToolInputStats, delta: string): boolean {
 export interface ModelStepResult {
   calls: PendingCall[];
   answered: boolean;
-  /** Neither text nor calls came back; nothing of it was added to the history. */
+  /** No usable completion. A rejected text call may have a clean prefix in history. */
   empty: boolean;
   /** Whether the model emitted reasoning tokens before ending empty. */
   hadReasoning: boolean;
-  /** Why the model stopped, as its provider said it. */
+  /** Provider stop reason or the local reason for rejecting a step. */
   finishReason?: string;
   /** Model id reported by the provider in response metadata, when present. */
   servedModelId?: string;
@@ -319,7 +320,16 @@ export async function runModelStep(
   let degenerateToolInput = false;
   const toolInputStats = new Map<string, ToolInputStats>();
   // What the model has written so far, kept if the user stops it mid-reply.
+  const guard = new ToolTextGuard();
   let written = '';
+
+  const write = (text: string) => {
+    if (!text) return;
+    written += text;
+    ctx.state.writing = true;
+    ctx.emit({type: 'assistant.delta', text});
+  };
+
   let hadReasoning = false;
   // When the reply last moved, so a failed call can say whether the model ever answered.
   let lastPartAt: number | undefined;
@@ -339,14 +349,27 @@ export async function runModelStep(
         resetStallTimer();
       }
 
+      // Adjacent text blocks form one visible reply. Flush before a real call
+      // or the end of the step, not between arbitrary provider text blocks.
+      if (
+        part.type === 'tool-input-start' ||
+        part.type === PART.toolCall ||
+        part.type === 'finish-step'
+      ) {
+        write(guard.finish());
+
+        if (guard.leaked) {
+          responseAbort.abort();
+          break;
+        }
+      }
+
       switch (part.type) {
         case 'reasoning-delta':
           if (part.text) hadReasoning = true;
           break;
         case 'text-delta':
-          written += part.text;
-          ctx.state.writing = true;
-          ctx.emit({type: 'assistant.delta', text: part.text});
+          write(guard.push(part.text));
           break;
         // The model started writing a call. Its input can take a while (a whole canvas, say), so the client learns of
         // the call now, without input, and gets it again with its input when it runs.
@@ -371,7 +394,6 @@ export async function runModelStep(
 
           if (trackToolInputDelta(stats, part.delta)) {
             degenerateToolInput = true;
-            responseAbort.abort();
           }
 
           break;
@@ -451,7 +473,10 @@ export async function runModelStep(
           break;
       }
 
-      if (degenerateToolInput) break;
+      if (guard.leaked || degenerateToolInput) {
+        responseAbort.abort();
+        break;
+      }
     }
   } catch (err) {
     if (!signal.aborted) streamError ??= err;
@@ -460,6 +485,7 @@ export async function runModelStep(
     clearStallTimer();
   }
 
+  if (!signal.aborted && !streamError) write(guard.finish());
   const accumulated = priorWritten + written;
 
   if (signal.aborted) {
@@ -470,34 +496,30 @@ export async function runModelStep(
     throw new Error('aborted');
   }
 
-  if (degenerateToolInput) {
-    finishDangling(
-      new Set(),
-      'Invalid tool call',
-      () =>
-        'Aborted degenerate tool call input (excessive whitespace or size).',
+  if (guard.leaked || degenerateToolInput) {
+    // Discard the SDK messages and pending calls together. Keep only the
+    // prefix already shown, so a retry can continue from it.
+    finishDangling(new Set(), 'Invalid tool call', () =>
+      guard.leaked
+        ? 'Tool syntax in assistant text.'
+        : 'Aborted degenerate tool call input (excessive whitespace or size).',
     );
 
     ctx.budget.unmeasure();
+    const hasText = !!written.trim();
+    if (hasText) ctx.messages.push({role: ROLE.assistant, content: written});
 
-    if (!written.trim()) {
-      return {
-        calls: [],
-        answered: false,
-        empty: true,
-        hadReasoning,
-        finishReason: 'MALFORMED_FUNCTION_CALL',
-      };
-    }
-
-    ctx.messages.push({role: ROLE.assistant, content: written});
+    // A real runaway call after prose already has a usable answer. A leaked
+    // header instead means that the answer was interrupted mid-generation.
+    const retry = guard.leaked || !hasText;
+    const reason = guard.leaked ? 'TOOL_IN_TEXT' : 'MALFORMED_FUNCTION_CALL';
 
     return {
       calls: [],
       answered: false,
-      empty: false,
+      empty: retry,
       hadReasoning,
-      finishReason: 'stop',
+      finishReason: retry ? reason : 'stop',
     };
   }
 

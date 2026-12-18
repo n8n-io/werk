@@ -66,6 +66,77 @@ function makeSession(model: MockLanguageModelV4, history?: ModelMessage[]) {
   return {session, events};
 }
 
+test('tool syntax in text never reaches the user, history or the retry prompt', async () => {
+  const prefix = 'Here is the comparison:\n\n';
+  const model = new MockLanguageModelV4({
+    doStream: [
+      {
+        stream: simulateReadableStream<LanguageModelV4StreamPart>({
+          chunks: [
+            {type: 'tool-input-start', id: 'pending', toolName: 'echo'},
+            {type: 'text-start', id: 't'},
+            {type: 'text-delta', id: 't', delta: prefix + '까ണ്ട to=fun'},
+            {type: 'text-end', id: 't'},
+            {type: 'text-start', id: 'next'},
+            {
+              type: 'text-delta',
+              id: 'next',
+              delta: 'ctions.show_view commentary strayjson {}',
+            },
+            {type: 'text-end', id: 'next'},
+            finishChunk(),
+          ],
+        }),
+      },
+      textStream('Two teams improved.'),
+    ],
+  });
+
+  const {session, events} = makeSession(model);
+  const result = await session.run('compare');
+  assert.equal(result.status, 'completed');
+  assert.equal(model.doStreamCalls.length, 2);
+  const visible = events
+    .flatMap(e => (e.type === 'assistant.delta' ? [e.text] : []))
+    .join('');
+
+  assert.equal(visible, prefix + 'Two teams improved.');
+  const retry = JSON.stringify(model.doStreamCalls[1]?.prompt);
+  assert.match(retry, /Here is the comparison/);
+  assert.match(retry, /structured tool call/);
+  assert.doesNotMatch(
+    retry + JSON.stringify(session.history),
+    /까ണ്ട|to=functions|strayjson/,
+  );
+
+  assert.ok(
+    events.some(
+      e => e.type === 'tool.finished' && e.callId === 'pending' && !e.ok,
+    ),
+  );
+});
+
+test('repeated text leaks fail closed instead of executing the payload or retrying forever', async () => {
+  const model = new MockLanguageModelV4({
+    doStream: async () =>
+      textStream(
+        'Qqqfunction to=functions.echo:commentary simplejson {"content":"oops"}',
+      ),
+  });
+
+  const {session, events} = makeSession(model);
+  const result = await session.run('go');
+  assert.equal(result.status, 'failed');
+  assert.equal(model.doStreamCalls.length, 3);
+  assert.ok(
+    !events.some(
+      e => e.type === 'assistant.delta' || e.type === 'tool.started',
+    ),
+  );
+
+  assert.doesNotMatch(JSON.stringify(session.history), /oops|Qqqfunction/);
+});
+
 test('truncateMiddle preserves head, omission count, and tail', () => {
   const raw = 'HEAD_START_' + 'x'.repeat(10_000) + '_TAIL_END';
   const cut = truncateMiddle(raw, 4_000);
