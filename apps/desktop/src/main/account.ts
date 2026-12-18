@@ -545,6 +545,8 @@ export class AccountManager {
    */
   async signOut(hooks: {
     onSignedOut: () => Promise<void>;
+    /** Override `autoSync` to force copying cloud data down before signing out (e.g. disabling cloud mode on launch). */
+    copyDown?: boolean;
   }): Promise<AccountStatus> {
     const active = this.session;
 
@@ -566,7 +568,7 @@ export class AccountManager {
     this.error = undefined;
     this.emit();
 
-    if (wasRemote && this.autoSync) {
+    if (wasRemote && (hooks.copyDown ?? this.autoSync)) {
       const controller = new AbortController();
       this.authSyncAbort = controller;
 

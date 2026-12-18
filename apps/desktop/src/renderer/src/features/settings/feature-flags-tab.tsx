@@ -10,14 +10,14 @@ import {
   type FeatureFlagId,
   useFeatureFlags,
 } from '@/features/feature-flags';
+import {local} from '@/lib/host';
 
-const IDS = (Object.keys(FEATURE_FLAGS) as FeatureFlagId[]).filter(
-  id => id !== 'cloud',
-);
+const ALL_IDS = Object.keys(FEATURE_FLAGS) as FeatureFlagId[];
 
 /** Features still being built. Each is off until turned on here (the dev build starts with them on). */
 export function FeatureFlagsTab({blurb}: {blurb: string}) {
   const flags = useFeatureFlags();
+  const ids = local() ? ALL_IDS.filter(id => id !== 'cloud') : ALL_IDS;
 
   return (
     <>
@@ -27,13 +27,13 @@ export function FeatureFlagsTab({blurb}: {blurb: string}) {
         hint="Each is off until you turn it on here."
       >
         <SettingsCard>
-          {IDS.length === 0 && (
+          {ids.length === 0 && (
             <SettingsRow
               title="Nothing behind a flag"
               description="Every feature in this version is on for everyone."
             />
           )}
-          {IDS.map(id => (
+          {ids.map(id => (
             <SettingsRow
               key={id}
               title={FEATURE_FLAGS[id].label}

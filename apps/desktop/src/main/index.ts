@@ -31,7 +31,7 @@ import {
   PACKAGED_ARG,
   SERVER_ARG,
 } from '../shared/main-calls';
-import {AccountManager, type StoredAccountSession} from './account';
+import {AccountManager} from './account';
 import {AppBrowser} from './browser';
 import {DataInUseError, DevData} from './dev-data';
 import {registerDevHubImports} from './devhub-import';
@@ -293,11 +293,9 @@ async function switchToLocalAndReload(delayMs = 50): Promise<void> {
   reloadWindow(delayMs);
 }
 
-/** Switches the local host to Cloud SQL storage + proxied cloud sandboxes for a signed-in account. */
-async function connectCloudSession(
-  session: StoredAccountSession,
-): Promise<void> {
-  await runtime.connectCloudStorage(session, () => tabs, QUIT_SNAPSHOT_MS);
+/** Cloud mode is disabled on desktop; refuse to switch the local host to Cloud SQL storage. */
+async function connectCloudSession(): Promise<void> {
+  throw new Error('Cloud mode is disabled on desktop.');
 }
 
 /**
@@ -350,20 +348,8 @@ function bootApp(): void {
         await runtime.bootLocal(() => tabs);
         reloadWindow(50);
       },
-      onSignedIn: async session => {
-        const telemetry = getMainTelemetry();
-        telemetry.identify(session.accountId, {
-          email: session.email,
-          name: session.name,
-        });
-
-        telemetry.track('cloud_signed_in', {
-          provider: 'google',
-          synced_local_data: true,
-        });
-
-        await connectCloudSession(session);
-        reloadWindow(50);
+      onSignedIn: async () => {
+        await connectCloudSession();
       },
       onSignedOut: async () => {
         const telemetry = getMainTelemetry();
@@ -512,6 +498,22 @@ app.whenReady().then(async () => {
   // Load the persisted cloud session only after Electron is ready so OS keychain (`safeStorage`) is initialized.
   account.init();
   keepAwake.reload();
+
+  // Cloud mode is disabled on desktop: copy any synced cloud threads down to local storage and sign out before booting.
+  if (account.usesRemoteHost) {
+    await account
+      .signOut({
+        onSignedOut: async () => {},
+        copyDown: true,
+      })
+      .catch((err: unknown) => {
+        console.error(
+          '[account] could not copy cloud data down on launch:',
+          err,
+        );
+      });
+  }
+
   const signedIn = account.current;
   const telemetry = getMainTelemetry();
 

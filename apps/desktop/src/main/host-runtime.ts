@@ -235,6 +235,7 @@ export class HostRuntime {
 
     if (!remoteStorage && built.context.settings.featureFlag('cloud')) {
       await built.context.settings.update({featureFlags: {cloud: false}});
+      built.context.cloudChanged();
     }
 
     this.deps.onRuntimeChanged();

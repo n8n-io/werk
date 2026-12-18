@@ -190,6 +190,7 @@ async function start(config: ServerStart): Promise<void> {
 
   if (!config.remoteStorage && built.context.settings.featureFlag('cloud')) {
     await built.context.settings.update({featureFlags: {cloud: false}});
+    built.context.cloudChanged();
   }
 
   // Terminal tabs live in main with their shells; the host only ever tells it to close some.

@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {
   formatAccountError,
   setAccountStatus,
@@ -30,6 +31,7 @@ import {
  */
 export function UnexpectedSignOutDialog(): React.JSX.Element | null {
   const isDesktop = Boolean(local());
+  const cloudMode = useFeatureFlag('cloud');
   const accountStatus = useAccountStatus();
   const [webNotice, setWebNotice] = useState<UnexpectedSignOutDetail | null>(
     () => (isDesktop ? null : getPendingWebSignOut()),
@@ -54,7 +56,7 @@ export function UnexpectedSignOutDialog(): React.JSX.Element | null {
   let notice: {reason: string; email?: string} | null = null;
 
   if (isDesktop) {
-    if (accountStatus?.unexpectedSignOut) {
+    if (cloudMode && accountStatus?.unexpectedSignOut) {
       notice = {
         reason: accountStatus.unexpectedSignOut.reason,
         email: accountStatus.unexpectedSignOut.email,
