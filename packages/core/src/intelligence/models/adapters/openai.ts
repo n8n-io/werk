@@ -1,6 +1,9 @@
 import {createOpenAI} from '@ai-sdk/openai';
 
-import {createChatGptFetch} from '../subscriptions/chatgpt-oauth.ts';
+import {
+  CHATGPT_API_BASE_URL,
+  createChatGptFetch,
+} from '../subscriptions/chatgpt-oauth.ts';
 import type {Adapter} from './adapter.ts';
 import {guardedFetch} from './request-guard.ts';
 
@@ -28,7 +31,7 @@ export const openai: Adapter = {
     subscription?.kind === 'chatgpt-oauth'
       ? createOpenAI({
           apiKey: 'chatgpt-subscription',
-          baseURL,
+          baseURL: CHATGPT_API_BASE_URL,
           headers,
           fetch: createChatGptFetch({
             getAccessToken: subscription.getAccessToken,

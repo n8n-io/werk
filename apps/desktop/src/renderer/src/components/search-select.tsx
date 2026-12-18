@@ -50,6 +50,7 @@ export function SearchSelect({
   look = 'select',
   variant = 'outline',
   align = 'start',
+  disabled = false,
   'aria-label': ariaLabel,
 }: {
   id?: string;
@@ -66,6 +67,7 @@ export function SearchSelect({
   /** 'filled' matches SettingsSelect's pill trigger for settings rows. */
   variant?: 'outline' | 'filled';
   align?: 'start' | 'end';
+  disabled?: boolean;
   'aria-label'?: string;
 }) {
   const command = look === 'command';
@@ -89,6 +91,7 @@ export function SearchSelect({
     <Combobox.Root
       items={items}
       value={selected}
+      disabled={disabled}
       onOpenChange={onOpenChange}
       onValueChange={(option: SearchSelectOption | null) =>
         option && onValueChange(option.value)
@@ -105,6 +108,7 @@ export function SearchSelect({
     >
       <Combobox.Trigger
         id={id}
+        disabled={disabled}
         aria-label={ariaLabel}
         className={cn(
           'group/select-trigger h-8',

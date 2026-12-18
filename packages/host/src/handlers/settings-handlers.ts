@@ -202,6 +202,15 @@ export function settingsHandlers(
 
       try {
         if (provider === 'anthropic') {
+          if (credentialId) {
+            settings.refresh();
+            settings.assertSubscriptionReconnectTarget(
+              credentialId,
+              'anthropic',
+              'claude-subscription',
+            );
+          }
+
           const previous = credentialId
             ? claudeCliAuthSchema.safeParse(
                 settings.subscriptionSecret(credentialId),
@@ -212,6 +221,10 @@ export function settingsHandlers(
             signal: controller.signal,
             previous,
           });
+
+          if (controller.signal.aborted) {
+            throw new Error('Claude sign-in was canceled.');
+          }
 
           const id = settings.saveSubscriptionCredential({
             providerId: 'anthropic',
@@ -227,6 +240,15 @@ export function settingsHandlers(
           ctx.broadcastSettings();
 
           return publicSettings();
+        }
+
+        if (credentialId) {
+          settings.refresh();
+          settings.assertSubscriptionReconnectTarget(
+            credentialId,
+            'openai',
+            'chatgpt-subscription',
+          );
         }
 
         const openUrl = ctx.env.desktop?.openExternal;
@@ -249,6 +271,10 @@ export function settingsHandlers(
           previous,
           openUrl: url => openUrl(url),
         });
+
+        if (controller.signal.aborted) {
+          throw new Error('ChatGPT sign-in was canceled.');
+        }
 
         const id = settings.saveSubscriptionCredential({
           providerId: 'openai',
@@ -315,6 +341,22 @@ export function settingsHandlers(
       const connection = settings.connection(modelId);
       if (!connection) throw new Error('Model not found.');
       const config = {...connection.config};
+
+      if (config.credentialId) {
+        const existingCred = settings.credentials.find(
+          c => c.id === config.credentialId,
+        );
+
+        if (
+          existingCred?.authKind === 'claude-subscription' ||
+          existingCred?.authKind === 'chatgpt-subscription'
+        ) {
+          throw new Error(
+            'Subscription credentials cannot be updated with an API key. Reconnect your subscription or add an API key credential instead.',
+          );
+        }
+      }
+
       await testModelConnection(
         resolveModel(minimalReasoning(config), {model: apiKey}, {}),
       );

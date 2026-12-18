@@ -12,9 +12,13 @@ import type {AddressInfo} from 'node:net';
 import {z} from 'zod';
 
 const ISSUER = 'https://auth.openai.com';
-const RESOURCE = 'https://api.openai.com/v1';
+export const CHATGPT_API_BASE_URL = 'https://api.openai.com/v1';
+const RESOURCE = CHATGPT_API_BASE_URL;
+const ALLOWED_API_ORIGIN = new URL(RESOURCE).origin;
 const REGISTRATION_CLIENT_ID = 'dynamic_agent_client';
 const PLAN_SCOPE = 'chatgpt.tokens.use.direct';
+const DEFAULT_SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
+const CLOCK_SKEW_SECONDS = 60;
 
 const randomToken = () => randomBytes(32).toString('base64url');
 const emailSchema = z
@@ -52,10 +56,10 @@ export function parseChatGptOAuth(value: unknown): ChatGptOAuth {
 
 const tokenSchema = z.object({
   access_token: z.string().min(1).max(32000),
-  refresh_token: z.string().min(1).max(32000),
+  refresh_token: z.string().min(1).max(32000).optional(),
   id_token: z.string().min(1).max(32000).optional(),
   expires_in: z.number().positive().max(31536000),
-  scope: z.string().max(2000),
+  scope: z.string().max(2000).optional(),
 });
 
 class TokenRejected extends Error {
@@ -76,7 +80,10 @@ interface JwkEntry extends JsonWebKey {
 
 let cachedJwks: {keys: JwkEntry[]; fetchedAt: number} | undefined;
 
-async function fetchJwks(force = false): Promise<JwkEntry[]> {
+async function fetchJwks(
+  force = false,
+  signal?: AbortSignal,
+): Promise<JwkEntry[]> {
   if (
     !force &&
     cachedJwks &&
@@ -85,8 +92,9 @@ async function fetchJwks(force = false): Promise<JwkEntry[]> {
     return cachedJwks.keys;
   }
 
+  const timeout = AbortSignal.timeout(15_000);
   const response = await fetch(`${ISSUER}/.well-known/jwks.json`, {
-    signal: AbortSignal.timeout(15_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     redirect: 'error',
   });
 
@@ -111,10 +119,20 @@ function decodeBase64UrlJson(segment: string): Record<string, unknown> {
   ) as Record<string, unknown>;
 }
 
-async function verifyIdToken(
+function isCompatibleRsaSigningKey(jwk: JwkEntry, kid?: string): boolean {
+  if (jwk.kty !== 'RSA') return false;
+  if (kid && jwk.kid !== kid) return false;
+  if (jwk.use && jwk.use !== 'sig') return false;
+  if (jwk.alg && jwk.alg !== 'RS256') return false;
+
+  return true;
+}
+
+export async function verifyChatGptIdToken(
   idToken: string,
   expectedAudience: string,
   expectedNonce: string,
+  signal?: AbortSignal,
 ): Promise<{sub: string; email?: string}> {
   const parts = idToken.split('.');
   if (parts.length !== 3) throw new Error('Invalid ID token.');
@@ -128,12 +146,12 @@ async function verifyIdToken(
   if (header.alg !== 'RS256') throw new Error('Invalid ID token algorithm.');
 
   const kid = typeof header.kid === 'string' ? header.kid : undefined;
-  let jwks = await fetchJwks(false);
-  let jwk = jwks.find(k => (!kid || k.kid === kid) && k.kty === 'RSA');
+  let jwks = await fetchJwks(false, signal);
+  let jwk = jwks.find(k => isCompatibleRsaSigningKey(k, kid));
 
   if (!jwk) {
-    jwks = await fetchJwks(true);
-    jwk = jwks.find(k => (!kid || k.kid === kid) && k.kty === 'RSA');
+    jwks = await fetchJwks(true, signal);
+    jwk = jwks.find(k => isCompatibleRsaSigningKey(k, kid));
   }
 
   if (!jwk) throw new Error('Unknown ID token signing key.');
@@ -154,14 +172,26 @@ async function verifyIdToken(
   const aud = payload.aud;
   const audienceMatches =
     aud === expectedAudience ||
-    (Array.isArray(aud) && aud.includes(expectedAudience));
+    (Array.isArray(aud) &&
+      aud.includes(expectedAudience) &&
+      (aud.length === 1 || payload.azp === expectedAudience));
 
   if (!audienceMatches) throw new Error('Invalid ID token audience.');
 
   const now = Math.floor(Date.now() / 1000);
 
-  if (typeof payload.exp !== 'number' || payload.exp + 60 < now) {
+  if (
+    typeof payload.exp !== 'number' ||
+    payload.exp + CLOCK_SKEW_SECONDS < now
+  ) {
     throw new Error('Expired ID token.');
+  }
+
+  if (
+    payload.nbf !== undefined &&
+    (typeof payload.nbf !== 'number' || payload.nbf - CLOCK_SKEW_SECONDS > now)
+  ) {
+    throw new Error('ID token is not yet valid.');
   }
 
   if (
@@ -178,9 +208,15 @@ async function verifyIdToken(
   };
 }
 
+/** @internal Reset JWKS cache (for tests). */
+export function resetChatGptJwksCache(): void {
+  cachedJwks = undefined;
+}
+
 async function exchangeTokens(
   body: Record<string, string>,
   signal: AbortSignal,
+  options?: {requireScope?: boolean},
 ) {
   const response = await fetch(`${ISSUER}/api/accounts/oauth/token`, {
     method: 'POST',
@@ -202,8 +238,12 @@ async function exchangeTokens(
   }
 
   const token = tokenSchema.parse(await response.json());
+  const requireScope = options?.requireScope ?? true;
 
-  if (!token.scope.split(/\s+/).includes(PLAN_SCOPE)) {
+  if (
+    (requireScope || token.scope !== undefined) &&
+    !(token.scope ?? '').split(/\s+/).includes(PLAN_SCOPE)
+  ) {
     throw new Error('Allow n8n Loop to use your ChatGPT plan, then try again.');
   }
 
@@ -268,10 +308,27 @@ export async function chatgptSignIn(input: {
   hostId?: string;
   previous?: ChatGptOAuth;
   openUrl: (url: string) => Promise<void>;
+  timeoutMs?: number;
 }): Promise<ChatGptOAuth> {
   const controller = new AbortController();
   const signal = AbortSignal.any([input.signal, controller.signal]);
   if (signal.aborted) throw new Error('ChatGPT sign-in was canceled.');
+
+  let timedOut = false;
+  const timeoutMs = input.timeoutMs ?? DEFAULT_SIGN_IN_TIMEOUT_MS;
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  deadline.unref();
+
+  const abortError = () =>
+    new Error(
+      timedOut
+        ? 'ChatGPT sign-in timed out. Try again.'
+        : 'ChatGPT sign-in was canceled.',
+    );
 
   const saved = input.previous;
   const state = randomToken();
@@ -291,10 +348,17 @@ export async function chatgptSignIn(input: {
 
   granted.catch(() => {});
 
-  const onAbort = () => refuse(new Error('ChatGPT sign-in was canceled.'));
+  const onAbort = () => refuse(abortError());
   signal.addEventListener('abort', onAbort, {once: true});
 
   const expected = new URL('http://127.0.0.1:1455/auth/callback');
+
+  const failCallback = (message: string): never => {
+    const err = new Error(message);
+    claimed = true;
+    refuse(err);
+    throw err;
+  };
 
   const complete = (callback: URL) => {
     if (settled || claimed || signal.aborted) {
@@ -316,18 +380,32 @@ export async function chatgptSignIn(input: {
     }
 
     if (callback.searchParams.has('error')) {
+      const errors = callback.searchParams.getAll('error');
+      const errorCode = errors[0];
+
       if (
-        callback.searchParams.getAll('error').length !== 1 ||
-        !callback.searchParams.get('error') ||
+        errors.length !== 1 ||
+        !errorCode ||
         callback.searchParams.has('code')
       ) {
-        throw new Error('This sign-in callback is invalid.');
+        return failCallback('This sign-in callback is invalid.');
       }
 
-      const declined = new Error('ChatGPT sign-in was canceled.');
-      claimed = true;
-      refuse(declined);
-      throw declined;
+      if (errorCode === 'access_denied') {
+        return failCallback('ChatGPT sign-in was canceled.');
+      }
+
+      if (errorCode === 'invalid_client') {
+        return failCallback(
+          'This ChatGPT connection is no longer valid. Remove it and sign in again.',
+        );
+      }
+
+      const safeCode = /^[a-z0-9_-]{1,64}$/i.test(errorCode)
+        ? errorCode
+        : 'unknown_error';
+
+      return failCallback(`ChatGPT sign-in failed (${safeCode}). Try again.`);
     }
 
     const codes = callback.searchParams.getAll('code');
@@ -342,11 +420,11 @@ export async function chatgptSignIn(input: {
         : undefined;
 
     if (codes.length !== 1 || !codes[0] || !clientId) {
-      throw new Error('This sign-in callback is invalid.');
+      failCallback('This sign-in callback is invalid.');
     }
 
     claimed = true;
-    grant({code: codes[0], clientId});
+    grant({code: codes[0]!, clientId: clientId!});
   };
 
   const exchangeRef: {current?: Promise<ChatGptOAuth>} = {};
@@ -401,12 +479,17 @@ export async function chatgptSignIn(input: {
   try {
     await listen(Number(expected.port)).catch(() => listen(0));
     server.on('error', () => controller.abort());
-    if (signal.aborted) throw new Error('ChatGPT sign-in was canceled.');
+    if (signal.aborted) throw abortError();
   } catch (error) {
+    clearTimeout(deadline);
     signal.removeEventListener('abort', onAbort);
     await close();
 
-    if (error instanceof Error && error.message.includes('canceled')) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('canceled') ||
+        error.message.includes('timed out'))
+    ) {
       throw error;
     }
 
@@ -448,8 +531,16 @@ export async function chatgptSignIn(input: {
         signal,
       );
 
+      if (!token.refresh_token) throw new Error('Missing refresh token.');
       if (!token.id_token) throw new Error('Missing ID token.');
-      const verified = await verifyIdToken(token.id_token, clientId, nonce);
+      const verified = await verifyChatGptIdToken(
+        token.id_token,
+        clientId,
+        nonce,
+        signal,
+      );
+
+      if (signal.aborted) throw abortError();
 
       if (saved && verified.sub !== saved.accountId) {
         throw new Error(
@@ -469,7 +560,7 @@ export async function chatgptSignIn(input: {
       };
     } catch (error) {
       if (signal.aborted) {
-        throw new Error('ChatGPT sign-in was canceled.');
+        throw abortError();
       }
 
       if (error instanceof TokenRejected && error.code === 'invalid_grant') {
@@ -489,6 +580,7 @@ export async function chatgptSignIn(input: {
   try {
     await input.openUrl(url.href);
   } catch (error) {
+    clearTimeout(deadline);
     controller.abort();
     settled = true;
     signal.removeEventListener('abort', onAbort);
@@ -501,6 +593,7 @@ export async function chatgptSignIn(input: {
   try {
     return await exchange;
   } finally {
+    clearTimeout(deadline);
     settled = true;
     signal.removeEventListener('abort', onAbort);
     await close();
@@ -518,12 +611,13 @@ export async function chatgptRefresh(
         refresh_token: current.refresh,
       },
       AbortSignal.timeout(15_000),
+      {requireScope: false},
     );
 
     return {
       ...current,
       access: token.access_token,
-      refresh: token.refresh_token,
+      refresh: token.refresh_token ?? current.refresh,
       expires: Date.now() + token.expires_in * 1000,
     };
   } catch (error) {
@@ -549,15 +643,32 @@ async function collectResponsesSseToJson(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
+  let dataLines: string[] = [];
   let completed: unknown;
+  let streamError:
+    | {message?: string; code?: string; type?: string; status?: number}
+    | undefined;
 
-  const processLine = (line: string) => {
-    if (!line.startsWith('data:')) return;
-    const raw = line.slice(5).trim();
+  const flushEvent = () => {
+    if (dataLines.length === 0) return;
+    const raw = dataLines.join('\n').trim();
+    dataLines = [];
     if (!raw || raw === '[DONE]') return;
 
     try {
-      const event = JSON.parse(raw) as {type?: string; response?: unknown};
+      const event = JSON.parse(raw) as {
+        type?: string;
+        response?: unknown;
+        error?: {
+          message?: string;
+          code?: string;
+          type?: string;
+          status?: number;
+        };
+        message?: string;
+        code?: string;
+        status?: number;
+      };
 
       if (
         (event.type === 'response.completed' ||
@@ -566,8 +677,29 @@ async function collectResponsesSseToJson(
         event.response
       ) {
         completed = event.response;
+      } else if (event.type === 'error') {
+        streamError = event.error ?? {
+          message: event.message,
+          code: event.code,
+          status: event.status,
+        };
       }
     } catch {}
+  };
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+
+    if (line === '') {
+      flushEvent();
+
+      return;
+    }
+
+    if (line.startsWith('data:')) {
+      const value = line.slice(5);
+      dataLines.push(value.startsWith(' ') ? value.slice(1) : value);
+    }
   };
 
   for (;;) {
@@ -584,8 +716,32 @@ async function collectResponsesSseToJson(
 
   pending += decoder.decode();
   if (pending) processLine(pending);
+  flushEvent();
 
   if (!completed) {
+    if (streamError) {
+      const status =
+        typeof streamError.status === 'number' &&
+        streamError.status >= 400 &&
+        streamError.status < 600
+          ? streamError.status
+          : streamError.code === 'rate_limit_exceeded' ||
+              streamError.code === 'insufficient_quota'
+            ? 429
+            : 400;
+
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: streamError.message ?? 'ChatGPT returned an error.',
+            ...(streamError.code ? {code: streamError.code} : {}),
+            ...(streamError.type ? {type: streamError.type} : {}),
+          },
+        }),
+        {status, headers: {'content-type': 'application/json'}},
+      );
+    }
+
     return new Response(
       JSON.stringify({
         error: {message: 'ChatGPT stream ended without a completed response.'},
@@ -600,6 +756,31 @@ async function collectResponsesSseToJson(
   });
 }
 
+function assertAllowedChatGptUrl(input: Parameters<typeof fetch>[0]): void {
+  const raw =
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(
+      `ChatGPT subscription requests must target ${ALLOWED_API_ORIGIN}.`,
+    );
+  }
+
+  if (parsed.origin !== ALLOWED_API_ORIGIN) {
+    throw new Error(
+      `ChatGPT subscription requests must target ${ALLOWED_API_ORIGIN}.`,
+    );
+  }
+}
+
 export function createChatGptFetch(options: {
   getAccessToken: (forceRefresh?: boolean) => Promise<string>;
   extraBody?: Record<string, unknown>;
@@ -608,6 +789,8 @@ export function createChatGptFetch(options: {
   const baseFetch = options.baseFetch ?? fetch;
 
   return async (input, init) => {
+    assertAllowedChatGptUrl(input);
+
     let wantsStream = true;
     let body = init?.body;
 
@@ -644,21 +827,17 @@ export function createChatGptFetch(options: {
       const headers = new Headers(init?.headers);
       headers.set('Authorization', `Bearer ${token}`);
 
-      return baseFetch(input, {...init, headers, body});
+      return baseFetch(input, {...init, headers, body, redirect: 'error'});
     };
 
     const token = await options.getAccessToken(false);
     let response = await send(token);
 
     if (response.status === 401) {
-      try {
-        const refreshed = await options.getAccessToken(true);
+      const refreshed = await options.getAccessToken(true);
 
-        if (refreshed && refreshed !== token) {
-          response = await send(refreshed);
-        }
-      } catch {
-        // Return the original 401 response if refresh fails.
+      if (refreshed && refreshed !== token) {
+        response = await send(refreshed);
       }
     }
 
