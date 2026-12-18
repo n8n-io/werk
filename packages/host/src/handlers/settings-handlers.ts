@@ -194,6 +194,17 @@ export function settingsHandlers(
         );
       }
 
+      if (credentialId) {
+        const existing = settings.credentials.find(c => c.id === credentialId);
+        if (!existing) throw new Error('Credential not found.');
+
+        if (existing.authKind !== 'claude-subscription') {
+          throw new Error(
+            'Cannot reconnect a non-subscription credential as a Claude subscription.',
+          );
+        }
+      }
+
       activeSignIns.get(provider)?.abort();
       const controller = new AbortController();
       activeSignIns.set(provider, controller);
@@ -210,6 +221,10 @@ export function settingsHandlers(
           previous,
         });
 
+        if (controller.signal.aborted) {
+          throw new Error('Claude sign-in was canceled.');
+        }
+
         const id = settings.saveSubscriptionCredential({
           providerId: 'anthropic',
           authKind: 'claude-subscription',
@@ -221,6 +236,7 @@ export function settingsHandlers(
 
         ctx.threads.invalidateAll();
         startCredentialCheck(ctx, id);
+        ctx.broadcastSession(false);
         ctx.broadcastSettings();
 
         return publicSettings();
@@ -276,6 +292,18 @@ export function settingsHandlers(
       const connection = settings.connection(modelId);
       if (!connection) throw new Error('Model not found.');
       const config = {...connection.config};
+
+      if (
+        connection.keys.subscription ||
+        (config.credentialId &&
+          settings.credentials.find(c => c.id === config.credentialId)
+            ?.authKind === 'claude-subscription')
+      ) {
+        throw new Error(
+          'This model uses a Claude subscription. Reconnect your Claude subscription in Settings → Models instead of entering an API key.',
+        );
+      }
+
       await testModelConnection(
         resolveModel(minimalReasoning(config), {model: apiKey}, {}),
       );

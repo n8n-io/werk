@@ -50,7 +50,7 @@ import {StartedThreadsWaiting} from '@/features/transcript/started-waiting';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {deferred} from '@/lib/deferred';
-import {host} from '@/lib/host';
+import {host, local as localApi} from '@/lib/host';
 import {resolveConflictsRequest} from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
 
@@ -274,12 +274,19 @@ export function MainPage(props: Props): ReactNode {
             remove: async id =>
               void setSettings(await host.removeCredential(id)),
             test: async id => void setSettings(await host.testCredential(id)),
-            signInSubscription: async (provider, credentialId) =>
-              void setSettings(
-                await host.signInSubscription(provider, credentialId),
-              ),
+            signInSubscription: async (provider, credentialId) => {
+              const api = localApi();
+
+              if (!api) {
+                throw new Error(
+                  'Claude subscriptions are only available in the desktop app.',
+                );
+              }
+
+              setSettings(await api.signInSubscription(provider, credentialId));
+            },
             cancelSignIn: async provider => {
-              await host.cancelSubscriptionSignIn(provider);
+              await localApi()?.cancelSubscriptionSignIn(provider);
             },
           }}
           onModels={{

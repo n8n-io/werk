@@ -232,34 +232,36 @@ export function ProviderPage({
                 .filter(Boolean)
                 .join(' · ')}
             >
-              {reconnecting ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    void onCredentials.cancelSignIn(subscriptionProvider);
-                  }}
-                >
-                  <Loader2Icon className="size-3.5 animate-spin" />
-                  Cancel
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setReconnecting(true);
-                    void run(() =>
-                      onCredentials.signInSubscription(
-                        subscriptionProvider,
-                        c.id,
-                      ),
-                    ).finally(() => setReconnecting(false));
-                  }}
-                >
-                  Reconnect
-                </Button>
-              )}
+              {local() ? (
+                reconnecting ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      void onCredentials.cancelSignIn(subscriptionProvider);
+                    }}
+                  >
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                    Cancel
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setReconnecting(true);
+                      void run(() =>
+                        onCredentials.signInSubscription(
+                          subscriptionProvider,
+                          c.id,
+                        ),
+                      ).finally(() => setReconnecting(false));
+                    }}
+                  >
+                    Reconnect
+                  </Button>
+                )
+              ) : null}
             </SettingsRow>
           ) : c.adapter === 'google-vertex' && !c.hasKey ? (
             <>

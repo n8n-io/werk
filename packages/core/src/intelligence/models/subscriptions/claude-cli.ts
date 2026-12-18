@@ -73,6 +73,11 @@ const WINDOWS_HOME_PREFIXES = [
 
 const SYSTEM_PREFIXES = ['/opt/homebrew/bin', '/usr/local/bin'];
 const METERED_AUTH = new Set(['api_key', 'api_key_helper', 'third_party']);
+const PLAN_AUTH = new Set(['claude.ai', 'oauth_token', 'oauth']);
+const MAX_RELAY_BODY_BYTES = 64 * 1024 * 1024;
+const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
+const CLI_CACHE_TTL_MS = 60_000;
+const ACCOUNT_CACHE_TTL_MS = 30_000;
 
 const NATIVE_ERROR_STATUS: Record<string, number> = {
   authentication_failed: 401,
@@ -116,16 +121,25 @@ const authStatusSchema = z.object({
 type AuthStatus = z.infer<typeof authStatusSchema>;
 
 const versionCache = new Map<string, number[] | undefined>();
+let resolvedCliCache:
+  | {command: string | undefined; checkedAt: number}
+  | undefined;
 
-function cliVersion(command: string): number[] | undefined {
-  let key: string;
+const accountCheckCache = new Map<string, number>();
 
+function cliVersionKey(command: string): string | undefined {
   try {
     const stat = statSync(command);
-    key = `${command}:${stat.mtimeMs}:${stat.size}`;
+
+    return `${command}:${stat.mtimeMs}:${stat.size}`;
   } catch {
     return undefined;
   }
+}
+
+function cliVersion(command: string): number[] | undefined {
+  const key = cliVersionKey(command);
+  if (!key) return undefined;
 
   if (!versionCache.has(key)) {
     let version: number[] | undefined;
@@ -151,6 +165,34 @@ function cliVersion(command: string): number[] | undefined {
   }
 
   return versionCache.get(key);
+}
+
+async function cliVersionAsync(
+  command: string,
+  signal?: AbortSignal,
+): Promise<number[] | undefined> {
+  const key = cliVersionKey(command);
+  if (!key) return undefined;
+  if (versionCache.has(key)) return versionCache.get(key);
+
+  let version: number[] | undefined;
+
+  try {
+    const {stdout} = await runClaude(
+      command,
+      ['--version'],
+      claudeChildEnv(),
+      8000,
+      signal,
+    );
+
+    const match = /(\d+)\.(\d+)\.(\d+)/.exec(stdout);
+    version = match ? match.slice(1, 4).map(Number) : undefined;
+  } catch {}
+
+  versionCache.set(key, version);
+
+  return version;
 }
 
 function atLeast(version: number[], floor: readonly number[]): boolean {
@@ -222,6 +264,13 @@ export function claudeInvocation(
 
   if (NODE_SHEBANG.test(shebang(target) ?? '')) {
     return {file: process.execPath, args: [target]};
+  }
+
+  if (/\.(cmd|bat)$/i.test(target)) {
+    return {
+      file: process.env.ComSpec || 'cmd.exe',
+      args: ['/d', '/s', '/c', target],
+    };
   }
 
   return {file: target, args: []};
@@ -300,12 +349,10 @@ function envManagedPrefixes(
   return folders;
 }
 
-export function resolveClaudeCli(
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-): string | undefined {
-  const override = env.LOOP_CLAUDE_PATH?.trim();
-  if (override) return executable(override) ? override : undefined;
+function candidateClaudePaths(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): string[] {
   const home = env.HOME ?? env.USERPROFILE;
   const homeList =
     platform === 'win32' ? WINDOWS_HOME_PREFIXES : POSIX_HOME_PREFIXES;
@@ -322,16 +369,74 @@ export function resolveClaudeCli(
   const names =
     platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
 
-  let fallback: string | undefined;
+  const candidates: string[] = [];
 
   for (const prefix of prefixes) {
     for (const name of names) {
       const candidate = join(prefix, name);
-      if (!executable(candidate)) continue;
-      const version = cliVersion(candidate);
-      if (version && atLeast(version, MINIMUM_VERSION)) return candidate;
-      fallback ??= candidate;
+      if (executable(candidate)) candidates.push(candidate);
     }
+  }
+
+  return candidates;
+}
+
+export function resolveClaudeCli(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const override = env.LOOP_CLAUDE_PATH?.trim();
+  if (override) return executable(override) ? override : undefined;
+
+  let fallback: string | undefined;
+
+  for (const candidate of candidateClaudePaths(env, platform)) {
+    const version = cliVersion(candidate);
+    if (version && atLeast(version, MINIMUM_VERSION)) return candidate;
+    fallback ??= candidate;
+  }
+
+  return fallback;
+}
+
+async function resolveClaudeCliAsync(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const override = env.LOOP_CLAUDE_PATH?.trim();
+  if (override) return executable(override) ? override : undefined;
+
+  const useCache = env === process.env && platform === process.platform;
+
+  if (
+    useCache &&
+    resolvedCliCache &&
+    Date.now() - resolvedCliCache.checkedAt < CLI_CACHE_TTL_MS &&
+    (!resolvedCliCache.command || executable(resolvedCliCache.command))
+  ) {
+    return resolvedCliCache.command;
+  }
+
+  let fallback: string | undefined;
+
+  for (const candidate of candidateClaudePaths(env, platform)) {
+    if (signal?.aborted) return undefined;
+    const version = await cliVersionAsync(candidate, signal);
+
+    if (version && atLeast(version, MINIMUM_VERSION)) {
+      if (useCache) {
+        resolvedCliCache = {command: candidate, checkedAt: Date.now()};
+      }
+
+      return candidate;
+    }
+
+    fallback ??= candidate;
+  }
+
+  if (useCache) {
+    resolvedCliCache = {command: fallback, checkedAt: Date.now()};
   }
 
   return fallback;
@@ -410,7 +515,12 @@ function runClaude(
   args: string[],
   env: NodeJS.ProcessEnv,
   timeout: number,
+  signal?: AbortSignal,
 ): Promise<{stdout: string; stderr: string; code: number | null}> {
+  if (signal?.aborted) {
+    return Promise.reject(new Error('Request was aborted'));
+  }
+
   return new Promise((resolve, reject) => {
     const invocation = claudeInvocation(command);
     execFile(
@@ -419,21 +529,35 @@ function runClaude(
       {
         env: launchEnv(invocation, env),
         timeout,
+        signal,
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
       },
       (error, stdout, stderr) => {
+        if (signal?.aborted) {
+          reject(new Error('Request was aborted'));
+
+          return;
+        }
+
         if (error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
           reject(error);
 
           return;
         }
 
+        const exitCode =
+          error && typeof (error as {code?: unknown}).code === 'number'
+            ? (error as unknown as {code: number}).code
+            : error
+              ? 1
+              : 0;
+
         resolve({
           stdout: stdout ?? '',
           stderr: stderr ?? '',
-          code: error ? 1 : 0,
+          code: exitCode,
         });
       },
     );
@@ -443,13 +567,17 @@ function runClaude(
 async function readAuthStatus(
   command: string,
   configDir?: string,
+  signal?: AbortSignal,
 ): Promise<AuthStatus | undefined> {
+  if (signal?.aborted) return undefined;
+
   try {
     const {stdout} = await runClaude(
       command,
       ['auth', 'status'],
       claudeChildEnv(configDir),
       8000,
+      signal,
     );
 
     if (!stdout.trim().startsWith('{')) return undefined;
@@ -460,16 +588,23 @@ async function readAuthStatus(
   }
 }
 
+function isPlanAuthStatus(status: AuthStatus): boolean {
+  if (status.loggedIn !== true) return false;
+  if (METERED_AUTH.has(status.authMethod ?? '')) return false;
+  if (status.apiProvider && status.apiProvider !== 'firstParty') return false;
+
+  return Boolean(
+    (status.authMethod && PLAN_AUTH.has(status.authMethod)) ||
+    status.subscriptionType,
+  );
+}
+
 function planCredential(status: AuthStatus, configDir?: string): ClaudeCliAuth {
   if (status.loggedIn !== true) {
     throw new Error(LOGIN_HINT);
   }
 
-  const metered =
-    METERED_AUTH.has(status.authMethod ?? '') ||
-    (status.apiProvider && status.apiProvider !== 'firstParty');
-
-  if (metered) {
+  if (!isPlanAuthStatus(status)) {
     throw new Error(
       'Claude Code is signed in with an API key or cloud backend, which bills API usage instead of a Claude plan. Run `claude auth login` with your Claude account, then connect again.',
     );
@@ -487,14 +622,65 @@ function planCredential(status: AuthStatus, configDir?: string): ClaudeCliAuth {
   };
 }
 
+async function verifyAccountIdentity(
+  command: string,
+  configDir: string | undefined,
+  expectedAccountId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const cacheKey = `${command}\0${configDir ?? ''}\0${expectedAccountId}`;
+  const lastOk = accountCheckCache.get(cacheKey);
+  if (lastOk && Date.now() - lastOk < ACCOUNT_CACHE_TTL_MS) return;
+
+  const status = await readAuthStatus(command, configDir, signal);
+
+  if (signal?.aborted) {
+    throw new Error('Request was aborted');
+  }
+
+  if (!status) {
+    throw new Error(
+      'Claude Code did not report its sign-in status. Reconnect your Claude subscription in Settings → Models.',
+    );
+  }
+
+  const next = planCredential(status, configDir);
+
+  if (next.accountId !== expectedAccountId) {
+    accountCheckCache.delete(cacheKey);
+    throw new Error(
+      'Claude Code is signed in to a different account. Reconnect your Claude subscription in Settings → Models.',
+    );
+  }
+
+  accountCheckCache.set(cacheKey, Date.now());
+}
+
 export async function claudeSignIn(input: {
   signal: AbortSignal;
   previous?: ClaudeCliAuth;
 }): Promise<ClaudeCliAuth> {
-  const command = resolveClaudeCli();
+  if (input.signal.aborted) {
+    throw new Error('Claude sign-in was canceled.');
+  }
+
+  const command = await resolveClaudeCliAsync(
+    process.env,
+    process.platform,
+    input.signal,
+  );
+
+  if (input.signal.aborted) {
+    throw new Error('Claude sign-in was canceled.');
+  }
+
   if (!command) throw new Error(INSTALL_HINT);
 
-  const version = cliVersion(command);
+  const version = await cliVersionAsync(command, input.signal);
+
+  if (input.signal.aborted) {
+    throw new Error('Claude sign-in was canceled.');
+  }
 
   if (version && !atLeast(version, MINIMUM_VERSION)) {
     throw new Error(
@@ -505,17 +691,23 @@ export async function claudeSignIn(input: {
   const configDir = input.previous?.configDir;
   const status = input.previous
     ? undefined
-    : await readAuthStatus(command, configDir);
+    : await readAuthStatus(command, configDir, input.signal);
 
-  if (
-    status?.loggedIn &&
-    !METERED_AUTH.has(status.authMethod ?? '') &&
-    (status.apiProvider ?? 'firstParty') === 'firstParty'
-  ) {
+  if (input.signal.aborted) {
+    throw new Error('Claude sign-in was canceled.');
+  }
+
+  if (status && isPlanAuthStatus(status)) {
     return planCredential(status, configDir);
   }
 
   return new Promise<ClaudeCliAuth>((resolve, reject) => {
+    if (input.signal.aborted) {
+      reject(new Error('Claude sign-in was canceled.'));
+
+      return;
+    }
+
     const child = claudeSpawn(command, ['auth', 'login', '--claudeai'], {
       env: claudeChildEnv(configDir),
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -523,6 +715,15 @@ export async function claudeSignIn(input: {
     });
 
     let output = '';
+    let settled = false;
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      input.signal.removeEventListener('abort', abort);
+      fn();
+    };
 
     const watch = (chunk: Buffer) => {
       output = (output + chunk.toString()).slice(-16_000);
@@ -532,25 +733,56 @@ export async function claudeSignIn(input: {
     child.stderr?.on('data', watch);
 
     const abort = () => {
-      child.kill('SIGKILL');
-      reject(new Error('Claude sign-in was canceled.'));
+      killTree(child);
+      finish(() => reject(new Error('Claude sign-in was canceled.')));
     };
+
+    const timer = setTimeout(() => {
+      killTree(child);
+      finish(() =>
+        reject(new Error('Claude sign-in timed out. Try connecting again.')),
+      );
+    }, LOGIN_TIMEOUT_MS);
+
+    timer.unref();
 
     input.signal.addEventListener('abort', abort, {once: true});
     child.on('error', error => {
-      input.signal.removeEventListener('abort', abort);
-      reject(new Error(`Claude Code could not start: ${error.message}`));
+      finish(() =>
+        reject(new Error(`Claude Code could not start: ${error.message}`)),
+      );
     });
 
-    child.on('close', () => {
-      input.signal.removeEventListener('abort', abort);
-      if (input.signal.aborted) return;
-      void readAuthStatus(command, configDir).then(
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (input.signal.aborted || settled) return;
+
+      if (code !== 0) {
+        finish(() =>
+          reject(
+            new Error(
+              `Claude sign-in failed (exit ${code ?? 'unknown'}). ${output.trim().slice(-400) || LOGIN_HINT}`,
+            ),
+          ),
+        );
+
+        return;
+      }
+
+      void readAuthStatus(command, configDir, input.signal).then(
         next => {
+          if (input.signal.aborted || settled) {
+            finish(() => reject(new Error('Claude sign-in was canceled.')));
+
+            return;
+          }
+
           if (!next) {
-            reject(
-              new Error(
-                `Claude sign-in did not finish. ${output.trim().slice(-400) || LOGIN_HINT}`,
+            finish(() =>
+              reject(
+                new Error(
+                  `Claude sign-in did not finish. ${output.trim().slice(-400) || LOGIN_HINT}`,
+                ),
               ),
             );
 
@@ -558,12 +790,13 @@ export async function claudeSignIn(input: {
           }
 
           try {
-            resolve(planCredential(next, configDir));
+            const cred = planCredential(next, configDir);
+            finish(() => resolve(cred));
           } catch (error) {
-            reject(error);
+            finish(() => reject(error));
           }
         },
-        error => reject(error),
+        error => finish(() => reject(error)),
       );
     });
   });
@@ -571,10 +804,16 @@ export async function claudeSignIn(input: {
 
 export async function claudeCliRefresh(
   credential: ClaudeCliAuth,
+  signal?: AbortSignal,
 ): Promise<ClaudeCliAuth> {
-  const command = resolveClaudeCli();
+  const command = await resolveClaudeCliAsync(
+    process.env,
+    process.platform,
+    signal,
+  );
+
   if (!command) throw new Error(INSTALL_HINT);
-  const status = await readAuthStatus(command, credential.configDir);
+  const status = await readAuthStatus(command, credential.configDir, signal);
 
   if (!status) {
     throw new Error(
@@ -756,8 +995,13 @@ function stabilize(raw: string, host: Block[][]): string {
       }
     }
 
+    let userIndex = 0;
+
     for (const message of messages) {
-      if (message.role !== 'user' || !Array.isArray(message.content)) continue;
+      if (message.role !== 'user') continue;
+      const expected = host[userIndex];
+      userIndex += 1;
+      if (!Array.isArray(message.content)) continue;
       const content = message.content as Block[];
 
       for (const native of content) {
@@ -815,29 +1059,20 @@ function stabilize(raw: string, host: Block[][]): string {
         }
       }
 
-      for (const candidate of host) {
-        const target = candidate.map(stripCache);
-        const starts: number[] = [];
-
-        for (let start = 0; start + target.length <= content.length; start++) {
-          if (
-            target.every((block, offset) =>
-              sameBlock(content[start + offset], block),
-            )
-          ) {
-            starts.push(start);
-          }
-        }
+      if (expected) {
+        const target = expected.map(stripCache);
+        const start = content.length - target.length;
 
         if (
-          starts.length === 1 &&
-          starts[0]! > 0 &&
-          content.slice(0, starts[0]).every(plainText)
+          start > 0 &&
+          content.slice(0, start).every(plainText) &&
+          target.every((block, offset) =>
+            sameBlock(content[start + offset], block),
+          )
         ) {
-          const removed = content.splice(0, starts[0]!);
+          const removed = content.splice(0, start);
           moveMark(removed, content[0]);
           changed = true;
-          break;
         }
       }
     }
@@ -869,6 +1104,9 @@ async function collectAnthropicSseToJson(
 
   const blocks = new Map<number, Record<string, unknown>>();
   const jsonBufs = new Map<number, string>();
+  let sawMessageStart = false;
+  let sawMessageStop = false;
+  let sseError: Record<string, unknown> | undefined;
 
   const processLine = (line: string) => {
     if (!line.startsWith('data:')) return;
@@ -878,11 +1116,16 @@ async function collectAnthropicSseToJson(
     try {
       const event = JSON.parse(raw) as Record<string, unknown>;
 
-      if (event.type === 'message_start' && event.message) {
+      if (event.type === 'error') {
+        sseError = event;
+      } else if (event.type === 'message_start' && event.message) {
+        sawMessageStart = true;
         message = {
           ...(event.message as Record<string, unknown>),
           content: [],
         };
+      } else if (event.type === 'message_stop') {
+        sawMessageStop = true;
       } else if (
         event.type === 'content_block_start' &&
         typeof event.index === 'number' &&
@@ -973,6 +1216,19 @@ async function collectAnthropicSseToJson(
 
   pending += decoder.decode();
   if (pending) processLine(pending);
+
+  if (sseError) {
+    return new Response(JSON.stringify(sseError), {
+      status: 502,
+      headers: {'content-type': 'application/json'},
+    });
+  }
+
+  if (!sawMessageStart || !sawMessageStop) {
+    throw new Error(
+      'Claude upstream stream ended unexpectedly before completion.',
+    );
+  }
 
   message.content = [...blocks.entries()]
     .sort(([a], [b]) => a - b)
@@ -1082,6 +1338,7 @@ function startRelay(input: {
   names: Map<string, string>;
   signal: AbortSignal;
   onNativeRequest(): void;
+  onStreamEnd?(): void;
 }): Promise<Relay> {
   const prefix = `/loop-${randomBytes(16).toString('hex')}`;
   const controller = new AbortController();
@@ -1111,11 +1368,16 @@ function startRelay(input: {
   });
 
   admitted.catch(() => {});
-  input.signal.addEventListener(
-    'abort',
-    () => fail(new Error('Request was aborted')),
-    {once: true},
-  );
+
+  if (input.signal.aborted) {
+    fail(new Error('Request was aborted'));
+  } else {
+    input.signal.addEventListener(
+      'abort',
+      () => fail(new Error('Request was aborted')),
+      {once: true},
+    );
+  }
 
   const respondNative = (
     res: ServerResponse,
@@ -1142,9 +1404,6 @@ function startRelay(input: {
         return;
       }
 
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(chunk as Buffer);
-      const raw = Buffer.concat(chunks).toString('utf8');
       const retryAllowed =
         used &&
         !authRetry &&
@@ -1152,6 +1411,7 @@ function startRelay(input: {
         lastError.includes('authentication_error');
 
       if (used && !retryAllowed) {
+        req.resume();
         respondNative(
           res,
           400,
@@ -1164,6 +1424,31 @@ function startRelay(input: {
 
       if (retryAllowed) authRetry = true;
       used = true;
+
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+
+      for await (const chunk of req) {
+        const buf = chunk as Buffer;
+        totalBytes += buf.length;
+
+        if (totalBytes > MAX_RELAY_BODY_BYTES) {
+          respondNative(
+            res,
+            413,
+            {'content-type': 'application/json'},
+            '{"type":"error","error":{"type":"invalid_request_error","message":"Request body too large"}}',
+          );
+
+          fail(new Error('Claude relay request body exceeded 64 MB limit.'));
+
+          return;
+        }
+
+        chunks.push(buf);
+      }
+
+      const raw = Buffer.concat(chunks).toString('utf8');
       input.onNativeRequest();
       const payload = stabilize(raw, input.host);
 
@@ -1274,6 +1559,16 @@ function startRelay(input: {
 
       res.writeHead(200, replyHeaders);
       const toCaller = new PassThrough();
+      let streamEnded = false;
+
+      const notifyStreamEnd = () => {
+        if (streamEnded) return;
+        streamEnded = true;
+        input.onStreamEnd?.();
+      };
+
+      toCaller.once('close', notifyStreamEnd);
+
       settle(
         new Response(
           Readable.toWeb(toCaller) as unknown as ReadableStream<Uint8Array>,
@@ -1287,6 +1582,7 @@ function startRelay(input: {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let pending = '';
+      let streamError: Error | undefined;
 
       const rewrite = (line: string) => {
         if (!line.startsWith('data:')) return line;
@@ -1322,26 +1618,36 @@ function startRelay(input: {
           const {value, done} = await reader.read();
           if (done) break;
           const chunk = Buffer.from(value);
-          res.write(chunk);
+          if (!res.destroyed) res.write(chunk);
           pending += decoder.decode(value, {stream: true});
           let index: number;
 
           while ((index = pending.indexOf('\n')) >= 0) {
             const line = pending.slice(0, index);
             pending = pending.slice(index + 1);
-            toCaller.write(`${rewrite(line)}\n`);
+            if (!toCaller.destroyed) toCaller.write(`${rewrite(line)}\n`);
           }
         }
 
         pending += decoder.decode();
-        if (pending) toCaller.write(rewrite(pending));
+        if (pending && !toCaller.destroyed) toCaller.write(rewrite(pending));
       } catch (error) {
-        if (!signal.aborted) {
-          fail(error instanceof Error ? error : new Error(String(error)));
+        streamError = error instanceof Error ? error : new Error(String(error));
+
+        if (!toCaller.destroyed) {
+          toCaller.destroy(streamError);
+        }
+
+        if (!res.destroyed) {
+          res.destroy();
         }
       } finally {
-        res.end();
-        toCaller.end();
+        if (!streamError) {
+          if (!res.destroyed) res.end();
+          if (!toCaller.destroyed) toCaller.end();
+        }
+
+        notifyStreamEnd();
       }
     })().catch(() => {
       res.destroy();
@@ -1372,6 +1678,7 @@ function startRelay(input: {
 export function createClaudeCodeFetch(
   options: {
     configDir?: string;
+    accountId?: string;
     command?: string;
     upstream?: string;
     concurrency?: number;
@@ -1393,25 +1700,57 @@ export function createClaudeCodeFetch(
   }
 
   return async (_input, init) => {
-    const command = options.command ?? resolveClaudeCli();
+    const signal = init?.signal ?? new AbortController().signal;
+    if (signal.aborted) throw new Error('Request was aborted');
+
+    const command =
+      options.command ??
+      (await resolveClaudeCliAsync(process.env, process.platform, signal));
+
+    if (signal.aborted) throw new Error('Request was aborted');
     if (!command) throw new Error(INSTALL_HINT);
 
-    const signal = init?.signal ?? new AbortController().signal;
-    const release = await acquireTurn(signal, options.concurrency ?? 3);
+    if (options.accountId) {
+      await verifyAccountIdentity(
+        command,
+        options.configDir,
+        options.accountId,
+        signal,
+      );
+    }
+
+    if (signal.aborted) throw new Error('Request was aborted');
+    const release = await acquireTurn(signal, options.concurrency ?? 6);
     let cleaned = false;
     let relay: Relay | undefined;
     let child: ChildProcess | undefined;
     let directory: string | undefined;
     let nativeRequest = false;
+    let finishTimer: ReturnType<typeof setTimeout> | undefined;
 
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
+      if (finishTimer) clearTimeout(finishTimer);
+      signal.removeEventListener('abort', onAbort);
       release();
       relay?.close();
       if (child) killTree(child);
-      if (directory) rmSync(directory, {recursive: true, force: true});
+
+      if (directory) {
+        try {
+          rmSync(directory, {recursive: true, force: true});
+        } catch {}
+      }
     };
+
+    const onAbort = () => cleanup();
+    signal.addEventListener('abort', onAbort, {once: true});
+
+    if (signal.aborted) {
+      cleanup();
+      throw new Error('Request was aborted');
+    }
 
     try {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<
@@ -1419,7 +1758,7 @@ export function createClaudeCodeFetch(
         unknown
       >;
 
-      const wantsStream = body.stream !== false;
+      const wantsStream = body.stream === true;
       const system = Array.isArray(body.system)
         ? (body.system as Block[])
             .map(block => String(block.text ?? ''))
@@ -1503,6 +1842,18 @@ export function createClaudeCodeFetch(
 
       if (body.thinking) extra.thinking = body.thinking;
       if (body.output_config) extra.output_config = body.output_config;
+      if (body.speed !== undefined) extra.speed = body.speed;
+      if (body.temperature !== undefined) extra.temperature = body.temperature;
+
+      if (body.stop_sequences !== undefined) {
+        extra.stop_sequences = body.stop_sequences;
+      }
+
+      if (body.tool_choice !== undefined) extra.tool_choice = body.tool_choice;
+
+      if (body.context_management !== undefined) {
+        extra.context_management = body.context_management;
+      }
 
       if (tools.length) {
         extra.tools = tools.map(tool => ({
@@ -1550,6 +1901,12 @@ export function createClaudeCodeFetch(
         };
       }
 
+      const scheduleFinish = () => {
+        if (cleaned || finishTimer) return;
+        finishTimer = setTimeout(cleanup, 250);
+        finishTimer.unref();
+      };
+
       relay = await startRelay({
         upstream,
         host: frames
@@ -1561,7 +1918,14 @@ export function createClaudeCodeFetch(
           nativeRequest = true;
           options.onRequest?.();
         },
+        onStreamEnd: () => {
+          if (wantsStream) scheduleFinish();
+        },
       });
+
+      if (signal.aborted) {
+        throw new Error('Request was aborted');
+      }
 
       const env = claudeChildEnv(options.configDir);
       env.ANTHROPIC_BASE_URL = relay.url;
@@ -1650,7 +2014,17 @@ export function createClaudeCodeFetch(
             };
           }
 
-          events.push(row);
+          if (
+            row.type === 'stream_event' &&
+            (row.event as {type?: string} | undefined)?.type === 'message_stop'
+          ) {
+            if (wantsStream) scheduleFinish();
+          }
+
+          if (!nativeRequest) {
+            events.push(row);
+          }
+
           notify?.();
         } catch {}
       });
@@ -1658,6 +2032,7 @@ export function createClaudeCodeFetch(
       active.on('close', () => {
         closed = true;
         notify?.();
+        if (wantsStream && nativeRequest) scheduleFinish();
       });
 
       active.on('error', error => {
@@ -1673,32 +2048,42 @@ export function createClaudeCodeFetch(
         const deadline = Date.now() + timeout;
 
         for (;;) {
+          if (signal.aborted) return undefined;
           const found = events.find(predicate);
           if (found) return found;
           if (nativeError && !nativeRequest) return undefined;
           if (closed) return undefined;
           if (Date.now() > deadline) return undefined;
           await new Promise<void>(resolve => {
-            const timer = setTimeout(resolve, 50);
-
-            notify = () => {
+            const done = () => {
               clearTimeout(timer);
+              signal.removeEventListener('abort', done);
               resolve();
             };
+
+            const timer = setTimeout(done, 50);
+            signal.addEventListener('abort', done, {once: true});
+            notify = done;
           });
 
           notify = undefined;
         }
       };
 
-      const write = (frame: Record<string, unknown>) =>
-        new Promise<void>((resolve, reject) => {
+      const write = (frame: Record<string, unknown>) => {
+        if (signal.aborted) {
+          return Promise.reject(new Error('Request was aborted'));
+        }
+
+        return new Promise<void>((resolve, reject) => {
           active.stdin!.write(`${JSON.stringify(frame)}\n`, error =>
             error ? reject(error) : resolve(),
           );
         });
+      };
 
       for (let index = 0; index < frames.length; index++) {
+        if (signal.aborted) throw new Error('Request was aborted');
         const frame = frames[index]!;
 
         if (frame.type === 'user' && index < frames.length - 1) {
@@ -1707,6 +2092,8 @@ export function createClaudeCodeFetch(
             row => row.type === 'result' && row.num_turns === 0,
             30_000,
           );
+
+          if (signal.aborted) throw new Error('Request was aborted');
 
           if (!ack) {
             throw new Error(
@@ -1724,8 +2111,6 @@ export function createClaudeCodeFetch(
 
       active.stdin!.end();
 
-      const abort = () => cleanup();
-      signal.addEventListener('abort', abort, {once: true});
       const startTimeout = options.startTimeoutMs ?? 90_000;
       const startDeadline = Date.now() + startTimeout;
 
@@ -1740,7 +2125,9 @@ export function createClaudeCodeFetch(
           check();
         });
 
-        if (signal.aborted) return undefined;
+        if (signal.aborted) {
+          throw new Error('Request was aborted');
+        }
 
         if (!nativeRequest && Date.now() > startDeadline) {
           return new Response(
@@ -1788,12 +2175,9 @@ export function createClaudeCodeFetch(
         );
       })();
 
-      const response = await Promise.race([
-        relay.admitted,
-        failureWatch.then(value => value ?? new Promise<Response>(() => {})),
-      ]);
+      failureWatch.catch(() => {});
 
-      signal.removeEventListener('abort', abort);
+      const response = await Promise.race([relay.admitted, failureWatch]);
 
       if (response.status !== 200) {
         cleanup();
@@ -1809,32 +2193,9 @@ export function createClaudeCodeFetch(
         }
       }
 
-      const finish = () => {
-        setTimeout(cleanup, 250).unref();
-      };
-
-      void (async () => {
-        await new Promise<void>(resolve => {
-          const check = () => {
-            if (closed || signal.aborted) return resolve();
-            const stop = events.some(
-              row =>
-                row.type === 'stream_event' &&
-                (row.event as {type?: string} | undefined)?.type ===
-                  'message_stop',
-            );
-
-            if (stop) return resolve();
-            setTimeout(check, 50);
-          };
-
-          check();
-        });
-
-        finish();
-      })();
-
-      signal.addEventListener('abort', () => cleanup(), {once: true});
+      if (closed || signal.aborted) {
+        scheduleFinish();
+      }
 
       return response;
     } catch (error) {

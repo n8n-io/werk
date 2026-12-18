@@ -56,6 +56,7 @@ export interface ModelConfig {
 export interface ModelSubscription {
   kind: 'claude-cli';
   configDir?: string;
+  accountId?: string;
 }
 
 /** What a model connects with: the key and endpoint of its credential, or keys by provider id. */
