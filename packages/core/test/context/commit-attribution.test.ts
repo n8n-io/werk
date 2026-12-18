@@ -221,4 +221,35 @@ test('a git commit step spends the assisted credit, via run_command and run_scri
   });
 
   assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
+
+  // A failed commit keeps the credit.
+  await source.check({
+    moment: 'step',
+    calls: [
+      {tool: 'run_command', input: {command: 'git commit -m fix'}, ok: false},
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
+
+  // Options with values (-C, -c) before commit still count as a commit when they succeed.
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_command',
+        input: {command: 'git -C repo -c user.name=x commit -m fix'},
+        ok: true,
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, []);
+});
+
+test('appendCommitTrailers joins any existing git trailer block without a blank line', () => {
+  assert.equal(
+    appendCommitTrailers('fix bug\n\nSigned-off-by: Alice <a@x>', 'Self', []),
+    'fix bug\n\nSigned-off-by: Alice <a@x>\nCo-Authored-By: Self <noreply@n8n-loop.local>',
+  );
 });

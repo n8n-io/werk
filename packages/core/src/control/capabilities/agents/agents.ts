@@ -636,7 +636,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         opts.onFinish?.({
           modelName: runOn ? runOn.modelName : (opts.modelName ?? ''),
           effort: subagentEffort(
-            runOn?.providerOptions ?? opts.providerOptions,
+            runOn ? runOn.providerOptions : opts.providerOptions,
             request?.effort,
           ),
         });
@@ -717,7 +717,7 @@ function subagentEffort(
 
   return (
     level(nested('openai')?.reasoningEffort) ??
-    level(nested('openai-compatible')?.reasoningEffort) ??
+    level(nested('openaiCompatible')?.reasoningEffort) ??
     level(nested('anthropic')?.effort) ??
     level(
       nested('google')?.thinkingConfig &&

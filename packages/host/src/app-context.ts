@@ -81,6 +81,7 @@ import {
 import type {SkillWatch} from './memory/skill-watch';
 import {modelPrice} from './model-price';
 import {resolveRuntime} from './runtime';
+import {threadEffort} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
 import {SkillSourcesService} from './skills/skill-sources';
@@ -271,7 +272,7 @@ export class AppContext {
 
           return formatAttributionLabel(
             model.name,
-            thread?.effort ?? model.effort,
+            threadEffort(model, thread?.effort),
           );
         },
       });

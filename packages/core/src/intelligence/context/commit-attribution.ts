@@ -49,14 +49,15 @@ export function appendCommitTrailers(
   if (!fresh.length) return message;
 
   const lastLine = trimmed.split('\n').at(-1) ?? '';
-  const separator = /^(?:Co-Authored-By|Assisted-By):/i.test(lastLine)
+  const separator = /^[A-Za-z][A-Za-z0-9-]*:\s+\S/.test(lastLine)
     ? '\n'
     : '\n\n';
 
   return trimmed + separator + fresh.join('\n');
 }
 
-const GIT_COMMIT = /\bgit\s+(?:-\S+\s+)*commit\b/;
+const GIT_COMMIT =
+  /\bgit\s+(?:(?:-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+)|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path)(?:=\S+|\s+\S+)|-\S+)\s+)*commit\b/;
 
 function inputString(input: unknown, key: string): string | undefined {
   if (!input || typeof input !== 'object') return undefined;
@@ -117,6 +118,8 @@ export class CommitAttributionTracker {
       check: ({moment, calls, last}) => {
         if (moment === 'step') {
           const committed = (calls ?? []).some(call => {
+            if (call.ok === false) return false;
+
             if (call.tool === 'run_command') {
               const command = inputString(call.input, 'command');
 

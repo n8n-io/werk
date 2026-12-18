@@ -18,6 +18,8 @@ export type NoteMoment = 'turn' | 'step' | 'pre-step';
 export interface NoteCall {
   tool: string;
   input: unknown;
+  /** False when the call ended in an error or was denied; omitted when not tracked. */
+  ok?: boolean;
 }
 
 /**

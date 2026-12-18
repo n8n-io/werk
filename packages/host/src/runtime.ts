@@ -135,7 +135,7 @@ export function resolveRuntime(
 }
 
 /** A thread's own effort when its model offers it (a bot's conversation keeps one), else the model's setting. */
-function threadEffort(
+export function threadEffort(
   config: ModelConfig,
   own: string | undefined,
 ): string | null {
