@@ -3361,3 +3361,105 @@ test('aborting during chunk 1 of condense stops before scheduling chunk 2 and ca
     `expected condense to stop after chunk 1 (<=5 calls), got ${calls}`,
   );
 });
+
+test('observer sends only the recent tail of previous observations while preserving the full log', async () => {
+  const {recentObservationTail} =
+    await import('../../src/intelligence/memory/prompts.ts');
+
+  const blocks = Array.from(
+    {length: 10},
+    (_, i) => `* 🔴 Block ${i}: ${'x'.repeat(2_000)}`,
+  );
+
+  const full = blocks.join('\n\n');
+
+  const tail = recentObservationTail(full, 1_500);
+  assert.match(tail, /earlier observation blocks omitted/);
+  assert.doesNotMatch(tail, /Block 0:/);
+  assert.match(tail, /Block 9:/);
+
+  const memory = memoryModel(
+    `<observations>\n* 🔴 Block 10: fresh work\n</observations>`,
+  );
+
+  const result = await observe({
+    memory: {model: memory.model, contextWindow: 50_000},
+    previous: {
+      observations: full,
+      tokens: 10_000,
+    },
+    messages: [
+      {role: ROLE.user, content: 'continue'},
+      {role: ROLE.assistant, content: 'done'},
+    ],
+  });
+
+  // The Observer call receives the bounded tail instead of the entire 20k-char log.
+  const sent = userOf(memory.calls[0]!);
+  assert.match(sent, /earlier observation block/);
+  assert.doesNotMatch(sent, /Block 0:/);
+  assert.match(sent, /Block 9:/);
+
+  // The returned observation log still preserves all earlier blocks plus the new one.
+  assert.match(result.observations, /Block 0:/);
+  assert.match(result.observations, /Block 9:/);
+  assert.match(result.observations, /Block 10: fresh work/);
+});
+
+test('files modified while the observer is in flight are detected as changed on resume', async () => {
+  const {dir, sandbox} = tempSandbox();
+  writeFileSync(path.join(dir, 'live.txt'), 'before-observe\n');
+
+  let releaseObserve!: () => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>(r => {
+    markStarted = r;
+  });
+
+  const gate = new Promise<void>(r => {
+    releaseObserve = r;
+  });
+
+  const observer = new MockLanguageModelV4({
+    doStream: async () => {
+      markStarted();
+      await gate;
+
+      return reply('<observations>\n* 🔴 Read live.txt.\n</observations>', 200);
+    },
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep(['read_file', {path: 'live.txt'}, 'c1']),
+      textStep('Read it.'),
+      textStep('Checked after edit.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer, contextWindow: 10_000},
+      observeAtShare: 0,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('read live.txt');
+  await started;
+  // Mutate the file while the Observer is still running.
+  writeFileSync(path.join(dir, 'live.txt'), 'edited-during-observe\n');
+  releaseObserve();
+  await session.settled();
+
+  await session.run('check again');
+  const resumedPrompt = textOf(model.doStreamCalls.at(-1)!.prompt);
+  assert.match(
+    resumedPrompt,
+    /changed since the observations were written[^"]*live\.txt/,
+  );
+});
