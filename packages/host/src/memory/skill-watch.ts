@@ -58,7 +58,8 @@ export class SkillWatch {
 
       case 'turn.steered': {
         const t = this.turns.get(threadId);
-        if (t) t.steer = event.text.trim().slice(0, STEER_CHARS);
+        if (t?.loaded.size && !event.intent)
+          t.steer = event.text.trim().slice(0, STEER_CHARS);
         break;
       }
 
@@ -122,10 +123,11 @@ export class SkillWatch {
 
     for (const [name, version] of t.loaded) {
       try {
+        const loadedVersion = await version;
         await store.logRun(name, {
           at,
           threadId,
-          version: await version,
+          version: loadedVersion,
           outcome,
           ...(t.steer && {steer: t.steer}),
           ...(t.changed.has(name) && {changed: true}),
@@ -136,6 +138,7 @@ export class SkillWatch {
             at,
             threadId,
             task: t.task,
+            version: loadedVersion,
             outcome,
             ...(t.steer && {steer: t.steer}),
           });

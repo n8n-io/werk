@@ -475,7 +475,11 @@ export class SkillStore implements LearnedSkills {
   logRun(name: string, run: SkillRun): Promise<void> {
     return this.serial(() => {
       const path = join(this.ensureMetaDir(name), 'runs.jsonl');
-      appendLineDurable(path, JSON.stringify(run));
+      const {steer, ...activity} = run;
+      const safe =
+        steer && findSecrets(steer, this.secrets()).length ? activity : run;
+
+      appendLineDurable(path, JSON.stringify(safe));
       trimLog(path, LEARNED_LIMITS.runs);
     });
   }
@@ -488,7 +492,10 @@ export class SkillStore implements LearnedSkills {
     return this.serial(() => {
       const path = join(this.ensureMetaDir(name), 'evals.jsonl');
       const clean = {
-        ...ev,
+        at: ev.at,
+        threadId: ev.threadId,
+        version: ev.version,
+        outcome: ev.outcome,
         task: ev.task.slice(0, 2000),
         ...(ev.steer && {steer: ev.steer.slice(0, 1000)}),
       };
@@ -500,12 +507,71 @@ export class SkillStore implements LearnedSkills {
       )
         return;
       appendLineDurable(path, JSON.stringify(clean));
-      trimLog(path, LEARNED_LIMITS.evals);
+      // Reserve half of the window for rated cases so ordinary activity doesn't crowd them out.
+      const cases = readLines<SkillEval>(path);
+      const max = LEARNED_LIMITS.evals;
+
+      if (cases.length > max * 1.5) {
+        const rated = new Set(
+          cases.filter(e => e.feedback).slice(-Math.floor(max / 2)),
+        );
+
+        const recent = cases
+          .filter(e => !rated.has(e))
+          .slice(-(max - rated.size));
+
+        const keep = cases.filter(e => rated.has(e) || recent.includes(e));
+        writeFileAtomic(path, keep.map(e => `${JSON.stringify(e)}\n`).join(''));
+      }
     });
   }
 
   async evals(name: string): Promise<SkillEval[]> {
     return readLines<SkillEval>(join(this.metaDir(name), 'evals.jsonl'));
+  }
+
+  recordFeedback(
+    name: string,
+    target: SkillEval,
+    feedback: NonNullable<SkillEval['feedback']>,
+  ): Promise<void> {
+    return this.serial(async () => {
+      const cases = await this.evals(name);
+      const last = (await this.runs(name)).findLast(
+        r => r.threadId === target.threadId,
+      );
+
+      const item = cases.findLast(e => e.threadId === target.threadId);
+
+      if (
+        !item?.version ||
+        item.feedback ||
+        item.at !== last?.at ||
+        item.version !== last.version ||
+        item.at !== target.at ||
+        item.version !== target.version ||
+        item.task !== target.task
+      )
+        throw new Error('This skill use is no longer available for feedback.');
+
+      if (feedback.kind === 'mistake') {
+        if (
+          !feedback.expected.trim() ||
+          feedback.expected.length > LEARNED_LIMITS.noteChars
+        )
+          throw new Error(
+            'Provide a short description of the expected behavior.',
+          );
+
+        this.refuseSecrets(feedback.expected);
+      }
+
+      item.feedback = feedback;
+      writeFileAtomic(
+        join(this.metaDir(name), 'evals.jsonl'),
+        cases.map(e => `${JSON.stringify(e)}\n`).join(''),
+      );
+    });
   }
 
   private refuseSecrets(text: string) {

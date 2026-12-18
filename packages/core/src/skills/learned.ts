@@ -35,8 +35,8 @@ export interface SkillRevision {
 }
 
 /**
- * What became of one use of a skill, judged when the turn that loaded it ended: `used` when it ran to the end and the
- * user didn't step in, `corrected` when they redirected or stopped it.
+ * Activity only, not a verdict: `used` means the turn finished uninterrupted and `corrected` means
+ * the user redirected or stopped it. Only explicit feedback on a case verifies the result.
  */
 type SkillOutcome = 'used' | 'corrected';
 
@@ -57,6 +57,10 @@ export interface SkillEval {
   at: number;
   threadId: string;
   task: string;
+  /** Version at load time. Older cases without one cannot be rated. */
+  version?: number;
+  /** A user-confirmed result. No feedback means unknown, even after an uninterrupted turn. */
+  feedback?: {kind: 'verified'} | {kind: 'mistake'; expected: string};
   outcome: SkillOutcome;
   steer?: string;
 }
@@ -106,6 +110,12 @@ export interface LearnedSkills {
   runs(name: string): Promise<SkillRun[]>;
   addEval(name: string, ev: SkillEval): Promise<void>;
   evals(name: string): Promise<SkillEval[]>;
+  /** Confirm one previously recorded case once, without creating an extra run. */
+  recordFeedback(
+    name: string,
+    target: SkillEval,
+    feedback: NonNullable<SkillEval['feedback']>,
+  ): Promise<void>;
   /** Every skill anything is kept about: learned ones and the repo's or app's that were used or noted on. */
   tracked(): Promise<string[]>;
 }

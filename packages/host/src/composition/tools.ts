@@ -92,7 +92,12 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       appDir: headless ? undefined : env.appSkillsDir,
       extraSkills: env.extraSkills,
       // A reviewer may read skills but not write learned ones.
-      learned: learned && {store: learned, threadId},
+      learned: learned && {
+        store: learned,
+        threadId,
+        canAsk:
+          !store.thread(threadId)?.unattended && !ctx.bots.ofThread(threadId),
+      },
       sandbox: ctx.isCloudThread(threadId) ? sessionSandbox : undefined,
       callbacks: {
         onUsed: (scope: string) =>

@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import {Question, type SkillInfo} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import {errorMessage} from '../../../shared/errors.ts';
@@ -20,12 +20,13 @@ const Input = z.object({
       'write_file',
       'remove_file',
       'note',
+      'feedback',
       'delete',
       'history',
       'restore',
     ])
     .describe(
-      "create: a new learned skill. update: replace a learned skill's steps. write_file/remove_file: a script or reference file in a learned skill's folder. note: a lesson from using any listed skill. delete: remove a learned skill. history: its earlier versions. restore: put back an earlier version.",
+      "create: a new learned skill. update: replace a learned skill's steps. write_file/remove_file: a script or reference file in a learned skill's folder. note: a lesson from using any listed skill. feedback: only when the user explicitly asks to rate the last use of a learned skill in this thread; requires their confirmation. delete: remove a learned skill. history: its earlier versions. restore: put back an earlier version.",
     ),
   name: z
     .string()
@@ -57,7 +58,13 @@ const Input = z.object({
     .string()
     .max(LEARNED_LIMITS.noteChars)
     .optional()
-    .describe('note: the lesson, one or two sentences.'),
+    .describe(
+      'note: the lesson. feedback: for a mistake, the expected behavior the user described.',
+    ),
+  result: z
+    .enum(['verified', 'mistake'])
+    .optional()
+    .describe('feedback: the result for the user to confirm.'),
   version: z
     .number()
     .int()
@@ -86,6 +93,7 @@ const NEEDS: ActionNeeds<Input> = {
   write_file: ['file', {field: 'body', check: 'defined'}],
   remove_file: ['file'],
   note: [{field: 'text', check: 'trim'}],
+  feedback: ['result'],
   delete: [
     {
       field: 'reason',
@@ -106,6 +114,7 @@ const NEEDS: ActionNeeds<Input> = {
 export interface SkillWriteToolOptions {
   store: LearnedSkills;
   threadId: string;
+  canAsk?: boolean;
   /** Every skill the thread sees, by name, read again: what a change may touch, and the list after it. */
   skills: () => Promise<Map<string, SkillInfo>>;
   /** Called after a learned skill is created or updated. */
@@ -143,7 +152,74 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
     return skill;
   };
 
-  async function run(input: Input): Promise<{output: string; summary: string}> {
+  // Bind the question to the actual last use, never to a task or a version supplied by the model.
+  async function feedbackCase(input: Input) {
+    if (!opts.canAsk)
+      throw new Error('Skill feedback needs an interactive thread.');
+    const name = input.name.trim();
+    const expected = input.text?.trim();
+
+    if (
+      input.result !== 'verified' &&
+      !(input.result === 'mistake' && expected)
+    )
+      throw new Error(
+        'Feedback needs a result and, for a mistake, the expected behavior.',
+      );
+
+    await ownSkill(name, await opts.skills());
+    const last = (await store.runs(name)).findLast(
+      r => r.threadId === threadId,
+    );
+
+    const target = (await store.evals(name)).findLast(
+      e => e.threadId === threadId,
+    );
+
+    if (
+      !target?.version ||
+      target.at !== last?.at ||
+      target.version !== last.version
+    )
+      throw new Error('No eligible previous use of this skill in this thread.');
+    if (target.feedback) throw new Error('This use already has feedback.');
+
+    const mistake = input.result === 'mistake';
+
+    // Render user text literally, including Markdown and links. Question.parse enforces the card limits.
+    const literal = (text: string) => {
+      const fence = '`'.repeat(
+        1 + Math.max(2, ...(text.match(/`+/g) ?? []).map(run => run.length)),
+      );
+
+      return `\n${fence}\n${text}\n${fence}`;
+    };
+
+    const question = Question.parse({
+      type: 'confirm',
+      prompt: mistake
+        ? `Save this mistake as a regression case for ${name}?`
+        : `Mark this use of ${name} as successful?`,
+      details: [
+        `Version ${target.version} · ${new Date(target.at).toISOString()}`,
+        `Task: ${literal(target.task)}`,
+        ...(mistake && expected ? [`Expected: ${literal(expected)}`] : []),
+        'Loop uses confirmed cases to check changes to this project’s skill during Tidy Up.',
+      ].join('\n\n'),
+      labels: ['Save feedback', 'Not now'],
+    });
+
+    const feedback =
+      mistake && expected
+        ? ({kind: 'mistake', expected} as const)
+        : ({kind: 'verified'} as const);
+
+    return {name, target, question, feedback};
+  }
+
+  async function run(
+    input: Input & {action: Exclude<Input['action'], 'feedback'>},
+  ): Promise<{output: string; summary: string}> {
     const name = input.name.trim();
     const skills = await opts.skills();
 
@@ -284,11 +360,56 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
   return actionTool({
     needs: NEEDS,
     description:
-      "Create, update or delete this project's learned skills, kept by n8n Loop rather than in the repository, and note lessons on any listed skill. Saved straight away; every change can be undone.",
+      "Create, update or delete this project's learned skills, kept by n8n Loop rather than in the repository, and note lessons on any listed skill. Skill edits are saved as revisions. Feedback requires a confirmation card.",
     schema: Input,
-    async run(input) {
+    async approval(input) {
+      if (input.action !== 'feedback') return null;
+      const {question} = await feedbackCase(input);
+
+      return {
+        decision: 'ask',
+        noRemember: true,
+        action: {kind: 'question', questions: [question]},
+        revise(answer) {
+          const yes =
+            answer.kind === 'question' &&
+            !answer.skipped &&
+            answer.answers?.[0]?.yes === true;
+
+          return {kind: 'question', questions: [question], answers: [{yes}]};
+        },
+      };
+    },
+    async run(input, ctx) {
       try {
-        const {output, summary} = await run(input);
+        if (input.action === 'feedback') {
+          const answer = ctx.approved;
+
+          if (
+            answer?.kind !== 'question' ||
+            answer.skipped ||
+            !answer.answers?.[0]?.yes
+          )
+            return ok('No feedback saved.', 'Skipped feedback');
+
+          const {name, target, question, feedback} = await feedbackCase(input);
+          const asked = answer.questions[0];
+
+          if (
+            asked?.prompt !== question.prompt ||
+            asked.details !== question.details
+          )
+            return fail('The skill use changed. No feedback saved.');
+
+          await store.recordFeedback(name, target, feedback);
+
+          return ok(
+            `Saved feedback for ${name} version ${target.version}.`,
+            `Saved feedback for ${name}`,
+          );
+        }
+
+        const {output, summary} = await run({...input, action: input.action});
 
         return ok(output, summary);
       } catch (err) {
