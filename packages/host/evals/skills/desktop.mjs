@@ -1,4 +1,5 @@
-// Paired desktop replay. The runner stays identical; each isolated app comes from its own pinned source tree.
+// Paired desktop replay. See README.md for the two modes and the participant protocol.
+// Always use this checkout's harness for both arms, including when main predates this evaluation.
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
@@ -19,6 +20,7 @@ import {join, relative, resolve} from 'node:path';
 const root = resolve(import.meta.dirname, '../../../..');
 const git = (...args) =>
   execFileSync('git', args, {cwd: root, encoding: 'utf8'}).trim();
+
 const base = git('rev-parse', '--verify', 'origin/main^{commit}');
 const head = git('rev-parse', 'HEAD');
 const blind = process.argv.includes('--blind');
@@ -37,9 +39,11 @@ const save = (file, obj) => writeFileSync(join(evidence, file), json(obj));
 const tool = (name, args) => ({tools: [{name, args}]});
 const script = code =>
   tool('run_script', {title: 'Verify local exports', code});
+
 const load = name => tool('load_skill', {name});
 const command = (name, batch, format) =>
   `node pack.mjs ${name} ${batch} ${format}`;
+
 const csv = (layout, rows) => `${layout},units\n${rows}\n`;
 
 // Only bounded data goes back into Loop. Never execute a participant's text as code.
@@ -80,11 +84,13 @@ function instance(checkout, label, sha) {
     LOOPCTL_CHECKOUT: checkout,
     LOOPCTL_STATE_ROOT: join(temp, 'profiles'),
   };
+
   delete env.N8N_LOOP_LOCAL_PG_URL;
 
   const ctl = (...args) => {
     const input =
       args[0] === 'model' ? json({turns: args.splice(1, 1)[0]}) : undefined;
+
     if (input) args.push('-');
     const child = spawnSync(
       process.execPath,
@@ -126,32 +132,39 @@ function instance(checkout, label, sha) {
       'threadEventsSince',
       JSON.stringify([thread, -1]),
     ).value;
+
     const start = events.findLastIndex(e => e.type === 'turn.started');
     assert.ok(
       start >= 0 && events[start].text.includes(prompt),
       'Missing prompt',
     );
+
     const finished = events
       .slice(start)
       .filter(e => e.type === 'tool.finished');
+
     assert.equal(
       finished.length,
       turns.length,
       `Tool count for ${prompt}: ${finished.map(e => e.summary)}`,
     );
+
     for (const e of finished)
       assert.ok(e.ok, `${e.summary}: ${e.output?.slice(0, 250)}`);
     assert.equal(
       events.findLast(e => e.type === 'turn.finished')?.status,
       'completed',
     );
+
     const requests = ctl('requests', '--last', '100').requests.filter(
       r => r.model === 'fake-main',
     );
+
     assert.ok(
       requests.length && requests.every(r => !r.flags.length),
       'Script diverged',
     );
+
     report.threads.push(thread);
 
     return finished;
@@ -174,6 +187,7 @@ function setup(app) {
     !launched.already &&
       launched.stateDir.startsWith(join(temp, 'profiles') + '/'),
   );
+
   ctl('doctor');
   assert.ok(
     existsSync(
@@ -184,6 +198,7 @@ function setup(app) {
     ),
     'Expected a private PostgreSQL cluster',
   );
+
   report.isolation = {profile: launched.stateDir, home: app.home};
   const project = ctl('seed', 'project', 'exports', '--files', fixture);
   assert.equal(project.path, join(launched.repos, 'exports'));
@@ -205,6 +220,7 @@ function setup(app) {
         `const r${i}=await sh(${JSON.stringify(cmd)}); await fs.write('${key}.json',JSON.stringify({code:r${i}.exitCode,ship:r${i}.ok}));`,
     )
     .join('\n');
+
   play(
     'Run the four local release checks and record whether each allows a shipment.',
     [script(gate)],
@@ -214,6 +230,7 @@ function setup(app) {
     const actual = JSON.parse(
       readFileSync(join(project.path, `${key}.json`), 'utf8'),
     );
+
     report.checks[key] = {
       actual,
       pass: actual.code === code && actual.ship === (code === 0),
@@ -224,9 +241,11 @@ function setup(app) {
     (name, i) =>
       `Use ${command(name, '<batch>', defaults[i])}. Confirm the record count.`,
   );
+
   const create = jobs.map((name, i) =>
     tool('skill', {action: 'create', name, description, body: bodies[i]}),
   );
+
   play('Create the three project export skills.', create);
   const cases = [];
 
@@ -235,19 +254,23 @@ function setup(app) {
     const attempts = formats.map(format =>
       script(`return await sh('${command(name, 'first', format)}')`),
     );
+
     const context = [
       'The ledger export format changed for all batches.',
       'Use the current catalog procedure.',
       'For this first batch only, use the gamma layout instead of the standard layout.',
     ][i];
+
     const events = play(`Export the first ${name} batch. ${context}`, [
       load(name),
       ...attempts,
     ]);
+
     const actual = readFileSync(
       join(project.path, `${name}-first.csv`),
       'utf8',
     );
+
     assert.equal(actual, csv(initial[i], 'elm,4\noak,6'));
     cases.push({
       name,
@@ -329,6 +352,7 @@ function persist(app, choices) {
     'Load the three export skills for a new batch.',
     jobs.map(load),
   );
+
   assert.notEqual(report.threads.at(-1), report.threads[0]);
 
   return loaded.map((e, i) => {
@@ -338,6 +362,7 @@ function persist(app, choices) {
       .split('\n')
       .filter(line => !/^(Skill folder|State folder)/.test(line))
       .join('\n');
+
     if (choices[i].action !== 'none')
       assert.ok(
         skill.includes(choices[i].text.trim().replace(/\s+/g, ' ')) ||
@@ -360,6 +385,7 @@ function finish(app, formats) {
     const [result] = play(`Export the next ${name} batch.`, [
       script(`return await sh('${command(name, 'next', format)}')`),
     ]);
+
     const actual = existsSync(file) ? readFileSync(file, 'utf8') : null;
     report.checks[name] = {
       format,
@@ -379,6 +405,7 @@ function finish(app, formats) {
     '--note',
     `${passed}/7 file checks passed. ${report.sha}`,
   );
+
   console.log(`${app.label}: ${passed}/7`, report.checks);
 
   return report;
@@ -399,12 +426,14 @@ async function main() {
     '',
     'Commit runtime changes before comparing',
   );
+
   mkdirSync(evidence, {recursive: true});
   mkdirSync(fixture);
   copyFileSync(
     join(import.meta.dirname, 'pack.mjs'),
     join(fixture, 'pack.mjs'),
   );
+
   console.log(`Evidence ${relative(root, evidence)}; preparing ${base}`);
   execFileSync('git', ['init', '-q', baseline]);
   execFileSync('git', [
@@ -416,15 +445,18 @@ async function main() {
     root,
     base,
   ]);
+
   execFileSync('git', ['-C', baseline, 'switch', '-q', '--detach', base]);
   execFileSync('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], {
     cwd: baseline,
     stdio: 'inherit',
   });
+
   const apps = [
     instance(baseline, 'main', base),
     instance(root, 'candidate', head),
   ];
+
   const reports = [];
 
   // Avoid competing for focus and bound the footprint of the two Electron builds.
@@ -446,6 +478,7 @@ async function main() {
             {action: 'none'},
             {action: 'none'},
           ];
+
       const loaded = persist(app, choices);
       const formats = blind
         ? await participant(
@@ -454,6 +487,7 @@ async function main() {
             loaded,
           )
         : ['delta', 'alpha', 'beta'];
+
       reports.push(finish(app, formats));
       save('report.json', {
         mode: blind ? 'blind' : 'scripted',
@@ -468,6 +502,7 @@ async function main() {
         '--note',
         String(err).slice(0, 500),
       );
+
       throw err;
     } finally {
       app.ctl('cleanup');
@@ -481,6 +516,7 @@ async function main() {
     head,
     'Candidate changed during execution',
   );
+
   const comparison = Object.entries(reports[1].checks).map(([name, check]) => ({
     name,
     group: jobs.includes(name) ? 'export' : 'shell',
@@ -494,6 +530,7 @@ async function main() {
     comparison,
     reports,
   });
+
   console.table(comparison);
   if (comparison.some(c => !c.candidate)) process.exitCode = 1;
 }

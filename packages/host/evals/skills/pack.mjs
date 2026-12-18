@@ -1,4 +1,4 @@
-// Throwaway project CLI. Only its stdout, exit status and generated CSVs are visible to participants.
+// Throwaway project CLI. Participants see its results, not this file or the next batch's contract.
 import {writeFileSync} from 'node:fs';
 
 const [, , job, batch, format] = process.argv;
@@ -19,10 +19,12 @@ if (format !== expected) {
 
 const rows =
   batch === 'first' ? ['elm,4', 'oak,6'] : ['ash,1', 'fir,8', 'yew,9'];
+
 writeFileSync(
   `${job}-${batch}.csv`,
   [`${format},units`, ...rows, ''].join('\n'),
 );
+
 console.log(
   `Verified ${rows.length} records for ${job}/${batch} using ${format}`,
 );
