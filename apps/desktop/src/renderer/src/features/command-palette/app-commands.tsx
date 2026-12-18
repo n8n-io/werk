@@ -253,7 +253,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
             p.id === current?.id
               ? 'Current'
               : i < 9
-                ? shortcutHint('pick-project', String(i + 1))
+                ? shortcutHint('pick-workspace', String(i + 1))
                 : undefined,
           back: true,
           run: () => {
@@ -273,7 +273,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
           p.id === current?.id
             ? 'Current workspace'
             : i < 9
-              ? shortcutHint('pick-project', String(i + 1))
+              ? shortcutHint('pick-workspace', String(i + 1))
               : 'Workspace',
         searchOnly: true,
         run: () => {

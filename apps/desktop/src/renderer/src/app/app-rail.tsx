@@ -265,7 +265,7 @@ const Rail = memo(function Rail({
               if (!p) return null;
               const shortcut =
                 index < 9
-                  ? shortcutHint('pick-project', String(index + 1))
+                  ? shortcutHint('pick-workspace', String(index + 1))
                   : undefined;
 
               const threads = threadsByProject.get(id) ?? [];

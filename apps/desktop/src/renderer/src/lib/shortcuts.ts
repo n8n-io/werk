@@ -33,6 +33,12 @@ export function isShortcut(
 export function shortcutHint(
   id: ShortcutId,
   keyLabel?: string,
+  options?: {spaced?: boolean},
 ): string | undefined {
-  return shortcutLabel(id, {mac: IS_MAC, local: Boolean(local())}, keyLabel);
+  return shortcutLabel(
+    id,
+    {mac: IS_MAC, local: Boolean(local())},
+    keyLabel,
+    options,
+  );
 }

@@ -219,7 +219,17 @@ const terminalKey = (key: KeySpec): ShortcutKeys => ({
 });
 
 const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
-const DIGIT_CODES = DIGITS.map(d => `Digit${d}`);
+
+/**
+ * Cmd+digit, which picks that place in the app rail. Main also takes the digit typed, so the number pad works; the
+ * web's handler only ever took the digit row.
+ */
+function digitKeys(digits: string[], label: string): ShortcutDef['keys'] {
+  const codes = digits.map(d => `Digit${d}`);
+
+  return ({local}) =>
+    cmd(local ? {codes, chars: digits, label} : {codes, label});
+}
 
 const SHORTCUT_DEFS = {
   // Navigation
@@ -264,19 +274,6 @@ const SHORTCUT_DEFS = {
     description: 'Flip between the conversation and a terminal.',
     icon: 'terminal',
     keys: both({mods: ['ctrl'], optional: ['shift'], ...at('Backquote')}),
-  },
-  'pick-project': {
-    category: 'navigation',
-    label: 'Go to project 1–9',
-    description: 'Open the project at that place in the app rail.',
-    icon: 'hash',
-    // Main also takes the digit typed, so the number pad works; the web's handler only ever took the digit row.
-    keys: ({local}) =>
-      cmd(
-        local
-          ? {codes: DIGIT_CODES, chars: DIGITS, label: '1–9'}
-          : {codes: DIGIT_CODES, label: '1–9'},
-      ),
   },
 
   // Tabs & Panes
@@ -328,6 +325,20 @@ const SHORTCUT_DEFS = {
       cmd({codes: ['BracketLeft'], chars: ['[', '{']}, ['shift']),
       both({mods: ['ctrl', 'shift'], ...typed('Tab')}),
     ),
+  },
+  'pick-workspace': {
+    category: 'tabs',
+    label: 'Jump to tab 1–8',
+    description: 'Switch directly to tabs 1 through 8 (1 is always chat).',
+    icon: 'hash',
+    keys: digitKeys(DIGITS.slice(0, 8), '1–8'),
+  },
+  'pick-workspace-9': {
+    category: 'tabs',
+    label: 'Jump to last tab',
+    description: 'Switch directly to the rightmost tab in the tab strip.',
+    icon: 'hash',
+    keys: digitKeys(['9'], '9'),
   },
 
   // Panels & Find
@@ -416,6 +427,7 @@ const SHORTCUT_DEFS = {
   },
   'accept-suggestion': {
     category: 'composer',
+    listed: false,
     label: 'Accept suggestion',
     description: 'Take the suggested prompt shown in an empty composer.',
     icon: 'arrow-right',
@@ -569,6 +581,7 @@ const SHORTCUT_DEFS = {
   },
   'artefact-page': {
     category: 'editor',
+    listed: false,
     label: 'Go to artefact page 1–9',
     description: 'Show that page of a multi-page artefact.',
     icon: 'hash',
@@ -576,6 +589,7 @@ const SHORTCUT_DEFS = {
   },
   'artefact-comment': {
     category: 'editor',
+    listed: false,
     label: 'Comment on artefact',
     description: 'Turn commenting on or off while viewing an artefact.',
     icon: 'comment',
@@ -603,6 +617,7 @@ const SHORTCUT_DEFS = {
   },
   'image-copy': {
     category: 'editor',
+    listed: false,
     label: 'Copy image',
     description: 'Copy the image open in the image viewer.',
     icon: 'copy',
@@ -610,6 +625,7 @@ const SHORTCUT_DEFS = {
   },
   'image-save': {
     category: 'editor',
+    listed: false,
     label: 'Save image',
     description: 'Save the image open in the image viewer to a file.',
     icon: 'save',
@@ -730,7 +746,11 @@ export function tabSwitch(e: KeyPress, env: ShortcutEnv): TabKeyAction | null {
   // so it would match next-tab by its code before prev-tab by its character.
   if (matchesShortcut('prev-tab', e, env)) return {kind: 'cycle', step: -1};
   if (matchesShortcut('next-tab', e, env)) return {kind: 'cycle', step: 1};
-  if (!matchesShortcut('pick-project', e, env)) return null;
+  if (
+    !matchesShortcut('pick-workspace', e, env) &&
+    !matchesShortcut('pick-workspace-9', e, env)
+  )
+    return null;
   const digit =
     /^Digit([1-9])$/.exec(e.code ?? '')?.[1] ?? /^([1-9])$/.exec(e.key)?.[1];
 

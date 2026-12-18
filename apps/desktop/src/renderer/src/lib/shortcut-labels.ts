@@ -60,8 +60,13 @@ export function chordTokens(
   ];
 }
 
-const joined = (tokens: string[], mac: boolean) =>
-  mac ? tokens.join('') : tokens.join('+');
+/** `spaced` puts a space between macOS symbols, `'⌘ ↵'` rather than `'⌘↵'`, for hints set in running text. */
+interface LabelOptions {
+  spaced?: boolean;
+}
+
+const joined = (tokens: string[], mac: boolean, {spaced}: LabelOptions = {}) =>
+  mac ? tokens.join(spaced ? ' ' : '') : tokens.join('+');
 
 /**
  * A shortcut as a tooltip shows it, `'⇧⌘F'` or `'Ctrl+Shift+F'`; undefined where it has none. `keyLabel` names one key
@@ -71,11 +76,12 @@ export function shortcutLabel(
   id: ShortcutId,
   env: ShortcutEnv,
   keyLabel?: string,
+  options?: LabelOptions,
 ): string | undefined {
   const chord = shortcutChords(id, env).find(c => !c.quiet);
   if (!chord) return undefined;
 
-  return joined(chordTokens(chord, env.mac, keyLabel), env.mac);
+  return joined(chordTokens(chord, env.mac, keyLabel), env.mac, options);
 }
 
 /**
@@ -85,6 +91,7 @@ export function shortcutLabel(
 export function keyHint(
   key: string,
   mods: readonly ('mod' | 'shift' | 'alt')[] = ['mod'],
+  options?: LabelOptions,
 ): string {
   const cmd = IS_MAC ? 'meta' : 'ctrl';
   const chord: KeyChord = {
@@ -92,5 +99,5 @@ export function keyHint(
     label: key,
   };
 
-  return joined(chordTokens(chord, IS_MAC), IS_MAC);
+  return joined(chordTokens(chord, IS_MAC), IS_MAC, options);
 }

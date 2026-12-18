@@ -1413,7 +1413,7 @@ export function ReviewMenu({
 
               <div className="flex items-center justify-end gap-2 px-2 pb-2">
                 <span className="mr-auto px-1 type-caption text-muted-soft">
-                  {shortcutHint('submit-field', '↵')}
+                  {shortcutHint('submit-field', '↵', {spaced: true})}
                 </span>
                 <Button
                   variant="ghost"

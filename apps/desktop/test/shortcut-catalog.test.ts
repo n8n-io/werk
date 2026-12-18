@@ -291,7 +291,7 @@ test('looks up shortcuts bound to modifier keys, multi-key ranges, and filters b
   const digit3 = shortcutsForKey(SHORTCUT_ENTRIES, '3', true);
   assert.deepEqual(
     digit3.map(e => e.id),
-    ['pick-project', 'artefact-page'],
+    ['pick-workspace'],
   );
 
   // An alternate's keys lead to its shortcut too: Cmd+Shift+] as well as Ctrl+Tab is Next tab.
@@ -395,7 +395,8 @@ test('matchesAnyShortcut matches exact modifier bindings and ignores unbound mod
     true,
   );
 
-  // Cmd+C (Ctrl+C) is the image viewer's copy; Cmd+A (Ctrl+A) is no Loop shortcut
+  // Ctrl+C / Cmd+C and Ctrl+A / Cmd+A are not listed shortcuts even though bare C is bound
+  // (the image viewer's Cmd+C is kept out of Settings)
   for (const isMac of [true, false]) {
     assert.equal(
       matchesAnyShortcut(
@@ -410,7 +411,7 @@ test('matchesAnyShortcut matches exact modifier bindings and ignores unbound mod
         entries,
         isMac,
       ),
-      true,
+      false,
     );
 
     assert.equal(

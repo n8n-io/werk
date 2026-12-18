@@ -441,7 +441,17 @@ test('labels for tooltips come from the table', () => {
   assert.equal(shortcutLabel('next-tab', mac), '⇧⌘]');
   assert.equal(shortcutLabel('toggle-terminal', win), 'Ctrl+`');
   assert.equal(shortcutLabel('close-tab', {mac: true, local: false}), '⌥W');
-  assert.equal(shortcutLabel('pick-project', win, '3'), 'Ctrl+3');
+  assert.equal(shortcutLabel('pick-workspace', win, '3'), 'Ctrl+3');
+  assert.equal(
+    shortcutLabel('submit-field', {mac: true}, '↵', {spaced: true}),
+    '⌘ ↵',
+  );
+
+  assert.equal(
+    shortcutLabel('submit-field', win, '↵', {spaced: true}),
+    'Ctrl+↵',
+  );
+
   assert.equal(shortcutLabel('voice-global', mac), '⇧⌘Space');
   assert.equal(
     shortcutLabel('send-message', {mac: true, sendKey: 'mod-enter'}),

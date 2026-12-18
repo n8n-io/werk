@@ -567,7 +567,12 @@ export function CommandPalette({
               ? [['tab', 'Expand'] as [string, string]]
               : []),
             ...(stack.length
-              ? [[keyHint('tab', ['shift']), 'Back'] as [string, string]]
+              ? [
+                  [keyHint('tab', ['shift'], {spaced: true}), 'Back'] as [
+                    string,
+                    string,
+                  ],
+                ]
               : []),
             ['esc', stack.length ? 'Back' : 'Close'],
           ]}
