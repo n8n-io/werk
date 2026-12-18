@@ -28,7 +28,7 @@ import {
   STREAM_STALL_TIMEOUT_MS,
 } from './model-retry.ts';
 import {createRepairToolCall} from './repair-tool-call.ts';
-import {hasSafetyLimitMarker, isSafetyFinishReason} from './safety.ts';
+import {isSafetyFinishReason} from './safety.ts';
 import type {SessionOptions} from './session-options.ts';
 import type {PendingCall} from './tool-runner.ts';
 import {ToolTextGuard} from './tool-text.ts';
@@ -104,8 +104,6 @@ export interface ModelStepResult {
   finishReason?: string;
   /** Model id reported by the provider in response metadata, when present. */
   servedModelId?: string;
-  /** Whether the visible reply started with the `Safety limit:` marker. */
-  safetyMarker?: boolean;
 }
 
 interface ModelStepState {
@@ -815,6 +813,5 @@ export async function runModelStep(
     hadReasoning,
     finishReason,
     ...(servedModelId ? {servedModelId} : {}),
-    ...(hasSafetyLimitMarker(accumulated) ? {safetyMarker: true} : {}),
   };
 }

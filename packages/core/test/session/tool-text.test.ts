@@ -49,6 +49,8 @@ test('chunking cannot expose a leaked header, stray token or trailing payload', 
 
 test('chunking leaves prose, near misses and code examples untouched', () => {
   const header = 'to=functions.echo commentary';
+  const example = '~~~text\n' + header + '\n   ~~~\n';
+  checkChunks(example + header, example);
   for (const ordinary of [
     '안녕하세요 👋\nമലയാളം ไทย\nQqqfunction',
     'The model printed ' + header + ' here.',
@@ -60,6 +62,13 @@ test('chunking leaves prose, near misses and code examples untouched', () => {
     'word '.repeat(60) + header,
   ])
     checkChunks(ordinary);
+});
+
+test('streams ordinary prose and code without waiting for the whole line', () => {
+  const guard = new ToolTextGuard();
+  assert.equal(guard.push('Here is'), 'Here is');
+  assert.equal(guard.push(' the answer.\n~~~\n'), ' the answer.\n~~~\n');
+  assert.equal(guard.push('to=functions.echo'), 'to=functions.echo');
 });
 
 const prose = fc.string({unit: 'grapheme', maxLength: 80});

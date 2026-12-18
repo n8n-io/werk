@@ -105,6 +105,7 @@ import {
 } from './errors.ts';
 import {
   detectModelReroute,
+  hasSafetyLimitMarker,
   HELD_BACK_MESSAGE,
   reroutedMessage,
   safetyPolicyError,
@@ -710,6 +711,14 @@ export class Session {
         ...(error ? {error} : {}),
       };
 
+      if (status === 'completed' && hasSafetyLimitMarker(result.text)) {
+        this.emit({
+          type: 'safety.notice',
+          kind: 'held-back',
+          message: HELD_BACK_MESSAGE,
+        });
+      }
+
       this.emit({
         type: 'turn.finished',
         status,
@@ -857,7 +866,6 @@ export class Session {
         let hadReasoning = false;
         let finishReason: string | undefined;
         let servedModelId: string | undefined;
-        let safetyMarker: boolean | undefined;
 
         try {
           await chain(
@@ -879,7 +887,6 @@ export class Session {
                 hadReasoning,
                 finishReason,
                 servedModelId,
-                safetyMarker,
               } = await (privateView
                 ? withUsage({privateContent: true}, call)
                 : call()));
@@ -1024,15 +1031,6 @@ export class Session {
 
             return await finish('failed', incomplete.message);
           }
-
-          if (safetyMarker) {
-            this.emit({
-              type: 'safety.notice',
-              kind: 'held-back',
-              message: HELD_BACK_MESSAGE,
-            });
-          }
-
           return await finish('completed');
         }
 

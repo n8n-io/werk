@@ -101,6 +101,7 @@ test('tool syntax in text never reaches the user, history or the retry prompt', 
     .join('');
 
   assert.equal(visible, prefix + 'Two teams improved.');
+  assert.equal(result.text, visible);
   const retry = JSON.stringify(model.doStreamCalls[1]?.prompt);
   assert.match(retry, /Here is the comparison/);
   assert.match(retry, /structured tool call/);
@@ -113,6 +114,22 @@ test('tool syntax in text never reaches the user, history or the retry prompt', 
     events.some(
       e => e.type === 'tool.finished' && e.callId === 'pending' && !e.ok,
     ),
+  );
+});
+
+test('a safety notice survives a retry after the visible prefix', async () => {
+  const model = new MockLanguageModelV4({
+    doStream: [
+      textStream('Safety limit: Part omitted.\n\nto=functions.echo commentary'),
+      textStream('Here is the summary.'),
+    ],
+  });
+
+  const {session, events} = makeSession(model);
+  const result = await session.run('summarize');
+  assert.equal(result.status, 'completed');
+  assert.ok(
+    events.some(e => e.type === 'safety.notice' && e.kind === 'held-back'),
   );
 });
 
