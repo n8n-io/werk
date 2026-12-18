@@ -25,6 +25,7 @@ import {
   ScratchpadUpsertEntryInput,
   ScratchpadUpsertPadInput,
   SettingsRequest,
+  SubscriptionProvider,
   AddSkillSourceInput,
   InspectSkillRepoInput,
   type InspectSkillRepoResult,
@@ -281,6 +282,12 @@ export const invokes = {
   removeCredential: returns<AppSettings>()(z.tuple([Id])),
   /** Checks a saved credential against its provider; the result arrives as its `status`. */
   testCredential: returns<AppSettings>()(z.tuple([Id])),
+  /** Signs in with a Claude or ChatGPT subscription and saves (or reconnects) the credential. */
+  signInSubscription: returns<AppSettings>()(
+    z.tuple([SubscriptionProvider, Id.optional()]),
+  ),
+  /** Cancels an in-progress Claude or ChatGPT subscription sign-in. */
+  cancelSubscriptionSignIn: returns()(z.tuple([SubscriptionProvider])),
   /** Discovers the models a gateway credential (such as Bifrost) currently allows. */
   discoverCredentialModels: returns<CatalogProviderSummary['models']>()(
     z.tuple([Id]),

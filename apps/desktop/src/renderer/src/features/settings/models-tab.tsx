@@ -1,3 +1,4 @@
+import type {SubscriptionProvider} from '@n8n-loop/protocol';
 import type {
   AddModelInput,
   CredentialInput,
@@ -69,6 +70,12 @@ export interface CredentialActions {
   remove: (id: string) => Promise<void>;
   /** Re-runs the connection check; the result comes back as the credential's status. */
   test: (id: string) => Promise<void>;
+  /** Connects or reconnects a Claude or ChatGPT subscription credential. */
+  signInSubscription: (
+    provider: SubscriptionProvider,
+    credentialId?: string,
+  ) => Promise<void>;
+  cancelSignIn: (provider: SubscriptionProvider) => Promise<void>;
 }
 
 export interface ModelActions {
@@ -585,12 +592,17 @@ export function ModelsTab({
 
   const dialog = connecting && (
     <AddCredentialDialog
-      providerId={connecting}
+      providerId={connecting === 'any' ? undefined : connecting}
       onClose={() => setConnecting(null)}
       onAdd={async input => {
         await onCredentials.add(input);
         setQuery('');
       }}
+      onSignIn={async provider => {
+        await onCredentials.signInSubscription(provider);
+        setQuery('');
+      }}
+      onCancelSignIn={onCredentials.cancelSignIn}
     />
   );
 
@@ -668,6 +680,18 @@ export function ModelsTab({
       <SettingsSection
         title="Connected"
         hint="Open a provider to manage its key and model settings."
+        actions={
+          settings.credentials.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setConnecting('any')}
+            >
+              <PlusIcon size={13} />
+              Add connection
+            </Button>
+          )
+        }
       >
         {settings.credentials.length === 0 ? (
           <SettingsCard>
@@ -840,9 +864,16 @@ export function ModelsTab({
 function connectedDetail(c: CredentialSummary) {
   const host = c.baseURL ? new URL(c.baseURL).host : null;
   const count = c.modelCount;
+  const sub =
+    c.authKind === 'claude-subscription'
+      ? c.accountEmail
+        ? `Claude plan · ${c.accountEmail}`
+        : 'Claude plan'
+      : null;
 
   return [
     `${count} ${count === 1 ? 'model' : 'models'}`,
+    sub,
     c.providerId === CUSTOM || c.providerId === 'bifrost' ? host : null,
   ]
     .filter(Boolean)

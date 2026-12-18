@@ -2,9 +2,28 @@ import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
 
 import type {StatusTone as Tone} from '@/components/status-dot';
 
+export function isSubscriptionCredential(c: CredentialSummary): boolean {
+  return c.authKind === 'claude-subscription';
+}
+
+export function subscriptionProviderFor(
+  c: CredentialSummary,
+): 'anthropic' | null {
+  if (c.authKind === 'claude-subscription') return 'anthropic';
+
+  return null;
+}
+
+export function subscriptionLabel(c: CredentialSummary): string | null {
+  if (c.authKind === 'claude-subscription') return 'Claude subscription';
+
+  return null;
+}
+
 export function hasCredentialAuth(c: CredentialSummary): boolean {
   return (
     c.hasKey ||
+    isSubscriptionCredential(c) ||
     (c.adapter === 'google-vertex' && Boolean(c.project && c.location))
   );
 }

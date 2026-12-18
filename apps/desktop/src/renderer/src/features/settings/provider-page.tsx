@@ -4,7 +4,13 @@ import type {
   CredentialSummary,
   ModelSummary,
 } from '@n8n-loop/protocol/host-api/types';
-import {EllipsisIcon, InfoIcon, RefreshCwIcon, SearchIcon} from 'lucide-react';
+import {
+  EllipsisIcon,
+  InfoIcon,
+  Loader2Icon,
+  RefreshCwIcon,
+  SearchIcon,
+} from 'lucide-react';
 import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
 
 import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
@@ -29,7 +35,13 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
-import {credentialStatus, hasCredentialAuth} from './credential-state';
+import {
+  credentialStatus,
+  hasCredentialAuth,
+  isSubscriptionCredential,
+  subscriptionLabel,
+  subscriptionProviderFor,
+} from './credential-state';
 import {CredentialStatusDot} from './credential-status';
 import {EditModelDialog} from './edit-model-dialog';
 import {ModelControls} from './model-controls';
@@ -53,7 +65,9 @@ export function ProviderPage({
   run: Run;
 }) {
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
+  const [reconnecting, setReconnecting] = useState(false);
   const isBifrost = c.providerId === 'bifrost';
+  const subscriptionProvider = subscriptionProviderFor(c);
   const [discovering, setDiscovering] = useState(
     isBifrost && c.hasKey && !!c.baseURL,
   );
@@ -208,7 +222,46 @@ export function ProviderPage({
         hint={`The key and endpoint n8n Loop uses to reach ${c.name}.`}
       >
         <SettingsCard>
-          {c.adapter === 'google-vertex' && !c.hasKey ? (
+          {isSubscriptionCredential(c) && subscriptionProvider ? (
+            <SettingsRow
+              title={subscriptionLabel(c) ?? 'Subscription'}
+              description={[
+                c.accountEmail ? `Signed in as ${c.accountEmail}` : 'Signed in',
+                c.accountPlan ? `${c.accountPlan} plan` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              {reconnecting ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    void onCredentials.cancelSignIn(subscriptionProvider);
+                  }}
+                >
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                  Cancel
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setReconnecting(true);
+                    void run(() =>
+                      onCredentials.signInSubscription(
+                        subscriptionProvider,
+                        c.id,
+                      ),
+                    ).finally(() => setReconnecting(false));
+                  }}
+                >
+                  Reconnect
+                </Button>
+              )}
+            </SettingsRow>
+          ) : c.adapter === 'google-vertex' && !c.hasKey ? (
             <>
               <EditableRow
                 title="Google Cloud project"

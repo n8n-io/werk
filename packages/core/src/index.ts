@@ -70,10 +70,22 @@ export {
   findApiKey,
   type ModelConfig,
   type ModelKeys,
+  type ModelSubscription,
   modelFastMode,
   modelFromSpec,
   modelInputs,
 } from './intelligence/models/model-config.ts';
+export {
+  type ClaudeCliAuth,
+  claudeChildEnv,
+  claudeCliAuthSchema,
+  claudeCliRefresh,
+  claudeInvocation,
+  claudeSignIn,
+  createClaudeCodeFetch,
+  parseClaudeCliAuth,
+  resolveClaudeCli,
+} from './intelligence/models/subscriptions/claude-cli.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
   cleanCommitMessage,

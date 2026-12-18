@@ -1393,3 +1393,84 @@ test('favoriteModels persist with per-favorite effort and context defaults', asy
     rmSync(tmp, {recursive: true, force: true});
   }
 });
+
+test('Claude subscription credentials store encrypted auth, expose summary fields, and reject sk-ant-oat keys', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-settings-subs-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+
+    // Reject sk-ant-oat setup tokens when adding or updating Anthropic API keys.
+    assert.throws(
+      () =>
+        store.addCredential(
+          {
+            providerId: 'anthropic',
+            name: 'Anthropic',
+            apiKey: 'sk-ant-oat01-example-setup-token',
+          },
+          [
+            {
+              id: 'anthropic',
+              name: 'Anthropic',
+              adapter: 'anthropic',
+            },
+          ],
+        ),
+      /setup tokens/i,
+    );
+
+    const claudeId = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'claude@example.com',
+      accountPlan: 'max',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc_claude',
+        email: 'claude@example.com',
+        plan: 'max',
+        configDir: '/tmp/claude-cfg',
+      }),
+    });
+
+    const pub = store.toPublic(catalog);
+    const claudePub = pub.credentials.find(c => c.id === claudeId);
+
+    assert.equal(claudePub?.authKind, 'claude-subscription');
+    assert.equal(claudePub?.accountEmail, 'claude@example.com');
+    assert.equal(claudePub?.accountPlan, 'max');
+    assert.equal(claudePub?.hasKey, true);
+
+    // Subscription credentials supply ModelKeys.subscription when resolving models.
+    const claudeModelId = store.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Claude Sub',
+          modelId: 'claude-sonnet-4-6',
+          credentialId: claudeId,
+          contextWindow: 200_000,
+          reasoning: [],
+        },
+      ],
+      catalog,
+    )[0]!;
+
+    const claudeConn = store.connection(claudeModelId);
+    assert.equal(claudeConn?.keys.subscription?.kind, 'claude-cli');
+
+    // Reloading from disk preserves subscription metadata and secrets.
+    await store.flush();
+    const reopened = await SettingsStore.open(testEnv(tmp));
+    const reopenedClaude = reopened
+      .toPublic(catalog)
+      .credentials.find(c => c.id === claudeId);
+
+    assert.equal(reopenedClaude?.authKind, 'claude-subscription');
+    assert.equal(reopenedClaude?.accountEmail, 'claude@example.com');
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});

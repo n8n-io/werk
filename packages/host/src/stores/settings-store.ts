@@ -19,9 +19,11 @@ import {
   listProviders,
   type ModelConfig,
   type ModelKeys,
+  type ModelSubscription,
   modelFastMode,
   modelFromSpec,
   normalizeBifrostGatewayURL,
+  parseClaudeCliAuth,
   snapshotCatalog,
   validEffort,
 } from '@n8n-loop/core';
@@ -29,6 +31,7 @@ import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
 import {
   type AdapterId,
   type ApprovalPolicy,
+  type CredentialAuthKind,
   DEFAULT_ARCHIVE_RETENTION_DAYS,
   DEFAULT_BOT_TEAM_MAX_DEPTH,
   FeatureFlagId,
@@ -78,6 +81,12 @@ interface StoredCredential {
   /** Vertex AI with Application Default Credentials: the GCP project and region. */
   project?: string;
   location?: string;
+  /** How this credential authenticates: API key, Vertex ADC, or a Claude/ChatGPT subscription. */
+  authKind?: CredentialAuthKind;
+  /** Connected account email for subscription credentials, when available. */
+  accountEmail?: string;
+  /** Connected plan name for subscription credentials (e.g. "pro", "max"), when available. */
+  accountPlan?: string;
   /** Versions 1 to 3 kept the key here; moved to `auth.json` by the version 4 migration. */
   apiKey?: string;
   /** Bifrost routes from the last successful check of this key. Other metadata comes from the current catalog. */
@@ -203,6 +212,10 @@ export class SettingsStore {
   private readonly cloudOnly: boolean;
   private readonly dataDir: string;
   private readonly installHostId: string;
+
+  get hostId(): string {
+    return this.installHostId;
+  }
   private data: StoredSettings;
   private auth: StoredAuth = {};
   /** The versions of the files this copy last read or wrote. */
@@ -701,6 +714,16 @@ export class SettingsStore {
 
     if (!credential) return {config: model, keys: {}, env: process.env};
 
+    const subscription = this.subscriptionFor(credential);
+
+    if (subscription) {
+      return {
+        config: {...model, baseURL: credential.baseURL},
+        keys: {subscription},
+        env: {},
+      };
+    }
+
     const apiKey = this.decrypt(this.auth.credentials?.[credential.id]);
     const isBifrost = credential.providerId === BIFROST_PROVIDER_ID;
     const adapter = isBifrost
@@ -892,6 +915,12 @@ export class SettingsStore {
       throw new Error('Enter an API key.');
     }
 
+    if (input.providerId === 'anthropic' && apiKey?.startsWith('sk-ant-oat')) {
+      throw new Error(
+        'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+      );
+    }
+
     const rawBaseURL = input.baseURL?.trim() || provider?.baseURL;
     const baseURL =
       rawBaseURL && input.providerId === BIFROST_PROVIDER_ID
@@ -943,6 +972,84 @@ export class SettingsStore {
     return credential.id;
   }
 
+  /** Returns the decrypted JSON object for a subscription credential, if stored and readable. */
+  subscriptionSecret(id: string): unknown {
+    const raw = this.decrypt(this.auth.credentials?.[id]);
+    if (!raw) return undefined;
+
+    try {
+      return JSON.parse(raw) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Saves a new subscription credential or updates an existing one on reconnect. */
+  saveSubscriptionCredential(input: {
+    providerId: 'anthropic';
+    authKind: 'claude-subscription';
+    accountEmail?: string;
+    accountPlan?: string;
+    secretJson: string;
+    credentialId?: string;
+  }): string {
+    const existing = input.credentialId
+      ? this.data.credentials.find(c => c.id === input.credentialId)
+      : undefined;
+
+    if (existing) {
+      existing.authKind = input.authKind;
+      existing.accountEmail = input.accountEmail;
+      existing.accountPlan = input.accountPlan;
+      delete existing.check;
+      this.setCredentialKey(existing.id, this.encrypt(input.secretJson));
+      this.save();
+
+      return existing.id;
+    }
+
+    const credential: StoredCredential = {
+      id: randomUUID(),
+      name: 'Claude subscription',
+      providerId: input.providerId,
+      adapter: input.providerId,
+      authKind: input.authKind,
+      ...(input.accountEmail ? {accountEmail: input.accountEmail} : {}),
+      ...(input.accountPlan ? {accountPlan: input.accountPlan} : {}),
+    };
+
+    this.data.credentials.push(credential);
+    this.setCredentialKey(credential.id, this.encrypt(input.secretJson));
+
+    for (const m of this.data.models) {
+      if (
+        m.source === 'catalog' &&
+        m.providerId === credential.providerId &&
+        m.adapter === credential.adapter &&
+        (!m.credentialId || !this.credentialHasAuth(m.credentialId))
+      ) {
+        m.credentialId = credential.id;
+      }
+    }
+
+    this.save();
+
+    return credential.id;
+  }
+
+  private subscriptionFor(
+    credential: StoredCredential,
+  ): ModelSubscription | undefined {
+    if (credential.authKind === 'claude-subscription') {
+      const secret = this.subscriptionSecret(credential.id);
+      const auth = parseClaudeCliAuth(secret);
+
+      return {kind: 'claude-cli', configDir: auth.configDir};
+    }
+
+    return undefined;
+  }
+
   private credentialHasAuth(id: string): boolean {
     if (this.decrypt(this.auth.credentials?.[id])) return true;
     const c = this.data.credentials.find(x => x.id === id);
@@ -951,7 +1058,7 @@ export class SettingsStore {
   }
 
   private credentialFingerprint(c: StoredCredential): string {
-    return `${this.auth.credentials?.[c.id]}\n${c.baseURL ?? ''}\n${c.project ?? ''}\n${c.location ?? ''}`;
+    return `${c.authKind ?? ''}\n${this.auth.credentials?.[c.id]}\n${c.baseURL ?? ''}\n${c.project ?? ''}\n${c.location ?? ''}`;
   }
 
   updateCredential(id: string, u: CredentialUpdate): void {
@@ -1008,6 +1115,15 @@ export class SettingsStore {
       const trimmed = u.apiKey.trim();
 
       if (trimmed) {
+        if (
+          credential.providerId === 'anthropic' &&
+          trimmed.startsWith('sk-ant-oat')
+        ) {
+          throw new Error(
+            'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+          );
+        }
+
         this.setCredentialKey(id, this.encrypt(trimmed));
         delete credential.check;
       } else if (
@@ -1362,6 +1478,9 @@ export class SettingsStore {
       baseURL: c.baseURL,
       ...(c.project ? {project: c.project} : {}),
       ...(c.location ? {location: c.location} : {}),
+      ...(c.authKind ? {authKind: c.authKind} : {}),
+      ...(c.accountEmail ? {accountEmail: c.accountEmail} : {}),
+      ...(c.accountPlan ? {accountPlan: c.accountPlan} : {}),
       hasKey: Boolean(this.decrypt(this.auth.credentials?.[c.id])),
       status: this.checking.has(c.id)
         ? 'checking'
@@ -1475,12 +1594,17 @@ export class SettingsStore {
     if (!credential || credential.providerId === BIFROST_PROVIDER_ID)
       return undefined;
     const stored = this.auth.credentials?.[id];
-    const apiKey = this.decrypt(stored);
+    const subscription =
+      credential.authKind === 'claude-subscription'
+        ? this.subscriptionFor(credential)
+        : undefined;
+
+    const apiKey = subscription ? undefined : this.decrypt(stored);
     const hasAdc =
       credential.adapter === 'google-vertex' &&
       Boolean(credential.project && credential.location);
 
-    if (!apiKey && !hasAdc) return undefined;
+    if (!subscription && !apiKey && !hasAdc) return undefined;
     const provider = catalog[credential.providerId];
 
     const model =
@@ -1494,9 +1618,11 @@ export class SettingsStore {
 
     return {
       config: {...model, baseURL: credential.baseURL},
-      keys: apiKey
-        ? {model: apiKey}
-        : {project: credential.project, location: credential.location},
+      keys: subscription
+        ? {subscription}
+        : apiKey
+          ? {model: apiKey}
+          : {project: credential.project, location: credential.location},
       fingerprint: this.credentialFingerprint(credential),
     };
   }

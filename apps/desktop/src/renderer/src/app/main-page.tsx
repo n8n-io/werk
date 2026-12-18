@@ -274,6 +274,13 @@ export function MainPage(props: Props): ReactNode {
             remove: async id =>
               void setSettings(await host.removeCredential(id)),
             test: async id => void setSettings(await host.testCredential(id)),
+            signInSubscription: async (provider, credentialId) =>
+              void setSettings(
+                await host.signInSubscription(provider, credentialId),
+              ),
+            cancelSignIn: async provider => {
+              await host.cancelSubscriptionSignIn(provider);
+            },
           }}
           onModels={{
             add: async inputs => void setSettings(await host.addModels(inputs)),

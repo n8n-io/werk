@@ -1,7 +1,12 @@
-import type {AdapterId} from '@n8n-loop/protocol';
+import type {AdapterId, SubscriptionProvider} from '@n8n-loop/protocol';
 import type {CredentialInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {ProviderSummary} from '@n8n-loop/protocol/host-api/types';
-import {ChevronRightIcon, CircleAlertIcon, ShieldCheckIcon} from 'lucide-react';
+import {
+  ChevronRightIcon,
+  CircleAlertIcon,
+  Loader2Icon,
+  ShieldCheckIcon,
+} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 
 import {Field, FieldLabel} from '@/components/field';
@@ -58,10 +63,14 @@ export function AddCredentialDialog({
   providerId: fixedProvider,
   onClose,
   onAdd,
+  onSignIn,
+  onCancelSignIn,
 }: {
   providerId?: string;
   onClose: () => void;
   onAdd: (input: CredentialInput) => Promise<void>;
+  onSignIn: (provider: SubscriptionProvider) => Promise<void>;
+  onCancelSignIn: (provider: SubscriptionProvider) => Promise<void>;
 }) {
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [providerId, setProviderId] = useState(fixedProvider ?? 'anthropic');
@@ -70,6 +79,11 @@ export function AddCredentialDialog({
   const [apiKey, setApiKey] = useState('');
   const [baseURL, setBaseURL] = useState('');
   const [vertexAuth, setVertexAuth] = useState<'adc' | 'api-key'>('adc');
+  const [subscriptionAuth, setSubscriptionAuth] = useState<
+    'subscription' | 'api-key'
+  >('subscription');
+
+  const [signingIn, setSigningIn] = useState(false);
   const [project, setProject] = useState('');
   const [location, setLocation] = useState('global');
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +96,11 @@ export function AddCredentialDialog({
   const provider = providers.find(p => p.id === providerId);
   const custom = providerId === CUSTOM;
   const isBifrost = providerId === BIFROST;
+  const isSubscriptionProvider = local() && providerId === 'anthropic';
+
+  const useSubscription =
+    isSubscriptionProvider && subscriptionAuth === 'subscription';
+
   const bifrostKeysURL = useMemo(
     () => (isBifrost ? bifrostVirtualKeysURL(baseURL) : null),
     [isBifrost, baseURL],
@@ -92,7 +111,7 @@ export function AddCredentialDialog({
   const useAdc = isVertex && vertexAuth === 'adc';
   const needsURL = effectiveAdapter === 'openai-compatible';
   // A known provider only needs its key; name and endpoint are tucked away.
-  const showMore = custom || more;
+  const showMore = !useSubscription && (custom || more);
 
   // Presets first, then a generic endpoint, then everything else alphabetically.
   const groups = useMemo<SearchSelectGroup[]>(() => {
@@ -118,19 +137,45 @@ export function AddCredentialDialog({
     if (!id) return;
     setProviderId(id);
     setBaseURL('');
+    setError(null);
   };
 
-  const valid =
-    (useAdc
-      ? Boolean(project.trim() && location.trim())
-      : Boolean(apiKey.trim())) &&
-    ((!custom && !isBifrost) ||
-      (!needsURL && !isBifrost) ||
-      Boolean(baseURL.trim())) &&
-    Boolean(custom || provider);
+  const valid = useSubscription
+    ? !signingIn
+    : (useAdc
+        ? Boolean(project.trim() && location.trim())
+        : Boolean(apiKey.trim())) &&
+      ((!custom && !isBifrost) ||
+        (!needsURL && !isBifrost) ||
+        Boolean(baseURL.trim())) &&
+      Boolean(custom || provider);
+
+  const handleClose = () => {
+    if (signingIn && providerId === 'anthropic') {
+      void onCancelSignIn(providerId);
+    }
+
+    onClose();
+  };
 
   const submit = async () => {
     if (!valid) return;
+
+    if (useSubscription && providerId === 'anthropic') {
+      setError(null);
+      setSigningIn(true);
+
+      try {
+        await onSignIn(providerId);
+        onClose();
+      } catch (err) {
+        setError(ipcErrorMessage(err));
+      } finally {
+        setSigningIn(false);
+      }
+
+      return;
+    }
 
     try {
       await onAdd({
@@ -150,7 +195,7 @@ export function AddCredentialDialog({
   };
 
   return (
-    <Dialog open onOpenChange={open => !open && onClose()}>
+    <Dialog open onOpenChange={open => !open && handleClose()}>
       <DialogContent className="sm:max-w-md">
         <form
           className="contents"
@@ -236,6 +281,41 @@ export function AddCredentialDialog({
               </Select>
             </Field>
           )}
+          {isSubscriptionProvider && (
+            <Field>
+              <FieldLabel htmlFor="credential-subscription-auth">
+                Authentication
+              </FieldLabel>
+              <Select
+                value={subscriptionAuth}
+                onValueChange={value => {
+                  if (!value) return;
+                  setSubscriptionAuth(value as 'subscription' | 'api-key');
+                  setError(null);
+                }}
+                items={[
+                  {
+                    value: 'subscription',
+                    label: 'Claude subscription (Pro / Max)',
+                  },
+                  {value: 'api-key', label: 'API key'},
+                ]}
+              >
+                <SelectTrigger
+                  id="credential-subscription-auth"
+                  className="w-full"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="subscription">
+                    Claude subscription (Pro / Max)
+                  </SelectItem>
+                  <SelectItem value="api-key">API key</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           {isVertex && (
             <Field>
               <FieldLabel htmlFor="credential-vertex-auth">
@@ -266,7 +346,13 @@ export function AddCredentialDialog({
               </Select>
             </Field>
           )}
-          {useAdc ? (
+          {useSubscription ? (
+            <p className="type-small leading-relaxed text-muted-ink">
+              Connects through your local Claude Code CLI using your Claude Pro
+              or Max plan. If you are not signed in yet, Claude Code will open
+              your browser to sign in.
+            </p>
+          ) : useAdc ? (
             <>
               <Field>
                 <FieldLabel htmlFor="credential-project">
@@ -388,7 +474,7 @@ export function AddCredentialDialog({
               </Field>
             </>
           )}
-          {!custom && (
+          {!custom && !useSubscription && (
             <button
               type="button"
               className="-mt-1 flex items-center gap-1 self-start type-caption text-muted-ink transition-colors hover:text-ink"
@@ -450,11 +536,23 @@ export function AddCredentialDialog({
             </Alert>
           )}
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={onClose}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleClose}
+            >
               Cancel
             </Button>
             <Button type="submit" size="sm" disabled={!valid}>
-              {fixedProvider ? 'Connect' : 'Add credential'}
+              {signingIn && <Loader2Icon className="size-3.5 animate-spin" />}
+              {useSubscription
+                ? signingIn
+                  ? 'Waiting for sign-in…'
+                  : 'Sign in with Claude'
+                : fixedProvider
+                  ? 'Connect'
+                  : 'Add credential'}
             </Button>
           </DialogFooter>
         </form>

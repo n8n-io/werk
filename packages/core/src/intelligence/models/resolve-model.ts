@@ -101,17 +101,23 @@ export function resolveModel(
       ? effectiveConfig.fastMode.body
       : undefined;
 
+  const subscription = 'subscription' in found ? found.subscription : undefined;
+
   const model = wrapLanguageModel({
     model: adapter.create(adapterModelId, {
       apiKey: found.key,
       project: 'project' in found ? found.project : undefined,
       location: 'location' in found ? found.location : undefined,
+      subscription,
       baseURL,
       headers,
       extraBody,
       providerName: effectiveConfig.providerName,
     }),
-    middleware: meteringMiddleware(effectiveConfig, tags),
+    middleware: meteringMiddleware(effectiveConfig, {
+      ...tags,
+      ...(subscription ? {subscription: true} : {}),
+    }),
   });
 
   const modelHarness = modelHarnessFor(effectiveConfig);

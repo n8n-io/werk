@@ -1,13 +1,15 @@
 import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
+  claudeCliAuthSchema,
+  claudeSignIn,
   discoverBifrostModels,
   listProviders,
   minimalReasoning,
   resolveModel,
   testModelConnection,
 } from '@n8n-loop/core';
-import type {SettingsRequest} from '@n8n-loop/protocol';
+import type {SettingsRequest, SubscriptionProvider} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -29,6 +31,8 @@ type SettingsHandlers = Pick<
   | 'updateCredential'
   | 'removeCredential'
   | 'testCredential'
+  | 'signInSubscription'
+  | 'cancelSubscriptionSignIn'
   | 'discoverCredentialModels'
   | 'testModelKey'
   | 'addModels'
@@ -42,10 +46,15 @@ export function settingsHandlers(
   ctx: SettingsDeps &
     Pick<
       AppContext,
-      'syncFromDisk' | 'refreshCatalog' | 'cloudChanged' | 'broadcastWorkspace'
+      | 'env'
+      | 'syncFromDisk'
+      | 'refreshCatalog'
+      | 'cloudChanged'
+      | 'broadcastWorkspace'
     >,
 ): SettingsHandlers {
   const {settings, store} = ctx;
+  const activeSignIns = new Map<SubscriptionProvider, AbortController>();
   const publicSettings = () => settings.toPublic(ctx.catalog);
 
   const catalogList = () => {
@@ -177,6 +186,53 @@ export function settingsHandlers(
       startCredentialCheck(ctx, credentialId);
 
       return publicSettings();
+    },
+    async signInSubscription(provider, credentialId) {
+      if (ctx.env.cloudOnly) {
+        throw new Error(
+          'Subscription sign-in is only available on the local desktop app.',
+        );
+      }
+
+      activeSignIns.get(provider)?.abort();
+      const controller = new AbortController();
+      activeSignIns.set(provider, controller);
+
+      try {
+        const previous = credentialId
+          ? claudeCliAuthSchema.safeParse(
+              settings.subscriptionSecret(credentialId),
+            ).data
+          : undefined;
+
+        const auth = await claudeSignIn({
+          signal: controller.signal,
+          previous,
+        });
+
+        const id = settings.saveSubscriptionCredential({
+          providerId: 'anthropic',
+          authKind: 'claude-subscription',
+          accountEmail: auth.email,
+          accountPlan: auth.plan,
+          secretJson: JSON.stringify(auth),
+          credentialId,
+        });
+
+        ctx.threads.invalidateAll();
+        startCredentialCheck(ctx, id);
+        ctx.broadcastSettings();
+
+        return publicSettings();
+      } finally {
+        if (activeSignIns.get(provider) === controller) {
+          activeSignIns.delete(provider);
+        }
+      }
+    },
+    cancelSubscriptionSignIn(provider) {
+      activeSignIns.get(provider)?.abort();
+      activeSignIns.delete(provider);
     },
     async discoverCredentialModels(credentialId) {
       settings.refresh();
