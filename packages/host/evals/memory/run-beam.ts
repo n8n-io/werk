@@ -60,7 +60,7 @@ import {SettingsStore} from '../../src/stores/settings-store';
 import type {WorkspaceStore} from '../../src/stores/workspace-store';
 
 type BeamSplit = '100K' | '500K' | '1M' | '10M';
-type Arm = 'fixed' | 'sql' | 'recall';
+type Arm = 'fixed' | 'sql' | 'recall' | 'hybrid';
 
 const SPLIT_COUNTS: Record<BeamSplit, number> = {
   '100K': 20,
@@ -567,7 +567,10 @@ async function main() {
   const armsArg = parseFlag(argv, '--arms') ?? 'fixed,sql';
   const arms = armsArg
     .split(',')
-    .filter((a): a is Arm => a === 'fixed' || a === 'sql' || a === 'recall');
+    .filter(
+      (a): a is Arm =>
+        a === 'fixed' || a === 'sql' || a === 'recall' || a === 'hybrid',
+    );
 
   const concurrency = Math.max(
     1,
@@ -1239,6 +1242,64 @@ async function main() {
                     'Answer the user question below using ONLY the past conversation history stored in Postgres.',
                     'Start with a SINGLE `recall_evidence` call passing 2–5 varied lexical queries (exact keywords, synonyms, entity names) and appropriate `intent` (`lookup`, `timeline`, `summary`, or `update_check`, plus `expandContext: true` when surrounding turn context helps).',
                     'Only call `query_memory` if you need a follow-up exact turn window, full message body, or custom SQL scan.',
+                    'If the user made contradictory statements across sessions, explicitly point out both statements. If facts were updated later, use the latest value (check session numbers and dates). If there is no evidence in the past conversations, clearly state that there is no information about it.',
+                    'Follow any user preferences or instructions found in the past conversations. Answer directly and concisely.',
+                    '',
+                    `User question: ${item.q.question}`,
+                  ].join('\n');
+
+                  const turn = await session.run(prompt);
+                  answer = turn.text.trim();
+                  inputTokens = turn.usage.inputTokens;
+                  outputTokens = turn.usage.outputTokens;
+                } else if (arm === 'hybrid') {
+                  const sqlOpts = {
+                    sql: pgStorage.sql,
+                    accountId: pgStorage.accountId,
+                    visibilities: ['private', 'org'] as const,
+                  };
+
+                  const recallTool = recallEvidenceTool(sqlOpts);
+                  const sqlTool = memorySqlTool(sqlOpts);
+
+                  const session = new Session({
+                    model: resolved.model,
+                    modelId: chosenModel.id,
+                    providerOptions: resolved.providerOptions,
+                    modelHarness: resolved.modelHarness,
+                    sandbox,
+                    policy: 'yolo' as ApprovalPolicy,
+                    maxSteps,
+                    tools: {
+                      recall_evidence: recallTool,
+                      query_memory: sqlTool,
+                    },
+                    loadThreadHistory: historyReader,
+                    sections: [
+                      {
+                        slot: 'memory',
+                        title: 'Querying memory',
+                        body: 'Start with `recall_evidence` (2–5 varied lexical queries: exact terms, synonyms, entity names) to find relevant threads and turn numbers in one call. Then use `read_history(thread_id, turn)` to read full unclipped turns whenever details, numbers, dates, or preferences matter, or `query_memory` for custom SQL scans.',
+                      },
+                      ...(l0MemoryContext
+                        ? [
+                            {
+                              slot: 'memory' as const,
+                              title: 'Remembered preferences & instructions',
+                              body: l0MemoryContext,
+                            },
+                          ]
+                        : []),
+                    ],
+                    watchWorkspace: false,
+                    memory: false,
+                    onEvent,
+                  });
+
+                  const prompt = [
+                    'Answer the user question below using ONLY the past conversation history stored in your memory/past-threads archive.',
+                    'Start with a SINGLE `recall_evidence` call passing 2–5 varied lexical queries (exact keywords, synonyms, entity names) and appropriate `intent` (`lookup`, `timeline`, `summary`, or `update_check`).',
+                    'Because `recall_evidence` returns excerpts, inspect relevant candidate turns in full with `read_history(thread_id: ..., turn: ...)` whenever exact wording, numbers, dates, preferences, or contradictions matter, and use `query_memory` if you need custom SQL scans.',
                     'If the user made contradictory statements across sessions, explicitly point out both statements. If facts were updated later, use the latest value (check session numbers and dates). If there is no evidence in the past conversations, clearly state that there is no information about it.',
                     'Follow any user preferences or instructions found in the past conversations. Answer directly and concisely.',
                     '',
