@@ -1,7 +1,7 @@
 import {cn} from '@/lib/utils';
 
+import type {KeyboardKey} from './keyboard-map-keys';
 import {
-  type KeyboardKey,
   type ShortcutEntry,
   type ShortcutFilter,
   shortcutsForKey,

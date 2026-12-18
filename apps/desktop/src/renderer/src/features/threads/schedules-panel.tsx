@@ -36,7 +36,7 @@ import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
-import {isShortcut} from '@/lib/shortcuts';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {
@@ -588,7 +588,7 @@ function ScheduleForm({
         onKeyDown={e => {
           if (e.key === 'Escape') onCancel();
 
-          if (isShortcut(e, 'submit-field')) {
+          if (isShortcut('submit-field', e)) {
             e.preventDefault();
             onSave();
           }
@@ -683,7 +683,7 @@ function ScheduleForm({
       )}
       <div className="flex items-center gap-1.5 pt-0.5">
         <span className="min-w-0 flex-1 truncate text-[11px] text-muted-soft">
-          ⌘↵ to add
+          {shortcutHint('submit-field', '↵')} to add
         </span>
         <button
           type="button"

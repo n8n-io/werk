@@ -23,7 +23,7 @@ import {Markdown} from '@/components/markdown';
 import {Kbd} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
 import {focusArrived} from '@/lib/focus';
-import {isShortcut} from '@/lib/shortcuts';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import type {ApprovalItem} from './group-items';
@@ -224,7 +224,7 @@ function Pending({
     )
       return;
     const fieldset = target?.closest('fieldset') ?? null;
-    if (isShortcut(e, 'submit-field')) next();
+    if (isShortcut('submit-field', e)) next();
     else if (e.key === 'ArrowDown' && rows.length)
       moveCursor(Math.min(rows.length - 1, at + 1), fieldset);
     else if (e.key === 'ArrowUp' && rows.length)
@@ -484,6 +484,9 @@ function MenuRow({
   );
 }
 
+/** Cmd+Enter (Ctrl+Enter elsewhere), which answers the question or moves to the next. */
+const SUBMIT_KEY = shortcutHint('submit-field', '↵') ?? '↵';
+
 /** The keys that work on the open question, in the footer. */
 function Hints({
   question: q,
@@ -493,12 +496,12 @@ function Hints({
   nextLabel: string;
 }) {
   if (q.type === 'text')
-    return <Hint keys={q.multiline ? '⌘↵' : '↵'} label={nextLabel} />;
+    return <Hint keys={q.multiline ? SUBMIT_KEY : '↵'} label={nextLabel} />;
   if (q.type === 'choice' && q.multiple)
     return (
       <>
         <Hint keys="↵" label="Toggle" />
-        <Hint keys="⌘↵" label={nextLabel} />
+        <Hint keys={SUBMIT_KEY} label={nextLabel} />
       </>
     );
 

@@ -851,7 +851,7 @@ export function PlaceTree({
               role="presentation"
               className="relative"
               onKeyDown={e => {
-                if (!canReorder || isRenaming || !isShortcut(e, 'reorder-item'))
+                if (!canReorder || isRenaming || !isShortcut('reorder-item', e))
                   return;
                 e.preventDefault();
                 sort.moveBy(key, e.key === 'ArrowUp' ? -1 : 1);

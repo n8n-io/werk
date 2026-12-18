@@ -44,6 +44,7 @@ import {
 import {LineStat} from '@/features/changes/source-control';
 import {useDiffLayout} from '@/features/changes/use-diff-layout';
 import {host, local as localApi, previewSrc} from '@/lib/host';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
 import {ArtifactIcon, IconButton} from './parts';
@@ -646,7 +647,9 @@ export function FileView({
             )}
             <Button size="sm" disabled={busy} onClick={() => void save()}>
               Save
-              <span className="font-normal opacity-60">⌘S</span>
+              <span className="font-normal opacity-60">
+                {shortcutHint('save-file')}
+              </span>
             </Button>
           </>
         ) : (

@@ -102,13 +102,13 @@ function useImageActions(name: string, src: string) {
   const keys = useLatest({copy, save});
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isShortcut(e, 'image-copy')) {
+      if (isShortcut('image-copy', e)) {
         // Selected text (the image's name) copies as text, as usual.
         if (window.getSelection()?.toString()) return;
         e.preventDefault();
         e.stopPropagation();
         void keys.current.copy();
-      } else if (isShortcut(e, 'image-save')) {
+      } else if (isShortcut('image-save', e)) {
         e.preventDefault();
         e.stopPropagation();
         void keys.current.save();

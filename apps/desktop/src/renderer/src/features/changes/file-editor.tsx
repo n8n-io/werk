@@ -3,6 +3,7 @@ import {useEffect, useRef, useLayoutEffect} from 'react';
 
 import {offerSelection} from '@/features/comments/offer';
 import {describeQuote} from '@/lib/comments-message';
+import {IS_MAC} from '@/lib/platform';
 
 import {type ShortcutId, shortcutChords} from '../../../../shared/shortcuts';
 import {codeEditorOptions} from './code-theme';
@@ -10,19 +11,17 @@ import {EDITOR_OPTIONS} from './editor-options';
 import {languageFor, monaco} from './monaco';
 
 /** The read-only viewers' setup with editing on, and what an editor filling a tab needs: a cursor line, scrolling. */
-const MAC = navigator.platform.startsWith('Mac');
-
 /**
  * A shortcut from the table as a Monaco keybinding: the platform's Cmd (Ctrl elsewhere) is Monaco's CtrlCmd. Monaco
  * matches the key by its position, so the chord must name its key by `codes`.
  */
 function monacoKeys(id: ShortcutId): number {
-  const chord = shortcutChords(id, {mac: MAC})[0];
+  const chord = shortcutChords(id, {mac: IS_MAC})[0];
   const code = chord?.codes?.[0] as keyof typeof monaco.KeyCode | undefined;
   if (!chord || !code) throw new Error(`No Monaco keys for shortcut ${id}`);
   const mods: Record<string, number> = {
-    [MAC ? 'meta' : 'ctrl']: monaco.KeyMod.CtrlCmd,
-    [MAC ? 'ctrl' : 'meta']: monaco.KeyMod.WinCtrl,
+    [IS_MAC ? 'meta' : 'ctrl']: monaco.KeyMod.CtrlCmd,
+    [IS_MAC ? 'ctrl' : 'meta']: monaco.KeyMod.WinCtrl,
     shift: monaco.KeyMod.Shift,
     alt: monaco.KeyMod.Alt,
   };

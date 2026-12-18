@@ -35,6 +35,7 @@ import {shownTabs} from '@/features/settings/shown-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {local} from '@/lib/host';
 import {capitalize} from '@/lib/model-format';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import type {PaletteCommand} from './command-palette';
 import {explorerCommands, type ProjectFiles} from './explorer-commands';
@@ -76,15 +77,12 @@ const ago = (t: number) => {
 /** The palette row that lists every thread, which Cmd+E (Ctrl+E elsewhere) opens straight onto. */
 export const THREADS_PAGE = 'threads';
 
-const IS_MAC = navigator.platform.startsWith('Mac');
+const THREADS_KEY = shortcutHint('switch-thread');
+const NEW_THREAD_KEY = shortcutHint('new-thread');
+const PREV_TAB_KEY = shortcutHint('prev-tab');
+const NEXT_TAB_KEY = shortcutHint('next-tab');
 
-const THREADS_KEY = IS_MAC ? '⌘E' : 'Ctrl+E';
-const NEW_THREAD_KEY = IS_MAC ? '⌘N' : 'Ctrl+N';
-const PREV_TAB_KEY = IS_MAC ? '⇧⌘[' : 'Ctrl+Shift+[';
-const NEXT_TAB_KEY = IS_MAC ? '⇧⌘]' : 'Ctrl+Shift+]';
-const WORKSPACE_MOD = IS_MAC ? '⌘' : 'Ctrl+';
-
-export const SETTINGS_KEY = IS_MAC ? '⌘,' : 'Ctrl+,';
+export const SETTINGS_KEY = shortcutHint('settings');
 
 /** Threads listed under each project before the rest fold into a "more" row. */
 const THREADS_PER_PROJECT = 4;
@@ -201,9 +199,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: a.voiceActive ? 'Stop voice control' : 'Start voice control',
       icon: <MicIcon />,
       keywords: 'voice mic microphone speak realtime audio talk',
-      meta: navigator.platform.startsWith('Mac')
-        ? '⇧⌘Space'
-        : 'Ctrl+Shift+Space',
+      meta: shortcutHint('voice-global'),
       run: a.toggleVoice,
     });
 
@@ -257,7 +253,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
             p.id === current?.id
               ? 'Current'
               : i < 9
-                ? `${WORKSPACE_MOD}${i + 1}`
+                ? shortcutHint('pick-project', String(i + 1))
                 : undefined,
           back: true,
           run: () => {
@@ -277,7 +273,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
           p.id === current?.id
             ? 'Current workspace'
             : i < 9
-              ? `${WORKSPACE_MOD}${i + 1}`
+              ? shortcutHint('pick-project', String(i + 1))
               : 'Workspace',
         searchOnly: true,
         run: () => {
@@ -430,7 +426,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       group: 'Actions',
       label: 'Toggle terminal',
       icon: <TerminalIcon />,
-      meta: '⌃`',
+      meta: shortcutHint('toggle-terminal'),
       run: a.toggleTerminal,
     });
 

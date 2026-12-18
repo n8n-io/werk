@@ -1217,7 +1217,7 @@ export const SourceControl = memo(function SourceControl({
               value={message}
               onChange={e => setMessage(e.target.value)}
               onKeyDown={e => {
-                if (isShortcut(e, 'submit-field')) {
+                if (isShortcut('submit-field', e)) {
                   e.preventDefault();
                   if (canCommit) void commit();
                 }

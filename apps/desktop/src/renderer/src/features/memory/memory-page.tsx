@@ -593,7 +593,7 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
           onChange={e => setText(e.target.value)}
           onKeyDown={e => {
             if (e.key === 'Escape') onDone();
-            if (isShortcut(e, 'submit-field')) void add();
+            if (isShortcut('submit-field', e)) void add();
           }}
           placeholder={
             scope.kind === 'user'
@@ -787,7 +787,7 @@ function EntryRow({
                   setEditing(false);
                 }
 
-                if (isShortcut(e, 'submit-field')) void save();
+                if (isShortcut('submit-field', e)) void save();
               }}
               rows={2}
             />
@@ -1242,7 +1242,7 @@ function PendingRow({
                 setEditing(false);
               }
 
-              if (isShortcut(e, 'submit-field')) setEditing(false);
+              if (isShortcut('submit-field', e)) setEditing(false);
             }}
             rows={2}
           />

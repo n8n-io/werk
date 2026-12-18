@@ -587,7 +587,7 @@ export function BotsSection({
                           }
                           onPointerDown={e => dnd.onPointerDown(bot.id, e)}
                           onKeyDown={e => {
-                            if (isShortcut(e, 'reorder-item')) {
+                            if (isShortcut('reorder-item', e)) {
                               e.preventDefault();
                               dnd.moveBy(row, e.key === 'ArrowUp' ? -1 : 1);
                             }

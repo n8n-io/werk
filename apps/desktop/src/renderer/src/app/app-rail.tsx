@@ -285,7 +285,7 @@ const Rail = memo(function Rail({
                     if (e.button === 0) sort.onPointerDown(id, e);
                   }}
                   onKeyDown={e => {
-                    if (!isShortcut(e, 'reorder-item')) return;
+                    if (!isShortcut('reorder-item', e)) return;
                     e.preventDefault();
                     sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
                   }}

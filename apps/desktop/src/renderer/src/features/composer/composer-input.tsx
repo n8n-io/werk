@@ -1003,14 +1003,14 @@ export const ComposerInput = forwardRef<
             if (e.nativeEvent.isComposing) return;
 
             // ⌘Z, ⇧⌘Z and Ctrl+Y (Ctrl+Z, Ctrl+Shift+Z elsewhere) go to the box's own history.
-            if (isShortcut(e, 'composer-undo')) {
+            if (isShortcut('composer-undo', e)) {
               e.preventDefault();
               undo();
 
               return;
             }
 
-            if (isShortcut(e, 'composer-redo')) {
+            if (isShortcut('composer-redo', e)) {
               e.preventDefault();
               redo();
 
@@ -1063,7 +1063,7 @@ export const ComposerInput = forwardRef<
 
             if (
               onSubmit &&
-              isShortcut(e, 'send-message', {
+              isShortcut('send-message', e, {
                 sendKey: submitWithMod ? 'mod-enter' : 'enter',
               })
             ) {

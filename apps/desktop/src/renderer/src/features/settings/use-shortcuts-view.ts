@@ -3,31 +3,28 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
 import {useSendKey} from '@/lib/send-key';
 import {registerShortcutsCapture} from '@/lib/shortcuts-capture';
 
 import {
-  SHORTCUT_CATEGORIES,
   type KeyboardKey,
+  buildKeyboardRows,
+  eventToKeyId,
+} from './keyboard-map-keys';
+import {
+  SHORTCUT_CATEGORIES,
   type ShortcutCategory,
   type ShortcutEntry,
   type ShortcutFilter,
   activeKeyIdsForShortcut,
   bindingForPlatform,
   boundKeyIdsForShortcut,
-  buildKeyboardRows,
   buildShortcutEntries,
-  eventToKeyId,
   filterShortcuts,
   matchesAnyShortcut,
   shortcutsForKey,
 } from './shortcut-catalog';
-
-function detectMacPlatform(): boolean {
-  return (
-    typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
-  );
-}
 
 const MODIFIER_KEY_IDS: ReadonlySet<string> = new Set([
   'shift-left',
@@ -95,7 +92,7 @@ export function useShortcutsView() {
   const voiceControl = useFeatureFlag('voiceControl');
   const isLocal = Boolean(local());
 
-  const [isMac, setIsMacState] = useState(detectMacPlatform);
+  const [isMac, setIsMacState] = useState(IS_MAC);
   const [filter, setFilter] = useState<ShortcutFilter>('all');
   const [selectedShortcutId, setSelectedShortcutId] = useState<string | null>(
     null,
@@ -205,7 +202,7 @@ export function useShortcutsView() {
     [inspectedShortcuts],
   );
 
-  const hostIsMac = detectMacPlatform();
+  const hostIsMac = IS_MAC;
   const hostShortcuts = useMemo(
     () => filterShortcuts(entries, 'all', hostIsMac),
     [entries, hostIsMac],

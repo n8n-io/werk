@@ -7,11 +7,11 @@ import {
   type ShortcutCategory,
   type ShortcutIconName,
   type ShortcutId,
-  chordKeyLabel,
   chordMatches,
-  chordTokens,
   shortcutKeys,
 } from '../../../../shared/shortcuts';
+import {chordKeyLabel, chordTokens} from '../../lib/shortcut-labels';
+import {eventToKeyId} from './keyboard-map-keys';
 
 export type {ShortcutCategory, ShortcutIconName};
 
@@ -49,15 +49,6 @@ export interface ShortcutEntry {
     readonly mac: readonly KeyChord[];
     readonly win: readonly KeyChord[];
   };
-}
-
-export interface KeyboardKey {
-  readonly id: string;
-  readonly label: string;
-  readonly secondary?: string;
-  /** Relative keycap width in standard 1u key units (each row sums to 15u). */
-  readonly width?: number;
-  readonly kind?: 'key' | 'modifier' | 'space' | 'arrow';
 }
 
 export interface ShortcutCatalogOptions {
@@ -155,134 +146,6 @@ export function buildShortcutEntries(
   }
 
   return entries;
-}
-
-// Every row sums to 15u so the visual keyboard aligns flush on both edges.
-const ROW_NUMBERS: readonly KeyboardKey[] = [
-  {id: 'esc', label: 'Esc', width: 0.9, kind: 'modifier'},
-  {id: 'backquote', label: '`', width: 0.9},
-  {id: '1', label: '1'},
-  {id: '2', label: '2'},
-  {id: '3', label: '3'},
-  {id: '4', label: '4'},
-  {id: '5', label: '5'},
-  {id: '6', label: '6'},
-  {id: '7', label: '7'},
-  {id: '8', label: '8'},
-  {id: '9', label: '9'},
-  {id: '0', label: '0'},
-  {id: 'minus', label: '-', width: 0.9},
-  {id: 'equal', label: '=', width: 0.9},
-  {id: 'backspace', label: '⌫', width: 1.4, kind: 'modifier'},
-];
-
-const ROW_QWERTY: readonly KeyboardKey[] = [
-  {id: 'tab', label: 'Tab', width: 1.5, kind: 'modifier'},
-  {id: 'q', label: 'Q'},
-  {id: 'w', label: 'W'},
-  {id: 'e', label: 'E'},
-  {id: 'r', label: 'R'},
-  {id: 't', label: 'T'},
-  {id: 'y', label: 'Y'},
-  {id: 'u', label: 'U'},
-  {id: 'i', label: 'I'},
-  {id: 'o', label: 'O'},
-  {id: 'p', label: 'P'},
-  {id: 'bracket-left', label: '['},
-  {id: 'bracket-right', label: ']'},
-  {id: 'backslash', label: '\\', width: 1.5},
-];
-
-const ROW_HOME: readonly KeyboardKey[] = [
-  {id: 'caps', label: 'Caps', width: 1.75, kind: 'modifier'},
-  {id: 'a', label: 'A'},
-  {id: 's', label: 'S'},
-  {id: 'd', label: 'D'},
-  {id: 'f', label: 'F'},
-  {id: 'g', label: 'G'},
-  {id: 'h', label: 'H'},
-  {id: 'j', label: 'J'},
-  {id: 'k', label: 'K'},
-  {id: 'l', label: 'L'},
-  {id: 'semicolon', label: ';'},
-  {id: 'quote', label: "'"},
-  {id: 'enter', label: 'Enter', secondary: '↵', width: 2.25, kind: 'modifier'},
-];
-
-const ROW_SHIFT: readonly KeyboardKey[] = [
-  {
-    id: 'shift-left',
-    label: 'Shift',
-    secondary: '⇧',
-    width: 2.25,
-    kind: 'modifier',
-  },
-  {id: 'z', label: 'Z'},
-  {id: 'x', label: 'X'},
-  {id: 'c', label: 'C'},
-  {id: 'v', label: 'V'},
-  {id: 'b', label: 'B'},
-  {id: 'n', label: 'N'},
-  {id: 'm', label: 'M'},
-  {id: 'comma', label: ','},
-  {id: 'period', label: '.'},
-  {id: 'slash', label: '/'},
-  {
-    id: 'shift-right',
-    label: 'Shift',
-    secondary: '⇧',
-    width: 2.75,
-    kind: 'modifier',
-  },
-];
-
-/** Builds the 5-row compact ANSI keyboard layout with platform-appropriate modifier labels. */
-export function buildKeyboardRows(
-  isMac: boolean,
-): readonly (readonly KeyboardKey[])[] {
-  const bottomRow: readonly KeyboardKey[] = isMac
-    ? [
-        {
-          id: 'ctrl-left',
-          label: '⌃',
-          secondary: 'Ctrl',
-          width: 1.25,
-          kind: 'modifier',
-        },
-        {
-          id: 'alt-left',
-          label: '⌥',
-          secondary: 'Opt',
-          width: 1.25,
-          kind: 'modifier',
-        },
-        {
-          id: 'meta-left',
-          label: '⌘',
-          secondary: 'Cmd',
-          width: 1.5,
-          kind: 'modifier',
-        },
-        {id: 'space', label: 'Space', width: 5.75, kind: 'space'},
-        {id: 'meta-right', label: '⌘', width: 1.25, kind: 'modifier'},
-        {id: 'arrow-left', label: '←', width: 1, kind: 'arrow'},
-        {id: 'arrow-up', label: '↑', width: 1, kind: 'arrow'},
-        {id: 'arrow-down', label: '↓', width: 1, kind: 'arrow'},
-        {id: 'arrow-right', label: '→', width: 1, kind: 'arrow'},
-      ]
-    : [
-        {id: 'ctrl-left', label: 'Ctrl', width: 1.5, kind: 'modifier'},
-        {id: 'meta-left', label: 'Win', width: 1.25, kind: 'modifier'},
-        {id: 'alt-left', label: 'Alt', width: 1.25, kind: 'modifier'},
-        {id: 'space', label: 'Space', width: 5.75, kind: 'space'},
-        {id: 'alt-right', label: 'Alt', width: 1.25, kind: 'modifier'},
-        {id: 'arrow-left', label: '←', width: 1, kind: 'arrow'},
-        {id: 'arrow-up', label: '↑', width: 1, kind: 'arrow'},
-        {id: 'arrow-down', label: '↓', width: 1, kind: 'arrow'},
-        {id: 'arrow-right', label: '→', width: 1, kind: 'arrow'},
-      ];
-
-  return [ROW_NUMBERS, ROW_QWERTY, ROW_HOME, ROW_SHIFT, bottomRow];
 }
 
 /** Returns the active binding for a shortcut on the selected platform, or `null` if unavailable. */
@@ -431,86 +294,6 @@ export function formatAlternateKeys(
   );
 }
 
-const CODE_EVENT_MAP: Readonly<Record<string, string>> = {
-  Escape: 'esc',
-  Backquote: 'backquote',
-  Minus: 'minus',
-  Equal: 'equal',
-  Backspace: 'backspace',
-  Tab: 'tab',
-  BracketLeft: 'bracket-left',
-  BracketRight: 'bracket-right',
-  Backslash: 'backslash',
-  CapsLock: 'caps',
-  Semicolon: 'semicolon',
-  Quote: 'quote',
-  Enter: 'enter',
-  NumpadEnter: 'enter',
-  ShiftLeft: 'shift-left',
-  ShiftRight: 'shift-right',
-  Comma: 'comma',
-  Period: 'period',
-  Slash: 'slash',
-  ControlLeft: 'ctrl-left',
-  ControlRight: 'ctrl-left',
-  AltLeft: 'alt-left',
-  AltRight: 'alt-right',
-  MetaLeft: 'meta-left',
-  MetaRight: 'meta-right',
-  Space: 'space',
-  ArrowLeft: 'arrow-left',
-  ArrowUp: 'arrow-up',
-  ArrowDown: 'arrow-down',
-  ArrowRight: 'arrow-right',
-};
-
-const KEY_EVENT_MAP: Readonly<Record<string, string>> = {
-  Escape: 'esc',
-  '`': 'backquote',
-  '~': 'backquote',
-  Backspace: 'backspace',
-  Tab: 'tab',
-  CapsLock: 'caps',
-  Enter: 'enter',
-  ' ': 'space',
-  ArrowLeft: 'arrow-left',
-  ArrowRight: 'arrow-right',
-  ArrowUp: 'arrow-up',
-  ArrowDown: 'arrow-down',
-  '-': 'minus',
-  _: 'minus',
-  '=': 'equal',
-  '+': 'equal',
-  '[': 'bracket-left',
-  ']': 'bracket-right',
-  '\\': 'backslash',
-  ';': 'semicolon',
-  "'": 'quote',
-  ',': 'comma',
-  '.': 'period',
-  '/': 'slash',
-};
-
-/** Maps a DOM KeyboardEvent to the corresponding visual keyboard key id, if present on the layout. */
-export function eventToKeyId(
-  event: Pick<KeyboardEvent, 'key' | 'code'>,
-): string | null {
-  if (event.code) {
-    const byCode = CODE_EVENT_MAP[event.code];
-    if (byCode) return byCode;
-    if (/^Key[A-Z]$/.test(event.code)) return event.code.slice(3).toLowerCase();
-    if (/^Digit[0-9]$/.test(event.code)) return event.code.slice(5);
-  }
-
-  const mapped = KEY_EVENT_MAP[event.key];
-  if (mapped) return mapped;
-
-  const lower = event.key.toLowerCase();
-  if (/^[a-z0-9]$/.test(lower)) return lower;
-
-  return null;
-}
-
 /** Returns true when a DOM KeyboardEvent is any entry's shortcut on the given platform, as its handler matches it. */
 export function matchesAnyShortcut(
   event: KeyPress,
@@ -524,6 +307,6 @@ export function matchesAnyShortcut(
   );
 }
 
-/** The catalog with the default options; built last, after the key maps it reads. */
+/** The catalog with the default options. */
 export const SHORTCUT_ENTRIES: readonly ShortcutEntry[] =
   buildShortcutEntries();

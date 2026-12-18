@@ -198,6 +198,8 @@ export function TerminalView({
     // - ⌘Up / ⌘Down (Ctrl+Shift+Up/Down): jump between OSC 133 shell prompts
     // - Escape (outside full-screen TUIs): blur the terminal so app shortcuts like ⌘K take over
     t.attachCustomKeyEventHandler(e => {
+      // matchesShortcut rather than isShortcut: the terminal takes macOS keys or not from the host it runs on
+      // (isMacPlatform above), as the shell does, not from the machine showing the page.
       const env = {mac};
 
       if (

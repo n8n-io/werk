@@ -13,6 +13,7 @@ import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 import {createPortal} from 'react-dom';
 
 import {Button} from '@/components/ui/button';
+import {keyHint} from '@/lib/shortcut-labels';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
@@ -215,10 +216,10 @@ export function QuoteCapture() {
 
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if (isShortcut(e, 'quote-selection')) {
+      if (isShortcut('quote-selection', e)) {
         e.preventDefault();
         quote();
-      } else if (isShortcut(e, 'comment-selection')) {
+      } else if (isShortcut('comment-selection', e)) {
         e.preventDefault();
         comment();
       } else if (e.key === 'Escape') setState(null);
@@ -353,7 +354,7 @@ function Pill({
           <CopyIcon className="text-muted-ink" />
         )}
         {copied ? 'Copied' : 'Copy'}
-        {!copied && <kbd className={KEY}>⌘C</kbd>}
+        {!copied && <kbd className={KEY}>{keyHint('C')}</kbd>}
       </Button>
     </div>
   );

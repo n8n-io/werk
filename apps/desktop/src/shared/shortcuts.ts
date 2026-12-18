@@ -1,12 +1,21 @@
 /**
- * Every keyboard shortcut in Loop, defined once. Handlers ask `matchesShortcut(id, event, env)` instead of comparing
- * keys themselves, tooltips ask `shortcutLabel`, and Settings → Keyboard shortcuts lists this table, so the page can't
- * miss or misdescribe a shortcut. test/shortcuts-table.test.ts fails when an entry has no handler, or when a file
- * checks modifier keys without coming here (or being on its list of reasoned exceptions).
+ * Every keyboard shortcut in Loop, defined once. Main and the page match key presses against this table, and Settings →
+ * Keyboard shortcuts lists it, so the page can't miss or misdescribe a shortcut.
  *
- * Each entry says how its key is matched, and that is what the handler does: by the character typed (`chars`, which
- * follows the keyboard layout) or by the key's position (`codes`, the same physical key on every layout).
+ * To add a shortcut:
+ * 1. Add an entry to SHORTCUT_DEFS below, under its Settings group: a label, a description, an icon and its keys, e.g.
+ *    `cmd(letter('k'))` for Cmd+K on macOS and Ctrl+K elsewhere. Match the character typed (`letter`, `typed`), which
+ *    follows the keyboard layout, unless where the key sits matters more than what's printed on it (`at`).
+ * 2. In its handler, ask for it by id: `isShortcut('my-id', e)` (lib/shortcuts) in a component, which knows where the
+ *    page runs; `matchesShortcut('my-id', e, env)` here in main and in pure functions, which say it in `env`.
+ * 3. For a tooltip, `shortcutHint('my-id')` (lib/shortcuts) gives `'⌘K'` or `'Ctrl+K'`.
+ *
+ * test/shortcuts-table.test.ts fails when an entry has no handler, when a file checks modifier keys without this table,
+ * or when page code writes a key symbol like ⌘ itself. Nothing checks that two shortcuts share no keys: Settings →
+ * Keyboard shortcuts shows what's taken.
  */
+
+import type {TabKeyAction} from '@n8n-loop/protocol/host-api/ipc';
 
 export type ShortcutCategory =
   | 'navigation'
@@ -56,7 +65,7 @@ export type ShortcutIconName =
   | 'reorder'
   | 'mic';
 
-type ShortcutModifier = 'meta' | 'ctrl' | 'alt' | 'shift';
+export type ShortcutModifier = 'meta' | 'ctrl' | 'alt' | 'shift';
 
 const MODIFIERS: readonly ShortcutModifier[] = ['meta', 'ctrl', 'alt', 'shift'];
 
@@ -82,6 +91,7 @@ export interface ShortcutKeys {
   readonly win: readonly KeyChord[];
 }
 
+/** Which key sends a message from the composer: plain Enter, or Cmd/Ctrl+Enter. */
 export type SendKey = 'enter' | 'mod-enter';
 
 /** Where Loop runs and how it's set up, which some shortcuts' keys depend on. */
@@ -114,8 +124,6 @@ export interface ShortcutDef {
    * asks for it here.
    */
   readonly convention?: boolean;
-  /** For a system-wide shortcut, the Electron accelerator main registers. */
-  readonly accelerator?: string;
 }
 
 /** What a shortcut is matched against: a DOM or React keyboard event, or main's input mapped by `fromElectronInput`. */
@@ -630,7 +638,6 @@ const SHORTCUT_DEFS = {
     icon: 'mic',
     keys: cmd(at('Space'), ['shift']),
     flag: 'voiceControl',
-    accelerator: 'CommandOrControl+Shift+Space',
   },
   'voice-toggle': {
     category: 'voice',
@@ -702,7 +709,10 @@ export function chordMatches(chord: KeyChord, e: KeyPress): boolean {
   );
 }
 
-/** Whether a key press is the shortcut `id` where Loop runs (`local` defaults to the desktop app). */
+/**
+ * Whether a key press is the shortcut `id` on the platform `env` names (`local` defaults to the desktop app). For main
+ * and pure functions; a component asks `isShortcut` (lib/shortcuts), which fills in where the page runs.
+ */
 export function matchesShortcut(
   id: ShortcutId,
   e: KeyPress,
@@ -711,101 +721,18 @@ export function matchesShortcut(
   return shortcutChords(id, env).some(chord => chordMatches(chord, e));
 }
 
-/** The Electron accelerator main registers for a system-wide shortcut. */
-export function shortcutAccelerator(id: ShortcutId): string {
-  const {accelerator} = SHORTCUTS[id];
-  if (!accelerator) throw new Error(`Shortcut ${id} has no accelerator`);
-
-  return accelerator;
-}
-
-/** The fields of Electron's `Input` a shortcut is matched against. */
-export interface ElectronKeyInput {
-  key: string;
-  code?: string;
-  meta: boolean;
-  control: boolean;
-  alt: boolean;
-  shift: boolean;
-}
-
-/** Main's `before-input-event` input as a key press. */
-export function fromElectronInput(input: ElectronKeyInput): KeyPress {
-  return {
-    key: input.key,
-    code: input.code,
-    metaKey: input.meta,
-    ctrlKey: input.control,
-    altKey: input.alt,
-    shiftKey: input.shift,
-  };
-}
-
-const KEY_NAMES: Readonly<Record<string, string>> = {
-  Enter: 'Enter',
-  Escape: 'Esc',
-  Tab: 'Tab',
-  ' ': 'Space',
-  Space: 'Space',
-  ArrowUp: '↑',
-  ArrowDown: '↓',
-  ArrowLeft: '←',
-  ArrowRight: '→',
-  Backquote: '`',
-  BracketLeft: '[',
-  BracketRight: ']',
-  Comma: ',',
-  Period: '.',
-  Slash: '/',
-  Backslash: '\\',
-  Minus: '-',
-  Equal: '=',
-  Semicolon: ';',
-  Quote: "'",
-};
-
-/** The label of a chord's key: `'K'`, `'Enter'`, `'↑'`, or its own `label`. */
-export function chordKeyLabel(chord: KeyChord): string {
-  if (chord.label) return chord.label;
-  const char = chord.chars?.[0];
-  if (char !== undefined) return KEY_NAMES[char] ?? char.toUpperCase();
-  const code = chord.codes?.[0] ?? '';
-
-  return KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, '');
-}
-
-/** A chord as keycap tokens: `['⇧', '⌘', 'F']` on macOS, `['Ctrl', 'Shift', 'F']` elsewhere. */
-export function chordTokens(
-  chord: KeyChord,
-  mac: boolean,
-  keyLabel = chordKeyLabel(chord),
-): string[] {
-  const has = (mod: ShortcutModifier) => chord.mods.includes(mod);
-  const names: [ShortcutModifier, string, string][] = [
-    ['ctrl', '⌃', 'Ctrl'],
-    ['alt', '⌥', 'Alt'],
-    ['shift', '⇧', 'Shift'],
-    ['meta', '⌘', 'Win'],
-  ];
-
-  return [
-    ...names.filter(([mod]) => has(mod)).map(([, m, w]) => (mac ? m : w)),
-    keyLabel,
-  ];
-}
-
 /**
- * A shortcut as a tooltip shows it, `'⇧⌘F'` or `'Ctrl+Shift+F'`; undefined where it has none. `keyLabel` names one key
- * of a range, e.g. `'3'` for Cmd+3 of Cmd+1–9.
+ * Which tab or workspace a key press switches to: Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+] / [ (Ctrl elsewhere) the
+ * next or previous tab, Cmd+1…9 the workspace in the rail. Main takes these on desktop, the page on the web.
  */
-export function shortcutLabel(
-  id: ShortcutId,
-  env: ShortcutEnv,
-  keyLabel?: string,
-): string | undefined {
-  const chord = shortcutChords(id, env).find(c => !c.quiet);
-  if (!chord) return undefined;
-  const tokens = chordTokens(chord, env.mac, keyLabel);
+export function tabSwitch(e: KeyPress, env: ShortcutEnv): TabKeyAction | null {
+  // Previous before next: on a JIS keyboard the key that types [ sends code BracketRight,
+  // so it would match next-tab by its code before prev-tab by its character.
+  if (matchesShortcut('prev-tab', e, env)) return {kind: 'cycle', step: -1};
+  if (matchesShortcut('next-tab', e, env)) return {kind: 'cycle', step: 1};
+  if (!matchesShortcut('pick-project', e, env)) return null;
+  const digit =
+    /^Digit([1-9])$/.exec(e.code ?? '')?.[1] ?? /^([1-9])$/.exec(e.key)?.[1];
 
-  return env.mac ? tokens.join('') : tokens.join('+');
+  return digit ? {kind: 'workspace', index: Number(digit)} : null;
 }

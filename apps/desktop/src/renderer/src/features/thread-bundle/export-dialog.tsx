@@ -24,7 +24,7 @@ import {formatSyncBytes as formatBytes} from '@/lib/account';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
-import {isShortcut} from '@/lib/shortcuts';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 
 import {closeExport, useBundleState} from './bundle-store';
 import {Row, Rows, Section} from './parts';
@@ -131,7 +131,7 @@ function ExportContent({threadId}: {threadId: string}) {
             value={note}
             onChange={e => setNote(e.target.value)}
             onKeyDown={e => {
-              if (isShortcut(e, 'submit-field')) {
+              if (isShortcut('submit-field', e)) {
                 e.preventDefault();
                 void save();
               }
@@ -180,7 +180,7 @@ function ExportContent({threadId}: {threadId: string}) {
 
         <DialogFooter
           keys={[
-            ['⌘↵', 'Export'],
+            [shortcutHint('submit-field', '↵') ?? '↵', 'Export'],
             ['esc', 'Cancel'],
           ]}
         >

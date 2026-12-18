@@ -16,9 +16,9 @@ import {
 
 import {floatShadowClass} from '@/components/ui/menu-styles';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
+import {shortcutLabel} from '@/lib/shortcut-labels';
 import {cn} from '@/lib/utils';
-
-const isMac = navigator.platform.startsWith('Mac');
 
 /**
  * Chrome's find bar: the query, "2/7", previous, next and close. It drives Chromium's own find in main
@@ -63,7 +63,7 @@ export function FindBar() {
   const close = () => void local()?.findClose();
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    const mod = isMac ? e.metaKey : e.ctrlKey;
+    const mod = IS_MAC ? e.metaKey : e.ctrlKey;
 
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -124,14 +124,14 @@ export function FindBar() {
           <CaseSensitiveIcon />
         </BarButton>
         <BarButton
-          label={`Previous match (${isMac ? '⇧⌘G' : 'Shift+Ctrl+G'})`}
+          label={`Previous match (${shortcutLabel('find-prev', {mac: IS_MAC})})`}
           disabled={stepDisabled}
           onClick={() => step(false)}
         >
           <ChevronUpIcon />
         </BarButton>
         <BarButton
-          label={`Next match (${isMac ? '⌘G' : 'Ctrl+G'})`}
+          label={`Next match (${shortcutLabel('find-next', {mac: IS_MAC})})`}
           disabled={stepDisabled}
           onClick={() => step(true)}
         >

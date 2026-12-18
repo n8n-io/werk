@@ -1416,25 +1416,25 @@ function PageArtifactView({
   const flip = (d: number) => go((index + d + v.pages.length) % v.pages.length);
 
   const handleModKey = (e: React.KeyboardEvent): boolean => {
-    if (isShortcut(e, 'save-file')) {
+    if (isShortcut('save-file', e)) {
       if (save) void save();
 
       return true;
     }
 
-    if (isShortcut(e, 'zoom-in')) {
+    if (isShortcut('zoom-in', e)) {
       stepZoom(1);
 
       return true;
     }
 
-    if (isShortcut(e, 'zoom-out')) {
+    if (isShortcut('zoom-out', e)) {
       stepZoom(-1);
 
       return true;
     }
 
-    if (isShortcut(e, 'zoom-reset')) {
+    if (isShortcut('zoom-reset', e)) {
       resetView();
 
       return true;
@@ -1458,11 +1458,11 @@ function PageArtifactView({
     }
 
     if (e.key === 'Escape') escape();
-    else if (isShortcut(e, 'artefact-comment') && comments.canComment)
+    else if (isShortcut('artefact-comment', e) && comments.canComment)
       comments.toggleCommenting();
-    else if (isShortcut(e, 'artefact-next-page') && several) flip(1);
-    else if (isShortcut(e, 'artefact-prev-page') && several) flip(-1);
-    else if (isShortcut(e, 'artefact-page') && Number(e.key) <= v.pages.length)
+    else if (isShortcut('artefact-next-page', e) && several) flip(1);
+    else if (isShortcut('artefact-prev-page', e) && several) flip(-1);
+    else if (isShortcut('artefact-page', e) && Number(e.key) <= v.pages.length)
       go(Number(e.key) - 1);
     else return;
     e.preventDefault();

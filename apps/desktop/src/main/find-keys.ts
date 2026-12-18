@@ -1,9 +1,9 @@
-import {fromElectronInput, matchesShortcut} from '../shared/shortcuts';
+import {type KeyPress, matchesShortcut} from '../shared/shortcuts';
 
 /** What a key press means to find: open the bar, go to the next or previous match, or close it. */
 export type FindKey = 'open' | 'next' | 'previous' | 'close';
 
-/** The parts of Electron's `Input` that find looks at. */
+/** The parts of Electron's `Input` that main's shortcuts look at, here and in window-keys.ts. */
 export interface KeyInput {
   type: string;
   key: string;
@@ -12,6 +12,18 @@ export interface KeyInput {
   control: boolean;
   alt: boolean;
   shift: boolean;
+}
+
+/** Main's `before-input-event` input as a key press the shortcut table matches. */
+export function fromElectronInput(input: KeyInput): KeyPress {
+  return {
+    key: input.key,
+    code: input.code,
+    metaKey: input.meta,
+    ctrlKey: input.control,
+    altKey: input.alt,
+    shiftKey: input.shift,
+  };
 }
 
 /** Cmd+F, Cmd+G and Cmd+Shift+G on macOS (Ctrl elsewhere), and Esc; null for any other key. */

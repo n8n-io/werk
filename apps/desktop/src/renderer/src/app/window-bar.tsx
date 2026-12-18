@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/tooltip';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
 import {shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
@@ -46,8 +47,6 @@ export function Navigation({
 
   return <History.Provider value={history}>{children}</History.Provider>;
 }
-
-const MAC = navigator.platform.startsWith('Mac');
 
 /**
  * The draggable bar across the top of the window: the macOS window controls, the sidebar toggle, back and forward
@@ -88,7 +87,7 @@ export function WindowBar({
   const need =
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
 
-  const panelToggleShortcut = panelShortcutLabel('toggle', MAC);
+  const panelToggleShortcut = panelShortcutLabel('toggle', IS_MAC);
   const side = panelDock === 'bottom' ? 'bottom' : 'right';
   const toggleTitle = `${panelOpen ? 'Hide' : 'Show'} ${side} panel`;
   const PanelIcon = panelDock === 'bottom' ? PanelBottomIcon : SidebarIcon;

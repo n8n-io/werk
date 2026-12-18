@@ -59,6 +59,7 @@ import {StackIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import {keyHint} from '@/lib/shortcut-labels';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
@@ -736,7 +737,7 @@ export function ProjectIconPicker({
                       Drop or click to replace
                     </div>
                     <div className="text-[11px] text-muted-soft">
-                      PNG, SVG, WebP, or GIF · or paste ⌘V
+                      PNG, SVG, WebP, or GIF · or paste {keyHint('V')}
                     </div>
                   </>
                 ) : (
@@ -745,7 +746,7 @@ export function ProjectIconPicker({
                       <UploadIcon size={15} />
                     </span>
                     <div className="text-[12px] font-medium text-ink">
-                      Drop an image, click to browse, or paste ⌘V
+                      Drop an image, click to browse, or paste {keyHint('V')}
                     </div>
                     <div className="text-[11px] text-balance text-muted-soft">
                       PNG, SVG, WebP, or GIF — scaled to a crisp square tile

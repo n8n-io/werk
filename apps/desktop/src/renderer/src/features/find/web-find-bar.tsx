@@ -15,6 +15,8 @@ import {
 } from 'react';
 
 import {floatShadowClass} from '@/components/ui/menu-styles';
+import {IS_MAC} from '@/lib/platform';
+import {shortcutLabel} from '@/lib/shortcut-labels';
 import {cn} from '@/lib/utils';
 
 import {
@@ -26,8 +28,6 @@ import {
   visibleEditor,
 } from './editor-find';
 import {findShortcut} from './find-shortcut';
-
-const isMac = navigator.platform.startsWith('Mac');
 
 /** The selected text, when it's a short single line worth searching for. */
 function selectedText(): string {
@@ -223,7 +223,7 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
     onEditorFindResult(r => setResult(r));
 
     const onKey = (e: globalThis.KeyboardEvent) => {
-      const action = findShortcut(e, isMac);
+      const action = findShortcut(e, IS_MAC);
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
@@ -280,7 +280,7 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
   if (!open) return null;
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    const mod = isMac ? e.metaKey : e.ctrlKey;
+    const mod = IS_MAC ? e.metaKey : e.ctrlKey;
 
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -344,14 +344,14 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
           <CaseSensitiveIcon />
         </BarButton>
         <BarButton
-          label={`Previous match (${isMac ? '⇧⌘G' : 'Shift+Ctrl+G'})`}
+          label={`Previous match (${shortcutLabel('find-prev', {mac: IS_MAC})})`}
           disabled={stepDisabled}
           onClick={() => step(false)}
         >
           <ChevronUpIcon />
         </BarButton>
         <BarButton
-          label={`Next match (${isMac ? '⌘G' : 'Ctrl+G'})`}
+          label={`Next match (${shortcutLabel('find-next', {mac: IS_MAC})})`}
           disabled={stepDisabled}
           onClick={() => step(true)}
         >

@@ -1,10 +1,3 @@
-import {type KeyPress, matchesShortcut} from '../../../../shared/shortcuts';
-
-/** Whether a key press is Cmd+P (Ctrl+P elsewhere), the quick-open shortcut. */
-export function isQuickOpenShortcut(e: KeyPress, mac: boolean): boolean {
-  return matchesShortcut('quick-open', e, {mac});
-}
-
 /** A path as a file name and the folder it's in. */
 export function splitPath(path: string): {name: string; dir: string} {
   const cut = path.lastIndexOf('/');

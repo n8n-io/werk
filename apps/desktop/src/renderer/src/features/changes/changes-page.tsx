@@ -45,7 +45,7 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {WithSplitMenu} from '@/features/panes';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
-import {isShortcut} from '@/lib/shortcuts';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {AgentReview} from './agent-review';
@@ -1404,7 +1404,7 @@ export function ReviewMenu({
                     setOpen(false);
                   }
 
-                  if (isShortcut(e, 'submit-field')) {
+                  if (isShortcut('submit-field', e)) {
                     e.preventDefault();
                     submit();
                   }
@@ -1413,7 +1413,7 @@ export function ReviewMenu({
 
               <div className="flex items-center justify-end gap-2 px-2 pb-2">
                 <span className="mr-auto px-1 type-caption text-muted-soft">
-                  ⌘ ↵
+                  {shortcutHint('submit-field', '↵')}
                 </span>
                 <Button
                   variant="ghost"

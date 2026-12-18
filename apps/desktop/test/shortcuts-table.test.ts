@@ -4,17 +4,16 @@ import {join, relative} from 'node:path';
 import {test} from 'node:test';
 
 import {windowKeyPush, windowTabKey} from '../src/main/window-keys.ts';
-import {tabShortcut} from '../src/renderer/src/app/tab-shortcut.ts';
 import {buildShortcutEntries} from '../src/renderer/src/features/settings/shortcut-catalog.ts';
+import {shortcutLabel} from '../src/renderer/src/lib/shortcut-labels.ts';
 import {
   type KeyPress,
   SHORTCUTS,
   SHORTCUT_IDS,
   chordMatches,
   matchesShortcut,
-  shortcutAccelerator,
   shortcutKeys,
-  shortcutLabel,
+  tabSwitch,
 } from '../src/shared/shortcuts.ts';
 
 const SRC = join(import.meta.dirname, '..', 'src');
@@ -59,7 +58,17 @@ const MODIFIER_CHECK =
 const TABLE_IMPORT = /from '(?:[./]+\/shared\/shortcuts|@\/lib\/shortcuts)'/;
 /** A shortcut id passed to the table's functions, first or second argument. */
 const ID_ARGUMENT =
-  /\b(?:isShortcut|matchesShortcut|shortcutHint|shortcutLabel|shortcutAccelerator|shortcutChords|monacoKeys)\(\s*(?:[^,()]+,\s*)?'([a-z0-9-]+)'/g;
+  /\b(?:isShortcut|matchesShortcut|shortcutHint|shortcutLabel|shortcutChords|monacoKeys)\(\s*(?:[^,()]+,\s*)?'([a-z0-9-]+)'/g;
+
+/** Files whose job is to draw key symbols: the labels, and the keyboard Settings shows. */
+const KEY_SYMBOL_FILES = [
+  'renderer/src/lib/shortcut-labels.ts',
+  'renderer/src/features/settings/keyboard-map-keys.ts',
+];
+
+/** Code without its comments, which may name keys as they like. */
+const withoutComments = (text: string) =>
+  text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
 function sources(): {path: string; text: string}[] {
   return readdirSync(SRC, {recursive: true, encoding: 'utf8'})
@@ -111,11 +120,17 @@ test('every shortcut in the table has a handler that asks for it, unless it is a
   const used = new Set<string>();
 
   for (const {path, text} of sources()) {
-    if (
-      path === 'shared/shortcuts.ts' ||
-      path.startsWith('renderer/src/features/settings/')
-    )
+    // The table's own helpers that ask for shortcuts, e.g. tabSwitch, after the table itself.
+    if (path === 'shared/shortcuts.ts') {
+      const helpers = text.slice(
+        text.indexOf('satisfies Record<string, ShortcutDef>'),
+      );
+
+      for (const [, id] of helpers.matchAll(ID_ARGUMENT)) if (id) used.add(id);
       continue;
+    }
+
+    if (path.startsWith('renderer/src/features/settings/')) continue;
     if (!TABLE_IMPORT.test(text)) continue;
     for (const [, id] of text.matchAll(ID_ARGUMENT)) if (id) used.add(id);
 
@@ -259,24 +274,161 @@ test('Cmd+1–9 takes the digit row on the web and the number pad as well on des
     {kind: 'workspace', index: 3},
   );
 
-  assert.equal(tabShortcut(press('3', 'Numpad3', {metaKey: true}), true), null);
-  assert.deepEqual(tabShortcut(press('"', 'Digit3', {metaKey: true}), true), {
-    kind: 'workspace',
-    index: 3,
+  const web = (mac: boolean) => ({mac, local: false});
+  assert.equal(
+    tabSwitch(press('3', 'Numpad3', {metaKey: true}), web(true)),
+    null,
+  );
+
+  assert.deepEqual(
+    tabSwitch(press('"', 'Digit3', {metaKey: true}), web(true)),
+    {kind: 'workspace', index: 3},
+  );
+});
+
+test('on the web, tabSwitch takes Ctrl+Tab, Cmd+Shift+[ / ] and Cmd+1–9, and leaves Cmd+[ for Back', () => {
+  const web = (mac: boolean) => ({mac, local: false});
+  assert.deepEqual(tabSwitch(press('Tab', 'Tab', {ctrlKey: true}), web(true)), {
+    kind: 'cycle',
+    step: 1,
   });
 
   assert.deepEqual(
-    tabShortcut(
+    tabSwitch(press('Tab', 'Tab', {ctrlKey: true, shiftKey: true}), web(false)),
+    {kind: 'cycle', step: -1},
+  );
+
+  assert.deepEqual(
+    tabSwitch(
+      press('{', 'BracketLeft', {metaKey: true, shiftKey: true}),
+      web(true),
+    ),
+    {kind: 'cycle', step: -1},
+  );
+
+  assert.deepEqual(
+    tabSwitch(
       press('}', 'BracketRight', {metaKey: true, shiftKey: true}),
-      true,
+      web(true),
     ),
     {kind: 'cycle', step: 1},
   );
 
   assert.deepEqual(
-    tabShortcut(press('Tab', 'Tab', {ctrlKey: true, shiftKey: true}), false),
+    tabSwitch(press('2', 'Digit2', {metaKey: true}), web(true)),
+    {kind: 'workspace', index: 2},
+  );
+
+  assert.deepEqual(
+    tabSwitch(press('9', 'Digit9', {ctrlKey: true}), web(false)),
+    {kind: 'workspace', index: 9},
+  );
+
+  assert.equal(
+    tabSwitch(press('[', 'BracketLeft', {metaKey: true}), web(true)),
+    null,
+  );
+});
+
+test('on a JIS keyboard, Cmd+Shift+[ goes back and Cmd+Shift+] goes forward', () => {
+  // JIS: the [ key sends code BracketRight, the ] key sends code Backslash.
+  const jis = (key: string, code: string) => ({
+    type: 'keyDown',
+    key,
+    code,
+    meta: true,
+    control: false,
+    alt: false,
+    shift: true,
+  });
+
+  assert.deepEqual(windowTabKey(jis('{', 'BracketRight'), 'darwin'), {
+    kind: 'cycle',
+    step: -1,
+  });
+
+  assert.deepEqual(windowTabKey(jis('}', 'Backslash'), 'darwin'), {
+    kind: 'cycle',
+    step: 1,
+  });
+
+  const web = {mac: true, local: false};
+  assert.deepEqual(
+    tabSwitch(press('{', 'BracketRight', {metaKey: true, shiftKey: true}), web),
     {kind: 'cycle', step: -1},
   );
+});
+
+test('Settings is Cmd+, on macOS and Ctrl+, elsewhere, by the character typed, with no other modifier', () => {
+  const comma = (mods: Partial<KeyPress>, key = ',') =>
+    press(key, 'Comma', mods);
+
+  const mac = {mac: true};
+  const win = {mac: false};
+  assert.equal(matchesShortcut('settings', comma({metaKey: true}), mac), true);
+  assert.equal(matchesShortcut('settings', comma({ctrlKey: true}), win), true);
+  assert.equal(matchesShortcut('settings', comma({ctrlKey: true}), mac), false);
+  assert.equal(matchesShortcut('settings', comma({metaKey: true}), win), false);
+  // On AZERTY the Comma key types ";", and the key that types "," is elsewhere.
+  assert.equal(
+    matchesShortcut('settings', comma({metaKey: true}, ';'), mac),
+    false,
+  );
+
+  for (const extra of [{altKey: true}, {shiftKey: true}, {ctrlKey: true}])
+    assert.equal(
+      matchesShortcut('settings', comma({metaKey: true, ...extra}), mac),
+      false,
+    );
+});
+
+test('quick open is Cmd+P on macOS and Ctrl+P elsewhere, with no other modifier', () => {
+  const p = (mods: Partial<KeyPress>, key = 'p') => press(key, 'KeyP', mods);
+  const mac = {mac: true};
+  assert.equal(matchesShortcut('quick-open', p({metaKey: true}), mac), true);
+  assert.equal(
+    matchesShortcut('quick-open', p({ctrlKey: true}), {mac: false}),
+    true,
+  );
+
+  assert.equal(matchesShortcut('quick-open', p({ctrlKey: true}), mac), false);
+  assert.equal(
+    matchesShortcut('quick-open', p({metaKey: true, altKey: true}), mac),
+    false,
+  );
+
+  assert.equal(
+    matchesShortcut('quick-open', p({metaKey: true, shiftKey: true}), mac),
+    false,
+  );
+
+  assert.equal(
+    matchesShortcut('quick-open', p({metaKey: true}, 'k'), mac),
+    false,
+  );
+});
+
+test('page code takes key symbols like ⌘ from the shortcut table, not its own strings', () => {
+  const offenders = sources()
+    .filter(
+      f =>
+        f.path.startsWith('renderer/') &&
+        !KEY_SYMBOL_FILES.includes(f.path) &&
+        /[⌘⌥⌃⇧]/.test(withoutComments(f.text)),
+    )
+    .map(f => f.path);
+
+  assert.deepEqual(
+    offenders,
+    [],
+    'Show a shortcut with shortcutHint (lib/shortcuts), or another key with keyHint (lib/shortcut-labels)',
+  );
+
+  for (const path of KEY_SYMBOL_FILES)
+    assert.ok(
+      sources().some(f => f.path === path),
+      `${path} no longer exists`,
+    );
 });
 
 test('labels for tooltips come from the table', () => {
@@ -294,10 +446,5 @@ test('labels for tooltips come from the table', () => {
   assert.equal(
     shortcutLabel('send-message', {mac: true, sendKey: 'mod-enter'}),
     '⌘Enter',
-  );
-
-  assert.equal(
-    shortcutAccelerator('voice-global'),
-    'CommandOrControl+Shift+Space',
   );
 });

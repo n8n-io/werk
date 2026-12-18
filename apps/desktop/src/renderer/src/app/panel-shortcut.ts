@@ -2,8 +2,8 @@ import {
   type KeyPress,
   type ShortcutId,
   matchesShortcut,
-  shortcutLabel,
 } from '../../../shared/shortcuts';
+import {shortcutLabel} from '../lib/shortcut-labels';
 
 /** What a right panel shortcut asks for: show or hide the panel, search the files, or bring a tab to the front. */
 export type PanelShortcut = 'toggle' | 'search' | 'files' | 'changes' | 'ports';

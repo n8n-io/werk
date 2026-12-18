@@ -317,7 +317,7 @@ export function useVoiceControl(enabled = true): VoiceControlState {
     if (!enabled) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isShortcut(e, 'voice-toggle')) {
+      if (isShortcut('voice-toggle', e)) {
         e.preventDefault();
         toggle();
 
@@ -334,7 +334,7 @@ export function useVoiceControl(enabled = true): VoiceControlState {
       }
 
       if (
-        isShortcut(e, 'voice-ptt') &&
+        isShortcut('voice-ptt', e) &&
         modeRef.current === 'ptt' &&
         !e.repeat &&
         !isEditableTarget(e.target)
@@ -346,7 +346,7 @@ export function useVoiceControl(enabled = true): VoiceControlState {
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (
-        isShortcut(e, 'voice-ptt') &&
+        isShortcut('voice-ptt', e) &&
         modeRef.current === 'ptt' &&
         statusRef.current !== 'idle'
       ) {

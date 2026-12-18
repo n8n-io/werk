@@ -3,17 +3,17 @@ import {test} from 'node:test';
 
 import {windowKeyPush} from '../src/main/window-keys.ts';
 import {panelShortcut} from '../src/renderer/src/app/panel-shortcut.ts';
-import {isSettingsShortcut} from '../src/renderer/src/app/settings-shortcut.ts';
-import {isQuickOpenShortcut} from '../src/renderer/src/features/command-palette/quick-open-logic.ts';
 import {findShortcut} from '../src/renderer/src/features/find/find-shortcut.ts';
+import {
+  buildKeyboardRows,
+  eventToKeyId,
+} from '../src/renderer/src/features/settings/keyboard-map-keys.ts';
 import {
   SHORTCUT_ENTRIES,
   type ShortcutBinding,
   activeKeyIdsForShortcut,
   bindingForPlatform,
-  buildKeyboardRows,
   buildShortcutEntries,
-  eventToKeyId,
   filterShortcuts,
   formatShortcutKeys,
   matchesAnyShortcut,
@@ -24,7 +24,7 @@ import {
   isShortcutsCaptureActive,
   registerShortcutsCapture,
 } from '../src/renderer/src/lib/shortcuts-capture.ts';
-import type {ShortcutId} from '../src/shared/shortcuts.ts';
+import {type ShortcutId, matchesShortcut} from '../src/shared/shortcuts.ts';
 
 function toKeyboardEvent(
   binding: ShortcutBinding,
@@ -133,14 +133,14 @@ test('catalog matches real Loop matchers for window, panel, find, settings, and 
     }
   }
 
-  // Settings shortcut on web
+  // Settings on the web
   for (const isMac of [true, false]) {
     const ev = toKeyboardEvent(
       bindingForPlatform(byId.get('settings')!, isMac)!,
       isMac,
     );
 
-    assert.equal(isSettingsShortcut(ev, isMac), true);
+    assert.equal(matchesShortcut('settings', ev, {mac: isMac}), true);
   }
 
   // Quick open
@@ -150,7 +150,7 @@ test('catalog matches real Loop matchers for window, panel, find, settings, and 
       isMac,
     );
 
-    assert.equal(isQuickOpenShortcut(ev, isMac), true);
+    assert.equal(matchesShortcut('quick-open', ev, {mac: isMac}), true);
   }
 
   // Right panel shortcuts

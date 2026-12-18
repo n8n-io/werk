@@ -503,7 +503,7 @@ function NewTaskDialog({
               value={title}
               onChange={e => setTitle(e.target.value)}
               onKeyDown={e => {
-                if (isShortcut(e, 'submit-field')) {
+                if (isShortcut('submit-field', e)) {
                   e.preventDefault();
                   void submit(false);
                 }
