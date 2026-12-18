@@ -1125,6 +1125,19 @@ export function App() {
     [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
   );
 
+  const front = frontCover(view);
+  // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
+  const overviewOpen =
+    Boolean(currentProject && workspace?.overview) && !session?.threadId;
+
+  const boardOpen =
+    boardOn &&
+    Boolean(currentProject && workspace?.board) &&
+    !session?.threadId;
+
+  const showingThreadArea =
+    Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
+
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
@@ -1182,10 +1195,11 @@ export function App() {
             else setActiveTabId(id);
           }
         : undefined,
-      // A web link opens in a browser tab of the thread; with no thread (or no local host) to hold one, its menu offers
-      // only the default browser.
+      // A web link opens in a browser tab of the thread; with no thread (or no local host) to hold one, or with a page
+      // such as Settings or Scratchpad covering it (the tab would open out of sight), its menu offers only the default
+      // browser.
       openUrl:
-        local && threadId
+        local && threadId && showingThreadArea
           ? (url, split) => void openInBrowserTab(url, false, split)
           : undefined,
     }),
@@ -1207,6 +1221,7 @@ export function App() {
       cloudThread,
       setActiveTabId,
       local,
+      showingThreadArea,
       openInBrowserTab,
     ],
   );
@@ -1762,19 +1777,6 @@ export function App() {
     },
     [openInBrowserTab],
   );
-
-  const front = frontCover(view);
-  // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
-  const overviewOpen =
-    Boolean(currentProject && workspace?.overview) && !session?.threadId;
-
-  const boardOpen =
-    boardOn &&
-    Boolean(currentProject && workspace?.board) &&
-    !session?.threadId;
-
-  const showingThreadArea =
-    Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
 
   const revealForExplorer =
     tabs.reveal?.key === explorerKey ? tabs.reveal : null;
