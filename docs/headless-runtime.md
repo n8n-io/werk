@@ -4,6 +4,8 @@ Distribute one **private** GHCR filesystem image per successful `main` revision:
 
 The desktop release ships installers. The cloud Dockerfile builds a web client and shell environment. Neither is needed here. This package includes server and shared TypeScript sources, skills, loaders and installed dependencies, not a Git checkout. Treat access to it (including any cached runner image) as access to that private code.
 
+For instructions on invoking Loop in CI, see the [CLI contract](cli-ci-contract.md).
+
 ## Try it locally
 
 From the Loop root with Docker:
