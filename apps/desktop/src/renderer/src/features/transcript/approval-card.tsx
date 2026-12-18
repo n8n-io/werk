@@ -59,6 +59,7 @@ export function ApprovalCard({
       <FollowReplyCard
         action={action}
         status={item.status}
+        expired={item.expired}
         onAnswer={approved => onAnswer(item.id, approved)}
       />
     );

@@ -7,6 +7,7 @@ import type {
 import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
 import {
   ArrowDownIcon,
+  BellIcon,
   BotIcon,
   CalendarClockIcon,
   CircleAlertIcon,
@@ -2225,6 +2226,13 @@ function GroupedItemBody({
         );
       if (item.safety)
         return <SafetyNotice kind={item.safety.kind} text={item.text} />;
+      if (item.mcpUpdate)
+        return (
+          <div className="flex max-w-[540px] items-start gap-2.5 rounded-[12px] border border-hairline-soft bg-surface-card px-3.5 py-2.5 type-small text-ink wrap-anywhere">
+            <BellIcon size={14} className="mt-0.5 shrink-0 text-muted-ink" />
+            <div className="min-w-0 whitespace-pre-wrap">{item.text}</div>
+          </div>
+        );
 
       if (item.tone === 'info') {
         const row = (

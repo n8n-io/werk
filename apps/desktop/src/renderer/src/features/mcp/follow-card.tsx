@@ -58,11 +58,11 @@ function Decision({
   onAnswer: Answer;
 }) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'confirm' | 'cancel' | null>(null);
 
   const answer = (approved: boolean) => {
-    setBusy(true);
-    void onAnswer(approved).catch(() => setBusy(false));
+    setBusy(approved ? 'confirm' : 'cancel');
+    void onAnswer(approved).catch(() => setBusy(null));
   };
 
   return (
@@ -101,18 +101,19 @@ function Decision({
           <Button
             variant="ghost"
             size="sm"
-            disabled={busy}
+            disabled={busy !== null}
             onClick={() => answer(false)}
           >
+            {busy === 'cancel' && <SpinnerIcon size={13} />}
             {cancel}
           </Button>
           <Button
             size="sm"
-            disabled={busy}
+            disabled={busy !== null}
             onClick={() => answer(true)}
             ref={focusArrived}
           >
-            {busy && <SpinnerIcon size={13} />}
+            {busy === 'confirm' && <SpinnerIcon size={13} />}
             {confirm}
           </Button>
         </div>
@@ -185,10 +186,11 @@ export function FollowCard({
     >
       {stop && 'New updates and automatic lookups for this follow will stop.'}
       {!stop &&
-        !notices &&
+        (!notices || !notices.length) &&
         'New events will appear here when the thread is idle.'}
       {!stop &&
         notices &&
+        notices.length > 0 &&
         groups.map(({category, title, icon: Icon}) => {
           const labels = notices
             .filter(n => n.category === category)
@@ -213,10 +215,12 @@ export function FollowCard({
 export function FollowReplyCard({
   action,
   status,
+  expired,
   onAnswer,
 }: {
   action: McpAction;
   status: 'pending' | 'approved' | 'rejected';
+  expired?: boolean;
   onAnswer: Answer;
 }): ReactNode {
   const context = action.followReply;
@@ -227,11 +231,21 @@ export function FollowReplyCard({
       <ProposalNote
         icon={approved ? <CheckIcon size={12} /> : <XIcon size={12} />}
       >
-        {approved ? 'Reply approved' : 'Reply not sent'} · {context.subject} ·{' '}
-        {context.item}
+        {approved
+          ? 'Reply approved'
+          : expired
+            ? 'Reply approval expired'
+            : 'Reply not sent'}{' '}
+        · {context.subject} · {context.item}
       </ProposalNote>
     );
-  const reply = (action.input as Record<string, unknown>)[context.textField];
+  const inputObj =
+    action.input && typeof action.input === 'object'
+      ? (action.input as Record<string, unknown>)
+      : undefined;
+
+  const reply = inputObj?.[context.textField];
+  const replyText = reply === undefined || reply === null ? '' : String(reply);
   const note = ['This sends one reply.', context.effect, action.reason]
     .filter(Boolean)
     .join(' ');
@@ -248,7 +262,7 @@ export function FollowReplyCard({
           <code>
             {action.tool} · {action.server}
           </code>
-          <CodePre className="text-[12px]">
+          <CodePre className="max-h-60 overflow-y-auto text-[12px]">
             {JSON.stringify(action.input, null, 2)}
           </CodePre>
         </>
@@ -261,12 +275,14 @@ export function FollowReplyCard({
         <div className="type-caption text-muted-ink">
           {context.subject} · {context.item}
         </div>
-        <div className="mt-1 whitespace-pre-wrap">{context.prompt}</div>
+        <div className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap">
+          {context.prompt}
+        </div>
       </div>
       <div className="border-t border-hairline-soft pt-2.5">
         <div className="type-caption text-muted-ink">Your reply</div>
-        <div className="mt-1 font-medium whitespace-pre-wrap">
-          {String(reply)}
+        <div className="mt-1 max-h-48 overflow-y-auto font-medium whitespace-pre-wrap">
+          {replyText}
         </div>
       </div>
     </Decision>

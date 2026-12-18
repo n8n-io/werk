@@ -23,6 +23,9 @@ import {
   Reference,
 } from './follow-updates';
 
+const MAX_SEEN = 500;
+const MAX_DELIVERED = 200;
+
 const Follow = McpFollow.extend({
   threadId: z.string(),
   account: z.string(),
@@ -414,6 +417,8 @@ export class ThreadFollows {
                     return [
                       {
                         server: f.name,
+                        subject: followSubject(f),
+                        label: rule.label,
                         tool: rule.response.tool,
                         textField: rule.response.text,
                         item: {[rule.key]: itemHandle(f, ref.id)},
@@ -698,9 +703,14 @@ export class ThreadFollows {
           );
         });
       }
-    } catch {
-      // The SDK reopens transient failures itself. Don't retry revoked subscriptions on unrelated changes.
-      await this.pause(f, live);
+    } catch (err) {
+      if (this.live.get(f) !== live) return;
+
+      if (z.object({kind: z.literal('forbidden')}).safeParse(err).success) {
+        await this.pause(f, live);
+      } else if (this.valid(f)) {
+        this.retry(f, live);
+      }
     } finally {
       if (this.live.get(f) === live && !live.retry) this.stop(f);
     }
@@ -732,11 +742,22 @@ export class ThreadFollows {
         pending.push(item);
     }
 
-    await this.update(f, live, {
-      cursor,
-      pending,
-      seen: eventId === undefined ? f.seen : [...f.seen, eventId],
-    });
+    const nextCursor = cursor ?? f.cursor;
+    const changed =
+      pending.length !== f.pending.length ||
+      nextCursor !== f.cursor ||
+      eventId !== undefined;
+
+    if (changed) {
+      await this.update(f, live, {
+        cursor: nextCursor,
+        pending,
+        seen:
+          eventId === undefined
+            ? f.seen
+            : [...f.seen, eventId].slice(-MAX_SEEN),
+      });
+    }
 
     await this.drain(f, live);
   }
@@ -777,7 +798,7 @@ export class ThreadFollows {
       await this.update(f, live, {
         pending,
         delivered: detail
-          ? [...f.delivered, Reference.parse(item)]
+          ? [...f.delivered, Reference.parse(item)].slice(-MAX_DELIVERED)
           : f.delivered,
       });
     }

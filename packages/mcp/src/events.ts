@@ -40,15 +40,26 @@ export function eventExtension(
     return send(message, options);
   };
 
-  transport.onmessage = message => {
-    if (!('method' in message) || message.method !== EVENTS_ACTIVE_NOTIFICATION)
-      return;
-    const stream = streams.get(
-      message.params?._meta?.[SUBSCRIPTION_ID_META_KEY],
-    );
+  const prevOnMessage = transport.onmessage;
 
-    if (stream && !message.params?.truncated)
-      for (const listener of listeners) listener(stream.name, stream.args);
+  transport.onmessage = message => {
+    if ('method' in message && message.method === EVENTS_ACTIVE_NOTIFICATION) {
+      const stream = streams.get(
+        message.params?._meta?.[SUBSCRIPTION_ID_META_KEY],
+      );
+
+      if (stream && !message.params?.truncated) {
+        for (const listener of listeners) {
+          try {
+            listener(stream.name, stream.args);
+          } catch {
+            // Never let a follow listener abort SDK message handling.
+          }
+        }
+      }
+    }
+
+    prevOnMessage?.(message);
   };
 
   return new EventsClientExtension();

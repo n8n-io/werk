@@ -162,6 +162,7 @@ export class McpManager {
         conn.state = 'needs-auth';
         void conn.client?.close().catch(() => {});
         conn.client = undefined;
+        conn.events = undefined;
         this.onChange();
       };
 
@@ -396,6 +397,7 @@ export class McpManager {
 
       await conn.client?.close().catch(() => {});
       conn.client = undefined;
+      conn.events = undefined;
     }
 
     if (current()) this.onChange();
@@ -836,6 +838,7 @@ export async function callTool(
   };
 
   if (active.state === 'needs-auth') {
+    if (pinned) return fail('The followed account or connection changed.');
     if (!active.signIn || !askApproval) return signInFail(false);
     const signedIn = await active.signIn(askApproval, signal, approvalScope);
     if (!signedIn.client) return signInFail(false, signedIn.note);

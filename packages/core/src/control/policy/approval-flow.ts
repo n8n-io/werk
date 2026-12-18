@@ -262,7 +262,10 @@ export class ApprovalFlow {
           ? {
               ...gated,
               action: resolvedAction!,
-              decision: gated.decision === 'ask' ? 'allow' : gated.decision,
+              decision:
+                gated.decision === 'ask' && !gated.noRemember
+                  ? 'allow'
+                  : gated.decision,
             }
           : gated &&
               ruled === 'allow' &&

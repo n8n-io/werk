@@ -6,6 +6,7 @@ type Rule = NonNullable<McpFollow['notices']>[number];
 type Snapshot = NonNullable<Rule['snapshot']>;
 export type ReadPage = (tool: string, args: Fields) => Promise<unknown>;
 
+const MAX_PAGES = 50;
 const scalar = z.union([z.string().min(1), z.number()]);
 const rows = z.array(z.record(z.string(), z.unknown()));
 export const Reference = z.object({
@@ -95,8 +96,10 @@ async function* items(read: ReadPage, snapshot: Snapshot, lookup?: Fields) {
   const args = {...snapshot.arguments, ...lookup};
   const seen = new Set<unknown>();
   let input = args;
+  let pages = 0;
 
   for (;;) {
+    if (++pages > MAX_PAGES) throw new Error('Too many snapshot pages.');
     const result = z
       .record(z.string(), z.unknown())
       .parse(await read(tool, input));

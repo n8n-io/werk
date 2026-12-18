@@ -76,6 +76,13 @@ export function McpProposalCard({
       </ProposalNote>
     );
 
+  if (threadEvent && status === 'approved' && result?.status === 'running')
+    return (
+      <ProposalNote icon={<SpinnerIcon size={12} />}>
+        {describeProposal(proposal)}
+      </ProposalNote>
+    );
+
   // Only the newest server change has live settings. Thread events never change the server.
   if (status === 'approved' && (!live || threadEvent))
     return (

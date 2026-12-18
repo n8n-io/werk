@@ -270,7 +270,7 @@ export class OAuthProvider implements OAuthClientProvider {
       this.save({tokens: saved.tokens, grant: saved.grant});
 
     if (scope === 'tokens') {
-      this.save({...saved, tokens: undefined});
+      this.save({...saved, tokens: undefined, grant: undefined});
       clearRefreshCache(this.store, this.key);
     }
 

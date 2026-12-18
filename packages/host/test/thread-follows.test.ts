@@ -391,6 +391,8 @@ test('model notes never interpolate a remote item ID, even after restart', async
   assert.doesNotMatch(JSON.stringify(note), /system_reminder|Ignore the rules/);
   const handle = `loop-follow:${s.updates[0]?.key}`;
   assert.ok(note.text.includes(handle));
+  assert.ok(note.text.includes('"subject":"Conveyor run 123"'));
+  assert.ok(note.text.includes('"label":"Question"'));
   assert.equal(s.saved().delivered[0].value, askId);
 
   const otherThread = s.host.context.follows?.forThread(s.other);
@@ -631,4 +633,195 @@ test('access loss, changed credentials, missing grants and write tools fail clos
   assert.equal(fx.cursors.length, 1);
   assert.equal(updates.length, 0);
   await s.controls().change(input, '', true);
+});
+
+test('multiple simultaneous follows stay distinct and unfollowing one keeps the other active', async t => {
+  const s = await setup(t);
+  const {fx, updates} = s;
+  const run124: McpFollow = {
+    ...input,
+    subject: 'Conveyor run 124',
+    arguments: {runId: 124},
+    notices: [
+      {
+        when: {kind: 'question', runId: 124},
+        label: 'Question',
+        category: 'attention',
+        key: 'askId',
+        detail: 'question',
+        snapshot: {
+          tool: reads.questions,
+          rows: 'items',
+          where: {runId: 124},
+          page,
+        },
+        response: {
+          tool: 'answer_conveyor_question',
+          text: 'reply',
+          effect: 'It may restart work on the run.',
+        },
+      },
+    ],
+  };
+
+  await s.start();
+  await s.controls().change(run124, s.controls().account(run124.name), false);
+  const listedBefore = s.controls().list() as Array<{subject?: string}>;
+  assert.equal(listedBefore.length, 2);
+
+  const ask123 = {
+    askId: 12301,
+    runId: 123,
+    jobId: 1,
+    question: 'Approve staging deploy?',
+  };
+
+  const ask124 = {
+    askId: 12401,
+    runId: 124,
+    jobId: 2,
+    question: 'Approve prod deploy?',
+  };
+
+  fx.questions.push(ask123, ask124);
+  fx.emit({kind: 'question', runId: 123, askId: ask123.askId}, 'ask-123');
+  fx.emit({kind: 'question', runId: 124, askId: ask124.askId}, 'ask-124');
+
+  await until(() => updates.length === 2);
+  assert.ok(
+    updates.some(
+      u =>
+        u.message.includes('Conveyor run 123') &&
+        u.message.includes('Approve staging deploy?'),
+    ),
+  );
+
+  assert.ok(
+    updates.some(
+      u =>
+        u.message.includes('Conveyor run 124') &&
+        u.message.includes('Approve prod deploy?'),
+    ),
+  );
+
+  const note = await s.controls().guidance.notes?.[0]?.check({
+    moment: 'turn',
+    last: undefined,
+    text: 'Ship prod',
+  });
+
+  assert.ok(note?.text.includes('"subject":"Conveyor run 123"'));
+  assert.ok(note?.text.includes('"subject":"Conveyor run 124"'));
+
+  // Unfollow run 123; run 124 stays active and receives subsequent events.
+  await s.controls().change(input, '', true);
+  const listedAfter = s.controls().list() as Array<{subject?: string}>;
+  assert.equal(listedAfter.length, 1);
+  assert.equal(listedAfter[0]?.subject, 'Conveyor run 124');
+
+  const ask124b = {
+    askId: 12402,
+    runId: 124,
+    jobId: 3,
+    question: 'Confirm prod tag?',
+  };
+
+  fx.questions.push(ask124b);
+  fx.emit({kind: 'question', runId: 124, askId: ask124b.askId}, 'ask-124-b');
+  await until(() => updates.length === 3);
+  assert.ok(updates[2]?.message.includes('Confirm prod tag?'));
+});
+
+test('reply gate rejects unknown handles, unprompted reply text, extra args, and changed prompts', async t => {
+  const s = await setup(t);
+  const {fx, id, updates} = s;
+  const ctx = s.host.context;
+  await s.start();
+
+  fx.questions.push(ask);
+  fx.emit(push, 'ask');
+  await until(() => updates.length === 1);
+
+  const note = await s.controls().guidance.notes?.[0]?.check({
+    moment: 'turn',
+    last: undefined,
+    text: 'Use main',
+  });
+
+  const handle = /loop-follow:[0-9a-f]{64}/.exec(note?.text ?? '')?.[0];
+  assert.ok(handle);
+
+  // Record a user turn with explicit text "Use main"
+  (ctx.threads.cachedEvents(id) as CoreEvent[]).push({
+    sessionId: id,
+    seq: 2,
+    type: 'turn.started',
+    text: 'Use main',
+    at: Date.now(),
+  });
+
+  const gate = ctx.follows!.replyGate(id);
+  const makeGate = async (inputArgs: Record<string, unknown>) =>
+    gate.gate!(
+      {
+        sessionId: id,
+        callId: 'c1',
+        name: 'call_tool',
+        input: inputArgs,
+        policy: 'auto',
+      } as never,
+      {
+        decision: 'allow',
+        action: {
+          kind: 'mcp',
+          server: 'example',
+          tool: 'answer_conveyor_question',
+          input: inputArgs,
+        },
+      },
+    );
+
+  // 1. Unknown handle fails closed
+  await assert.rejects(
+    makeGate({askId: 'loop-follow:' + '0'.repeat(64), reply: 'Use main'}),
+    /Unknown or expired follow item/,
+  );
+
+  // 2. Reply text not written by user in their turn fails closed
+  await assert.rejects(
+    makeGate({askId: handle, reply: 'Force push prod'}),
+    /explicit written reply/,
+  );
+
+  // 3. Extra argument fails closed
+  await assert.rejects(
+    makeGate({askId: handle, reply: 'Use main', extra: true}),
+    /explicit written reply/,
+  );
+
+  // 4. Valid handle + exact user text forces ask + noRemember even when gate was allow
+  const gated = await makeGate({askId: handle, reply: 'Use main'});
+  assert.equal(gated?.decision, 'ask');
+  assert.equal(gated?.noRemember, true);
+  assert.equal(
+    gated?.action.kind === 'mcp' && gated.action.followReply?.subject,
+    'Conveyor run 123',
+  );
+
+  // 5. If item prompt changes before execution, beforeCall rejects it
+  fx.questions[0]!.question = 'Actually deploy to production instead?';
+  await assert.rejects(
+    () =>
+      Promise.resolve(
+        s
+          .controls()
+          .beforeCall(
+            'example',
+            'answer_conveyor_question',
+            {askId: handle, reply: 'Use main'},
+            {approved: gated!.action, callId: 'c1'} as never,
+          ),
+      ),
+    /item changed/i,
+  );
 });

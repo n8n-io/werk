@@ -149,6 +149,8 @@ export type Item =
        * came after it; `resumed` once it was, derived from events, so it survives reloads.
        */
       turnFailed?: {offer: boolean; resumed?: boolean};
+      /** Passive update delivered by an active MCP thread follow. */
+      mcpUpdate?: true;
     }
   /** Observational memory changed the agent's context: shown as a divider. */
   | {
@@ -600,16 +602,21 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         }),
       };
 
-    case 'mcp.update':
+    case 'mcp.update': {
+      const id = `mcp-update:${e.key}`;
+      if (state.items.some(item => item.id === id)) return state;
+
       return {
         ...state,
         items: append(state.items, {
           kind: 'notice',
-          id: localId(),
+          id,
           tone: 'info',
           text: e.message,
+          mcpUpdate: true,
         }),
       };
+    }
 
     // Shown with the turn once it ends (see `turn-end`), not as a row: it says what the agent was given, not what
     // it did.
