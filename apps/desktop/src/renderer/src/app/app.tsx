@@ -1110,6 +1110,21 @@ export function App() {
   const revealPath = tabs.revealPath;
   const openInSplit = panes.openInSplit;
 
+  /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
+  const openBrowserTab = browserTabs.open;
+  const openBesideChat = panes.openBesideChat;
+  const openInBrowserTab = useCallback(
+    async (url: string, side = false, split?: Edge) => {
+      const id = local ? await openBrowserTab() : null;
+      if (!id || !local) return void window.open(url, '_blank');
+      if (split) openInSplit(id, split);
+      else if (side) openBesideChat(id);
+      selectTab(id);
+      await local.browserNavigate(id, url);
+    },
+    [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
+  );
+
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
@@ -1167,6 +1182,12 @@ export function App() {
             else setActiveTabId(id);
           }
         : undefined,
+      // A web link opens in a browser tab of the thread; with no thread (or no local host) to hold one, its menu offers
+      // only the default browser.
+      openUrl:
+        local && threadId
+          ? (url, split) => void openInBrowserTab(url, false, split)
+          : undefined,
     }),
     [
       threadId,
@@ -1185,6 +1206,8 @@ export function App() {
       setPanelTab,
       cloudThread,
       setActiveTabId,
+      local,
+      openInBrowserTab,
     ],
   );
 
@@ -1597,21 +1620,6 @@ export function App() {
       }
     },
     [place, shells, explorerKey, openInSplit, selectTab],
-  );
-
-  /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
-  const openBrowserTab = browserTabs.open;
-  const openBesideChat = panes.openBesideChat;
-  const openInBrowserTab = useCallback(
-    async (url: string, side = false, split?: Edge) => {
-      const id = local ? await openBrowserTab() : null;
-      if (!id || !local) return void window.open(url, '_blank');
-      if (split) openInSplit(id, split);
-      else if (side) openBesideChat(id);
-      selectTab(id);
-      await local.browserNavigate(id, url);
-    },
-    [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
   );
 
   const panelBadges = useMemo<Partial<Record<PanelTab, number>>>(
