@@ -81,6 +81,7 @@ import {
 } from './checks.ts';
 import type {CodeGuideSnapshot} from './code-guide.ts';
 import {CommentOp, type CommentThread} from './comments.ts';
+import {type FeedbackReceipt, FeedbackSubmitInput} from './feedback.ts';
 import {
   type ImportResult,
   type ImportScan,
@@ -1349,6 +1350,8 @@ export const invokes = {
   voiceMicStatus: returns<VoiceMicStatus>()(none),
   /** Requests macOS microphone access (or opens Privacy settings when already denied). */
   voiceRequestMicPermission: returns<VoiceMicStatus>()(none),
+  /** Sends a bug report or feature idea to the configured n8n feedback webhook. */
+  submitFeedback: returns<FeedbackReceipt>()(z.tuple([FeedbackSubmitInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**

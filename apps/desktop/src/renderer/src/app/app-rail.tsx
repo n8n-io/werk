@@ -5,10 +5,14 @@ import type {
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
+  BugIcon,
   ClockIcon,
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
+  LifeBuoyIcon,
+  LightbulbIcon,
+  MessageSquarePlusIcon,
   NotebookTextIcon,
   PanelLeftIcon,
 } from 'lucide-react';
@@ -38,9 +42,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
@@ -52,6 +58,7 @@ import {
 } from '@/components/ui/tooltip';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
+import {openFeedback} from '@/features/feedback';
 import {MemoryPage} from '@/features/memory';
 import {ProjectTile} from '@/features/projects';
 import {ScratchpadPage} from '@/features/scratchpad';
@@ -105,6 +112,7 @@ interface AppRailProps {
   onScratchpad: () => void;
   onSettings: () => void;
   onAccountSettings: () => void;
+  onReportProblem?: () => void;
 }
 
 /**
@@ -127,6 +135,7 @@ export function AppRail(props: AppRailProps): ReactNode {
   const onScratchpad = useStableCallback(props.onScratchpad);
   const onSettings = useStableCallback(props.onSettings);
   const onAccountSettings = useStableCallback(props.onAccountSettings);
+  const onReportProblem = useStableCallback(props.onReportProblem);
 
   return (
     <Rail
@@ -143,6 +152,7 @@ export function AppRail(props: AppRailProps): ReactNode {
       onScratchpad={onScratchpad}
       onSettings={onSettings}
       onAccountSettings={onAccountSettings}
+      onReportProblem={props.onReportProblem ? onReportProblem : undefined}
     />
   );
 }
@@ -181,6 +191,7 @@ const Rail = memo(function Rail({
   onScratchpad,
   onSettings,
   onAccountSettings,
+  onReportProblem,
 }: AppRailProps) {
   const share = useBranding() === 'share';
   const showNames = useRailNames();
@@ -480,6 +491,11 @@ const Rail = memo(function Rail({
             </RailButton>
           )}
           <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
+          <FeedbackButton
+            showLabel={showNames}
+            iconSize={iconSize}
+            onReportProblem={onReportProblem}
+          />
           <RailButton
             label="Settings"
             showLabel={showNames}
@@ -596,6 +612,56 @@ function KeepAwakeButton({
         <div className="border-t border-hairline-soft bg-surface-card px-3 py-1.5 type-caption text-muted-soft">
           Screen still turns off and locks.
         </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Opens a compact menu to report a bug, suggest an idea, or export diagnostics for the open thread. */
+function FeedbackButton({
+  showLabel,
+  iconSize,
+  onReportProblem,
+}: {
+  showLabel: boolean;
+  iconSize: number;
+  onReportProblem?: () => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <RailButton label="Feedback" showLabel={showLabel} active={false}>
+            <MessageSquarePlusIcon size={iconSize} />
+          </RailButton>
+        }
+      />
+      <DropdownMenuContent
+        side="right"
+        align="end"
+        sideOffset={12}
+        className="w-52"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Feedback</DropdownMenuLabel>
+          <DropdownMenuItem onClick={() => openFeedback('bug')}>
+            <BugIcon size={13} />
+            Report a bug
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => openFeedback('idea')}>
+            <LightbulbIcon size={13} />
+            Suggest an idea
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+        {onReportProblem && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onReportProblem}>
+              <LifeBuoyIcon size={13} />
+              Export problem report…
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

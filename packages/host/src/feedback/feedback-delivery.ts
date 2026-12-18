@@ -1,0 +1,375 @@
+import {createHash, randomUUID} from 'node:crypto';
+
+import type {
+  FeedbackCategory,
+  FeedbackReceipt,
+} from '@n8n-loop/protocol/host-api/feedback';
+
+export const DEFAULT_FEEDBACK_URL =
+  'https://internal.users.n8n.cloud/webhook/loop/feedback';
+
+const MAX_RECEIPT_BYTES = 8192;
+const REQUEST_TIMEOUT_MS = 30_000;
+
+export interface FeedbackEnvelope {
+  schemaVersion: 1;
+  submissionId: string;
+  payloadHash: string;
+  category: FeedbackCategory;
+  feedback: string;
+  source: 'desktop' | 'web';
+  appVersion: string | null;
+  electronVersion: string | null;
+  platform: string;
+  development: boolean;
+  submittedAt: string;
+}
+
+export interface FeedbackDelivery {
+  configured: boolean;
+  submit(envelope: FeedbackEnvelope): Promise<FeedbackReceipt>;
+}
+
+function hasControlOrSpace(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+
+  return false;
+}
+
+/** Validates that a feedback or receipt URL is clean HTTPS without credentials, queries, or fragments. */
+export function parseFeedbackUrl(value: unknown): URL {
+  try {
+    if (
+      typeof value !== 'string' ||
+      !/^https:\/\//i.test(value) ||
+      hasControlOrSpace(value) ||
+      /[\\?#]/.test(value) ||
+      /%(?:2f|5c|2e|25)/i.test(value) ||
+      /(?:^|\/)\.{1,2}(?:\/|$)/.test(value) ||
+      /^https:\/\/[^/]*@/i.test(value)
+    ) {
+      throw new Error();
+    }
+
+    const url = new URL(value);
+    decodeURIComponent(url.pathname);
+
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error();
+    }
+
+    return url;
+  } catch {
+    throw Object.assign(
+      new Error(
+        'Feedback URLs must use HTTPS without credentials, queries, or fragments.',
+      ),
+      {code: 'FEEDBACK_URL_INVALID'},
+    );
+  }
+}
+
+/** Builds a canonical feedback envelope with a deterministic payload hash for idempotent retries. */
+export function buildFeedbackEnvelope(input: {
+  category: FeedbackCategory;
+  feedback: string;
+  submissionId?: string;
+  source: 'desktop' | 'web';
+  appVersion: string | null;
+  electronVersion: string | null;
+  platform: string;
+  development: boolean;
+  submittedAt?: string;
+}): FeedbackEnvelope {
+  const submissionId = input.submissionId ?? randomUUID();
+  const feedback = input.feedback.trim();
+  const payloadHash = createHash('sha256')
+    .update(
+      JSON.stringify({
+        category: input.category,
+        feedback,
+        source: input.source,
+        appVersion: input.appVersion,
+        platform: input.platform,
+      }),
+    )
+    .digest('hex');
+
+  return {
+    schemaVersion: 1,
+    submissionId,
+    payloadHash,
+    category: input.category,
+    feedback,
+    source: input.source,
+    appVersion: input.appVersion,
+    electronVersion: input.electronVersion,
+    platform: input.platform,
+    development: input.development,
+    submittedAt: input.submittedAt ?? new Date().toISOString(),
+  };
+}
+
+function validateIssueUrl(
+  raw: unknown,
+  receiptPrefix: URL | undefined,
+): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+
+  let url: URL;
+
+  try {
+    url = parseFeedbackUrl(raw);
+  } catch {
+    return undefined;
+  }
+
+  if (receiptPrefix) {
+    if (
+      url.origin !== receiptPrefix.origin ||
+      !url.pathname.startsWith(receiptPrefix.pathname) ||
+      url.pathname.length <= receiptPrefix.pathname.length
+    ) {
+      return undefined;
+    }
+
+    return url.href;
+  }
+
+  if (
+    url.origin !== 'https://linear.app' ||
+    !/^\/n8n\/issue\/[A-Z]+-\d+(?:\/[^\s]*)?$/.test(url.pathname)
+  ) {
+    return undefined;
+  }
+
+  return url.href;
+}
+
+async function readBoundedText(response: Response): Promise<string | null> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+
+  while (true) {
+    const result = await reader.read();
+    if (result.done) break;
+    bytes += result.value.byteLength;
+
+    if (bytes > MAX_RECEIPT_BYTES) {
+      await reader.cancel();
+
+      return null;
+    }
+
+    chunks.push(result.value);
+  }
+
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export interface FeedbackDeliveryOptions {
+  enabled?: boolean;
+  url?: string;
+  token?: string;
+  receiptUrlPrefix?: string;
+  request?: typeof fetch;
+}
+
+/**
+ * Posts bug reports and feature ideas to an n8n feedback webhook (matching Nod's intake pattern).
+ * Accepts either a structured receipt (`{submissionId, status, issueUrl, message}`) or a plain 2xx response.
+ */
+export function createN8nFeedback(
+  options: FeedbackDeliveryOptions,
+): FeedbackDelivery {
+  const request = options.request ?? fetch;
+  const endpoint =
+    options.enabled !== false && options.url
+      ? parseFeedbackUrl(options.url)
+      : undefined;
+
+  const receiptPrefix =
+    endpoint && options.receiptUrlPrefix
+      ? parseFeedbackUrl(options.receiptUrlPrefix)
+      : undefined;
+
+  if (
+    receiptPrefix &&
+    (receiptPrefix.pathname === '/' || !receiptPrefix.pathname.endsWith('/'))
+  ) {
+    throw Object.assign(
+      new Error(
+        'The feedback receipt prefix must name an issue collection ending in /.',
+      ),
+      {code: 'FEEDBACK_RECEIPT_PREFIX_INVALID'},
+    );
+  }
+
+  async function submit(envelope: FeedbackEnvelope): Promise<FeedbackReceipt> {
+    const unknown: FeedbackReceipt = {
+      submissionId: envelope.submissionId,
+      status: 'unknown',
+    };
+
+    if (!endpoint) {
+      return {
+        submissionId: envelope.submissionId,
+        status: 'rejected',
+        message: 'Feedback delivery is disabled.',
+      };
+    }
+
+    try {
+      const response = await request(endpoint, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'content-type': 'application/json',
+          ...(options.token ? {'x-loop-feedback-token': options.token} : {}),
+        },
+        body: JSON.stringify(envelope),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      if (
+        Number.isInteger(response.status) &&
+        response.status >= 100 &&
+        response.status <= 599
+      ) {
+        unknown.httpStatus = response.status;
+      }
+
+      if (response.status === 429) {
+        return {
+          submissionId: envelope.submissionId,
+          status: 'rejected',
+          reason: 'rate_limited',
+          message: 'Please try again in a minute.',
+          httpStatus: response.status,
+        };
+      }
+
+      if (!response.ok && response.status !== 400) return unknown;
+
+      const text = await readBoundedText(response);
+      if (text === null) return unknown;
+
+      const trimmed = text.trim();
+
+      if (!trimmed) {
+        return response.ok
+          ? {
+              submissionId: envelope.submissionId,
+              status: 'submitted',
+              httpStatus: response.status,
+            }
+          : unknown;
+      }
+
+      let parsed: Record<string, unknown>;
+
+      try {
+        const raw = JSON.parse(trimmed) as unknown;
+
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          return response.ok
+            ? {
+                submissionId: envelope.submissionId,
+                status: 'submitted',
+                httpStatus: response.status,
+              }
+            : unknown;
+        }
+
+        parsed = raw as Record<string, unknown>;
+      } catch {
+        return response.ok
+          ? {
+              submissionId: envelope.submissionId,
+              status: 'submitted',
+              httpStatus: response.status,
+            }
+          : unknown;
+      }
+
+      const message =
+        typeof parsed.message === 'string' && parsed.message.length <= 1000
+          ? parsed.message.trim() || undefined
+          : undefined;
+
+      // Structured receipt (matching Nod's n8n workflow response).
+      if (typeof parsed.status === 'string') {
+        const status = parsed.status;
+
+        if (
+          !['submitted', 'partial', 'unknown', 'rejected'].includes(status) ||
+          (parsed.submissionId !== undefined &&
+            parsed.submissionId !== envelope.submissionId) ||
+          (!response.ok && status !== 'rejected')
+        ) {
+          return unknown;
+        }
+
+        const issueUrl = validateIssueUrl(parsed.issueUrl, receiptPrefix);
+
+        return {
+          submissionId: envelope.submissionId,
+          status: status as FeedbackReceipt['status'],
+          ...(unknown.httpStatus && {httpStatus: unknown.httpStatus}),
+          ...(issueUrl && {issueUrl}),
+          ...(message && {message}),
+        };
+      }
+
+      if (!response.ok) return unknown;
+
+      const issueUrl = validateIssueUrl(parsed.issueUrl, receiptPrefix);
+
+      return {
+        submissionId: envelope.submissionId,
+        status: 'submitted',
+        httpStatus: response.status,
+        ...(issueUrl && {issueUrl}),
+        ...(message && {message}),
+      };
+    } catch {
+      return unknown;
+    }
+  }
+
+  return {
+    configured: Boolean(endpoint),
+    submit,
+  };
+}
+
+/** Creates feedback delivery from environment variables, defaulting to n8n's internal Loop webhook. */
+export function createFeedbackDelivery(
+  env: Record<string, string | undefined> = process.env,
+  request?: typeof fetch,
+): FeedbackDelivery {
+  const feedbackUrl = env.LOOP_FEEDBACK_URL ?? DEFAULT_FEEDBACK_URL;
+  const feedbackEnabled = env.LOOP_FEEDBACK_ENABLED !== 'false';
+
+  return createN8nFeedback({
+    enabled: feedbackEnabled,
+    url: feedbackUrl,
+    token: env.LOOP_FEEDBACK_TOKEN,
+    receiptUrlPrefix:
+      feedbackUrl === DEFAULT_FEEDBACK_URL
+        ? undefined
+        : env.LOOP_FEEDBACK_RECEIPT_URL_PREFIX,
+    request,
+  });
+}

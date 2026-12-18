@@ -306,6 +306,7 @@ export const invokeChannels = {
   voiceRealtimeConnect: 'voice:realtime-connect',
   voiceMicStatus: 'voice:mic-status',
   voiceRequestMicPermission: 'voice:request-mic-permission',
+  submitFeedback: 'feedback:submit',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
