@@ -22,7 +22,7 @@ export interface RecallEvidenceOptions extends MemorySqlOptions {
 const DEFAULT_MAX_CHARS = 18_000;
 const MAX_QUERIES = 5;
 const MAX_EXCERPT_CHARS = 1_100;
-const FETCH_BODY_CHARS = 6_000;
+const FETCH_BODY_CHARS = 32_000;
 
 const STOP_WORDS = new Set([
   'the',
@@ -190,7 +190,19 @@ export function selectDiverseEvents<
     return primary.slice(0, limit);
   }
 
-  return [...primary, ...overflow.slice(0, limit - primary.length)];
+  const combined = [...primary, ...overflow.slice(0, limit - primary.length)];
+
+  if (intent === 'timeline') {
+    combined.sort(
+      (a, b) => a.occurred_at - b.occurred_at || (a.seq ?? 0) - (b.seq ?? 0),
+    );
+  } else if (intent === 'update_check') {
+    combined.sort(
+      (a, b) => b.occurred_at - a.occurred_at || (b.seq ?? 0) - (a.seq ?? 0),
+    );
+  }
+
+  return combined;
 }
 
 function sqlQuote(value: string): string {
@@ -264,13 +276,33 @@ export async function compileRecallEvidence(
   const untilSql = untilMs !== null ? String(untilMs) : 'null';
 
   // Run all lexical queries, active memories lookup, and optional session summaries in parallel.
-  const eventPromises = queries.map(q =>
-    runMemorySql(
+  // For `update_check`, order strictly by `occurred_at desc` before the SQL limit so older strong
+  // matches cannot push out a newer reversal; fall back to `search_events` (with OR fallback) if 0 rows.
+  const eventPromises = queries.map(async q => {
+    if (input.intent === 'update_check') {
+      const recent = await runMemorySql(
+        opts,
+        `select id, source_type, container_id, turn_num, seq, role, title, left(body, ${FETCH_BODY_CHARS}) as body, occurred_at, occurred_iso
+         from events
+         where search_tsv @@ websearch_to_tsquery('english', ${sqlQuote(q)})
+           ${input.sourceType ? `and source_type = ${sourceSql}` : ''}
+           ${sinceMs !== null ? `and occurred_at >= ${sinceMs}` : ''}
+           ${untilMs !== null ? `and occurred_at <= ${untilMs}` : ''}
+         order by occurred_at desc, seq desc
+         limit ${perQueryLimit}`,
+      ).catch(() => ({rows: [] as Record<string, unknown>[]}));
+
+      if (recent.rows.length > 0) return {query: q, rows: recent.rows};
+    }
+
+    const res = await runMemorySql(
       opts,
       `select id, source_type, container_id, turn_num, seq, role, title, left(body, ${FETCH_BODY_CHARS}) as body, occurred_at, occurred_iso
        from search_events(${sqlQuote(q)}, ${sourceSql}, ${sinceSql}, ${untilSql}, ${perQueryLimit})`,
-    ).then(res => ({query: q, rows: res.rows})),
-  );
+    );
+
+    return {query: q, rows: res.rows};
+  });
 
   const memoryQuery =
     queries.length > 0
@@ -401,7 +433,7 @@ export async function compileRecallEvidence(
     );
   }
 
-  const targetLimit = Math.min(30, Math.max(10, input.limit ?? 18));
+  const targetLimit = Math.min(30, Math.max(5, input.limit ?? 18));
   const topEvents = selectDiverseEvents(merged, targetLimit, input.intent);
 
   // Optional 1-hop context expansion for top 3 thread hits (±1 turn window)
@@ -443,16 +475,20 @@ export async function compileRecallEvidence(
   }
 
   // Render compact, citation-rich evidence pack within maxChars.
+  // Reserve a guaranteed share for Matching Events when hits exist so Session Summaries
+  // cannot starve out the event matches.
   const sections: string[] = [];
   let usedChars = 0;
 
-  const pushSection = (text: string) => {
-    if (usedChars + text.length > maxChars) {
-      const remaining = maxChars - usedChars;
+  const pushSection = (text: string, sectionCap?: number) => {
+    const remaining = maxChars - usedChars;
+    const cap =
+      sectionCap !== undefined ? Math.min(remaining, sectionCap) : remaining;
 
-      if (remaining > 120) {
-        sections.push(`${text.slice(0, remaining - 20)}\n... (budget capped)`);
-        usedChars = maxChars;
+    if (text.length > cap) {
+      if (cap > 120) {
+        sections.push(`${text.slice(0, cap - 20)}\n... (budget capped)`);
+        usedChars += cap;
       }
 
       return false;
@@ -464,6 +500,12 @@ export async function compileRecallEvidence(
     return true;
   };
 
+  const hasEvents = topEvents.length > 0;
+  const memCap = hasEvents ? Math.floor(maxChars * 0.25) : undefined;
+  const summaryCap = hasEvents
+    ? Math.floor(maxChars * (input.intent === 'summary' ? 0.4 : 0.3))
+    : undefined;
+
   if (memResult.rows.length > 0) {
     const memLines = memResult.rows.map(
       r => `- [${r.occurred_iso ?? 'n/a'} | ${r.topic}] ${r.text}`,
@@ -471,6 +513,7 @@ export async function compileRecallEvidence(
 
     pushSection(
       `## Curated Memories (${memResult.rows.length})\n${memLines.join('\n')}`,
+      memCap,
     );
   }
 
@@ -482,6 +525,7 @@ export async function compileRecallEvidence(
 
     pushSection(
       `## Session Summaries (${summaryResult.rows.length})\n${sumLines.join('\n')}`,
+      summaryCap,
     );
   } else if (threadIndexRows.length > 0) {
     const idxLines = threadIndexRows.map(
@@ -491,6 +535,7 @@ export async function compileRecallEvidence(
 
     pushSection(
       `## Chronological Thread Index (${threadIndexRows.length})\n${idxLines.join('\n')}`,
+      summaryCap,
     );
   }
 

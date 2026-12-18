@@ -16,6 +16,7 @@ describe('extractQueryCenteredExcerpt', () => {
     const filler = 'Introductory discussion about project planning. '.repeat(
       40,
     );
+
     const target =
       'Pricing table: AWS EC2 is $0.11/hour and for 500 instances the hourly fleet cost is $55.00.';
 
@@ -32,14 +33,17 @@ describe('extractQueryCenteredExcerpt', () => {
       excerpt.length <= 620,
       `expected <= 620 chars, got ${excerpt.length}`,
     );
+
     assert.ok(
       excerpt.includes('$0.11/hour'),
       'should preserve late pricing figure',
     );
+
     assert.ok(
       excerpt.includes('500 instances'),
       'should preserve instance count',
     );
+
     assert.ok(excerpt.includes('…'), 'should indicate elided middle');
   });
 });
@@ -87,6 +91,37 @@ describe('selectDiverseEvents', () => {
         r => r.container_id === 'session-9' || r.container_id === 'session-10',
       ),
       'should include mid-timeline session',
+    );
+  });
+
+  it('preserves chronological order for timeline when overflow rows are included', () => {
+    const rows = [
+      mkRow('a1', 't1', 100),
+      mkRow('a2', 't1', 200),
+      mkRow('a3', 't1', 300),
+      mkRow('b1', 't2', 400),
+    ];
+
+    const selected = selectDiverseEvents(rows, 4, 'timeline');
+    assert.deepEqual(
+      selected.map(r => r.occurred_at),
+      [100, 200, 300, 400],
+    );
+  });
+
+  it('preserves newest-first order for update_check when overflow rows are included', () => {
+    const rows = [
+      mkRow('a1', 't1', 500),
+      mkRow('a2', 't1', 400),
+      mkRow('a3', 't1', 300),
+      mkRow('a4', 't1', 200),
+      mkRow('b1', 't2', 100),
+    ];
+
+    const selected = selectDiverseEvents(rows, 5, 'update_check');
+    assert.deepEqual(
+      selected.map(r => r.occurred_at),
+      [500, 400, 300, 200, 100],
     );
   });
 });
