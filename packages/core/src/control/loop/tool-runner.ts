@@ -304,9 +304,6 @@ export class ToolRunner {
           subject: s.subject,
           status: s.status,
           ...(s.exitCode !== undefined ? {exitCode: s.exitCode} : {}),
-          ...(s.status === 'error' && s.output
-            ? {output: s.output.slice(0, 300)}
-            : {}),
         }));
 
       if (isReadOnly || ledgerSteps?.length) {

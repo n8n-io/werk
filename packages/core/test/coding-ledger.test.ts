@@ -367,5 +367,10 @@ describe('coding-ledger deterministic reducer', () => {
         ['pnpm lint', 'fail', 2],
       ],
     );
+
+    // Raw intermediate command output from scriptSteps must never be copied into the ledger.
+    const rendered = renderCodingLedger(ledger) ?? '';
+    assert.match(rendered, /pnpm lint.*FAIL \(exit 2\)/);
+    assert.doesNotMatch(rendered, /unused var/);
   });
 });

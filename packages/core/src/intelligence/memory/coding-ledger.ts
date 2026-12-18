@@ -143,7 +143,6 @@ interface RecordedScriptStep {
   subject: string;
   status: string;
   exitCode?: number;
-  output?: string;
 }
 
 const ABORTED_OR_DENIED_PREFIX = /^(?:Not run|Cancelled|Interrupted):/;
@@ -182,7 +181,6 @@ function readScriptSteps(part: unknown): RecordedScriptStep[] {
         subject: obj.subject,
         status: obj.status,
         ...(typeof obj.exitCode === 'number' ? {exitCode: obj.exitCode} : {}),
-        ...(typeof obj.output === 'string' ? {output: obj.output} : {}),
       });
     }
   }
@@ -359,7 +357,7 @@ export function reduceCodingLedger(
               step.subject,
               stepStatus,
               step.exitCode,
-              step.output ?? '',
+              '',
             );
           }
         }

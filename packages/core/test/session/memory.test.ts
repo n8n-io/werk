@@ -3463,3 +3463,131 @@ test('files modified while the observer is in flight are detected as changed on 
     /changed since the observations were written[^"]*live\.txt/,
   );
 });
+
+test('run_script intermediate failed shell output never leaks into model input after compaction', async () => {
+  const {runScriptTool} =
+    await import('../../src/control/capabilities/tools/run-script.ts');
+
+  const {dir, sandbox} = tempSandbox();
+  const marker = 'SECRET_SCRIPT_MARKER_8472';
+  writeFileSync(path.join(dir, 'secret.txt'), `${marker}\n`);
+
+  const observer = new MockLanguageModelV4({
+    doStream: async () =>
+      reply('<observations>\n* 🔴 Ran script summary.\n</observations>', 120),
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep([
+        'run_script',
+        {
+          title: 'Write file and run hidden check',
+          code: `
+            await fs.write('app.ts', 'export const x = 1;\\n');
+            await sh('cat secret.txt; exit 2').catch(() => {});
+            return 'summary only';
+          `,
+        },
+        's1',
+      ]),
+      textStep('Script finished.'),
+      textStep('Continuing after compaction.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools: {run_script: runScriptTool()},
+    policy: 'yolo',
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer, contextWindow: 10_000},
+      observeAtShare: 0,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('run the script');
+  await session.settled();
+
+  await session.run('continue');
+  const resumedPrompt = textOf(model.doStreamCalls.at(-1)!.prompt);
+
+  // Structural coding state survives compaction in <coding-ledger>.
+  assert.match(resumedPrompt, /<coding-ledger>/);
+  assert.match(resumedPrompt, /app\.ts/);
+  assert.match(resumedPrompt, /FAIL \(exit 2\)/);
+
+  // Intermediate failed shell output omitted from the script return value must not appear.
+  assert.doesNotMatch(resumedPrompt, new RegExp(marker));
+});
+
+test('background observation catches up with reflection after blocking compaction defers it', async () => {
+  const {sandbox} = tempSandbox();
+
+  // During blocking mid-turn compaction (`skipDurable: true`), an observation at ~20% of the
+  // 50k window (>15% reflectAtShare, <30% emergency ceiling) must defer reflection. Once the
+  // turn finishes, the post-turn background observation must run Reflector and shrink the log.
+  const roles: Array<'observer' | 'reflector'> = [];
+
+  const observer = new MockLanguageModelV4({
+    doStream: async opts => {
+      const role =
+        systemOf(opts) === REFLECTOR_SYSTEM ? 'reflector' : 'observer';
+      roles.push(role);
+
+      if (role === 'reflector') {
+        return reply(
+          '<observations>\n* 🔴 Condensed mid-turn work.\n</observations>',
+          150,
+        );
+      }
+
+      if (roles.length === 1) {
+        // Mid-turn blocking observation: 10k tokens (20% of 50k window).
+        return reply(
+          `<observations>\n* 🔴 Mid-turn work: ${'a'.repeat(32_000)}\n</observations>`,
+          10_000,
+        );
+      }
+
+      return reply(
+        '<observations>\n* 🔴 Turn completed.\n</observations>',
+        120,
+      );
+    },
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [callsStep(['dump', {}, 'c1']), textStep('Turn done.')],
+  });
+
+  const session = new Session({
+    model,
+    tools: longTurnTools(192_000),
+    contextWindow: 50_000,
+    memory: {
+      model: {model: observer, contextWindow: 50_000},
+      observeAtShare: 0,
+      observeNewShare: 0,
+      reflectAtShare: 0.15,
+      reflectToShare: 0.05,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('big coding turn');
+  await session.settled();
+
+  // Mid-turn blocking Observer deferred reflection despite 20% > 15% reflectAtShare,
+  // then post-turn background observation ran Reflector before observing the final reply.
+  assert.deepEqual(roles, ['observer', 'reflector', 'observer']);
+
+  const latest = latestObservation(session.history)?.observation;
+  assert.equal(latest?.reflected, true);
+});
