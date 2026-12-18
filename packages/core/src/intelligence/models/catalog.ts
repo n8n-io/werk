@@ -7,6 +7,8 @@ import snapshot from './catalog-snapshot.json' with {type: 'json'};
 
 export type {AdapterId};
 
+export const OPENCODE_GO_PROVIDER_ID = 'opencode-go';
+
 /** Maps a models.dev `npm` package to the adapter that speaks to it. */
 const ADAPTER_BY_NPM: Record<string, AdapterId> = {
   '@ai-sdk/anthropic': 'anthropic',

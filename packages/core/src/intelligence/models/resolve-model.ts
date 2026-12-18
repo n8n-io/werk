@@ -10,6 +10,7 @@ import {
 import {validEffort} from './catalog.ts';
 import type {ModelUse} from './harness/harness.ts';
 import {modelHarnessFor} from './harness/registry.ts';
+import {providerHeadersFor} from './headers.ts';
 import {
   effectiveContextWindow,
   findApiKey,
@@ -79,7 +80,10 @@ export function resolveModel(
 
   const combinedHeaders: Record<string, string> = {
     ...modeHeaders,
-    ...(isBifrost && found.key ? {'x-bf-vk': found.key} : {}),
+    ...providerHeadersFor(effectiveConfig.providerId, {
+      apiKey: found.key,
+      tags,
+    }),
   };
 
   const headers =
