@@ -98,6 +98,8 @@ interface StoredCredential {
   gatewayModelIds?: string[];
   /** Models offered by a Claude subscription from the last successful CLI discovery. */
   subscriptionModelIds?: string[];
+  /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
+  adoptedModelBindings?: Record<string, string | null>;
   /** The last connection check of this key and endpoint; dropped when either changes. */
   check?: {ok: boolean; message?: string};
 }
@@ -1105,6 +1107,8 @@ export class SettingsStore {
     this.data.credentials.push(credential);
     this.setCredentialKey(credential.id, this.encrypt(input.secretJson));
 
+    const adopted: Record<string, string | null> = {};
+
     for (const m of this.data.models) {
       if (
         m.source === 'catalog' &&
@@ -1112,8 +1116,13 @@ export class SettingsStore {
         m.adapter === credential.adapter &&
         (!m.credentialId || !this.credentialHasAuth(m.credentialId))
       ) {
+        adopted[m.id] = m.credentialId ?? null;
         m.credentialId = credential.id;
       }
+    }
+
+    if (Object.keys(adopted).length > 0) {
+      credential.adoptedModelBindings = adopted;
     }
 
     this.save();
@@ -1452,12 +1461,31 @@ export class SettingsStore {
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
     this.setCredentialKey(id, undefined);
 
+    const adopted = credential.adoptedModelBindings;
+    const remainingCredIds = new Set(this.data.credentials.map(c => c.id));
+
     if (keepModels) {
-      for (const m of this.data.models)
-        if (m.credentialId === id) delete m.credentialId;
+      for (const m of this.data.models) {
+        if (m.credentialId !== id) continue;
+
+        const prev =
+          adopted && Object.hasOwn(adopted, m.id) ? adopted[m.id] : null;
+
+        if (prev && remainingCredIds.has(prev)) m.credentialId = prev;
+        else delete m.credentialId;
+      }
     } else {
       this.data.models = this.data.models.filter(m => {
         if (m.credentialId !== id) return true;
+
+        if (adopted && Object.hasOwn(adopted, m.id)) {
+          const prev = adopted[m.id];
+          if (prev && remainingCredIds.has(prev)) m.credentialId = prev;
+          else delete m.credentialId;
+
+          return true;
+        }
+
         removed.add(m.id);
 
         return false;

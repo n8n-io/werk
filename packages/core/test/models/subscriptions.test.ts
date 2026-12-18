@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import {createHash, generateKeyPairSync, sign as signData} from 'node:crypto';
-import {chmodSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -15,6 +22,7 @@ import {
   claudeChildEnv,
   claudeCliRefresh,
   claudePickerModels,
+  claudeSignIn,
   createChatGptFetch,
   createClaudeCodeFetch,
   discoverClaudeSubscriptionModels,
@@ -719,7 +727,7 @@ function createFakeClaudeScript(dir: string): string {
 const readline = require('node:readline');
 const args = process.argv.slice(2);
 if (args.includes('--version')) {
-  console.log('2.1.120 (Claude Code)');
+  console.log('9.9.9 (Claude Code)');
   process.exit(0);
 }
 if (args[0] === 'auth' && args[1] === 'status') {
@@ -1397,6 +1405,296 @@ test('createClaudeCodeFetch remaps forced tool_choice and maps Anthropic SSE err
     );
   } finally {
     upstream.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('claudeSignIn cancels an in-flight interactive login and terminates the child process', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-signin-cancel-'));
+  const scriptPath = join(dir, 'fake-claude.mjs');
+  const pidFile = join(dir, 'login.pid');
+
+  writeFileSync(
+    scriptPath,
+    `#!/usr/bin/env node
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+if (args.includes('--version')) {
+  console.log('9.9.9 (Claude Code)');
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({loggedIn: false}));
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'login') {
+  fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), 'utf8');
+  setInterval(() => {}, 1000);
+}
+`,
+    'utf8',
+  );
+
+  chmodSync(scriptPath, 0o755);
+
+  try {
+    // Pre-aborted signal rejects immediately without spawning login.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await assert.rejects(
+      () => claudeSignIn({signal: preAborted.signal, command: scriptPath}),
+      /canceled/i,
+    );
+
+    assert.equal(existsSync(pidFile), false);
+
+    // Aborting while interactive `auth login` is running rejects and kills the child.
+    const controller = new AbortController();
+    const pending = claudeSignIn({
+      signal: controller.signal,
+      command: scriptPath,
+    });
+
+    const deadline = Date.now() + 5_000;
+
+    while (!existsSync(pidFile) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+
+    assert.equal(existsSync(pidFile), true, 'expected auth login to spawn');
+    const childPid = Number(readFileSync(pidFile, 'utf8').trim());
+    assert.ok(Number.isInteger(childPid) && childPid > 0);
+
+    controller.abort();
+    await assert.rejects(() => pending, /canceled/i);
+
+    let alive = true;
+    const killDeadline = Date.now() + 3_000;
+
+    while (alive && Date.now() < killDeadline) {
+      try {
+        process.kill(childPid, 0);
+        await new Promise(resolve => setTimeout(resolve, 20));
+      } catch {
+        alive = false;
+      }
+    }
+
+    assert.equal(alive, false, 'expected canceled login child to be killed');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('createClaudeCodeFetch allows one 401 authentication_error retry and rejects further retries', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-auth-retry-'));
+  const scriptPath = join(dir, 'claude');
+  const thirdResultFile = join(dir, 'third-result.json');
+
+  writeFileSync(
+    scriptPath,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const readline = require('node:readline');
+const args = process.argv.slice(2);
+if (args.includes('--version')) {
+  console.log('9.9.9 (Claude Code)');
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({loggedIn: true, authMethod: 'claude.ai', email: 'user@example.com', subscriptionType: 'max'}));
+  process.exit(0);
+}
+const baseUrl = process.env.ANTHROPIC_BASE_URL;
+const rl = readline.createInterface({input: process.stdin});
+const frames = [];
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const frame = JSON.parse(line);
+  frames.push(frame);
+  if (frame.type === 'user' && frame.shouldQuery === false) {
+    process.stdout.write(JSON.stringify({type: 'result', num_turns: 0}) + '\\n');
+  }
+});
+rl.on('close', async () => {
+  const payload = JSON.stringify({
+    model: 'claude-sonnet-4-6',
+    max_tokens: 64,
+    stream: true,
+    messages: [{role: 'user', content: 'hi'}],
+  });
+  let res = await fetch(baseUrl + '/v1/messages', {
+    method: 'POST',
+    headers: {'content-type': 'application/json', authorization: 'Bearer attempt-1'},
+    body: payload,
+  });
+  await res.text();
+  if (res.status === 401) {
+    res = await fetch(baseUrl + '/v1/messages', {
+      method: 'POST',
+      headers: {'content-type': 'application/json', authorization: 'Bearer attempt-2'},
+      body: payload,
+    });
+    await res.text();
+    if (res.status === 401) {
+      const third = await fetch(baseUrl + '/v1/messages', {
+        method: 'POST',
+        headers: {'content-type': 'application/json', authorization: 'Bearer attempt-3'},
+        body: payload,
+      });
+      const thirdBody = await third.text();
+      fs.writeFileSync(${JSON.stringify(thirdResultFile)}, JSON.stringify({status: third.status, body: thirdBody}), 'utf8');
+    }
+  }
+  if (res.status === 200) {
+    process.stdout.write(JSON.stringify({type: 'stream_event', event: {type: 'message_stop'}}) + '\\n');
+  }
+  process.exit(res.status === 200 ? 0 : 1);
+});
+`,
+    'utf8',
+  );
+
+  chmodSync(scriptPath, 0o755);
+
+  let mode: 'recover' | 'double-401' = 'recover';
+  const seenAuths: Array<string | null> = [];
+
+  const server = createServer(async (req, res) => {
+    for await (const chunk of req) {
+      void chunk;
+    }
+
+    const auth = req.headers.authorization ?? null;
+    seenAuths.push(auth);
+
+    if (mode === 'double-401' || auth === 'Bearer attempt-1') {
+      res.writeHead(401, {'content-type': 'application/json'});
+      res.end(
+        JSON.stringify({
+          type: 'error',
+          error: {type: 'authentication_error', message: 'token expired'},
+        }),
+      );
+
+      return;
+    }
+
+    res.writeHead(200, {'content-type': 'text/event-stream'});
+    res.write(
+      `event: message_start\ndata: ${JSON.stringify({
+        type: 'message_start',
+        message: {
+          id: 'msg_retry_ok',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-sonnet-4-6',
+          content: [],
+          stop_reason: null,
+          usage: {input_tokens: 5, output_tokens: 1},
+        },
+      })}\n\n`,
+    );
+
+    res.write(
+      `event: content_block_start\ndata: ${JSON.stringify({
+        type: 'content_block_start',
+        index: 0,
+        content_block: {type: 'text', text: ''},
+      })}\n\n`,
+    );
+
+    res.write(
+      `event: content_block_delta\ndata: ${JSON.stringify({
+        type: 'content_block_delta',
+        index: 0,
+        delta: {type: 'text_delta', text: 'recovered'},
+      })}\n\n`,
+    );
+
+    res.write(
+      `event: message_delta\ndata: ${JSON.stringify({
+        type: 'message_delta',
+        delta: {stop_reason: 'end_turn'},
+        usage: {output_tokens: 3},
+      })}\n\n`,
+    );
+
+    res.write(
+      `event: message_stop\ndata: ${JSON.stringify({type: 'message_stop'})}\n\n`,
+    );
+
+    res.end();
+  });
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const upstream = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const claudeFetch = createClaudeCodeFetch({
+      command: scriptPath,
+      upstream,
+      startTimeoutMs: 10_000,
+    });
+
+    // 1. Single 401 authentication_error is retried once and succeeds.
+    mode = 'recover';
+    const recovered = await claudeFetch(
+      'https://api.anthropic.com/v1/messages',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-6',
+          max_tokens: 64,
+          messages: [{role: 'user', content: 'hi'}],
+        }),
+      },
+    );
+
+    assert.equal(recovered.status, 200);
+    const body = (await recovered.json()) as {
+      id: string;
+      content: Array<{text?: string}>;
+    };
+
+    assert.equal(body.id, 'msg_retry_ok');
+    assert.equal(body.content[0]?.text, 'recovered');
+    assert.deepEqual(seenAuths, ['Bearer attempt-1', 'Bearer attempt-2']);
+
+    // 2. A second 401 settles the caller with 401 and blocks any 3rd attempt at the relay.
+    seenAuths.length = 0;
+    mode = 'double-401';
+    const failed = await claudeFetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-6',
+        max_tokens: 64,
+        messages: [{role: 'user', content: 'hi'}],
+      }),
+    });
+
+    assert.equal(failed.status, 401);
+    assert.deepEqual(seenAuths, ['Bearer attempt-1', 'Bearer attempt-2']);
+
+    const deadline = Date.now() + 2_000;
+
+    while (!existsSync(thirdResultFile) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+
+    if (existsSync(thirdResultFile)) {
+      const third = JSON.parse(readFileSync(thirdResultFile, 'utf8')) as {
+        status: number;
+        body: string;
+      };
+
+      assert.equal(third.status, 400);
+      assert.match(third.body, /LOOP_CLAUDE_ADMISSION_CONSUMED/);
+    }
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
     rmSync(dir, {recursive: true, force: true});
   }
 });

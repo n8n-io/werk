@@ -676,16 +676,15 @@ async function verifyAccountIdentity(
 export async function claudeSignIn(input: {
   signal: AbortSignal;
   previous?: ClaudeCliAuth;
+  command?: string;
 }): Promise<ClaudeCliAuth> {
   if (input.signal.aborted) {
     throw new Error('Claude sign-in was canceled.');
   }
 
-  const command = await resolveClaudeCliAsync(
-    process.env,
-    process.platform,
-    input.signal,
-  );
+  const command =
+    input.command ??
+    (await resolveClaudeCliAsync(process.env, process.platform, input.signal));
 
   if (input.signal.aborted) {
     throw new Error('Claude sign-in was canceled.');

@@ -1992,3 +1992,107 @@ test('SettingsStore guards stale Claude refresh metadata, missing ChatGPT secret
     rmSync(tmp, {recursive: true, force: true});
   }
 });
+
+test('disconnecting a subscription restores adopted catalog models, settings, selections, and favorites', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-adopt-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+
+    // Pre-existing unusable Anthropic credential bound to a catalog model with saved preferences and selections.
+    const oldCredId = store.addCredential(
+      {name: 'Old Anthropic', providerId: 'anthropic', apiKey: 'sk-old'},
+      providers,
+    );
+
+    const [adoptedId] = store.addModels(
+      [
+        {
+          kind: 'catalog',
+          providerId: 'anthropic',
+          modelId: 'claude-sonnet-5-5',
+          credentialId: oldCredId,
+        },
+      ],
+      catalog,
+    );
+
+    assert.ok(adoptedId);
+    store.updateModel(adoptedId, {effort: 'high'});
+    store.update({
+      defaultModelId: adoptedId,
+      favoriteModels: [{modelId: adoptedId, effort: 'high'}],
+    });
+
+    await store.flush();
+
+    // Clear auth.json so oldCredId has no usable auth (simulating an expired/unusable credential).
+    writeFileSync(
+      path.join(tmp, 'auth.json'),
+      JSON.stringify({version: 1, credentials: {}}),
+    );
+
+    const reopened = await SettingsStore.open(testEnv(tmp));
+    assert.equal(reopened.model(adoptedId)?.credentialId, oldCredId);
+
+    // Connect a Claude subscription; it adopts the pre-existing catalog model.
+    const claudeId = reopened.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'claude@example.com',
+      accountPlan: 'max',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc_adopt',
+        email: 'claude@example.com',
+        plan: 'max',
+      }),
+    });
+
+    assert.equal(reopened.model(adoptedId)?.credentialId, claudeId);
+    assert.equal(
+      reopened.connection(adoptedId)?.keys.subscription?.kind,
+      'claude-cli',
+    );
+
+    // Also add a custom model created specifically for the subscription.
+    const [subCustomId] = reopened.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Sub Custom',
+          modelId: 'claude-sonnet-4-6',
+          credentialId: claudeId,
+          contextWindow: 200_000,
+          reasoning: [],
+        },
+      ],
+      catalog,
+    );
+
+    assert.ok(subCustomId);
+
+    // Persist and reopen to verify adoptedModelBindings survives restart.
+    await reopened.flush();
+    const afterRestart = await SettingsStore.open(testEnv(tmp));
+
+    // Disconnect via default removeCredential(id) (keepModels = false).
+    afterRestart.removeCredential(claudeId);
+
+    // Adopted pre-existing catalog model, its original binding, settings, selection, and favorite are restored.
+    const restored = afterRestart.model(adoptedId);
+    assert.ok(restored);
+    assert.equal(restored.credentialId, oldCredId);
+    assert.equal(restored.effort, 'high');
+    assert.equal(afterRestart.defaultModelId, adoptedId);
+    assert.deepEqual(afterRestart.favoriteModels, [
+      {modelId: adoptedId, effort: 'high'},
+    ]);
+
+    // Models created for the subscription itself are still removed.
+    assert.equal(afterRestart.model(subCustomId), undefined);
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
