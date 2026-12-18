@@ -2097,6 +2097,92 @@ test('disconnecting a subscription restores adopted catalog models, settings, se
   }
 });
 
+test('removing overlapping subscriptions out of order restores the remaining API key credential', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-overlap-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    store.setCatalog(catalog);
+
+    // 1. Save Anthropic API key K, with one saved catalog model and other virtual catalog models.
+    const apiKeyId = store.addCredential(
+      {
+        providerId: 'anthropic',
+        name: 'Anthropic Key',
+        apiKey: 'sk-ant-api03-key',
+      },
+      Object.values(catalog),
+    );
+
+    const [savedCatalogId] = store.addModels(
+      [
+        {
+          kind: 'catalog',
+          providerId: 'anthropic',
+          modelId: 'claude-sonnet-4-6',
+          credentialId: apiKeyId,
+        },
+      ],
+      catalog,
+    );
+
+    assert.ok(savedCatalogId);
+    const virtualCatalogId = 'anthropic/claude-opus-4-6';
+
+    // 2. Connect subscription A (adopts saved model from K and creates rows for remaining catalog models).
+    const subA = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'a@example.com',
+      accountPlan: 'max',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acct-a',
+        email: 'a@example.com',
+        plan: 'max',
+        checkedAt: Date.now(),
+      }),
+    });
+
+    // 3. Connect subscription B (adopts catalog rows from A).
+    const subB = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'b@example.com',
+      accountPlan: 'pro',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acct-b',
+        email: 'b@example.com',
+        plan: 'pro',
+        checkedAt: Date.now(),
+      }),
+    });
+
+    assert.equal(store.model(savedCatalogId)?.credentialId, subB);
+    assert.equal(store.model(virtualCatalogId)?.credentialId, subB);
+
+    // 4. Remove A first, then remove B.
+    store.removeCredential(subA);
+    store.removeCredential(subB);
+
+    // Saved model restores its binding to K; virtual model is not left as an unbound row shadowing K.
+    assert.equal(store.model(savedCatalogId)?.credentialId, apiKeyId);
+    assert.equal(
+      store.connection(savedCatalogId)?.keys.model,
+      'sk-ant-api03-key',
+    );
+
+    assert.equal(
+      store.connection(virtualCatalogId)?.keys.model,
+      'sk-ant-api03-key',
+    );
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
 test('SettingsStore rejects corrupted ChatGPT subscription JSON in credentialHasAuth', async () => {
   const {SettingsStore, catalog} = await load();
   const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-chatgpt-corrupt-'));

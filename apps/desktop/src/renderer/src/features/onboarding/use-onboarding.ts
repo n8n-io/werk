@@ -323,6 +323,7 @@ export function useOnboarding({
           catalogProviders.some(c => c.id === 'openrouter'))
       ) {
         pickProvider(detected, false);
+        setAuthMode('api-key');
       }
     },
     [resetConnection, provider, catalogProviders, pickProvider],

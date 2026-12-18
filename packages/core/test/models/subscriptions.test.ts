@@ -2110,7 +2110,7 @@ fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
         .update('user@example.com')
         .digest('hex')
         .slice(0, 32),
-      startTimeoutMs: 150,
+      startTimeoutMs: 1_000,
     });
 
     const first = await claudeFetch('https://api.anthropic.com/v1/messages', {

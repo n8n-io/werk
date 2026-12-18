@@ -146,7 +146,11 @@ export function InlineModelConnect({
     setApiKey(value);
     setError(null);
     const detected = providerForKey(value);
-    if (detected) setProviderId(detected);
+
+    if (detected) {
+      setProviderId(detected);
+      setAuthMode('api-key');
+    }
   };
 
   const waitForCheck = async (id: string, attempt: number) => {

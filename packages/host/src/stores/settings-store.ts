@@ -1520,6 +1520,26 @@ export class SettingsStore {
     const adopted = credential.adoptedModelBindings;
     const remainingCredIds = new Set(this.data.credentials.map(c => c.id));
 
+    for (const other of this.data.credentials) {
+      if (!other.adoptedModelBindings) continue;
+
+      for (const [modelId, prev] of Object.entries(
+        other.adoptedModelBindings,
+      )) {
+        if (prev !== id) continue;
+
+        if (adopted && Object.hasOwn(adopted, modelId)) {
+          other.adoptedModelBindings[modelId] = adopted[modelId] ?? null;
+        } else if (credential.authKind) {
+          delete other.adoptedModelBindings[modelId];
+        }
+      }
+
+      if (Object.keys(other.adoptedModelBindings).length === 0) {
+        delete other.adoptedModelBindings;
+      }
+    }
+
     if (keepModels) {
       for (const m of this.data.models) {
         if (m.credentialId !== id) continue;
