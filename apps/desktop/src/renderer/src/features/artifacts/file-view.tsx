@@ -47,7 +47,12 @@ import {host, local as localApi, previewSrc} from '@/lib/host';
 
 import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
 import {ArtifactIcon, IconButton} from './parts';
+import {tabDiffKey, tabDiffs} from './tab-diffs';
 import type {FileTab} from './use-file-tabs';
+
+/** The diff a tab showed last, kept across remounts; none for a tab that isn't a diff. */
+const lastDiff = (key: string | null): FileDiff | null =>
+  key ? (tabDiffs.get(key) ?? null) : null;
 
 const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
 
@@ -126,7 +131,16 @@ export function FileView({
     getDraft(scope, tab.path)?.created ? blankFile(tab.path) : null,
   );
 
-  const [diff, setDiff] = useState<FileDiff | null>(null);
+  // A diff tab mounted again, e.g. back from another project, shows its last diff at once while it reads it again.
+  const diffKey = tab.diff && at ? tabDiffKey(at, tab.id) : null;
+  const [diffEntry, setDiffEntry] = useState<{
+    key: string | null;
+    diff: FileDiff | null;
+  }>(() => ({key: diffKey, diff: lastDiff(diffKey)}));
+
+  // Only this tab's diff in this checkout: the same tab in another thread has its own.
+  const diff = diffEntry.key === diffKey ? diffEntry.diff : lastDiff(diffKey);
+
   const [error, setError] = useState<string | null>(null);
   const review = reviewMenu?.review;
   const [diffLayout, setDiffLayout] = useDiffLayout();
@@ -143,9 +157,9 @@ export function FileView({
   const draft = useDraft(scope, tab.path);
 
   // Read in effects and callbacks without re-subscribing them on every keystroke.
-  const latest = useRef({file, draft});
+  const latest = useRef({file, draft, diff});
   useLayoutEffect(() => {
-    latest.current = {file, draft};
+    latest.current = {file, draft, diff};
   });
 
   // Counts saves: a read begun before the last save may have seen the file before it, so what it got is dropped.
@@ -166,6 +180,8 @@ export function FileView({
       const current = () => live && saved === saves.current;
 
       if (tab.diff && at) {
+        const key = tabDiffKey(at, tab.id);
+
         host.getFileDiff(at, tab.path, tab.diff, tab.base).then(
           d => {
             if (!current()) return;
@@ -173,21 +189,27 @@ export function FileView({
 
             // A binary file has no lines to show or count: a notice stands in, as for a file that can't be shown.
             if (d.binary) {
-              setDiff(null);
+              tabDiffs.set(key, null);
+              setDiffEntry({key, diff: null});
               setError("Binary file changed; there's no text diff to show.");
 
               return;
             }
 
-            // Keep the previous object when the diff hasn't changed so DiffViewer doesn't tear down and rebuild Monaco.
-            setDiff(prev =>
-              prev &&
-              prev.original === d.original &&
-              prev.modified === d.modified &&
-              prev.additions === d.additions &&
-              prev.deletions === d.deletions
-                ? prev
-                : d,
+            // Keep the shown object when the diff hasn't changed so DiffViewer doesn't tear down and rebuild Monaco.
+            const was = latest.current.diff;
+            const next =
+              was &&
+              was.original === d.original &&
+              was.modified === d.modified &&
+              was.additions === d.additions &&
+              was.deletions === d.deletions
+                ? was
+                : d;
+
+            tabDiffs.set(key, next);
+            setDiffEntry(prev =>
+              prev.key === key && prev.diff === next ? prev : {key, diff: next},
             );
 
             setError(null);
@@ -266,7 +288,7 @@ export function FileView({
 
       return stop;
     },
-    [tab.path, tab.diff, tab.base, at, scope],
+    [tab.id, tab.path, tab.diff, tab.base, at, scope],
   );
 
   // Only reload while this tab is active; hidden tabs stay mounted in ThreadTabDeck so skipping them avoids
