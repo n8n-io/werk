@@ -269,6 +269,15 @@ export default async function afterPack(context) {
     }
   }
 
+  // 4. Ensure the `loop` launcher (Resources/bin/loop, electron-builder.yml) is executable before signing.
+  if (
+    ensureExecutable(
+      join(context.appOutDir, appName, 'Contents', 'Resources', 'bin', 'loop'),
+    )
+  ) {
+    chmodCount += 1;
+  }
+
   if (chmodCount > 0) {
     console.log(
       `  • ensured executable permissions on ${chmodCount} bundled binary(ies)`,
