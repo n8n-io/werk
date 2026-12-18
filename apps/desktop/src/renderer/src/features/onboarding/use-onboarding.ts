@@ -1,4 +1,4 @@
-import type {McpCatalogEntry} from '@n8n-loop/protocol';
+import type {McpCatalogEntry, SubscriptionProvider} from '@n8n-loop/protocol';
 import type {ImportScan} from '@n8n-loop/protocol/host-api/imports';
 import type {
   AppSettings,
@@ -99,6 +99,10 @@ export function useOnboarding({
   initialStep?: StepId;
 }) {
   const [provider, setProvider] = useState<ProviderId>('anthropic');
+  const [authMode, setAuthMode] = useState<'subscription' | 'api-key'>(
+    'subscription',
+  );
+
   const [apiKey, setApiKey] = useState('');
   const [localBaseURL, setLocalBaseURL] = useState('http://localhost:11434/v1');
   const [bifrostBaseURL, setBifrostBaseURL] = useState('');
@@ -135,6 +139,8 @@ export function useOnboarding({
   const mountedRef = useRef(true);
   const attemptRef = useRef(0);
   const completedTrackedRef = useRef(false);
+  const activeSignInRef = useRef<SubscriptionProvider | null>(null);
+  const signInCanceledRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -142,6 +148,13 @@ export function useOnboarding({
     return () => {
       mountedRef.current = false;
       attemptRef.current += 1;
+      const active = activeSignInRef.current;
+
+      if (active) {
+        signInCanceledRef.current = true;
+        activeSignInRef.current = null;
+        void local()?.cancelSubscriptionSignIn(active);
+      }
     };
   }, []);
 
@@ -315,6 +328,23 @@ export function useOnboarding({
     [resetConnection, provider, catalogProviders, pickProvider],
   );
 
+  const handleAuthModeChange = useCallback(
+    (next: 'subscription' | 'api-key') => {
+      if (next === authMode) return;
+      resetConnection();
+      setAuthMode(next);
+    },
+    [authMode, resetConnection],
+  );
+
+  const cancelSignIn = useCallback(() => {
+    const active = activeSignInRef.current;
+    if (!active) return;
+    signInCanceledRef.current = true;
+    activeSignInRef.current = null;
+    void local()?.cancelSubscriptionSignIn(active);
+  }, []);
+
   const handleBaseURLChange = useCallback(
     (v: string) => {
       resetConnection();
@@ -427,11 +457,110 @@ export function useOnboarding({
     [onSettings],
   );
 
+  const isSubscriptionProvider =
+    Boolean(local()) && (provider === 'anthropic' || provider === 'openai');
+
+  const useSubscription = isSubscriptionProvider && authMode === 'subscription';
+
   const connect = useCallback(
     () =>
       run(async () => {
         const attempt = ++attemptRef.current;
         const before = new Set(settings.credentials.map(c => c.id));
+
+        if (
+          useSubscription &&
+          (provider === 'anthropic' || provider === 'openai')
+        ) {
+          const desktopApi = local();
+
+          if (!desktopApi) {
+            throw new Error(
+              'Subscription sign-in is only available in the desktop app.',
+            );
+          }
+
+          signInCanceledRef.current = false;
+          activeSignInRef.current = provider;
+          let s: AppSettings;
+
+          try {
+            s = await desktopApi.signInSubscription(provider);
+          } catch (err) {
+            if (signInCanceledRef.current) return;
+            throw err;
+          } finally {
+            if (activeSignInRef.current === provider) {
+              activeSignInRef.current = null;
+            }
+          }
+
+          if (!mountedRef.current || attemptRef.current !== attempt) return;
+          onSettings(s);
+
+          const expectedAuthKind =
+            provider === 'anthropic'
+              ? 'claude-subscription'
+              : 'chatgpt-subscription';
+
+          const credential =
+            s.credentials.find(c => !before.has(c.id)) ??
+            s.credentials.find(c => c.authKind === expectedAuthKind);
+
+          if (!credential) {
+            throw new Error(
+              "The subscription connected, but n8n Loop couldn't find it again. Check Settings → Models.",
+            );
+          }
+
+          setCredentialId(credential.id);
+
+          let models: CatalogModelSummary[] = [];
+
+          if (provider === 'anthropic') {
+            models = await host
+              .discoverCredentialModels(credential.id)
+              .catch(() => []);
+          }
+
+          if (models.length === 0) {
+            models =
+              (await host.getCatalog()).find(p => p.id === provider)?.models ??
+              [];
+          }
+
+          if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+          const pick = defaultModel(provider, models);
+
+          if (!pick) {
+            throw new Error(
+              `No ${providerInfo.name} models are available yet. Add one in Settings → Models.`,
+            );
+          }
+
+          const name = await enableModel(
+            {
+              kind: 'catalog',
+              providerId: provider,
+              modelId: pick.id,
+              credentialId: credential.id,
+            },
+            credential.id,
+          );
+
+          if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+          setConnectedModel(name);
+
+          await new Promise(r => setTimeout(r, 650));
+          if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+          await advanceFrom('connect');
+
+          return;
+        }
+
         let credentialInput: Parameters<typeof host.addCredential>[0];
 
         if (provider === LOCAL) {
@@ -551,6 +680,7 @@ export function useOnboarding({
     [
       run,
       settings.credentials,
+      useSubscription,
       provider,
       baseURL,
       apiKey,
@@ -677,6 +807,9 @@ export function useOnboarding({
     // Connect & Model
     provider,
     providerInfo,
+    authMode,
+    handleAuthModeChange,
+    cancelSignIn,
     apiKey,
     baseURL,
     shownTabs,

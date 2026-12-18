@@ -1095,7 +1095,7 @@ export class SettingsStore {
 
     const credential: StoredCredential = {
       id: randomUUID(),
-      name: defaultName,
+      name: this.uniqueSubscriptionName(defaultName, input.accountEmail),
       providerId: input.providerId,
       adapter: input.providerId,
       authKind: input.authKind,
@@ -1104,17 +1104,31 @@ export class SettingsStore {
       ...(input.accountPlan ? {accountPlan: input.accountPlan} : {}),
     };
 
+    const hasCompetingCredential = this.data.credentials.some(
+      c =>
+        c.providerId === credential.providerId &&
+        c.adapter === credential.adapter &&
+        this.credentialHasAuth(c.id),
+    );
+
     this.data.credentials.push(credential);
     this.setCredentialKey(credential.id, this.encrypt(input.secretJson));
 
     const adopted: Record<string, string | null> = {};
+    const hasAuth = this.credentialHasAuth(credential.id);
+    const supportedModelIds = hasAuth
+      ? new Set(this.catalogIds(credential))
+      : new Set<string>();
 
     for (const m of this.data.models) {
       if (
         m.source === 'catalog' &&
         m.providerId === credential.providerId &&
         m.adapter === credential.adapter &&
-        (!m.credentialId || !this.credentialHasAuth(m.credentialId))
+        m.id === `${m.providerId}/${m.modelId}` &&
+        (hasAuth
+          ? supportedModelIds.size === 0 || supportedModelIds.has(m.modelId)
+          : !m.credentialId || !this.credentialHasAuth(m.credentialId))
       ) {
         adopted[m.id] = m.credentialId ?? null;
         m.credentialId = credential.id;
@@ -1125,9 +1139,48 @@ export class SettingsStore {
       credential.adoptedModelBindings = adopted;
     }
 
+    if (hasAuth && hasCompetingCredential) {
+      for (const modelId of supportedModelIds) {
+        const id = `${credential.providerId}/${modelId}`;
+        if (this.data.models.some(m => m.id === id)) continue;
+        const config = configFromCatalog(
+          this.catalog,
+          credential.providerId,
+          modelId,
+        );
+
+        if (config) {
+          this.data.models.push({...config, credentialId: credential.id});
+        }
+      }
+    }
+
     this.save();
 
     return credential.id;
+  }
+
+  private uniqueSubscriptionName(
+    baseName: string,
+    accountEmail?: string,
+  ): string {
+    const used = new Set(
+      this.data.credentials.map(c => c.name.trim().toLowerCase()),
+    );
+
+    if (!used.has(baseName.toLowerCase())) return baseName;
+
+    const email = accountEmail?.trim();
+
+    if (email) {
+      const withEmail = `${baseName} (${email})`;
+      if (!used.has(withEmail.toLowerCase())) return withEmail;
+    }
+
+    let n = 2;
+    while (used.has(`${baseName} ${n}`.toLowerCase())) n += 1;
+
+    return `${baseName} ${n}`;
   }
 
   /**
@@ -1329,7 +1382,10 @@ export class SettingsStore {
   private credentialHasAuth(id: string): boolean {
     const c = this.data.credentials.find(x => x.id === id);
 
-    if (c?.authKind === 'claude-subscription') {
+    if (
+      c?.authKind === 'claude-subscription' ||
+      c?.authKind === 'chatgpt-subscription'
+    ) {
       return Boolean(this.subscriptionFor(c));
     }
 

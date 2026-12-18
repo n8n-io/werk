@@ -25,6 +25,8 @@ export interface SettingsOption {
   singleLineDescription?: boolean;
   /** Tint the row as risky, e.g. a mode with no safeguards. */
   danger?: boolean;
+  /** Short subtle badge shown on the right of the option label (e.g. "Claude plan" or "API key"). */
+  badge?: string;
   /** More about the choice, e.g. the path it means, behind an info icon; shown in mono when it's a path. */
   hint?: string;
 }
@@ -110,7 +112,14 @@ export function SettingsSelect({
               </span>
             </span>
           ) : (
-            <span className="min-w-0 flex-1 truncate">{o.label}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="min-w-0 truncate">{o.label}</span>
+              {o.badge && (
+                <span className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
+                  {o.badge}
+                </span>
+              )}
+            </span>
           )}
           {o.hint && (
             <Tooltip>

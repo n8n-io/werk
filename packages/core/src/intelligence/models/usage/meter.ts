@@ -455,6 +455,7 @@ export function meteringMiddleware(
       ...s,
       threadId: defaults.threadId ?? s?.threadId,
       projectId: defaults.projectId ?? s?.projectId,
+      subscription: defaults.subscription ?? s?.subscription,
     };
   };
 

@@ -2096,3 +2096,223 @@ test('disconnecting a subscription restores adopted catalog models, settings, se
     rmSync(tmp, {recursive: true, force: true});
   }
 });
+
+test('SettingsStore rejects corrupted ChatGPT subscription JSON in credentialHasAuth', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-chatgpt-corrupt-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    store.setCatalog(catalog);
+
+    const chatgptId = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'chat@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'access_tok',
+        refresh: 'refresh_tok',
+        expires: Date.now() + 3_600_000,
+        accountId: 'sub-1',
+        clientId: 'client-1',
+        idToken: 'eyJ.id',
+      }),
+    });
+
+    assert.ok(
+      store.models.some(
+        m => m.providerId === 'openai' && m.credentialId === chatgptId,
+      ),
+    );
+
+    // Overwrite auth.json with a decryptable but corrupted JSON secret for the ChatGPT credential.
+    await store.flush();
+    writeFileSync(
+      path.join(tmp, 'auth.json'),
+      JSON.stringify({
+        version: 1,
+        credentials: {[chatgptId]: enc('{not-valid-json')},
+      }),
+    );
+
+    const reloaded = await SettingsStore.open(testEnv(tmp));
+    reloaded.setCatalog(catalog);
+
+    const pubCred = reloaded
+      .toPublic(catalog)
+      .credentials.find(c => c.id === chatgptId);
+
+    assert.equal(pubCred?.hasKey, false);
+    assert.equal(pubCred?.modelCount, 0);
+    assert.equal(
+      reloaded.models.some(m => m.credentialId === chatgptId),
+      false,
+    );
+
+    assert.equal(reloaded.credentialProbe(chatgptId, catalog), undefined);
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test('SettingsStore disambiguates duplicate default subscription credential names', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-names-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+
+    const claude1 = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'first@example.com',
+      secretJson: JSON.stringify({type: 'claude_cli', accountId: 'acc-1'}),
+    });
+
+    const claude2 = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'second@example.com',
+      secretJson: JSON.stringify({type: 'claude_cli', accountId: 'acc-2'}),
+    });
+
+    const claude3 = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'second@example.com',
+      secretJson: JSON.stringify({type: 'claude_cli', accountId: 'acc-3'}),
+    });
+
+    const claude4 = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      secretJson: JSON.stringify({type: 'claude_cli', accountId: 'acc-4'}),
+    });
+
+    const chatgpt1 = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'a1',
+        refresh: 'r1',
+        expires: Date.now() + 3_600_000,
+        accountId: 'g1',
+        clientId: 'c1',
+        idToken: 'eyJ.id1',
+      }),
+    });
+
+    const chatgpt2 = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'work@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'a2',
+        refresh: 'r2',
+        expires: Date.now() + 3_600_000,
+        accountId: 'g2',
+        clientId: 'c2',
+        idToken: 'eyJ.id2',
+      }),
+    });
+
+    const names = new Map(
+      store.toPublic(catalog).credentials.map(c => [c.id, c.name]),
+    );
+
+    assert.equal(names.get(claude1), 'Claude subscription');
+    assert.equal(
+      names.get(claude2),
+      'Claude subscription (second@example.com)',
+    );
+
+    assert.equal(names.get(claude3), 'Claude subscription 2');
+    assert.equal(names.get(claude4), 'Claude subscription 3');
+    assert.equal(names.get(chatgpt1), 'ChatGPT subscription');
+    assert.equal(
+      names.get(chatgpt2),
+      'ChatGPT subscription (work@example.com)',
+    );
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test('SettingsStore routes supported catalog models to a newly added subscription alongside an API key', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-routing-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    store.setCatalog(catalog);
+
+    const apiKeyId = store.addCredential(
+      {
+        providerId: 'anthropic',
+        name: 'Anthropic API',
+        apiKey: 'sk-ant-api-123',
+      },
+      providers,
+    );
+
+    const anthropicModels = catalog.anthropic!.models;
+    assert.ok(anthropicModels.length >= 2);
+    const firstModelId = `anthropic/${anthropicModels[0]!.id}`;
+    const secondModelId = `anthropic/${anthropicModels[1]!.id}`;
+
+    // Initially catalog models route to the API key.
+    assert.equal(store.model(firstModelId)?.credentialId, apiKeyId);
+    assert.equal(store.model(secondModelId)?.credentialId, apiKeyId);
+
+    // Connecting a new Claude subscription rebinds supported catalog models to the subscription.
+    const subId = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'sub@example.com',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-sub',
+        email: 'sub@example.com',
+      }),
+    });
+
+    assert.equal(store.model(firstModelId)?.credentialId, subId);
+    assert.equal(store.model(secondModelId)?.credentialId, subId);
+    assert.equal(
+      store.connection(firstModelId)?.keys.subscription?.kind,
+      'claude-cli',
+    );
+
+    // When discovery narrows the subscription to only the first model, the second falls back to the API key.
+    const fingerprint = store.credentialDiscoveryTarget(subId)?.fingerprint;
+    assert.ok(fingerprint);
+    store.setSubscriptionModels(subId, [anthropicModels[0]!], fingerprint);
+
+    assert.equal(store.model(firstModelId)?.credentialId, subId);
+    assert.equal(store.model(secondModelId)?.credentialId, apiKeyId);
+    assert.equal(store.connection(secondModelId)?.keys.model, 'sk-ant-api-123');
+
+    // Users can still switch individual models back to the API key, and reconnecting preserves that choice.
+    store.updateModel(firstModelId, {credentialId: apiKeyId});
+    assert.equal(store.model(firstModelId)?.credentialId, apiKeyId);
+
+    store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'sub@example.com',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-sub-2',
+        email: 'sub@example.com',
+      }),
+      credentialId: subId,
+    });
+
+    assert.equal(store.model(firstModelId)?.credentialId, apiKeyId);
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});

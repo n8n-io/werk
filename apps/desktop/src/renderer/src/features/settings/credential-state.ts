@@ -1,4 +1,7 @@
-import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
+import type {
+  CredentialSummary,
+  ModelSummary,
+} from '@n8n-loop/protocol/host-api/types';
 
 import type {StatusTone as Tone} from '@/components/status-dot';
 
@@ -21,6 +24,30 @@ export function subscriptionProviderFor(
 export function subscriptionLabel(c: CredentialSummary): string | null {
   if (c.authKind === 'claude-subscription') return 'Claude subscription';
   if (c.authKind === 'chatgpt-subscription') return 'ChatGPT subscription';
+
+  return null;
+}
+
+/**
+ * Short billing/auth badge for a model in pickers when it runs on a subscription
+ * or when its provider has multiple credentials (e.g. both subscription and API key).
+ */
+export function modelAuthBadge(
+  model: Pick<ModelSummary, 'credentialId' | 'providerId'>,
+  credentials: readonly CredentialSummary[],
+): string | null {
+  if (!model.credentialId) return null;
+  const cred = credentials.find(c => c.id === model.credentialId);
+  if (!cred) return null;
+
+  if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
+
+  const sameProviderCount = credentials.filter(
+    c => c.providerId === cred.providerId,
+  ).length;
+
+  if (sameProviderCount > 1) return 'API key';
 
   return null;
 }

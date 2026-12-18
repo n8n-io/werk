@@ -12,6 +12,7 @@ import {useEffect, useId, useMemo, useRef, useState} from 'react';
 
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {ProviderAvatar} from '@/features/settings/provider-avatar';
+import {local} from '@/lib/host';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
@@ -59,6 +60,8 @@ export function ConnectStep({
   keyUrl,
   shownTabs,
   allProviders,
+  authMode,
+  onAuthModeChange,
   apiKey,
   baseURL,
   showOthers,
@@ -72,6 +75,7 @@ export function ConnectStep({
   locked,
   error,
   onConnect,
+  onCancelSignIn,
   onContinue,
   onSkipConnect,
 }: {
@@ -80,6 +84,8 @@ export function ConnectStep({
   keyUrl?: string;
   shownTabs: readonly ProviderRow[];
   allProviders: readonly ProviderRow[];
+  authMode: 'subscription' | 'api-key';
+  onAuthModeChange: (mode: 'subscription' | 'api-key') => void;
   apiKey: string;
   baseURL: string;
   showOthers: boolean;
@@ -93,6 +99,7 @@ export function ConnectStep({
   locked: boolean;
   error: string | null;
   onConnect: () => void;
+  onCancelSignIn: () => void;
   onContinue: () => void;
   onSkipConnect: () => void;
 }) {
@@ -138,17 +145,22 @@ export function ConnectStep({
 
   const placeholder = keyPlaceholder(provider);
   const isBifrost = provider === BIFROST;
-  const needsBaseURL = provider === LOCAL || isBifrost;
+  const isSubscriptionProvider =
+    Boolean(local()) && (provider === 'anthropic' || provider === 'openai');
+
+  const useSubscription = isSubscriptionProvider && authMode === 'subscription';
+  const needsBaseURL = !useSubscription && (provider === LOCAL || isBifrost);
   const effectiveKeyUrl = isBifrost ? bifrostVirtualKeysURL(baseURL) : keyUrl;
 
   let keyLabel = `${providerName} API key`;
   if (provider === LOCAL) keyLabel = 'API key (optional)';
   else if (isBifrost) keyLabel = 'Virtual key';
 
-  const canSubmit =
-    !busy &&
-    (Boolean(apiKey.trim()) || provider === LOCAL) &&
-    (!needsBaseURL || Boolean(baseURL.trim()));
+  const canSubmit = useSubscription
+    ? !busy
+    : !busy &&
+      (Boolean(apiKey.trim()) || provider === LOCAL) &&
+      (!needsBaseURL || Boolean(baseURL.trim()));
 
   return (
     <div
@@ -162,7 +174,9 @@ export function ConnectStep({
         <p className="mt-1.5 text-[14px] text-muted-soft">
           {showOthers
             ? 'Pick a provider to connect. You can add others later.'
-            : 'Paste an API key from your preferred provider.'}
+            : local()
+              ? 'Sign in with your subscription or paste an API key.'
+              : 'Paste an API key from your preferred provider.'}
         </p>
       </div>
 
@@ -321,6 +335,69 @@ export function ConnectStep({
             })}
           </div>
 
+          {/* Subscription vs API key toggle for Anthropic / OpenAI on desktop */}
+          {isSubscriptionProvider && (
+            <div className="mt-4">
+              <div className="flex items-center justify-between gap-3 text-[12px]">
+                <span className="font-medium text-muted-ink">
+                  Authentication
+                </span>
+                {useSubscription && (
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() => onShowOthersChange(true)}
+                    className="text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+                  >
+                    All providers →
+                  </button>
+                )}
+              </div>
+              <div
+                role="tablist"
+                tabIndex={-1}
+                onKeyDown={moveTabFocus}
+                aria-label="Authentication method"
+                className="mt-1.5 flex items-center gap-1 rounded-lg bg-surface-card p-1"
+              >
+                {(
+                  [
+                    {
+                      id: 'subscription',
+                      label:
+                        provider === 'anthropic'
+                          ? 'Claude subscription (Pro / Max)'
+                          : 'ChatGPT subscription (Plus / Pro)',
+                    },
+                    {id: 'api-key', label: 'API key'},
+                  ] as const
+                ).map(opt => {
+                  const active = authMode === opt.id;
+
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      tabIndex={active ? 0 : -1}
+                      aria-selected={active}
+                      disabled={locked}
+                      onClick={() => onAuthModeChange(opt.id)}
+                      className={cn(
+                        'flex min-w-0 flex-1 items-center justify-center rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50',
+                        active
+                          ? 'bg-surface text-ink shadow-xs'
+                          : 'text-muted-soft hover:text-ink',
+                      )}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Base URL for Bifrost / Custom endpoints */}
           {needsBaseURL && (
             <div className="mt-4">
@@ -355,89 +432,114 @@ export function ConnectStep({
             </div>
           )}
 
-          {/* Single quiet API key field */}
-          <div className="mt-5">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px]">
-              <label
-                htmlFor="onboarding-api-key"
-                className="font-medium text-muted-ink"
-              >
-                {keyLabel}
-              </label>
-              <div className="flex shrink-0 items-center gap-3">
-                {effectiveKeyUrl && (
-                  <a
-                    href={effectiveKeyUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-muted-soft transition-colors hover:text-ink"
-                  >
-                    {isBifrost ? 'Get virtual key ↗' : 'Get key ↗'}
-                  </a>
-                )}
-                <button
-                  type="button"
-                  disabled={locked}
-                  onClick={() => onShowOthersChange(true)}
-                  className="text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+          {useSubscription ? (
+            <div className="mt-4 rounded-lg border border-hairline-soft bg-surface-card/60 px-3.5 py-3">
+              <p className="text-[13px] leading-relaxed text-muted-ink">
+                {provider === 'anthropic'
+                  ? 'Connects through your local Claude Code CLI using your Claude Pro or Max plan. If you are not signed in yet, Claude Code will open your browser to sign in.'
+                  : 'Opens OpenAI in your browser to sign in with your ChatGPT Plus or Pro account. No API key needed.'}
+              </p>
+              {(connectedModel || busy) && (
+                <div className="mt-2.5 flex items-center justify-between text-[12px]">
+                  {connectedModel ? (
+                    <span className="inline-flex items-center gap-1.5 font-medium text-success-ink">
+                      <CheckIcon className="size-3.5" />
+                      Using {connectedModel}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-muted-ink">
+                      <Loader2Icon className="size-3 animate-spin" />
+                      Waiting for browser sign-in…
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Single quiet API key field */
+            <div className="mt-5">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px]">
+                <label
+                  htmlFor="onboarding-api-key"
+                  className="font-medium text-muted-ink"
                 >
-                  All providers →
-                </button>
+                  {keyLabel}
+                </label>
+                <div className="flex shrink-0 items-center gap-3">
+                  {effectiveKeyUrl && (
+                    <a
+                      href={effectiveKeyUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-muted-soft transition-colors hover:text-ink"
+                    >
+                      {isBifrost ? 'Get virtual key ↗' : 'Get key ↗'}
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() => onShowOthersChange(true)}
+                    className="text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+                  >
+                    All providers →
+                  </button>
+                </div>
+              </div>
+              <div className="relative mt-2">
+                <input
+                  id="onboarding-api-key"
+                  autoFocus={!isBifrost}
+                  type={revealKey ? 'text' : 'password'}
+                  value={apiKey}
+                  disabled={locked}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={placeholder}
+                  onChange={e => onKeyChange(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && !connected && canSubmit) {
+                      e.preventDefault();
+                      onConnect();
+                    }
+                  }}
+                  className="h-10 w-full rounded-lg border border-hairline bg-surface px-3.5 pr-10 font-mono text-[13px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none disabled:opacity-50"
+                />
+                {connectedModel ? (
+                  <CheckIcon className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-success-ink" />
+                ) : apiKey.length > 0 ? (
+                  <button
+                    type="button"
+                    aria-label={revealKey ? 'Hide API key' : 'Show API key'}
+                    onClick={() => setRevealKey(v => !v)}
+                    className="absolute top-1/2 right-2.5 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-soft transition-colors hover:text-ink"
+                  >
+                    {revealKey ? (
+                      <EyeOffIcon className="size-3.5" />
+                    ) : (
+                      <EyeIcon className="size-3.5" />
+                    )}
+                  </button>
+                ) : null}
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px] text-muted-soft">
+                <span className="inline-flex items-center gap-1.5">
+                  <LockIcon className="size-3" />
+                  Encrypted on this device, never shared
+                </span>
+                {connectedModel ? (
+                  <span className="font-medium text-success-ink">
+                    Using {connectedModel}
+                  </span>
+                ) : busy ? (
+                  <span className="inline-flex items-center gap-1.5 text-muted-ink">
+                    <Loader2Icon className="size-3 animate-spin" />
+                    Checking key…
+                  </span>
+                ) : null}
               </div>
             </div>
-            <div className="relative mt-2">
-              <input
-                id="onboarding-api-key"
-                autoFocus={!isBifrost}
-                type={revealKey ? 'text' : 'password'}
-                value={apiKey}
-                disabled={locked}
-                spellCheck={false}
-                autoComplete="off"
-                placeholder={placeholder}
-                onChange={e => onKeyChange(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && !connected && canSubmit) {
-                    e.preventDefault();
-                    onConnect();
-                  }
-                }}
-                className="h-10 w-full rounded-lg border border-hairline bg-surface px-3.5 pr-10 font-mono text-[13px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none disabled:opacity-50"
-              />
-              {connectedModel ? (
-                <CheckIcon className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-success-ink" />
-              ) : apiKey.length > 0 ? (
-                <button
-                  type="button"
-                  aria-label={revealKey ? 'Hide API key' : 'Show API key'}
-                  onClick={() => setRevealKey(v => !v)}
-                  className="absolute top-1/2 right-2.5 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-soft transition-colors hover:text-ink"
-                >
-                  {revealKey ? (
-                    <EyeOffIcon className="size-3.5" />
-                  ) : (
-                    <EyeIcon className="size-3.5" />
-                  )}
-                </button>
-              ) : null}
-            </div>
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px] text-muted-soft">
-              <span className="inline-flex items-center gap-1.5">
-                <LockIcon className="size-3" />
-                Encrypted on this device, never shared
-              </span>
-              {connectedModel ? (
-                <span className="font-medium text-success-ink">
-                  Using {connectedModel}
-                </span>
-              ) : busy ? (
-                <span className="inline-flex items-center gap-1.5 text-muted-ink">
-                  <Loader2Icon className="size-3 animate-spin" />
-                  Checking key…
-                </span>
-              ) : null}
-            </div>
-          </div>
+          )}
 
           {error && (
             <Alert variant="destructive" className="mt-4">
@@ -464,17 +566,37 @@ export function ConnectStep({
                 className="inline-flex h-10 w-[240px] items-center justify-center gap-2 rounded-lg bg-ink text-[14px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
               >
                 {busy && <Loader2Icon className="size-4 animate-spin" />}
-                {error ? 'Try again' : 'Connect'}
+                {useSubscription
+                  ? busy
+                    ? 'Waiting for sign-in…'
+                    : error
+                      ? 'Try again'
+                      : provider === 'anthropic'
+                        ? 'Sign in with Claude'
+                        : 'Sign in with ChatGPT'
+                  : error
+                    ? 'Try again'
+                    : 'Connect'}
               </button>
             )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onSkipConnect}
-              className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-            >
-              Skip this step
-            </button>
+            {useSubscription && busy ? (
+              <button
+                type="button"
+                onClick={onCancelSignIn}
+                className="text-[13px] text-muted-soft transition-colors hover:text-ink"
+              >
+                Cancel sign-in
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onSkipConnect}
+                className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+              >
+                Skip this step
+              </button>
+            )}
           </div>
         </>
       )}

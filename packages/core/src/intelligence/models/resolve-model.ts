@@ -135,5 +135,6 @@ export function resolveModel(
       compactionLimits: memoryLimits({...effectiveConfig, effort}),
     },
     ...(Object.keys(options).length > 0 ? {providerOptions: options} : {}),
+    ...(subscription ? {subscription: true} : {}),
   };
 }

@@ -1,4 +1,8 @@
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {SubscriptionProvider} from '@n8n-loop/protocol';
+import type {
+  AppSettings,
+  CatalogModelSummary,
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -18,7 +22,7 @@ import {
   providerForKey,
 } from '@/features/onboarding/default-model';
 import {ProviderAvatar} from '@/features/settings/provider-avatar';
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
@@ -91,6 +95,10 @@ export function InlineModelConnect({
   const [providerId, setProviderId] =
     useState<ProviderOption['id']>('anthropic');
 
+  const [authMode, setAuthMode] = useState<'subscription' | 'api-key'>(
+    'subscription',
+  );
+
   const [apiKey, setApiKey] = useState('');
   const [baseURL, setBaseURL] = useState('');
   const [revealKey, setRevealKey] = useState(false);
@@ -99,23 +107,40 @@ export function InlineModelConnect({
   const [connectedModel, setConnectedModel] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const attemptRef = useRef(0);
+  const activeSignInRef = useRef<SubscriptionProvider | null>(null);
+  const signInCanceledRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
 
     return () => {
       mountedRef.current = false;
+      const active = activeSignInRef.current;
+
+      if (active) {
+        signInCanceledRef.current = true;
+        activeSignInRef.current = null;
+        void local()?.cancelSubscriptionSignIn(active);
+      }
     };
   }, []);
 
   const provider = PROVIDERS.find(p => p.id === providerId) ?? PROVIDERS[0];
   const isBifrost = provider.id === 'bifrost';
+  const isSubscriptionProvider =
+    Boolean(local()) &&
+    (provider.id === 'anthropic' || provider.id === 'openai');
+
+  const useSubscription = isSubscriptionProvider && authMode === 'subscription';
   const effectiveKeyUrl = isBifrost
     ? bifrostVirtualKeysURL(baseURL)
     : provider.keyUrl;
 
-  const canSubmit =
-    !busy && Boolean(apiKey.trim()) && (!isBifrost || Boolean(baseURL.trim()));
+  const canSubmit = useSubscription
+    ? !busy
+    : !busy &&
+      Boolean(apiKey.trim()) &&
+      (!isBifrost || Boolean(baseURL.trim()));
 
   const handleKeyChange = (value: string) => {
     setApiKey(value);
@@ -153,12 +178,20 @@ export function InlineModelConnect({
   const enableDefaultModel = async (
     credentialId: string,
     attempt: number,
+    discoverFirst = false,
   ): Promise<void> => {
-    const models =
-      provider.id === 'bifrost'
-        ? await host.discoverCredentialModels(credentialId)
-        : ((await host.getCatalog()).find(p => p.id === provider.id)?.models ??
-          []);
+    let models: CatalogModelSummary[] = [];
+
+    if (provider.id === 'bifrost' || discoverFirst) {
+      models = await host
+        .discoverCredentialModels(credentialId)
+        .catch(() => []);
+    }
+
+    if (models.length === 0 && provider.id !== 'bifrost') {
+      models =
+        (await host.getCatalog()).find(p => p.id === provider.id)?.models ?? [];
+    }
 
     if (!mountedRef.current || attemptRef.current !== attempt) return;
 
@@ -195,10 +228,76 @@ export function InlineModelConnect({
     onSettings(updated);
   };
 
+  const handleCancelSignIn = () => {
+    const active = activeSignInRef.current;
+    if (!active) return;
+    signInCanceledRef.current = true;
+    activeSignInRef.current = null;
+    void local()?.cancelSubscriptionSignIn(active);
+  };
+
   const handleConnect = async () => {
+    if (busy) return;
+
+    if (
+      useSubscription &&
+      (provider.id === 'anthropic' || provider.id === 'openai')
+    ) {
+      const desktopApi = local();
+      if (!desktopApi) return;
+
+      const targetProvider: SubscriptionProvider = provider.id;
+      const attempt = ++attemptRef.current;
+      signInCanceledRef.current = false;
+      activeSignInRef.current = targetProvider;
+      setBusy(true);
+      setError(null);
+
+      try {
+        const before = new Set(settings.credentials.map(c => c.id));
+        const next = await desktopApi.signInSubscription(targetProvider);
+
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+        onSettings(next);
+
+        const expectedAuthKind =
+          targetProvider === 'anthropic'
+            ? 'claude-subscription'
+            : 'chatgpt-subscription';
+
+        const credential =
+          next.credentials.find(c => !before.has(c.id)) ??
+          next.credentials.find(c => c.authKind === expectedAuthKind);
+
+        if (!credential) {
+          throw new Error(
+            "The subscription connected, but n8n Loop couldn't find it again. Check Settings → Models.",
+          );
+        }
+
+        await enableDefaultModel(
+          credential.id,
+          attempt,
+          targetProvider === 'anthropic',
+        );
+      } catch (e) {
+        if (mountedRef.current && !signInCanceledRef.current) {
+          setError(ipcErrorMessage(e));
+        }
+      } finally {
+        if (activeSignInRef.current === targetProvider) {
+          activeSignInRef.current = null;
+        }
+
+        if (mountedRef.current) setBusy(false);
+      }
+
+      return;
+    }
+
     const trimmed = apiKey.trim();
     const trimmedBaseURL = baseURL.trim();
-    if (!trimmed || (isBifrost && !trimmedBaseURL) || busy) return;
+    if (!trimmed || (isBifrost && !trimmedBaseURL)) return;
 
     const attempt = ++attemptRef.current;
     setBusy(true);
@@ -262,7 +361,9 @@ export function InlineModelConnect({
             Connect an AI model
           </h1>
           <p className="mt-1.5 type-small text-muted-ink">
-            Paste an API key to start chatting in this workspace.
+            {local()
+              ? 'Sign in with your subscription or paste an API key to start chatting.'
+              : 'Paste an API key to start chatting in this workspace.'}
           </p>
         </div>
 
@@ -302,6 +403,59 @@ export function InlineModelConnect({
           })}
         </div>
 
+        {isSubscriptionProvider && (
+          <div className="mt-4">
+            <span className="block text-[12px] font-medium text-muted-ink">
+              Authentication
+            </span>
+            <div
+              role="tablist"
+              tabIndex={-1}
+              onKeyDown={moveTabFocus}
+              aria-label="Authentication method"
+              className="mt-1.5 flex items-center gap-1 rounded-lg bg-surface-card p-1"
+            >
+              {(
+                [
+                  {
+                    id: 'subscription',
+                    label:
+                      provider.id === 'anthropic'
+                        ? 'Claude subscription (Pro / Max)'
+                        : 'ChatGPT subscription (Plus / Pro)',
+                  },
+                  {id: 'api-key', label: 'API key'},
+                ] as const
+              ).map(opt => {
+                const active = authMode === opt.id;
+
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="tab"
+                    tabIndex={active ? 0 : -1}
+                    aria-selected={active}
+                    disabled={busy}
+                    onClick={() => {
+                      setAuthMode(opt.id);
+                      setError(null);
+                    }}
+                    className={cn(
+                      'flex min-w-0 flex-1 items-center justify-center rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50',
+                      active
+                        ? 'bg-surface text-ink shadow-xs'
+                        : 'text-muted-soft hover:text-ink',
+                    )}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {isBifrost && (
           <div className="mt-4">
             <label
@@ -334,82 +488,107 @@ export function InlineModelConnect({
           </div>
         )}
 
-        <div className="mt-4">
-          <div className="flex items-center justify-between text-[12px]">
-            <label
-              htmlFor="inline-model-api-key"
-              className="font-medium text-muted-ink"
-            >
-              {isBifrost ? 'Virtual key' : `${provider.name} API key`}
-            </label>
-            {effectiveKeyUrl && (
-              <a
-                href={effectiveKeyUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="text-muted-soft transition-colors hover:text-ink"
-              >
-                {isBifrost ? 'Get virtual key ↗' : 'Get key ↗'}
-              </a>
-            )}
-          </div>
-
-          <div className="relative mt-1.5">
-            <input
-              id="inline-model-api-key"
-              autoFocus={!isBifrost}
-              type={revealKey ? 'text' : 'password'}
-              value={apiKey}
-              disabled={busy}
-              spellCheck={false}
-              autoComplete="off"
-              placeholder={provider.placeholder}
-              onChange={e => handleKeyChange(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && canSubmit) {
-                  e.preventDefault();
-                  void handleConnect();
-                }
-              }}
-              className="h-10 w-full rounded-lg border border-hairline bg-surface px-3.5 pr-10 font-mono text-[13px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none disabled:opacity-50"
-            />
-            {connectedModel && (
-              <CheckIcon className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-success-ink" />
-            )}
-            {!connectedModel && apiKey.length > 0 && (
-              <button
-                type="button"
-                aria-label={revealKey ? 'Hide API key' : 'Show API key'}
-                onClick={() => setRevealKey(v => !v)}
-                className="absolute top-1/2 right-2.5 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-soft transition-colors hover:text-ink"
-              >
-                {revealKey ? (
-                  <EyeOffIcon className="size-3.5" />
+        {useSubscription ? (
+          <div className="mt-4 rounded-lg border border-hairline-soft bg-surface-card/60 px-3.5 py-3">
+            <p className="text-[13px] leading-relaxed text-muted-ink">
+              {provider.id === 'anthropic'
+                ? 'Connects through your local Claude Code CLI using your Claude Pro or Max plan. If you are not signed in yet, Claude Code will open your browser to sign in.'
+                : 'Opens OpenAI in your browser to sign in with your ChatGPT Plus or Pro account. No API key needed.'}
+            </p>
+            {(connectedModel || busy) && (
+              <div className="mt-2 flex items-center justify-between text-[12px]">
+                {connectedModel ? (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-success-ink">
+                    <CheckIcon className="size-3.5" />
+                    Using {connectedModel}
+                  </span>
                 ) : (
-                  <EyeIcon className="size-3.5" />
+                  <span className="inline-flex items-center gap-1.5 text-muted-ink">
+                    <Loader2Icon className="size-3 animate-spin" />
+                    Waiting for browser sign-in…
+                  </span>
                 )}
-              </button>
+              </div>
             )}
           </div>
+        ) : (
+          <div className="mt-4">
+            <div className="flex items-center justify-between text-[12px]">
+              <label
+                htmlFor="inline-model-api-key"
+                className="font-medium text-muted-ink"
+              >
+                {isBifrost ? 'Virtual key' : `${provider.name} API key`}
+              </label>
+              {effectiveKeyUrl && (
+                <a
+                  href={effectiveKeyUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-muted-soft transition-colors hover:text-ink"
+                >
+                  {isBifrost ? 'Get virtual key ↗' : 'Get key ↗'}
+                </a>
+              )}
+            </div>
 
-          <div className="mt-2 flex items-center justify-between text-[12px] text-muted-soft">
-            <span className="inline-flex items-center gap-1.5">
-              <LockIcon className="size-3" />
-              Encrypted on this device, never shared
-            </span>
-            {connectedModel && (
-              <span className="font-medium text-success-ink">
-                Using {connectedModel}
+            <div className="relative mt-1.5">
+              <input
+                id="inline-model-api-key"
+                autoFocus={!isBifrost}
+                type={revealKey ? 'text' : 'password'}
+                value={apiKey}
+                disabled={busy}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={provider.placeholder}
+                onChange={e => handleKeyChange(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && canSubmit) {
+                    e.preventDefault();
+                    void handleConnect();
+                  }
+                }}
+                className="h-10 w-full rounded-lg border border-hairline bg-surface px-3.5 pr-10 font-mono text-[13px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none disabled:opacity-50"
+              />
+              {connectedModel && (
+                <CheckIcon className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-success-ink" />
+              )}
+              {!connectedModel && apiKey.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={revealKey ? 'Hide API key' : 'Show API key'}
+                  onClick={() => setRevealKey(v => !v)}
+                  className="absolute top-1/2 right-2.5 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-soft transition-colors hover:text-ink"
+                >
+                  {revealKey ? (
+                    <EyeOffIcon className="size-3.5" />
+                  ) : (
+                    <EyeIcon className="size-3.5" />
+                  )}
+                </button>
+              )}
+            </div>
+
+            <div className="mt-2 flex items-center justify-between text-[12px] text-muted-soft">
+              <span className="inline-flex items-center gap-1.5">
+                <LockIcon className="size-3" />
+                Encrypted on this device, never shared
               </span>
-            )}
-            {!connectedModel && busy && (
-              <span className="inline-flex items-center gap-1.5 text-muted-ink">
-                <Loader2Icon className="size-3 animate-spin" />
-                Checking key…
-              </span>
-            )}
+              {connectedModel && (
+                <span className="font-medium text-success-ink">
+                  Using {connectedModel}
+                </span>
+              )}
+              {!connectedModel && busy && (
+                <span className="inline-flex items-center gap-1.5 text-muted-ink">
+                  <Loader2Icon className="size-3 animate-spin" />
+                  Checking key…
+                </span>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {error && (
           <Alert variant="destructive" className="mt-4">
@@ -426,19 +605,39 @@ export function InlineModelConnect({
             className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-ink text-[13px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {busy && <Loader2Icon className="size-3.5 animate-spin" />}
-            {error ? 'Try again' : `Connect ${provider.name}`}
+            {useSubscription
+              ? busy
+                ? 'Waiting for sign-in…'
+                : error
+                  ? 'Try again'
+                  : provider.id === 'anthropic'
+                    ? 'Sign in with Claude'
+                    : 'Sign in with ChatGPT'
+              : error
+                ? 'Try again'
+                : `Connect ${provider.name}`}
             {!busy && <ArrowRightIcon className="size-3.5" />}
           </button>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onOpenSettings}
-            className="inline-flex items-center gap-1.5 text-[12px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-          >
-            <SettingsIcon className="size-3" />
-            More providers &amp; local models in Settings
-          </button>
+          {useSubscription && busy ? (
+            <button
+              type="button"
+              onClick={handleCancelSignIn}
+              className="text-[12px] text-muted-soft transition-colors hover:text-ink"
+            >
+              Cancel sign-in
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onOpenSettings}
+              className="inline-flex items-center gap-1.5 text-[12px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+            >
+              <SettingsIcon className="size-3" />
+              More providers &amp; local models in Settings
+            </button>
+          )}
         </div>
       </div>
     </div>

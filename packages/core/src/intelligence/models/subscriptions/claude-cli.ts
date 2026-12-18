@@ -26,7 +26,7 @@ import {
 } from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir, userInfo} from 'node:os';
-import {delimiter, dirname, join} from 'node:path';
+import {delimiter, dirname, join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {PassThrough, Readable} from 'node:stream';
 
@@ -448,32 +448,33 @@ async function resolveClaudeCliAsync(
   return fallback;
 }
 
+const CLAUDE_ENV_DENYLIST = new Set([
+  'DATABASE_URL',
+  'ANTHROPIC_BASE_URL',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_EXTRA_BODY',
+  'CLAUDE_CODE_EFFORT_LEVEL',
+  'CLAUDE_CODE_SIMPLE',
+  'MCP_TOOL_TIMEOUT',
+  'CLAUDE_CONFIG_DIR',
+]);
+
 export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {...process.env};
 
   for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
+
     if (
-      key.startsWith('LOOP_') ||
-      key.startsWith('ROKURA_') ||
-      key === 'DATABASE_URL' ||
-      /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_ACCESS_KEY)$/.test(key)
+      upper.startsWith('LOOP_') ||
+      upper.startsWith('ROKURA_') ||
+      CLAUDE_ENV_DENYLIST.has(upper) ||
+      /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_ACCESS_KEY)$/i.test(key)
     ) {
       delete env[key];
     }
-  }
-
-  for (const key of [
-    'ANTHROPIC_BASE_URL',
-    'CLAUDE_CODE_USE_BEDROCK',
-    'CLAUDE_CODE_USE_VERTEX',
-    'CLAUDE_CODE_USE_FOUNDRY',
-    'CLAUDE_CODE_EXTRA_BODY',
-    'CLAUDE_CODE_EFFORT_LEVEL',
-    'CLAUDE_CODE_SIMPLE',
-    'MCP_TOOL_TIMEOUT',
-    'CLAUDE_CONFIG_DIR',
-  ]) {
-    delete env[key];
   }
 
   const identity = userInfo().username;
@@ -489,7 +490,7 @@ export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
   const selected =
     raw && home && raw.startsWith('~/') ? join(home, raw.slice(2)) : raw;
 
-  if (selected && home && join(selected) !== join(home, '.claude')) {
+  if (selected && (!home || resolve(selected) !== resolve(home, '.claude'))) {
     env.CLAUDE_CONFIG_DIR = selected;
   }
 
@@ -692,16 +693,10 @@ export async function claudeSignIn(input: {
 
   if (!command) throw new Error(INSTALL_HINT);
 
-  const version = await cliVersionAsync(command, input.signal);
+  await assertMinimumVersion(command, input.signal);
 
   if (input.signal.aborted) {
     throw new Error('Claude sign-in was canceled.');
-  }
-
-  if (version && !atLeast(version, MINIMUM_VERSION)) {
-    throw new Error(
-      `Claude Code ${version.join('.')} is too old. Run \`claude update\`, then connect again.`,
-    );
   }
 
   const configDir = input.previous?.configDir;
@@ -822,6 +817,19 @@ export async function claudeSignIn(input: {
   });
 }
 
+async function assertMinimumVersion(
+  command: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const version = await cliVersionAsync(command, signal);
+
+  if (version && !atLeast(version, MINIMUM_VERSION)) {
+    throw new Error(
+      `Claude Code ${version.join('.')} is too old. Run \`claude update\`, then connect again.`,
+    );
+  }
+}
+
 export async function claudeCliRefresh(
   credential: ClaudeCliAuth,
   signal?: AbortSignal,
@@ -832,6 +840,7 @@ export async function claudeCliRefresh(
     (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
   if (!command) throw new Error(INSTALL_HINT);
+  await assertMinimumVersion(command, signal);
   const status = await readAuthStatus(command, credential.configDir, signal);
 
   if (!status) {
@@ -972,9 +981,22 @@ export async function discoverClaudeSubscriptionModels(
   if (!local.length) return undefined;
   const offered = await claudePickerModels(configDir, options);
   if (!offered?.length) return undefined;
-  const ids = new Set(
-    offered.flatMap(model => [model.value, model.resolvedModel ?? '']),
-  );
+  const localIds = new Set(local.map(model => model.id));
+  const ids = new Set<string>();
+
+  for (const model of offered) {
+    for (const raw of [model.value, model.resolvedModel]) {
+      if (!raw) continue;
+      const stripped = raw.replace(/\[\d+[km]\]$/i, '');
+      ids.add(raw);
+      ids.add(stripped);
+      const undated = stripped.replace(/-\d{8}$/, '');
+
+      if (undated !== stripped && localIds.has(undated)) {
+        ids.add(undated);
+      }
+    }
+  }
 
   const matched = local.filter(model => ids.has(model.id));
 
@@ -1258,10 +1280,12 @@ async function collectAnthropicSseToJson(
   let sseError: Record<string, unknown> | undefined;
 
   let toolJsonError: Error | undefined;
+  let dataLines: string[] = [];
 
-  const processLine = (line: string) => {
-    if (!line.startsWith('data:')) return;
-    const raw = line.slice(5).trim();
+  const flushEvent = () => {
+    if (!dataLines.length) return;
+    const raw = dataLines.join('\n').trim();
+    dataLines = [];
     if (!raw || raw === '[DONE]') return;
 
     try {
@@ -1359,6 +1383,21 @@ async function collectAnthropicSseToJson(
     } catch {}
   };
 
+  const processLine = (rawLine: string) => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+
+    if (line === '') {
+      flushEvent();
+
+      return;
+    }
+
+    if (line.startsWith('data:')) {
+      const payload = line.slice(5);
+      dataLines.push(payload.startsWith(' ') ? payload.slice(1) : payload);
+    }
+  };
+
   for (;;) {
     const {value, done} = await reader.read();
     if (done) break;
@@ -1373,6 +1412,7 @@ async function collectAnthropicSseToJson(
 
   pending += decoder.decode();
   if (pending) processLine(pending);
+  flushEvent();
 
   if (toolJsonError) throw toolJsonError;
 
@@ -1434,10 +1474,26 @@ function killTree(child: ChildProcess) {
 }
 
 let sharedCwd: string | undefined;
+let sharedCwdExitRegistered = false;
+
+function cleanupSharedCwd(): void {
+  if (!sharedCwd) return;
+  const dir = sharedCwd;
+  sharedCwd = undefined;
+
+  try {
+    rmSync(dir, {recursive: true, force: true});
+  } catch {}
+}
 
 function turnCwd(): string {
   if (!sharedCwd || !existsSync(sharedCwd)) {
     sharedCwd = mkdtempSync(join(tmpdir(), 'loop-claude-'));
+
+    if (!sharedCwdExitRegistered) {
+      sharedCwdExitRegistered = true;
+      process.once('exit', cleanupSharedCwd);
+    }
   }
 
   return sharedCwd;
@@ -1512,6 +1568,7 @@ function startRelay(input: {
   names: Map<string, string>;
   signal: AbortSignal;
   onNativeRequest(): void;
+  onAuthRetry?(): void;
   onStreamEnd?(): void;
 }): Promise<Relay> {
   const prefix = `/loop-${randomBytes(16).toString('hex')}`;
@@ -1594,7 +1651,12 @@ function startRelay(input: {
         return;
       }
 
-      if (retryAllowed) authRetry = true;
+      if (retryAllowed) {
+        authRetry = true;
+        lastStatus = 0;
+        lastError = '';
+      }
+
       used = true;
 
       const chunks: Buffer[] = [];
@@ -1719,6 +1781,8 @@ function startRelay(input: {
           !authRetry &&
           lastError.includes('authentication_error')
         ) {
+          input.onAuthRetry?.();
+
           return;
         }
 
@@ -1883,6 +1947,9 @@ export function createClaudeCodeFetch(
     if (signal.aborted) throw new Error('Request was aborted');
     if (!command) throw new Error(INSTALL_HINT);
 
+    await assertMinimumVersion(command, signal);
+    if (signal.aborted) throw new Error('Request was aborted');
+
     await verifyAccountIdentity(
       command,
       options.configDir,
@@ -1938,16 +2005,28 @@ export function createClaudeCodeFetch(
           ? body.system
           : '';
 
-      const tools = (Array.isArray(body.tools) ? body.tools : []) as Array<{
-        name: string;
-        description?: string;
-        input_schema?: unknown;
-      }>;
+      const tools = (Array.isArray(body.tools) ? body.tools : []) as Array<
+        Record<string, unknown> & {
+          type?: string;
+          name?: string;
+          description?: string;
+          input_schema?: unknown;
+          strict?: boolean;
+        }
+      >;
+
+      const isServerTool = (tool: {type?: string}) =>
+        typeof tool.type === 'string' && tool.type !== 'custom';
+
+      const customTools = tools.filter(
+        (tool): tool is typeof tool & {name: string} =>
+          !isServerTool(tool) && typeof tool.name === 'string',
+      );
 
       const names = new Map<string, string>();
       const wire = new Map<string, string>();
 
-      for (const tool of tools) {
+      for (const tool of customTools) {
         const native =
           tool.name.length > 50
             ? `${tool.name.slice(0, 41)}_${createHash('sha256').update(tool.name).digest('hex').slice(0, 8)}`
@@ -2018,8 +2097,15 @@ export function createClaudeCodeFetch(
 
       if (body.thinking) extra.thinking = body.thinking;
       if (body.output_config) extra.output_config = body.output_config;
+
+      if (body.output_format !== undefined) {
+        extra.output_format = body.output_format;
+      }
+
       if (body.speed !== undefined) extra.speed = body.speed;
       if (body.temperature !== undefined) extra.temperature = body.temperature;
+      if (body.top_p !== undefined) extra.top_p = body.top_p;
+      if (body.top_k !== undefined) extra.top_k = body.top_k;
 
       if (body.stop_sequences !== undefined) {
         extra.stop_sequences = body.stop_sequences;
@@ -2042,12 +2128,22 @@ export function createClaudeCodeFetch(
       }
 
       if (tools.length) {
-        extra.tools = tools.map(tool => ({
-          name: wire.get(tool.name) ?? tool.name,
-          description: tool.description ?? '',
-          input_schema: tool.input_schema ?? {type: 'object', properties: {}},
-          eager_input_streaming: true,
-        }));
+        extra.tools = tools.map(tool =>
+          isServerTool(tool)
+            ? tool
+            : {
+                name:
+                  (typeof tool.name === 'string' && wire.get(tool.name)) ||
+                  tool.name,
+                description: tool.description ?? '',
+                input_schema: tool.input_schema ?? {
+                  type: 'object',
+                  properties: {},
+                },
+                ...(tool.strict !== undefined ? {strict: tool.strict} : {}),
+                eager_input_streaming: true,
+              },
+        );
       }
 
       directory = mkdtempSync(join(tmpdir(), 'loop-claude-turn-'));
@@ -2064,8 +2160,8 @@ export function createClaudeCodeFetch(
 
       let mcpConfig: Record<string, unknown> = {mcpServers: {}};
 
-      if (tools.length) {
-        const manifest = tools.map(tool => ({
+      if (customTools.length) {
+        const manifest = customTools.map(tool => ({
           name: (wire.get(tool.name) ?? tool.name).slice(TOOL_PREFIX.length),
           description: tool.description ?? '',
           inputSchema: tool.input_schema ?? {type: 'object', properties: {}},
@@ -2093,6 +2189,9 @@ export function createClaudeCodeFetch(
         finishTimer.unref();
       };
 
+      const startTimeout = options.startTimeoutMs ?? 90_000;
+      let headerDeadline = Date.now() + startTimeout;
+
       relay = await startRelay({
         upstream,
         host: frames
@@ -2102,7 +2201,11 @@ export function createClaudeCodeFetch(
         signal,
         onNativeRequest: () => {
           nativeRequest = true;
+          headerDeadline = Date.now() + startTimeout;
           options.onRequest?.();
+        },
+        onAuthRetry: () => {
+          headerDeadline = Date.now() + startTimeout;
         },
         onStreamEnd: () => {
           if (wantsStream) scheduleFinish();
@@ -2200,13 +2303,6 @@ export function createClaudeCodeFetch(
             };
           }
 
-          if (
-            row.type === 'stream_event' &&
-            (row.event as {type?: string} | undefined)?.type === 'message_stop'
-          ) {
-            if (wantsStream) scheduleFinish();
-          }
-
           if (!nativeRequest) {
             events.push(row);
           }
@@ -2218,7 +2314,6 @@ export function createClaudeCodeFetch(
       active.on('close', () => {
         closed = true;
         notify?.();
-        if (wantsStream && nativeRequest) scheduleFinish();
       });
 
       active.on('error', error => {
@@ -2297,8 +2392,7 @@ export function createClaudeCodeFetch(
 
       active.stdin!.end();
 
-      const startTimeout = options.startTimeoutMs ?? 90_000;
-      const startDeadline = Date.now() + startTimeout;
+      headerDeadline = Date.now() + startTimeout;
 
       let watchTimer: ReturnType<typeof setTimeout> | undefined;
       let stopWatch = false;
@@ -2307,7 +2401,7 @@ export function createClaudeCodeFetch(
         await new Promise<void>(resolve => {
           const check = () => {
             if (stopWatch || closed || signal.aborted) return resolve();
-            if (!nativeRequest && Date.now() > startDeadline) return resolve();
+            if (Date.now() > headerDeadline) return resolve();
             watchTimer = setTimeout(check, 50);
           };
 
@@ -2322,26 +2416,39 @@ export function createClaudeCodeFetch(
           throw new Error('Request was aborted');
         }
 
-        if (!nativeRequest && Date.now() > startDeadline) {
+        const outcome = relay?.outcome();
+
+        if (outcome?.status) {
+          const outcomeBody =
+            outcome.body ||
+            JSON.stringify({
+              type: 'error',
+              error: {
+                type:
+                  outcome.status === 401 ? 'authentication_error' : 'api_error',
+                message: `Claude upstream returned HTTP ${outcome.status}.`,
+              },
+            });
+
+          return new Response(outcomeBody, {
+            status: outcome.status,
+            headers: {'content-type': 'application/json'},
+          });
+        }
+
+        if (Date.now() > headerDeadline) {
           return new Response(
             JSON.stringify({
               type: 'error',
               error: {
                 type: 'api_error',
-                message: `Claude Code did not send a request within ${Math.round(startTimeout / 1000)}s.`,
+                message: nativeRequest
+                  ? `Claude Code did not receive a response within ${Math.round(startTimeout / 1000)}s.`
+                  : `Claude Code did not send a request within ${Math.round(startTimeout / 1000)}s.`,
               },
             }),
             {status: 504, headers: {'content-type': 'application/json'}},
           );
-        }
-
-        const outcome = relay?.outcome();
-
-        if (outcome?.status && outcome.body) {
-          return new Response(outcome.body, {
-            status: outcome.status,
-            headers: {'content-type': 'application/json'},
-          });
         }
 
         const status = nativeError?.code
@@ -2379,6 +2486,10 @@ export function createClaudeCodeFetch(
       });
 
       if (response.status !== 200) {
+        if (response.status === 401) {
+          clearAccountCheckCache(command, options.configDir);
+        }
+
         cleanup();
 
         return response;
@@ -2390,10 +2501,6 @@ export function createClaudeCodeFetch(
         } finally {
           cleanup();
         }
-      }
-
-      if (closed || signal.aborted) {
-        scheduleFinish();
       }
 
       return response;

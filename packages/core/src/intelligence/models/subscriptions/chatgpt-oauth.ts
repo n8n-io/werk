@@ -328,7 +328,30 @@ async function exchangeTokens(
     );
   }
 
-  const token = tokenSchema.parse(await response.json());
+  let rawToken: unknown;
+
+  try {
+    rawToken = await response.json();
+  } catch {
+    throw new Error(
+      'ChatGPT returned an unexpected sign-in response. Try again.',
+    );
+  }
+
+  let token: z.infer<typeof tokenSchema>;
+
+  try {
+    token = tokenSchema.parse(rawToken);
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      throw new Error(
+        'ChatGPT returned an unexpected sign-in response. Try again.',
+      );
+    }
+
+    throw error;
+  }
+
   const requireScope = options?.requireScope ?? true;
 
   if (
@@ -827,15 +850,17 @@ export async function chatgptSignIn(input: {
 
 export async function chatgptRefresh(
   current: ChatGptOAuth,
+  signal?: AbortSignal,
 ): Promise<ChatGptOAuth> {
   try {
+    const timeout = AbortSignal.timeout(15_000);
     const token = await exchangeTokens(
       {
         grant_type: 'refresh_token',
         client_id: current.clientId,
         refresh_token: current.refresh,
       },
-      AbortSignal.timeout(15_000),
+      signal ? AbortSignal.any([signal, timeout]) : timeout,
       {requireScope: false},
     );
 
@@ -844,6 +869,7 @@ export async function chatgptRefresh(
       access: token.access_token,
       refresh: token.refresh_token ?? current.refresh,
       expires: Date.now() + token.expires_in * 1000,
+      ...(token.id_token ? {idToken: token.id_token} : {}),
     };
   } catch (error) {
     if (

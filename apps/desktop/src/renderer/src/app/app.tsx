@@ -142,6 +142,11 @@ import {
   type SettingsTabId,
   useSettingsTabs,
 } from '@/features/settings';
+import {
+  isSubscriptionCredential,
+  subscriptionLabel,
+  subscriptionProviderFor,
+} from '@/features/settings/credential-state';
 import {tabToOpen} from '@/features/settings/shown-tabs';
 import {
   BotsSection,
@@ -2174,9 +2179,46 @@ export function App() {
 
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
+  const threadCredential = threadModel?.credentialId
+    ? settings?.credentials.find(c => c.id === threadModel.credentialId)
+    : undefined;
+
+  const threadSubProvider =
+    threadCredential && isSubscriptionCredential(threadCredential)
+      ? subscriptionProviderFor(threadCredential)
+      : null;
+
+  const threadSubLabel =
+    threadCredential && threadSubProvider
+      ? (subscriptionLabel(threadCredential) ?? undefined)
+      : undefined;
+
+  const desktopApi = localApi();
   const keyFix = threadModel
     ? {
         provider: threadModel.providerName,
+        subscriptionLabel: threadSubLabel,
+        reconnectSubscription:
+          threadSubProvider && threadCredential && desktopApi
+            ? async () => {
+                setSettings(
+                  await desktopApi.signInSubscription(
+                    threadSubProvider,
+                    threadCredential.id,
+                  ),
+                );
+
+                const last = transcript.items.findLast(
+                  item => item.kind === 'user',
+                );
+
+                if (last?.kind === 'user') void send(last.text, []);
+              }
+            : undefined,
+        cancelSubscriptionReconnect:
+          threadSubProvider && desktopApi
+            ? () => desktopApi.cancelSubscriptionSignIn(threadSubProvider)
+            : undefined,
         openSettings: () => {
           setSettingsTab('models');
           openSettings();
@@ -2194,6 +2236,17 @@ export function App() {
   // For an error that stopped the session, saving a key only fixes the session: there's no failed message to resend.
   const sessionKeyFix = keyFix && {
     ...keyFix,
+    reconnectSubscription:
+      threadSubProvider && threadCredential && desktopApi
+        ? async () => {
+            setSettings(
+              await desktopApi.signInSubscription(
+                threadSubProvider,
+                threadCredential.id,
+              ),
+            );
+          }
+        : undefined,
     save: async (apiKey: string) =>
       setSettings(await host.testModelKey(threadModel!.id, apiKey)),
   };

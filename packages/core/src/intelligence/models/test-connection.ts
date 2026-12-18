@@ -46,6 +46,9 @@ function providerDetail(err: APICallError): {message?: string; code?: string} {
   return {message: message.charAt(0).toUpperCase() + message.slice(1), code};
 }
 
+const ACTIONABLE_SUBSCRIPTION_ERROR =
+  /could not find claude code|claude update|claude auth login|reconnect your (?:claude|chatgpt) subscription|different (?:account|chatgpt account)|not signed in to a claude plan|did not report its sign-in status|allow n8n loop to use your chatgpt plan/i;
+
 /** A bounded, standalone call: no conversation history, tools, automatic retries or transcript events. */
 export async function testModelConnection(opts: {
   model: LanguageModel;
@@ -53,6 +56,8 @@ export async function testModelConnection(opts: {
   abortSignal?: AbortSignal;
   /** How long the test may take; 30 seconds unless given. */
   timeoutMs?: number;
+  /** True when the model connects via a Claude or ChatGPT subscription rather than an API key. */
+  subscription?: boolean;
 }): Promise<void> {
   // A caller's signal cancels; it doesn't lift the deadline.
   const signal = withTimeout(opts.abortSignal, opts.timeoutMs ?? 30_000);
@@ -100,16 +105,33 @@ export async function testModelConnection(opts: {
       switch (err.statusCode) {
         case 401:
         case 403:
-          say("The provider didn't accept this API key.");
+          say(
+            opts.subscription
+              ? "Your subscription session wasn't accepted. Reconnect your subscription in Settings → Models."
+              : "The provider didn't accept this API key.",
+          );
+
           break;
         case 404:
-          say("This model isn't available with this key.");
+          say(
+            opts.subscription
+              ? "This model isn't available on your subscription plan."
+              : "This model isn't available with this key.",
+          );
+
           break;
       }
 
       if (err.statusCode && err.statusCode >= 500)
         say('The provider is unavailable right now. Try again.');
       if (detail.message) say('The provider refused the request.');
+    }
+
+    if (
+      err instanceof Error &&
+      ACTIONABLE_SUBSCRIPTION_ERROR.test(err.message)
+    ) {
+      throw err;
     }
 
     if (

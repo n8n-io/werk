@@ -1,8 +1,102 @@
-import {minimalReasoning, resolveModel, titleModelConfig} from '@n8n-loop/core';
+import {
+  DEFAULT_SMALL_MODELS,
+  type ModelConfig,
+  type ModelKeys,
+  minimalReasoning,
+  resolveModel,
+  titleModelConfig,
+} from '@n8n-loop/core';
 
 import type {AppContext} from './app-context';
 
 type ResolvedModel = ReturnType<typeof resolveModel>;
+
+/**
+ * Picks the automatic small model for `connection`. For subscription credentials, verifies that the provider's
+ * default small model is actually available on that subscription; otherwise falls back to a cheaper available
+ * model on the same subscription or the connection's own model at minimal reasoning.
+ */
+export function autoSmallModelConfig(
+  ctx: Pick<AppContext, 'settings' | 'catalog'>,
+  connection: {config: ModelConfig; keys: ModelKeys},
+): ModelConfig {
+  const {config, keys} = connection;
+  if (!keys.subscription) return titleModelConfig(ctx.catalog, config);
+
+  const smallId =
+    config.source === 'catalog'
+      ? DEFAULT_SMALL_MODELS[config.providerId]
+      : undefined;
+
+  if (!smallId) return minimalReasoning(config);
+
+  const credentialId = config.credentialId;
+  const discovered = credentialId
+    ? ctx.settings.subscriptionModelIds(credentialId)
+    : undefined;
+
+  const smallAvailable =
+    discovered && discovered.length > 0
+      ? discovered.includes(smallId)
+      : ctx.settings.models.some(
+          m =>
+            m.providerId === config.providerId &&
+            m.modelId === smallId &&
+            m.credentialId === credentialId,
+        );
+
+  if (smallAvailable) return titleModelConfig(ctx.catalog, config);
+
+  const providerCatalog = ctx.catalog[config.providerId]?.models ?? [];
+  const inputCost = (modelId: string): number | undefined =>
+    providerCatalog.find(m => m.id === modelId)?.cost?.input;
+
+  const baseCost = inputCost(config.modelId);
+  let fallback: ModelConfig | undefined;
+  let fallbackCost = baseCost;
+
+  if (credentialId && baseCost !== undefined) {
+    for (const candidate of ctx.settings.models) {
+      if (
+        candidate.credentialId !== credentialId ||
+        candidate.providerId !== config.providerId ||
+        candidate.modelId === config.modelId
+      ) {
+        continue;
+      }
+
+      if (
+        discovered &&
+        discovered.length > 0 &&
+        !discovered.includes(candidate.modelId)
+      ) {
+        continue;
+      }
+
+      const cost = inputCost(candidate.modelId);
+
+      if (
+        cost !== undefined &&
+        fallbackCost !== undefined &&
+        cost < fallbackCost
+      ) {
+        fallback = candidate;
+        fallbackCost = cost;
+      }
+    }
+  }
+
+  return minimalReasoning(
+    fallback
+      ? {
+          ...fallback,
+          baseURL: config.baseURL,
+          envKey: config.envKey,
+          credentialId: config.credentialId,
+        }
+      : config,
+  );
+}
 
 /** The model a side task for a thread uses: the subagent model when asked and set, else the thread's own. */
 export function threadModel(
@@ -43,7 +137,7 @@ export function smallThreadModel(
   if (!connection) return null;
   const small = chosen
     ? minimalReasoning(connection.config)
-    : titleModelConfig(ctx.catalog, connection.config);
+    : autoSmallModelConfig(ctx, connection);
 
   return resolveModel(
     small,

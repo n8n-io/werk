@@ -8,6 +8,7 @@ import {
 import {SettingsSelect} from '@/components/settings-select';
 
 import type {Save} from './agent-tab';
+import {modelAuthBadge} from './credential-state';
 import {ProviderAvatar} from './provider-avatar';
 
 /** The select value for "pick automatically"; it can't be empty, since that isn't a model id. */
@@ -111,6 +112,7 @@ function TaskModelRow({
             .map(m => ({
               value: m.id,
               label: m.name,
+              badge: modelAuthBadge(m, settings.credentials) ?? undefined,
               icon: (
                 <ProviderAvatar
                   providerId={m.providerId}

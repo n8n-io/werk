@@ -32,12 +32,17 @@ import {
   setUsageMeter,
   type UsageMeter,
 } from '../../src/index.ts';
+import type {Catalog} from '../../src/intelligence/models/catalog.ts';
 import type {ModelConfig} from '../../src/intelligence/models/model-config.ts';
 import {
+  type ChatGptOAuth,
   resetChatGptJwksCache,
   verifyChatGptIdToken,
 } from '../../src/intelligence/models/subscriptions/chatgpt-oauth.ts';
-import {meteringMiddleware} from '../../src/intelligence/models/usage/meter.ts';
+import {
+  meteringMiddleware,
+  withUsage,
+} from '../../src/intelligence/models/usage/meter.ts';
 
 test('parseClaudeCliAuth validates stored Claude CLI subscription objects', () => {
   const valid = parseClaudeCliAuth({
@@ -718,7 +723,7 @@ test('chatgptSignIn retries once with issued client_id on 400 invalid_grant and 
   }
 });
 
-function createFakeClaudeScript(dir: string): string {
+function createFakeClaudeScript(dir: string, version = '2.1.280'): string {
   const scriptPath = join(dir, 'claude');
 
   writeFileSync(
@@ -727,7 +732,7 @@ function createFakeClaudeScript(dir: string): string {
 const readline = require('node:readline');
 const args = process.argv.slice(2);
 if (args.includes('--version')) {
-  console.log('9.9.9 (Claude Code)');
+  console.log('${version} (Claude Code)');
   process.exit(0);
 }
 if (args[0] === 'auth' && args[1] === 'status') {
@@ -1697,4 +1702,564 @@ rl.on('close', async () => {
     await new Promise<void>(resolve => server.close(() => resolve()));
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('claudeChildEnv scrubs mixed-case secrets/denylist vars and normalizes configDir without HOME', () => {
+  const saved = {
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    Anthropic_Api_Key: process.env.Anthropic_Api_Key,
+    anthropic_base_url: process.env.anthropic_base_url,
+    Loop_Custom: process.env.Loop_Custom,
+    claude_config_dir: process.env.claude_config_dir,
+  };
+
+  process.env.Anthropic_Api_Key = 'sk-mixed-case';
+  process.env.anthropic_base_url = 'https://override.example';
+  process.env.Loop_Custom = 'internal';
+  process.env.claude_config_dir = '/ignored';
+
+  try {
+    const withHome = claudeChildEnv(
+      process.env.HOME ? join(process.env.HOME, '.claude', '.') : undefined,
+    );
+
+    assert.equal(withHome.Anthropic_Api_Key, undefined);
+    assert.equal(withHome.anthropic_base_url, undefined);
+    assert.equal(withHome.Loop_Custom, undefined);
+    assert.equal(withHome.claude_config_dir, undefined);
+    assert.equal(withHome.CLAUDE_CONFIG_DIR, undefined);
+
+    delete process.env.HOME;
+    delete process.env.USERPROFILE;
+    const withoutHome = claudeChildEnv('/custom/no-home-dir');
+    assert.equal(withoutHome.CLAUDE_CONFIG_DIR, '/custom/no-home-dir');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('claudeCliRefresh and createClaudeCodeFetch enforce MINIMUM_VERSION at runtime', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-old-'));
+
+  try {
+    const oldCli = createFakeClaudeScript(dir, '2.1.100');
+
+    await assert.rejects(
+      () =>
+        claudeCliRefresh(
+          {
+            type: 'claude_cli',
+            accountId: 'claude:user@example.com',
+            email: 'user@example.com',
+          },
+          undefined,
+          oldCli,
+        ),
+      /claude update/i,
+    );
+
+    const claudeFetch = createClaudeCodeFetch({
+      command: oldCli,
+      upstream: 'http://127.0.0.1:1',
+    });
+
+    await assert.rejects(
+      () =>
+        claudeFetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {'content-type': 'application/json'},
+          body: JSON.stringify({
+            model: 'claude-sonnet-4-6',
+            messages: [{role: 'user', content: 'hi'}],
+          }),
+        }),
+      /claude update/i,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('discoverClaudeSubscriptionModels strips context suffixes and dated suffixes when undated catalog ID exists', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-discover-'));
+  const scriptPath = join(dir, 'claude-picker');
+
+  writeFileSync(
+    scriptPath,
+    `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({input: process.stdin});
+rl.on('line', line => {
+  const row = JSON.parse(line);
+  if (row.type === 'control_request') {
+    process.stdout.write(JSON.stringify({
+      type: 'control_response',
+      response: {
+        subtype: 'success',
+        request_id: row.request_id,
+        response: {
+          models: [
+            {value: 'claude-opus-4-6[1m]', displayName: 'Opus 4.6 1M'},
+            {value: 'haiku', resolvedModel: 'claude-haiku-4-5-20251001'},
+          ],
+        },
+      },
+    }) + '\\n');
+    process.exit(0);
+  }
+});
+`,
+    {mode: 0o755},
+  );
+
+  const catalog: Catalog = {
+    anthropic: {
+      id: 'anthropic',
+      name: 'Anthropic',
+      adapter: 'anthropic',
+      env: ['ANTHROPIC_API_KEY'],
+      models: [
+        {
+          id: 'claude-opus-4-6',
+          name: 'Claude Opus 4.6',
+          providerId: 'anthropic',
+          contextWindow: 200_000,
+          maxOutput: 64_000,
+          reasoning: null,
+          releaseDate: '2026-01-01',
+          input: ['text'],
+        },
+        {
+          id: 'claude-haiku-4-5',
+          name: 'Claude Haiku 4.5',
+          providerId: 'anthropic',
+          contextWindow: 200_000,
+          maxOutput: 64_000,
+          reasoning: null,
+          releaseDate: '2025-10-01',
+          input: ['text'],
+        },
+        {
+          id: 'claude-sonnet-4-6',
+          name: 'Claude Sonnet 4.6',
+          providerId: 'anthropic',
+          contextWindow: 200_000,
+          maxOutput: 64_000,
+          reasoning: null,
+          releaseDate: '2026-01-01',
+          input: ['text'],
+        },
+      ],
+    },
+  };
+
+  try {
+    const discovered = await discoverClaudeSubscriptionModels(
+      undefined,
+      catalog,
+      {command: scriptPath},
+    );
+
+    assert.deepEqual(
+      discovered?.map(m => m.id),
+      ['claude-opus-4-6', 'claude-haiku-4-5'],
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('createClaudeCodeFetch forwards output_format/top_p/top_k, preserves strict and server tools, and buffers multi-line SSE data', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-fields-'));
+  let receivedBody: Record<string, unknown> | undefined;
+
+  const upstream = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(chunk as Buffer));
+    req.on('end', () => {
+      receivedBody = JSON.parse(
+        Buffer.concat(chunks).toString('utf8'),
+      ) as Record<string, unknown>;
+
+      // Multi-line data: block per SSE spec
+      const sse = [
+        'event: message_start',
+        'data: {"type":"message_start",',
+        'data: "message":{"id":"msg_ml","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[],"usage":{"input_tokens":2,"output_tokens":3}}}',
+        '',
+        'event: content_block_start',
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+        '',
+        'event: content_block_delta',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"multiline ok"}}',
+        '',
+        'event: content_block_stop',
+        'data: {"type":"content_block_stop","index":0}',
+        '',
+        'event: message_stop',
+        'data: {"type":"message_stop"}',
+        '',
+        '',
+      ].join('\n');
+
+      res.writeHead(200, {'content-type': 'text/event-stream'});
+      res.end(sse);
+    });
+  });
+
+  await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const port = (upstream.address() as {port: number}).port;
+
+  try {
+    const scriptPath = createFakeClaudeScript(dir);
+    const claudeFetch = createClaudeCodeFetch({
+      command: scriptPath,
+      upstream: `http://127.0.0.1:${port}`,
+    });
+
+    const response = await claudeFetch(
+      'https://api.anthropic.com/v1/messages',
+      {
+        method: 'POST',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-6',
+          max_tokens: 128,
+          top_p: 0.9,
+          top_k: 40,
+          output_format: {type: 'json_schema', schema: {type: 'object'}},
+          tools: [
+            {
+              name: 'read_file',
+              description: 'Read a file',
+              input_schema: {type: 'object', properties: {}},
+              strict: true,
+            },
+            {
+              type: 'web_search_20250305',
+              name: 'web_search',
+              max_uses: 3,
+            },
+          ],
+          messages: [{role: 'user', content: 'hi'}],
+        }),
+      },
+    );
+
+    assert.equal(response.status, 200);
+    const json = (await response.json()) as {content: Array<{text: string}>};
+    assert.equal(json.content[0]?.text, 'multiline ok');
+    assert.equal(receivedBody?.top_p, 0.9);
+    assert.equal(receivedBody?.top_k, 40);
+    assert.deepEqual(receivedBody?.output_format, {
+      type: 'json_schema',
+      schema: {type: 'object'},
+    });
+
+    const sentTools = receivedBody?.tools as Array<Record<string, unknown>>;
+    assert.equal(sentTools.length, 2);
+    assert.equal(sentTools[0]?.name, 'mcp__loop__read_file');
+    assert.equal(sentTools[0]?.strict, true);
+    assert.equal(sentTools[0]?.eager_input_streaming, true);
+    assert.deepEqual(sentTools[1], {
+      type: 'web_search_20250305',
+      name: 'web_search',
+      max_uses: 3,
+    });
+  } finally {
+    upstream.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('createClaudeCodeFetch does not abort slow upstream stream after child emits message_stop and exits', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-slow-stream-'));
+
+  const upstream = createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, {'content-type': 'text/event-stream'});
+    res.write(
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_s","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[]}}\n\n',
+    );
+
+    setTimeout(() => {
+      res.end(
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"delayed"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n',
+      );
+    }, 400);
+  });
+
+  await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const port = (upstream.address() as {port: number}).port;
+  const scriptPath = join(dir, 'claude-fast-exit');
+
+  writeFileSync(
+    scriptPath,
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('2.1.280 (Claude Code)'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({loggedIn: true, authMethod: 'claude.ai', email: 'user@example.com'}));
+  process.exit(0);
+}
+fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
+  method: 'POST',
+  headers: {'content-type': 'application/json'},
+  body: JSON.stringify({model: 'claude-sonnet-4-6', stream: true, messages: [{role: 'user', content: [{type: 'text', text: 'hi'}]}]}),
+}).then(() => {
+  process.stdout.write(JSON.stringify({type: 'stream_event', event: {type: 'message_stop'}}) + '\\n');
+  process.exit(0);
+});
+`,
+    {mode: 0o755},
+  );
+
+  try {
+    const claudeFetch = createClaudeCodeFetch({
+      command: scriptPath,
+      upstream: `http://127.0.0.1:${port}`,
+    });
+
+    const response = await claudeFetch(
+      'https://api.anthropic.com/v1/messages',
+      {
+        method: 'POST',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-6',
+          stream: true,
+          messages: [{role: 'user', content: 'hi'}],
+        }),
+      },
+    );
+
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    assert.match(body, /delayed/);
+    assert.match(body, /message_stop/);
+  } finally {
+    upstream.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('createClaudeCodeFetch times out stalled 401 refresh, clears account cache on 401, and handles empty error bodies', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-401-stall-'));
+  const authCountFile = join(dir, 'auth-count.txt');
+  let upstreamMode: '401_stall' | 'empty_502' = '401_stall';
+
+  const upstream = createServer((req, res) => {
+    req.resume();
+
+    if (upstreamMode === '401_stall') {
+      res.writeHead(401, {'content-type': 'application/json'});
+      res.end(
+        JSON.stringify({
+          type: 'error',
+          error: {type: 'authentication_error', message: 'Token expired'},
+        }),
+      );
+    } else {
+      res.writeHead(502, {'content-type': 'text/plain'});
+      res.end('');
+    }
+  });
+
+  await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const port = (upstream.address() as {port: number}).port;
+  const scriptPath = join(dir, 'claude-stall');
+
+  writeFileSync(
+    scriptPath,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('2.1.280 (Claude Code)'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status') {
+  const prev = fs.existsSync(${JSON.stringify(authCountFile)}) ? Number(fs.readFileSync(${JSON.stringify(authCountFile)}, 'utf8')) : 0;
+  fs.writeFileSync(${JSON.stringify(authCountFile)}, String(prev + 1));
+  console.log(JSON.stringify({loggedIn: true, authMethod: 'claude.ai', email: 'user@example.com'}));
+  process.exit(0);
+}
+fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
+  method: 'POST',
+  headers: {'content-type': 'application/json'},
+  body: JSON.stringify({model: 'claude-sonnet-4-6', stream: true, messages: [{role: 'user', content: [{type: 'text', text: 'hi'}]}]}),
+}).then(async res => {
+  await res.text();
+  if (res.status === 401) {
+    // Stall forever simulating hung token refresh
+    setInterval(() => {}, 60_000);
+    return;
+  }
+  process.exit(1);
+});
+`,
+    {mode: 0o755},
+  );
+
+  try {
+    const claudeFetch = createClaudeCodeFetch({
+      command: scriptPath,
+      upstream: `http://127.0.0.1:${port}`,
+      accountId: createHash('sha256')
+        .update('user@example.com')
+        .digest('hex')
+        .slice(0, 32),
+      startTimeoutMs: 150,
+    });
+
+    const first = await claudeFetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-6',
+        messages: [{role: 'user', content: 'hi'}],
+      }),
+    });
+
+    assert.equal(first.status, 401);
+    assert.equal(readFileSync(authCountFile, 'utf8'), '1');
+
+    // Because terminal 401 cleared the account check cache, the next call re-checks auth status.
+    upstreamMode = 'empty_502';
+    const second = await claudeFetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-6',
+        messages: [{role: 'user', content: 'hi'}],
+      }),
+    });
+
+    assert.equal(second.status, 502);
+    assert.equal(readFileSync(authCountFile, 'utf8'), '2');
+  } finally {
+    upstream.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('chatgptRefresh supports abort signal, preserves refreshed id_token, and sanitizes ZodError', async () => {
+  const originalFetch = globalThis.fetch;
+  const base: ChatGptOAuth = {
+    type: 'chatgpt_oauth',
+    access: 'old-access',
+    refresh: 'old-refresh',
+    expires: Date.now() - 1000,
+    accountId: 'acct_1',
+    clientId: 'client_1',
+    idToken: 'old-id-token',
+  };
+
+  try {
+    // 1. Preserves new id_token when returned
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'new-access',
+          refresh_token: 'new-refresh',
+          id_token: 'new-id-token',
+          expires_in: 3600,
+        }),
+        {status: 200, headers: {'content-type': 'application/json'}},
+      )) as typeof fetch;
+
+    const refreshed = await chatgptRefresh(base);
+    assert.equal(refreshed.idToken, 'new-id-token');
+
+    // 2. Sanitizes ZodError on malformed token payload
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({access_token: 123}), {
+        status: 200,
+        headers: {'content-type': 'application/json'},
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => chatgptRefresh(base),
+      (err: Error) => {
+        assert.match(err.message, /unexpected sign-in response/i);
+        assert.doesNotMatch(err.message, /invalid_type|ZodError/i);
+
+        return true;
+      },
+    );
+
+    // 3. Respects caller abort signal
+    globalThis.fetch = ((_url, init) => {
+      if (init?.signal?.aborted) {
+        return Promise.reject(new DOMException('Aborted', 'AbortError'));
+      }
+
+      return new Promise(() => {});
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () => chatgptRefresh(base, AbortSignal.abort()),
+      /Abort/i,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('meteringMiddleware preserves defaults.subscription across nested withUsage scopes', async t => {
+  t.after(() => setUsageMeter(undefined));
+  const recorded: Array<Parameters<UsageMeter['record']>[0]> = [];
+  setUsageMeter({
+    record: entry => void recorded.push(entry),
+    priceOf: () => null,
+  });
+
+  const base = new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{type: 'text', text: 'ok'}],
+      finishReason: {unified: 'stop', raw: 'stop'},
+      usage: {
+        inputTokens: {total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0},
+        outputTokens: {total: 50, text: 50, reasoning: 0},
+      },
+      warnings: [],
+    }),
+  });
+
+  const wrapped = wrapLanguageModel({
+    model: base,
+    middleware: meteringMiddleware(
+      {
+        id: 'anthropic/claude-sonnet-4-6',
+        source: 'catalog',
+        providerId: 'anthropic',
+        providerName: 'Anthropic',
+        modelId: 'claude-sonnet-4-6',
+        name: 'Claude Sonnet 4.6',
+        adapter: 'anthropic',
+        contextWindow: 200_000,
+        maxOutput: 64_000,
+        reasoning: null,
+        effort: null,
+        price: {input: 3, output: 15},
+      },
+      {subscription: true},
+    ),
+  });
+
+  await withUsage({feature: 'connection-test', subscription: false}, () =>
+    generateText({model: wrapped, prompt: 'hi'}),
+  );
+
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0]?.feature, 'connection-test');
+  assert.deepEqual(recorded[0]?.cost, {
+    input: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    output: 0,
+    total: 0,
+    estimated: false,
+  });
 });

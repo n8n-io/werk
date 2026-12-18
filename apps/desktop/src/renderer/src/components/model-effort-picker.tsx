@@ -1,4 +1,8 @@
-import type {FavoriteModel, ModelSummary} from '@n8n-loop/protocol';
+import type {
+  CredentialSummary,
+  FavoriteModel,
+  ModelSummary,
+} from '@n8n-loop/protocol';
 import {CheckIcon, ChevronDownIcon, StarIcon, ZapIcon} from 'lucide-react';
 import {
   type KeyboardEvent,
@@ -23,6 +27,7 @@ import {menuCheckableClass, menuCheckClass} from '@/components/ui/menu-styles';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {MobileSheet} from '@/features/mobile/mobile-sheet';
+import {modelAuthBadge} from '@/features/settings/credential-state';
 import {
   capitalize,
   effectiveEffort,
@@ -52,6 +57,7 @@ const effortLabel = (model: ModelSummary, level: string) =>
  */
 export function ModelEffortPicker({
   models,
+  credentials,
   defaultModelId,
   modelId,
   effort,
@@ -69,6 +75,8 @@ export function ModelEffortPicker({
   openSignal,
 }: {
   models: readonly ModelSummary[];
+  /** Saved credentials, used to show subtle plan / API key badges when relevant. */
+  credentials?: readonly CredentialSummary[];
   /** The model a null `modelId` follows. */
   defaultModelId: string | null;
   modelId: string | null;
@@ -311,6 +319,9 @@ export function ModelEffortPicker({
                   .filter(m => m.providerName === provider)
                   .map(m => {
                     const selected = m.id === modelId;
+                    const authBadge = credentials
+                      ? modelAuthBadge(m, credentials)
+                      : null;
 
                     return (
                       <button
@@ -327,7 +338,14 @@ export function ModelEffortPicker({
                             : 'text-ink hover:bg-floor-hover',
                         )}
                       >
-                        <span className="min-w-0 truncate">{m.name}</span>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 truncate">{m.name}</span>
+                          {authBadge && (
+                            <span className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
+                              {authBadge}
+                            </span>
+                          )}
+                        </span>
                         {selected && (
                           <CheckIcon size={15} className="shrink-0 text-ink" />
                         )}
@@ -472,6 +490,10 @@ export function ModelEffortPicker({
                           const at = rows.indexOf(r);
                           const chosen = r.id === modelId;
                           const isFav = Boolean(r.id && favMap.has(r.id));
+                          const authBadge =
+                            r.model && credentials
+                              ? modelAuthBadge(r.model, credentials)
+                              : null;
 
                           return (
                             <div
@@ -494,6 +516,11 @@ export function ModelEffortPicker({
                                 <span className="min-w-0 truncate">
                                   {r.label}
                                 </span>
+                                {authBadge && (
+                                  <span className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
+                                    {authBadge}
+                                  </span>
+                                )}
                                 {chosen && (
                                   <CheckIcon className="text-attention-ink!" />
                                 )}

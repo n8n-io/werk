@@ -121,6 +121,8 @@ export function Onboarding({
               keyUrl={ob.providerInfo.keyUrl}
               shownTabs={ob.shownTabs}
               allProviders={ob.allProviders}
+              authMode={ob.authMode}
+              onAuthModeChange={ob.handleAuthModeChange}
               apiKey={ob.apiKey}
               baseURL={ob.baseURL}
               showOthers={ob.showOthers}
@@ -134,6 +136,7 @@ export function Onboarding({
               locked={ob.locked}
               error={ob.error}
               onConnect={() => void ob.connect()}
+              onCancelSignIn={ob.cancelSignIn}
               onContinue={() =>
                 ob.needsModel
                   ? ob.setCurrent('model')

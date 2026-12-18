@@ -38,7 +38,7 @@ import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {formatTokens} from '@/lib/model-format';
+import {capitalize, formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
 import {
@@ -113,22 +113,24 @@ export function ProviderPage({
     if (isBifrost || canDiscoverSubscription) {
       if (isBifrost && (!c.hasKey || !c.baseURL)) return;
 
-      void host
-        .discoverCredentialModels(c.id)
-        .then(
-          models => {
-            if (!cancelled) setCatalog(models);
-          },
-          err => {
-            if (!cancelled) {
-              setCatalog([]);
-              setDiscoveryError(ipcErrorMessage(err));
-            }
-          },
-        )
-        .finally(() => {
+      void (async () => {
+        await Promise.resolve();
+        if (cancelled) return;
+        setDiscovering(true);
+        setDiscoveryError(null);
+
+        try {
+          const models = await host.discoverCredentialModels(c.id);
+          if (!cancelled) setCatalog(models);
+        } catch (err) {
+          if (!cancelled) {
+            setCatalog([]);
+            setDiscoveryError(ipcErrorMessage(err));
+          }
+        } finally {
           if (!cancelled) setDiscovering(false);
-        });
+        }
+      })();
 
       return () => {
         cancelled = true;
@@ -255,7 +257,11 @@ export function ProviderPage({
 
       <SettingsSection
         title="Connection"
-        hint={`The key and endpoint n8n Loop uses to reach ${c.name}.`}
+        hint={
+          isSubscriptionCredential(c)
+            ? `The subscription connection n8n Loop uses to reach ${c.name}.`
+            : `The key and endpoint n8n Loop uses to reach ${c.name}.`
+        }
       >
         <SettingsCard>
           {isSubscriptionCredential(c) && subscriptionProvider ? (
@@ -263,12 +269,16 @@ export function ProviderPage({
               title={subscriptionLabel(c) ?? 'Subscription'}
               description={
                 !c.hasKey
-                  ? 'Not connected on this device. Reconnect to use this subscription here.'
+                  ? local()
+                    ? 'Not connected on this device. Reconnect to use this subscription here.'
+                    : `This ${subscriptionLabel(c) ?? 'subscription'} is connected on a desktop device and isn't available on the web.`
                   : [
                       c.accountEmail
                         ? `Signed in as ${c.accountEmail}`
                         : 'Signed in',
-                      c.accountPlan ? `${c.accountPlan} plan` : null,
+                      c.accountPlan
+                        ? `${capitalize(c.accountPlan)} plan`
+                        : null,
                     ]
                       .filter(Boolean)
                       .join(' · ')
@@ -409,8 +419,9 @@ export function ProviderPage({
                       <InfoIcon size={13} />
                     </TooltipTrigger>
                     <TooltipContent className="max-w-64">
-                      Sends a one-word request to the provider. It uses a few
-                      tokens, usually well under a cent.
+                      {isSubscriptionCredential(c)
+                        ? 'Sends a one-word request to the provider. It uses a few tokens.'
+                        : 'Sends a one-word request to the provider. It uses a few tokens, usually well under a cent.'}
                     </TooltipContent>
                   </Tooltip>
                 </span>
@@ -456,7 +467,11 @@ export function ProviderPage({
           )}
           <SettingsRow
             title="Disconnect"
-            description="Remove the key and its saved model settings."
+            description={
+              isSubscriptionCredential(c)
+                ? 'Remove this subscription connection and its saved model settings.'
+                : 'Remove the key and its saved model settings.'
+            }
           >
             <Button
               size="sm"

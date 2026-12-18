@@ -82,6 +82,8 @@ export interface ResolvedModel {
   providerOptions?: ProviderOptions;
   /** How to shape each call for this model; pass it to the session with the model. */
   modelHarness: ModelHarness;
+  /** True when the model connects through a Claude or ChatGPT subscription. */
+  subscription?: boolean;
 }
 
 export type KeySource = 'model' | 'provider' | 'env' | 'missing';

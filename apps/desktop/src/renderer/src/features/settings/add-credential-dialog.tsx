@@ -234,7 +234,25 @@ export function AddCredentialDialog({
   };
 
   return (
-    <Dialog open onOpenChange={open => !open && handleClose()}>
+    <Dialog
+      open
+      disablePointerDismissal={signingIn}
+      onOpenChange={(open, eventDetails) => {
+        if (open) return;
+
+        if (
+          signingIn &&
+          (eventDetails.reason === 'outside-press' ||
+            eventDetails.reason === 'escape-key')
+        ) {
+          eventDetails.cancel();
+
+          return;
+        }
+
+        handleClose();
+      }}
+    >
       <DialogContent className="sm:max-w-md">
         <form
           className="contents"
@@ -257,7 +275,7 @@ export function AddCredentialDialog({
                   ? 'Add a custom provider'
                   : fixedProvider
                     ? `Connect ${provider?.name ?? 'provider'}`
-                    : 'Add a credential'}
+                    : 'Add a connection'}
               </DialogTitle>
               <DialogDescription className="type-small text-muted-ink">
                 {custom
@@ -600,7 +618,7 @@ export function AddCredentialDialog({
                     : 'Sign in with ChatGPT'
                 : fixedProvider
                   ? 'Connect'
-                  : 'Add credential'}
+                  : 'Add connection'}
             </Button>
           </DialogFooter>
         </form>

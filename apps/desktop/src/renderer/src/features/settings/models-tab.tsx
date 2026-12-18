@@ -57,6 +57,7 @@ import {cn} from '@/lib/utils';
 
 import {AddCredentialDialog} from './add-credential-dialog';
 import type {Save} from './agent-tab';
+import {modelAuthBadge} from './credential-state';
 import {CredentialStatusDot} from './credential-status';
 import {ModelControls} from './model-controls';
 import {ProviderAvatar} from './provider-avatar';
@@ -96,10 +97,12 @@ const effortLabel = (model: ModelSummary, level: string) =>
 
 function FavoriteModelsSection({
   models,
+  credentials,
   favoriteModels,
   onSave,
 }: {
   models: readonly ModelSummary[];
+  credentials: readonly CredentialSummary[];
   favoriteModels: readonly FavoriteModel[];
   onSave: Save;
 }) {
@@ -309,6 +312,7 @@ function FavoriteModelsSection({
                               const at = rows.indexOf(m);
                               const isFav = favMap.has(m.id);
                               const isFocused = focusedModel?.id === m.id;
+                              const authBadge = modelAuthBadge(m, credentials);
 
                               return (
                                 <CommandItem
@@ -325,6 +329,11 @@ function FavoriteModelsSection({
                                   <span className="min-w-0 truncate">
                                     {m.name}
                                   </span>
+                                  {authBadge && (
+                                    <span className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
+                                      {authBadge}
+                                    </span>
+                                  )}
                                   {isFav && (
                                     <CheckIcon className="text-attention-ink!" />
                                   )}
@@ -673,23 +682,26 @@ export function ModelsTab({
 
       <FavoriteModelsSection
         models={settings.models}
+        credentials={settings.credentials}
         favoriteModels={settings.favoriteModels}
         onSave={onSave}
       />
 
       <SettingsSection
         title="Connected"
-        hint="Open a provider to manage its key and model settings."
+        hint="Open a provider to manage its connection and model settings."
         actions={
           settings.credentials.length > 0 && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setConnecting('any')}
-            >
-              <PlusIcon size={13} />
-              Add connection
-            </Button>
+            <div className="flex flex-1 items-center justify-end">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setConnecting('any')}
+              >
+                <PlusIcon size={13} />
+                Add connection
+              </Button>
+            </div>
           )
         }
       >
