@@ -397,7 +397,11 @@ process.stdin.on('data', chunk => {
     response: {
       response: {
         models: [
-          {value: 'sonnet', resolvedModel: 'claude-sonnet-4-6', displayName: 'Sonnet 4.6'},
+          {
+            value: 'sonnet',
+            resolvedModel: 'claude-sonnet-4-6',
+            displayName: (process.env.DISABLE_TELEMETRY || '') + ':' + (process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC || ''),
+          },
           {value: 'haiku', resolvedModel: 'claude-haiku-4-5', displayName: 'Haiku 4.5'},
         ],
       },
@@ -411,10 +415,25 @@ process.stdin.on('data', chunk => {
 
   chmodSync(scriptPath, 0o755);
 
+  const prevDisableTelemetry = process.env.DISABLE_TELEMETRY;
+  const prevDisableTraffic =
+    process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+
   try {
+    delete process.env.DISABLE_TELEMETRY;
+    delete process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
     const picker = await claudePickerModels(undefined, {command: scriptPath});
     assert.equal(picker?.length, 2);
     assert.equal(picker?.[0]?.resolvedModel, 'claude-sonnet-4-6');
+    assert.equal(picker?.[0]?.displayName, ':');
+
+    process.env.DISABLE_TELEMETRY = '1';
+    process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+    const optOutPicker = await claudePickerModels(undefined, {
+      command: scriptPath,
+    });
+
+    assert.equal(optOutPicker?.[0]?.displayName, '1:1');
 
     const catalog = {
       anthropic: {
@@ -498,6 +517,18 @@ process.stdin.on('data', chunk => {
       /different account/i,
     );
   } finally {
+    if (prevDisableTelemetry === undefined) {
+      delete process.env.DISABLE_TELEMETRY;
+    } else {
+      process.env.DISABLE_TELEMETRY = prevDisableTelemetry;
+    }
+
+    if (prevDisableTraffic === undefined) {
+      delete process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+    } else {
+      process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = prevDisableTraffic;
+    }
+
     rmSync(dir, {recursive: true, force: true});
   }
 });

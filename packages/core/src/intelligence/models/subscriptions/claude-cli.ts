@@ -855,8 +855,14 @@ export async function claudePickerModels(
 
   if (!command || options.signal?.aborted) return undefined;
   const env = claudeChildEnv(configDir);
-  delete env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
-  delete env.DISABLE_TELEMETRY;
+
+  if (process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC === undefined) {
+    delete env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+  }
+
+  if (process.env.DISABLE_TELEMETRY === undefined) {
+    delete env.DISABLE_TELEMETRY;
+  }
 
   const child = claudeSpawn(
     command,

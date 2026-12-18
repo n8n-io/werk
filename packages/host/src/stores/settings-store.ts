@@ -1070,7 +1070,10 @@ export class SettingsStore {
     return credential.id;
   }
 
-  /** Updates refreshed subscription metadata and auth payload without clearing check state; returns the new fingerprint. */
+  /**
+   * Updates refreshed subscription metadata and auth payload without clearing check state; returns the current fingerprint.
+   * Writes only when account identity, configDir, email, or plan changed so `checkedAt` churn does not invalidate in-flight checks.
+   */
   refreshSubscriptionMetadata(
     id: string,
     input: {
@@ -1085,12 +1088,70 @@ export class SettingsStore {
       return undefined;
     }
 
-    existing.accountEmail = input.accountEmail;
-    existing.accountPlan = input.accountPlan;
-    this.setCredentialKey(existing.id, this.encrypt(input.secretJson));
-    this.save();
+    const currentAuth = claudeCliAuthSchema.safeParse(
+      this.subscriptionSecret(id),
+    ).data;
+
+    let nextAuth: ReturnType<typeof claudeCliAuthSchema.safeParse>['data'];
+
+    try {
+      nextAuth = claudeCliAuthSchema.safeParse(
+        JSON.parse(input.secretJson),
+      ).data;
+    } catch {
+      nextAuth = undefined;
+    }
+
+    const changed =
+      existing.accountEmail !== input.accountEmail ||
+      existing.accountPlan !== input.accountPlan ||
+      !currentAuth ||
+      !nextAuth ||
+      currentAuth.accountId !== nextAuth.accountId ||
+      currentAuth.configDir !== nextAuth.configDir ||
+      currentAuth.email !== nextAuth.email ||
+      currentAuth.plan !== nextAuth.plan;
+
+    if (changed) {
+      existing.accountEmail = input.accountEmail;
+      existing.accountPlan = input.accountPlan;
+      this.setCredentialKey(existing.id, this.encrypt(input.secretJson));
+      this.save();
+    }
 
     return this.credentialFingerprint(existing);
+  }
+
+  /** Returns previously discovered model IDs for a Claude subscription credential, if any. */
+  subscriptionModelIds(id: string): string[] | undefined {
+    const credential = this.data.credentials.find(c => c.id === id);
+
+    if (!credential || credential.authKind !== 'claude-subscription') {
+      return undefined;
+    }
+
+    return credential.subscriptionModelIds;
+  }
+
+  /** Saves discovered subscription model IDs without modifying check status or in-flight check state. */
+  setSubscriptionModels(
+    id: string,
+    models: CatalogModel[],
+    fingerprint: string,
+  ): void {
+    if (models.length === 0) return;
+    const credential = this.data.credentials.find(c => c.id === id);
+
+    if (
+      !credential ||
+      credential.authKind !== 'claude-subscription' ||
+      this.credentialFingerprint(credential) !== fingerprint
+    ) {
+      return;
+    }
+
+    credential.subscriptionModelIds = models.map(m => m.id);
+    this.save();
   }
 
   private isLocalSubscriptionUsable(credential: StoredCredential): boolean {

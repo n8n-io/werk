@@ -283,22 +283,25 @@ export function settingsHandlers(
           }) ?? target.fingerprint;
 
         await ctx.refreshCatalog();
-        const models =
-          (await discoverClaudeSubscriptionModels(
-            refreshed.configDir,
-            ctx.catalog,
-          )) ??
-          ctx.catalog.anthropic?.models ??
-          [];
+        const discovered = await discoverClaudeSubscriptionModels(
+          refreshed.configDir,
+          ctx.catalog,
+        );
 
-        settings.setCredentialCheck(credentialId, {
-          ok: true,
-          fingerprint,
-          ...(models.length > 0 ? {models} : {}),
-        });
+        if (discovered && discovered.length > 0) {
+          settings.setSubscriptionModels(credentialId, discovered, fingerprint);
+        }
 
         ctx.broadcastSession(false);
         ctx.broadcastSettings();
+
+        const catalogModels = ctx.catalog.anthropic?.models ?? [];
+        const savedIds = settings.subscriptionModelIds(credentialId);
+        const models =
+          discovered ??
+          (savedIds
+            ? catalogModels.filter(m => savedIds.includes(m.id))
+            : catalogModels);
 
         return models.map(
           ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({

@@ -1555,17 +1555,45 @@ test('Claude subscription credentials store encrypted auth, expose summary field
     });
 
     assert.ok(refreshedFingerprint);
-    store.setCredentialCheck(claudeId, {
-      ok: true,
-      fingerprint: refreshedFingerprint,
-      models: [catalog.anthropic!.models[0]!],
+
+    // A refresh that only changes checkedAt must not change the credential fingerprint.
+    const unchangedFingerprint = store.refreshSubscriptionMetadata(claudeId, {
+      accountEmail: 'claude@example.com',
+      accountPlan: 'max',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc_claude',
+        email: 'claude@example.com',
+        plan: 'max',
+        checkedAt: Date.now() + 5_000,
+      }),
     });
 
-    assert.equal(
-      store.toPublic(catalog).credentials.find(c => c.id === claudeId)
-        ?.accountPlan,
-      'max',
+    assert.equal(unchangedFingerprint, refreshedFingerprint);
+
+    // Recording discovered models must not overwrite an existing failed check status.
+    store.setCredentialCheck(claudeId, {
+      ok: false,
+      message: 'Inference failed',
+      fingerprint: refreshedFingerprint,
+    });
+
+    store.setSubscriptionModels(
+      claudeId,
+      [catalog.anthropic!.models[0]!],
+      refreshedFingerprint,
     );
+
+    const afterDiscovery = store
+      .toPublic(catalog)
+      .credentials.find(c => c.id === claudeId);
+
+    assert.equal(afterDiscovery?.accountPlan, 'max');
+    assert.equal(afterDiscovery?.status, 'error');
+    assert.equal(afterDiscovery?.statusMessage, 'Inference failed');
+    assert.deepEqual(store.subscriptionModelIds(claudeId), [
+      catalog.anthropic!.models[0]!.id,
+    ]);
 
     // Cloud-only hosts cannot resolve synced local Claude subscription credentials.
     await store.flush();
