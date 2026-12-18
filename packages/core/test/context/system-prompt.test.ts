@@ -794,6 +794,11 @@ test('catalogContext shows an option count for enums too long to list in compact
                     ],
                   },
                   mode: {enum: ['a', 'b', 'c', 'd', 'e', 'f', 'g']},
+                  level: {enum: [1, 2, 3, 4, 5, 6]},
+                  limit: {
+                    type: ['integer', 'null'],
+                    enum: [1, 2, 3, 4, 5, 6, null],
+                  },
                   stage: {
                     type: 'string',
                     enum: ['todo', 'doing', 'review', 'done', 'archived'],
@@ -810,9 +815,26 @@ test('catalogContext shows an option count for enums too long to list in compact
 
   assert.ok(
     out.includes(
-      'loop_threads(action: string(6 options), mode?: string(7 options), stage?: "todo"|"doing"|"review"|"done"|"archived")',
+      'loop_threads(action: string(6 options), mode?: string(7 options), level?: any(6 options), limit?: any(7 options), stage?: "todo"|"doing"|"review"|"done"|"archived")',
     ),
   );
 
-  assert.match(out, /shown as \(N options\)/);
+  assert.match(out, /you can skip find_tools; .*shown as \(N options\)/);
+
+  const direct = catalogContext(
+    [
+      {
+        name: 'loop',
+        tools: {
+          loop_threads: {spec: {jsonSchema: {type: 'object', properties: {}}}},
+        },
+      },
+    ],
+    false,
+  );
+
+  assert.match(
+    direct,
+    /call it directly with call_tool .*shown as \(N options\)/,
+  );
 });
