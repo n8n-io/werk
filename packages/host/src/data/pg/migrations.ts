@@ -1310,7 +1310,16 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
                 and r.kind = 'threads'
                 and (p_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(p_vis_raw, ',')))
                 and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
-                and (p_until_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+                and (
+                  p_until_ms is null
+                  or exists (
+                    select 1
+                    from thread_messages m0
+                    where m0.account_id = r.account_id
+                      and m0.thread_id = r.id
+                      and coalesce(m0.occurred_at, (r.data->>'updatedAt')::bigint, 0) <= p_until_ms
+                  )
+                )
               order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id
               limit 1000
             ) r
