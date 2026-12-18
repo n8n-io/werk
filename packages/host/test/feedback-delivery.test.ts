@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {describe, it} from 'node:test';
 
 import type {AppContext} from '../src/app-context';
@@ -22,10 +23,8 @@ function makeEnvelope(
     submissionId: SAMPLE_ID,
     source: 'desktop',
     appVersion: '0.12.0',
-    electronVersion: '35.0.0',
     platform: 'darwin-arm64',
     development: false,
-    submittedAt: '2026-12-18T12:00:00.000Z',
     ...overrides,
   });
 }
@@ -53,12 +52,51 @@ describe('parseFeedbackUrl', () => {
 });
 
 describe('buildFeedbackEnvelope', () => {
-  it('trims feedback and computes a deterministic payloadHash', () => {
-    const a = makeEnvelope({feedback: '  Great idea!  ', category: 'idea'});
-    const b = makeEnvelope({feedback: 'Great idea!', category: 'idea'});
+  it('trims feedback, maps UI values to workflow schema, and hashes canonical fields', () => {
+    const a = makeEnvelope({
+      feedback: '  Great idea!  ',
+      category: 'idea',
+      source: 'web',
+      appVersion: '   ',
+    });
+
+    const b = makeEnvelope({
+      feedback: 'Great idea!',
+      category: 'idea',
+      source: 'web',
+      appVersion: null,
+    });
+
     assert.equal(a.feedback, 'Great idea!');
+    assert.equal(a.category, 'feature');
+    assert.equal(a.source, 'local-web');
+    assert.equal(a.appVersion, null);
     assert.equal(a.payloadHash, b.payloadHash);
     assert.equal(a.schemaVersion, 1);
+    assert.deepEqual(a.attachments, []);
+    assert.equal(a.report, null);
+
+    const expectedHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          schemaVersion: 1,
+          submissionId: a.submissionId,
+          category: a.category,
+          feedback: a.feedback,
+          computerName: a.computerName,
+          appVersion: a.appVersion,
+          appRelease: a.appRelease,
+          platform: a.platform,
+          development: a.development,
+          source: a.source,
+          appModified: a.appModified,
+          report: a.report,
+          attachments: a.attachments,
+        }),
+      )
+      .digest('hex');
+
+    assert.equal(a.payloadHash, expectedHash);
   });
 });
 

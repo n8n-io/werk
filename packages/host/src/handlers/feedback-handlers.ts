@@ -45,7 +45,6 @@ export function feedbackHandlers(
         submissionId: input.submissionId,
         source: ctx.env.desktop ? 'desktop' : 'web',
         appVersion: ctx.env.app?.version ?? null,
-        electronVersion: ctx.env.app?.electron ?? null,
         platform: `${process.platform}-${process.arch}`,
         development: process.env.NODE_ENV === 'development',
       });

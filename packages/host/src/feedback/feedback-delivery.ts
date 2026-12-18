@@ -11,18 +11,24 @@ export const DEFAULT_FEEDBACK_URL =
 const MAX_RECEIPT_BYTES = 8192;
 const REQUEST_TIMEOUT_MS = 30_000;
 
+export type WireFeedbackCategory = 'bug' | 'feature' | 'other';
+export type WireFeedbackSource = 'desktop' | 'local-web';
+
 export interface FeedbackEnvelope {
   schemaVersion: 1;
   submissionId: string;
-  payloadHash: string;
-  category: FeedbackCategory;
+  category: WireFeedbackCategory;
   feedback: string;
-  source: 'desktop' | 'web';
+  computerName: string | null;
   appVersion: string | null;
-  electronVersion: string | null;
-  platform: string;
+  appRelease: string | null;
+  platform: string | null;
   development: boolean;
-  submittedAt: string;
+  source: WireFeedbackSource;
+  appModified: boolean | null;
+  report: null;
+  attachments: [];
+  payloadHash: string;
 }
 
 export interface FeedbackDelivery {
@@ -78,44 +84,68 @@ export function parseFeedbackUrl(value: unknown): URL {
   }
 }
 
-/** Builds a canonical feedback envelope with a deterministic payload hash for idempotent retries. */
+function sanitizeOptionalText(
+  value: string | null | undefined,
+  maxLength: number,
+): string | null {
+  if (typeof value !== 'string') return null;
+
+  let clean = '';
+
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) clean += value[i];
+  }
+
+  const trimmed = clean.trim();
+  if (!trimmed) return null;
+
+  return trimmed.slice(0, maxLength);
+}
+
+/** Builds a canonical feedback envelope matching the n8n feedback intake workflow contract. */
 export function buildFeedbackEnvelope(input: {
   category: FeedbackCategory;
   feedback: string;
   submissionId?: string;
   source: 'desktop' | 'web';
   appVersion: string | null;
-  electronVersion: string | null;
+  appRelease?: string | null;
   platform: string;
   development: boolean;
-  submittedAt?: string;
 }): FeedbackEnvelope {
   const submissionId = input.submissionId ?? randomUUID();
+  const category: WireFeedbackCategory =
+    input.category === 'idea' ? 'feature' : input.category;
+
+  const source: WireFeedbackSource =
+    input.source === 'web' ? 'local-web' : 'desktop';
+
   const feedback = input.feedback.trim();
+
+  const canonical = {
+    schemaVersion: 1 as const,
+    submissionId,
+    category,
+    feedback,
+    computerName: null,
+    appVersion: sanitizeOptionalText(input.appVersion, 100),
+    appRelease: sanitizeOptionalText(input.appRelease, 200),
+    platform: sanitizeOptionalText(input.platform, 100),
+    development: input.development,
+    source,
+    appModified: null,
+    report: null,
+    attachments: [] as [],
+  };
+
   const payloadHash = createHash('sha256')
-    .update(
-      JSON.stringify({
-        category: input.category,
-        feedback,
-        source: input.source,
-        appVersion: input.appVersion,
-        platform: input.platform,
-      }),
-    )
+    .update(JSON.stringify(canonical))
     .digest('hex');
 
   return {
-    schemaVersion: 1,
-    submissionId,
+    ...canonical,
     payloadHash,
-    category: input.category,
-    feedback,
-    source: input.source,
-    appVersion: input.appVersion,
-    electronVersion: input.electronVersion,
-    platform: input.platform,
-    development: input.development,
-    submittedAt: input.submittedAt ?? new Date().toISOString(),
   };
 }
 
