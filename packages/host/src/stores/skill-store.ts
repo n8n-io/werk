@@ -491,11 +491,8 @@ export class SkillStore implements LearnedSkills {
   addEval(name: string, ev: SkillEval): Promise<void> {
     return this.serial(() => {
       const path = join(this.ensureMetaDir(name), 'evals.jsonl');
-      const clean: SkillEval = {
-        at: ev.at,
-        threadId: ev.threadId,
-        version: ev.version,
-        outcome: ev.outcome,
+      const clean = {
+        ...ev,
         task: ev.task.slice(0, 2000),
         ...(ev.steer && {steer: ev.steer.slice(0, 1000)}),
       };
@@ -507,75 +504,13 @@ export class SkillStore implements LearnedSkills {
       )
         return;
       // Rewrite this small window atomically. An append after a torn last line would lose the new case too.
-      const cases = [...readCases(path), clean];
-      // Reserve half of the window for rated cases so ordinary activity doesn't crowd them out.
-      const max = LEARNED_LIMITS.evals;
-
-      let keep = cases;
-
-      if (cases.length > max) {
-        const rated = new Set(
-          cases.filter(e => e.feedback).slice(-Math.floor(max / 2)),
-        );
-
-        const recent = cases
-          .filter(e => !rated.has(e))
-          .slice(-(max - rated.size));
-
-        const newest = new Set(recent);
-        keep = cases.filter(e => rated.has(e) || newest.has(e));
-      }
-
-      writeFileAtomic(path, keep.map(e => `${JSON.stringify(e)}\n`).join(''));
+      const cases = [...readCases(path), clean].slice(-LEARNED_LIMITS.evals);
+      writeFileAtomic(path, cases.map(e => `${JSON.stringify(e)}\n`).join(''));
     });
   }
 
   async evals(name: string): Promise<SkillEval[]> {
     return readCases(join(this.metaDir(name), 'evals.jsonl'));
-  }
-
-  recordFeedback(
-    name: string,
-    target: SkillEval,
-    feedback: NonNullable<SkillEval['feedback']>,
-  ): Promise<void> {
-    return this.serial(async () => {
-      const cases = await this.evals(name);
-      const last = (await this.runs(name)).findLast(
-        r => r.threadId === target.threadId,
-      );
-
-      const item = cases.findLast(e => e.threadId === target.threadId);
-
-      if (
-        !item?.version ||
-        item.feedback ||
-        item.at !== last?.at ||
-        item.version !== last.version ||
-        item.at !== target.at ||
-        item.version !== target.version ||
-        item.task !== target.task
-      )
-        throw new Error('This skill use is no longer available for feedback.');
-
-      if (feedback.kind === 'mistake') {
-        if (
-          !feedback.expected.trim() ||
-          feedback.expected.length > LEARNED_LIMITS.noteChars
-        )
-          throw new Error(
-            'Provide a short description of the expected behavior.',
-          );
-
-        this.refuseSecrets(feedback.expected);
-      }
-
-      item.feedback = feedback;
-      writeFileAtomic(
-        join(this.metaDir(name), 'evals.jsonl'),
-        cases.map(e => `${JSON.stringify(e)}\n`).join(''),
-      );
-    });
   }
 
   private refuseSecrets(text: string) {

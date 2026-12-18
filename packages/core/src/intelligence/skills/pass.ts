@@ -13,7 +13,6 @@ import {
   LEARNED_LIMITS,
   type LearnedSkills,
   SKILL_NAME,
-  type SkillEval,
 } from '../../skills/learned.ts';
 import {frontmatter} from '../../skills/skills.ts';
 import {memoryEntryLine} from '../memory/entry-line.ts';
@@ -22,19 +21,13 @@ import {withUsage} from '../models/usage/meter.ts';
 import {CHECK_SYSTEM, CREATE_SYSTEM, IMPROVE_SYSTEM} from './prompts.ts';
 
 /**
- * The daily skill pass over one project's learned skills, run after memory dreaming on the same model. What it decides
- * by counting (roll back a version that does worse than the one before, retire what nobody uses) needs no model; what
- * it decides by reading (fold notes into the steps, check the result against real cases, turn a cluster of memory
- * entries into a new skill) takes a call each. Changes are made directly and recorded as revisions by `dream:<run>`.
+ * The daily skill pass over one project's learned skills, run after memory dreaming on the same model. Retiring unused
+ * skills needs no model. Folding notes into the steps, checking the result against real cases and turning memory entries
+ * into a new skill take a call each. Changes are recorded as revisions by `dream:<run>`.
  */
 
 /** A skill unused this long, created at least this long ago, is retired. */
 const RETIRE_AFTER_MS = 60 * DAY;
-/** User-confirmed cases needed on the current and earlier versions respectively. */
-const ROLLBACK_MIN_CASES = 5;
-const ROLLBACK_BASE_CASES = 3;
-/** How much worse a version's success rate must be to roll it back. */
-const ROLLBACK_MARGIN = 0.3;
 /** Skills improved by the model per pass, so one run's cost stays bounded. */
 const MAX_IMPROVE = 5;
 /** Memory entries a scope needs before it's worth looking for a procedure among them. */
@@ -51,7 +44,7 @@ export interface SkillPassInput {
   memory?: {store: MemoryStore; scope: MemoryScope};
   /** The other skills the project sees (repo, home, app), so a new one doesn't repeat them. */
   others?: {name: string; description: string}[];
-  /** Skips the model's steps: only counting, e.g. when the model can't be called. */
+  /** Only retire unused skills, e.g. when the model can't be called. */
   countOnly?: boolean;
   now?: number;
   signal?: AbortSignal;
@@ -64,39 +57,6 @@ export interface SkillPassResult {
   log: string[];
   usage: {inputTokens: number; outputTokens: number};
   calls: number;
-}
-
-/** Unrated cases, including interrupted turns, contribute to neither side of the rate. */
-function score(evals: readonly SkillEval[], version: number) {
-  const rated = evals.filter(e => e.version === version && e.feedback);
-  const verified = rated.filter(e => e.feedback?.kind === 'verified').length;
-
-  return {
-    count: rated.length,
-    rate: rated.length ? verified / rated.length : 0,
-  };
-}
-
-/** Compare with the most recent earlier version with enough user-confirmed cases. */
-export function rollbackTarget(
-  evals: readonly SkillEval[],
-  current: number,
-): number | undefined {
-  const now = score(evals, current);
-  if (now.count < ROLLBACK_MIN_CASES) return undefined;
-  const earlier = new Set<number>();
-  for (const {version} of evals)
-    if (version !== undefined && version > 0 && version < current)
-      earlier.add(version);
-
-  for (const v of [...earlier].sort((a, b) => b - a)) {
-    const before = score(evals, v);
-    if (before.count < ROLLBACK_BASE_CASES) continue;
-
-    return now.rate <= before.rate - ROLLBACK_MARGIN ? v : undefined;
-  }
-
-  return undefined;
 }
 
 const ImproveSchema = z.object({
@@ -160,10 +120,8 @@ async function runSkillPass(input: SkillPassInput): Promise<SkillPassResult> {
 
   for (const name of names) {
     const history = await store.history(name);
-    const skillHistory = history.filter(r => r.file === 'SKILL.md');
-    const created = skillHistory[0]?.at ?? now;
-    const runs = await store.runs(name);
-    const lastUse = runs.at(-1)?.at ?? 0;
+    const created = history.find(r => r.file === 'SKILL.md')?.at ?? now;
+    const lastUse = (await store.runs(name)).at(-1)?.at ?? 0;
 
     // Retire: nobody has used it in a long while.
     if (now - created >= RETIRE_AFTER_MS && now - lastUse >= RETIRE_AFTER_MS) {
@@ -177,35 +135,14 @@ async function runSkillPass(input: SkillPassInput): Promise<SkillPassResult> {
       continue;
     }
 
-    // Roll back: the current version does clearly worse than the one before.
-    const version = await store.version(name);
-    const evals = await store.evals(name);
-    const target = rollbackTarget(evals, version);
-
-    if (target !== undefined) {
-      const rate = (v: number) => Math.round(score(evals, v).rate * 100);
-
-      await store.restore(name, target, {
-        actor,
-        reason: `Of cases with user feedback, ${rate(version)}% were verified for version ${version}, ${rate(target)}% for version ${target}.`,
-      });
-
-      result.applied++;
-      result.log.push(`rolled ${name} back to version ${target}`);
-      continue;
-    }
-
     if (input.countOnly || improved >= MAX_IMPROVE) continue;
 
-    // Keep the mistakes we learn from in the bounded regression check as well.
     const notes = (await store.notes(name)).trim();
-    const {cases, mistakes} = checkCases(evals, version);
-
-    if (!notes && !mistakes.length) continue;
+    if (!notes) continue;
     improved++;
 
     try {
-      const changed = await improve(input, name, notes, cases, mistakes, count);
+      const changed = await improve(input, name, notes, count);
 
       if (changed) {
         result.applied += changed;
@@ -228,36 +165,10 @@ async function runSkillPass(input: SkillPassInput): Promise<SkillPassResult> {
   return result;
 }
 
-/** Current mistakes first, then other confirmed cases, then ordinary tasks. Newest first within each group. */
-function checkCases(evals: readonly SkillEval[], version: number) {
-  const mistakes: SkillEval[] = [];
-  const confirmed: SkillEval[] = [];
-  const ordinary: SkillEval[] = [];
-
-  for (const e of [...evals].reverse()) {
-    if (e.version === version && e.feedback?.kind === 'mistake')
-      mistakes.push(e);
-    else if (e.feedback) confirmed.push(e);
-    else ordinary.push(e);
-  }
-
-  return {
-    mistakes: mistakes.slice(0, MAX_CHECKS),
-    cases: [...mistakes, ...confirmed, ...ordinary].slice(0, MAX_CHECKS),
-  };
-}
-
-/** Only explicit feedback is evidence. Keep free text inside its JSON fields and out of prompt tags. */
-function caseData({task, feedback}: SkillEval) {
-  return JSON.stringify({task, feedback}).replaceAll('<', '\\u003c');
-}
-
 async function improve(
   input: SkillPassInput,
   name: string,
   notes: string,
-  cases: readonly SkillEval[],
-  mistakes: readonly SkillEval[],
   count: (u: {inputTokens?: number; outputTokens?: number}) => void,
 ): Promise<number> {
   const {store, model} = input;
@@ -273,13 +184,8 @@ async function improve(
     system: IMPROVE_SYSTEM,
     prompt: [
       `<skill name="${name}">\ndescription: ${description}\n\n${body}\n</skill>`,
-      notes ? `<notes>\n${notes}\n</notes>` : '',
-      mistakes.length
-        ? `<mistakes>\n${mistakes.map(caseData).join('\n')}\n</mistakes>`
-        : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
+      `<notes>\n${notes}\n</notes>`,
+    ].join('\n\n'),
     output: Output.object({name: 'skill_improve', schema: ImproveSchema}),
     temperature: 0.2,
     maxOutputTokens: 6000,
@@ -322,7 +228,7 @@ async function improve(
     newBody &&
     (newBody !== body || newDescription !== description)
   ) {
-    const passed = await check(input, cases, body, newBody, count);
+    const passed = await check(input, name, body, newBody, count);
 
     if (!passed) return applied;
     await store.writeSkill(
@@ -331,7 +237,7 @@ async function improve(
         description: newDescription.slice(0, LEARNED_LIMITS.descriptionChars),
         body: newBody,
       },
-      {actor, reason: out.reason.trim() || 'Folded in notes and corrections.'},
+      {actor, reason: out.reason.trim() || 'Folded in notes.'},
     );
 
     applied++;
@@ -352,11 +258,12 @@ async function improve(
 /** Whether the new version does at least as well as the old on the skill's real cases. True when there are none. */
 async function check(
   input: SkillPassInput,
-  evals: readonly SkillEval[],
+  name: string,
   before: string,
   after: string,
   count: (u: {inputTokens?: number; outputTokens?: number}) => void,
 ): Promise<boolean> {
+  const evals = (await input.store.evals(name)).slice(-MAX_CHECKS);
   if (!evals.length) return true;
 
   const answer = await generateText({
@@ -366,7 +273,10 @@ async function check(
     prompt: [
       `<old>\n${before}\n</old>`,
       `<new>\n${after}\n</new>`,
-      ...evals.map((e, i) => `<case n="${i + 1}">\n${caseData(e)}\n</case>`),
+      ...evals.map(
+        ({task}, i) =>
+          `<case n="${i + 1}">\n${task.replaceAll('<', '&lt;')}\n</case>`,
+      ),
     ].join('\n\n'),
     output: Output.object({name: 'skill_check', schema: CheckSchema}),
     temperature: 0,
@@ -379,18 +289,14 @@ async function check(
   if (verdicts.length !== evals.length) return false;
 
   const seen = new Set<number>();
-  let balance = 0;
 
   for (const {case: n, verdict} of verdicts) {
-    const item = evals[n - 1];
-    if (!item || seen.has(n)) return false;
+    if (n < 1 || n > evals.length || seen.has(n) || verdict === 'worse')
+      return false;
     seen.add(n);
-    if (verdict === 'worse' && item.feedback) return false;
-    if (verdict === 'worse') balance--;
-    if (verdict === 'better') balance++;
   }
 
-  return balance >= 0;
+  return true;
 }
 
 async function create(

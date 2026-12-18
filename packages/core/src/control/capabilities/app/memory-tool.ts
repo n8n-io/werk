@@ -419,7 +419,9 @@ export async function memoryTools(
             latest.set(id, legacy.get(id) ?? key);
           }
 
-          return (toldThisTurn.get(id) ?? latest.get(id)) !== key;
+          // Pre-step pauses go into history, not the turn-local fallback. History may
+          // therefore contain a newer correction (or undo) than the turn started with.
+          return (latest.get(id) ?? toldThisTurn.get(id)) !== key;
         })
         .slice(0, moment === 'turn' ? RECALL_PER_TURN : RECALL_PER_STEP);
 

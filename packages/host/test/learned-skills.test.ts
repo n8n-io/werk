@@ -473,108 +473,26 @@ test('the watch records a use under the name the skill is listed by, when the ag
   assert.deepEqual(await store.runs('create-pr'), []);
 });
 
-test('skill feedback requires confirmation of the exact previous use in this thread', async () => {
-  const {store, project, base} = setup();
-  await store.writeSkill(
-    'deploy',
-    {description: 'Deploys.', body: 'Deploy.'},
-    thread,
-  );
-
-  const getTool = async (threadId: string, canAsk = true) => {
-    const {tools} = await skillsForSession([project], null, undefined, {
-      store,
-      threadId,
-      canAsk,
-    });
-
-    const tool = tools[WRITE_SKILL];
-    assert.ok(tool?.policy.approval);
-
-    return {run: tool.run, ask: tool.policy.approval};
-  };
-
-  const watch = new SkillWatch({storeFor: () => store});
-
-  for (const event of [
-    {type: 'turn.started', text: 'Deploy to staging'},
-    {
-      type: 'tool.started',
-      callId: 'load',
-      tool: LOAD_SKILL,
-      input: {name: 'deploy'},
-    },
-    {
-      type: 'tool.finished',
-      callId: 'load',
-      ok: true,
-      summary: 'Loaded skill deploy',
-    },
-    {type: 'turn.finished', status: 'completed'},
-  ])
-    watch.onEvent('t1', event as CoreEvent);
-
-  const tool = await getTool('t1');
-  const input = {
-    action: 'feedback',
-    name: 'deploy',
-    result: 'mistake',
-    text: 'Check health before switching traffic.',
-  };
-
-  const {ask} = tool;
-  await assert.rejects((await getTool('other')).ask(input, ctx), /No eligible/);
-  await assert.rejects(
-    (await getTool('t1', false)).ask(input, ctx),
-    /interactive/,
-  );
-
-  await assert.rejects(ask({...input, text: ' '}, ctx), /expected behavior/);
-  const gate = await ask(input, ctx);
-  assert.ok(gate?.action.kind === 'question' && gate.revise);
-  assert.equal(gate.decision, 'ask');
-  assert.equal(gate.noRemember, true);
-  const details = gate.action.questions[0]?.details;
-  assert.ok(details);
-  assert.match(details, /Version 1/);
-  assert.match(details, /Deploy to staging/);
-  assert.match(details, /Check health/);
-  const {revise, action} = gate;
-  const answer = (yes: boolean) =>
-    ({approved: revise({...action, answers: [{yes}]})}) as never;
-
-  await tool.run(input, answer(false));
-  await tool.run(input, {} as never);
-  assert.equal(
-    (await tool.run({...input, text: 'Different.'}, answer(true))).ok,
-    false,
-  );
-
-  assert.equal((await store.evals('deploy'))[0]?.feedback, undefined);
-  const result = await tool.run(input, answer(true));
-  assert.ok(result.ok, result.output);
-  await assert.rejects(ask(input, ctx), /already/);
-  const reopened = new SkillStores(join(base, 'data')).for({
-    kind: 'repo',
-    remote: 'github.com/acme/app',
-  });
-
-  const cases = await reopened.evals('deploy');
-  assert.equal(cases.length, 1);
-  assert.equal(cases[0]?.version, 1);
-  assert.deepEqual(cases[0]?.feedback, {kind: 'mistake', expected: input.text});
-  assert.equal((await reopened.runs('deploy')).length, 1);
+test('secrets stay out of runs and evals', async () => {
+  const {store} = setup();
+  const run = {at: 1, threadId: 't1', outcome: 'corrected' as const};
+  const steer = 'sk-saved-secret-value';
+  await store.logRun('deploy', {...run, version: 1, steer});
+  await store.addEval('deploy', {...run, task: 'Deploy', steer});
+  await store.addEval('deploy', {...run, task: steer});
+  assert.deepEqual(await store.runs('deploy'), [{...run, version: 1}]);
+  assert.deepEqual(await store.evals('deploy'), []);
 });
 
-test('a damaged eval log recovers later cases, a torn tail and new ratings on the next write', async () => {
+test('a damaged eval log keeps valid cases and repairs a torn tail on the next write', async () => {
   const {store} = setup();
   const item = {
     threadId: 't1',
-    version: 1,
     outcome: 'used' as const,
     task: 'Deploy',
     at: 1,
   };
+
   await store.addEval('deploy', item);
   const path = join(store.dir, '.meta', 'deploy', 'evals.jsonl');
   const later = {...item, at: 2};
@@ -582,9 +500,9 @@ test('a damaged eval log recovers later cases, a torn tail and new ratings on th
     path,
     `${JSON.stringify(item)}\n{broken\n${JSON.stringify(later)}\n{"at":`,
   );
+
   assert.deepEqual(await store.evals('deploy'), [item, later]);
   const newest = {...item, at: 3};
-  await store.logRun('deploy', newest);
   await store.addEval('deploy', newest);
   assert.deepEqual(
     readFileSync(path, 'utf8')
@@ -593,58 +511,9 @@ test('a damaged eval log recovers later cases, a torn tail and new ratings on th
       .map(s => JSON.parse(s)),
     [item, later, newest],
   );
-  await store.recordFeedback('deploy', newest, {kind: 'verified'});
-  assert.equal(
-    (await store.evals('deploy')).at(-1)?.feedback?.kind,
-    'verified',
-  );
 });
 
-test('feedback cannot target a stale or redacted case, leak secrets, or be counted twice', async () => {
-  const {store} = setup();
-
-  const use = async (at: number, task: string) => {
-    const run = {threadId: 't1', version: 1, outcome: 'used' as const, at};
-    const item = {...run, task};
-    await store.logRun('deploy', {...run, steer: 'sk-saved-secret-value'});
-    await store.addEval('deploy', item);
-
-    return item;
-  };
-
-  const previous = await use(1, 'Deploy');
-  const verified = {kind: 'verified'} as const;
-  await assert.rejects(
-    store.recordFeedback('deploy', previous, {
-      kind: 'mistake',
-      expected: 'sk-saved-secret-value',
-    }),
-    /secret/,
-  );
-
-  await use(2, 'sk-saved-secret-value');
-  assert.equal((await store.runs('deploy'))[0]?.steer, undefined);
-  assert.equal((await store.evals('deploy')).length, 1);
-  await assert.rejects(
-    store.recordFeedback('deploy', previous, verified),
-    /no longer/,
-  );
-
-  const current = await use(3, 'Stage');
-  const results = await Promise.allSettled([
-    store.recordFeedback('deploy', current, verified),
-    store.recordFeedback('deploy', current, verified),
-  ]);
-
-  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
-  for (let i = 4; i < 44; i++) await use(i, 'More activity');
-  assert.deepEqual(
-    (await store.evals('deploy')).filter(e => e.feedback),
-    [{...current, feedback: verified}],
-  );
-});
-
-test('the daily pass rolls back a version that does clearly worse, and retires what nobody uses', async () => {
+test('the daily pass leaves interrupted skills alone and retires what nobody uses', async () => {
   const {store} = setup();
   const now = Date.now();
   await store.writeSkill(
@@ -659,25 +528,20 @@ test('the daily pass rolls back a version that does clearly worse, and retires w
     thread,
   );
 
-  for (let i = 0; i < 9; i++) {
-    const run = {
-      at: now + i,
+  for (let i = 0; i < 4; i++)
+    await store.logRun('deploy', {
+      at: now - 1000,
       threadId: `a${i}`,
-      version: i < 4 ? 1 : 2,
-      outcome: 'used' as const,
-    };
-
-    const target = {...run, task: 'Deploy to staging'};
-    await store.logRun('deploy', run);
-    await store.addEval('deploy', target);
-    await store.recordFeedback(
-      'deploy',
-      target,
-      i < 5
-        ? {kind: 'verified'}
-        : {kind: 'mistake', expected: 'Smoke test first.'},
-    );
-  }
+      version: 1,
+      outcome: 'used',
+    });
+  for (let i = 0; i < 5; i++)
+    await store.logRun('deploy', {
+      at: now,
+      threadId: `b${i}`,
+      version: 2,
+      outcome: i ? 'corrected' : 'used',
+    });
 
   await store.writeSkill('old', {description: 'Old.', body: 'Old.'}, thread);
 
@@ -689,9 +553,8 @@ test('the daily pass rolls back a version that does clearly worse, and retires w
     now: now + 1000,
   });
 
-  assert.deepEqual(result.log, ['rolled deploy back to version 1']);
-  assert.match((await store.read('deploy'))!, /v1/);
-  assert.equal((await store.history('deploy')).at(-1)?.actor, 'dream:test');
+  assert.deepEqual(result.log, []);
+  assert.equal(await store.version('deploy'), 2);
 
   const later = await skillPass({
     store,

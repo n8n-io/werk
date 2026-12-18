@@ -39,8 +39,6 @@ const REMOTE_SKILL_URI = /^[^:]+:skill:\/\//;
 export interface LearnedSkillsOptions {
   store: LearnedSkills;
   threadId: string;
-  /** Only interactive threads can confirm the outcome of a previous skill use. */
-  canAsk?: boolean;
 }
 
 /** Summary of one skill served by an outside source (e.g. an MCP server). */
@@ -185,11 +183,6 @@ export async function skillsForSession(
     `The context lists skills for specific tasks. Unless a skill is explicitly required, use it only when the current task clearly matches its purpose and its instructions would materially help. Shared keywords alone aren't enough. If unsure, proceed without it.`,
     `Reuse skill instructions already in context. Otherwise, call ${LOAD_SKILL} with the skill's name before starting the relevant work and follow its instructions.`,
     ...(learned ? [LEARNED_BODY] : []),
-    ...(learned?.canAsk
-      ? [
-          `- feedback: only when the user asks to record a success or mistake for a learned skill's previous use in this thread. For mistakes give the expected behavior in text. The user confirms on a card. Never solicit ratings or infer success from silence.`,
-        ]
-      : []),
   ].join('\n');
 
   const context = () =>
