@@ -37,15 +37,14 @@ function compactType(prop: Record<string, unknown>, depth = 0): string {
 
   // Too many values to list: still show that the field takes only certain values.
   if (Array.isArray(prop.enum) && prop.enum.length > 5) {
-    // Without a single type, call it a string only when every value is one.
-    const base =
-      typeof prop.type === 'string'
-        ? prop.type
-        : prop.enum.every(v => typeof v === 'string')
-          ? 'string'
-          : 'any';
+    const count = `(${prop.enum.length} options)`;
 
-    return `${base}(${prop.enum.length} options)`;
+    if (typeof prop.type === 'string') return `${prop.type}${count}`;
+
+    // Without a single type, call it a string only when every value is one.
+    return prop.enum.every(v => typeof v === 'string')
+      ? `string${count}`
+      : `any${count}`;
   }
 
   const t = prop.type;
