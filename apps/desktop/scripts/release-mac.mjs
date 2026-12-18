@@ -1,5 +1,5 @@
 // Releases a new version of the macOS app: bumps the version, builds a signed, notarized and stapled DMG and update
-// zip, checks them with Gatekeeper, and publishes them to github.com/riqwan/loop-releases with the CLI's tarball
+// zip, checks them with Gatekeeper, and publishes them to github.com/n8n-io/loop-releases with the CLI's tarball
 // (`npm install -g loop-cli-<version>.tgz`). Installed apps pick the release up from there by themselves
 // (src/main/updater.ts).
 //
@@ -17,7 +17,7 @@ const execFileAsync = promisify(execFile);
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(root, '..', '..');
-const releasesRepo = 'riqwan/loop-releases';
+const releasesRepo = 'n8n-io/loop-releases';
 
 // Load local gitignored .env files (most specific first, without overriding explicit shell env vars)
 // so release credentials like POSTHOG_CLI_API_KEY and APPLE_KEYCHAIN_PROFILE work automatically.

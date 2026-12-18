@@ -18,7 +18,7 @@ const FIRST_CHECK_MS = 15_000;
 const INSTALL_SHUTDOWN_MS = 8000;
 /** Where the release list and notes come from: the public repo updates are published to (electron-builder.yml). */
 const RELEASES_URL =
-  'https://api.github.com/repos/riqwan/loop-releases/releases?per_page=10';
+  'https://api.github.com/repos/n8n-io/loop-releases/releases?per_page=10';
 
 /** How many releases Settings › Updates lists. */
 const RELEASES_SHOWN = 5;

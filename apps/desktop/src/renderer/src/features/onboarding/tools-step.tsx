@@ -33,6 +33,7 @@ import {cn} from '@/lib/utils';
 
 /** Popular apps surfaced first when the user hasn't typed a search query. */
 const FEATURED_ORDER = [
+  'n8n',
   'linear',
   'notion',
   'slack',
@@ -43,7 +44,6 @@ const FEATURED_ORDER = [
   'google-drive',
   'google-docs',
   'google-sheets',
-  'n8n',
   'atlassian',
   'figma',
   'sentry',

@@ -28,8 +28,8 @@ What a week of real use (Nov 13–17: 212 threads, 187 active entries, 861 watch
 
 ## Principles (from the survey)
 
-- Just-in-time beats always-on: a small, stable block, and the rest brought up at the moment it applies (Anthropic context engineering, Cursor rules with globs, Windsurf activation modes).
-- Compare before writing: add, update, supersede or skip against the nearest entries (Mem0), never blind-append.
+- Just-in-time beats always-on: a small, stable block, and the rest brought up at the moment it applies (context-scoped rules and activation triggers).
+- Compare before writing: add, update, supersede or skip against the nearest entries, never blind-append.
 - Feedback has to close: what's removed or ignored counts against where it came from.
 - Measure on recorded threads before tuning (offline replay).
 

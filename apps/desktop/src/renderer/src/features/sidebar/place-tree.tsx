@@ -283,10 +283,12 @@ export function PlaceTree({
       !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
   );
 
-  // Grouped, the project has worktrees somewhere, so main keeps its header like it does among them.
-  const showMainHeader =
-    group !== undefined ||
-    showMainPlaceHeader(status, worktrees.length, pendingCreating.length);
+  // Show the main checkout header only when git or worktrees exist on this placement; non-git status groups list threads directly.
+  const showMainHeader = showMainPlaceHeader(
+    status,
+    worktrees.length,
+    pendingCreating.length,
+  );
 
   const mainDrafting = ownsMain && shared.draftPlace === pl;
   // Elsewhere the main checkout's row only holds threads linked to the group's issue status; No issue shows the rest.

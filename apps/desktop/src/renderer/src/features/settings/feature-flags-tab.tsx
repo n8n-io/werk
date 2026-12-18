@@ -24,7 +24,7 @@ export function FeatureFlagsTab({blurb}: {blurb: string}) {
       <SettingsHeader title="Feature flags" description={blurb} />
       <SettingsSection
         title="Experimental"
-        hint="Each is off until you turn it on here."
+        hint="These features are currently in experimental mode and the experience isn't polished yet."
       >
         <SettingsCard>
           {ids.length === 0 && (

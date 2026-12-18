@@ -938,7 +938,7 @@ export class McpService {
     if (!conn || conn.hash !== p.launchHash)
       return {
         ...base,
-        // Like opencode and Codex: a server known to want a sign-in says so up front, not after it fails.
+        // A server known to want a sign-in says so up front, not after it fails.
         state:
           url &&
           !base.signedIn &&

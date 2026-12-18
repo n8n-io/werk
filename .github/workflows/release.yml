@@ -1,7 +1,7 @@
 name: Release
 
 # Manually trigger a patch release of the cloud server (GCP Cloud Run) and signed/notarized
-# macOS desktop app + CLI tarball (published to riqwan/loop-releases), then commit the
+# macOS desktop app + CLI tarball (published to n8n-io/loop-releases), then commit the
 # version bump back to main.
 on:
   workflow_dispatch:
@@ -49,11 +49,11 @@ jobs:
 
           if [[ "$TARGET" != "cloud" ]]; then
             if [[ -z "${GH_TOKEN:-}" ]]; then
-              echo "::error::Missing required secret RELEASES_REPO_TOKEN (GitHub PAT with Contents: Read and write on riqwan/loop-releases)."
+              echo "::error::Missing required secret RELEASES_REPO_TOKEN (GitHub PAT with Contents: Read and write on n8n-io/loop-releases)."
               exit 1
             fi
-            if gh release view "v$NEXT" --repo riqwan/loop-releases >/dev/null 2>&1; then
-              echo "::error::v$NEXT is already released on riqwan/loop-releases."
+            if gh release view "v$NEXT" --repo n8n-io/loop-releases >/dev/null 2>&1; then
+              echo "::error::v$NEXT is already released on n8n-io/loop-releases."
               exit 1
             fi
           fi
