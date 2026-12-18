@@ -73,6 +73,10 @@ export class ServerProcess {
 
   /** Starts the server on `config`; resolves once it serves calls. */
   start(config: ServerStart): Promise<void> {
+    clearTimeout(this.restartTimer);
+    this.restartTimer = undefined;
+    if (this.child && this.ready) return this.ready;
+
     this.config = config;
     this.stopping = false;
     this.startedAt = Date.now();

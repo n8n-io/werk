@@ -571,7 +571,9 @@ app.whenReady().then(async () => {
     window.open();
     mark('window-created');
     await copyDown;
-    await bootLocalOnce();
+    await bootLocalOnce().catch((err: unknown) => {
+      console.error('[host] could not boot local host after copy-down:', err);
+    });
   } else if (server) {
     // Started before the window, so it reads its files while Chromium loads the page.
     void runtime.bootLocal(() => tabs);
