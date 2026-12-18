@@ -158,6 +158,17 @@ export class CommitAttributionTracker {
                   return true;
                 }
 
+                // If the trace recorded a commit step and none succeeded, don't fall back to code.
+                if (
+                  steps.some(
+                    step =>
+                      step.tool === 'run_command' &&
+                      GIT_COMMIT.test(step.subject),
+                  )
+                ) {
+                  return false;
+                }
+
                 // run_script caps traces at 64 steps and clips subjects at 256 chars with '…'.
                 const hasUnrecordedSteps = steps.length >= 64;
                 const hasClippedRun = steps.some(

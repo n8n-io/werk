@@ -402,4 +402,35 @@ test('truncated run_script traces still clear credit when the full code commits'
   });
 
   assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
+
+  // 64 recorded steps where the 64th is a failed commit still keeps credit.
+  const sixtyThreeReads = Array.from({length: 63}, (_, i) => ({
+    tool: 'read_file',
+    subject: `file-${i}.ts`,
+    status: 'ok' as const,
+  }));
+
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_script',
+        input: {code: "await sh('git commit -m fix')"},
+        ok: true,
+        meta: {
+          scriptSteps: [
+            ...sixtyThreeReads,
+            {
+              tool: 'run_command',
+              subject: 'git commit -m fix',
+              status: 'error',
+              exitCode: 1,
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
 });
