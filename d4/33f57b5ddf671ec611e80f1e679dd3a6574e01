@@ -1,0 +1,20 @@
+docs/plans/config-home.md
+  s_65032089361ca4::t_a02f922cdba4d2 1-125
+  s_65032089361ca4::t_2d2b0c87702f0a 126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d433f57b5ddf671ec611e80f1e679dd3a6574e01",
+  "prompts": {},
+  "sessions": {
+    "s_65032089361ca4": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28554-da79-769c-9de3-712ae71c1594",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
