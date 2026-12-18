@@ -385,7 +385,7 @@ Tips:
 - Project compact columns (e.g. \`left(body, 400)\`) and use \`LIMIT 20\` to scan cheaply.`;
 
 export const MEMORY_SQL_GUIDANCE =
-  "When recalling decisions, timelines, reversals, or cross-thread/org history, prefer `query_memory` over `memories` and `events` (supports FTS, title scans, `source_type = 'session_summary'` chronological scans, date/turn ordering, and joins in one call). Always check for later updates (`ORDER BY occurred_at DESC, turn_num DESC`), and never extrapolate unstated facts or rationales not grounded in returned rows. Use `memory` to remember, update, or forget durable facts, or for simple topic lookups.";
+  "When recalling decisions, timelines, reversals, or cross-thread/org history, start with `recall_evidence` (1–5 varied lexical queries in one call, with query-centered excerpts, container diversity, active memories, and chronological thread/summary index). Follow up with `query_memory` when you need custom SQL aggregation, exact full-turn reads, or a wider turn window (`events WHERE source_type = 'thread' AND container_id = '...' AND turn_num BETWEEN ...`). Always check for later updates (`intent: 'update_check'` or `ORDER BY occurred_at DESC, turn_num DESC`), and never extrapolate unstated facts or rationales not grounded in returned rows. Use `memory` to remember, update, or forget durable facts, or for simple topic lookups.";
 
 /** Creates the read-only `query_memory` SQL tool for an agent session. */
 export function memorySqlTool(opts: MemorySqlOptions): Tool {
