@@ -85,12 +85,15 @@ export {
 } from './intelligence/models/subscriptions/chatgpt-oauth.ts';
 export {
   type ClaudeCliAuth,
+  type ClaudePickerModel,
   claudeChildEnv,
   claudeCliAuthSchema,
   claudeCliRefresh,
   claudeInvocation,
+  claudePickerModels,
   claudeSignIn,
   createClaudeCodeFetch,
+  discoverClaudeSubscriptionModels,
   parseClaudeCliAuth,
   resolveClaudeCli,
 } from './intelligence/models/subscriptions/claude-cli.ts';
