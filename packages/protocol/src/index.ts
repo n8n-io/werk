@@ -384,6 +384,13 @@ export const MessageIntent = z.discriminatedUnion('kind', [
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
 
+/** Marks a message delivered by an external channel mod (e.g. Telegram) so the local composer never reclaims it. */
+export const ExternalOrigin = z.object({
+  modId: z.string().min(1).max(64),
+  meta: z.record(z.string(), z.unknown()).optional(),
+});
+export type ExternalOrigin = z.infer<typeof ExternalOrigin>;
+
 // Client -> Core
 
 export const ClientMsg = z.discriminatedUnion('type', [
@@ -393,6 +400,7 @@ export const ClientMsg = z.discriminatedUnion('type', [
       text: z.string(),
       attachments: z.array(Attachment).max(MAX_ATTACHMENTS).optional(),
       intent: MessageIntent.optional(),
+      external: ExternalOrigin.optional(),
       /** Set when this message replaced an earlier one via rewind-and-resend. */
       edited: z.literal(true).optional(),
     })
@@ -514,6 +522,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     text: z.string(),
     attachments: z.array(Attachment).optional(),
     intent: MessageIntent.optional(),
+    external: ExternalOrigin.optional(),
     /** Set when the user edited a past message and rewound the thread from this turn. */
     edited: z.literal(true).optional(),
     /** How this turn ran, when that changed since the thread's previous stamp (see `TurnRuntime`). */

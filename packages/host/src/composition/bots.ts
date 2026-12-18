@@ -16,6 +16,7 @@ import {smallModel} from '../bots/bot-gate';
 import {Bots, type StoredBot} from '../bots/bots';
 import {moveAutomationsToBots} from '../bots/move-automations';
 import {modelOwnSettings, threadOwnSettings} from '../threads/thread-defaults';
+import {toModBotInfo} from './mods';
 
 /** Where a bot's own files are: its folder, which is all its place has. */
 export const botFolder = (dataDir: string, botId: string) =>
@@ -149,6 +150,16 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
         for (const id of hidden) ctx.threads.invalidate(id);
       }
 
+      ctx.mods?.onBotEvent(
+        previous
+          ? {
+              type: 'updated',
+              bot: toModBotInfo(bot),
+              previousName: previous.name,
+            }
+          : {type: 'created', bot: toModBotInfo(bot)},
+      );
+
       ctx.broadcastWorkspace();
       if (policyChanged) ctx.broadcastSession(false);
     },
@@ -174,6 +185,7 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
 
       for (const id of released) ctx.threads.invalidate(id);
 
+      ctx.mods?.onBotEvent({type: 'removed', botId: bot.id});
       ctx.broadcastWorkspace();
     },
     busy: threadId => ctx.threads.status(threadId) !== 'idle',
@@ -187,11 +199,25 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
     },
     post: (threadId, message) => {
-      ctx.queue.add(threadId, message, {
+      if (message.intent?.kind === 'bot') {
+        const targetBot = ctx.bots.ofThread(threadId);
+
+        if (targetBot) {
+          ctx.mods?.onBotEvent({
+            type: 'bot-delegated',
+            fromBotId: message.intent.fromId,
+            toBotId: targetBot.id,
+          });
+        }
+      }
+
+      const queuedId = ctx.queue.add(threadId, message, {
         hold: ctx.threads.lastTurnStatus(threadId) === 'context-full',
       });
 
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+
+      return queuedId;
     },
     events: threadId => ctx.threads.peekEvents(threadId),
     eventsVersion: threadId => ctx.threads.eventsVersion(threadId),

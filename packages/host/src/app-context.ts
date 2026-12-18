@@ -54,6 +54,7 @@ import {
   moveOldAutomations,
 } from './composition/bots';
 import {composeMemory} from './composition/memory';
+import {composeMods} from './composition/mods';
 import {composeThreadRoutines} from './composition/thread-routines';
 import {sessionTools} from './composition/tools';
 import {composeUsage, createTelemetryAiObserver} from './composition/usage';
@@ -80,6 +81,7 @@ import {
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
 import {modelPrice} from './model-price';
+import type {ModManager} from './mods/mod-manager';
 import {resolveRuntime} from './runtime';
 import {threadEffort} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
@@ -206,6 +208,8 @@ export class AppContext {
   readonly threadRoutines!: ThreadRoutines;
   /** Unified Tasks across Loop Local and connected apps. */
   readonly todos!: TodoService;
+  /** User and workspace host mods. */
+  readonly mods!: ModManager;
   /** Where the events bots' triggers wait for come from; they go to the bots. */
   readonly triggers: TriggerHub = new TriggerHub(event =>
     this.bots.onTrigger(event),
@@ -684,6 +688,7 @@ export class AppContext {
 
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
+        this.mods?.onThreadEvent(threadId, event);
         this.botNotices.onThreadEvent(threadId, event);
         this.loopEvents.threadEvent(threadId, event);
 
@@ -908,6 +913,7 @@ export class AppContext {
           );
         // A bot that finished work another bot handed it sends the answer back.
         void this.bots.onTurnFinished(threadId);
+        this.mods?.onTurnFinished(threadId);
         void this.botNotices.onTurnFinished(threadId);
         this.loopEvents.turnFinished(threadId);
         void boardService(this)
@@ -1100,6 +1106,7 @@ export class AppContext {
     (ctx as {memoryWatch: MemoryWatch}).memoryWatch = mem.memoryWatch;
 
     (ctx as {bots: Bots}).bots = await composeBots(ctx);
+    (ctx as {mods: ModManager}).mods = await composeMods(ctx);
     const todos = new TodoService(ctx);
     await todos.open();
     (ctx as {todos: TodoService}).todos = todos;
@@ -1121,6 +1128,7 @@ export class AppContext {
 
     ctx.threadRoutines.start();
     ctx.todos.start();
+    await ctx.mods.start();
     ctx.triggers.start();
     ctx.commitWatch.start();
     ctx.scratchpad.start();
@@ -1165,7 +1173,7 @@ export class AppContext {
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
-    {text, attachments, intent, edited, firstTurn}: OutgoingMessage,
+    {text, attachments, intent, external, edited, firstTurn}: OutgoingMessage,
   ): Promise<void> {
     if (this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
@@ -1238,6 +1246,7 @@ export class AppContext {
             text,
             attachments,
             ...(intent ? {intent} : {}),
+            ...(external ? {external} : {}),
             ...(edited ? {edited: true} : {}),
           },
           firstTurn,

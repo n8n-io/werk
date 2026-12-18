@@ -35,6 +35,7 @@ import {
 import {HubPages, type HubView} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
+import type {ModsState} from '@/features/mods';
 import {
   OverviewPage,
   ProjectPage,
@@ -132,6 +133,8 @@ interface Props {
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
   todoProjects: Project[];
+  mods: ModsState;
+  onAskLoopMod(prompt: string): void;
   memory: ReturnType<typeof useMemory>;
   memoryView: MemoryView;
   onMemoryView(view: MemoryView): void;
@@ -293,6 +296,8 @@ export function MainPage(props: Props): ReactNode {
           onProvider={props.onSettingsProvider}
           onClose={() => nav.uncover('rail')}
           onSave={save}
+          mods={props.mods}
+          onAskLoopMod={props.onAskLoopMod}
           onCredentials={{
             add: async input =>
               void setSettings(await host.addCredential(input)),

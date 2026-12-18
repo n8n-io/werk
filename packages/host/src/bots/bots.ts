@@ -207,7 +207,10 @@ export interface BotsDeps {
   /** Starts a turn in the conversation. Throws, saying why, when it can't. */
   send(threadId: string, message: OutgoingMessage): void | Promise<void>;
   /** Sends the message as the conversation's next turn: at once when it's idle, after the current turn when not. */
-  post(threadId: string, message: OutgoingMessage): void | Promise<void>;
+  post(
+    threadId: string,
+    message: OutgoingMessage,
+  ): string | null | void | Promise<void>;
   /** The conversation's history. */
   events(
     threadId: string,
@@ -583,9 +586,11 @@ export class Bots {
    * Sends a message the user didn't type into a bot's conversation, e.g. another bot's request or answer; it waits for
    * the turn running there, if any, and shows as unread.
    */
-  deliver(threadId: string, message: OutgoingMessage): void {
-    this.deps.post(threadId, message);
+  deliver(threadId: string, message: OutgoingMessage): string | null {
+    const queuedId = this.deps.post(threadId, message);
     this.deps.changed();
+
+    return typeof queuedId === 'string' ? queuedId : null;
   }
 
   /**

@@ -55,7 +55,10 @@ const SCHEDULE_KINDS: Record<Schedule['kind'], string> = {
  * What a bot can't do, so it doesn't promise it. One line per missing capability: when one ships (routines that run
  * with the app closed, a way to reach the user outside the app, event triggers), delete its line.
  */
-function limitsFor(boardEnabled: boolean): string[] {
+function limitsFor(
+  boardEnabled: boolean,
+  hasExternalChannel = false,
+): string[] {
   const triggerEvents = boardEnabled
     ? TRIGGER_EVENTS
     : TRIGGER_EVENTS.filter(e => e.subject !== 'board');
@@ -63,8 +66,12 @@ function limitsFor(boardEnabled: boolean): string[] {
   return [
     // Routines are timers in the host process (`Bots.tick`); a due routine fires once on the next tick after launch.
     'Routines run only while n8n Loop is open on this computer; one missed while it was closed runs once when it next opens.',
-    // Answers land in the bot's conversation; there's no push, mail or SMS channel of the app's own.
-    "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
+    // Answers land in the bot's conversation, or in an external channel mod connected to this bot.
+    ...(hasExternalChannel
+      ? []
+      : [
+          "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
+        ]),
     `Routines run on a schedule only (${Object.values(SCHEDULE_KINDS).join(', ')}).`,
     // Triggers come from sources the host runs (`TriggerHub`); only n8n Loop's own events have one so far.
     `Triggers fire only on n8n Loop's own events (${triggerEvents.map(e => e.label.toLowerCase()).join(', ')}), while it's open; there are no webhook or outside-app triggers yet, so to watch a service for changes, check on a routine.`,
@@ -188,6 +195,8 @@ export function botContext(
   boardEnabled = false,
   /** All bots, so the context can include this bot's manager, direct/nested reports, and teammates. */
   allBots?: readonly StoredBot[],
+  /** Extra prompt sections and external-channel signal supplied by active mods. */
+  modAdditions?: {sections: string[]; hasExternalChannel: boolean},
 ): string {
   if (!bot) return '';
   const routines = bot.routines.filter(r => r.enabled);
@@ -213,7 +222,11 @@ export function botContext(
     bot.canCreateBots
       ? 'Its settings let it make other bots when its job calls for one.'
       : 'It makes other bots only when the user asks for one.',
-    `What it can't do:\n${limitsFor(boardEnabled)
+    ...(modAdditions?.sections ?? []),
+    `What it can't do:\n${limitsFor(
+      boardEnabled,
+      Boolean(modAdditions?.hasExternalChannel),
+    )
       .map(l => `- ${l}`)
       .join(
         '\n',
@@ -231,6 +244,10 @@ export function botGuidance(
   botQueues?: () => readonly QueuedBotThreadSummary[],
   boardEnabled = false,
   allBots?: () => readonly StoredBot[],
+  modAdditions?: (bot: StoredBot) => {
+    sections: string[];
+    hasExternalChannel: boolean;
+  },
 ): ExtraTools {
   /** When the running turn started, as of its first note check. */
   let started: number | undefined;
@@ -271,7 +288,14 @@ export function botGuidance(
           const bot = botOf();
 
           return bot
-            ? botContext(bot, project, botQueues, boardEnabled, allBots?.())
+            ? botContext(
+                bot,
+                project,
+                botQueues,
+                boardEnabled,
+                allBots?.(),
+                modAdditions?.(bot),
+              )
             : '';
         },
       },

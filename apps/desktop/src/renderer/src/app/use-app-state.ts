@@ -455,7 +455,8 @@ export function useAppState(callbacks: Callbacks) {
 
       if (event.type === 'turn.started') {
         turns.current++;
-        startedText.current = event.intent ? null : event.text;
+        startedText.current =
+          event.intent || event.external ? null : event.text;
       }
 
       // Stopped before the agent did anything: main took the turn back, so the message goes back in the box.

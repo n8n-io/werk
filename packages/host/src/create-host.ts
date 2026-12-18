@@ -21,6 +21,7 @@ import {issueHandlers} from './handlers/issue-handlers';
 import {linkPreviewHandlers} from './handlers/link-preview-handlers';
 import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
+import {modHandlers} from './handlers/mod-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
 import {projectHandlers} from './handlers/project-handlers';
 import {scratchpadHandlers} from './handlers/scratchpad-handlers';
@@ -110,6 +111,7 @@ function hostHandlers(ctx: AppContext) {
     ...issueHandlers(ctx),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
+    ...modHandlers(ctx),
     ...threadRoutineHandlers(ctx),
     ...boardHandlers(ctx),
     ...todoHandlers(ctx),
@@ -286,6 +288,7 @@ export async function createHost({
         context.scratchpad.stop();
         await bounded(
           Promise.allSettled([
+            context.mods.stop(),
             context.follows?.close(),
             context.threads.shutdown(),
             context.releaseAllTurnLeases(),

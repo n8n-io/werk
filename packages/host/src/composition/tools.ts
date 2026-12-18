@@ -39,6 +39,7 @@ import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
 import {threadProjectHost} from '../worktrees/thread-project';
 import {usableApps} from './bots';
+import {toModBotInfo} from './mods';
 
 type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
 
@@ -354,6 +355,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         },
         boardOn,
         () => ctx.bots.all(),
+        bot => ctx.mods.botPromptAdditions(toModBotInfo(bot)),
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({

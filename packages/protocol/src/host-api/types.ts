@@ -5,6 +5,7 @@ import type {
   CallCost,
   CloudMachineSize,
   CoreEvent,
+  ExternalOrigin,
   MessageIntent,
   ModelReasoning,
   NetworkAccess,
@@ -1068,6 +1069,7 @@ export interface QueuedMessage {
   /** Already saved with the thread, so they're ready when the message goes out. */
   attachments: Attachment[];
   intent?: MessageIntent;
+  external?: ExternalOrigin;
   /** Handed to the running turn to steer it; it leaves the queue once the agent takes it in. */
   steering: boolean;
   /** The running turn is being stopped to send it; it leaves the queue when it goes out. */

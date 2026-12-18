@@ -1,5 +1,6 @@
 import {
   AccessibilityIcon,
+  BlocksIcon,
   CloudIcon,
   DownloadIcon,
   FlaskConicalIcon,
@@ -88,6 +89,14 @@ export const SETTINGS_TABS = [
       'Connect Git repositories or local folders to give n8n Loop reusable instructions and workflows.',
     keywords:
       'skills plugins marketplace git repo repository folder claude codex cursor instructions workflows',
+  },
+  {
+    id: 'mods',
+    label: 'Mods',
+    icon: BlocksIcon,
+    blurb: 'Add-ons you ask Loop to build.',
+    keywords:
+      'mods plugins extensions add-ons hooks telegram notifications custom',
   },
   {
     id: 'cloud',

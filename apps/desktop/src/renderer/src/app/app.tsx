@@ -127,6 +127,7 @@ import {
   MentionDirectoryContext,
   useMentionApps,
 } from '@/features/mentions';
+import {ModRightSidebar, useMods} from '@/features/mods';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
@@ -380,6 +381,9 @@ export function App() {
     useSettingsTabs(),
     'flags',
   );
+
+  const showingMods = rail?.page === 'settings' && settingsTab === 'mods';
+  const mods = useMods(showingMods);
 
   // The provider page open under Models, by credential id.
   const [settingsProvider, setSettingsProvider] = useStoredState<string | null>(
@@ -2059,10 +2063,27 @@ export function App() {
 
   const todoPanelAllowed = showingTodos && Boolean(selectedTodo);
 
+  const selectedMod =
+    showingMods && mods.selectedId
+      ? (mods.view?.mods.find(m => m.id === mods.selectedId) ?? null)
+      : null;
+
+  const modPanelAllowed = showingMods && Boolean(selectedMod);
+
+  function askLoopAboutMod(prompt: string) {
+    const targetProjectId = project?.id ?? listedWorkspace.projects[0]?.id;
+    if (!targetProjectId) return;
+    dispatch({type: 'uncover', kind: 'rail'});
+    void host.newThread(targetProjectId).then(() => {
+      void host.sendMessage({text: prompt, attachments: []});
+    });
+  }
+
   const rightOpen =
     (panelOpen && panelAllowed) ||
     (requestsOpen && requestsAllowed) ||
-    (todos.inspectorOpen && todoPanelAllowed);
+    (todos.inspectorOpen && todoPanelAllowed) ||
+    (mods.inspectorOpen && modPanelAllowed);
 
   // A thread a bot started works in the bot's place, whose own folder is named by the bot's id on disk: it reads as the
   // bot's name instead. Folders the bot was given to work in keep theirs.
@@ -3803,6 +3824,8 @@ export function App() {
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
                   todoProjects={listedWorkspace.projects}
+                  mods={mods}
+                  onAskLoopMod={askLoopAboutMod}
                   scratchpad={scratchpad}
                   memory={memory}
                   memoryView={memoryView}
@@ -4157,7 +4180,9 @@ export function App() {
                         ? () => setRequestsOpen(open => !open)
                         : todoPanelAllowed
                           ? () => todos.setInspectorOpen(open => !open)
-                          : undefined
+                          : modPanelAllowed
+                            ? () => mods.setInspectorOpen(open => !open)
+                            : undefined
                   }
                 >
                   <Titlebar
@@ -4544,6 +4569,38 @@ export function App() {
                           />
                         </PanelAside>
                       )}
+                    {mods.inspectorOpen && modPanelAllowed && selectedMod && (
+                      <PanelAside
+                        dock={panelDock}
+                        size={{
+                          ...panelSize,
+                          width: Math.max(panelSize.width, 340),
+                        }}
+                      >
+                        <ModRightSidebar
+                          mod={selectedMod}
+                          groups={mods.view?.groups ?? []}
+                          paused={mods.view?.paused ?? false}
+                          onToggle={enabled =>
+                            mods.setEnabled(selectedMod.id, enabled)
+                          }
+                          onApprove={() => mods.approve(selectedMod.id, true)}
+                          onChangeGroup={groupId =>
+                            mods.setGroup(selectedMod.id, groupId)
+                          }
+                          onSaveSecrets={secrets =>
+                            mods.setSecrets(selectedMod.id, secrets)
+                          }
+                          onOpenFolder={() => mods.openFolder(selectedMod.id)}
+                          onRemove={async () => {
+                            await mods.remove(selectedMod.id);
+                            mods.selectMod(null, false);
+                          }}
+                          onAskLoop={askLoopAboutMod}
+                          onClose={() => mods.setInspectorOpen(false)}
+                        />
+                      </PanelAside>
+                    )}
                     {panelOpen && panelAllowed && (
                       <RightPanel
                         tab={activePanelTab}

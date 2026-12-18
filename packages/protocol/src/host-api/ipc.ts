@@ -120,6 +120,18 @@ import {
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
 import {type LinkPreviewResult, LinkPreviewUrl} from './link-preview.ts';
+import {
+  ModCreateGroupInput,
+  ModGroupId,
+  ModId,
+  ModRenameGroupInput,
+  ModRpcInput,
+  ModSetEnabledInput,
+  ModSetGroupEnabledInput,
+  ModSetGroupInput,
+  ModSetSecretsInput,
+  type ModsView,
+} from './mods.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type AgentReviewRun,
@@ -1413,6 +1425,34 @@ export const invokes = {
   voiceMicStatus: returns<VoiceMicStatus>()(none),
   /** Requests macOS microphone access (or opens Privacy settings when already denied). */
   voiceRequestMicPermission: returns<VoiceMicStatus>()(none),
+  /** Lists discovered user and workspace mods, their groups, and global pause state. */
+  modsList: returns<ModsView>()(none),
+  /** Rescans mod folders on disk and returns the updated mods view. */
+  modsRefresh: returns<ModsView>()(none),
+  /** Turns a mod on or off. */
+  modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
+  /** Approves a workspace mod (and optionally enables it). */
+  modsApprove: returns<ModsView>()(z.tuple([ModId, z.boolean().optional()])),
+  /** Moves a mod into another group. */
+  modsSetGroup: returns<ModsView>()(z.tuple([ModSetGroupInput])),
+  /** Saves encrypted secret values for a mod (empty string clears a key). */
+  modsSetSecrets: returns<ModsView>()(z.tuple([ModSetSecretsInput])),
+  /** Deletes a mod's folder from disk and unloads it. */
+  modsRemove: returns<ModsView>()(z.tuple([ModId])),
+  /** Pauses or resumes all active mods without changing their individual switches. */
+  modsSetPaused: returns<ModsView>()(z.tuple([z.boolean()])),
+  /** Creates a new mod group. */
+  modsCreateGroup: returns<ModsView>()(z.tuple([ModCreateGroupInput])),
+  /** Renames a mod group. */
+  modsRenameGroup: returns<ModsView>()(z.tuple([ModRenameGroupInput])),
+  /** Deletes a mod group, moving its mods to the default group. */
+  modsDeleteGroup: returns<ModsView>()(z.tuple([ModGroupId])),
+  /** Enables or disables every approved mod in a group. */
+  modsSetGroupEnabled: returns<ModsView>()(z.tuple([ModSetGroupEnabledInput])),
+  /** Opens a mod's folder (or the root user mods folder when omitted) in Finder / Explorer. */
+  modsOpenFolder: returns()(z.tuple([ModId.optional()])),
+  /** Calls a custom RPC method registered by an active host mod. */
+  modsRpc: returns<unknown>()(z.tuple([ModRpcInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**
@@ -1459,6 +1499,8 @@ export interface Pushes {
   viewStateChanged: {key: string; value: unknown};
   /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
   botsChanged: null;
+  /** Mods, their groups, status or pause state changed; mods views should fetch again. */
+  modsChanged: null;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
