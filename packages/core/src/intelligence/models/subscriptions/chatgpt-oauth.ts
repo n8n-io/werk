@@ -1129,6 +1129,17 @@ function normalizeResponsesObject(value: unknown): unknown {
   return obj;
 }
 
+const MAX_PROMPT_CACHE_KEY_LENGTH = 64;
+
+function boundPromptCacheKey(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+
+  return trimmed.length <= MAX_PROMPT_CACHE_KEY_LENGTH
+    ? trimmed
+    : `pck_${createHash('sha256').update(trimmed).digest('hex').slice(0, 48)}`;
+}
+
 function stripPromptCacheBreakpoints(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(stripPromptCacheBreakpoints);
@@ -1198,11 +1209,15 @@ export function createChatGptFetch(options: {
 
           wantsStream = merged.stream === true;
 
-          if (
-            typeof merged.prompt_cache_key === 'string' &&
-            merged.prompt_cache_key.length > 0
-          ) {
-            promptCacheKey = merged.prompt_cache_key;
+          if (typeof merged.prompt_cache_key === 'string') {
+            const bounded = boundPromptCacheKey(merged.prompt_cache_key);
+
+            if (bounded) {
+              merged.prompt_cache_key = bounded;
+              promptCacheKey = bounded;
+            } else {
+              delete merged.prompt_cache_key;
+            }
           }
 
           delete merged.max_output_tokens;
@@ -1240,12 +1255,16 @@ export function createChatGptFetch(options: {
       headers.set('Authorization', `Bearer ${token}`);
 
       if (promptCacheKey) {
-        if (!headers.has('session_id')) {
-          headers.set('session_id', promptCacheKey);
+        if (!headers.has('session-id')) {
+          headers.set('session-id', promptCacheKey);
         }
 
-        if (!headers.has('conversation_id')) {
-          headers.set('conversation_id', promptCacheKey);
+        if (!headers.has('thread-id')) {
+          headers.set('thread-id', promptCacheKey);
+        }
+
+        if (!headers.has('x-client-request-id')) {
+          headers.set('x-client-request-id', promptCacheKey);
         }
       }
 

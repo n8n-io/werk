@@ -101,7 +101,10 @@ test('createChatGptFetch injects Bearer token, transforms Responses body, and re
   const requests: Array<{
     auth: string | null;
     sessionId: string | null;
-    conversationId: string | null;
+    threadId: string | null;
+    clientRequestId: string | null;
+    legacySessionId: string | null;
+    legacyConversationId: string | null;
     body: Record<string, unknown>;
   }> = [];
 
@@ -116,8 +119,11 @@ test('createChatGptFetch injects Bearer token, transforms Responses body, and re
 
     requests.push({
       auth: headers.get('authorization'),
-      sessionId: headers.get('session_id'),
-      conversationId: headers.get('conversation_id'),
+      sessionId: headers.get('session-id'),
+      threadId: headers.get('thread-id'),
+      clientRequestId: headers.get('x-client-request-id'),
+      legacySessionId: headers.get('session_id'),
+      legacyConversationId: headers.get('conversation_id'),
       body,
     });
 
@@ -188,9 +194,13 @@ test('createChatGptFetch injects Bearer token, transforms Responses body, and re
   assert.equal(requests[0]?.auth, 'Bearer stale-token');
   assert.equal(requests[1]?.auth, 'Bearer fresh-token');
   assert.equal(requests[0]?.sessionId, 'workspace-key-123');
-  assert.equal(requests[0]?.conversationId, 'workspace-key-123');
+  assert.equal(requests[0]?.threadId, 'workspace-key-123');
+  assert.equal(requests[0]?.clientRequestId, 'workspace-key-123');
+  assert.equal(requests[0]?.legacySessionId, null);
+  assert.equal(requests[0]?.legacyConversationId, null);
   assert.equal(requests[1]?.sessionId, 'workspace-key-123');
-  assert.equal(requests[1]?.conversationId, 'workspace-key-123');
+  assert.equal(requests[1]?.threadId, 'workspace-key-123');
+  assert.equal(requests[1]?.clientRequestId, 'workspace-key-123');
 
   const sentBody = requests[1]?.body ?? {};
   assert.equal('max_output_tokens' in sentBody, false);
@@ -218,6 +228,73 @@ test('createChatGptFetch injects Bearer token, transforms Responses body, and re
   assert.equal(sentBody.stream, true);
   assert.equal(sentBody.custom_field, 'yes');
   assert.deepEqual(sentBody.include, ['reasoning.encrypted_content']);
+});
+
+test('createChatGptFetch bounds long prompt_cache_key values, preserves explicit affinity headers, and omits blank keys', async () => {
+  const captured: Array<{
+    headers: Headers;
+    body: Record<string, unknown>;
+  }> = [];
+
+  const wrapped = createChatGptFetch({
+    getAccessToken: async () => 'token',
+    baseFetch: async (_input, init) => {
+      captured.push({
+        headers: new Headers(init?.headers),
+        body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+      });
+
+      return new Response(
+        'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_ok","status":"completed"}}\n\n',
+        {status: 200, headers: {'content-type': 'text/event-stream'}},
+      );
+    },
+  });
+
+  const longKey = `workspace-${'a'.repeat(80)}`;
+
+  await wrapped('https://api.openai.com/v1/responses', {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({model: 'gpt-5', prompt_cache_key: longKey}),
+  });
+
+  await wrapped('https://api.openai.com/v1/responses', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'session-id': 'caller-session',
+      'thread-id': 'caller-thread',
+      'x-client-request-id': 'caller-req',
+    },
+    body: JSON.stringify({model: 'gpt-5', prompt_cache_key: longKey}),
+  });
+
+  await wrapped('https://api.openai.com/v1/responses', {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({model: 'gpt-5', prompt_cache_key: '   '}),
+  });
+
+  const firstKey = captured[0]?.body.prompt_cache_key;
+  assert.equal(typeof firstKey, 'string');
+  assert.ok((firstKey as string).startsWith('pck_'));
+  assert.ok((firstKey as string).length <= 64);
+  assert.equal(captured[0]?.headers.get('session-id'), firstKey);
+  assert.equal(captured[0]?.headers.get('thread-id'), firstKey);
+  assert.equal(captured[0]?.headers.get('x-client-request-id'), firstKey);
+
+  // Deterministic across calls, and caller-provided headers are preserved.
+  assert.equal(captured[1]?.body.prompt_cache_key, firstKey);
+  assert.equal(captured[1]?.headers.get('session-id'), 'caller-session');
+  assert.equal(captured[1]?.headers.get('thread-id'), 'caller-thread');
+  assert.equal(captured[1]?.headers.get('x-client-request-id'), 'caller-req');
+
+  // Whitespace-only prompt_cache_key is dropped and sets no affinity headers.
+  assert.equal('prompt_cache_key' in (captured[2]?.body ?? {}), false);
+  assert.equal(captured[2]?.headers.get('session-id'), null);
+  assert.equal(captured[2]?.headers.get('thread-id'), null);
+  assert.equal(captured[2]?.headers.get('x-client-request-id'), null);
 });
 
 test('chatgptRefresh updates tokens and reports terminal 401 as reconnect required', async () => {
