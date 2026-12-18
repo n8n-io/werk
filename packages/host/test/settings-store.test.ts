@@ -1508,7 +1508,7 @@ test('Claude and ChatGPT subscription credentials store encrypted auth, expose s
     // Subscription credentials cannot be overwritten with an API key.
     assert.throws(
       () => store.updateCredential(chatgptId, {apiKey: 'sk-should-fail'}),
-      /cannot be updated with an API key/i,
+      /cannot be edited/i,
     );
 
     // Subscription credentials supply ModelKeys.subscription when resolving models.
@@ -1562,6 +1562,91 @@ test('Claude and ChatGPT subscription credentials store encrypted auth, expose s
 
     assert.equal(reopenedClaude?.authKind, 'claude-subscription');
     assert.equal(reopenedClaude?.accountEmail, 'claude@example.com');
+
+    // Editing a subscription credential with apiKey or baseURL is rejected; renaming still works.
+    assert.throws(
+      () => store.updateCredential(claudeId, {apiKey: 'sk-ant-api-123'}),
+      /cannot be edited/i,
+    );
+
+    assert.throws(
+      () =>
+        store.updateCredential(claudeId, {
+          baseURL: 'https://proxy.example.com',
+        }),
+      /cannot be edited/i,
+    );
+
+    store.updateCredential(claudeId, {name: 'My Claude Plan'});
+    assert.equal(
+      store.toPublic(catalog).credentials.find(c => c.id === claudeId)?.name,
+      'My Claude Plan',
+    );
+
+    const claudeSub = store.connection(claudeModelId)?.keys.subscription;
+    assert.equal(claudeSub?.kind, 'claude-cli');
+    assert.equal(claudeSub.accountId, 'acc_claude');
+
+    // Reconnecting a non-subscription credential as a Claude subscription is rejected.
+    const apiCredId = store.addCredential(
+      {
+        providerId: 'anthropic',
+        name: 'Anthropic Key',
+        apiKey: 'sk-ant-api-valid-key',
+      },
+      [
+        {
+          id: 'anthropic',
+          name: 'Anthropic',
+          adapter: 'anthropic',
+        },
+      ],
+    );
+
+    assert.throws(
+      () =>
+        store.saveSubscriptionCredential({
+          providerId: 'anthropic',
+          authKind: 'claude-subscription',
+          secretJson: JSON.stringify({
+            type: 'claude_cli',
+            accountId: 'acc_claude',
+          }),
+          credentialId: apiCredId,
+        }),
+      /non-subscription credential/i,
+    );
+
+    // Rejected sk-ant-oat update must not mutate baseURL before failing.
+    assert.throws(
+      () =>
+        store.updateCredential(apiCredId, {
+          baseURL: 'https://proxy.example.com',
+          apiKey: 'sk-ant-oat01-bad-token',
+        }),
+      /setup tokens/i,
+    );
+
+    assert.equal(
+      store.toPublic(catalog).credentials.find(c => c.id === apiCredId)
+        ?.baseURL,
+      undefined,
+    );
+
+    // Cloud-only hosts cannot resolve synced local Claude subscription credentials.
+    await store.flush();
+    const cloudStore = await SettingsStore.open({
+      ...testEnv(tmp),
+      cloudOnly: true,
+    });
+
+    const cloudPub = cloudStore
+      .toPublic(catalog)
+      .credentials.find(c => c.id === claudeId);
+
+    assert.equal(cloudPub?.hasKey, false);
+    assert.equal(cloudStore.connection(claudeModelId), undefined);
+    assert.equal(cloudStore.credentialProbe(claudeId, catalog), undefined);
   } finally {
     rmSync(tmp, {recursive: true, force: true});
   }

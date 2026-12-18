@@ -399,7 +399,18 @@ function record(
     } catch {}
   }
 
-  const cost = usage && !tags.subscription ? priceCall(usage, price) : null;
+  const cost = usage
+    ? tags.subscription
+      ? {
+          input: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          output: 0,
+          total: 0,
+          estimated: false,
+        }
+      : priceCall(usage, price)
+    : null;
 
   try {
     sink.record({

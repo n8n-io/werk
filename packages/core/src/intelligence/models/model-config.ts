@@ -54,7 +54,7 @@ export interface ModelConfig {
 
 /** Subscription transport for models backed by a user's Claude or ChatGPT plan. */
 export type ModelSubscription =
-  | {kind: 'claude-cli'; configDir?: string}
+  | {kind: 'claude-cli'; configDir?: string; accountId?: string}
   | {
       kind: 'chatgpt-oauth';
       getAccessToken: (forceRefresh?: boolean) => Promise<string>;
