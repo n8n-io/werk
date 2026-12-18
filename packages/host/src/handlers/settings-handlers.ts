@@ -241,6 +241,7 @@ export function settingsHandlers(
 
           ctx.threads.invalidateAll();
           startCredentialCheck(ctx, id);
+          ctx.broadcastSession(false);
           ctx.broadcastSettings();
 
           return publicSettings();
@@ -307,6 +308,12 @@ export function settingsHandlers(
           );
         }
 
+        if (!target.usable) {
+          throw new Error(
+            'Claude subscription credentials are not available on this device.',
+          );
+        }
+
         const stored = claudeCliAuthSchema.safeParse(
           settings.subscriptionSecret(credentialId),
         ).data;
@@ -318,12 +325,19 @@ export function settingsHandlers(
         }
 
         const refreshed = await claudeCliRefresh(stored);
-        const fingerprint =
-          settings.refreshSubscriptionMetadata(credentialId, {
+        const fingerprint = settings.refreshSubscriptionMetadata(
+          credentialId,
+          {
             accountEmail: refreshed.email,
             accountPlan: refreshed.plan,
             secretJson: JSON.stringify(refreshed),
-          }) ?? target.fingerprint;
+          },
+          target.fingerprint,
+        );
+
+        if (!fingerprint) {
+          throw new Error('Credential changed while refreshing. Try again.');
+        }
 
         await ctx.refreshCatalog();
         const discovered = await discoverClaudeSubscriptionModels(

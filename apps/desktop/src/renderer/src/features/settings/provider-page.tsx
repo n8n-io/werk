@@ -11,7 +11,13 @@ import {
   RefreshCwIcon,
   SearchIcon,
 } from 'lucide-react';
-import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
 import {
@@ -66,6 +72,26 @@ export function ProviderPage({
 }) {
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
   const [reconnecting, setReconnecting] = useState(false);
+  const activeReconnectRef = useRef<'anthropic' | 'openai' | null>(null);
+  const reconnectCanceledRef = useRef(false);
+  const onCancelSignInRef = useRef(onCredentials.cancelSignIn);
+
+  useEffect(() => {
+    onCancelSignInRef.current = onCredentials.cancelSignIn;
+  }, [onCredentials.cancelSignIn]);
+
+  useEffect(() => {
+    return () => {
+      const active = activeReconnectRef.current;
+
+      if (active) {
+        reconnectCanceledRef.current = true;
+        activeReconnectRef.current = null;
+        void onCancelSignInRef.current(active);
+      }
+    };
+  }, []);
+
   const isBifrost = c.providerId === 'bifrost';
   const subscriptionProvider = subscriptionProviderFor(c);
   const canDiscoverSubscription =
@@ -235,12 +261,18 @@ export function ProviderPage({
           {isSubscriptionCredential(c) && subscriptionProvider ? (
             <SettingsRow
               title={subscriptionLabel(c) ?? 'Subscription'}
-              description={[
-                c.accountEmail ? `Signed in as ${c.accountEmail}` : 'Signed in',
-                c.accountPlan ? `${c.accountPlan} plan` : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+              description={
+                !c.hasKey
+                  ? 'Not connected on this device. Reconnect to use this subscription here.'
+                  : [
+                      c.accountEmail
+                        ? `Signed in as ${c.accountEmail}`
+                        : 'Signed in',
+                      c.accountPlan ? `${c.accountPlan} plan` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+              }
             >
               {local() ? (
                 reconnecting ? (
@@ -248,6 +280,8 @@ export function ProviderPage({
                     size="sm"
                     variant="ghost"
                     onClick={() => {
+                      reconnectCanceledRef.current = true;
+                      activeReconnectRef.current = null;
                       void onCredentials.cancelSignIn(subscriptionProvider);
                     }}
                   >
@@ -259,13 +293,27 @@ export function ProviderPage({
                     size="sm"
                     variant="outline"
                     onClick={() => {
+                      reconnectCanceledRef.current = false;
+                      activeReconnectRef.current = subscriptionProvider;
                       setReconnecting(true);
-                      void run(() =>
-                        onCredentials.signInSubscription(
-                          subscriptionProvider,
-                          c.id,
-                        ),
-                      ).finally(() => setReconnecting(false));
+                      void run(async () => {
+                        try {
+                          await onCredentials.signInSubscription(
+                            subscriptionProvider,
+                            c.id,
+                          );
+                        } catch (err) {
+                          if (!reconnectCanceledRef.current) throw err;
+                        }
+                      }).finally(() => {
+                        if (
+                          activeReconnectRef.current === subscriptionProvider
+                        ) {
+                          activeReconnectRef.current = null;
+                        }
+
+                        setReconnecting(false);
+                      });
                     }}
                   >
                     Reconnect
@@ -420,6 +468,14 @@ export function ProviderPage({
                     `Disconnect "${c.name}" and remove its custom models and model settings?`,
                   )
                 ) {
+                  const active = activeReconnectRef.current;
+
+                  if (active) {
+                    reconnectCanceledRef.current = true;
+                    activeReconnectRef.current = null;
+                    void onCredentials.cancelSignIn(active);
+                  }
+
                   onBack();
                   void run(() => onCredentials.remove(c.id));
                 }
@@ -435,7 +491,7 @@ export function ProviderPage({
         title="Models"
         actions={
           <>
-            {(catalog.length > 0 || isBifrost) && (
+            {(catalog.length > 0 || isBifrost || canDiscoverSubscription) && (
               <>
                 {catalog.length > 0 && (
                   <div className="relative flex-1">
@@ -603,12 +659,20 @@ export function ProviderPage({
           {discovering && total === 0 && (
             <SettingsRow
               title="Discovering models…"
-              description="Querying your Bifrost gateway for models allowed by this virtual key."
+              description={
+                canDiscoverSubscription
+                  ? 'Querying Claude Code for models available on your plan.'
+                  : 'Querying your Bifrost gateway for models allowed by this virtual key.'
+              }
             />
           )}
           {!discovering && discoveryError && total === 0 && (
             <SettingsRow
-              title="Could not load models from Bifrost"
+              title={
+                canDiscoverSubscription
+                  ? 'Could not load models from Claude Code'
+                  : 'Could not load models from Bifrost'
+              }
               description={discoveryError}
             >
               <Button size="sm" variant="outline" onClick={refresh}>

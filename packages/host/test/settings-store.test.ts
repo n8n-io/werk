@@ -1860,3 +1860,135 @@ test('SettingsStore keeps credential check fingerprint across ChatGPT refresh an
     rmSync(tmp, {recursive: true, force: true});
   }
 });
+
+test('SettingsStore guards stale Claude refresh metadata, missing ChatGPT secrets, and hostId discovery', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-guards-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    const claudeId = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'a@example.com',
+      accountPlan: 'pro',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-a',
+        email: 'a@example.com',
+        plan: 'pro',
+      }),
+    });
+
+    const beforeReconnect =
+      store.credentialDiscoveryTarget(claudeId)?.fingerprint;
+
+    assert.ok(beforeReconnect);
+
+    store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'b@example.com',
+      accountPlan: 'max',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-b',
+        email: 'b@example.com',
+        plan: 'max',
+      }),
+      credentialId: claudeId,
+    });
+
+    const stale = store.refreshSubscriptionMetadata(
+      claudeId,
+      {
+        accountEmail: 'a@example.com',
+        accountPlan: 'pro',
+        secretJson: JSON.stringify({
+          type: 'claude_cli',
+          accountId: 'acc-a',
+          email: 'a@example.com',
+          plan: 'pro',
+        }),
+      },
+      beforeReconnect,
+    );
+
+    assert.equal(stale, undefined);
+    assert.equal(
+      store.toPublic(catalog).credentials.find(c => c.id === claudeId)
+        ?.accountEmail,
+      'b@example.com',
+    );
+
+    // Different hostId marks Claude subscription discovery target unusable
+    await store.flush();
+    const otherTmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-foreign-'));
+
+    try {
+      writeFileSync(
+        path.join(otherTmp, 'settings.json'),
+        readFileSync(path.join(tmp, 'settings.json')),
+      );
+
+      writeFileSync(
+        path.join(otherTmp, 'auth.json'),
+        readFileSync(path.join(tmp, 'auth.json')),
+      );
+
+      const foreign = await SettingsStore.open(testEnv(otherTmp));
+      assert.equal(foreign.credentialDiscoveryTarget(claudeId)?.usable, false);
+    } finally {
+      rmSync(otherTmp, {recursive: true, force: true});
+    }
+
+    // ChatGPT subscription with missing secret reports hasKey: false and no probe/connection
+    const chatgptId = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'chat@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'access_tok',
+        refresh: 'refresh_tok',
+        expires: Date.now() + 3_600_000,
+        accountId: 'sub-1',
+        clientId: 'client-1',
+      }),
+    });
+
+    const chatgptModelId = store.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'ChatGPT Test',
+          modelId: 'gpt-5',
+          credentialId: chatgptId,
+          contextWindow: 128_000,
+          reasoning: [],
+        },
+      ],
+      catalog,
+    )[0]!;
+
+    // Clear auth.json to simulate missing secret
+    await store.flush();
+    writeFileSync(
+      path.join(tmp, 'auth.json'),
+      JSON.stringify({version: 1, credentials: {}}),
+    );
+
+    const reloaded = await SettingsStore.open(testEnv(tmp));
+
+    assert.equal(
+      reloaded.toPublic(catalog).credentials.find(c => c.id === chatgptId)
+        ?.hasKey,
+      false,
+    );
+
+    assert.equal(reloaded.credentialProbe(chatgptId, catalog), undefined);
+    assert.equal(reloaded.connection(chatgptModelId), undefined);
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});

@@ -28,7 +28,6 @@ export function subscriptionLabel(c: CredentialSummary): string | null {
 export function hasCredentialAuth(c: CredentialSummary): boolean {
   return (
     c.hasKey ||
-    isSubscriptionCredential(c) ||
     (c.adapter === 'google-vertex' && Boolean(c.project && c.location))
   );
 }
@@ -42,7 +41,11 @@ export function credentialStatus(c: CredentialSummary): {
   if (!hasCredentialAuth(c)) {
     return {
       tone: 'warn',
-      label: c.adapter === 'google-vertex' ? 'Not configured' : 'No key',
+      label: isSubscriptionCredential(c)
+        ? 'Reconnect required'
+        : c.adapter === 'google-vertex'
+          ? 'Not configured'
+          : 'No key',
     };
   }
 

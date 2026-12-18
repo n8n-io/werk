@@ -1132,10 +1132,18 @@ export class SettingsStore {
       accountPlan?: string;
       secretJson: string;
     },
+    expectedFingerprint?: string,
   ): string | undefined {
     const existing = this.data.credentials.find(c => c.id === id);
 
     if (!existing || existing.authKind !== 'claude-subscription') {
+      return undefined;
+    }
+
+    if (
+      expectedFingerprint !== undefined &&
+      this.credentialFingerprint(existing) !== expectedFingerprint
+    ) {
       return undefined;
     }
 
@@ -1236,6 +1244,13 @@ export class SettingsStore {
     }
 
     if (credential.authKind === 'chatgpt-subscription') {
+      if (
+        !chatGptOAuthSchema.safeParse(this.subscriptionSecret(credential.id))
+          .success
+      ) {
+        return undefined;
+      }
+
       const credentialId = credential.id;
 
       return {
@@ -1771,7 +1786,8 @@ export class SettingsStore {
       ...(c.accountEmail ? {accountEmail: c.accountEmail} : {}),
       ...(c.accountPlan ? {accountPlan: c.accountPlan} : {}),
       hasKey:
-        c.authKind === 'claude-subscription'
+        c.authKind === 'claude-subscription' ||
+        c.authKind === 'chatgpt-subscription'
           ? Boolean(this.subscriptionFor(c))
           : Boolean(this.decrypt(this.auth.credentials?.[c.id])),
       status: this.checking.has(c.id)
@@ -1892,7 +1908,11 @@ export class SettingsStore {
         ? this.subscriptionFor(credential)
         : undefined;
 
-    if (credential.authKind === 'claude-subscription' && !subscription) {
+    if (
+      (credential.authKind === 'claude-subscription' ||
+        credential.authKind === 'chatgpt-subscription') &&
+      !subscription
+    ) {
       return undefined;
     }
 
@@ -1906,7 +1926,11 @@ export class SettingsStore {
 
     const model =
       this.data.models.find(m => m.credentialId === id) ??
-      [DEFAULT_MODELS[credential.providerId], provider?.models[0]?.id]
+      [
+        credential.subscriptionModelIds?.[0],
+        DEFAULT_MODELS[credential.providerId],
+        provider?.models[0]?.id,
+      ]
         .filter((m): m is string => Boolean(m))
         .map(m => configFromCatalog(catalog, credential.providerId, m))
         .find(m => m?.adapter === credential.adapter);
@@ -1954,6 +1978,7 @@ export class SettingsStore {
         baseURL?: string;
         apiKey?: string;
         fingerprint: string;
+        usable: boolean;
       }
     | undefined {
     const credential = this.data.credentials.find(c => c.id === id);
@@ -1965,6 +1990,7 @@ export class SettingsStore {
       baseURL: credential.baseURL,
       apiKey: this.decrypt(this.auth.credentials?.[id]),
       fingerprint: this.credentialFingerprint(credential),
+      usable: this.isLocalSubscriptionUsable(credential),
     };
   }
 

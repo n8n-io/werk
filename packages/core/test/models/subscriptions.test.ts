@@ -1162,3 +1162,241 @@ process.stdin.on('data', chunk => {
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('createChatGptFetch maps response.failed to retryable status, strips extraBody params, and cancels 401 body', async () => {
+  const capturedBodies: Array<Record<string, unknown>> = [];
+  let canceled401 = false;
+
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    capturedBodies.push(
+      JSON.parse(String(init?.body)) as Record<string, unknown>,
+    );
+
+    const auth = new Headers(init?.headers).get('Authorization');
+
+    if (auth === 'Bearer expired-token') {
+      const stream = new ReadableStream<Uint8Array>({
+        cancel() {
+          canceled401 = true;
+        },
+      });
+
+      return new Response(stream, {status: 401});
+    }
+
+    const sse = [
+      'event: response.failed',
+      `data: ${JSON.stringify({
+        type: 'response.failed',
+        response: {
+          id: 'resp_fail',
+          status: 'failed',
+          error: {
+            code: 'rate_limit_exceeded',
+            message: 'Too many requests',
+          },
+        },
+      })}`,
+      '',
+      '',
+    ].join('\n');
+
+    return new Response(sse, {
+      status: 200,
+      headers: {'content-type': 'text/event-stream'},
+    });
+  };
+
+  let calls = 0;
+
+  const wrapped = createChatGptFetch({
+    getAccessToken: async force => {
+      calls++;
+
+      return force ? 'fresh-token' : 'expired-token';
+    },
+    baseFetch: fakeFetch,
+    extraBody: {
+      temperature: 0.7,
+      max_output_tokens: 999,
+      reasoning: {effort: 'medium'},
+    },
+  });
+
+  const res = await wrapped('https://api.openai.com/v1/responses', {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({
+      model: 'gpt-5',
+      input: 'hi',
+    }),
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(canceled401, true);
+  assert.equal(res.status, 429);
+  assert.equal(capturedBodies[0]?.temperature, undefined);
+  assert.equal(capturedBodies[0]?.max_output_tokens, undefined);
+  assert.deepEqual(capturedBodies[0]?.include, ['reasoning.encrypted_content']);
+});
+
+test('createClaudeCodeFetch remaps forced tool_choice and maps Anthropic SSE errors and malformed tool JSON', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-toolchoice-'));
+  let receivedBody: Record<string, unknown> | undefined;
+  let mode: 'rate_limit' | 'bad_tool_json' = 'rate_limit';
+
+  const upstream = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(chunk as Buffer));
+    req.on('end', () => {
+      receivedBody = JSON.parse(
+        Buffer.concat(chunks).toString('utf8'),
+      ) as Record<string, unknown>;
+
+      const sse =
+        mode === 'rate_limit'
+          ? [
+              'event: error',
+              `data: ${JSON.stringify({
+                type: 'error',
+                error: {
+                  type: 'rate_limit_error',
+                  message: 'Slow down',
+                },
+              })}`,
+              '',
+              '',
+            ].join('\n')
+          : [
+              'event: message_start',
+              `data: ${JSON.stringify({
+                type: 'message_start',
+                message: {
+                  id: 'msg_1',
+                  type: 'message',
+                  role: 'assistant',
+                  model: 'claude-sonnet-4-6',
+                  content: [],
+                  usage: {input_tokens: 1, output_tokens: 1},
+                },
+              })}`,
+              '',
+              'event: content_block_start',
+              `data: ${JSON.stringify({
+                type: 'content_block_start',
+                index: 0,
+                content_block: {
+                  type: 'tool_use',
+                  id: 'toolu_1',
+                  name: 'mcp__loop__read_file',
+                  input: {},
+                },
+              })}`,
+              '',
+              'event: content_block_delta',
+              `data: ${JSON.stringify({
+                type: 'content_block_delta',
+                index: 0,
+                delta: {
+                  type: 'input_json_delta',
+                  partial_json: '{"path":',
+                },
+              })}`,
+              '',
+              'event: content_block_stop',
+              `data: ${JSON.stringify({type: 'content_block_stop', index: 0})}`,
+              '',
+              'event: message_stop',
+              `data: ${JSON.stringify({type: 'message_stop'})}`,
+              '',
+              '',
+            ].join('\n');
+
+      res.writeHead(200, {'content-type': 'text/event-stream'});
+      res.end(sse);
+    });
+  });
+
+  await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const port = (upstream.address() as {port: number}).port;
+  const scriptPath = join(dir, 'fake-claude.mjs');
+
+  try {
+    writeFileSync(
+      scriptPath,
+      [
+        '#!/usr/bin/env node',
+        'import {readFileSync} from "node:fs";',
+        'const args = process.argv.slice(2);',
+        'if (args[0] === "auth" && args[1] === "status") {',
+        '  process.stdout.write(JSON.stringify({loggedIn: true, authMethod: "claude.ai", email: "alice@example.com", subscriptionType: "max"}));',
+        '  process.exit(0);',
+        '}',
+        'let extra = {};',
+        'const settingsIdx = args.indexOf("--settings");',
+        'if (settingsIdx >= 0) {',
+        '  const settings = JSON.parse(readFileSync(args[settingsIdx + 1], "utf8"));',
+        '  extra = JSON.parse(settings.env.CLAUDE_CODE_EXTRA_BODY || "{}");',
+        '}',
+        'const res = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {',
+        '  method: "POST",',
+        '  headers: {"content-type": "application/json", "x-api-key": "test"},',
+        '  body: JSON.stringify({model: "claude-sonnet-4-6", max_tokens: 64, messages: [{role: "user", content: [{type: "text", text: "hi"}]}], ...extra}),',
+        '});',
+        'await res.text();',
+        'process.exit(0);',
+      ].join('\n'),
+      {mode: 0o755},
+    );
+
+    const claudeFetch = createClaudeCodeFetch({
+      command: scriptPath,
+      upstream: `http://127.0.0.1:${port}`,
+    });
+
+    const rateLimited = await claudeFetch(
+      'https://api.anthropic.com/v1/messages',
+      {
+        method: 'POST',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-6',
+          max_tokens: 64,
+          tools: [
+            {
+              name: 'read_file',
+              description: 'Read a file',
+              input_schema: {type: 'object', properties: {}},
+            },
+          ],
+          tool_choice: {type: 'tool', name: 'read_file'},
+          messages: [{role: 'user', content: 'hi'}],
+        }),
+      },
+    );
+
+    assert.equal(rateLimited.status, 429);
+    assert.deepEqual(receivedBody?.tool_choice, {
+      type: 'tool',
+      name: 'mcp__loop__read_file',
+    });
+
+    mode = 'bad_tool_json';
+    await assert.rejects(
+      () =>
+        claudeFetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {'content-type': 'application/json'},
+          body: JSON.stringify({
+            model: 'claude-sonnet-4-6',
+            max_tokens: 64,
+            messages: [{role: 'user', content: 'hi'}],
+          }),
+        }),
+      /malformed tool_use input JSON/i,
+    );
+  } finally {
+    upstream.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

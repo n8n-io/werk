@@ -279,7 +279,7 @@ export function MainPage(props: Props): ReactNode {
 
               if (!api) {
                 throw new Error(
-                  'Claude subscriptions are only available in the desktop app.',
+                  'Subscription sign-in is only available in the desktop app.',
                 );
               }
 

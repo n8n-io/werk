@@ -939,11 +939,25 @@ async function collectResponsesSseToJson(
 
       if (
         (event.type === 'response.completed' ||
-          event.type === 'response.incomplete' ||
-          event.type === 'response.failed') &&
+          event.type === 'response.incomplete') &&
         event.response
       ) {
         completed = event.response;
+      } else if (event.type === 'response.failed' && event.response) {
+        const failed = event.response as {
+          error?: {
+            message?: string;
+            code?: string;
+            type?: string;
+            status?: number;
+          };
+        };
+
+        if (failed.error) {
+          streamError = failed.error;
+        } else {
+          completed = event.response;
+        }
       } else if (event.type === 'error') {
         streamError = event.error ?? {
           message: event.message,
@@ -1055,28 +1069,33 @@ export function createChatGptFetch(options: {
 
     if (typeof body === 'string') {
       try {
-        const parsed = JSON.parse(body) as Record<string, unknown>;
-        wantsStream = parsed.stream === true;
-        delete parsed.max_output_tokens;
-        delete parsed.temperature;
-        delete parsed.prompt_cache_retention;
-        delete parsed.prompt_cache_options;
-        parsed.store = false;
-        parsed.stream = true;
+        const parsed = JSON.parse(body) as unknown;
 
-        if (parsed.reasoning) {
-          const existing = Array.isArray(parsed.include)
-            ? parsed.include.filter((x): x is string => typeof x === 'string')
-            : [];
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const merged: Record<string, unknown> = options.extraBody
+            ? {...options.extraBody, ...(parsed as Record<string, unknown>)}
+            : {...(parsed as Record<string, unknown>)};
 
-          if (!existing.includes('reasoning.encrypted_content')) {
-            parsed.include = [...existing, 'reasoning.encrypted_content'];
+          wantsStream = merged.stream === true;
+          delete merged.max_output_tokens;
+          delete merged.temperature;
+          delete merged.prompt_cache_retention;
+          delete merged.prompt_cache_options;
+          merged.store = false;
+          merged.stream = true;
+
+          if (merged.reasoning) {
+            const existing = Array.isArray(merged.include)
+              ? merged.include.filter((x): x is string => typeof x === 'string')
+              : [];
+
+            if (!existing.includes('reasoning.encrypted_content')) {
+              merged.include = [...existing, 'reasoning.encrypted_content'];
+            }
           }
-        }
 
-        body = JSON.stringify(
-          options.extraBody ? {...options.extraBody, ...parsed} : parsed,
-        );
+          body = JSON.stringify(merged);
+        }
       } catch {
         // Non-JSON body; forward unchanged.
       }
@@ -1093,9 +1112,17 @@ export function createChatGptFetch(options: {
     let response = await send(token);
 
     if (response.status === 401) {
-      const refreshed = await options.getAccessToken(true);
+      let refreshed: string;
+
+      try {
+        refreshed = await options.getAccessToken(true);
+      } catch (err) {
+        await response.body?.cancel().catch(() => {});
+        throw err;
+      }
 
       if (refreshed && refreshed !== token) {
+        await response.body?.cancel().catch(() => {});
         response = await send(refreshed);
       }
     }

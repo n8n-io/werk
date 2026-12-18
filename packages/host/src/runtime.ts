@@ -89,7 +89,7 @@ export function resolveRuntime(
 
   if (!connection) {
     throw new Error(
-      `The model "${config.name}" is not available on this device. Reconnect your Claude subscription or pick another model in Settings.`,
+      `The model "${config.name}" is not available on this device. Reconnect your subscription or pick another model in Settings.`,
     );
   }
 
@@ -362,7 +362,7 @@ export function resolveRequestedSubagentModel(
 
   if (!connection) {
     throw new Error(
-      `The model "${choice.model.name}" is not available on this device. Reconnect your Claude subscription or pick another model in Settings.`,
+      `The model "${choice.model.name}" is not available on this device. Reconnect your subscription or pick another model in Settings.`,
     );
   }
 

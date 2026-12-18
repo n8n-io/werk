@@ -7,7 +7,7 @@ import {
   Loader2Icon,
   ShieldCheckIcon,
 } from 'lucide-react';
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {Field, FieldLabel} from '@/components/field';
 import {SearchSelect, type SearchSelectGroup} from '@/components/search-select';
@@ -154,9 +154,33 @@ export function AddCredentialDialog({
         Boolean(baseURL.trim())) &&
       Boolean(custom || provider);
 
+  const closedRef = useRef(false);
+  const signingInProviderRef = useRef<SubscriptionProvider | null>(null);
+  const onCancelSignInRef = useRef(onCancelSignIn);
+
+  useEffect(() => {
+    onCancelSignInRef.current = onCancelSignIn;
+  }, [onCancelSignIn]);
+
+  useEffect(() => {
+    return () => {
+      closedRef.current = true;
+      const active = signingInProviderRef.current;
+
+      if (active) {
+        signingInProviderRef.current = null;
+        void onCancelSignInRef.current(active);
+      }
+    };
+  }, []);
+
   const handleClose = () => {
-    if (signingInProvider) {
-      void onCancelSignIn(signingInProvider);
+    closedRef.current = true;
+    const active = signingInProviderRef.current;
+
+    if (active) {
+      signingInProviderRef.current = null;
+      void onCancelSignIn(active);
     }
 
     onClose();
@@ -171,15 +195,20 @@ export function AddCredentialDialog({
     ) {
       const targetProvider: SubscriptionProvider = providerId;
       setError(null);
+      signingInProviderRef.current = targetProvider;
       setSigningInProvider(targetProvider);
 
       try {
         await onSignIn(targetProvider);
-        onClose();
+        if (!closedRef.current) onClose();
       } catch (err) {
-        setError(ipcErrorMessage(err));
+        if (!closedRef.current) setError(ipcErrorMessage(err));
       } finally {
-        setSigningInProvider(null);
+        if (signingInProviderRef.current === targetProvider) {
+          signingInProviderRef.current = null;
+        }
+
+        if (!closedRef.current) setSigningInProvider(null);
       }
 
       return;

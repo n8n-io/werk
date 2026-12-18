@@ -190,9 +190,13 @@ async function cliVersionAsync(
 
     const match = /(\d+)\.(\d+)\.(\d+)/.exec(stdout);
     version = match ? match.slice(1, 4).map(Number) : undefined;
-  } catch {}
+  } catch {
+    return undefined;
+  }
 
-  versionCache.set(key, version);
+  if (version !== undefined && !signal?.aborted) {
+    versionCache.set(key, version);
+  }
 
   return version;
 }
@@ -624,13 +628,24 @@ function planCredential(status: AuthStatus, configDir?: string): ClaudeCliAuth {
   };
 }
 
+function clearAccountCheckCache(
+  command: string,
+  configDir: string | undefined,
+): void {
+  const prefix = `${command}\0${configDir ?? ''}\0`;
+
+  for (const key of accountCheckCache.keys()) {
+    if (key.startsWith(prefix)) accountCheckCache.delete(key);
+  }
+}
+
 async function verifyAccountIdentity(
   command: string,
   configDir: string | undefined,
-  expectedAccountId: string,
+  expectedAccountId: string | undefined,
   signal?: AbortSignal,
 ): Promise<void> {
-  const cacheKey = `${command}\0${configDir ?? ''}\0${expectedAccountId}`;
+  const cacheKey = `${command}\0${configDir ?? ''}\0${expectedAccountId ?? ''}`;
   const lastOk = accountCheckCache.get(cacheKey);
   if (lastOk && Date.now() - lastOk < ACCOUNT_CACHE_TTL_MS) return;
 
@@ -648,7 +663,7 @@ async function verifyAccountIdentity(
 
   const next = planCredential(status, configDir);
 
-  if (next.accountId !== expectedAccountId) {
+  if (expectedAccountId && next.accountId !== expectedAccountId) {
     accountCheckCache.delete(cacheKey);
     throw new Error(
       'Claude Code is signed in to a different account. Reconnect your Claude subscription in Settings → Models.',
@@ -700,6 +715,8 @@ export async function claudeSignIn(input: {
   }
 
   if (status && isPlanAuthStatus(status)) {
+    clearAccountCheckCache(command, configDir);
+
     return planCredential(status, configDir);
   }
 
@@ -714,6 +731,7 @@ export async function claudeSignIn(input: {
       env: claudeChildEnv(configDir),
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      detached: process.platform !== 'win32',
     });
 
     let output = '';
@@ -793,6 +811,7 @@ export async function claudeSignIn(input: {
 
           try {
             const cred = planCredential(next, configDir);
+            clearAccountCheckCache(command, configDir);
             finish(() => resolve(cred));
           } catch (error) {
             finish(() => reject(error));
@@ -825,6 +844,7 @@ export async function claudeCliRefresh(
   const next = planCredential(status, credential.configDir);
 
   if (next.accountId !== credential.accountId) {
+    clearAccountCheckCache(command, credential.configDir);
     throw new Error(
       'Claude Code is signed in to a different account. Reconnect your Claude subscription in Settings → Models.',
     );
@@ -1238,6 +1258,8 @@ async function collectAnthropicSseToJson(
   let sawMessageStop = false;
   let sseError: Record<string, unknown> | undefined;
 
+  let toolJsonError: Error | undefined;
+
   const processLine = (line: string) => {
     if (!line.startsWith('data:')) return;
     const raw = line.slice(5).trim();
@@ -1303,9 +1325,15 @@ async function collectAnthropicSseToJson(
         if (block?.type === 'tool_use') {
           const buf = jsonBufs.get(event.index) ?? '';
 
-          try {
-            block.input = buf ? (JSON.parse(buf) as unknown) : {};
-          } catch {
+          if (buf) {
+            try {
+              block.input = JSON.parse(buf) as unknown;
+            } catch {
+              toolJsonError = new Error(
+                'Claude upstream returned malformed tool_use input JSON.',
+              );
+            }
+          } else if (block.input === undefined) {
             block.input = {};
           }
         }
@@ -1347,9 +1375,26 @@ async function collectAnthropicSseToJson(
   pending += decoder.decode();
   if (pending) processLine(pending);
 
+  if (toolJsonError) throw toolJsonError;
+
   if (sseError) {
+    const errorType =
+      typeof (sseError.error as {type?: unknown} | undefined)?.type === 'string'
+        ? (sseError.error as {type: string}).type
+        : undefined;
+
+    const statusByType: Record<string, number> = {
+      invalid_request_error: 400,
+      authentication_error: 401,
+      permission_error: 403,
+      not_found_error: 404,
+      request_too_large: 413,
+      rate_limit_error: 429,
+      overloaded_error: 529,
+    };
+
     return new Response(JSON.stringify(sseError), {
-      status: 502,
+      status: (errorType && statusByType[errorType]) || 502,
       headers: {'content-type': 'application/json'},
     });
   }
@@ -1499,14 +1544,12 @@ function startRelay(input: {
 
   admitted.catch(() => {});
 
+  const onAbort = () => fail(new Error('Request was aborted'));
+
   if (input.signal.aborted) {
     fail(new Error('Request was aborted'));
   } else {
-    input.signal.addEventListener(
-      'abort',
-      () => fail(new Error('Request was aborted')),
-      {once: true},
-    );
+    input.signal.addEventListener('abort', onAbort, {once: true});
   }
 
   const respondNative = (
@@ -1796,6 +1839,7 @@ function startRelay(input: {
         outcome: () =>
           lastStatus ? {status: lastStatus, body: lastError} : undefined,
         close() {
+          input.signal.removeEventListener('abort', onAbort);
           controller.abort();
           server.closeAllConnections();
           server.close();
@@ -1840,14 +1884,12 @@ export function createClaudeCodeFetch(
     if (signal.aborted) throw new Error('Request was aborted');
     if (!command) throw new Error(INSTALL_HINT);
 
-    if (options.accountId) {
-      await verifyAccountIdentity(
-        command,
-        options.configDir,
-        options.accountId,
-        signal,
-      );
-    }
+    await verifyAccountIdentity(
+      command,
+      options.configDir,
+      options.accountId,
+      signal,
+    );
 
     if (signal.aborted) throw new Error('Request was aborted');
     const release = await acquireTurn(signal, options.concurrency ?? 6);
@@ -1940,7 +1982,12 @@ export function createClaudeCodeFetch(
           if (last?.type === 'user') last.message.content.push(...content);
           else frames.push({type: 'user', message: {role: 'user', content}});
         } else if (message.role === 'assistant') {
-          const content = (message.content as Block[]).map(block =>
+          const rawBlocks: Block[] =
+            typeof message.content === 'string'
+              ? [{type: 'text', text: message.content}]
+              : (message.content as Block[]);
+
+          const content = rawBlocks.map(block =>
             block.type === 'tool_use'
               ? {
                   ...stripCache(block),
@@ -1979,7 +2026,17 @@ export function createClaudeCodeFetch(
         extra.stop_sequences = body.stop_sequences;
       }
 
-      if (body.tool_choice !== undefined) extra.tool_choice = body.tool_choice;
+      if (body.tool_choice !== undefined) {
+        const tc = body.tool_choice as {type?: unknown; name?: unknown} | null;
+
+        extra.tool_choice =
+          tc &&
+          typeof tc === 'object' &&
+          tc.type === 'tool' &&
+          typeof tc.name === 'string'
+            ? {...tc, name: wire.get(tc.name) ?? tc.name}
+            : body.tool_choice;
+      }
 
       if (body.context_management !== undefined) {
         extra.context_management = body.context_management;
@@ -2244,16 +2301,23 @@ export function createClaudeCodeFetch(
       const startTimeout = options.startTimeoutMs ?? 90_000;
       const startDeadline = Date.now() + startTimeout;
 
+      let watchTimer: ReturnType<typeof setTimeout> | undefined;
+      let stopWatch = false;
+
       const failureWatch = (async () => {
         await new Promise<void>(resolve => {
           const check = () => {
-            if (closed || signal.aborted) return resolve();
+            if (stopWatch || closed || signal.aborted) return resolve();
             if (!nativeRequest && Date.now() > startDeadline) return resolve();
-            setTimeout(check, 50);
+            watchTimer = setTimeout(check, 50);
           };
 
           check();
         });
+
+        if (stopWatch) {
+          return new Promise<Response>(() => {});
+        }
 
         if (signal.aborted) {
           throw new Error('Request was aborted');
@@ -2307,7 +2371,13 @@ export function createClaudeCodeFetch(
 
       failureWatch.catch(() => {});
 
-      const response = await Promise.race([relay.admitted, failureWatch]);
+      const response = await Promise.race([
+        relay.admitted,
+        failureWatch,
+      ]).finally(() => {
+        stopWatch = true;
+        if (watchTimer) clearTimeout(watchTimer);
+      });
 
       if (response.status !== 200) {
         cleanup();

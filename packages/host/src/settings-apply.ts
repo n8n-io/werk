@@ -2,6 +2,7 @@ import {
   BIFROST_PROVIDER_ID,
   claudeCliAuthSchema,
   claudeCliRefresh,
+  configFromCatalog,
   discoverBifrostModels,
   discoverClaudeSubscriptionModels,
   listProviders,
@@ -283,12 +284,18 @@ export function startCredentialCheck(
       try {
         if (stored) {
           const refreshed = await claudeCliRefresh(stored);
-          fingerprint =
-            settings.refreshSubscriptionMetadata(id, {
+          const nextFingerprint = settings.refreshSubscriptionMetadata(
+            id,
+            {
               accountEmail: refreshed.email,
               accountPlan: refreshed.plan,
               secretJson: JSON.stringify(refreshed),
-            }) ?? fingerprint;
+            },
+            fingerprint,
+          );
+
+          if (!nextFingerprint) return;
+          fingerprint = nextFingerprint;
 
           discoveredModels = await discoverClaudeSubscriptionModels(
             refreshed.configDir,
@@ -296,8 +303,23 @@ export function startCredentialCheck(
           );
         }
 
+        const probeConfig =
+          discoveredModels &&
+          discoveredModels.length > 0 &&
+          !discoveredModels.some(m => m.id === probe.config.modelId)
+            ? (configFromCatalog(
+                ctx.catalog,
+                probe.config.providerId,
+                discoveredModels[0]!.id,
+              ) ?? probe.config)
+            : probe.config;
+
         await testModelConnection(
-          resolveModel(minimalReasoning(probe.config), probe.keys, {}),
+          resolveModel(
+            minimalReasoning({...probeConfig, baseURL: probe.config.baseURL}),
+            probe.keys,
+            {},
+          ),
         );
 
         settings.setCredentialCheck(id, {

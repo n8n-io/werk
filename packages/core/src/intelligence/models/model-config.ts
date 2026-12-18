@@ -105,7 +105,13 @@ export function findApiKey(
       source: 'model';
     }
   | undefined {
-  if (keys.subscription) {
+  if (
+    keys.subscription &&
+    ((keys.subscription.kind === 'claude-cli' &&
+      config.adapter === 'anthropic') ||
+      (keys.subscription.kind === 'chatgpt-oauth' &&
+        config.adapter === 'openai'))
+  ) {
     return {subscription: keys.subscription, source: 'model'};
   }
 
