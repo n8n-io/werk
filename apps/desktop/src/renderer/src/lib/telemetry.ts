@@ -89,8 +89,14 @@ export function TelemetrySync() {
       featureFlags?: Record<string, boolean>;
     }) => {
       if (!live) return;
+
       // Set hostId before enabling so posthog-browser bootstraps with the persistent install ID.
-      if (s.hostId) telemetry.setDefaultDistinctId(s.hostId);
+      if (s.hostId) {
+        telemetry.setDefaultDistinctId(s.hostId);
+
+        // The web client's hostId is the server's, not an install.
+        if (!isWeb) telemetry.setSuperProperties({install_id: s.hostId});
+      }
 
       if (s.featureFlags) {
         telemetry.setSuperProperties({feature_flags: s.featureFlags});

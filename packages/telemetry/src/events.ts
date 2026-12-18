@@ -25,6 +25,12 @@ export interface TelemetrySuperProperties {
   feature_flags?: Record<string, boolean>;
   /** Renderer only: the sidebar view in front, Recent (Home), a project's threads, or Bots. */
   sidebar_view?: 'recent' | 'project' | 'bots';
+  /**
+   * Desktop only: the persistent install id (`host_<uuid>`). Sent on every event because
+   * `identify()` moves the distinct id to the cloud account, and this is what keeps a signed-in
+   * machine's events tied to its install.
+   */
+  install_id?: string;
 }
 
 export interface TelemetryUserTraits {

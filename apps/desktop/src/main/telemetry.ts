@@ -88,7 +88,9 @@ export function getMainTelemetry(): TelemetryClient {
 
   if (userDataDir) {
     try {
-      client.setDefaultDistinctId(hostId(userDataDir));
+      const installId = hostId(userDataDir);
+      client.setDefaultDistinctId(installId);
+      client.setSuperProperties({install_id: installId});
     } catch {
       // userData may not be writable in restricted environments; adapter falls back cleanly.
     }

@@ -228,6 +228,39 @@ describe('TelemetryClient', () => {
     assert.equal(mem.events.length, 1);
     assert.equal(mem.events[0]?.distinctId, 'host_abc');
   });
+
+  it('keeps install_id on every event when identify moves the distinct id to the account', () => {
+    const mem = memoryAdapter();
+    const client = createTelemetryClient({
+      adapter: mem.adapter,
+      superProperties: {runtime: 'desktop-main'},
+    });
+
+    client.setDefaultDistinctId('host_install-1');
+    client.setSuperProperties({install_id: 'host_install-1'});
+
+    const opened = (signedIn: boolean) =>
+      client.track('app_opened', {
+        is_signed_in: signedIn,
+        host_mode: 'local-server',
+      });
+
+    opened(false);
+    client.identify('acct_1', {email: 'person@example.com'});
+    opened(true);
+    client.reset();
+    client.setDefaultDistinctId('host_install-1');
+    opened(false);
+
+    assert.deepEqual(
+      mem.events.map(e => [e.distinctId, e.properties.install_id]),
+      [
+        ['host_install-1', 'host_install-1'],
+        ['acct_1', 'host_install-1'],
+        ['host_install-1', 'host_install-1'],
+      ],
+    );
+  });
 });
 
 describe('Browser telemetry', () => {
