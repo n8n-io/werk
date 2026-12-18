@@ -869,7 +869,11 @@ function connectedDetail(c: CredentialSummary) {
       ? c.accountEmail
         ? `Claude plan · ${c.accountEmail}`
         : 'Claude plan'
-      : null;
+      : c.authKind === 'chatgpt-subscription'
+        ? c.accountEmail
+          ? `ChatGPT plan · ${c.accountEmail}`
+          : 'ChatGPT plan'
+        : null;
 
   return [
     `${count} ${count === 1 ? 'model' : 'models'}`,

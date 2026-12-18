@@ -1,6 +1,8 @@
 import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
+  chatGptOAuthSchema,
+  chatgptSignIn,
   claudeCliAuthSchema,
   claudeSignIn,
   discoverBifrostModels,
@@ -199,22 +201,59 @@ export function settingsHandlers(
       activeSignIns.set(provider, controller);
 
       try {
+        if (provider === 'anthropic') {
+          const previous = credentialId
+            ? claudeCliAuthSchema.safeParse(
+                settings.subscriptionSecret(credentialId),
+              ).data
+            : undefined;
+
+          const auth = await claudeSignIn({
+            signal: controller.signal,
+            previous,
+          });
+
+          const id = settings.saveSubscriptionCredential({
+            providerId: 'anthropic',
+            authKind: 'claude-subscription',
+            accountEmail: auth.email,
+            accountPlan: auth.plan,
+            secretJson: JSON.stringify(auth),
+            credentialId,
+          });
+
+          ctx.threads.invalidateAll();
+          startCredentialCheck(ctx, id);
+          ctx.broadcastSettings();
+
+          return publicSettings();
+        }
+
+        const openUrl = ctx.env.desktop?.openExternal;
+
+        if (!openUrl) {
+          throw new Error(
+            'ChatGPT sign-in requires the desktop app to open your browser.',
+          );
+        }
+
         const previous = credentialId
-          ? claudeCliAuthSchema.safeParse(
+          ? chatGptOAuthSchema.safeParse(
               settings.subscriptionSecret(credentialId),
             ).data
           : undefined;
 
-        const auth = await claudeSignIn({
+        const auth = await chatgptSignIn({
           signal: controller.signal,
+          hostId: settings.hostId,
           previous,
+          openUrl: url => openUrl(url),
         });
 
         const id = settings.saveSubscriptionCredential({
-          providerId: 'anthropic',
-          authKind: 'claude-subscription',
+          providerId: 'openai',
+          authKind: 'chatgpt-subscription',
           accountEmail: auth.email,
-          accountPlan: auth.plan,
           secretJson: JSON.stringify(auth),
           credentialId,
         });

@@ -52,11 +52,13 @@ export interface ModelConfig {
   price?: CustomModelPrice;
 }
 
-/** Subscription transport for models backed by a user's Claude plan. */
-export interface ModelSubscription {
-  kind: 'claude-cli';
-  configDir?: string;
-}
+/** Subscription transport for models backed by a user's Claude or ChatGPT plan. */
+export type ModelSubscription =
+  | {kind: 'claude-cli'; configDir?: string}
+  | {
+      kind: 'chatgpt-oauth';
+      getAccessToken: (forceRefresh?: boolean) => Promise<string>;
+    };
 
 /** What a model connects with: the key and endpoint of its credential, or keys by provider id. */
 export interface ModelKeys {

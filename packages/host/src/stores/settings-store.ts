@@ -9,6 +9,7 @@ import {
   bifrostEndpointForAdapter,
   type Catalog,
   type CatalogModel,
+  chatgptRefresh,
   configFromBifrostModel,
   configFromCatalog,
   configFromCustom,
@@ -23,6 +24,7 @@ import {
   modelFastMode,
   modelFromSpec,
   normalizeBifrostGatewayURL,
+  parseChatGptOAuth,
   parseClaudeCliAuth,
   snapshotCatalog,
   validEffort,
@@ -972,6 +974,8 @@ export class SettingsStore {
     return credential.id;
   }
 
+  private readonly chatgptRefreshes = new Map<string, Promise<string>>();
+
   /** Returns the decrypted JSON object for a subscription credential, if stored and readable. */
   subscriptionSecret(id: string): unknown {
     const raw = this.decrypt(this.auth.credentials?.[id]);
@@ -986,8 +990,8 @@ export class SettingsStore {
 
   /** Saves a new subscription credential or updates an existing one on reconnect. */
   saveSubscriptionCredential(input: {
-    providerId: 'anthropic';
-    authKind: 'claude-subscription';
+    providerId: 'anthropic' | 'openai';
+    authKind: 'claude-subscription' | 'chatgpt-subscription';
     accountEmail?: string;
     accountPlan?: string;
     secretJson: string;
@@ -1008,9 +1012,14 @@ export class SettingsStore {
       return existing.id;
     }
 
+    const defaultName =
+      input.providerId === 'anthropic'
+        ? 'Claude subscription'
+        : 'ChatGPT subscription';
+
     const credential: StoredCredential = {
       id: randomUUID(),
-      name: 'Claude subscription',
+      name: defaultName,
       providerId: input.providerId,
       adapter: input.providerId,
       authKind: input.authKind,
@@ -1045,6 +1054,44 @@ export class SettingsStore {
       const auth = parseClaudeCliAuth(secret);
 
       return {kind: 'claude-cli', configDir: auth.configDir};
+    }
+
+    if (credential.authKind === 'chatgpt-subscription') {
+      const credentialId = credential.id;
+
+      return {
+        kind: 'chatgpt-oauth',
+        getAccessToken: async (forceRefresh = false) => {
+          const current = parseChatGptOAuth(
+            this.subscriptionSecret(credentialId),
+          );
+
+          if (!forceRefresh && Date.now() < current.expires - 60_000) {
+            return current.access;
+          }
+
+          const inflight = this.chatgptRefreshes.get(credentialId);
+          if (inflight) return inflight;
+
+          const pending = (async () => {
+            const refreshed = await chatgptRefresh(current);
+            this.setCredentialKey(
+              credentialId,
+              this.encrypt(JSON.stringify(refreshed)),
+            );
+
+            this.save();
+
+            return refreshed.access;
+          })().finally(() => {
+            this.chatgptRefreshes.delete(credentialId);
+          });
+
+          this.chatgptRefreshes.set(credentialId, pending);
+
+          return pending;
+        },
+      };
     }
 
     return undefined;
@@ -1595,7 +1642,8 @@ export class SettingsStore {
       return undefined;
     const stored = this.auth.credentials?.[id];
     const subscription =
-      credential.authKind === 'claude-subscription'
+      credential.authKind === 'claude-subscription' ||
+      credential.authKind === 'chatgpt-subscription'
         ? this.subscriptionFor(credential)
         : undefined;
 
@@ -1635,6 +1683,7 @@ export class SettingsStore {
     for (const credential of this.data.credentials) {
       if (credential.providerId !== 'openai' && credential.adapter !== 'openai')
         continue;
+      if (credential.authKind === 'chatgpt-subscription') continue;
       const apiKey = this.decrypt(
         this.auth.credentials?.[credential.id],
       )?.trim();

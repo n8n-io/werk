@@ -3,19 +3,24 @@ import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
 import type {StatusTone as Tone} from '@/components/status-dot';
 
 export function isSubscriptionCredential(c: CredentialSummary): boolean {
-  return c.authKind === 'claude-subscription';
+  return (
+    c.authKind === 'claude-subscription' ||
+    c.authKind === 'chatgpt-subscription'
+  );
 }
 
 export function subscriptionProviderFor(
   c: CredentialSummary,
-): 'anthropic' | null {
+): 'anthropic' | 'openai' | null {
   if (c.authKind === 'claude-subscription') return 'anthropic';
+  if (c.authKind === 'chatgpt-subscription') return 'openai';
 
   return null;
 }
 
 export function subscriptionLabel(c: CredentialSummary): string | null {
   if (c.authKind === 'claude-subscription') return 'Claude subscription';
+  if (c.authKind === 'chatgpt-subscription') return 'ChatGPT subscription';
 
   return null;
 }

@@ -1394,7 +1394,7 @@ test('favoriteModels persist with per-favorite effort and context defaults', asy
   }
 });
 
-test('Claude subscription credentials store encrypted auth, expose summary fields, and reject sk-ant-oat keys', async () => {
+test('Claude and ChatGPT subscription credentials store encrypted auth, expose summary fields, and reject sk-ant-oat keys', async () => {
   const {SettingsStore, catalog} = await load();
   const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-settings-subs-'));
 
@@ -1435,13 +1435,37 @@ test('Claude subscription credentials store encrypted auth, expose summary field
       }),
     });
 
+    const chatgptId = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'chatgpt@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'eyJ.access',
+        refresh: 'rt_refresh',
+        expires: Date.now() + 3_600_000,
+        accountId: 'acc_gpt',
+        clientId: 'client_gpt',
+        idToken: 'eyJ.id',
+        email: 'chatgpt@example.com',
+      }),
+    });
+
     const pub = store.toPublic(catalog);
     const claudePub = pub.credentials.find(c => c.id === claudeId);
+    const chatgptPub = pub.credentials.find(c => c.id === chatgptId);
 
     assert.equal(claudePub?.authKind, 'claude-subscription');
     assert.equal(claudePub?.accountEmail, 'claude@example.com');
     assert.equal(claudePub?.accountPlan, 'max');
     assert.equal(claudePub?.hasKey, true);
+
+    assert.equal(chatgptPub?.authKind, 'chatgpt-subscription');
+    assert.equal(chatgptPub?.accountEmail, 'chatgpt@example.com');
+    assert.equal(chatgptPub?.hasKey, true);
+
+    // openaiConnection() is for API-key features (embeddings/whisper), not ChatGPT OAuth.
+    assert.equal(store.openaiConnection(), null);
 
     // Subscription credentials supply ModelKeys.subscription when resolving models.
     const claudeModelId = store.addModels(
@@ -1460,6 +1484,30 @@ test('Claude subscription credentials store encrypted auth, expose summary field
 
     const claudeConn = store.connection(claudeModelId);
     assert.equal(claudeConn?.keys.subscription?.kind, 'claude-cli');
+
+    const chatgptModelId = store.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'ChatGPT Sub',
+          modelId: 'gpt-5',
+          credentialId: chatgptId,
+          contextWindow: 400_000,
+          reasoning: [],
+        },
+      ],
+      catalog,
+    )[0]!;
+
+    const chatgptConn = store.connection(chatgptModelId);
+    assert.equal(chatgptConn?.keys.subscription?.kind, 'chatgpt-oauth');
+
+    if (chatgptConn?.keys.subscription?.kind === 'chatgpt-oauth') {
+      assert.equal(
+        await chatgptConn.keys.subscription.getAccessToken(),
+        'eyJ.access',
+      );
+    }
 
     // Reloading from disk preserves subscription metadata and secrets.
     await store.flush();
