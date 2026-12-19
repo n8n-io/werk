@@ -41,6 +41,7 @@ import {
   type SyncThreadBatchResult,
   threadAttachmentsDir,
   transformAuthJson,
+  transformModSecretsJson,
   unwrapPlain,
   writeSyncBlob,
 } from '@n8n-loop/host';
@@ -694,17 +695,31 @@ export class AccountHosts {
     const documents: Storage['documents'] = {
       read: async name => {
         const text = await raw.documents.read(name);
-        if (text === undefined || name !== 'auth.json') return text;
+        if (text === undefined) return text;
 
-        return transformAuthJson(text, v =>
-          plainCipher.encrypt(unwrapPlain(cipher.decrypt(v) ?? v)),
-        );
+        if (name === 'auth.json') {
+          return transformAuthJson(text, v =>
+            plainCipher.encrypt(unwrapPlain(cipher.decrypt(v) ?? v)),
+          );
+        }
+
+        if (name === 'mod-secrets.json') {
+          return transformModSecretsJson(text, v =>
+            plainCipher.encrypt(unwrapPlain(cipher.decrypt(v) ?? v)),
+          );
+        }
+
+        return text;
       },
       write: (name, text) => {
         const payload =
           name === 'auth.json'
             ? transformAuthJson(text, v => cipher.encrypt(unwrapPlain(v)))
-            : text;
+            : name === 'mod-secrets.json'
+              ? transformModSecretsJson(text, v =>
+                  cipher.encrypt(unwrapPlain(v)),
+                )
+              : text;
 
         return raw.documents.write(name, payload);
       },

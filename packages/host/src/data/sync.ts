@@ -692,7 +692,7 @@ export async function buildSyncManifest(
 }
 
 /** Transforms every encrypted secret value in `mod-secrets.json` (`{[modId]: {[key]: value}}`). */
-function transformModSecretsJson(
+export function transformModSecretsJson(
   text: string,
   fn: (value: string) => string,
 ): string {

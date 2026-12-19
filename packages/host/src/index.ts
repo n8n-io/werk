@@ -170,6 +170,7 @@ export {
   type SyncThreadBatch,
   type SyncThreadBatchResult,
   transformAuthJson,
+  transformModSecretsJson,
   writeSyncBlob,
 } from './data/sync.ts';
 export {fileStorage} from './data/file-storage.ts';
