@@ -1,6 +1,6 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
 import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
 import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   ChangeStage,
@@ -2145,22 +2145,55 @@ export function App() {
     void host.openThread(bot.threadId);
   };
 
-  // Bots opens on a conversation: the one open, else the last one, else a new bot. Nothing until the bots are read.
+  const openBotsOverview = () => {
+    column.openBots();
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'bots'}});
+  };
+
+  // Bots opens on the overview when Bots is in the rail; otherwise on a conversation or a new bot.
   const openBots = () => {
+    if (showBotsInRail) {
+      openBotsOverview();
+
+      return;
+    }
+
     if (!botsView) return;
     const bot = openBotOf ?? lastBot(botsView);
     if (bot) openBot(bot);
     else openHub({page: 'bot', id: null});
   };
 
-  const openBotsOverview = () => {
-    dispatch({type: 'cover', cover: {kind: 'rail', page: 'bots'}});
-  };
-
   const openBotFromRail = (bot: Bot) => {
     column.openBots();
-    dispatch({type: 'uncover', kind: 'rail'});
+    // Only uncover synchronously when already on that thread; otherwise thread-shown clears covers cleanly for history.
+    if (bot.threadId === session?.threadId)
+      dispatch({type: 'uncover', kind: 'rail'});
     openBot(bot);
+  };
+
+  const openNewBotFromRail = (draft?: BotInput) => {
+    column.openBots();
+    dispatch({type: 'uncover', kind: 'rail'});
+    openHub({page: 'bot', id: null, draft});
+  };
+
+  const openEditBotFromRail = (bot: Bot) => {
+    column.openBots();
+    dispatch({type: 'uncover', kind: 'rail'});
+    openHub({page: 'bot', id: bot.id});
+  };
+
+  const toggleBotMute = (bot: Bot) => {
+    void host
+      .muteBot(bot.id, !bot.muted)
+      .catch((err: unknown) => console.error(err));
+  };
+
+  const deleteBot = (bot: Bot) => {
+    confirmDeleteBot(bot, () => {
+      if (bot.id === pickedBot?.id) leaveBotPage(bot.id);
+    });
   };
 
   // Leaving a bot's settings, or a new bot's, lands on a conversation; with no bot left, on the Bots overview or what was under the page.
@@ -2214,14 +2247,21 @@ export function App() {
 
   const botsRailNeed = (() => {
     const bots = botsView?.bots ?? [];
+    const byId = new Map(botThreads.map(th => [th.id, th]));
     let waiting = 0;
     let working = 0;
+    let failed = 0;
+    let interrupted = 0;
+    let unread = 0;
 
     for (const b of bots) {
       const w = botWaitingMap.get(b.id);
-      const t = workspace.threads.find(th => th.id === b.threadId);
-      if (w?.waiting || t?.status === 'waiting') waiting++;
+      const t = byId.get(b.threadId);
+      if (w?.directWaiting || t?.status === 'waiting') waiting++;
       else if (t?.status === 'running') working++;
+      else if (t?.failed) failed++;
+      else if (t?.interrupted) interrupted++;
+      else if (t?.unread) unread++;
     }
 
     if (waiting > 0)
@@ -2231,15 +2271,34 @@ export function App() {
       };
     if (working > 0)
       return {
-        dot: 'size-[7px] rounded-full bg-ok animate-pulse',
+        dot: NEED_DOT.running,
         text: `${working} working`,
+      };
+    if (failed > 0)
+      return {
+        dot: NEED_DOT.failed,
+        text: `${failed} failed`,
+      };
+    if (interrupted > 0)
+      return {
+        dot: NEED_DOT.interrupted,
+        text: `${interrupted} interrupted`,
+      };
+    if (unread > 0)
+      return {
+        dot: NEED_DOT.unread,
+        text: `${unread} unread`,
       };
 
     return null;
   })();
 
   const inBotsSection =
-    showBotsInRail && (showingBots || (!rail && column.bots));
+    showBotsInRail &&
+    editingProject === undefined &&
+    !showingUsage &&
+    (showingBots || (!rail && column.bots));
+
   const railNav = inBotsSection
     ? {
         title: 'Bots',
@@ -2249,15 +2308,17 @@ export function App() {
           <BotsOverviewNav
             botsView={botsView}
             threads={botThreads}
+            maxDepth={settings.botTeamMaxDepth}
             waitingMap={botWaitingMap}
+            overviewActive={showingBots}
             selectedBotId={showingBots ? null : (pickedBot?.id ?? null)}
             onSelectOverview={openBotsOverview}
             onSelectBot={openBotFromRail}
-            onNewBot={() => {
-              column.openBots();
-              dispatch({type: 'uncover', kind: 'rail'});
-              openHub({page: 'bot', id: null});
-            }}
+            onNewBot={openNewBotFromRail}
+            onBotSettings={openEditBotFromRail}
+            onToggleBotMute={toggleBotMute}
+            onDeleteBot={deleteBot}
+            onRunBotRoutine={runRoutineNow}
           />
         ),
       }
@@ -3888,18 +3949,14 @@ export function App() {
                   onMemoryView={setMemoryView}
                   usage={usage}
                   bots={botsView}
+                  botThreads={botThreads}
                   botWaitingMap={botWaitingMap}
                   onSelectBot={openBotFromRail}
-                  onNewBot={() => {
-                    column.openBots();
-                    dispatch({type: 'uncover', kind: 'rail'});
-                    openHub({page: 'bot', id: null});
-                  }}
-                  onEditBot={bot => {
-                    column.openBots();
-                    dispatch({type: 'uncover', kind: 'rail'});
-                    openHub({page: 'bot', id: bot.id});
-                  }}
+                  onNewBot={openNewBotFromRail}
+                  onEditBot={openEditBotFromRail}
+                  onToggleBotMute={toggleBotMute}
+                  onDeleteBot={deleteBot}
+                  onRunBotRoutine={runRoutineNow}
                   queued={queued}
                   hub={hubPage}
                   mcpIcons={mcpIcons}
@@ -4130,7 +4187,7 @@ export function App() {
                   setSettingsProvider(null);
                   setSettingsTab(t);
                 }}
-                railNav={railNav}
+                railNav={rail ? railNav : null}
                 showingUsage={showingUsage}
                 editingProject={editingProject}
                 projectTab={projectTab}
@@ -4291,7 +4348,10 @@ export function App() {
                             name: editing.name,
                             onOpen: () => openBot(editing),
                           },
-                          onSection: () => leaveBotPage(),
+                          onSection: () =>
+                            showBotsInRail && column.bots
+                              ? openBotsOverview()
+                              : leaveBotPage(),
                         };
                       })()
                     }
@@ -4441,17 +4501,8 @@ export function App() {
                           onBotSettings={bot =>
                             openHub({page: 'bot', id: bot.id})
                           }
-                          onToggleBotMute={bot =>
-                            void host
-                              .muteBot(bot.id, !bot.muted)
-                              .catch((err: unknown) => console.error(err))
-                          }
-                          onDeleteBot={bot =>
-                            confirmDeleteBot(bot, () => {
-                              if (bot.id === pickedBot?.id)
-                                leaveBotPage(bot.id);
-                            })
-                          }
+                          onToggleBotMute={toggleBotMute}
+                          onDeleteBot={deleteBot}
                           onRunBotRoutine={runRoutineNow}
                         />
                       }

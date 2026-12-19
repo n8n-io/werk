@@ -4,6 +4,7 @@ import {useCallback, useEffect, useState} from 'react';
 import {type Place, returnToProject} from '@/lib/places';
 
 const SECTION_KEY = 'rokura.sidebarSection';
+const BOTS_COLUMN_KEY = 'rokura.sidebarBots';
 const LAST_PAGE_KEY = 'rokura.lastProjectsPage';
 
 /** The page last open outside Bots: a thread, or a place's new thread page (a draft). */
@@ -75,6 +76,23 @@ function loadHome(): boolean {
   }
 }
 
+function loadBotsColumn(): boolean {
+  try {
+    return localStorage.getItem(BOTS_COLUMN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveBotsColumn(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(BOTS_COLUMN_KEY, '1');
+    else localStorage.removeItem(BOTS_COLUMN_KEY);
+  } catch {
+    // Without storage the column opens on the project after a reload.
+  }
+}
+
 /**
  * The rail's selection, which the project column follows. A project is picked on the rail, or by opening one of its
  * threads anywhere else (the palette, a notification, Bots): the column follows the open project, so it always
@@ -94,7 +112,11 @@ export function useSidebarSection(
   const [home, setHome] = useState(loadHome);
   const activeProjectId = workspace?.activeProjectId ?? null;
   const [projectId, setProjectId] = useState<string | null>(activeProjectId);
-  const [bots, setBots] = useState(false);
+  const [bots, setBotsState] = useState(loadBotsColumn);
+  const setBots = useCallback((next: boolean) => {
+    setBotsState(next);
+    saveBotsColumn(next);
+  }, []);
 
   const activeThreadId = workspace?.activeThreadId ?? null;
   const activeThread = activeThreadId
@@ -105,11 +127,10 @@ export function useSidebarSection(
     activeThread && botProjectIds.has(activeThread.projectId),
   );
 
-  // A bot's conversation opened from anywhere (the palette, a notification, a reload) shows the Bots column, since its
-  // place isn't a project the column lists; any other thread gives the column back.
+  // Opening any non-bot thread gives the column back from Bots; clicking a bot from a workspace sidebar stays put.
   useEffect(() => {
-    if (activeThreadId) setBots(activeIsBot);
-  }, [activeThreadId, activeIsBot]);
+    if (activeThreadId && !activeIsBot) setBots(false);
+  }, [activeThreadId, activeIsBot, setBots]);
 
   const lastPage = useLastProjectsPage(
     activeIsBot ? null : activeThreadId,
@@ -153,22 +174,22 @@ export function useSidebarSection(
       setProjectId(id);
       if (threads) void returnToProject(threads, id);
     },
-    [threads],
+    [threads, setBots],
   );
 
   const openHome = useCallback(() => {
     save(true);
     setBots(false);
-  }, []);
+  }, [setBots]);
 
   const openBots = useCallback(() => {
     setBots(true);
-  }, []);
+  }, [setBots]);
 
   /** Gives the column back from Bots as it was left: Home or the project it showed. */
   const leaveBots = useCallback(() => {
     setBots(false);
-  }, []);
+  }, [setBots]);
 
   // With no project yet, Home is all there is.
   const section: ColumnSection =

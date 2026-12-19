@@ -427,18 +427,6 @@ const Rail = memo(function Rail({
               : 'pb-1',
           )}
         >
-          <div className="relative">
-            {view.kind === 'home' && !showNames && <ActiveBar />}
-            <RailButton
-              label="Threads"
-              caption="Threads"
-              showLabel={showNames}
-              active={view.kind === 'home'}
-              onClick={onHome}
-            >
-              <MessagesSquareIcon size={iconSize} />
-            </RailButton>
-          </div>
           {showBots && (
             <div className="relative">
               {view.kind === 'bots' && !showNames && <ActiveBar />}
@@ -455,6 +443,18 @@ const Rail = memo(function Rail({
               </RailButton>
             </div>
           )}
+          <div className="relative">
+            {view.kind === 'home' && !showNames && <ActiveBar />}
+            <RailButton
+              label="Threads"
+              caption="Threads"
+              showLabel={showNames}
+              active={view.kind === 'home'}
+              onClick={onHome}
+            >
+              <MessagesSquareIcon size={iconSize} />
+            </RailButton>
+          </div>
           <span
             aria-hidden
             className="my-1 h-px w-6 shrink-0 bg-hairline-soft"

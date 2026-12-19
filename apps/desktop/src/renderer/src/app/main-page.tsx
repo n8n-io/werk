@@ -1,5 +1,10 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
-import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
+import type {
+  Bot,
+  BotInput,
+  BotRoutine,
+  BotsView,
+} from '@n8n-loop/protocol/host-api/bots';
 import type {
   AppSettings,
   Project,
@@ -140,10 +145,14 @@ interface Props {
   scratchpad: ScratchpadState;
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
+  botThreads: readonly ThreadSummary[];
   botWaitingMap: ReadonlyMap<string, BotWaitingSummary>;
-  onSelectBot?: (bot: Bot) => void;
-  onNewBot?: () => void;
-  onEditBot?: (bot: Bot) => void;
+  onSelectBot: (bot: Bot) => void;
+  onNewBot: (draft?: BotInput) => void;
+  onEditBot: (bot: Bot) => void;
+  onToggleBotMute: (bot: Bot) => void;
+  onDeleteBot: (bot: Bot) => void;
+  onRunBotRoutine: (bot: Bot, routine: BotRoutine) => void;
   /** Messages the open thread's running turn hasn't taken yet. */
   queued: QueuedMessage[];
   hub: HubView | null;
@@ -270,11 +279,15 @@ export function MainPage(props: Props): ReactNode {
       return (
         <BotsOverviewPage
           botsView={props.bots}
-          threads={workspace.threads}
+          threads={props.botThreads}
+          maxDepth={settings.botTeamMaxDepth}
           waitingMap={props.botWaitingMap}
-          onSelectBot={bot => props.onSelectBot?.(bot)}
-          onNewBot={() => props.onNewBot?.()}
-          onEditBot={bot => props.onEditBot?.(bot)}
+          onSelectBot={props.onSelectBot}
+          onNewBot={props.onNewBot}
+          onEditBot={props.onEditBot}
+          onToggleBotMute={props.onToggleBotMute}
+          onDeleteBot={props.onDeleteBot}
+          onRunBotRoutine={props.onRunBotRoutine}
         />
       );
 

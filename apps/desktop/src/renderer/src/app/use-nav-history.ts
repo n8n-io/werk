@@ -43,7 +43,9 @@ function visible(l: NavLocation): string {
           ? {memory: l.memoryView}
           : front.page === 'scratchpad'
             ? {scratchpad: true}
-            : {settings: l.settingsTab, provider: l.settingsProvider}
+            : front.page === 'bots'
+              ? {bots: true}
+              : {settings: l.settingsTab, provider: l.settingsProvider}
       : front?.kind === 'usage'
         ? {usage: true}
         : {
