@@ -1813,12 +1813,13 @@ export function App() {
 
   const showingModPage = activeModRailPage !== null;
 
-  // Pop a mod rail cover if the mod was disabled, paused, or removed while viewing its page.
+  // Pop a mod rail cover if the mods flag was turned off or the mod was disabled, paused, or removed while viewing its page.
   useEffect(() => {
-    if (modUi.loaded && activeModCover && !activeModRailPage) {
+    if ((!modsOn || modUi.loaded) && activeModCover && !activeModRailPage) {
       dispatch({type: 'uncover', kind: 'mod'});
     }
-  }, [modUi.loaded, activeModCover, activeModRailPage, dispatch]);
+  }, [modsOn, modUi.loaded, activeModCover, activeModRailPage, dispatch]);
+
   const revealForExplorer =
     tabs.reveal?.key === explorerKey ? tabs.reveal : null;
 
