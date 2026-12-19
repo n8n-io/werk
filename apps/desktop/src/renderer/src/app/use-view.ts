@@ -24,7 +24,10 @@ export type Cover =
   | {kind: 'hub'; hub: HubView}
   | {kind: 'usage'}
   | {kind: 'project'; editor: ProjectEditor}
-  | {kind: 'rail'; page: 'settings' | 'memory' | 'scratchpad' | 'todos'};
+  | {
+      kind: 'rail';
+      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots';
+    };
 
 /**
  * Where the user is: the thread's page, the pages covering it (bottom to top, at most one of each kind, in the order
@@ -266,7 +269,8 @@ function isCover(v: unknown): v is Cover {
         v.page === 'settings' ||
         v.page === 'memory' ||
         v.page === 'scratchpad' ||
-        v.page === 'todos'
+        v.page === 'todos' ||
+        v.page === 'bots'
       );
     default:
       return false;

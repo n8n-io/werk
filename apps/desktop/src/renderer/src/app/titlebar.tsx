@@ -37,10 +37,12 @@ export function Titlebar({
   tabs,
   showingUsage = false,
   todos,
+  bots,
   memory,
   scratchpad,
   hub,
   bot,
+  onBotsOverview,
   onNewThread,
 }: {
   /** A Bots page is open: the page under Bots, and the way back to a bot's conversation. */
@@ -50,8 +52,12 @@ export function Titlebar({
     /** The bot the page belongs to, e.g. its settings: a step between Bots and the page, back to its chat. */
     bot?: {name: string; onOpen: () => void};
   } | null;
+  /** The Bots overview page is open; the breadcrumb names it. */
+  bots?: string | null;
   /** The open thread is a bot's conversation: the breadcrumb names Bots instead of the project. */
   bot?: boolean;
+  /** Clicking Bots in a bot's breadcrumb returns to the Bots overview. */
+  onBotsOverview?: () => void;
   /** The settings tab being shown, or null outside settings. */
   settingsTab: SettingsTabId | null;
   /** A page under the settings tab, such as a provider; the tab's crumb then leads back to it. */
@@ -116,6 +122,15 @@ export function Titlebar({
           </span>
           <BreadcrumbSeparator />
           <BreadcrumbCurrent>{todos}</BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : bots ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <BotIcon size={14} />
+            <BreadcrumbText>Bots</BreadcrumbText>
+          </span>
+          <BreadcrumbSeparator />
+          <BreadcrumbCurrent>{bots}</BreadcrumbCurrent>
         </Breadcrumb>
       ) : memory ? (
         <Breadcrumb>
@@ -243,10 +258,21 @@ export function Titlebar({
         </Breadcrumb>
       ) : bot ? (
         <Breadcrumb>
-          <span className={BREADCRUMB_ITEM}>
-            <BotIcon size={14} />
-            <BreadcrumbText>Bots</BreadcrumbText>
-          </span>
+          {onBotsOverview ? (
+            <button
+              type="button"
+              className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
+              onClick={onBotsOverview}
+            >
+              <BotIcon size={14} />
+              <BreadcrumbText className="text-inherit">Bots</BreadcrumbText>
+            </button>
+          ) : (
+            <span className={BREADCRUMB_ITEM}>
+              <BotIcon size={14} />
+              <BreadcrumbText>Bots</BreadcrumbText>
+            </span>
+          )}
           <BreadcrumbSeparator />
           {/* A bot's conversation is titled with its name already, so the tabs say it once. */}
           {tabs}
