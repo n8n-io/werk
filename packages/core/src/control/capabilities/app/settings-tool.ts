@@ -103,7 +103,7 @@ const Input = z.object({
     "set_approval_policy: 'read-only' (never changes files), 'ask' (asks before every edit and command) 'auto' (only asks for risky commands) or 'yolo' (never asks, risky commands included).",
   ),
   network: NetworkAccess.optional().describe(
-    "set_network: this thread's internet access — 'off' (Blocked), 'git' (Git and web only), or 'full' (Allowed).",
+    "set_network: this thread's internet access: 'off' (Blocked), 'git' (Git and web only), or 'full' (Allowed).",
   ),
   context_limit: ContextLimit.nullable()
     .optional()
@@ -173,10 +173,11 @@ const NEEDS: ActionNeeds<Input> = {
 const BUILT_IN_THEME = {id: 'n8n', name: 'n8n'};
 
 const DESCRIPTION = `Manages n8n Loop's settings, the app you run in, the way the user would on its settings page: the model this thread runs on, reasoning effort, the approval policy, internet access, context limit, subagent model/effort, enabled models, API keys and the app's theme. Use it whenever the user wants to check or change any of these; never edit n8n Loop's settings files yourself.
-- show: the approval policy, this thread's model, internet access, context limit, subagent settings, the enabled models, the saved API keys and the themes. catalog: models a provider offers. These run right away.
+- show: the approval policy, this thread's model, internet access, context limit, subagent settings, the enabled models, the saved credentials (API keys and subscriptions) and the themes. catalog: models a provider offers. These run right away.
 - set_model, set_effort, set_approval_policy, set_network, set_context_limit, set_subagent_model, set_subagent_effort, add_model, remove_model, set_key, remove_key, set_theme: shown to the user as a card they approve or decline. You get the outcome once they answer.
 set_model switches this thread, and new threads, to an enabled model; a model from the catalog needs add_model first. add_model with model_id adds a custom model for an endpoint saved with set_key.
 API keys: never ask the user to paste a key into the chat, and never put one in a call. set_key shows a card where the user types it; it's saved encrypted on this computer and you only learn that it was saved.
+Subscriptions (Claude / ChatGPT): connected and reconnected by the user in Settings → Models, not via set_key.
 Each thread keeps the model, effort, approval policy, internet access, context limit, and subagent settings it started with. set_model, set_approval_policy, set_network, set_context_limit, set_subagent_model, set_subagent_effort, and set_effort for this thread's model change this thread alone; set_effort for another model changes what new threads start with, and so does set_approval_policy when there's no thread. The user sets what new threads start with in Settings.
 Themes: n8n is built in; the user's own are folders in ~/.n8n-loop/themes, each with a theme.css that overrides n8n's CSS colour variables (the example folder there shows which). To make one, write its theme.css there, then set_theme to it: it shows up within a second.`;
 
@@ -210,8 +211,23 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
   const findProvider = (query: string): ProviderInfo =>
     pick(providers(), query, p => [p.name, p.id], 'provider');
 
-  const findModel = (view: SettingsView, query: string): ModelSummary =>
-    pick(view.models, query, m => [m.name, m.id, m.modelId], 'enabled model');
+  const findModel = (view: SettingsView, query: string): ModelSummary => {
+    const activeId = host.modelFor(threadId);
+
+    return pick(
+      view.models,
+      query,
+      m => [m.name, m.id, m.modelId, `${m.providerId}/${m.modelId}`],
+      'enabled model',
+      [
+        m => norm(m.id) === norm(query),
+        m => m.id === activeId,
+        m =>
+          !m.id.startsWith('claude-subscription/') &&
+          !m.id.startsWith('chatgpt-subscription/'),
+      ],
+    );
+  };
 
   const currentModel = (view: SettingsView) =>
     view.models.find(m => m.id === host.modelFor(threadId));
@@ -539,11 +555,13 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       case 'set_key': {
         const custom = norm(input.provider!) === 'custom';
         const provider = custom ? undefined : findProvider(input.provider!);
-        const existing = view.credentials.filter(c =>
-          provider
+        const existing = view.credentials.filter(c => {
+          if (isSubscriptionCredential(c)) return false;
+
+          return provider
             ? c.providerId === provider.id
-            : input.name && norm(c.name) === norm(input.name),
-        );
+            : input.name && norm(c.name) === norm(input.name);
+        });
 
         if (existing.length > 0) {
           const c = pick(
@@ -889,11 +907,30 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
   });
 }
 
+function isSubscriptionCredential(c: CredentialSummary): boolean {
+  return (
+    c.authKind === 'claude-subscription' ||
+    c.authKind === 'chatgpt-subscription'
+  );
+}
+
+function subscriptionDetails(c: CredentialSummary): string {
+  const details = [c.accountEmail, c.accountPlan].filter(Boolean);
+
+  return details.length > 0 ? ` (${details.join(', ')})` : '';
+}
+
 function keyLabel(m: ModelSummary, view: SettingsView): string {
   if (m.keySource === 'env') return 'key from an environment variable';
   if (m.keySource === 'missing') return 'no API key';
 
-  return `key: ${view.credentials.find(c => c.id === m.credentialId)?.name ?? 'saved'}`;
+  const cred = view.credentials.find(c => c.id === m.credentialId);
+
+  if (cred && isSubscriptionCredential(cred)) {
+    return `subscription: ${cred.name}${subscriptionDetails(cred)}`;
+  }
+
+  return `key: ${cred?.name ?? 'saved'}`;
 }
 
 function formatView(
@@ -975,14 +1012,24 @@ function formatView(
 
   if (view.models.length === 0) lines.push('- none yet');
   lines.push(
-    'Saved API keys (encrypted on this computer; you never see them):',
+    'Saved credentials (API keys and subscriptions; encrypted on this computer; you never see secrets; subscriptions are connected or reconnected in Settings → Models):',
   );
 
   for (const c of view.credentials) {
-    const where = c.baseURL ? ` · ${c.baseURL}` : '';
-    lines.push(
-      `- ${c.name} (${c.providerName})${where} · ${c.hasKey ? 'key saved' : 'no key'} · used by ${plural(c.modelCount, 'model')}`,
-    );
+    if (isSubscriptionCredential(c)) {
+      const status = c.hasKey
+        ? 'subscription connected'
+        : 'subscription disconnected';
+
+      lines.push(
+        `- ${c.name} (${c.providerName})${subscriptionDetails(c)} · ${status} · used by ${plural(c.modelCount, 'model')}`,
+      );
+    } else {
+      const where = c.baseURL ? ` · ${c.baseURL}` : '';
+      lines.push(
+        `- ${c.name} (${c.providerName})${where} · ${c.hasKey ? 'key saved' : 'no key'} · used by ${plural(c.modelCount, 'model')}`,
+      );
+    }
   }
 
   if (view.credentials.length === 0) lines.push('- none yet');

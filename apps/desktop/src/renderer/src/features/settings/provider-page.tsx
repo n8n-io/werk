@@ -4,8 +4,20 @@ import type {
   CredentialSummary,
   ModelSummary,
 } from '@n8n-loop/protocol/host-api/types';
-import {EllipsisIcon, InfoIcon, RefreshCwIcon, SearchIcon} from 'lucide-react';
-import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
+import {
+  EllipsisIcon,
+  InfoIcon,
+  Loader2Icon,
+  RefreshCwIcon,
+  SearchIcon,
+} from 'lucide-react';
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
 import {
@@ -26,10 +38,16 @@ import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {formatTokens} from '@/lib/model-format';
+import {capitalize, formatTokens, matchesModelSearch} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
-import {credentialStatus, hasCredentialAuth} from './credential-state';
+import {
+  credentialStatus,
+  hasCredentialAuth,
+  isSubscriptionCredential,
+  subscriptionLabel,
+  subscriptionProviderFor,
+} from './credential-state';
 import {CredentialStatusDot} from './credential-status';
 import {EditModelDialog} from './edit-model-dialog';
 import {ModelControls} from './model-controls';
@@ -53,9 +71,34 @@ export function ProviderPage({
   run: Run;
 }) {
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
+  const [reconnecting, setReconnecting] = useState(false);
+  const activeReconnectRef = useRef<'anthropic' | 'openai' | null>(null);
+  const reconnectCanceledRef = useRef(false);
+  const onCancelSignInRef = useRef(onCredentials.cancelSignIn);
+
+  useEffect(() => {
+    onCancelSignInRef.current = onCredentials.cancelSignIn;
+  }, [onCredentials.cancelSignIn]);
+
+  useEffect(() => {
+    return () => {
+      const active = activeReconnectRef.current;
+
+      if (active) {
+        reconnectCanceledRef.current = true;
+        activeReconnectRef.current = null;
+        void onCancelSignInRef.current(active);
+      }
+    };
+  }, []);
+
   const isBifrost = c.providerId === 'bifrost';
+  const subscriptionProvider = subscriptionProviderFor(c);
+  const canDiscoverSubscription =
+    c.authKind === 'claude-subscription' && c.hasKey && Boolean(local());
+
   const [discovering, setDiscovering] = useState(
-    isBifrost && c.hasKey && !!c.baseURL,
+    (isBifrost && c.hasKey && !!c.baseURL) || canDiscoverSubscription,
   );
 
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
@@ -67,25 +110,27 @@ export function ProviderPage({
   useEffect(() => {
     let cancelled = false;
 
-    if (isBifrost) {
-      if (!c.hasKey || !c.baseURL) return;
+    if (isBifrost || canDiscoverSubscription) {
+      if (isBifrost && (!c.hasKey || !c.baseURL)) return;
 
-      void host
-        .discoverCredentialModels(c.id)
-        .then(
-          models => {
-            if (!cancelled) setCatalog(models);
-          },
-          err => {
-            if (!cancelled) {
-              setCatalog([]);
-              setDiscoveryError(ipcErrorMessage(err));
-            }
-          },
-        )
-        .finally(() => {
+      void (async () => {
+        await Promise.resolve();
+        if (cancelled) return;
+        setDiscovering(true);
+        setDiscoveryError(null);
+
+        try {
+          const models = await host.discoverCredentialModels(c.id);
+          if (!cancelled) setCatalog(models);
+        } catch (err) {
+          if (!cancelled) {
+            setCatalog([]);
+            setDiscoveryError(ipcErrorMessage(err));
+          }
+        } finally {
           if (!cancelled) setDiscovering(false);
-        });
+        }
+      })();
 
       return () => {
         cancelled = true;
@@ -100,13 +145,20 @@ export function ProviderPage({
     return () => {
       cancelled = true;
     };
-  }, [c.id, c.providerId, c.baseURL, c.hasKey, isBifrost]);
+  }, [
+    c.id,
+    c.providerId,
+    c.baseURL,
+    c.hasKey,
+    isBifrost,
+    canDiscoverSubscription,
+  ]);
 
   const refresh = () => {
     if (refreshing || discovering) return;
     setRefreshing(true);
 
-    if (isBifrost) {
+    if (isBifrost || canDiscoverSubscription) {
       setDiscoveryError(null);
       void host
         .discoverCredentialModels(c.id)
@@ -127,27 +179,46 @@ export function ProviderPage({
       .finally(() => setRefreshing(false));
   };
 
-  // Several keys for one provider share its catalog models; each model picks its key.
+  // Several API keys for one provider share its catalog models; subscription plans have their own models.
   const siblings = settings.credentials.filter(
-    o => o.providerId === c.providerId,
+    o =>
+      o.providerId === c.providerId &&
+      isSubscriptionCredential(o) === isSubscriptionCredential(c),
   );
 
-  // Show the credential picker when more than one saved credential can serve this model
-  // (e.g. a native key alongside a custom endpoint with the same adapter, or a Bifrost gateway).
-  const hasCredentialChoice = (m: ModelSummary) =>
-    settings.credentials.filter(
-      o =>
-        o.adapter === m.adapter ||
-        o.id === m.credentialId ||
-        (o.providerId === 'bifrost' &&
-          (m.adapter === 'anthropic' ||
-            m.adapter === 'openai' ||
-            m.adapter === 'openai-compatible')),
-    ).length > 1;
+  const catalogModelId = (id: string) =>
+    isSubscriptionCredential(c)
+      ? `${c.authKind}/${id}`
+      : `${c.providerId}/${id}`;
+
+  // Show the credential picker when more than one saved credential in the same billing family can serve this model.
+  const hasCredentialChoice = (m: ModelSummary) => {
+    const modelSubKind = m.id.startsWith('claude-subscription/')
+      ? 'claude-subscription'
+      : m.id.startsWith('chatgpt-subscription/')
+        ? 'chatgpt-subscription'
+        : null;
+
+    return (
+      settings.credentials.filter(o => {
+        if (modelSubKind) return o.authKind === modelSubKind;
+        if (isSubscriptionCredential(o)) return false;
+
+        return (
+          o.adapter === m.adapter ||
+          o.id === m.credentialId ||
+          (o.providerId === 'bifrost' &&
+            (m.adapter === 'anthropic' ||
+              m.adapter === 'openai' ||
+              m.adapter === 'openai-compatible'))
+        );
+      }).length > 1
+    );
+  };
 
   const catalogModel = (id: string) =>
     settings.models.find(
-      m => m.source === 'catalog' && m.id === `${c.providerId}/${id}`,
+      m => m.source === 'catalog' && m.id === catalogModelId(id),
     );
 
   const catalogIds = new Set(catalog.map(cm => cm.id));
@@ -162,12 +233,11 @@ export function ProviderPage({
     m =>
       m.source === 'catalog' &&
       m.credentialId === c.id &&
-      !(m.id === `${c.providerId}/${m.modelId}` && catalogIds.has(m.modelId)),
+      !(m.id === catalogModelId(m.modelId) && catalogIds.has(m.modelId)),
   );
 
-  const q = query.trim().toLowerCase();
   const match = (name: string, id: string) =>
-    !q || name.toLowerCase().includes(q) || id.toLowerCase().includes(q);
+    matchesModelSearch(query, name, id);
 
   const customRows = custom.filter(m => match(m.name, m.modelId));
   const attachedCatalogRows = attachedCatalog.filter(m =>
@@ -205,10 +275,81 @@ export function ProviderPage({
 
       <SettingsSection
         title="Connection"
-        hint={`The key and endpoint n8n Loop uses to reach ${c.name}.`}
+        hint={
+          isSubscriptionCredential(c)
+            ? `The subscription connection n8n Loop uses to reach ${c.name}.`
+            : `The key and endpoint n8n Loop uses to reach ${c.name}.`
+        }
       >
         <SettingsCard>
-          {c.adapter === 'google-vertex' && !c.hasKey ? (
+          {isSubscriptionCredential(c) && subscriptionProvider ? (
+            <SettingsRow
+              title={subscriptionLabel(c) ?? 'Subscription'}
+              description={
+                !c.hasKey
+                  ? local()
+                    ? 'Not connected on this device. Reconnect to use this subscription here.'
+                    : `This ${subscriptionLabel(c) ?? 'subscription'} is connected on a desktop device and isn't available on the web.`
+                  : [
+                      c.accountEmail
+                        ? `Signed in as ${c.accountEmail}`
+                        : 'Signed in',
+                      c.accountPlan
+                        ? `${capitalize(c.accountPlan)} plan`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+              }
+            >
+              {local() ? (
+                reconnecting ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      reconnectCanceledRef.current = true;
+                      activeReconnectRef.current = null;
+                      void onCredentials.cancelSignIn(subscriptionProvider);
+                    }}
+                  >
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                    Cancel
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      reconnectCanceledRef.current = false;
+                      activeReconnectRef.current = subscriptionProvider;
+                      setReconnecting(true);
+                      void run(async () => {
+                        try {
+                          await onCredentials.signInSubscription(
+                            subscriptionProvider,
+                            c.id,
+                          );
+                        } catch (err) {
+                          if (!reconnectCanceledRef.current) throw err;
+                        }
+                      }).finally(() => {
+                        if (
+                          activeReconnectRef.current === subscriptionProvider
+                        ) {
+                          activeReconnectRef.current = null;
+                        }
+
+                        setReconnecting(false);
+                      });
+                    }}
+                  >
+                    Reconnect
+                  </Button>
+                )
+              ) : null}
+            </SettingsRow>
+          ) : c.adapter === 'google-vertex' && !c.hasKey ? (
             <>
               <EditableRow
                 title="Google Cloud project"
@@ -296,8 +437,9 @@ export function ProviderPage({
                       <InfoIcon size={13} />
                     </TooltipTrigger>
                     <TooltipContent className="max-w-64">
-                      Sends a one-word request to the provider. It uses a few
-                      tokens, usually well under a cent.
+                      {isSubscriptionCredential(c)
+                        ? 'Sends a one-word request to the provider. It uses a few tokens.'
+                        : 'Sends a one-word request to the provider. It uses a few tokens, usually well under a cent.'}
                     </TooltipContent>
                   </Tooltip>
                 </span>
@@ -343,7 +485,11 @@ export function ProviderPage({
           )}
           <SettingsRow
             title="Disconnect"
-            description="Remove the key and its saved model settings."
+            description={
+              isSubscriptionCredential(c)
+                ? 'Remove this subscription connection and its saved model settings.'
+                : 'Remove the key and its saved model settings.'
+            }
           >
             <Button
               size="sm"
@@ -355,6 +501,14 @@ export function ProviderPage({
                     `Disconnect "${c.name}" and remove its custom models and model settings?`,
                   )
                 ) {
+                  const active = activeReconnectRef.current;
+
+                  if (active) {
+                    reconnectCanceledRef.current = true;
+                    activeReconnectRef.current = null;
+                    void onCredentials.cancelSignIn(active);
+                  }
+
                   onBack();
                   void run(() => onCredentials.remove(c.id));
                 }
@@ -370,7 +524,7 @@ export function ProviderPage({
         title="Models"
         actions={
           <>
-            {(catalog.length > 0 || isBifrost) && (
+            {(catalog.length > 0 || isBifrost || canDiscoverSubscription) && (
               <>
                 {catalog.length > 0 && (
                   <div className="relative flex-1">
@@ -538,12 +692,20 @@ export function ProviderPage({
           {discovering && total === 0 && (
             <SettingsRow
               title="Discovering models…"
-              description="Querying your Bifrost gateway for models allowed by this virtual key."
+              description={
+                canDiscoverSubscription
+                  ? 'Querying Claude Code for models available on your plan.'
+                  : 'Querying your Bifrost gateway for models allowed by this virtual key.'
+              }
             />
           )}
           {!discovering && discoveryError && total === 0 && (
             <SettingsRow
-              title="Could not load models from Bifrost"
+              title={
+                canDiscoverSubscription
+                  ? 'Could not load models from Claude Code'
+                  : 'Could not load models from Bifrost'
+              }
               description={discoveryError}
             >
               <Button size="sm" variant="outline" onClick={refresh}>

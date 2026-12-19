@@ -1,4 +1,3 @@
-import {randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -85,7 +84,7 @@ import {applySettings} from './settings-apply';
 import {SkillSourcesService} from './skills/skill-sources';
 import {sandboxMounts, type StoredWorktree} from './sources';
 import {ScratchpadStore} from './stores/scratchpad-store';
-import type {SettingsStore} from './stores/settings-store';
+import {isPlanModelId, type SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
 import {HostTerminals} from './terminals/host-terminals';
@@ -94,6 +93,7 @@ import {AgentReviews} from './threads/agent-review';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
+import type {ThreadFollows} from './threads/thread-follows';
 import {ThreadRegistry} from './threads/thread-registry';
 import type {ThreadRoutines} from './threads/thread-routines';
 import {ThreadSnapshots} from './threads/thread-snapshots';
@@ -160,6 +160,7 @@ export class AppContext {
   readonly mcp: McpRuntime;
   /** Managed MCP service for desktop/host config mutations; absent when `env.mcp` overrides MCP. */
   readonly mcpService?: McpService;
+  follows?: ThreadFollows;
   /** The folders the open file tree shows, watched for changes. */
   readonly fileWatch: FileWatch;
   /** The checkout Source Control shows, watched so it refreshes when anything git status shows changes. */
@@ -222,29 +223,27 @@ export class AppContext {
     string,
     ReturnType<typeof setInterval>
   >();
+  /** Monotonic token for active turn cleanup. */
+  private nextTurnToken = 0;
   /** Turn start timestamps, TTFT, cost, and tool-call counts keyed by thread id, for duration & usage telemetry. */
   private readonly activeTurns = new Map<
     string,
     {
-      traceId: string;
+      turnToken: number;
       startedAt: number;
       firstTokenAt?: number;
       toolCalls: number;
       costUsd: number;
       modelId?: string;
       isBot: boolean;
-      inputText?: string;
     }
   >();
-  /** Pending trace IDs seeded right before `session.handle` so `turn.started` joins the same trace. */
-  private readonly pendingTurnTraces = new Map<
-    string,
-    {traceId: string; inputText?: string}
-  >();
-  /** In-flight tool call metadata keyed by `callId`, for approval, span, and failure telemetry. */
+  /** Pending turn token seeded right before `session.handle` so `turn.started` pairs with `finally`. */
+  private readonly pendingTurnTokens = new Map<string, number>();
+  /** In-flight tool call metadata keyed by `callId`, for approval and failure telemetry. */
   private readonly activeToolCalls = new Map<
     string,
-    {tool: string; startedAt: number; traceId?: string}
+    {tool: string; turnToken?: number}
   >();
   /** Pending approval metadata keyed by `requestId`, for `approval_responded` and denial filtering. */
   private readonly pendingApprovals = new Map<
@@ -397,7 +396,10 @@ export class AppContext {
     this.triggers.add(this.loopEvents);
 
     // A deleted thread's schedules go with it, however it was deleted.
-    store.onDeleted = id => this.threadRoutines?.removeThread(id);
+    store.onDeleted = id => {
+      this.threadRoutines?.removeThread(id);
+      this.follows?.removeThread(id);
+    };
 
     store.onArchived = ids => {
       this.loopEvents.archived(ids);
@@ -537,7 +539,11 @@ export class AppContext {
         autoStart: true,
         findIcons: true,
         registry: new McpRegistry(),
-        onChange: () => push('mcpChanged', null),
+        events: env.mcpEvents,
+        onChange: () => {
+          push('mcpChanged', null);
+          this.follows?.sync();
+        },
       });
 
       this.mcp = this.mcpService;
@@ -620,6 +626,7 @@ export class AppContext {
 
         const owner = () => botForThread(this, projectId, threadId);
         if (owner()) list.push(botGate(this, owner));
+        else if (this.follows) list.push(this.follows.replyGate(threadId));
 
         return list;
       },
@@ -633,6 +640,8 @@ export class AppContext {
       onEvent: event => {
         push('event', event);
         this.queue.onEvent(event);
+        if (this.follows && event.type === 'turn.finished')
+          setImmediate(() => this.follows?.idle(event.sessionId));
       },
       onThreadEvent: (threadId, event) => {
         // A reviewer's work is followed by its review, and isn't the user's to remember.
@@ -672,8 +681,7 @@ export class AppContext {
 
           this.activeToolCalls.set(event.callId, {
             tool: event.tool,
-            startedAt: Date.now(),
-            traceId: active?.traceId,
+            turnToken: active?.turnToken,
           });
         }
 
@@ -703,24 +711,6 @@ export class AppContext {
           const toolName = toolEntry?.tool ?? 'unknown';
           this.activeToolCalls.delete(event.callId);
           const wasDenied = this.deniedToolCalls.delete(event.callId);
-          const traceId =
-            toolEntry?.traceId ?? this.activeTurns.get(threadId)?.traceId;
-
-          if (traceId) {
-            this.telemetry.captureAiSpan({
-              traceId,
-              sessionId: threadId,
-              spanId: event.callId,
-              spanName: `tool:${toolName}`,
-              latencySeconds: toolEntry
-                ? Math.max(0, (Date.now() - toolEntry.startedAt) / 1000)
-                : undefined,
-              isError: !event.ok && !wasDenied,
-              ...(!event.ok && !wasDenied ? {error: event.summary} : {}),
-              outputState: {ok: event.ok, summary: event.summary},
-              properties: {tool_name: toolName, denied: wasDenied},
-            });
-          }
 
           if (!event.ok && !wasDenied) {
             const parts = toolName.startsWith('mcp__')
@@ -767,7 +757,7 @@ export class AppContext {
 
           if (activeTurn) {
             this.activeTurns.delete(threadId);
-            this.cleanupTraceToolCalls(activeTurn.traceId);
+            this.cleanupTurnToolCalls(activeTurn.turnToken);
             const meta = store.thread(threadId);
             const modelCfg = settings.modelFor(
               activeTurn.modelId ?? meta?.modelId,
@@ -804,27 +794,11 @@ export class AppContext {
               ...(activeTurn.costUsd > 0
                 ? {cost_usd: Number(activeTurn.costUsd.toFixed(6))}
                 : {}),
+              // The model the turn started on: `modelFor` falls back to another model once a plan is signed out.
+              billing: isPlanModelId(activeTurn.modelId ?? modelCfg?.id)
+                ? 'plan'
+                : 'api',
               is_bot: activeTurn.isBot,
-            });
-
-            this.telemetry.captureAiTrace({
-              traceId: activeTurn.traceId,
-              sessionId: threadId,
-              spanName: activeTurn.isBot ? 'bot_turn' : 'agent_turn',
-              ...(activeTurn.inputText !== undefined
-                ? {inputState: [{role: 'user', content: activeTurn.inputText}]}
-                : {}),
-              outputState: {
-                outcome,
-                tool_call_count: activeTurn.toolCalls,
-              },
-              latencySeconds: durationMs / 1000,
-              isError: outcome === 'error',
-              properties: {
-                provider: modelCfg?.providerId ?? 'unknown',
-                model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
-                is_bot: activeTurn.isBot,
-              },
             });
           }
         }
@@ -834,16 +808,17 @@ export class AppContext {
           const meta = store.thread(threadId);
           const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
           const modelCfg = settings.modelFor(meta?.modelId);
-          const pending = this.pendingTurnTraces.get(threadId);
-          this.pendingTurnTraces.delete(threadId);
+          const turnToken =
+            this.pendingTurnTokens.get(threadId) ?? ++this.nextTurnToken;
+
+          this.pendingTurnTokens.delete(threadId);
           this.activeTurns.set(threadId, {
-            traceId: pending?.traceId ?? randomUUID(),
+            turnToken,
             startedAt: Date.now(),
             toolCalls: 0,
             costUsd: 0,
             modelId: modelCfg?.id ?? meta?.modelId,
             isBot,
-            inputText: pending?.inputText,
           });
 
           this.telemetry.track('turn_started', {
@@ -1102,6 +1077,17 @@ export class AppContext {
     (ctx as {threadRoutines: ThreadRoutines}).threadRoutines =
       await composeThreadRoutines(ctx);
 
+    if (
+      env.mcpEvents &&
+      ctx.mcpService &&
+      !env.ephemeral &&
+      !env.reviewProfile
+    ) {
+      const {ThreadFollows} = await import('./threads/thread-follows');
+      ctx.follows = await ThreadFollows.open(ctx, ctx.mcpService);
+      store.onThreadAccessChanged = () => ctx.follows?.sync();
+    }
+
     ctx.threadRoutines.start();
     ctx.todos.start();
     ctx.triggers.start();
@@ -1206,12 +1192,11 @@ export class AppContext {
     renewTimer.unref?.();
     this.turnLeases.set(threadId, renewTimer);
 
-    const traceId = randomUUID();
-    this.pendingTurnTraces.set(threadId, {traceId, inputText: text});
+    const turnToken = ++this.nextTurnToken;
+    this.pendingTurnTokens.set(threadId, turnToken);
 
     withUsage(
       {
-        traceId,
         threadId,
         observer: createTelemetryAiObserver(this.telemetry),
       },
@@ -1236,20 +1221,20 @@ export class AppContext {
         });
       })
       .finally(() => {
-        this.pendingTurnTraces.delete(threadId);
+        this.pendingTurnTokens.delete(threadId);
 
-        if (this.activeTurns.get(threadId)?.traceId === traceId) {
+        if (this.activeTurns.get(threadId)?.turnToken === turnToken) {
           this.activeTurns.delete(threadId);
         }
 
-        this.cleanupTraceToolCalls(traceId);
+        this.cleanupTurnToolCalls(turnToken);
         void this.releaseTurnLease(threadId);
       });
   }
 
-  private cleanupTraceToolCalls(traceId: string): void {
+  private cleanupTurnToolCalls(turnToken: number): void {
     for (const [callId, entry] of this.activeToolCalls) {
-      if (entry.traceId === traceId) {
+      if (entry.turnToken === turnToken) {
         this.activeToolCalls.delete(callId);
       }
     }
@@ -1373,6 +1358,7 @@ export class AppContext {
   async syncFromDisk(): Promise<void> {
     await this.store.refreshAsync();
     if (await this.settings.refresh()) this.threads.invalidateAll();
+    this.follows?.sync();
   }
 
   private get catalogFile(): string {
@@ -1487,6 +1473,7 @@ export class AppContext {
   }
 
   broadcastSettings(): void {
+    this.follows?.sync();
     this.events.push('settingsChanged', this.settings.toPublic(this.catalog));
   }
 

@@ -3,7 +3,6 @@ import {
   minimalReasoning,
   resolveModel,
   summarizeAction,
-  titleModelConfig,
   withUsage,
 } from '@n8n-loop/core';
 import {
@@ -13,6 +12,7 @@ import {
 } from '@n8n-loop/protocol/host-api/bots';
 
 import type {AppContext} from '../app-context';
+import {autoSmallModelConfig} from '../thread-model';
 import type {StoredBot} from './bots';
 
 /** The small model the user picked, else the default model's provider's own small one, as titles use; null without one. */
@@ -26,7 +26,7 @@ export function smallModel(ctx: Pick<AppContext, 'settings' | 'catalog'>) {
   return resolveModel(
     chosen
       ? minimalReasoning(connection.config)
-      : titleModelConfig(ctx.catalog, connection.config),
+      : autoSmallModelConfig(ctx, connection),
     connection.keys,
     connection.env,
     {},

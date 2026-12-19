@@ -8,7 +8,12 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  useLayoutEffect,
+  useState,
+} from 'react';
 
 import {type Artifacts, versionAt} from '@/features/artifacts';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
@@ -50,7 +55,7 @@ import {StartedThreadsWaiting} from '@/features/transcript/started-waiting';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {deferred} from '@/lib/deferred';
-import {host} from '@/lib/host';
+import {host, local as localApi} from '@/lib/host';
 import {resolveConflictsRequest} from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
 
@@ -215,6 +220,22 @@ export function MainPage(props: Props): ReactNode {
     setSettings(await host.updateSettings(update));
   };
 
+  // Saving a key adds models before it's checked, which would swap the connect screen for the composer mid-check;
+  // once a connection starts, the screen stays until one works.
+  const [holdConnect, setHoldConnect] = useState(false);
+  const modelConnect = (
+    <InlineModelConnect
+      settings={settings}
+      onSettings={setSettings}
+      onOpenSettings={() => nav.openSettings('models')}
+      onStart={() => setHoldConnect(true)}
+      onConnected={() => setHoldConnect(false)}
+    />
+  );
+
+  if (holdConnect && (kind === 'new-thread' || kind === 'start-error'))
+    return modelConnect;
+
   switch (kind) {
     case 'todos':
       return (
@@ -274,6 +295,20 @@ export function MainPage(props: Props): ReactNode {
             remove: async id =>
               void setSettings(await host.removeCredential(id)),
             test: async id => void setSettings(await host.testCredential(id)),
+            signInSubscription: async (provider, credentialId) => {
+              const api = localApi();
+
+              if (!api) {
+                throw new Error(
+                  'Subscription sign-in is only available in the desktop app.',
+                );
+              }
+
+              setSettings(await api.signInSubscription(provider, credentialId));
+            },
+            cancelSignIn: async provider => {
+              await localApi()?.cancelSubscriptionSignIn(provider);
+            },
           }}
           onModels={{
             add: async inputs => void setSettings(await host.addModels(inputs)),
@@ -293,6 +328,7 @@ export function MainPage(props: Props): ReactNode {
           hourlyError={props.usage.hourlyError}
           workspace={workspace}
           bots={props.bots?.bots ?? []}
+          settings={settings}
           onClose={() => nav.uncover('usage')}
           onOpenThread={id => {
             nav.uncover('usage');
@@ -460,13 +496,7 @@ export function MainPage(props: Props): ReactNode {
         !props.worktreeCard &&
         (settings.models.length === 0 || /no models are enabled/i.test(error))
       ) {
-        return (
-          <InlineModelConnect
-            settings={settings}
-            onSettings={setSettings}
-            onOpenSettings={() => nav.openSettings('models')}
-          />
-        );
+        return modelConnect;
       }
 
       return (
@@ -702,7 +732,10 @@ function Transcript({
   readOnly,
 }: Props) {
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
-  const archived = Boolean(thread?.archivedAt);
+  const archived = Boolean(
+    thread?.archivedAt && workspace.activeThreadId === thread.id,
+  );
+
   const frozen = Boolean(readOnly || archived);
   const cantSend = Boolean(frozen || (!bot && place.conflicts.active));
 

@@ -1,7 +1,23 @@
 import {useSyncExternalStore} from 'react';
 
-/** How a project's Threads list is grouped: by worktree/place, by issue status, or by PR status. */
+/** How a project's Threads list is grouped: by worktree/place (or flat threads on non-git), by issue status, or by PR status. */
 export type ThreadGroupBy = 'place' | 'status' | 'pr';
+
+/**
+ * The grouping mode actually used for a workspace/placement:
+ * - Non-git workspaces only offer Threads ('place', default) and Issue status ('status', when connected);
+ *   PR status ('pr') falls back to 'place'.
+ * - Issue status falls back to 'place' when no issue tracker is connected.
+ */
+export function effectiveThreadGroupBy(
+  value: ThreadGroupBy,
+  {isGit, issuesConnected}: {isGit: boolean; issuesConnected: boolean},
+): ThreadGroupBy {
+  if (value === 'pr') return isGit ? 'pr' : 'place';
+  if (value === 'status') return issuesConnected ? 'status' : 'place';
+
+  return 'place';
+}
 
 const STORAGE_KEY = 'rokura:thread-group-by';
 const listeners = new Set<() => void>();

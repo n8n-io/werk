@@ -140,8 +140,10 @@ function matchesPr(pr: PullRequestChoice, query: string): boolean {
   );
 }
 
-type PickerTab = 'all' | 'prs';
-const isPickerTab = (v: unknown): v is PickerTab => v === 'all' || v === 'prs';
+type PickerTab = 'all' | 'branches' | 'prs';
+const isPickerTab = (v: unknown): v is PickerTab =>
+  v === 'all' || v === 'branches' || v === 'prs';
+
 const ALL_TAB_PR_CAP = 3;
 
 /** Rows shown of each kind, local and remote-only, so a long list stays quick to draw; typing narrows it. */
@@ -296,6 +298,7 @@ export function NewWorktreeDialog({
   const name = trimmed.replace(/\s+/g, '-');
   const same = all.find(b => b.name === name);
   const prRows: Row[] = useMemo(() => {
+    if (tab === 'branches') return [];
     const out: Row[] = [];
 
     if (parsedPr !== null && !prMatches.some(p => p.number === parsedPr)) {
@@ -334,16 +337,19 @@ export function NewWorktreeDialog({
     return out;
   }, [parsedPr, prMatches, tab, trimmed]);
 
+  const branchRows: Row[] = [
+    ...matches.map(b => ({kind: 'branch' as const, branch: b})),
+    ...(name && !same && (tab === 'branches' || parsedPr === null)
+      ? [{kind: 'create' as const, name}]
+      : []),
+  ];
+
   const rows: Row[] =
     tab === 'prs'
       ? prRows
-      : [
-          ...prRows,
-          ...matches.map(b => ({kind: 'branch' as const, branch: b})),
-          ...(name && !same && parsedPr === null
-            ? [{kind: 'create' as const, name}]
-            : []),
-        ];
+      : tab === 'branches'
+        ? branchRows
+        : [...prRows, ...branchRows];
 
   // Rows arrive as the search returns, so the highlight stays within them.
   const at = Math.min(active, Math.max(rows.length - 1, 0));
@@ -468,6 +474,23 @@ export function NewWorktreeDialog({
             ? 'Add to sidebar'
             : 'Open';
 
+  const placeholder =
+    placement !== 'local' || tab === 'branches'
+      ? 'Find a branch, or name a new one…'
+      : tab === 'prs'
+        ? 'Filter PRs by #, title, author, or branch…'
+        : 'Find a branch, PR # or URL, or name a new one…';
+
+  const originStatus =
+    fetched === 'fetching' ? (
+      <>
+        <SpinnerIcon size={11} />
+        Checking origin…
+      </>
+    ) : fetched === 'failed' ? (
+      'Couldn’t reach origin'
+    ) : null;
+
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent
@@ -487,52 +510,39 @@ export function NewWorktreeDialog({
               aria-label="Worktree source"
               className="flex items-center rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[11px]"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'all'}
-                onClick={() => {
-                  setSavedTab('all');
-                  setActive(0);
-                }}
-                className={cn(
-                  'cursor-pointer rounded-[calc(var(--radius-control)-2px)] px-2 py-0.5 transition-colors',
-                  tab === 'all'
-                    ? 'bg-surface font-medium text-ink shadow-xs'
-                    : 'text-muted-ink hover:text-ink',
-                )}
-              >
-                All
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'prs'}
-                onClick={() => {
-                  setSavedTab('prs');
-                  setActive(0);
-                }}
-                className={cn(
-                  'flex cursor-pointer items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 py-0.5 transition-colors',
-                  tab === 'prs'
-                    ? 'bg-surface font-medium text-ink shadow-xs'
-                    : 'text-muted-ink hover:text-ink',
-                )}
-              >
-                <span>PRs</span>
-                <span className="font-mono text-[10px] text-muted-soft tabular-nums">
-                  {prs?.length}
-                </span>
-              </button>
+              {(['all', 'branches', 'prs'] as const).map(t => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  onClick={() => {
+                    setSavedTab(t);
+                    setActive(0);
+                  }}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 py-0.5 transition-colors',
+                    tab === t
+                      ? 'bg-surface font-medium text-ink shadow-xs'
+                      : 'text-muted-ink hover:text-ink',
+                  )}
+                >
+                  <span>
+                    {t === 'all'
+                      ? 'All'
+                      : t === 'branches'
+                        ? 'Branches'
+                        : 'PRs'}
+                  </span>
+                  {t === 'prs' && (
+                    <span className="font-mono text-[10px] text-muted-soft tabular-nums">
+                      {prs?.length}
+                    </span>
+                  )}
+                </button>
+              ))}
             </div>
           )}
-          {fetched === 'fetching' && (
-            <>
-              <SpinnerIcon size={11} />
-              Checking origin…
-            </>
-          )}
-          {fetched === 'failed' && 'Couldn’t reach origin'}
         </div>
         <CommandSearch
           autoFocus
@@ -541,11 +551,7 @@ export function NewWorktreeDialog({
             setQuery(e.target.value);
             setActive(0);
           }}
-          placeholder={
-            placement === 'local'
-              ? 'Find a branch, PR # or URL, or name a new one…'
-              : 'Find a branch, or name a new one…'
-          }
+          placeholder={placeholder}
         />
         {/* No scrollbar track, as in the palette. */}
         <div
@@ -619,6 +625,7 @@ export function NewWorktreeDialog({
             ...(row ? [['↵', enter] as [string, ReactNode]] : []),
             ['esc', 'Close'],
           ]}
+          right={originStatus}
         />
       </DialogContent>
     </Dialog>

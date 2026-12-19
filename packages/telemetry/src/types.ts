@@ -1,15 +1,8 @@
 import type {
-  AiEmbeddingEvent,
-  AiGenerationEvent,
-  AiSpanEvent,
-  AiTraceEvent,
-} from './ai.ts';
-import type {
   TelemetryErrorContext,
   TelemetryEventMap,
   TelemetryEventName,
   TelemetrySuperProperties,
-  TelemetryUserTraits,
 } from './events.ts';
 
 export interface TelemetryCaptureOptions {
@@ -33,27 +26,7 @@ export interface TelemetryAdapter {
     properties: Record<string, unknown>,
     distinctId?: string,
   ): void;
-  captureAiGeneration?(
-    event: AiGenerationEvent,
-    superProperties: Record<string, unknown>,
-    distinctId?: string,
-  ): void;
-  captureAiTrace?(
-    event: AiTraceEvent,
-    superProperties: Record<string, unknown>,
-    distinctId?: string,
-  ): void;
-  captureAiSpan?(
-    event: AiSpanEvent,
-    superProperties: Record<string, unknown>,
-    distinctId?: string,
-  ): void;
-  captureAiEmbedding?(
-    event: AiEmbeddingEvent,
-    superProperties: Record<string, unknown>,
-    distinctId?: string,
-  ): void;
-  identify(userId: string, traits?: TelemetryUserTraits): void;
+  identify(userId: string): void;
   reset(): void;
   setSuperProperties(properties: TelemetrySuperProperties): void;
   setEnabled(enabled: boolean): void;
@@ -76,23 +49,11 @@ export interface TelemetryClient {
     context: TelemetryErrorContext,
     options?: TelemetryCaptureOptions,
   ): void;
-  captureAiGeneration(
-    event: AiGenerationEvent,
-    options?: TelemetryCaptureOptions,
-  ): void;
-  captureAiTrace(event: AiTraceEvent, options?: TelemetryCaptureOptions): void;
-  captureAiSpan(event: AiSpanEvent, options?: TelemetryCaptureOptions): void;
-  captureAiEmbedding(
-    event: AiEmbeddingEvent,
-    options?: TelemetryCaptureOptions,
-  ): void;
-  identify(userId: string, traits?: TelemetryUserTraits): void;
+  identify(userId: string): void;
   reset(): void;
   setSuperProperties(properties: TelemetrySuperProperties): void;
   setEnabled(enabled: boolean): void;
   isEnabled(): boolean;
-  setAiObservabilityEnabled(enabled: boolean): void;
-  isAiObservabilityEnabled(): boolean;
   setDefaultDistinctId(distinctId: string): void;
   flush(): Promise<void>;
   shutdown(): Promise<void>;
@@ -102,10 +63,6 @@ export class NoopTelemetryAdapter implements TelemetryAdapter {
   readonly name = 'noop';
   capture(): void {}
   captureException(): void {}
-  captureAiGeneration(): void {}
-  captureAiTrace(): void {}
-  captureAiSpan(): void {}
-  captureAiEmbedding(): void {}
   identify(): void {}
   reset(): void {}
   setSuperProperties(): void {}
@@ -155,66 +112,10 @@ export class CompositeTelemetryAdapter implements TelemetryAdapter {
     }
   }
 
-  captureAiGeneration(
-    event: AiGenerationEvent,
-    superProperties: Record<string, unknown>,
-    distinctId?: string,
-  ): void {
+  identify(userId: string): void {
     for (const adapter of this.adapters) {
       try {
-        adapter.captureAiGeneration?.(event, superProperties, distinctId);
-      } catch {
-        // Telemetry must never crash the app.
-      }
-    }
-  }
-
-  captureAiTrace(
-    event: AiTraceEvent,
-    superProperties: Record<string, unknown>,
-    distinctId?: string,
-  ): void {
-    for (const adapter of this.adapters) {
-      try {
-        adapter.captureAiTrace?.(event, superProperties, distinctId);
-      } catch {
-        // Telemetry must never crash the app.
-      }
-    }
-  }
-
-  captureAiSpan(
-    event: AiSpanEvent,
-    superProperties: Record<string, unknown>,
-    distinctId?: string,
-  ): void {
-    for (const adapter of this.adapters) {
-      try {
-        adapter.captureAiSpan?.(event, superProperties, distinctId);
-      } catch {
-        // Telemetry must never crash the app.
-      }
-    }
-  }
-
-  captureAiEmbedding(
-    event: AiEmbeddingEvent,
-    superProperties: Record<string, unknown>,
-    distinctId?: string,
-  ): void {
-    for (const adapter of this.adapters) {
-      try {
-        adapter.captureAiEmbedding?.(event, superProperties, distinctId);
-      } catch {
-        // Telemetry must never crash the app.
-      }
-    }
-  }
-
-  identify(userId: string, traits?: TelemetryUserTraits): void {
-    for (const adapter of this.adapters) {
-      try {
-        adapter.identify(userId, traits);
+        adapter.identify(userId);
       } catch {
         // Ignore adapter errors.
       }

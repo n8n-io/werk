@@ -3,7 +3,10 @@ import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
 import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 import {cn} from 'cn';
 import {
+  Code2Icon,
+  Columns2Icon,
   ExternalLinkIcon,
+  FileTextIcon,
   FolderOpenIcon,
   GitCompareIcon,
   RotateCcwIcon,
@@ -43,7 +46,9 @@ import {
 } from '@/features/changes/lazy-viewers';
 import {LineStat} from '@/features/changes/source-control';
 import {useDiffLayout} from '@/features/changes/use-diff-layout';
+import {deferred} from '@/lib/deferred';
 import {host, local as localApi, previewSrc} from '@/lib/host';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
 import {ArtifactIcon, IconButton} from './parts';
@@ -54,9 +59,16 @@ import type {FileTab} from './use-file-tabs';
 const lastDiff = (key: string | null): FileDiff | null =>
   key ? (tabDiffs.get(key) ?? null) : null;
 
-const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
+const DocEditor = deferred(
+  () => import('./doc-editor/doc-editor').then(m => m.DocEditor),
+  () => <div className="size-full bg-surface" />,
+);
 
-type Rendered = 'rendered' | 'source';
+const isRichMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
+const isMdx = (path: string) => /\.mdx$/i.test(path);
+const isMarkdown = (path: string) => isRichMarkdown(path) || isMdx(path);
+
+type Rendered = 'rendered' | 'split' | 'source';
 
 /** A word in the bar about what just happened, gone after a moment. */
 type Note = 'saved' | 'updated' | null;
@@ -339,6 +351,7 @@ export function FileView({
   const dirty = !!draft && (draft.text !== draft.base || !!draft.created);
   const created = !!draft?.created;
   const conflict = draft?.theirs !== undefined;
+  const richMarkdown = file?.type === 'text' && isRichMarkdown(file.relative);
   const markdown = file?.type === 'text' && isMarkdown(file.relative);
   const markdownBase = useMemo<MarkdownBase | undefined>(
     () =>
@@ -560,6 +573,42 @@ export function FileView({
         </audio>
       </div>
     );
+  } else if (richMarkdown && view === 'rendered' && !comparing) {
+    body = (
+      <DocEditor
+        path={tab.path}
+        value={shown ?? file.text}
+        markdownBase={markdownBase}
+        showOutline
+        autoFocus={focused && created}
+        onChange={edit}
+        onSave={() => void save()}
+      />
+    );
+  } else if (richMarkdown && view === 'split' && !comparing) {
+    body = (
+      <div className="grid size-full grid-cols-2 divide-x divide-hairline-soft">
+        <div className="relative min-w-0 overflow-hidden bg-surface">
+          <DocEditor
+            path={tab.path}
+            value={shown ?? file.text}
+            markdownBase={markdownBase}
+            showOutline={false}
+            onChange={edit}
+            onSave={() => void save()}
+          />
+        </div>
+        <div className="relative min-w-0 overflow-hidden bg-surface">
+          <FileEditor
+            path={file.relative}
+            value={shown ?? file.text}
+            onChange={edit}
+            onSave={() => void save()}
+            flash={flash}
+          />
+        </div>
+      </div>
+    );
   } else if (markdown && view === 'rendered' && !comparing) {
     body = (
       <div className="size-full overflow-y-auto">
@@ -607,10 +656,10 @@ export function FileView({
         e.preventDefault();
         onBack();
       }}
-      className="absolute inset-0 flex flex-col bg-surface-soft outline-none"
+      className="absolute inset-0 flex flex-col bg-surface outline-none"
     >
       {/* The tab names the file and closes it; this bar says where it lives and what can be done with it. */}
-      <div className="flex h-11 shrink-0 items-center gap-3 px-4">
+      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline-soft px-4">
         <span
           className="min-w-0 truncate type-small text-muted-ink"
           title={file ? `${file.folder}/${file.relative}` : undefined}
@@ -647,13 +696,24 @@ export function FileView({
             {note === 'saved' ? 'Saved' : 'Updated by the agent'}
           </span>
         )}
-        {markdown && !comparing && (
+        {richMarkdown && !comparing && (
+          <Segmented
+            options={[
+              {value: 'rendered', label: 'Document', icon: FileTextIcon},
+              {value: 'split', label: 'Split', icon: Columns2Icon},
+              {value: 'source', label: 'Source', icon: Code2Icon},
+            ]}
+            value={view}
+            onChange={setView}
+          />
+        )}
+        {markdown && !richMarkdown && !comparing && (
           <Segmented
             options={[
               {value: 'rendered', label: 'Preview'},
               {value: 'source', label: 'Source'},
             ]}
-            value={view}
+            value={view === 'split' ? 'rendered' : view}
             onChange={setView}
           />
         )}
@@ -668,7 +728,9 @@ export function FileView({
             )}
             <Button size="sm" disabled={busy} onClick={() => void save()}>
               Save
-              <span className="font-normal opacity-60">⌘S</span>
+              <span className="font-normal opacity-60">
+                {shortcutHint('save-file')}
+              </span>
             </Button>
           </>
         ) : (
@@ -797,31 +859,39 @@ function Segmented<T extends string>({
   value,
   onChange,
 }: {
-  options: {value: T; label: string}[];
+  options: {value: T; label: string; icon?: typeof FileTextIcon}[];
   value: T;
   onChange: (value: T) => void;
 }) {
   return (
-    <div
-      className="grid shrink-0 rounded-(--radius-sm) bg-surface-card p-0.5"
-      style={{gridTemplateColumns: `repeat(${options.length}, auto)`}}
-    >
-      {options.map(o => (
-        <button
-          key={o.value}
-          type="button"
-          aria-pressed={o.value === value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'cursor-pointer rounded-[calc(var(--radius-sm)-2px)] px-2 type-caption leading-6 transition-colors',
-            o.value === value
-              ? 'bg-surface font-medium text-ink shadow-(--shadow-sm)'
-              : 'text-muted-ink hover:text-ink',
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
+    <div className="inline-flex h-[30px] shrink-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline-soft bg-floor/80 p-0.5">
+      {options.map(o => {
+        const active = o.value === value;
+        const Icon = o.icon;
+
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-control)-3px)] px-2.5 type-caption outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
+              active
+                ? 'bg-selected font-medium text-ink ring-1 ring-inset ring-hairline shadow-(--shadow-card-edge)'
+                : 'text-muted-soft hover:bg-floor-hover hover:text-ink',
+            )}
+          >
+            {Icon && (
+              <Icon
+                size={12.5}
+                className={active ? 'text-ink' : 'text-muted-soft'}
+              />
+            )}
+            {o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

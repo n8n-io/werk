@@ -2,7 +2,7 @@
 
 Every feature or fix done in this repo should come back with proof that it works for a user, from an agent that can drive the real app on its own. Today the proof stops at `pnpm check`: unit tests, types, lint. Nothing launches Loop and uses it the way a user does, so UI and flow regressions reach users unless someone clicks through by hand.
 
-This plan adapts poteto's pstack (`cursor/plugins/pstack`: `create-verification-skill`, `maintain-verification-skill`, the `poteto-mode` Feature, Bug fix and Shipping playbooks, `orchestrate`'s verifier handoff, `blast-radius`). The tools come first, then the workflow that uses them, then the product changes that make the workflow enforceable instead of advisory.
+This plan adapts poteto's pstack (`create-verification-skill`, `maintain-verification-skill`, the `poteto-mode` Feature, Bug fix and Shipping playbooks, `orchestrate`'s verifier handoff, `blast-radius`). The tools come first, then the workflow that uses them, then the product changes that make the workflow enforceable instead of advisory.
 
 ## Principles (from pstack, kept)
 

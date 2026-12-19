@@ -13,6 +13,16 @@ loop --ephemeral --cwd ./checkout \
 
 For code reviews, add `--review-profile` to `--ephemeral --policy read-only`. Other combinations are rejected. It uses the standard system prompt, unattended guidance, and script mode by default; when script mode is off, `read_file` and `search` default to 200 lines per read and 30 search matches (raise `limit` or `max_results` for more, and search reports when it caps context at 20 lines). `run_command` and `search` use Loop’s standard limits: results up to 40,000 characters stay inline, and larger results include a 36,000-character preview and a path to the full result. The profile puts project rules and the tool catalog before run-specific context and omits desktop tools. It does not change the approval policy, model or effort.
 
+Use `--enable-model <provider/model>` once per additional model. Only `--ephemeral` accepts it. `--model` (or `LOOP_MODEL`) sets the parent model. Supply both in `provider/model` form. Before the first turn, Loop enables each distinct model in the private host. `spawn_agent` can request any of them by name or ID. Without a request, it still inherits the parent model.
+
+```sh
+loop --ephemeral --model bifrost/anthropic/claude-opus-5-5 \
+  --enable-model bifrost/openai/gpt-6.3-astra --base-url "$MODEL_ENDPOINT" \
+  --policy read-only --output json < prompt.txt
+```
+
+With `--base-url`, all models must have the same provider prefix and share the same connection. The routes after `bifrost/` can differ. Without `--base-url`, Loop uses the normal catalog and environment credentials for each provider. If registration fails, the run exits with `invalid-config` before the first turn.
+
 For pre-flight, choose a fast model, send the evidence on stdin and omit both artifacts if not needed. A sub-five-second response is a target, not a measured guarantee.
 
 `--one-shot` skips the title and final memory observation for the initial turn only. It keeps mid-turn compaction and waits for an in-flight observation on normal completion. [One reported Poke](https://github.com/n8n-io/cat-bot/actions/runs/49414455590) spent $0.51 and ~16 seconds on a final observation with no next turn. Ordinary runs and resumed turns retain the host defaults. `--max-steps` limits parent steps for this turn, not retries or child calls.

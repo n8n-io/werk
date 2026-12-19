@@ -123,6 +123,36 @@ test('stopped calls and models without prices are counted apart, not as free', a
   assert.ok(entries.every(e => e.cost === null));
 });
 
+test('plan calls are kept apart from API calls, and survive a relaunch', async () => {
+  const dir = dataDir();
+  const ledger = new UsageLedger(dir);
+  ledger.record(call());
+  ledger.record(
+    call({
+      modelId: 'claude-subscription/sonnet',
+      subscription: true,
+    }),
+  );
+
+  await ledger.flush();
+
+  const spend = (await ledger.spend('t1'))!;
+  assert.equal(spend.cost, 9);
+  assert.equal(spend.planCost, 4.5);
+
+  const relaunched = new UsageLedger(dir);
+  const entries = await relaunched.report();
+  assert.deepEqual(
+    entries.map(e => [e.modelId, e.subscription ?? false]).sort(),
+    [
+      ['anthropic/sonnet', false],
+      ['claude-subscription/sonnet', true],
+    ],
+  );
+
+  assert.equal((await relaunched.spend('t1'))!.planCost, 4.5);
+});
+
 test("work no thread owns is no project's either", async () => {
   const ledger = new UsageLedger(dataDir());
   await ledger.record(call({feature: 'memory.dream', threadId: undefined}));

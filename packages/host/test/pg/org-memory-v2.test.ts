@@ -201,7 +201,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           team: 'RLY',
           visibility: 'org',
           authorId: 'alice',
-          title: 'P-RLY-1556 Relay OAuth credential proxy — Canceled',
+          title: 'P-RLY-1556 Relay OAuth credential proxy - Canceled',
           body: 'Canceled in favor of direct MCP OAuth refresh.',
           sourceUrl: 'https://linear.app/n8n/project/p-rly-1556',
           occurredAt: Date.now() - 5 * 86_400_000,

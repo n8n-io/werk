@@ -87,6 +87,17 @@ export function totalCost(
   return total;
 }
 
+/** A cost tag's tooltip for `steps`: says so when some of it ran on a subscription plan, so isn't a charge. */
+export function costLabel(steps: readonly StepUsage[], label: string): string {
+  const plan = steps.filter(s => s.subscription && s.cost !== undefined);
+  if (plan.length === 0) return label;
+  if (plan.length === steps.filter(s => s.cost !== undefined).length)
+    return `${label} at API rates, included in your plan`;
+  const planUsd = plan.reduce((n, s) => n + (s.cost ?? 0), 0);
+
+  return `${label}, ${usdCents(planUsd)} of it at API rates included in your plan`;
+}
+
 /** A thread's spend in USD, to show; undefined when it has made no calls with prices. */
 export function threadCost(spend: ThreadSpend | null): number | undefined {
   return spend && spend.calls > spend.unpriced ? spend.cost : undefined;

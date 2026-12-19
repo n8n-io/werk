@@ -4,7 +4,7 @@
  * into `.loopthread` bundles that can be imported directly into n8n Loop via
  * "Import thread…" (Command Palette or Sidebar project menu).
  *
- * Zero external dependencies — runs with Node.js >= 18.
+ * Zero external dependencies - runs with Node.js >= 18.
  *
  * Usage:
  *   node scripts/claude-code-to-loop.mjs --list [--project /path/to/repo]
@@ -891,7 +891,7 @@ function main() {
     writeFileSync(outPath, bytes);
     converted++;
     console.log(
-      `Wrote ${relative(process.cwd(), outPath) || outPath} (${manifest.turns} turns) — ${manifest.title}`,
+      `Wrote ${relative(process.cwd(), outPath) || outPath} (${manifest.turns} turns) - ${manifest.title}`,
     );
   }
 

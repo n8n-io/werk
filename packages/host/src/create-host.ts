@@ -286,6 +286,7 @@ export async function createHost({
         context.scratchpad.stop();
         await bounded(
           Promise.allSettled([
+            context.follows?.close(),
             context.threads.shutdown(),
             context.releaseAllTurnLeases(),
           ]),

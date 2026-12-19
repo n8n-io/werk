@@ -2,7 +2,6 @@ import {
   BrainIcon,
   CalendarClockIcon,
   GlobeIcon,
-  LayersIcon,
   LayoutDashboardIcon,
   PlugIcon,
   SparklesIcon,
@@ -12,12 +11,11 @@ import {
 export type FeatureId =
   | 'bots-team'
   | 'bots-threads'
-  | 'threads'
+  | 'memory'
   | 'apps'
   | 'views'
   | 'prototypes'
-  | 'browser'
-  | 'memory';
+  | 'browser';
 
 export interface ShowcaseFeature {
   id: FeatureId;
@@ -45,12 +43,12 @@ export const SHOWCASE_FEATURES: ShowcaseFeature[] = [
     icon: ZapIcon,
   },
   {
-    id: 'threads',
-    shortLabel: 'Power threads',
-    title: 'Steer, queue, branch, and ask /btw mid-run',
+    id: 'memory',
+    shortLabel: 'Long-term memory',
+    title: 'Remembers how you work across every thread',
     subtitle:
-      'Threads can start or message other threads, spawn parallel subagents, queue follow-ups to steer mid-turn, or answer quick /btw side questions.',
-    icon: LayersIcon,
+      'Loop learns your preferences, workspace facts, and tool conventions, and always lets you edit or forget anything.',
+    icon: BrainIcon,
   },
   {
     id: 'apps',
@@ -83,13 +81,5 @@ export const SHOWCASE_FEATURES: ShowcaseFeature[] = [
     subtitle:
       'Loop opens pages in its built-in browser with persistent sign-ins, clicking, filling forms, and pausing for you to take over anytime.',
     icon: GlobeIcon,
-  },
-  {
-    id: 'memory',
-    shortLabel: 'Long-term memory',
-    title: 'Remembers how you work across every thread',
-    subtitle:
-      'Loop learns your preferences, workspace facts, and tool conventions, and always lets you edit or forget anything.',
-    icon: BrainIcon,
   },
 ];

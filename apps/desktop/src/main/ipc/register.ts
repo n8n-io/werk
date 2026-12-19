@@ -1,4 +1,8 @@
 import type {Dispatcher} from '@n8n-loop/host';
+import {
+  encodeHostError,
+  hostErrorInfo,
+} from '@n8n-loop/protocol/host-api/errors';
 import {invokes, type InvokeName} from '@n8n-loop/protocol/host-api/ipc';
 import {invokeChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {type IpcMainInvokeEvent, ipcMain} from 'electron';
@@ -13,11 +17,18 @@ export function ipcAdapter(
   trusted: (e: IpcMainInvokeEvent, name: InvokeName) => boolean,
 ): void {
   for (const name of Object.keys(invokes) as InvokeName[]) {
-    ipcMain.handle(invokeChannels[name], (e, ...raw: unknown[]) => {
+    ipcMain.handle(invokeChannels[name], async (e, ...raw: unknown[]) => {
       if (!trusted(e, name))
         throw new Error('Blocked IPC from an untrusted sender.');
 
-      return dispatcher.callSync(name, raw);
+      try {
+        return await dispatcher.callSync(name, raw);
+      } catch (err) {
+        // Electron passes on only the message, so an error's code rides along on it (see host-api/errors.ts).
+        const info = hostErrorInfo(err);
+        if (!info) throw err;
+        throw new Error(encodeHostError((err as Error).message, info));
+      }
     });
   }
 }

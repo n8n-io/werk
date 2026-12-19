@@ -132,9 +132,12 @@ async function start(config: ServerStart): Promise<void> {
     runtime: 'desktop-server',
     isProduction: Boolean(config.isPackaged) && isReleaseBuild,
     appVersion: config.app?.version,
+    dataDir: config.dataDir,
   });
 
-  telemetry.setDefaultDistinctId(hostId(config.dataDir));
+  const installId = hostId(config.dataDir);
+  telemetry.setDefaultDistinctId(installId);
+  telemetry.setSuperProperties({install_id: installId});
 
   // Use uncaughtExceptionMonitor so Node preserves default fatal crash behavior.
   process.on('uncaughtExceptionMonitor', err => {
@@ -152,10 +155,7 @@ async function start(config: ServerStart): Promise<void> {
   });
 
   if (config.account?.id) {
-    telemetry.identify(config.account.id, {
-      email: config.account.email,
-      name: config.account.name,
-    });
+    telemetry.identify(config.account.id);
   }
 
   const built = await bootHost({
@@ -172,6 +172,7 @@ async function start(config: ServerStart): Promise<void> {
     env: {
       dataDir: config.dataDir,
       homeDir: config.homeDir,
+      mcpEvents: true,
       ...(config.legacyDataDirs && {legacyDataDirs: config.legacyDataDirs}),
       cipher: plainCipher,
       images,
@@ -232,6 +233,7 @@ function onPush(name: string, payload: unknown): void {
       tell('startError', message);
       setImmediate(() => process.exit(1));
     });
+  else if (name === 'resume') host?.context.follows?.resume();
   else if (name === 'windowFocus') {
     focused = payload as boolean;
     host?.context.windowFocus(focused);

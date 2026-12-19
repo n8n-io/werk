@@ -1263,7 +1263,7 @@ test('run_script receives intact large JSON from sh(), catalog/MCP call(), and f
         "  const a = Array.from({length: 300}, (_, i) => ({id: i, title: 'item ' + i, body: 'b'.repeat(160)}));",
         '  process.stdout.write(JSON.stringify(a));',
         "} else if (kind === '250k') {",
-        '  const a = Array.from({length: 800}, (_, i) => ({id: i, text: "line1\\nline2 \\"q\\" — " + "u".repeat(260)}));',
+        '  const a = Array.from({length: 800}, (_, i) => ({id: i, text: "line1\\nline2 \\"q\\" - " + "u".repeat(260)}));',
         '  process.stdout.write(JSON.stringify(a));',
         "} else if (kind === '1.2m') {",
         "  const a = Array.from({length: 4000}, (_, i) => ({id: i, payload: 'p'.repeat(280)}));",

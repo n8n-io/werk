@@ -95,6 +95,39 @@ test('core events round-trip with their session stamp', () => {
       .success,
     false,
   );
+
+  const started = CoreEvent.parse({
+    sessionId: 's1',
+    seq: 3,
+    type: 'tool.started',
+    callId: 'call-2',
+    tool: 'run_command',
+    at: 1_700_000_000_000,
+    input: {command: 'echo hi'},
+  });
+
+  assert.deepEqual(
+    CoreEvent.parse(JSON.parse(JSON.stringify(started))),
+    started,
+  );
+
+  assert.equal(
+    started.type === 'tool.started' ? started.at : undefined,
+    1_700_000_000_000,
+  );
+
+  const legacyStarted = CoreEvent.parse({
+    sessionId: 's1',
+    seq: 4,
+    type: 'tool.started',
+    callId: 'call-3',
+    tool: 'read_file',
+  });
+
+  assert.equal(
+    legacyStarted.type === 'tool.started' ? legacyStarted.at : 'wrong',
+    undefined,
+  );
 });
 
 test('pending actions keep exec and write apart', () => {

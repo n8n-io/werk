@@ -23,9 +23,10 @@ import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {accountInitial} from '@/lib/account';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {setRailScratchpad, useRailScratchpad} from '@/lib/rail-scratchpad';
-import {isSendKey, modEnterLabel, setSendKey, useSendKey} from '@/lib/send-key';
+import {isSendKey, sendKeyLabel, setSendKey, useSendKey} from '@/lib/send-key';
 import {
   BUILT_IN_THEME,
   type ColorMode,
@@ -53,12 +54,12 @@ const options = [
 
 const linkOptions = [
   {value: 'system', label: 'System browser'},
-  {value: 'tab', label: 'Loop — new tab'},
-  {value: 'side', label: 'Loop — side by side'},
+  {value: 'tab', label: 'Loop - new tab'},
+  {value: 'side', label: 'Loop - side by side'},
 ];
 
 const sendKeyOptions = () => {
-  const modLabel = modEnterLabel();
+  const modLabel = sendKeyLabel('mod-enter');
 
   return [
     {
@@ -566,7 +567,7 @@ export function EditorTab({
           <SettingsCard>
             <SettingsRow
               title="Open web links in"
-              description={`Side by side keeps chat on the left and browser tabs on the right. ${navigator.platform.startsWith('Mac') ? 'Cmd' : 'Ctrl'}-click to use your default browser.`}
+              description={`Side by side keeps chat on the left and browser tabs on the right. ${IS_MAC ? 'Cmd' : 'Ctrl'}-click to use your default browser.`}
             >
               <SettingsSelect
                 aria-label="Open web links in"

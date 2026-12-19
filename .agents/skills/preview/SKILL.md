@@ -7,7 +7,7 @@ description: Build a static, offline preview of desktop renderer components (rea
 
 Fidelity rules:
 
-- **Real components only, including neighbours.** Never redraw existing app chrome (fake composers, sidebars, rail, source control panel, or phone frames). If your component sits next to another part of the app, import that real component — or boot the real `<App />` using `landing-screens/mock.ts` when the change spans layout or navigation.
+- **Real components only, including neighbours.** Never redraw existing app chrome (fake composers, sidebars, rail, source control panel, or phone frames). If your component sits next to another part of the app, import that real component, or boot the real `<App />` using `landing-screens/mock.ts` when the change spans layout or navigation.
 - **No demo scaffolding inside the frame.** No raw hex colours, no in-page theme toggles, and no `"Scenario / Option"` header bars. Use `pages: [{file, label, width?}]` on `show_page` for variants, use Tailwind theme tokens, and set `width` on each page entry when previewing a narrow surface (e.g. a sidebar or mobile sheet) so it doesn't float in a `1280×800` void.
 - **Inspect the screenshot `show_page` returns.** If anything looks clipped, misaligned, or unlike the real app, fix it and call `show_page` again with the same `group` (same-turn retries replace the previous one cleanly).
 

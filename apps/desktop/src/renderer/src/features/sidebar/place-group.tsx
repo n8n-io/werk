@@ -29,7 +29,7 @@ const GUIDE = 'ml-[15px] border-l border-hairline-soft pl-1';
 /**
  * A place and its threads, newest first, under its row. Every place starts open; folding one is remembered (see
  * `place-folds`). An open place shows five threads, and "More" adds five at a time; the open thread is always
- * listed, wherever it falls — including peeking under its header while the place is folded.
+ * listed, wherever it falls, including peeking under its header while the place is folded.
  */
 export function PlaceGroup({
   project,

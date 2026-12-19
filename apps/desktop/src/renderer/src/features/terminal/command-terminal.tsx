@@ -1,4 +1,5 @@
 import {FitAddon} from '@xterm/addon-fit';
+import {LigaturesAddon} from '@xterm/addon-ligatures';
 import {Unicode11Addon} from '@xterm/addon-unicode11';
 import {WebLinksAddon} from '@xterm/addon-web-links';
 import {Terminal} from '@xterm/xterm';
@@ -11,19 +12,18 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useArtifacts} from '@/features/artifacts/context';
 import {offerSelection} from '@/features/comments/offer';
 import {type Edge, WithSplitMenu} from '@/features/panes';
-import {
-  increasedContrast,
-  screenReaderEnabled,
-  subscribeAccessibility,
-} from '@/lib/accessibility';
+import {subscribeAccessibility} from '@/lib/accessibility';
 import {describeQuote} from '@/lib/comments-message';
 import {host as rokura} from '@/lib/host';
-import {subscribeTerminalSettings} from '@/lib/terminal-settings';
+import {
+  getTerminalSettings,
+  subscribeTerminalSettings,
+} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 
 import {continueLive, type Live, liveAfter, statusOf} from './live-output';
 import {createFileLinkProvider, openTerminalUrl} from './terminal-links';
-import {terminalLook} from './xterm-style';
+import {terminalOptions} from './xterm-style';
 
 /** Taller output scrolls inside the terminal, showing its latest lines; shorter output is shown whole. */
 const MAX_ROWS = 12;
@@ -185,6 +185,7 @@ export function CommandTerminal({
   onOpenTab?: () => void;
   onSplitTab?: (edge: Edge) => void;
 }) {
+  const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const state = useRef<{
     t: Terminal;
@@ -222,18 +223,15 @@ export function CommandTerminal({
 
   useEffect(() => {
     const el = host.current!;
-    const look = terminalLook();
+    const frameEl = frame.current;
+    const look = terminalOptions();
+    if (frameEl) frameEl.style.backgroundColor = look.theme.background ?? '';
     const t = new Terminal({
       ...look,
       rows: MAX_ROWS,
       disableStdin: true,
       convertEol: true,
       cursorBlink: false,
-      minimumContrastRatio: Math.max(
-        increasedContrast() ? 7 : 1,
-        look.minimumContrastRatio,
-      ),
-      screenReaderMode: screenReaderEnabled(),
       cursorInactiveStyle: 'none',
       scrollback: 5_000,
     });
@@ -258,6 +256,25 @@ export function CommandTerminal({
 
     t.open(el);
 
+    let ligatures: LigaturesAddon | undefined;
+
+    const syncLigatures = (enabled: boolean) => {
+      if (enabled && !ligatures) {
+        try {
+          const addon = new LigaturesAddon();
+          t.loadAddon(addon);
+          ligatures = addon;
+        } catch {
+          // The font can still display separate characters.
+        }
+      } else if (!enabled && ligatures) {
+        ligatures.dispose();
+        ligatures = undefined;
+      }
+    };
+
+    syncLigatures(getTerminalSettings().ligatures);
+
     const fileLinkDisposable = t.registerLinkProvider(
       createFileLinkProvider(t, mac, path => openFileRef.current?.(path)),
     );
@@ -276,28 +293,36 @@ export function CommandTerminal({
     }
 
     const applyLook = () => {
-      const next = terminalLook();
+      const next = terminalOptions();
+      if (frameEl) frameEl.style.backgroundColor = next.theme.background ?? '';
       const metricsChanged =
         t.options.fontFamily !== next.fontFamily ||
         t.options.fontSize !== next.fontSize ||
+        t.options.fontWeight !== next.fontWeight ||
+        t.options.fontWeightBold !== next.fontWeightBold ||
         t.options.lineHeight !== next.lineHeight;
 
       t.options.theme = next.theme;
       t.options.fontFamily = next.fontFamily;
       t.options.fontSize = next.fontSize;
+      t.options.fontWeight = next.fontWeight;
+      t.options.fontWeightBold = next.fontWeightBold;
+      t.options.drawBoldTextInBrightColors = next.drawBoldTextInBrightColors;
       t.options.lineHeight = next.lineHeight;
-      t.options.minimumContrastRatio = Math.max(
-        increasedContrast() ? 7 : 1,
-        next.minimumContrastRatio,
-      );
+      t.options.minimumContrastRatio = next.minimumContrastRatio;
+      t.options.screenReaderMode = next.screenReaderMode;
+      t.options.scrollSensitivity = next.scrollSensitivity;
+      t.options.fastScrollSensitivity = next.fastScrollSensitivity;
+      t.options.macOptionIsMeta = next.macOptionIsMeta;
+      t.options.macOptionClickForcesSelection =
+        next.macOptionClickForcesSelection;
+
+      syncLigatures(getTerminalSettings().ligatures);
 
       if (metricsChanged) refit(t, fit);
     };
 
-    const offAccessibility = subscribeAccessibility(() => {
-      applyLook();
-      t.options.screenReaderMode = screenReaderEnabled();
-    });
+    const offAccessibility = subscribeAccessibility(applyLook);
 
     const offTheme = subscribeTheme(applyLook);
     const offSettings = subscribeTerminalSettings(applyLook);
@@ -362,6 +387,7 @@ export function CommandTerminal({
       offAccessibility();
       offTheme();
       offSettings();
+      ligatures?.dispose();
       t.dispose();
       state.current = null;
     };
@@ -403,6 +429,7 @@ export function CommandTerminal({
 
   return (
     <div
+      ref={frame}
       className={cn(
         'overflow-hidden bg-code-bg',
         !flush && 'rounded-(--radius-card) border border-hairline',
@@ -410,7 +437,12 @@ export function CommandTerminal({
       )}
     >
       {/* Padding goes around the terminal's element, not on it, so the fit measures only the space for text. */}
-      <div className={cn(padding ?? 'px-3.5 py-3', fill && 'min-h-0 flex-1')}>
+      <div
+        className={cn(
+          padding ?? (fill ? 'py-3 pr-0 pl-3.5' : 'px-3.5 py-3'),
+          fill && 'min-h-0 flex-1',
+        )}
+      >
         <div
           ref={host}
           className={fill ? 'size-full' : undefined}

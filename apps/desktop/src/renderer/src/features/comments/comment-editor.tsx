@@ -14,6 +14,7 @@ export function CommentEditor({
   code,
   placeholder = 'Add a comment…',
   submitLabel = 'Add',
+  secondaryAction,
   footer,
   onSave,
   onCancel,
@@ -22,6 +23,8 @@ export function CommentEditor({
   code?: {text: string};
   placeholder?: string;
   submitLabel?: string;
+  /** Optional second submit action rendered next to submitLabel as the primary CTA (e.g. "Send to agent"). */
+  secondaryAction?: {label: string; onSubmit: (text: string) => void};
   footer?: ReactNode;
   onSave: (text: string) => void;
   onCancel: () => void;
@@ -36,6 +39,12 @@ export function CommentEditor({
   const submit = () => {
     if (!text.trim()) return;
     onSave(text.trim());
+    setText('');
+  };
+
+  const submitSecondary = () => {
+    if (!secondaryAction || !text.trim()) return;
+    secondaryAction.onSubmit(text.trim());
     setText('');
   };
 
@@ -77,13 +86,24 @@ export function CommentEditor({
           Cancel
         </Button>
         <Button
+          variant={secondaryAction ? 'outline' : 'default'}
           size="sm"
-          className="rounded-full px-3.5"
+          className="rounded-full px-3"
           disabled={!text.trim()}
           onClick={submit}
         >
           {submitLabel}
         </Button>
+        {secondaryAction && (
+          <Button
+            size="sm"
+            className="rounded-full px-3.5"
+            disabled={!text.trim()}
+            onClick={submitSecondary}
+          >
+            {secondaryAction.label}
+          </Button>
+        )}
       </div>
     </>
   );

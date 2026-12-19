@@ -189,6 +189,8 @@ export interface HostEnv {
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
   mcpOAuthCallback?: import('@n8n-loop/mcp').OAuthCallback;
+  /** Desktop only: allow threads to follow push events on managed MCP servers. */
+  mcpEvents?: boolean;
   /** Override the host's MCP runtime: `'disabled'` for none, or a prebuilt runtime; absent opens the managed McpService. */
   mcp?: import('@n8n-loop/mcp').McpRuntime | 'disabled';
   /** Whether sessions receive Loop's own app-management tools (`loop_*`); defaults to true. */

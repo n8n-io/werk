@@ -262,9 +262,15 @@ export class ApprovalFlow {
           ? {
               ...gated,
               action: resolvedAction!,
-              decision: gated.decision === 'ask' ? 'allow' : gated.decision,
+              decision:
+                gated.decision === 'ask' && !gated.noRemember
+                  ? 'allow'
+                  : gated.decision,
             }
-          : gated && ruled === 'allow' && gated.decision === 'ask'
+          : gated &&
+              ruled === 'allow' &&
+              gated.decision === 'ask' &&
+              !gated.noRemember
             ? {...gated, decision: 'allow'}
             : gated;
 
@@ -483,7 +489,8 @@ export class ApprovalFlow {
           }
         }
 
-        if (remember?.length) opts.permissions?.remember?.(remember);
+        if (!gate.noRemember && remember?.length)
+          opts.permissions?.remember?.(remember);
 
         const changed = action !== gate.action;
         emit({

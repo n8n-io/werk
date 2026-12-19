@@ -50,6 +50,8 @@ export interface CliOptions {
   cwd: string;
   /** The thread's model, effort, policy and context limit; the app's when absent. */
   model?: string;
+  /** Extra models available to spawn_agent in this ephemeral host. */
+  enableModels?: string[];
   effort?: string;
   policy?: CliPolicy;
   /** Caps the thread's context window, like a thread's context limit in the app. */
@@ -103,6 +105,7 @@ Commands:
   settings set <key> <value>  Change one: model, effort, policy, context-limit, or
                               any other setting by its name (value as JSON)
   login [--server <url>]      Sign in to your n8n Loop account
+  login <claude|chatgpt>      Connect a Claude or ChatGPT subscription
   logout                      Sign out
 
 Options:
@@ -111,6 +114,9 @@ Options:
   --model <name>              The thread's model, by name or id (default: LOOP_MODEL, else the app's);
                               -p adds a <provider>/<model> it doesn't have, keyed by the
                               provider's env var (e.g. ANTHROPIC_API_KEY)
+  --enable-model <provider/model>
+                              --ephemeral only: make another model available to spawn_agent
+                              (repeatable; with --base-url use the same provider as --model)
   --effort <level>            Reasoning effort: low | medium | high | xhigh | max
   --policy <mode>             Approval policy: yolo | auto | ask | read-only (default: the app's)
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
@@ -125,7 +131,7 @@ Options:
   --usage-file <path>         -p: save each model call as usage JSONL
   --output <format>           -p output: text | json | stream-json (default: text)
   --base-url <url>            -p: reach --model <provider>/<model> at this endpoint (a proxy);
-                              saved as a connection in the data folder, so use a fresh --data-dir
+                              use --ephemeral or a fresh --data-dir to avoid saving it in the app
   --data-dir <dir>            Data folder (default: LOOP_DATA_DIR, else the app's)
   --local                     Keep data in the data folder even when signed in
   -h, --help                  Show this help
@@ -146,6 +152,7 @@ export function parseCliArgs(
       prompt: {type: 'string', short: 'p'},
       cwd: {type: 'string'},
       model: {type: 'string'},
+      'enable-model': {type: 'string', multiple: true},
       effort: {type: 'string'},
       policy: {type: 'string'},
       'context-limit': {type: 'string'},
@@ -215,6 +222,28 @@ export function parseCliArgs(
     return resolve(defaultCwd, paths[0]);
   };
 
+  const enableModels = values['enable-model'];
+
+  if (enableModels) {
+    if (!values.ephemeral)
+      throw new Error('--enable-model requires --ephemeral.');
+    const parent = values.model || env.LOOP_MODEL;
+    const qualified = /^[\w.-]+(?:\/[^/\s]+)+$/;
+    if (!parent || !qualified.test(parent))
+      throw new Error(
+        '--enable-model needs --model or LOOP_MODEL in provider/model form.',
+      );
+
+    for (const model of enableModels) {
+      if (!qualified.test(model))
+        throw new Error('Invalid --enable-model. Expected provider/model.');
+      if (values['base-url'] && model.split('/')[0] !== parent.split('/')[0])
+        throw new Error(
+          '--enable-model must use the same provider as --model with --base-url.',
+        );
+    }
+  }
+
   const mcpConfig = runPath('mcp-config');
   const dir = runPath('skills-dir');
   if (values.skills && (!dir || values.skills.length !== 1))
@@ -261,6 +290,7 @@ export function parseCliArgs(
     ...(prompt !== undefined && {prompt}),
     cwd,
     ...(values.model && {model: values.model}),
+    ...(enableModels && {enableModels}),
     ...(effort && {effort}),
     ...(policy && {policy: policy as CliPolicy}),
     ...(contextLimit && {contextLimit}),

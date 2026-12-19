@@ -2,6 +2,7 @@ import type {
   Attachment,
   ContextBreakdown,
   CoreEvent,
+  McpUpdateCard,
   MessageIntent,
   PendingAction,
   PermissionRule,
@@ -95,6 +96,8 @@ export type Item =
        */
       streamed?: number;
       status: 'running' | 'ok' | 'error';
+      /** When the call started, in ms since the epoch. Absent in threads saved before it was recorded. */
+      startedAt?: number;
       summary?: string;
       /** The model is still writing the call; it hasn't run yet. */
       writing?: boolean;
@@ -149,6 +152,8 @@ export type Item =
        * came after it; `resumed` once it was, derived from events, so it survives reloads.
        */
       turnFailed?: {offer: boolean; resumed?: boolean};
+      /** Passive update delivered by an active MCP thread follow. */
+      mcpUpdate?: true | McpUpdateCard;
     }
   /** Observational memory changed the agent's context: shown as a divider. */
   | {
@@ -600,6 +605,22 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         }),
       };
 
+    case 'mcp.update': {
+      const id = `mcp-update:${e.key}`;
+      if (state.items.some(item => item.id === id)) return state;
+
+      return {
+        ...state,
+        items: append(state.items, {
+          kind: 'notice',
+          id,
+          tone: 'info',
+          text: e.message,
+          mcpUpdate: e.card ?? true,
+        }),
+      };
+    }
+
     // Shown with the turn once it ends (see `turn-end`), not as a row: it says what the agent was given, not what
     // it did.
     case 'memory.recalled':
@@ -768,7 +789,14 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         return {
           ...update(state, e.callId, item =>
             item.kind === 'tool' && !writing
-              ? {...item, tool: e.tool, input: e.input, writing: undefined}
+              ? {
+                  ...item,
+                  tool: e.tool,
+                  input: e.input,
+                  writing: undefined,
+                  ...(item.startedAt === undefined &&
+                    e.at !== undefined && {startedAt: e.at}),
+                }
               : item,
           ),
           modelStatus: undefined,
@@ -784,6 +812,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           input: e.input,
           output: '',
           status: 'running',
+          ...(e.at !== undefined && {startedAt: e.at}),
           ...(writing && {writing: true}),
         }),
       };

@@ -177,7 +177,7 @@ function Step({
   return (
     <section
       id={stepAnchor(step.id)}
-      className="flex scroll-mt-16 flex-col gap-4"
+      className="flex scroll-mt-[var(--changes-toolbar-h,4rem)] flex-col gap-4"
     >
       <header className="flex flex-col gap-1.5">
         <div className="flex items-baseline gap-3">

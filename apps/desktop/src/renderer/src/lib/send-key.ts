@@ -1,7 +1,10 @@
 import {useSyncExternalStore} from 'react';
 
-/** Which key submits a message from the composer: plain Enter, or Cmd/Ctrl+Enter. */
-export type SendKey = 'enter' | 'mod-enter';
+import type {SendKey} from '../../../shared/shortcuts';
+import {IS_MAC} from './platform';
+import {shortcutLabel} from './shortcut-labels';
+
+export type {SendKey} from '../../../shared/shortcuts';
 
 const STORAGE_KEY = 'rokura:send-key';
 const DEFAULT_SEND_KEY: SendKey = 'enter';
@@ -62,15 +65,7 @@ export function useSendKey(): SendKey {
   return useSyncExternalStore(subscribe, getSendKey);
 }
 
-/** Platform-appropriate label for the Cmd/Ctrl+Enter shortcut. */
-export function modEnterLabel(): string {
-  const isMac =
-    typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
-
-  return isMac ? '⌘Enter' : 'Ctrl+Enter';
-}
-
-/** Label for the active send shortcut, for tooltips and settings copy. */
+/** The key that sends a message with this setting, for tooltips and settings copy: `'Enter'`, `'⌘Enter'` or `'Ctrl+Enter'`. */
 export function sendKeyLabel(key: SendKey): string {
-  return key === 'mod-enter' ? modEnterLabel() : 'Enter';
+  return shortcutLabel('send-message', {mac: IS_MAC, sendKey: key}) ?? 'Enter';
 }

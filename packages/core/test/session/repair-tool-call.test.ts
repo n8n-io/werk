@@ -269,7 +269,7 @@ test('Session drains user steers on invalid-step recovery and resets the invalid
       doStream: async () => {
         modelCalls++;
 
-        // Steer arrives during the 3rd invalid step — should drain and reset the counter.
+        // Steer arrives during the 3rd invalid step - should drain and reset the counter.
         if (modelCalls === 3) {
           session.steer('Stop calling tools and just reply');
         }

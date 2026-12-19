@@ -30,7 +30,7 @@ interface Choice {
 
 /**
  * The agent wants to move this thread to another checkout. Drawn like a question: the ask, a quiet line on where
- * and which branch, then a small menu — move, move with your uncommitted edits (only when there are any), or stay.
+ * and which branch, then a small menu: move, move with your uncommitted edits (only when there are any), or stay.
  * Edits never move unless that row is picked.
  */
 export function WorktreeProposalCard({

@@ -30,78 +30,13 @@ import {
  * its calls end.
  */
 /**
- * Bridges provider-agnostic core model call observations into the active
- * TelemetryClient (AI observability generations + model call error tracking).
+ * Forwards failed model calls to error telemetry without reading prompt/reply content or emitting AI traces.
  */
-function errorMessageOf(err: unknown): string | undefined {
-  if (err instanceof Error) return err.message;
-  if (err !== undefined) return String(err);
-
-  return undefined;
-}
-
 export function createTelemetryAiObserver(
   telemetry: TelemetryClient,
 ): AiCallObserver {
   const observer: AiCallObserver = obs => {
-    const isError = obs.status === 'error';
-    const errorMessage = errorMessageOf(obs.error);
-
-    telemetry.captureAiGeneration({
-      traceId: obs.traceId,
-      sessionId: obs.sessionId,
-      spanId: obs.spanId,
-      spanName: obs.spanName,
-      ...(obs.parentId ? {parentId: obs.parentId} : {}),
-      provider: obs.providerId,
-      model: obs.apiModel,
-      ...(obs.input ? {input: obs.input} : {}),
-      ...(obs.output ? {output: obs.output} : {}),
-      ...(obs.usage
-        ? {
-            inputTokens: obs.usage.input,
-            outputTokens: obs.usage.output,
-            ...(obs.usage.cacheRead > 0
-              ? {cacheReadTokens: obs.usage.cacheRead}
-              : {}),
-            ...(obs.usage.cacheWrite > 0
-              ? {cacheWriteTokens: obs.usage.cacheWrite}
-              : {}),
-            ...(obs.usage.cacheWrite1h
-              ? {cacheWrite1hTokens: obs.usage.cacheWrite1h}
-              : {}),
-            ...(obs.usage.reasoning
-              ? {reasoningTokens: obs.usage.reasoning}
-              : {}),
-          }
-        : {}),
-      latencySeconds: obs.latencySeconds,
-      ...(obs.timeToFirstTokenSeconds !== undefined
-        ? {timeToFirstTokenSeconds: obs.timeToFirstTokenSeconds}
-        : {}),
-      stream: obs.stream,
-      ...(obs.stopReason ? {stopReason: obs.stopReason} : {}),
-      ...(obs.httpStatus !== undefined ? {httpStatus: obs.httpStatus} : {}),
-      ...(obs.baseUrl ? {baseUrl: obs.baseUrl} : {}),
-      isError,
-      ...(errorMessage !== undefined ? {error: errorMessage} : {}),
-      ...(obs.cost
-        ? {
-            inputCostUsd:
-              obs.cost.input + obs.cost.cacheRead + obs.cost.cacheWrite,
-            outputCostUsd: obs.cost.output,
-            totalCostUsd: obs.cost.total,
-          }
-        : {}),
-      properties: {
-        feature: obs.feature,
-        status: obs.status,
-        ...(obs.agentId ? {is_subagent: true} : {}),
-        ...(obs.botId ? {is_bot: true} : {}),
-      },
-    });
-
-    if (isError && obs.error !== undefined) {
+    if (obs.status === 'error' && obs.error !== undefined) {
       telemetry.captureError(obs.error, {
         error_source: 'model_call',
         handled: true,
@@ -111,9 +46,7 @@ export function createTelemetryAiObserver(
     }
   };
 
-  // Only AI observability reads the prompt and the reply; with it off (the default) each call would still write out
-  // the whole conversation for nothing.
-  observer.wantsContent = () => telemetry.isAiObservabilityEnabled();
+  observer.wantsContent = () => false;
 
   return observer;
 }

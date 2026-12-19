@@ -23,6 +23,7 @@ import {
   MCP_OAUTH_CALLBACK_PATH,
 } from '@n8n-loop/protocol/constants';
 import {pushCapability} from '@n8n-loop/protocol/host-api/capabilities';
+import {hostErrorInfo} from '@n8n-loop/protocol/host-api/errors';
 import {
   KIT_HOST,
   PREVIEW_HTTP_PATH,
@@ -277,6 +278,7 @@ export function createHttpServer({
           {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
+            errorInfo: hostErrorInfo(err),
           },
           req,
         );

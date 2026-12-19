@@ -246,6 +246,7 @@ export function ComposerControls({
         <ModelEffortPicker
           openSignal={openModelSignal}
           models={models}
+          credentials={settings.credentials}
           defaultModelId={null}
           modelId={selected?.id ?? null}
           effort={threadId ? session.threadEffort : null}

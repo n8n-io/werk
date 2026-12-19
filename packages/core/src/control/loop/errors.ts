@@ -107,6 +107,8 @@ export interface CallTiming {
   tries?: number;
   /** Set when our own first-response timeout aborted the attempt before any part arrived. */
   firstResponseTimeoutMs?: number;
+  /** True when the model connects via a Claude or ChatGPT subscription rather than an API key. */
+  subscription?: boolean;
 }
 
 /** A model call's error, with how the call went, so the turn's error can say whether the model ever answered. */
@@ -258,7 +260,7 @@ export function turnErrorMessage(err: unknown): string {
   if (timing?.firstResponseTimeoutMs !== undefined) {
     const tries = retries > 1 ? ` (tried ${retries} times)` : '';
 
-    return `The model provider did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded — try again or switch models.`;
+    return `The model provider did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded - try again or switch models.`;
   }
 
   const chain = causes(err);
@@ -294,7 +296,12 @@ export function turnErrorMessage(err: unknown): string {
     return detail ? `${reason} (${detail})` : reason;
   }
 
-  return statusMessage(status, providerMessage(err), sentence);
+  return statusMessage(
+    status,
+    providerMessage(err),
+    sentence,
+    timing?.subscription,
+  );
 }
 
 /** What an error response from the provider means, by its status. */
@@ -302,9 +309,14 @@ function statusMessage(
   status: number,
   said: string,
   sentence: (text: string, detail?: string) => string,
+  subscription = false,
 ): string {
-  if (status === 401 || status === 403)
-    return `The provider rejected the API key (${status}). Check it in Settings.`;
+  if (status === 401 || status === 403) {
+    return subscription
+      ? `Your subscription session wasn't accepted (${status}). Reconnect your subscription in Settings → Models.`
+      : `The provider rejected the API key (${status}). Check it in Settings.`;
+  }
+
   if (status === 402 || status === 429)
     return `The provider is rate-limiting or out of credits (${status}): ${said}`;
   if (status === 408 || status === 504 || status === 522 || status === 524)

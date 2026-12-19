@@ -30,6 +30,7 @@ import {
   type ReactNode,
   type RefObject,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -44,6 +45,7 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {WithSplitMenu} from '@/features/panes';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {AgentReview} from './agent-review';
@@ -78,9 +80,11 @@ import type {GitActions} from './use-git-state';
 import type {ReviewApi} from './use-review';
 
 // The toolbar includes the gap above the first card, so a stuck file header keeps the same gap and the code
-// scrolling past it stays hidden.
-const TOOLBAR = 'h-16 pb-4';
-const BELOW_TOOLBAR = 'top-16';
+// scrolling past it stays hidden. Its height can grow when controls wrap, so we publish its measured height in a
+// CSS custom property for stuck file headers and anchor scroll margins.
+const TOOLBAR_HEIGHT_VAR = '--changes-toolbar-h';
+const BELOW_TOOLBAR = 'top-[var(--changes-toolbar-h,4rem)]';
+const SCROLL_BELOW_TOOLBAR = 'scroll-mt-[var(--changes-toolbar-h,4rem)]';
 
 // The toolbar's actions sit in one bordered group, split by hairline separators (not divide-x: a button's own
 // border-0 would cancel it): each button drops its own border and fill, and the ends round to the group's corners
@@ -200,13 +204,35 @@ export function ChangesPage({
     onToggleViewed(path);
   };
 
+  const pageRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const page = pageRef.current;
+    const toolbar = toolbarRef.current;
+    if (!page || !toolbar) return;
+
+    const sync = () => {
+      // Floor so subpixel toolbar heights never leave a 1px seam above stuck file headers.
+      const height = Math.floor(toolbar.getBoundingClientRect().height);
+      if (height > 0) page.style.setProperty(TOOLBAR_HEIGHT_VAR, `${height}px`);
+    };
+
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(toolbar);
+
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <div className="min-h-full min-w-0 overflow-x-clip text-[14px] text-ink">
+    <div
+      ref={pageRef}
+      className="min-h-full min-w-0 overflow-x-clip text-[14px] text-ink"
+    >
       <div
-        className={cn(
-          TOOLBAR,
-          'sticky top-0 z-30 @container/toolbar flex h-auto min-h-12 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 bg-surface px-4 py-1.5',
-        )}
+        ref={toolbarRef}
+        className="sticky top-0 z-30 @container/toolbar flex min-h-16 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 bg-surface px-4 pt-2 pb-4"
       >
         <ModeTabs mode={mode} onMode={openMode} />
         {scope && (scope.branchCount > 0 || scope.mode === 'branch') && (
@@ -633,7 +659,10 @@ function FileCard({
     <section
       ref={section}
       id={anchor(change.path)}
-      className="scroll-mt-16 rounded-(--radius-card) border border-hairline bg-code-bg"
+      className={cn(
+        SCROLL_BELOW_TOOLBAR,
+        'rounded-(--radius-card) border border-hairline bg-code-bg',
+      )}
     >
       {/* The backing covers the card's own top edge in the page colour, and the header draws its rounded border on
           it, so the header looks the same at rest and stuck, with code scrolling under its corners. */}
@@ -1375,7 +1404,7 @@ export function ReviewMenu({
                     setOpen(false);
                   }
 
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  if (isShortcut('submit-field', e)) {
                     e.preventDefault();
                     submit();
                   }
@@ -1384,7 +1413,7 @@ export function ReviewMenu({
 
               <div className="flex items-center justify-end gap-2 px-2 pb-2">
                 <span className="mr-auto px-1 type-caption text-muted-soft">
-                  ⌘ ↵
+                  {shortcutHint('submit-field', '↵', {spaced: true})}
                 </span>
                 <Button
                   variant="ghost"

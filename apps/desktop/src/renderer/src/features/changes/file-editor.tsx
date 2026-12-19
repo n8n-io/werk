@@ -3,12 +3,35 @@ import {useEffect, useRef, useLayoutEffect} from 'react';
 
 import {offerSelection} from '@/features/comments/offer';
 import {describeQuote} from '@/lib/comments-message';
+import {IS_MAC} from '@/lib/platform';
 
+import {type ShortcutId, shortcutChords} from '../../../../shared/shortcuts';
 import {codeEditorOptions} from './code-theme';
 import {EDITOR_OPTIONS} from './editor-options';
 import {languageFor, monaco} from './monaco';
 
 /** The read-only viewers' setup with editing on, and what an editor filling a tab needs: a cursor line, scrolling. */
+/**
+ * A shortcut from the table as a Monaco keybinding: the platform's Cmd (Ctrl elsewhere) is Monaco's CtrlCmd. Monaco
+ * matches the key by its position, so the chord must name its key by `codes`.
+ */
+function monacoKeys(id: ShortcutId): number {
+  const chord = shortcutChords(id, {mac: IS_MAC})[0];
+  const code = chord?.codes?.[0] as keyof typeof monaco.KeyCode | undefined;
+  if (!chord || !code) throw new Error(`No Monaco keys for shortcut ${id}`);
+  const mods: Record<string, number> = {
+    [IS_MAC ? 'meta' : 'ctrl']: monaco.KeyMod.CtrlCmd,
+    [IS_MAC ? 'ctrl' : 'meta']: monaco.KeyMod.WinCtrl,
+    shift: monaco.KeyMod.Shift,
+    alt: monaco.KeyMod.Alt,
+  };
+
+  return chord.mods.reduce(
+    (keys, mod) => keys | (mods[mod] ?? 0),
+    monaco.KeyCode[code],
+  );
+}
+
 const EDITING: monaco.editor.IEditorOptions = {
   ...EDITOR_OPTIONS,
   readOnly: false,
@@ -75,9 +98,7 @@ export function FileEditor({
 
     editor.current = e;
     if (focusFirst.current) e.focus();
-    e.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
-      on.current.onSave(),
-    );
+    e.addCommand(monacoKeys('save-file'), () => on.current.onSave());
 
     const sub = model.onDidChangeContent(() =>
       on.current.onChange(model.getValue()),
@@ -240,9 +261,7 @@ export function CompareEditor({
     diff.setModel({original, modified});
     diff
       .getModifiedEditor()
-      .addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
-        on.current.onSave(),
-      );
+      .addCommand(monacoKeys('save-file'), () => on.current.onSave());
 
     const sub = modified.onDidChangeContent(() =>
       on.current.onChange(modified.getValue()),

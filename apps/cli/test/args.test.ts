@@ -39,6 +39,7 @@ test('ephemeral runs cannot attach, resume or target a saved data folder', () =>
     [...flags, '--skills', '[]'],
     [...flags, '--skills-dir', 'a', '--skills-dir', 'b'],
     [...flags, '--skills-dir', 'a', '--skills', '[]', '--skills', '[]'],
+    ['-p', 'task', '--model', 'a/main', '--enable-model', 'a/child'],
     ['--mcp-config', 'run.json'],
     [...flags, '--mcp-config', 'a', '--mcp-config', 'b'],
     [...flags, '--mcp-config', ''],
@@ -49,6 +50,31 @@ test('ephemeral runs cannot attach, resume or target a saved data folder', () =>
   assert.equal(
     parseCliArgs(flags, {LOOP_DATA_DIR: '/saved'}, '/w').dataDir,
     undefined,
+  );
+});
+
+test('--enable-model requires qualified models and cannot redirect another provider to a proxy', () => {
+  const flags = ['--ephemeral', '--enable-model'];
+  const env = {LOOP_MODEL: 'gateway/a/main'};
+
+  for (const value of [
+    '',
+    'child',
+    '/child',
+    'gateway/',
+    'gateway//child',
+    'gateway/ a',
+  ])
+    assert.throws(() => parseCliArgs([...flags, value], env), /--enable-model/);
+
+  assert.throws(() => parseCliArgs([...flags, 'gateway/child'], {}), /--model/);
+  assert.throws(
+    () =>
+      parseCliArgs(
+        [...flags, 'other/child', '--base-url', 'http://localhost'],
+        env,
+      ),
+    /same provider/,
   );
 });
 

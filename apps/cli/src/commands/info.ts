@@ -228,13 +228,29 @@ async function signIn(
   }
 }
 
-/** A model by name or id, as `--model` takes it. */
-function findModel(settings: SettingsView, wanted: string): ModelSummary {
+const isSubModel = (id: string) =>
+  id.startsWith('claude-subscription/') ||
+  id.startsWith('chatgpt-subscription/');
+
+/** A model by name or id, as `--model` takes it. Prefers exact id, then API-key route when names collide. */
+export function findModel(
+  settings: SettingsView,
+  wanted: string,
+): ModelSummary {
   const lower = wanted.toLowerCase();
-  const model = settings.models.find(
+  const matches = settings.models.filter(
     m =>
-      m.id === wanted || m.modelId === wanted || m.name.toLowerCase() === lower,
+      m.id === wanted ||
+      m.modelId === wanted ||
+      `${m.providerId}/${m.modelId}` === wanted ||
+      m.name.toLowerCase() === lower,
   );
+
+  const model =
+    matches.find(m => m.id === wanted) ??
+    matches.find(m => m.id === settings.defaultModelId) ??
+    matches.find(m => !isSubModel(m.id)) ??
+    matches[0];
 
   if (!model)
     throw new Error(
@@ -305,19 +321,46 @@ export async function settings(
   }
 
   const model = current.models.find(m => m.id === current.defaultModelId);
+  const nameCounts = new Map<string, number>();
 
-  write(
-    [
-      `model           ${model ? `${model.name} (${model.id})` : 'none'}`,
-      `effort          ${model?.effort ?? '-'}`,
-      `context-limit   ${model?.contextLimit ?? model?.contextWindow ?? '-'}`,
-      `policy          ${current.policy}`,
-      `network         ${current.network}`,
-      `maxSteps        ${current.maxSteps}`,
-      `memoryAskFirst  ${current.memoryAskFirst}`,
-      `models          ${current.models.map(m => m.name).join(', ') || 'none'}`,
-    ].join('\n') + '\n',
+  for (const m of current.models) {
+    nameCounts.set(m.name, (nameCounts.get(m.name) ?? 0) + 1);
+  }
+
+  const formatModel = (m: ModelSummary) =>
+    (nameCounts.get(m.name) ?? 0) > 1 ? `${m.name} (${m.id})` : m.name;
+
+  const subs = current.credentials.filter(
+    c =>
+      c.authKind === 'claude-subscription' ||
+      c.authKind === 'chatgpt-subscription',
   );
+
+  const lines = [
+    `model           ${model ? `${model.name} (${model.id})` : 'none'}`,
+    `effort          ${model?.effort ?? '-'}`,
+    `context-limit   ${model?.contextLimit ?? model?.contextWindow ?? '-'}`,
+    `policy          ${current.policy}`,
+    `network         ${current.network}`,
+    `maxSteps        ${current.maxSteps}`,
+    `memoryAskFirst  ${current.memoryAskFirst}`,
+    `models          ${current.models.map(formatModel).join(', ') || 'none'}`,
+  ];
+
+  if (subs.length > 0) {
+    const formatted = subs.map(c => {
+      const label = c.authKind === 'claude-subscription' ? 'claude' : 'chatgpt';
+
+      const detail = [c.accountEmail, c.accountPlan].filter(Boolean).join(' ');
+      const state = c.hasKey ? 'connected' : 'unavailable on this host';
+
+      return `${label}${detail ? ` (${detail})` : ''} [${state}]`;
+    });
+
+    lines.push(`subscriptions   ${formatted.join(', ')}`);
+  }
+
+  write(lines.join('\n') + '\n');
 
   return 0;
 }

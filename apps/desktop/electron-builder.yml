@@ -83,6 +83,6 @@ appImage:
 # release files; `pnpm release:mac` uploads them.
 publish:
   provider: github
-  owner: riqwan
+  owner: n8n-io
   repo: loop-releases
   releaseType: release

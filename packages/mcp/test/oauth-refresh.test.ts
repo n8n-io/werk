@@ -32,6 +32,20 @@ async function until(check: () => boolean, ms = 5_000): Promise<void> {
   assert.fail('condition not met before timeout');
 }
 
+async function finishAuthorization(
+  authorization: URLSearchParams,
+  code: string,
+) {
+  const redirect = authorization.get('redirect_uri') ?? '';
+  assert.match(redirect, /^http:\/\/127\.0\.0\.1:\d+\/oauth\/callback$/);
+  const callback = new URL(redirect);
+  const state = authorization.get('state');
+  assert.ok(state);
+  callback.searchParams.set('state', state);
+  callback.searchParams.set('code', code);
+  assert.equal((await fetch(callback)).status, 200);
+}
+
 async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
   const oauth = await startOAuthServer(opts);
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-refresh-'));
@@ -40,6 +54,7 @@ async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
   const opened: string[] = [];
 
   const service = new McpService({
+    events: true,
     globalFile,
     auth,
     oauthBrokerUrl: null,
@@ -59,14 +74,7 @@ async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
   const [url] = opened;
   assert.ok(url);
   const authorization = new URL(url).searchParams;
-  const redirect = authorization.get('redirect_uri') ?? '';
-  assert.match(redirect, /^http:\/\/127\.0\.0\.1:\d+\/oauth\/callback$/);
-  const callback = new URL(redirect);
-  const state = authorization.get('state');
-  assert.ok(state);
-  callback.searchParams.set('state', state);
-  callback.searchParams.set('code', 'code-1');
-  assert.equal((await fetch(callback)).status, 200);
+  await finishAuthorization(authorization, 'code-1');
   await signIn;
   assert.equal(service.server('gated')?.state, 'connected');
 
@@ -86,11 +94,11 @@ async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
     );
   };
 
-  return {oauth, auth, service, base, callPing, authorization};
+  return {oauth, auth, service, base, callPing, authorization, opened};
 }
 
 test('CIMD-only sign-in uses the document URL through PKCE exchange and refresh without registering', async () => {
-  const {oauth, auth, authorization, callPing} = await setupSignedIn({
+  const {oauth, auth, authorization, callPing, service} = await setupSignedIn({
     cimdOnly: true,
     rotateRefreshTokens: true,
   });
@@ -115,10 +123,14 @@ test('CIMD-only sign-in uses the document URL through PKCE exchange and refresh 
   assert.equal(saved.client.client_id, id);
   assert.equal(saved.client.issuer, new URL(oauth.url).origin);
   assert.equal(saved.redirectUrl, authorization.get('redirect_uri'));
+  assert.equal(service.eventConnection('gated')?.events?.supported, false);
+  const pin = service.eventAccount('gated');
+  assert.ok(pin);
 
   oauth.expireAccessToken();
   assert.match((await callPing(1)).output, /pong:access-2:1/);
   assert.equal(oauth.registrations, 0);
+  assert.equal(service.eventAccount('gated'), pin);
   assert.deepEqual(oauth.refreshTokensSeen, ['refresh-1']);
 
   for (const params of oauth.tokenRequests) {
@@ -126,6 +138,49 @@ test('CIMD-only sign-in uses the document URL through PKCE exchange and refresh 
     assert.equal(params.get('resource'), oauth.url);
     assert.equal(params.has('client_secret'), false);
   }
+});
+
+test('explicit sign-in keeps the event account when the SDK refreshes without a browser', async () => {
+  const {oauth, service, opened} = await setupSignedIn({
+    rotateRefreshTokens: true,
+  });
+
+  const pin = service.eventAccount('gated');
+  assert.ok(pin);
+  oauth.expireAccessToken();
+  await service.signIn('gated');
+  assert.deepEqual(oauth.refreshTokensSeen, ['refresh-1']);
+  assert.equal(opened.length, 1);
+  assert.equal(service.server('gated')?.state, 'connected');
+  assert.equal(service.eventAccount('gated'), pin);
+});
+
+test('issuer enrichment keeps the event account until a new authorization code is exchanged', async () => {
+  const {oauth, auth, service, opened} = await setupSignedIn();
+  const key = authKey(oauth.url);
+  // A legacy sign-in with no refresh token: the SDK stamps the issuer before redirecting.
+  const saved = JSON.parse(auth.get(key) ?? '{}');
+  delete saved.grant;
+  delete saved.tokens.issuer;
+  delete saved.tokens.refresh_token;
+  auth.set(key, JSON.stringify(saved));
+  const pin = service.eventAccount('gated');
+  assert.ok(pin);
+
+  const signIn = service.signIn('gated');
+  await Promise.race([signIn, until(() => opened.length === 2)]);
+  const issuer = JSON.parse(auth.get(key) ?? '{}').tokens.issuer;
+  const pendingPin = service.eventAccount('gated');
+  const url = opened[1];
+  assert.ok(url);
+  await finishAuthorization(new URL(url).searchParams, 'code-2');
+  await signIn;
+
+  assert.equal(issuer, new URL(oauth.url).origin);
+  assert.equal(pendingPin, pin);
+  assert.equal(oauth.tokenRequests[1]?.get('code'), 'code-2');
+  assert.ok(service.eventAccount('gated'));
+  assert.notEqual(service.eventAccount('gated'), pin);
 });
 
 test('concurrent tool calls on an expired token coalesce into one refresh without rotating-token reuse revocation', async () => {

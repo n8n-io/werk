@@ -5,6 +5,8 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 import {
+  CheckIcon,
+  ChevronDownIcon,
   ClockIcon,
   Columns3Icon,
   FolderGit2Icon,
@@ -36,13 +38,19 @@ import {
 } from '@/features/composer/kept-drafts';
 import {segmentsToText} from '@/features/composer/segments';
 import {useFeatureFlag} from '@/features/feature-flags';
-import {useProjectIssues} from '@/features/issues/use-project-issues';
+import {
+  ProjectIssuesContext,
+  type SidebarIssues,
+  useProjectIssues,
+} from '@/features/issues/use-project-issues';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
 import {useRelativeTimeTick} from '@/lib/relative-time';
+import {shortcutHint} from '@/lib/shortcuts';
 import {
+  effectiveThreadGroupBy,
   setThreadGroupBy,
   type ThreadGroupBy,
   useThreadGroupBy,
@@ -76,6 +84,7 @@ import {
   SidebarScroll,
   SidebarTop,
 } from './sidebar-parts';
+import {PlainStatusGroupedList} from './status-grouped-tree';
 import {ThreadGroupItems} from './thread-group-items';
 import {groupContains, groupPlaceThreads} from './thread-groups';
 import {ThreadListRow} from './thread-list-row';
@@ -86,7 +95,7 @@ import {
   useWorktreeStatus,
 } from './use-worktree-status';
 
-const NEW_THREAD_KEY = navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N';
+const NEW_THREAD_KEY = shortcutHint('new-thread');
 
 /** New thread, beside its list's caption; lit while the new thread view is open. */
 function NewThreadAction({
@@ -120,22 +129,28 @@ function NewThreadAction({
   );
 }
 
-const GROUP_LABEL: Record<ThreadGroupBy, string> = {
-  place: 'Worktree',
-  status: 'Status',
-  pr: 'PR',
-};
+function groupLabel(value: ThreadGroupBy, isGit: boolean): string {
+  if (value === 'status') return 'Status';
+  if (value === 'pr') return 'PR';
 
-/** Groups the Threads list by worktree, issue status (when an issue tracker is connected), or PR status. */
+  return isGit ? 'Worktree' : 'Threads';
+}
+
+/**
+ * Groups the Threads list:
+ * - Git workspaces: Worktree (default), Issue status (when connected), PR status.
+ * - Non-git workspaces: Threads (default), Issue status (when connected).
+ */
 function GroupByAction({
   value,
+  isGit,
   issuesConnected,
 }: {
   value: ThreadGroupBy;
+  isGit: boolean;
   issuesConnected: boolean;
 }): ReactNode {
-  const effective: ThreadGroupBy =
-    value === 'status' && !issuesConnected ? 'place' : value;
+  const effective = effectiveThreadGroupBy(value, {isGit, issuesConnected});
 
   return (
     <DropdownMenu>
@@ -145,35 +160,40 @@ function GroupByAction({
             type="button"
             aria-label="Group threads"
             title="Group threads"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-control) border border-hairline-soft bg-surface-raised/60 px-1.5 text-[11px] font-medium text-muted-ink transition-colors hover:border-hairline hover:bg-hover hover:text-ink"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors duration-(--duration-fast) hover:bg-hairline-soft hover:text-ink"
           />
         }
       >
         <Rows3Icon size={11} className="text-muted-soft" />
-        <span>{GROUP_LABEL[effective]}</span>
-        <span className="text-[9px] text-muted-soft">▾</span>
+        <span>{groupLabel(effective, isGit)}</span>
+        <ChevronDownIcon size={10} className="text-muted-soft" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-44">
+        <div className="px-2 py-1 type-caption font-medium tracking-wide text-muted-soft uppercase">
+          Group by
+        </div>
         <DropdownMenuItem onClick={() => setThreadGroupBy('place')}>
-          <span className="flex-1">Worktree</span>
+          <span className="flex-1">{isGit ? 'Worktree' : 'Threads'}</span>
           {effective === 'place' && (
-            <span className="text-[11px] text-muted-soft">✓</span>
+            <CheckIcon size={12} className="text-muted-soft" />
           )}
         </DropdownMenuItem>
         {issuesConnected && (
           <DropdownMenuItem onClick={() => setThreadGroupBy('status')}>
             <span className="flex-1">Issue status</span>
             {effective === 'status' && (
-              <span className="text-[11px] text-muted-soft">✓</span>
+              <CheckIcon size={12} className="text-muted-soft" />
             )}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onClick={() => setThreadGroupBy('pr')}>
-          <span className="flex-1">PR status</span>
-          {effective === 'pr' && (
-            <span className="text-[11px] text-muted-soft">✓</span>
-          )}
-        </DropdownMenuItem>
+        {isGit && (
+          <DropdownMenuItem onClick={() => setThreadGroupBy('pr')}>
+            <span className="flex-1">PR status</span>
+            {effective === 'pr' && (
+              <CheckIcon size={12} className="text-muted-soft" />
+            )}
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -360,19 +380,34 @@ export const ProjectColumn = memo(function ProjectColumn({
 
   const showMachineSwitch = !plain && cloudOn && switchable;
 
+  const isGit = canCreateWorktree || hasWorktreesOnSide;
+
   // The same read as the places' issues (shared, so not asked for twice): whether Linear is connected on this machine.
   const issues = useProjectIssues(
     project.id,
     activePlacement,
     threads,
-    !plain && (activePlacement === 'local' || project.cloud?.state === 'ready'),
+    activePlacement === 'local' || project.cloud?.state === 'ready',
+  );
+
+  const plainSidebarIssues = useMemo<SidebarIssues>(
+    () => ({
+      local: activePlacement === 'local' ? issues : null,
+      cloud: activePlacement === 'cloud' ? issues : null,
+      worktrees: {},
+    }),
+    [activePlacement, issues],
   );
 
   const groupBy = useThreadGroupBy();
   const issuesConnected = issues?.connected === true;
-  // Offered on any git project (for Worktree / PR status) and whenever an issue tracker is connected.
-  const showGroupBy =
-    !plain && (issuesConnected || hasWorktreesOnSide || canCreateWorktree);
+  const effectiveGroupBy = effectiveThreadGroupBy(groupBy, {
+    isGit,
+    issuesConnected,
+  });
+
+  // Offered on git workspaces (Worktree / PR status / Issue status) and on non-git workspaces when an issue tracker is connected (Threads / Issue status).
+  const showGroupBy = isGit || issuesConnected;
 
   const showToolbar =
     showMachineSwitch || canCreateWorktree || canManageWorktrees || showGroupBy;
@@ -483,10 +518,11 @@ export const ProjectColumn = memo(function ProjectColumn({
                 Threads
               </span>
             )}
-            <span className="flex items-center gap-px">
+            <span className="flex items-center gap-0.5">
               {showGroupBy && (
                 <GroupByAction
                   value={groupBy}
+                  isGit={isGit}
                   issuesConnected={issuesConnected}
                 />
               )}
@@ -546,53 +582,70 @@ export const ProjectColumn = memo(function ProjectColumn({
             onOpenCloudSettings={onOpenCloudSettings}
           />
         ) : (
-          <>
-            {/* A new thread being shaped, above the threads already started. */}
-            <ul className="flex flex-col gap-px empty:hidden">
-              <DraftItem
+          <ProjectIssuesContext.Provider value={plainSidebarIssues}>
+            {effectiveGroupBy === 'status' ? (
+              <PlainStatusGroupedList
                 project={project}
-                place="local"
-                active={drafting && !workspace.activeDraftParentId}
-                onOpen={onOpenThread}
+                placement={activePlacement}
+                threads={own}
+                activeThreadId={workspace.activeThreadId}
+                drafting={drafting}
+                draftParentId={workspace.activeDraftParentId ?? null}
+                issues={issues}
+                onOpenThread={onOpenThread}
               />
-            </ul>
-            {own.length === 0 && !hasLocalDraft && (
-              <p className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft">
-                <span>No threads yet ·</span>
-                <button
-                  type="button"
-                  onClick={newThread}
-                  className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors duration-(--duration-fast) hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
-                >
-                  New thread
-                </button>
-              </p>
+            ) : (
+              <>
+                {/* A new thread being shaped, above the threads already started. */}
+                <ul className="flex flex-col gap-px empty:hidden">
+                  <DraftItem
+                    project={project}
+                    place="local"
+                    active={drafting && !workspace.activeDraftParentId}
+                    onOpen={onOpenThread}
+                  />
+                </ul>
+                {own.length === 0 && !hasLocalDraft && (
+                  <p className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft">
+                    <span>No threads yet ·</span>
+                    <button
+                      type="button"
+                      onClick={newThread}
+                      className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors duration-(--duration-fast) hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
+                    >
+                      New thread
+                    </button>
+                  </p>
+                )}
+                {plainGroups.length > 0 && (
+                  <ul ref={list} className="flex flex-col gap-px">
+                    <ThreadGroupItems
+                      project={project}
+                      groups={shownGroups}
+                      activeThreadId={workspace.activeThreadId}
+                      draftParentId={
+                        drafting
+                          ? (workspace.activeDraftParentId ?? null)
+                          : null
+                      }
+                      onOpenThread={onOpenThread}
+                    />
+                  </ul>
+                )}
+                {plainGroups.length > LIMIT && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAll(v => !v)}
+                    className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-body-strong"
+                  >
+                    {showAll
+                      ? 'Show fewer'
+                      : `Show ${plainGroups.length - shownGroups.length} more`}
+                  </button>
+                )}
+              </>
             )}
-          </>
-        )}
-        {plain && plainGroups.length > 0 && (
-          <ul ref={list} className="flex flex-col gap-px">
-            <ThreadGroupItems
-              project={project}
-              groups={shownGroups}
-              activeThreadId={workspace.activeThreadId}
-              draftParentId={
-                drafting ? (workspace.activeDraftParentId ?? null) : null
-              }
-              onOpenThread={onOpenThread}
-            />
-          </ul>
-        )}
-        {plain && plainGroups.length > LIMIT && (
-          <button
-            type="button"
-            onClick={() => setShowAll(v => !v)}
-            className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-body-strong"
-          >
-            {showAll
-              ? 'Show fewer'
-              : `Show ${plainGroups.length - shownGroups.length} more`}
-          </button>
+          </ProjectIssuesContext.Provider>
         )}
       </SidebarScroll>
       {footer}

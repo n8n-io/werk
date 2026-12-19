@@ -119,7 +119,7 @@ function repairJsonSyntax(text: string): string {
         continue;
       }
 
-      // Invalid escape (e.g. `\s` or `\'` in a regex) — escape the backslash itself.
+      // Invalid escape (e.g. `\s` or `\'` in a regex) - escape the backslash itself.
       out += '\\\\';
       continue;
     }

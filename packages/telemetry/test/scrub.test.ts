@@ -113,6 +113,39 @@ describe('telemetry scrubbing', () => {
     assert.equal('apiKey' in (stacktrace.frames[0] ?? {}), false);
   });
 
+  it('redacts email addresses in strings and errors', () => {
+    assert.equal(
+      scrubString('Auth failed for alice.smith+test@example.com on login'),
+      'Auth failed for <email> on login',
+    );
+
+    const safe = scrubError(new Error('Invalid token for bob@company.co.uk'));
+    assert.equal(safe.message, 'Invalid token for <email>');
+  });
+
+  it('drops PII, person-property, and GeoIP keys', () => {
+    const result = scrubProperties({
+      provider: 'google',
+      email: 'alice@example.com',
+      name: 'Alice Smith',
+      username: 'alice',
+      phone: '+1-555-0100',
+      ip: '203.0.113.1',
+      ip_address: '203.0.113.2',
+      $ip: '203.0.113.3',
+      $set: {email: 'alice@example.com'},
+      $set_once: {name: 'Alice'},
+      $geoip_country_code: 'DE',
+      $geoip_city_name: 'Berlin',
+      tool_name: 'read_file',
+    });
+
+    assert.deepEqual(result, {
+      provider: 'google',
+      tool_name: 'read_file',
+    });
+  });
+
   it('handles circular references safely without throwing', () => {
     const circular: Record<string, unknown> = {
       note: 'at /Users/alice/app.ts',

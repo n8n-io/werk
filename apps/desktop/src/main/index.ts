@@ -22,7 +22,7 @@ import {
   threadAttachmentsDir,
 } from '@n8n-loop/host/desktop';
 import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
-import {app, BrowserWindow, dialog, ipcMain} from 'electron';
+import {app, BrowserWindow, dialog, ipcMain, powerMonitor} from 'electron';
 
 import {
   HOST_PORT_REQUEST,
@@ -266,8 +266,6 @@ const runtime = new HostRuntime({
       ...(signedIn?.accountId && {
         account: {
           id: signedIn.accountId,
-          email: signedIn.email,
-          name: signedIn.name,
         },
       }),
     };
@@ -352,10 +350,7 @@ function bootApp(): void {
       },
       onSignedIn: async session => {
         const telemetry = getMainTelemetry();
-        telemetry.identify(session.accountId, {
-          email: session.email,
-          name: session.name,
-        });
+        telemetry.identify(session.accountId);
 
         telemetry.track('cloud_signed_in', {
           provider: 'google',
@@ -501,6 +496,7 @@ app.whenReady().then(async () => {
   // The window first, so Chromium loads and parses the renderer while the host reads its files. The host is built in
   // the same tick, before any IPC call from the page can arrive.
   window.onFocusChange = focused => runtime.windowFocus(focused);
+  powerMonitor.on('resume', () => runtime.resume());
 
   // The page asks for its port when its preload runs, on every load; only the app's own window may have one.
   ipcMain.on(HOST_PORT_REQUEST, e => {
@@ -515,10 +511,7 @@ app.whenReady().then(async () => {
   const telemetry = getMainTelemetry();
 
   if (signedIn?.accountId) {
-    telemetry.identify(signedIn.accountId, {
-      email: signedIn.email,
-      name: signedIn.name,
-    });
+    telemetry.identify(signedIn.accountId);
   }
 
   telemetry.setSuperProperties({

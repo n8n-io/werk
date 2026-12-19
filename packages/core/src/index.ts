@@ -70,10 +70,39 @@ export {
   findApiKey,
   type ModelConfig,
   type ModelKeys,
+  type ModelSubscription,
+  markSubscriptionModel,
   modelFastMode,
   modelFromSpec,
   modelInputs,
+  SUBSCRIPTION_CAPABILITIES,
+  type SubscriptionCapabilities,
+  subscriptionKindOf,
 } from './intelligence/models/model-config.ts';
+export {
+  type ChatGptOAuth,
+  chatGptOAuthSchema,
+  chatgptRefresh,
+  chatgptSignIn,
+  createChatGptFetch,
+  discoverChatGptSubscriptionModels,
+  parseChatGptOAuth,
+} from './intelligence/models/subscriptions/chatgpt-oauth.ts';
+export {
+  type ClaudeCliAuth,
+  ClaudeCliError,
+  type ClaudePickerModel,
+  claudeChildEnv,
+  claudeCliAuthSchema,
+  claudeCliRefresh,
+  claudeInvocation,
+  claudePickerModels,
+  claudeSignIn,
+  createClaudeCodeFetch,
+  discoverClaudeSubscriptionModels,
+  parseClaudeCliAuth,
+  resolveClaudeCli,
+} from './intelligence/models/subscriptions/claude-cli.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
   cleanCommitMessage,

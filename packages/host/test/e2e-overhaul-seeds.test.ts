@@ -429,7 +429,7 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
         assert.equal(threads1.length, 120);
         assert.equal(threads2.length, 120);
 
-        // Mutate threads1 in place — cached copy must stay intact!
+        // Mutate threads1 in place - cached copy must stay intact!
         threads1.length = 0;
         const threads3 = await remote.workspace.load('threads');
         assert.equal(

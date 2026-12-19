@@ -2,11 +2,11 @@
  * Three-note chimes in a shared harp-in-a-wide-room voice, so each outcome is told apart by ear while sounding like
  * the same app. Synthesized with Web Audio, so there's no sound file to ship.
  *
- * - `thread`: positive finish — quick upward sweep on an open D-A-E chord.
- * - `error`: negative finish (failed, stuck in a loop / step limit, context full) — slower descending three-note sigh
+ * - `thread`: positive finish: quick upward sweep on an open D-A-E chord.
+ * - `error`: negative finish (failed, stuck in a loop / step limit, context full): slower descending three-note sigh
  *   on a darker minor figure (F, D, Bb) with a warmer tone.
- * - `bot`: playful, bouncy three-note arch (A, E, A) — start note, hop up, back to start.
- * - `bot-error`: bot negative finish (F, C, D) — drops a fourth and settles onto a D minor 7th feel.
+ * - `bot`: playful, bouncy three-note arch (A, E, A): start note, hop up, back to start.
+ * - `bot-error`: bot negative finish (F, C, D): drops a fourth and settles onto a D minor 7th feel.
  */
 
 /** What finished: a project thread or a bot, positively or with an error / stuck turn. */

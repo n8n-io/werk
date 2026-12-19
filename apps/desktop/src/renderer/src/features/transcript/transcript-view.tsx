@@ -43,9 +43,10 @@ import {parseGitErrorFixPrompt} from '@/features/changes/git-error-summary';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
-import {totalCost} from '@/lib/cost';
+import {costLabel, totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {scrollBehavior, flash} from '@/lib/motion';
+import {parsePageCommentsMessage} from '@/lib/page-comments-message';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
@@ -86,10 +87,12 @@ import {jobIndex, JobIndexContext, sameJobIndex} from './job-refs';
 import {KeyErrorCard} from './key-error-card';
 import {type KeyFix, KeyFixContext} from './key-fix';
 import {LiveProposals, liveProposalIds} from './live-proposals';
+import {McpUpdate} from './mcp-update';
 import {MemoryChip, MemoryDivider} from './memory-chips';
 import {MemoryMarks} from './memory-marks';
 import {type MemoryItem, memorySummary} from './memory-summary';
 import {learnedByTurn} from './memory-turns';
+import {PageCommentsRequestCard} from './page-comments-request';
 import {parseBoardStageMessage} from './parse-board-stage-message';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
@@ -2044,9 +2047,17 @@ function GroupedItemBody({
       }
 
       const comments = parseCommentsMessage(item.text);
-      const review = comments ? null : parseReviewMessage(item.text);
+      const pageComments = comments
+        ? null
+        : parsePageCommentsMessage(item.text);
+
+      const review =
+        comments || pageComments ? null : parseReviewMessage(item.text);
+
       const gitError =
-        comments || review ? null : parseGitErrorFixPrompt(item.text);
+        comments || pageComments || review
+          ? null
+          : parseGitErrorFixPrompt(item.text);
 
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
       const resolve = item.intent?.kind === 'resolve' ? item.intent : null;
@@ -2087,6 +2098,8 @@ function GroupedItemBody({
               text={item.text}
               replyLabel={botName ? `${botName}’s reply` : undefined}
             />
+          ) : pageComments ? (
+            <PageCommentsRequestCard message={pageComments} text={item.text} />
           ) : review ? (
             <ReviewMessageCard review={review} />
           ) : gitError ? (
@@ -2225,6 +2238,8 @@ function GroupedItemBody({
         );
       if (item.safety)
         return <SafetyNotice kind={item.safety.kind} text={item.text} />;
+      if (item.mcpUpdate)
+        return <McpUpdate update={item.mcpUpdate} text={item.text} />;
 
       if (item.tone === 'info') {
         const row = (
@@ -2503,7 +2518,7 @@ function WorkedGroup({
               className="dark:opacity-70"
               onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
             >
-              Cost of this message
+              {costLabel(item.steps, 'Cost of this message')}
             </CostTag>
           )}
         </span>
@@ -2577,7 +2592,7 @@ function BotWork({
                 className="dark:opacity-70"
                 onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
               >
-                Cost of this message
+                {costLabel(item.steps, 'Cost of this message')}
               </CostTag>
             )}
           </span>

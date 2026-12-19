@@ -514,7 +514,7 @@ export function pageTools({
       );
     else if (images.length > 0)
       lines.push(
-        'It was loaded and checked: no errors. Inspect the attached screenshot(s) to make sure the layout, theme, proportions and copy look like the real app — if anything looks off, clipped or fake, fix it and call show_page again with the same group.',
+        'It was loaded and checked: no errors. Inspect the attached screenshot(s) to make sure the layout, theme, proportions and copy look like the real app - if anything looks off, clipped or fake, fix it and call show_page again with the same group.',
       );
     else
       lines.push(

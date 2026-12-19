@@ -53,7 +53,7 @@ export interface SyncManifest {
   tombstones?: Record<string, Record<string, number>>;
 }
 
-/** Portable workspace metadata (records, documents, logs — no thread histories or blobs). */
+/** Portable workspace metadata (records, documents, logs - no thread histories or blobs). */
 export interface SyncMeta {
   version: 1;
   collections: Record<string, unknown[]>;
@@ -123,7 +123,47 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * filling missing or empty keys without overwriting non-empty target secrets.
  * Returns `null` when nothing changed.
  */
-function mergeAuthJson(
+function parseChatGptOAuthBlob(
+  raw: string,
+): {accountId: string; expires: number} | undefined {
+  if (!raw.startsWith('{')) return undefined;
+
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+
+    if (
+      parsed.type === 'chatgpt_oauth' &&
+      typeof parsed.access === 'string' &&
+      typeof parsed.refresh === 'string' &&
+      typeof parsed.accountId === 'string' &&
+      typeof parsed.expires === 'number' &&
+      Number.isFinite(parsed.expires)
+    ) {
+      return {accountId: parsed.accountId, expires: parsed.expires};
+    }
+  } catch {
+    // Plain API key or encrypted string.
+  }
+
+  return undefined;
+}
+
+function isNewerChatGptOAuth(
+  existingRaw: string,
+  incomingRaw: string,
+): boolean {
+  const existing = parseChatGptOAuthBlob(existingRaw);
+  const incoming = parseChatGptOAuthBlob(incomingRaw);
+
+  return Boolean(
+    existing &&
+    incoming &&
+    existing.accountId === incoming.accountId &&
+    incoming.expires > existing.expires,
+  );
+}
+
+export function mergeAuthJson(
   existingText: string,
   incomingText: string,
 ): string | null {
@@ -162,7 +202,11 @@ function mergeAuthJson(
       if (typeof v !== 'string' || v.length === 0) continue;
       const prev = existingMap[k];
 
-      if (typeof prev !== 'string' || prev.length === 0) {
+      if (
+        typeof prev !== 'string' ||
+        prev.length === 0 ||
+        (field === 'credentials' && isNewerChatGptOAuth(prev, v))
+      ) {
         existingMap[k] = v;
         fieldChanged = true;
       }

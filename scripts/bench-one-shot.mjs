@@ -1,4 +1,4 @@
-// pnpm bench:cli [trials] [micro|cold] — see docs/cli-ci-contract.md.
+// pnpm bench:cli [trials] [micro|cold] - see docs/cli-ci-contract.md.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -26,7 +26,13 @@ const repo = fileURLToPath(new URL('../', import.meta.url));
 const lines = Array.from({length: 10}, (_, i) => `fixture line ${i + 1}`);
 const reads = lines.map((_, i) => ({
   tools: [
-    {name: 'read_file', args: {path: 'input.txt', offset: i + 1, limit: 1}},
+    {
+      name: 'run_script',
+      args: {
+        title: `read line ${i + 1}`,
+        code: `return await fs.read('input.txt', {offset: ${i + 1}, limit: 1});`,
+      },
+    },
   ],
 }));
 
@@ -44,8 +50,13 @@ const reviewSteps = [
   {
     expect: 'update-confirmed',
     tools: [
-      {name: 'read_file', args: {path: 'apps/cli/package.json'}},
-      {name: 'search', args: {path: 'apps/cli/src', pattern: 'cli.result'}},
+      {
+        name: 'run_script',
+        args: {
+          title: 'read package.json and search cli.result',
+          code: "return await Promise.all([fs.read('apps/cli/package.json'), fs.search('cli.result', 'apps/cli/src')]);",
+        },
+      },
     ],
   },
 ];
@@ -344,7 +355,7 @@ try {
 }
 
 function summarize(values) {
-  if (!values.length) return '—';
+  if (!values.length) return '-';
   values.sort((a, b) => a - b);
   const mid = Math.floor(values.length / 2);
   const median =

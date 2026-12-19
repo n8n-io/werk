@@ -47,10 +47,6 @@ const DRAFT_ID = 'draft';
 /** As wide as Loop's other comment boxes. */
 const POPOVER_WIDTH = 360;
 
-/** What a new comment is pinned on, quoted above its text: the element's text, or its tag when it has none. */
-const draftQuote = (a: CommentAnchor) =>
-  a.kind === 'element' ? a.text || `<${a.tag}>` : undefined;
-
 /** How far the popover's top sits above its pin's tip. */
 const POPOVER_LIFT = 36;
 
@@ -62,14 +58,21 @@ function placePopover(
   pin: {left: number; top: number},
   box: {width: number; height: number},
 ): {style: CSSProperties; origin: string} {
-  const right = pin.left + 22 + POPOVER_WIDTH <= box.width + 120;
+  const pad = 8;
+  const width = Math.min(POPOVER_WIDTH, Math.max(240, box.width - pad * 2));
+  const right = pin.left + 22 + width <= box.width - pad;
+  const rawLeft = right ? pin.left + 22 : pin.left - width - 12;
+  const left = Math.min(
+    Math.max(pad, box.width - width - pad),
+    Math.max(pad, rawLeft),
+  );
   const up = pin.top > box.height / 2;
   const style: CSSProperties = {
-    left: right ? pin.left + 22 : pin.left - POPOVER_WIDTH - 12,
-    width: POPOVER_WIDTH,
+    left,
+    width,
     ...(up
-      ? {bottom: Math.max(0, box.height - pin.top - 8)}
-      : {top: Math.max(0, pin.top - POPOVER_LIFT)}),
+      ? {bottom: Math.max(pad, box.height - pin.top - 8)}
+      : {top: Math.max(pad, pin.top - POPOVER_LIFT)}),
   };
 
   return {
@@ -118,6 +121,7 @@ export function CommentLayer({
   width,
   height,
   commenting,
+  showResolved = false,
   threads,
   draft,
   activeId,
@@ -137,6 +141,7 @@ export function CommentLayer({
   width: number;
   height: number;
   commenting: boolean;
+  showResolved?: boolean;
   threads: CommentThread[];
   /** Where the new comment goes, while it's written. */
   draft: CommentAnchor | null;
@@ -241,6 +246,8 @@ export function CommentLayer({
   return (
     <div ref={root} className="pointer-events-none absolute inset-0 z-20">
       {threads.map(t => {
+        if (t.status === 'resolved' && !showResolved && activeId !== t.id)
+          return null;
         const pos = at(t.id);
         if (!pos) return null;
 
@@ -309,7 +316,6 @@ export function CommentLayer({
           ) : (
             <Composer
               isNew
-              quote={draft ? draftQuote(draft) : undefined}
               onSubmit={(text, now) => {
                 collapse();
                 onAdd(text, now);

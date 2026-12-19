@@ -87,8 +87,8 @@ export class ToolRunner {
 
   /**
    * Runs a model reply's calls, adding each result to `pending` (and checkpointing) as it comes in. Consecutive calls to
-   * tools that allow it run at the same time—stopping before any call whose target file path overlaps a write in the
-   * current batch—while the rest run one by one so approvals and conflicting writes stay ordered.
+   * tools that allow it run at the same time - stopping before any call whose target file path overlaps a write in the
+   * current batch - while the rest run one by one so approvals and conflicting writes stay ordered.
    */
   async runTools(
     calls: PendingCall[],
@@ -301,6 +301,7 @@ export class ToolRunner {
       type: 'tool.started',
       callId: toolCallId,
       tool: shown?.tool ?? toolName,
+      at: Date.now(),
       input: shown ? shown.input : call.input,
     });
 

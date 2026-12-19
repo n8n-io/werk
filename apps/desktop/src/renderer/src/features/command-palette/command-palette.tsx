@@ -21,6 +21,7 @@ import {
   CommandSearch,
 } from '@/components/ui/command';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
+import {keyHint} from '@/lib/shortcut-labels';
 
 /** One row of the palette. Give `items` instead of `run` to open a nested list (e.g. the model picker). */
 export interface PaletteCommand {
@@ -565,7 +566,14 @@ export function CommandPalette({
             ...(shown[active]?.expand && !shown[active]?.items
               ? [['tab', 'Expand'] as [string, string]]
               : []),
-            ...(stack.length ? [['⇧ tab', 'Back'] as [string, string]] : []),
+            ...(stack.length
+              ? [
+                  [keyHint('tab', ['shift'], {spaced: true}), 'Back'] as [
+                    string,
+                    string,
+                  ],
+                ]
+              : []),
             ['esc', stack.length ? 'Back' : 'Close'],
           ]}
         />

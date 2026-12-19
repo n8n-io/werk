@@ -16,8 +16,9 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+import {checkReleaseAvailable, resolveVersion} from './release-version.mjs';
+
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-const releasesRepo = 'riqwan/loop-releases';
 const notaryProfile = process.env.APPLE_KEYCHAIN_PROFILE || 'rokura-notary';
 
 const args = process.argv.slice(2);
@@ -127,27 +128,12 @@ const runParallel = (label, cmd, cmdArgs, {cwd = repoRoot, env = {}} = {}) =>
     });
   });
 
-const nextVersion = (current, kind) => {
-  const [major, minor, patch] = current.split('.').map(Number);
-
-  if (kind === 'major') return `${major + 1}.0.0`;
-  if (kind === 'minor') return `${major}.${minor + 1}.0`;
-  if (kind === 'patch') return `${major}.${minor}.${patch + 1}`;
-
-  return kind;
-};
-
 // Resolve target version once from apps/desktop/package.json so cloud and Mac share it.
 const desktopPkgPath = join(repoRoot, 'apps/desktop/package.json');
 const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, 'utf8'));
 const previousVersion = desktopPkg.version;
 const bump = positional[0] ?? (cloudOnly ? previousVersion : 'patch');
-const version = nextVersion(previousVersion, bump);
-
-if (!/^\d+\.\d+\.\d+$/.test(version)) {
-  console.error(`Not a version or bump: ${bump}`);
-  process.exit(1);
-}
+const version = resolveVersion(previousVersion, bump);
 
 // Preflight everything up front so a missing credential on either side never leaves the other half-released.
 if (runMac) {
@@ -167,15 +153,7 @@ if (runMac) {
     process.exit(1);
   }
 
-  if (!works('gh', ['auth', 'status'])) {
-    console.error('The GitHub CLI is not signed in. Run once: gh auth login');
-    process.exit(1);
-  }
-
-  if (works('gh', ['release', 'view', `v${version}`, '--repo', releasesRepo])) {
-    console.error(`v${version} is already released. Pick a higher version.`);
-    process.exit(1);
-  }
+  checkReleaseAvailable(version);
 }
 
 console.log(
@@ -183,10 +161,7 @@ console.log(
     `(${[runCloud && 'cloud', runMac && 'mac'].filter(Boolean).join(' + ')})`,
 );
 
-const cloudBaseArgs = [
-  join(repoRoot, 'apps/server/scripts/release-cloud.mjs'),
-  version,
-];
+const cloudBaseArgs = [join(repoRoot, 'scripts/release-cloud.mjs'), version];
 
 if (target) cloudBaseArgs.push(`--target=${target}`);
 if (noInfraPr) cloudBaseArgs.push('--no-infra-pr');
@@ -222,7 +197,7 @@ if (runCloud && runMac) {
     runParallel(
       'mac',
       process.execPath,
-      [join(repoRoot, 'apps/desktop/scripts/release-mac.mjs'), version],
+      [join(repoRoot, 'scripts/release-mac.mjs'), version],
       {
         cwd: join(repoRoot, 'apps/desktop'),
         env: {LOOP_PREVIOUS_VERSION: previousVersion},
@@ -247,7 +222,7 @@ if (runCloud && runMac) {
 } else if (runMac) {
   run(
     process.execPath,
-    [join(repoRoot, 'apps/desktop/scripts/release-mac.mjs'), version],
+    [join(repoRoot, 'scripts/release-mac.mjs'), version],
     join(repoRoot, 'apps/desktop'),
   );
 }

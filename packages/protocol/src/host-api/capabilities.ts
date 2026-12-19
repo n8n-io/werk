@@ -91,6 +91,8 @@ const LOCAL_ONLY_INVOKES = [
   'accountStorageUsage',
   'accountOptimizeStorage',
   'syncGhToken',
+  'signInSubscription',
+  'cancelSubscriptionSignIn',
   'voiceMicStatus',
   'voiceRequestMicPermission',
 ] as const satisfies readonly InvokeName[];

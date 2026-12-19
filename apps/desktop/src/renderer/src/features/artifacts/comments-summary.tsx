@@ -5,12 +5,18 @@ import {
 } from '@n8n-loop/protocol/host-api/comments';
 import {cn} from 'cn';
 import {
+  ChevronDownIcon,
   ClockIcon,
+  EyeIcon,
+  EyeOffIcon,
   LoaderCircleIcon,
   MessageSquareIcon,
+  MessageSquarePlusIcon,
   SendIcon,
 } from 'lucide-react';
 import {Fragment, type ReactNode, useState} from 'react';
+
+import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 
 import {AGENT_NAME} from './comment-store';
 import {StateTag} from './comment-thread';
@@ -30,24 +36,22 @@ const matches = (t: CommentThread, filter: Filter) =>
 const plural = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
 
-function Segmented<T extends string>({
-  label,
+function FilterTabs({
   value,
-  options,
+  openCount,
   onChange,
 }: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (v: T) => void;
+  value: Filter;
+  openCount: number;
+  onChange: (v: Filter) => void;
 }) {
   return (
     <div
       role="radiogroup"
-      aria-label={label}
-      className="inline-flex gap-0.5 rounded-full border border-hairline p-0.5"
+      aria-label="Which comments"
+      className="inline-flex items-center gap-0.5"
     >
-      {options.map(([v, text]) => (
+      {FILTERS.map(([v, text]) => (
         <button
           key={v}
           type="button"
@@ -55,24 +59,39 @@ function Segmented<T extends string>({
           aria-checked={value === v}
           onClick={() => onChange(v)}
           className={cn(
-            'h-6 shrink-0 rounded-full px-2.5 type-caption whitespace-nowrap transition-colors',
+            'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-sm) px-2 type-caption whitespace-nowrap transition-colors',
             value === v
               ? 'bg-selected font-medium text-ink'
-              : 'text-muted-ink hover:text-ink',
+              : 'text-muted-ink hover:bg-floor-hover hover:text-ink',
           )}
         >
-          {text}
+          <span>{text}</span>
+          {v === 'open' && openCount > 0 && (
+            <span className="text-muted-soft tabular-nums">{openCount}</span>
+          )}
         </button>
       ))}
     </div>
   );
 }
 
+/** Short, human-readable label for where a comment is pinned, without raw HTML tag noise. */
+function targetSummary(t: CommentThread): string {
+  if (t.anchor.kind === 'element') {
+    const clean = t.anchor.text.replace(/\s+/g, ' ').trim();
+    if (clean) return clean;
+  }
+
+  return anchorLabel(t.anchor);
+}
+
 /**
- * The comments of a page beside it, always in view: unsent ones first, then the rest in the order of their pins
- * down the page, then the ones whose element this version no longer has.
+ * Dropdown of the comments on a page, opened from the toolbar next to Comment: unsent ones first, then the rest in
+ * the order of their pins down the page, then the ones whose element this version no longer has.
  */
-export function CommentsPanel({
+export function CommentsMenu({
+  commenting,
+  onToggleCommenting,
   threads,
   places,
   version,
@@ -80,7 +99,13 @@ export function CommentsPanel({
   progress,
   detail,
   onActive,
+  showResolved = false,
+  onToggleShowResolved,
+  onSendOne,
+  onSendAll,
 }: {
+  commenting: boolean;
+  onToggleCommenting: () => void;
   threads: CommentThread[];
   places: Map<string, Place>;
   version: number;
@@ -89,8 +114,18 @@ export function CommentsPanel({
   /** The open thread, shown here when its pin has no place on the page. */
   detail?: ReactNode;
   onActive: (id: string) => void;
+  showResolved?: boolean;
+  onToggleShowResolved?: () => void;
+  onSendOne?: (t: CommentThread) => void;
+  onSendAll?: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>('open');
+  const openCount = threads.filter(t => t.status === 'open').length;
+  const resolvedCount = threads.filter(
+    t => t.status === 'resolved' && places.get(t.id)?.found !== false,
+  ).length;
+
   const shown = threads.filter(t => matches(t, filter));
   const found = (t: CommentThread) => places.get(t.id)?.found !== false;
   const here = shown
@@ -100,98 +135,199 @@ export function CommentsPanel({
   const unsent = here.filter(t => t.status === 'open' && isUnsent(t));
   const groups: [string | null, CommentThread[]][] = [
     ['Unsent', unsent],
-    [unsent.length ? 'Others' : null, here.filter(t => !unsent.includes(t))],
+    [unsent.length ? 'Sent' : null, here.filter(t => !unsent.includes(t))],
     ['Not on this version', shown.filter(t => !found(t))],
   ];
 
   const row = (t: CommentThread) => {
     const replies = t.messages.length - 1;
+    const canSend = t.status === 'open' && isUnsent(t) && !!onSendOne;
 
     return (
-      <button
+      <div
         key={t.id}
-        type="button"
-        onClick={() => onActive(t.id)}
         className={cn(
-          'flex w-full cursor-pointer gap-2.5 rounded-[10px] p-2.5 text-left transition-colors hover:bg-floor-hover',
+          'group/row flex w-full items-start rounded-(--radius-sm) transition-colors hover:bg-floor-hover',
           activeId === t.id && 'bg-selected',
         )}
       >
-        <span
-          className={cn(
-            'grid size-5.5 shrink-0 place-items-center rounded-[50%_50%_50%_3px] type-caption font-semibold',
-            t.status === 'resolved'
-              ? 'bg-surface-strong text-muted-ink'
-              : 'bg-success-ink text-canvas',
-          )}
+        <button
+          type="button"
+          onClick={() => {
+            onActive(t.id);
+            if (found(t)) setOpen(false);
+          }}
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-2 py-2 text-left"
         >
-          {t.n}
-        </span>
-        <span className="min-w-0">
-          <span className="line-clamp-2 type-small text-prose">
-            {t.messages[0]?.text}
-          </span>
-          <span className="mt-1 flex flex-wrap items-center gap-1.5 type-caption text-muted-ink">
-            <StateTag t={t} found={found(t)} progress={progress(t)} />
-            <span className="truncate">{anchorLabel(t.anchor)}</span>
-            {replies > 0 && (
-              <span className="whitespace-nowrap">
-                · {plural(replies, 'reply', 'replies')}
-              </span>
+          <span
+            className={cn(
+              'mt-0.5 grid size-5 shrink-0 place-items-center rounded-[50%_50%_50%_3px] text-[10px] leading-none font-semibold tabular-nums ring-[1.5px]',
+              t.status === 'resolved'
+                ? 'bg-surface-strong text-muted-ink ring-hairline-strong'
+                : 'bg-success-ink text-canvas ring-white',
             )}
-            {t.version !== version && <span>· from v{t.version}</span>}
+          >
+            {t.n}
           </span>
-        </span>
-      </button>
+          <span className="min-w-0 flex-1">
+            <span className="line-clamp-2 type-small leading-snug text-ink">
+              {t.messages[0]?.text}
+            </span>
+            <span className="mt-1 flex min-w-0 items-center gap-1.5 type-caption text-muted-soft">
+              <StateTag t={t} found={found(t)} progress={progress(t)} />
+              <span className="min-w-0 flex-1 truncate">
+                {targetSummary(t)}
+              </span>
+              {replies > 0 && (
+                <span className="shrink-0 whitespace-nowrap">
+                  · {plural(replies, 'reply', 'replies')}
+                </span>
+              )}
+              {t.version !== version && (
+                <span className="shrink-0 whitespace-nowrap">
+                  · v{t.version}
+                </span>
+              )}
+            </span>
+          </span>
+        </button>
+        {canSend && (
+          <button
+            type="button"
+            onClick={() => onSendOne(t)}
+            title="Send to agent"
+            aria-label={`Send comment #${t.n} to agent`}
+            className="mt-1.5 mr-1.5 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-sm) border border-hairline-soft bg-surface px-2 type-caption text-muted-ink opacity-75 transition-all group-hover/row:opacity-100 hover:border-hairline hover:bg-surface-strong hover:text-ink focus-visible:opacity-100"
+          >
+            <SendIcon size={11} />
+            <span>Send</span>
+          </button>
+        )}
+      </div>
     );
   };
 
+  const label = openCount ? `Comments (${openCount} open)` : 'Comments';
+
   return (
-    <aside
-      aria-label="Comments"
-      className="flex w-[300px] shrink-0 flex-col border-l border-hairline-soft bg-surface"
-    >
-      <div className="flex items-baseline gap-2 px-3.5 pt-3 pb-1">
-        <span className="type-small font-medium text-ink">Comments</span>
-        <span className="type-caption text-muted-ink">
-          {threads.filter(t => t.status === 'open').length} open
-        </span>
+    <Popover open={open} onOpenChange={setOpen}>
+      <div className="inline-flex h-7 shrink-0 items-stretch overflow-hidden rounded-full border border-hairline-soft bg-surface transition-colors">
+        {resolvedCount > 0 && onToggleShowResolved && (
+          <button
+            type="button"
+            aria-pressed={showResolved}
+            onClick={onToggleShowResolved}
+            title={
+              showResolved
+                ? 'Hide resolved comments on page'
+                : 'Show resolved comments on page'
+            }
+            className={cn(
+              'flex cursor-pointer items-center gap-1.5 border-r border-hairline-soft px-2.5 type-caption transition-colors',
+              showResolved
+                ? 'bg-selected text-ink'
+                : 'text-muted-ink hover:bg-floor-hover hover:text-ink',
+            )}
+          >
+            {showResolved ? <EyeOffIcon size={12} /> : <EyeIcon size={12} />}
+            <span>{showResolved ? 'Hide resolved' : 'Show resolved'}</span>
+            <span className="text-muted-soft tabular-nums">
+              {resolvedCount}
+            </span>
+          </button>
+        )}
+        <button
+          type="button"
+          aria-pressed={commenting}
+          onClick={onToggleCommenting}
+          title="Comment (C)"
+          className={cn(
+            'flex cursor-pointer items-center gap-1.5 px-2.5 type-caption transition-colors',
+            commenting ? 'bg-cta text-on-cta' : 'text-ink hover:bg-floor-hover',
+          )}
+        >
+          <MessageSquarePlusIcon size={13} />
+          Comment
+        </button>
+        <PopoverTrigger
+          aria-label={label}
+          title={label}
+          className={cn(
+            'flex cursor-pointer items-center gap-1 border-l border-hairline-soft pr-2.5 pl-2 type-caption tabular-nums transition-colors',
+            open ? 'bg-selected text-ink' : 'text-ink hover:bg-floor-hover',
+          )}
+        >
+          {openCount > 0 && <span>{openCount}</span>}
+          <ChevronDownIcon size={12} className="text-muted-ink" />
+        </PopoverTrigger>
       </div>
-      <div className="px-3.5 pt-1.5">
-        <Segmented
-          label="Which comments"
-          value={filter}
-          options={FILTERS}
-          onChange={setFilter}
-        />
-      </div>
-      {detail && (
-        <div className="mx-2 mt-2 overflow-hidden rounded-[12px] border border-hairline-strong bg-surface-card">
-          {detail}
+      <PopoverContent
+        aria-label="Comments"
+        align="end"
+        sideOffset={6}
+        className="flex max-h-[min(28rem,calc(var(--available-height)-0.5rem))] w-[340px] flex-col gap-0 overflow-hidden p-0"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-hairline-soft px-2.5 py-2">
+          <span className="pl-0.5 type-caption font-medium text-muted-ink">
+            Comments
+          </span>
+          <FilterTabs
+            value={filter}
+            openCount={openCount}
+            onChange={setFilter}
+          />
         </div>
-      )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pt-1.5 pb-4">
-        {groups.map(([title, list]) =>
-          list.length ? (
-            <Fragment key={title ?? 'rest'}>
-              {title && (
-                <div className="px-2.5 pt-3 pb-1 type-caption tracking-wide text-muted-soft uppercase first:pt-2">
-                  {title}
-                </div>
-              )}
-              {list.map(row)}
-            </Fragment>
-          ) : null,
+        {detail && (
+          <div className="mx-1.5 mt-1.5 overflow-hidden rounded-(--radius-sm) border border-hairline bg-surface-card">
+            {detail}
+          </div>
         )}
-        {!shown.length && (
-          <p className="px-2.5 py-4 type-small text-muted-ink">
-            {filter === 'resolved'
-              ? 'No resolved comments.'
-              : 'No comments. Press C, then click the page.'}
-          </p>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
+          {groups.map(([title, list]) =>
+            list.length ? (
+              <Fragment key={title ?? 'rest'}>
+                {title && (
+                  <div className="flex items-center justify-between gap-2 px-2 pt-2 pb-1 first:pt-0.5">
+                    <span className="type-caption font-medium text-muted-soft">
+                      {title}
+                    </span>
+                    {title === 'Unsent' && onSendAll && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSendAll();
+                          setOpen(false);
+                        }}
+                        className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-(--radius-sm) px-1.5 type-caption font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+                      >
+                        <SendIcon size={11} />
+                        <span>Send all to agent</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-col gap-0.5">{list.map(row)}</div>
+              </Fragment>
+            ) : null,
+          )}
+          {!shown.length && (
+            <p className="px-2 py-6 text-center type-caption text-muted-soft">
+              {filter === 'resolved'
+                ? 'No resolved comments yet.'
+                : 'No comments yet. Press C, then click the page.'}
+            </p>
+          )}
+        </div>
+        {shown.length > 0 && (
+          <div className="flex items-center justify-between border-t border-hairline-soft px-3 py-1.5 type-caption text-muted-soft">
+            <span>Select a comment to jump to its pin</span>
+            <kbd className="rounded bg-floor px-1 py-0.5 font-mono text-[10px] text-muted-ink">
+              C
+            </kbd>
+          </div>
         )}
-      </div>
-    </aside>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -249,7 +385,7 @@ export function CommentsBar({
             className="flex h-7 items-center gap-1.5 rounded-full bg-cta px-3 type-caption font-medium text-on-cta"
           >
             <SendIcon size={12} />
-            Send to {AGENT_NAME}
+            Send to agent
           </button>
         </>
       )}

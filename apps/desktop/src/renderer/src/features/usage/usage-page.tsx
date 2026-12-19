@@ -1,5 +1,6 @@
 import type {Bot} from '@n8n-loop/protocol/host-api/bots';
 import type {
+  AppSettings,
   UsageHourlyEntry,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
@@ -16,6 +17,7 @@ import {
 import {usePage} from '@/components/use-page';
 import {BotFace} from '@/features/bots/bot-face';
 import {ProjectGlyph} from '@/features/projects';
+import {isSubscriptionCredential} from '@/features/settings/credential-state';
 import {SidebarNav, SidebarSection} from '@/features/sidebar/sidebar-parts';
 import {usd, usdCents} from '@/lib/cost';
 import {moveTabFocus} from '@/lib/tab-keys';
@@ -168,6 +170,7 @@ interface UsageProps {
   hourlyError?: string | null;
   workspace: Workspace;
   bots: readonly Bot[];
+  settings?: AppSettings | null;
   onClose?: () => void;
   onOpenThread: (threadId: string) => void;
 }
@@ -209,9 +212,31 @@ function Explorer({
   hourlyError,
   workspace,
   bots,
+  settings,
   onClose,
   onOpenThread,
 }: Omit<UsageProps, 'entries' | 'error'> & {entries: PricedEntry[]}) {
+  const subscriptionModels = useMemo(() => {
+    const names = new Set<string>();
+    if (!settings) return names;
+
+    const subCredIds = new Set(
+      settings.credentials.filter(isSubscriptionCredential).map(c => c.id),
+    );
+
+    if (subCredIds.size === 0) return names;
+
+    for (const m of settings.models) {
+      if (m.credentialId && subCredIds.has(m.credentialId)) {
+        names.add(m.name);
+        names.add(m.modelId);
+        names.add(m.id);
+      }
+    }
+
+    return names;
+  }, [settings]);
+
   const [range, setRange] = useState<Range>('30');
   const [projectId, setProjectId] = useState<string | null>(null);
   const [botId, setBotId] = useState<string | null>(null);
@@ -614,6 +639,12 @@ function Explorer({
     spendSub = `${formatCostFigure(b.total / Number(range))} / day avg`;
   }
 
+  // Plan calls are priced at API rates but aren't charged: split them out so real spend reads apart.
+  if (b.planTotal > 0) {
+    spendSub = `API ${formatCostFigure(b.total - b.planTotal)} · Plan ~${formatCostFigure(b.planTotal)}`;
+    spendSubTone = 'muted';
+  }
+
   const taskKpi = describeUnitCostKpi({
     stat: unitCosts.task,
     prevStat: prevUnits.task,
@@ -633,7 +664,7 @@ function Explorer({
   const cacheHitPct =
     b.inputTokens > 0
       ? `${Math.round((b.cacheReadTokens / b.inputTokens) * 100)}%`
-      : '—';
+      : '-';
 
   const notes = [
     b.unpricedCalls > 0 &&
@@ -854,7 +885,11 @@ function Explorer({
           <KpiCard
             label="Spend"
             value={`${spendPrefix(b.approximate, b.estimated)}${formatCostFigure(b.total)}`}
-            title={usd(b.total)}
+            title={
+              b.planTotal > 0
+                ? `${usd(b.total)}: ${usd(b.total - b.planTotal)} on API keys, ${usd(b.planTotal)} at API rates included in your plan`
+                : usd(b.total)
+            }
             sub={spendSub}
             subTone={spendSubTone}
             active={chartMetric === 'spend'}
@@ -933,11 +968,14 @@ function Explorer({
         )}
 
         {/* Responsive model / workspace / bot breakdown rows: 2-line stacked cards on < 640px, full columns on sm:+. */}
-        {activeBreakdownTab && b.total > 0 && (
+        {activeBreakdownTab && (b.total > 0 || b.tokens > 0) && (
           <BreakdownSection
             tabs={breakdownTabs}
             active={activeBreakdownTab}
             total={b.total}
+            subscriptionModels={subscriptionModels}
+            planModels={b.planModels}
+            mixedModels={b.mixedModels}
             onTabChange={setDimension}
             renderIcon={(dim, id) => {
               if (dim === 'models') {
@@ -1067,7 +1105,7 @@ function Explorer({
 
                     {/* Desktop right columns (sm:+) */}
                     <span className="relative w-16 shrink-0 text-right type-caption text-muted-soft tabular-nums max-sm:hidden">
-                      {t.tokens > 0 ? compactTokens(t.tokens) : '—'}
+                      {t.tokens > 0 ? compactTokens(t.tokens) : '-'}
                     </span>
                     <span className="relative w-10 shrink-0 text-right type-caption text-muted-soft tabular-nums max-sm:hidden">
                       {percent(t.cost, b.total)}
@@ -1187,6 +1225,9 @@ function BreakdownSection({
   tabs,
   active,
   total,
+  subscriptionModels,
+  planModels,
+  mixedModels,
   onTabChange,
   renderIcon,
   onPickRow,
@@ -1194,6 +1235,11 @@ function BreakdownSection({
   tabs: readonly {id: BreakdownDimension; label: string; rows: Slice[]}[];
   active: {id: BreakdownDimension; label: string; rows: Slice[]};
   total: number;
+  subscriptionModels?: ReadonlySet<string>;
+  /** Models the ledger recorded as run on a plan, even after the plan was signed out. */
+  planModels?: ReadonlySet<string>;
+  /** Models with both plan and API-key calls: no Plan badge, as part of their cost is charged. */
+  mixedModels?: ReadonlySet<string>;
   onTabChange: (dim: BreakdownDimension) => void;
   renderIcon: (dim: BreakdownDimension, id: string) => ReactNode;
   onPickRow: (dim: BreakdownDimension, id: string) => void;
@@ -1258,6 +1304,16 @@ function BreakdownSection({
               ? Math.round((row.cacheReadTokens / row.inputTokens) * 100)
               : null;
 
+          const isPlanModel =
+            active.id === 'models' &&
+            row.tokens > 0 &&
+            Boolean(
+              planModels?.has(row.id) ||
+              (!mixedModels?.has(row.id) &&
+                (subscriptionModels?.has(row.id) ||
+                  subscriptionModels?.has(row.label))),
+            );
+
           return (
             <button
               key={row.id}
@@ -1272,10 +1328,22 @@ function BreakdownSection({
                   <span className="min-w-0 truncate type-small font-medium text-ink">
                     {row.label}
                   </span>
+                  {isPlanModel && (
+                    <span
+                      title="Included in your subscription plan; cost shown at API rates"
+                      className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset"
+                    >
+                      Plan
+                    </span>
+                  )}
                 </span>
                 <span
                   className="shrink-0 type-small font-semibold text-ink tabular-nums sm:hidden"
-                  title={usd(row.cost)}
+                  title={
+                    isPlanModel
+                      ? `${usd(row.cost)} at API rates, included in your plan`
+                      : usd(row.cost)
+                  }
                 >
                   {formatCostFigure(row.cost)}
                 </span>
@@ -1339,7 +1407,7 @@ function BreakdownSection({
                 </span>
               </span>
               <span className="w-24 shrink-0 text-right type-caption text-muted-ink tabular-nums max-sm:hidden">
-                {row.tokens > 0 ? `${compactTokens(row.tokens)} tok` : '—'}
+                {row.tokens > 0 ? `${compactTokens(row.tokens)} tok` : '-'}
                 {cachePct !== null ? ` · ${cachePct}%` : ''}
               </span>
               <span className="w-14 shrink-0 text-right type-caption text-muted-soft tabular-nums max-sm:hidden">
@@ -1347,7 +1415,11 @@ function BreakdownSection({
               </span>
               <span
                 className="w-16 shrink-0 text-right type-small font-medium text-ink tabular-nums max-sm:hidden"
-                title={usd(row.cost)}
+                title={
+                  isPlanModel
+                    ? `${usd(row.cost)} at API rates, included in your plan`
+                    : usd(row.cost)
+                }
               >
                 {formatCostFigure(row.cost)}
               </span>

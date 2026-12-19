@@ -103,9 +103,9 @@ test('show_view renders as a text card: header, bands, buttons and source', () =
   assert.equal(
     out,
     `  › show_view Berlin → Chennai
-┌ Berlin → Chennai · 1 adult — Cheapest Sat
+┌ Berlin → Chennai · 1 adult - Cheapest Sat
 │  Nonstop (1)
-│  • 2:35 PM → 5:10 AM +1 TK [Cheapest] — €548 (return)
+│  • 2:35 PM → 5:10 AM +1 TK [Cheapest] - €548 (return)
 │    1 stop · IST
 │    Fare:
 │      Bag: 23 kg

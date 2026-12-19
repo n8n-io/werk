@@ -19,6 +19,7 @@ import type {HostClient} from '@n8n-loop/host';
 import {parseCliArgs} from '../src/args.ts';
 import {chat} from '../src/commands/chat.ts';
 import {connectHost, type HostConnection} from '../src/host/connect.ts';
+import {modelForRun} from '../src/host/run-model.ts';
 import {main} from '../src/main.ts';
 
 // Hosts booted here must not read the user's home: MCP servers, themes, the Personal folder.
@@ -448,6 +449,28 @@ test('invalid run flags return a single JSON result before starting a thread', a
   });
 });
 
+test('a failed --enable-model registration stops before the first model call', async () => {
+  const before = await fakeRequests();
+  const {code, stdout} = await loop([
+    '-p',
+    'delegate',
+    '--ephemeral',
+    '--model',
+    'custom/fake-main',
+    '--enable-model',
+    'unknown-provider/unavailable',
+    '--output',
+    'json',
+  ]);
+
+  assert.equal(code, 2);
+  const result = JSON.parse(stdout);
+  assert.equal(result.status, 'invalid-config');
+  assert.equal(result.sessionId, null);
+  assert.match(result.error, /--enable-model unknown-provider\/unavailable/);
+  assert.equal((await fakeRequests()).length, before.length);
+});
+
 test('run-only flags without a prompt on a TTY return JSON invalid-config', async () => {
   const stdout = capture();
   const stderr = capture();
@@ -504,6 +527,80 @@ async function ephemeral(prompt: string, usage: string, ...args: string[]) {
 
   return {result: JSON.parse(stdout.text), rows};
 }
+
+test('ephemeral Bifrost models share one connection without changing the parent or child default', async () => {
+  const opus = 'bifrost/anthropic/claude-opus-5-5';
+  const astra = 'bifrost/openai/gpt-6.3-astra';
+
+  for (const [parent, extra] of [
+    [opus, astra],
+    [astra, opus],
+  ] as const) {
+    const host = await connectHost({ephemeral: true, env, loadCatalog: false});
+
+    try {
+      const model = await modelForRun(host.client, {
+        model: parent,
+        enableModels: [extra, parent, extra],
+        baseUrl: fakeUrl,
+        env,
+      });
+
+      const settings = await host.client.invoke('getSettings');
+      assert.equal(model, parent);
+      assert.equal(settings.subagentModelId, null);
+      assert.equal(settings.credentials.length, 1);
+      assert.deepEqual(
+        settings.models.map(m => [m.id, m.credentialId]),
+        [
+          [parent, settings.credentials[0]?.id],
+          [extra, settings.credentials[0]?.id],
+        ],
+      );
+    } finally {
+      await host.close();
+    }
+  }
+});
+
+test('spawn_agent can pick an extra model on the first turn and return to the parent', async () => {
+  await script([
+    {
+      tools: [
+        {
+          name: 'spawn_agent',
+          args: {
+            description: 'Check files',
+            task: 'List files.',
+            model: 'custom/route/child',
+          },
+        },
+      ],
+    },
+    {say: 'Checked.'},
+    {say: 'Done.'},
+  ]);
+
+  const {rows} = await ephemeral(
+    'delegate',
+    join(dataDir, 'enabled-models.jsonl'),
+    '--enable-model',
+    'custom/route/child',
+    '--enable-model',
+    'custom/another',
+    '--policy',
+    'read-only',
+  );
+
+  assert.deepEqual(
+    rows.map(r => [r.feature, r.apiModel]),
+    [
+      ['agent', 'fake-compaction'],
+      ['subagent', 'route/child'],
+      ['agent', 'fake-compaction'],
+    ],
+  );
+});
 
 test('a default ephemeral read-only child compacts in its own 200k window', async () => {
   await script([

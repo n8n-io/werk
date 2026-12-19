@@ -57,8 +57,15 @@ export function voiceHandlers(ctx: AppContext) {
       const conn = ctx.settings.openaiConnection();
 
       if (!conn) {
+        const hasChatGptSub =
+          ctx.settings.credentials?.some(
+            c => c.authKind === 'chatgpt-subscription',
+          ) ?? false;
+
         throw new Error(
-          'No OpenAI API key found. Add an OpenAI key in Settings -> Models or set OPENAI_API_KEY.',
+          hasChatGptSub
+            ? 'Voice control requires an OpenAI API key - ChatGPT subscriptions do not support OpenAI Realtime. Add an OpenAI API key in Settings -> Models or set OPENAI_API_KEY.'
+            : 'No OpenAI API key found. Add an OpenAI key in Settings -> Models or set OPENAI_API_KEY.',
         );
       }
 

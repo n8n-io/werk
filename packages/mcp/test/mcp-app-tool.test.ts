@@ -22,6 +22,7 @@ import {MockLanguageModelV4} from 'ai/test';
 
 import {
   McpService,
+  type McpAppToolOptions,
   type McpServiceOptions,
   mcpAppTool,
   type SecretStore,
@@ -94,6 +95,7 @@ function setup(
   answer: Answer,
   policy: ApprovalPolicy = 'ask',
   registry?: McpServiceOptions['registry'],
+  follows?: McpAppToolOptions['follows'],
 ) {
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-app-'));
   const dir = path.join(base, 'api');
@@ -127,6 +129,7 @@ function setup(
         appTools({
           mcp: mcpAppTool({
             service,
+            follows,
             onChanged: req => changes.push(req),
             connectTimeoutMs: 10_000,
           }),
@@ -153,6 +156,27 @@ const finished = (events: CoreEvent[]) =>
 
 const approvals = (events: CoreEvent[]) =>
   events.flatMap(e => (e.type === 'approval.request' ? [e] : []));
+
+test('approved unfollow without a match reports an error, not a success summary', async () => {
+  const {session, events} = setup(
+    [call({action: 'unfollow', name: 'fx', event: 'updates'}), done()],
+    () => ({decision: 'approve'}),
+    'auto',
+    undefined,
+    {
+      events: async () => [],
+      list: () => [],
+      account: () => 'test',
+      change: async () => null,
+    },
+  );
+
+  await session.run('Stop following updates');
+  assert.equal(approvals(events).length, 1);
+  const [result] = finished(events);
+  assert.equal(result?.ok, false);
+  assert.match(result.summary, /No matching follow/);
+});
 
 test('reads run without asking, and the prompt tells the agent to manage n8n Loop through the tool', async () => {
   const {session, events, model} = setup(
@@ -310,7 +334,7 @@ test("the catalog is searched without asking, and adding from it proposes the en
 
   assert.match(
     search?.output ?? '',
-    /- linear: Linear — .*\n {2}verified; the user signs in from the card; https:\/\/mcp\.linear\.app\/mcp/,
+    /- linear: Linear - .*\n {2}verified; the user signs in from the card; https:\/\/mcp\.linear\.app\/mcp/,
   );
 
   assert.match(search?.output ?? '', /from_catalog/);

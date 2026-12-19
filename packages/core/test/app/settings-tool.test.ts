@@ -665,3 +665,54 @@ test("keys only go to a provider's own address", async () => {
   assert.equal(approvals(events).length, 0);
   assert.match(finished(events)[0]?.output ?? '', /go to its own address/);
 });
+
+test('subscription credentials are labeled clearly in show and excluded from set_key updates', async () => {
+  const {session, events, view} = setup(
+    [
+      call({action: 'show'}),
+      call({action: 'set_key', provider: 'anthropic'}),
+      done(),
+    ],
+    () => ({decision: 'reject'}),
+  );
+
+  view.credentials.push({
+    id: 'cred-claude-sub',
+    name: 'Claude subscription',
+    providerId: 'anthropic',
+    providerName: 'Anthropic',
+    adapter: 'anthropic',
+    authKind: 'claude-subscription',
+    accountEmail: 'alice@example.com',
+    accountPlan: 'max',
+    hasKey: true,
+    status: 'connected',
+    modelCount: 1,
+  });
+
+  view.models[0]!.credentialId = 'cred-claude-sub';
+  view.models[0]!.keySource = 'credential';
+
+  await session.handle({
+    type: 'session.message',
+    text: 'show settings and add an anthropic api key',
+  });
+
+  const [showResult] = finished(events);
+  assert.match(
+    showResult?.output ?? '',
+    /subscription: Claude subscription \(alice@example\.com, max\)/,
+  );
+
+  assert.match(
+    showResult?.output ?? '',
+    /Claude subscription \(Anthropic\) \(alice@example\.com, max\) · subscription connected/,
+  );
+
+  assert.match(showResult?.output ?? '', /Settings → Models/);
+
+  const [approval] = approvals(events);
+  assert.ok(approval);
+  const prop = settingsProposal(approval.action);
+  assert.equal(prop.request.type, 'settings.addCredential');
+});

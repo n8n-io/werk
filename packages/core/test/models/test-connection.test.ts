@@ -133,3 +133,54 @@ test("network failures and error responses aren't reported as verified", async (
     /Couldn't complete the connection test/,
   );
 });
+
+test('subscription connection tests show subscription-specific messages on 401/403/404 and preserve actionable errors', async () => {
+  for (const [statusCode, pattern] of [
+    [401, /subscription session wasn't accepted.*Settings → Models/i],
+    [403, /subscription session wasn't accepted.*Settings → Models/i],
+    [404, /not available|isn't available on your subscription plan/i],
+  ] as const) {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new APICallError({
+          message: 'unauthorized',
+          url: 'https://provider.test',
+          requestBodyValues: {},
+          statusCode,
+          isRetryable: false,
+        });
+      },
+    });
+
+    await assert.rejects(
+      testModelConnection({model, subscription: true}),
+      (err: Error) => {
+        assert.match(err.message, pattern);
+        assert.doesNotMatch(err.message, /API key/i);
+
+        return true;
+      },
+    );
+  }
+
+  for (const message of [
+    'Claude Code 2.1.100 is too old. Run `claude update`, then connect again.',
+    'Claude Code is signed in to a different account. Reconnect your Claude subscription in Settings → Models.',
+    'n8n Loop could not find Claude Code on this computer. Install it...',
+  ]) {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error(message);
+      },
+    });
+
+    await assert.rejects(
+      testModelConnection({model, subscription: true}),
+      (err: Error) => {
+        assert.equal(err.message, message);
+
+        return true;
+      },
+    );
+  }
+});

@@ -109,7 +109,7 @@ test('checks again while ready and replaces a staged update when a newer release
     percent: 100,
   });
 
-  // Second check: 0.1.36 is still latest — should not flicker state or re-download.
+  // Second check: 0.1.36 is still latest; should not flicker state or re-download.
   const countBeforeSame = states.length;
   await updater.handlers().updateCheck();
   assert.equal(fakeUpdater.checkCalls, 2);
@@ -119,7 +119,7 @@ test('checks again while ready and replaces a staged update when a newer release
   assert.equal(afterSame.status, 'ready');
   assert.equal(afterSame.next, '0.1.36');
 
-  // Third check: 0.1.38 shipped — downloads and replaces the staged 0.1.36.
+  // Third check: 0.1.38 shipped; downloads and replaces the staged 0.1.36.
   fakeUpdater.onCheck = () => {
     fakeUpdater.emit('checking-for-update');
     fakeUpdater.emit('update-available', {version: '0.1.38'});

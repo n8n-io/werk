@@ -499,8 +499,8 @@ export function Welcome({
           </h1>
           <p className="mt-1.5 text-[14px] text-muted-soft">
             {isLocal
-              ? 'Choose how you want to begin — a local workspace, an existing setup, or an autonomous bot.'
-              : 'Choose how you want to begin — a workspace or an autonomous bot.'}
+              ? 'Choose how you want to begin: a local workspace, an existing setup, or an autonomous bot.'
+              : 'Choose how you want to begin: a workspace or an autonomous bot.'}
           </p>
         </div>
 

@@ -104,6 +104,15 @@ test('runs an approved write and continues the loop until the model stops', asyn
     ],
   );
 
+  const toolStarted = events.find(e => e.type === 'tool.started');
+  assert.ok(
+    toolStarted &&
+      toolStarted.type === 'tool.started' &&
+      typeof toolStarted.at === 'number' &&
+      toolStarted.at > 0,
+    'tool.started carries an epoch ms start timestamp',
+  );
+
   const contextSizes = events.flatMap(e =>
     e.type === 'context.updated' ? [e.contextTokens] : [],
   );

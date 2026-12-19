@@ -64,6 +64,7 @@ export function usePageComments({
 
   const canComment = enabled && !!threadId && !!fix;
   const [commenting, setCommenting] = useState(false);
+  const [showResolved, setShowResolved] = useState(false);
   const [draft, setDraft] = useState<CommentAnchor | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [places, setPlaces] = useState<Map<string, Place>>(new Map());
@@ -133,11 +134,14 @@ export function usePageComments({
     canComment,
     threads,
     openCount: open.length,
+    resolvedCount: threads.length - open.length,
     unsent,
     working: open.filter(t => progress(t) === 'working').length,
     waiting: open.filter(t => progress(t) === 'waiting').length,
     progress,
     commenting: canComment && commenting,
+    showResolved,
+    toggleShowResolved: () => setShowResolved(v => !v),
     draft,
     activeId,
     places,
@@ -161,6 +165,11 @@ export function usePageComments({
     /** Opens a thread from the panel and scrolls the page to its pin. */
     show(id: string) {
       setDraft(null);
+
+      if (threads.find(t => t.id === id)?.status === 'resolved') {
+        setShowResolved(true);
+      }
+
       setActiveId(id);
       setReveal({id});
     },
@@ -193,6 +202,8 @@ export function usePageComments({
       const after = all?.find(x => x.id === t.id);
       if (after && sendNow) await send([after]);
     },
+
+    sendOne: (t: CommentThread) => send([t]),
 
     sendUnsent: () => send(unsent),
 

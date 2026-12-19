@@ -20,6 +20,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
+import {FollowCard} from './follow-card';
 import {OpenMcpSettingsContext} from './open-mcp-settings';
 import {SecretFields} from './secret-fields';
 import {type SecretAsk, saveSecrets} from './secrets';
@@ -57,8 +58,8 @@ export function McpProposalCard({
   onAnswer,
 }: ProposalCardProps<McpProposal>) {
   const {request} = proposal;
-  const {view, run, send} = useMcpView();
-  if (!view) return null;
+  const threadEvent =
+    request.type === 'mcp.follow' || request.type === 'mcp.unfollow';
 
   if (status === 'rejected') {
     return (
@@ -68,13 +69,48 @@ export function McpProposalCard({
     );
   }
 
-  // A newer card in the thread shows this server live; this one just says what it did.
-  if (status === 'approved' && !live)
+  if (threadEvent && status === 'approved' && result?.status === 'error')
+    return (
+      <ProposalNote icon={<CircleAlertIcon size={12} />}>
+        {result.summary ?? 'Could not change this follow.'}
+      </ProposalNote>
+    );
+
+  if (threadEvent && status === 'approved' && result?.status === 'running')
+    return (
+      <ProposalNote icon={<SpinnerIcon size={12} />}>
+        {describeProposal(proposal)}
+      </ProposalNote>
+    );
+
+  // Only the newest server change has live settings. Thread events never change the server.
+  if (status === 'approved' && (!live || threadEvent))
     return (
       <ProposalNote icon={<CheckIcon size={12} />}>
         {result?.summary ?? describeProposal(proposal)}
       </ProposalNote>
     );
+
+  if (threadEvent) return <FollowCard request={request} onAnswer={onAnswer} />;
+
+  return (
+    <ServerProposalCard
+      proposal={proposal}
+      request={request}
+      status={status}
+      onAnswer={onAnswer}
+    />
+  );
+}
+
+function ServerProposalCard({
+  proposal,
+  request,
+  status,
+  onAnswer,
+}: ProposalCardProps<McpProposal> & {request: McpRequest}) {
+  const {view, run, send} = useMcpView();
+  if (!view) return null;
 
   if (status === 'approved')
     return <Applied request={request} view={view} run={run} />;
@@ -788,7 +824,7 @@ function PendingChange({
           server={server ?? {config: {}}}
           className="size-4 rounded-[4px] border-0 bg-transparent text-muted-ink [&_svg]:size-3.5"
         />
-        <span className="min-w-0 truncate type-small font-medium text-ink">
+        <span className="min-w-0 type-small font-medium wrap-anywhere text-ink">
           {title}
         </span>
         <McpBadge />

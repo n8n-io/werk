@@ -1,3 +1,4 @@
+import type {StepUsage} from '@n8n-loop/protocol';
 import type {
   AgentTranscript,
   ModelPricing,
@@ -16,7 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {totalCost} from '@/lib/cost';
+import {costLabel, totalCost} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
@@ -98,12 +99,18 @@ function Spend({
   cost,
   tokens,
   label,
+  steps,
 }: {
   cost: number | null;
   tokens: number;
   label: string;
+  /** The calls it sums, to say when they ran on a plan. */
+  steps?: readonly StepUsage[];
 }) {
-  if (cost !== null) return <CostTag usd={cost}>{label}</CostTag>;
+  if (cost !== null)
+    return (
+      <CostTag usd={cost}>{steps ? costLabel(steps, label) : label}</CostTag>
+    );
 
   return tokens > 0 ? (
     <span className="tabular-nums">{formatTokens(tokens)} tokens</span>
@@ -170,6 +177,7 @@ export function AgentsCard({
           <Spend
             cost={cost}
             tokens={tokens}
+            steps={agents.flatMap(a => a.agent?.steps ?? [])}
             label={
               agents.length === 1
                 ? 'Cost of this subagent'
@@ -282,6 +290,7 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
             <Spend
               cost={a.cost}
               tokens={a.tokens}
+              steps={a.agent?.steps}
               label="Cost of this subagent"
             />
           </span>
@@ -463,7 +472,7 @@ function CallText({call, ongoing}: {call: AgentCall; ongoing: boolean}) {
       )}
       {call.status === 'error' && call.summary && (
         <span className="min-w-0 shrink truncate text-warning-ink">
-          — {call.summary}
+          - {call.summary}
         </span>
       )}
     </span>

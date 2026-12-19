@@ -1,6 +1,7 @@
 import type {TabKeyAction} from '@n8n-loop/protocol/host-api/ipc';
 
-import type {KeyInput} from './find-keys';
+import {type ShortcutId, matchesShortcut, tabSwitch} from '../shared/shortcuts';
+import {type KeyInput, fromElectronInput} from './find-keys';
 
 export type WindowKeyPush = 'closeKey' | 'newKey' | 'newTabKey' | 'settingsKey';
 type NavDirection = 'back' | 'forward';
@@ -11,74 +12,39 @@ interface MouseInput {
   button?: string;
 }
 
-/** The Cmd+ (Ctrl+ elsewhere) keys main takes from any frame of the window, and the push each sends the page. */
-const WINDOW_KEYS: Partial<Record<string, WindowKeyPush>> = {
-  w: 'closeKey',
-  n: 'newKey',
-  t: 'newTabKey',
-  ',': 'settingsKey',
-};
+/** The shortcuts main takes from any frame of the window, and the push each sends the page. */
+const WINDOW_KEYS: [ShortcutId, WindowKeyPush][] = [
+  ['close-tab', 'closeKey'],
+  ['new-thread', 'newKey'],
+  ['new-tab', 'newTabKey'],
+  ['settings', 'settingsKey'],
+];
 
 /** Cmd+W, Cmd+N, Cmd+T and Cmd+, on macOS (Ctrl elsewhere), with no other modifier; null for any other key. */
 export function windowKeyPush(
   input: KeyInput,
   platform: string,
 ): WindowKeyPush | null {
-  const mod = platform === 'darwin' ? input.meta : input.control;
-  const other = platform === 'darwin' ? input.control : input.meta;
-  if (input.type !== 'keyDown' || !mod || other || input.alt || input.shift)
-    return null;
+  if (input.type !== 'keyDown') return null;
+  const press = fromElectronInput(input);
+  const env = {mac: platform === 'darwin', local: true};
 
-  return WINDOW_KEYS[input.key.toLowerCase()] ?? null;
+  return (
+    WINDOW_KEYS.find(([id]) => matchesShortcut(id, press, env))?.[1] ?? null
+  );
 }
 
-/**
- * Tab and workspace switching shortcuts (Slack / Discord style) taken from any frame of the window:
- * - Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab
- * - Cmd+Shift+[ / Cmd+Shift+] on macOS (Ctrl+Shift+[ / ] elsewhere): previous / next tab
- * - Cmd+1…9 (Ctrl+1…9 elsewhere): jump to workspace 1…9 in the rail
- */
+/** Tab and workspace switching (shared/shortcuts.ts `tabSwitch`), taken from any frame of the window. */
 export function windowTabKey(
   input: KeyInput,
   platform: string,
 ): TabKeyAction | null {
-  if (input.type !== 'keyDown' || input.alt) return null;
+  if (input.type !== 'keyDown') return null;
 
-  if (input.control && !input.meta && input.key === 'Tab') {
-    return {kind: 'cycle', step: input.shift ? -1 : 1};
-  }
-
-  const mod = platform === 'darwin' ? input.meta : input.control;
-  const other = platform === 'darwin' ? input.control : input.meta;
-  if (!mod || other) return null;
-
-  if (input.shift) {
-    if (
-      input.code === 'BracketLeft' ||
-      input.key === '[' ||
-      input.key === '{'
-    ) {
-      return {kind: 'cycle', step: -1};
-    }
-
-    if (
-      input.code === 'BracketRight' ||
-      input.key === ']' ||
-      input.key === '}'
-    ) {
-      return {kind: 'cycle', step: 1};
-    }
-
-    return null;
-  }
-
-  const digit =
-    /^Digit([1-9])$/.exec(input.code ?? '')?.[1] ??
-    /^([1-9])$/.exec(input.key)?.[1];
-
-  if (!digit) return null;
-
-  return {kind: 'workspace', index: Number(digit)};
+  return tabSwitch(fromElectronInput(input), {
+    mac: platform === 'darwin',
+    local: true,
+  });
 }
 
 /** Mouse Back and Forward side buttons on press or release; null for every other button or mouse event. */

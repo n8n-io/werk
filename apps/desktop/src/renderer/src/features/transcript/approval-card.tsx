@@ -16,7 +16,7 @@ import {
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {type ArtifactFix, useArtifacts} from '@/features/artifacts/context';
-import {McpLogo} from '@/features/mcp';
+import {FollowReplyCard, McpLogo} from '@/features/mcp';
 import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
@@ -54,6 +54,15 @@ export function ApprovalCard({
   const pending = item.status === 'pending';
   // App proposals and questions have their own cards; see ProposalCard and QuestionCard.
   if (action.kind === 'app' || action.kind === 'question') return null;
+  if (action.kind === 'mcp' && action.followReply)
+    return (
+      <FollowReplyCard
+        action={action}
+        status={item.status}
+        expired={item.expired}
+        onAnswer={approved => onAnswer(item.id, approved)}
+      />
+    );
 
   const reject = () => onAnswer(item.id, false, note.trim() || undefined);
   const remember = rules.filter((_, i) => picked[i]);

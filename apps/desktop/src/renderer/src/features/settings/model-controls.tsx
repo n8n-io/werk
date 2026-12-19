@@ -13,6 +13,7 @@ import {
   formatTokens,
 } from '@/lib/model-format';
 
+import {isSubscriptionCredential} from './credential-state';
 import type {ModelActions} from './models-tab';
 
 const NO_CREDENTIAL = '__none__';
@@ -35,15 +36,26 @@ export function ModelControls({
 }) {
   const contextSetting = model.contextLimit ?? model.contextWindow;
   const contextSizes = contextLimitOptions(model.contextWindow, contextSetting);
-  const usable = credentials.filter(
-    c =>
+  const modelSubKind = model.id.startsWith('claude-subscription/')
+    ? 'claude-subscription'
+    : model.id.startsWith('chatgpt-subscription/')
+      ? 'chatgpt-subscription'
+      : null;
+
+  const usable = credentials.filter(c => {
+    if (modelSubKind)
+      return c.authKind === modelSubKind || c.id === model.credentialId;
+    if (isSubscriptionCredential(c)) return c.id === model.credentialId;
+
+    return (
       c.adapter === model.adapter ||
       c.id === model.credentialId ||
       (c.providerId === 'bifrost' &&
         (model.adapter === 'anthropic' ||
           model.adapter === 'openai' ||
-          model.adapter === 'openai-compatible')),
-  );
+          model.adapter === 'openai-compatible'))
+    );
+  });
 
   const credentialName = credentials.find(
     c => c.id === model.credentialId,

@@ -10,6 +10,7 @@ export const DOCUMENT_NAMES = [
   'thread-routines.json',
   'todos.json',
   'mcp/servers.json',
+  'mcp/follows.json',
   'memory/memory.json',
   'memory/reads.json',
   'memory/watch.json',

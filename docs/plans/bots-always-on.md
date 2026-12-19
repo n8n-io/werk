@@ -18,12 +18,12 @@ A bot is only as useful as its routines are reliable, and today they're reliable
 
 - **The copy admits it.** The bot page says "Runs need n8n Loop open."
 
-Competitors keep working with the laptop shut: Grok Bot gives each bot an always-on cloud computer, Hermes runs on your own server, and Claude Duet and ChatGPT's dots run in the vendor's cloud. Our cloud threads don't do this yet. The agent loop of a cloud-sandbox thread still runs on the laptop (central-data, mode 2), so it stops when the laptop sleeps.
+Always-on bots should keep working with the laptop shut, running in the cloud rather than depending on a local window. Our cloud threads don't do this yet. The agent loop of a cloud-sandbox thread still runs on the laptop (central-data, mode 2), so it stops when the laptop sleeps.
 
 ## Benefits
 
 - **Now:** routines fire whenever the Mac is awake and logged in, not only while a window is open. The user can see what bots are doing, what's waiting on them and what runs next, without opening the app. When a run is late, it says why.
-- **Later:** a bot can live in the cloud and keep going with the laptop closed. This is the competitors' promise, built on the mode 3 work central-data already plans, rather than a second cloud.
+- **Later:** a bot can live in the cloud and keep going with the laptop closed, built on the mode 3 work central-data already plans, rather than a second cloud.
 - **Honest copy** throughout: every bot says where it runs and what that means.
 
 ## Plan

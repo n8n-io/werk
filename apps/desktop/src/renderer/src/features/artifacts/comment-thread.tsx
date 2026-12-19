@@ -3,30 +3,21 @@ import {
   isUnsent,
 } from '@n8n-loop/protocol/host-api/comments';
 import {cn} from 'cn';
-import {CheckIcon, ClockIcon, LoaderCircleIcon, XIcon} from 'lucide-react';
+import {
+  CheckIcon,
+  ClockIcon,
+  LoaderCircleIcon,
+  SparklesIcon,
+  UserRoundIcon,
+  XIcon,
+} from 'lucide-react';
 
 import {CommentEditor} from '@/features/comments';
 
-import {AGENT_NAME, useSendNow} from './comment-store';
+import {AGENT_NAME} from './comment-store';
 import type {Progress} from './use-page-comments';
 
 const MENTION = `@${AGENT_NAME.toLowerCase()}`;
-
-function Avatar({who}: {who: 'user' | 'agent'}) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'grid size-6 shrink-0 place-items-center rounded-full type-caption font-semibold',
-        who === 'user'
-          ? 'bg-success-ink text-canvas'
-          : 'bg-accent-3 text-on-accent-3',
-      )}
-    >
-      {who === 'user' ? 'Y' : AGENT_NAME[0]}
-    </span>
-  );
-}
 
 type Tone = 'warn' | 'done' | 'agent' | 'plain';
 
@@ -82,41 +73,29 @@ export function StateTag({
 }
 
 /**
- * Where a comment or a reply is written: Loop's usual comment box, with a "Send to Loop" tick. Ticked, the comment
- * goes to the agent at once; unticked, it stays unsent until the user sends it from the bar under the page.
+ * Where a comment or a reply is written: Loop's usual comment box, with "Add" to keep it unsent and
+ * "Send to agent" right next to it to send immediately.
  */
 export function Composer({
-  quote,
   isNew,
   onSubmit,
   onCancel,
 }: {
-  /** What the comment is pinned on, shown above the text. */
-  quote?: string;
   isNew: boolean;
   onSubmit: (text: string, sendNow: boolean) => void;
   onCancel: () => void;
 }) {
-  const [sendNow, setSendNow] = useSendNow();
-
   return (
     <CommentEditor
-      quote={quote}
       placeholder={isNew ? 'Add a comment…' : 'Reply…'}
-      submitLabel={isNew ? 'Add' : 'Reply'}
-      onSave={text => onSubmit(text, sendNow)}
+      submitLabel="Add"
+      secondaryAction={{
+        label: 'Send to agent',
+        onSubmit: text => onSubmit(text, true),
+      }}
+      footer={<span />}
+      onSave={text => onSubmit(text, false)}
       onCancel={onCancel}
-      footer={
-        <label className="flex cursor-pointer items-center gap-2 type-caption whitespace-nowrap text-ink select-none">
-          <input
-            type="checkbox"
-            checked={sendNow}
-            onChange={e => setSendNow(e.target.checked)}
-            className="size-3.5 accent-(--color-cta)"
-          />
-          Send to {AGENT_NAME}
-        </label>
-      }
     />
   );
 }
@@ -150,8 +129,18 @@ export function ThreadView({
 
   return (
     <div>
-      <div className="flex items-center gap-1.5 px-3 pt-2.5">
-        <span className="type-caption text-muted-ink">#{t.n}</span>
+      <div className="flex items-center gap-2 px-3 pt-2.5">
+        <span
+          aria-label={`Comment #${t.n}`}
+          className={cn(
+            'grid size-5 shrink-0 place-items-center rounded-[50%_50%_50%_3px] text-[10px] leading-none font-semibold tabular-nums ring-[1.5px]',
+            open
+              ? 'bg-success-ink text-canvas ring-white'
+              : 'bg-surface-strong text-muted-ink ring-hairline-strong',
+          )}
+        >
+          {t.n}
+        </span>
         <StateTag t={t} found={found} progress={progress} />
         <span className="flex-1" />
         <button
@@ -176,35 +165,36 @@ export function ThreadView({
           <XIcon size={13} />
         </button>
       </div>
-      <div className="max-h-72 overflow-y-auto py-1">
+      <div className="max-h-72 space-y-2 overflow-y-auto px-2.5 py-2">
         {t.messages.map(m => (
-          <div key={m.id} className="flex gap-2.5 px-3 py-2">
-            <Avatar who={m.author} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 type-caption text-muted-ink">
-                <span className="font-medium text-ink">
-                  {m.author === 'agent' ? AGENT_NAME : 'You'}
-                </span>
-                {m.state === 'unsent' && <span>· unsent</span>}
-              </div>
-              <p className="type-small break-words whitespace-pre-wrap text-prose">
-                {m.author === 'user' && m.state === 'sent' && (
-                  <span className="mr-1 rounded-md bg-accent-3/20 px-1 text-cta">
-                    {MENTION}
-                  </span>
-                )}
-                {m.text}
-              </p>
+          <div key={m.id} className="space-y-1">
+            <div className="flex items-center gap-1.5 px-1 type-caption text-muted-ink">
+              {m.author === 'agent' ? (
+                <SparklesIcon size={12} className="text-cta" />
+              ) : (
+                <UserRoundIcon size={12} className="text-muted-ink" />
+              )}
+              <span className="font-medium text-ink">
+                {m.author === 'agent' ? AGENT_NAME : 'You'}
+              </span>
+              {m.state === 'unsent' && <span>· unsent</span>}
             </div>
+            <p className="rounded-[10px] border border-hairline-soft bg-surface px-2.5 py-2 type-small break-words whitespace-pre-wrap text-ink">
+              {m.author === 'user' && m.state === 'sent' && (
+                <span className="mr-1 rounded-md bg-accent-3/20 px-1 text-cta">
+                  {MENTION}
+                </span>
+              )}
+              {m.text}
+            </p>
           </div>
         ))}
         {progress && (
-          <div className="flex items-center gap-2.5 px-3 py-2 type-small text-muted-ink">
-            <Avatar who="agent" />
+          <div className="flex items-center gap-1.5 px-1 py-1 type-caption text-muted-ink">
             {progress === 'working' ? (
-              <LoaderCircleIcon size={13} className="animate-spin" />
+              <LoaderCircleIcon size={12} className="animate-spin text-cta" />
             ) : (
-              <ClockIcon size={13} />
+              <ClockIcon size={12} />
             )}
             {progress === 'working'
               ? `${AGENT_NAME} is working on it`

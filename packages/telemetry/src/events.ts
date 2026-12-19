@@ -25,12 +25,12 @@ export interface TelemetrySuperProperties {
   feature_flags?: Record<string, boolean>;
   /** Renderer only: the sidebar view in front, Recent (Home), a project's threads, or Bots. */
   sidebar_view?: 'recent' | 'project' | 'bots';
-}
-
-export interface TelemetryUserTraits {
-  email?: string;
-  name?: string;
-  provider?: string;
+  /**
+   * Desktop only: the persistent install id (`host_<uuid>`). Sent on every event because
+   * `identify()` moves the distinct id to the cloud account, and this is what keeps a signed-in
+   * machine's events tied to its install.
+   */
+  install_id?: string;
 }
 
 export interface TelemetryErrorContext {
@@ -73,6 +73,8 @@ export interface TelemetryEventMap {
   };
   provider_connected: {
     provider: string;
+    /** Whether the credential is a subscription plan (Claude / ChatGPT) or an API key. */
+    billing: 'plan' | 'api';
     source: 'user' | 'onboarding' | 'import' | 'agent';
   };
   mcp_server_connected: {
@@ -121,7 +123,10 @@ export interface TelemetryEventMap {
     tool_call_count: number;
     input_tokens?: number;
     output_tokens?: number;
+    /** At API rates; for `billing: 'plan'` it's what the turn would have cost, not a charge. */
     cost_usd?: number;
+    /** Whether the turn ran on a subscription plan (Claude / ChatGPT) or an API key. */
+    billing: 'plan' | 'api';
     is_bot: boolean;
   };
   /** A message the user typed and sent from the composer (renderer). */

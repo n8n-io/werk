@@ -6,8 +6,6 @@ import {
   windowMouseNav,
   windowTabKey,
 } from '../src/main/window-keys.ts';
-import {isSettingsShortcut} from '../src/renderer/src/app/settings-shortcut.ts';
-import {tabShortcut} from '../src/renderer/src/app/tab-shortcut.ts';
 
 const input = (key: string, mods: Partial<Record<string, boolean>> = {}) => ({
   type: 'keyDown',
@@ -59,41 +57,6 @@ test('main leaves other keys, extra modifiers, the wrong modifier and key-ups al
   assert.equal(
     windowKeyPush({...input(',', {meta: true}), type: 'keyUp'}, 'darwin'),
     null,
-  );
-});
-
-const key = (o: object) => ({
-  key: ',',
-  metaKey: false,
-  ctrlKey: false,
-  altKey: false,
-  shiftKey: false,
-  ...o,
-});
-
-test('on the web, Cmd+, opens Settings on macOS, Ctrl+, elsewhere', () => {
-  assert.equal(isSettingsShortcut(key({metaKey: true}), true), true);
-  assert.equal(isSettingsShortcut(key({ctrlKey: true}), false), true);
-  assert.equal(isSettingsShortcut(key({ctrlKey: true}), true), false);
-  assert.equal(isSettingsShortcut(key({metaKey: true}), false), false);
-});
-
-test('on the web, the typed character counts, not the physical key, and extra modifiers miss', () => {
-  // On AZERTY the key that types "," isn't the physical Comma key, and the Comma key types ";".
-  assert.equal(isSettingsShortcut(key({metaKey: true, key: ';'}), true), false);
-  assert.equal(
-    isSettingsShortcut(key({metaKey: true, altKey: true}), true),
-    false,
-  );
-
-  assert.equal(
-    isSettingsShortcut(key({metaKey: true, shiftKey: true}), true),
-    false,
-  );
-
-  assert.equal(
-    isSettingsShortcut(key({metaKey: true, ctrlKey: true}), true),
-    false,
   );
 });
 
@@ -186,68 +149,6 @@ test('main maps Slack/Discord workspace (Cmd+1…9) and tab (Ctrl+Tab, Cmd+Shift
 
   assert.equal(
     windowTabKey({...input('Tab', {control: true}), type: 'keyUp'}, 'darwin'),
-    null,
-  );
-});
-
-test('web tabShortcut matches Slack/Discord workspace and tab shortcuts', () => {
-  const ev = (
-    o: Partial<{
-      key: string;
-      code: string;
-      metaKey: boolean;
-      ctrlKey: boolean;
-      altKey: boolean;
-      shiftKey: boolean;
-    }>,
-  ) => ({
-    key: '',
-    code: '',
-    metaKey: false,
-    ctrlKey: false,
-    altKey: false,
-    shiftKey: false,
-    ...o,
-  });
-
-  assert.deepEqual(tabShortcut(ev({key: 'Tab', ctrlKey: true}), true), {
-    kind: 'cycle',
-    step: 1,
-  });
-
-  assert.deepEqual(
-    tabShortcut(ev({key: 'Tab', ctrlKey: true, shiftKey: true}), false),
-    {kind: 'cycle', step: -1},
-  );
-
-  assert.deepEqual(
-    tabShortcut(
-      ev({key: '{', code: 'BracketLeft', metaKey: true, shiftKey: true}),
-      true,
-    ),
-    {kind: 'cycle', step: -1},
-  );
-
-  assert.deepEqual(
-    tabShortcut(
-      ev({key: '}', code: 'BracketRight', metaKey: true, shiftKey: true}),
-      true,
-    ),
-    {kind: 'cycle', step: 1},
-  );
-
-  assert.deepEqual(
-    tabShortcut(ev({key: '2', code: 'Digit2', metaKey: true}), true),
-    {kind: 'workspace', index: 2},
-  );
-
-  assert.deepEqual(
-    tabShortcut(ev({key: '9', code: 'Digit9', ctrlKey: true}), false),
-    {kind: 'workspace', index: 9},
-  );
-
-  assert.equal(
-    tabShortcut(ev({key: '[', code: 'BracketLeft', metaKey: true}), true),
     null,
   );
 });

@@ -72,6 +72,7 @@ import {
   useBotTreeDnd,
 } from '@/features/bots/use-bot-tree-dnd';
 import {host} from '@/lib/host';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {
@@ -586,11 +587,7 @@ export function BotsSection({
                           }
                           onPointerDown={e => dnd.onPointerDown(bot.id, e)}
                           onKeyDown={e => {
-                            if (
-                              e.altKey &&
-                              e.shiftKey &&
-                              (e.key === 'ArrowUp' || e.key === 'ArrowDown')
-                            ) {
+                            if (isShortcut('reorder-item', e)) {
                               e.preventDefault();
                               dnd.moveBy(row, e.key === 'ArrowUp' ? -1 : 1);
                             }

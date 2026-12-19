@@ -1,12 +1,3 @@
-export type {
-  AiEmbeddingEvent,
-  AiGenerationEvent,
-  AiMessage,
-  AiMessageContentPart,
-  AiMessageRole,
-  AiSpanEvent,
-  AiTraceEvent,
-} from './ai.ts';
 export {
   createScopedTelemetryClient,
   createTelemetryClient,
@@ -15,7 +6,6 @@ export {
   type TelemetryClientOptions,
 } from './client.ts';
 export {
-  DEFAULT_AI_OBSERVABILITY_ENABLED,
   DEFAULT_POSTHOG_HOST,
   DEFAULT_POSTHOG_KEY,
   resolveBrowserTelemetryConfig,
@@ -29,18 +19,8 @@ export type {
   TelemetryEventName,
   TelemetryRuntime,
   TelemetrySuperProperties,
-  TelemetryUserTraits,
 } from './events.ts';
-export {
-  scrubAiEmbedding,
-  scrubAiGeneration,
-  scrubAiSpan,
-  scrubAiTrace,
-  scrubAiValue,
-  scrubError,
-  scrubProperties,
-  scrubString,
-} from './scrub.ts';
+export {scrubError, scrubProperties, scrubString} from './scrub.ts';
 export {
   CompositeTelemetryAdapter,
   NoopTelemetryAdapter,

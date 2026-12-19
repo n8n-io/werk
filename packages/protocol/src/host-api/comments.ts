@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 /**
- * Comments on a page artifact, FigJam style: the user pins a thread to an element of the page or to a free point on
+ * Pinned comments on a page artifact: the user pins a thread to an element of the page or to a free point on
  * it, sends it to the agent at once or later, and the agent answers on the pin. Threads belong to an artifact (its
  * `group`) and one of its pages, not to a version: when a new version is shown, each pin finds its element again or
  * is listed as outdated.

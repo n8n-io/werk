@@ -479,7 +479,7 @@ export function SpendChart({
                 </>
               ) : (
                 <>
-                  <span className="font-semibold text-ink tabular-nums">—</span>
+                  <span className="font-semibold text-ink tabular-nums">-</span>
                   <span className="text-muted-ink">No active {unitWord}s</span>
                 </>
               )

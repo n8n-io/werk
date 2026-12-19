@@ -97,8 +97,24 @@ export async function main(
   const dataDir = () =>
     resolveDataDir({flag: options.dataDir, env: io.env, cwd: io.cwd});
 
-  if (options.command === 'login')
+  const loginTarget =
+    options.command === 'login' ? options.args[0]?.toLowerCase() : undefined;
+
+  if (options.command === 'login' && !loginTarget)
     return login(dataDir(), options.server, {write: out, env: io.env});
+
+  if (
+    options.command === 'login' &&
+    loginTarget !== 'claude' &&
+    loginTarget !== 'anthropic' &&
+    loginTarget !== 'chatgpt' &&
+    loginTarget !== 'openai'
+  ) {
+    throw new Error(
+      `Unknown login target "${options.args[0]}". Usage: loop login [claude|chatgpt] [--server <url>]`,
+    );
+  }
+
   if (options.command === 'logout') return logout(dataDir(), {write: out});
 
   // Piped in with no prompt: the prompt is what was piped, as `-p` reads it.
@@ -199,6 +215,48 @@ export async function main(
         return await bots(client, options, out);
       case 'mcp':
         return await mcp(client, options, out, io.env);
+
+      case 'login': {
+        const provider =
+          loginTarget === 'claude' || loginTarget === 'anthropic'
+            ? 'anthropic'
+            : 'openai';
+
+        const authKind =
+          provider === 'anthropic'
+            ? 'claude-subscription'
+            : 'chatgpt-subscription';
+
+        const before = await client.invoke('getSettings');
+        const existing = before.credentials.find(
+          c => c.providerId === provider && c.authKind === authKind,
+        );
+
+        out(
+          `Signing in to ${provider === 'anthropic' ? 'Claude' : 'ChatGPT'} subscription…\n`,
+        );
+
+        const updated = await client.invoke(
+          'signInSubscription',
+          provider,
+          existing?.id,
+        );
+
+        const saved = updated.credentials.find(
+          c => c.providerId === provider && c.authKind === authKind,
+        );
+
+        const who = saved?.accountEmail
+          ? ` as ${saved.accountEmail}${saved.accountPlan ? ` (${saved.accountPlan})` : ''}`
+          : '';
+
+        out(
+          `Connected ${provider === 'anthropic' ? 'Claude' : 'ChatGPT'} subscription${who}.\n`,
+        );
+
+        return 0;
+      }
+
       case 'settings':
         return await settings(client, options, out);
       default:

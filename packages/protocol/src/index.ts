@@ -2,6 +2,7 @@ import {z} from 'zod';
 
 import {AppProposal} from './app.ts';
 import {RecalledEntry} from './long-term-memory.ts';
+import {McpUpdateCard} from './mcp.ts';
 import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 import {
@@ -41,6 +42,16 @@ export const PendingAction = z.discriminatedUnion('kind', [
     input: z.unknown(),
     /** What the call would do, in one plain sentence, when one was written for the card. */
     summary: z.string().max(300).optional(),
+    /** Host-verified context of a one-time reply. The actual text lives in input[textField]. */
+    followReply: z
+      .object({
+        subject: z.string(),
+        item: z.string(),
+        prompt: z.string(),
+        textField: z.string(),
+        effect: z.string().optional(),
+      })
+      .optional(),
     /** Why this action needs approval, when flagged by the auto policy. */
     reason: z.string().max(300).optional(),
   }),
@@ -110,6 +121,8 @@ export const StepUsage = z.object({
   cost: z.number().nonnegative().optional(),
   /** Some of `cost` is a lower bound: a price the catalog doesn't list was taken from another (see `CallCost`). */
   costEstimated: z.boolean().optional(),
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what it would have cost at API rates, not a charge. */
+  subscription: z.boolean().optional(),
 });
 export type StepUsage = z.infer<typeof StepUsage>;
 
@@ -222,6 +235,8 @@ export const UsageRecord = z.object({
   /** The rates it was priced at; null when the model has none listed (e.g. custom models). */
   price: ModelPrice.nullable(),
   cost: CallCost.nullable(),
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what it would have cost at the model's API rates. */
+  subscription: z.boolean().optional(),
   /** How many calls this line sums; 1 when absent. Only imported lines sum several. */
   calls: z.number().int().positive().optional(),
   /** Imported from a thread's log: its date may be the thread's, and it was priced at the thread's model then. */
@@ -528,6 +543,14 @@ export const CoreEvent = z.discriminatedUnion('type', [
     at: z.number().int().nonnegative(),
     text: z.string(),
   }),
+  /** A passive subscription update, shown only in the transcript. The message includes its source. */
+  z.object({
+    ...base,
+    type: z.literal('mcp.update'),
+    card: McpUpdateCard.optional(),
+    key: z.string(),
+    message: z.string(),
+  }),
   /**
    * Observational memory changed what the agent's context is made of: the Observer started or finished writing
    * observations (`reflected` when the Reflector condensed the log), or a turn continued from observations instead of
@@ -594,6 +617,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     type: z.literal('tool.started'),
     callId: z.string(),
     tool: z.string(),
+    /** When the call started, in ms since the epoch. Absent in threads saved before it was recorded. */
+    at: z.number().int().nonnegative().optional(),
     /**
      * Absent while the model is still writing the call; the same call is started again with its input when it runs.
      */

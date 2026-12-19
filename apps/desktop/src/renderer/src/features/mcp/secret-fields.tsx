@@ -62,12 +62,14 @@ export function SecretFields({
           </div>
           <Input
             id={`secret-${s.name}`}
-            type="password"
+            type={s.kind === 'url' ? 'url' : 'password'}
             className="w-64 max-md:w-full"
             value={values[s.name] ?? ''}
             onChange={e => onChange({...values, [s.name]: e.target.value})}
             placeholder={
-              saved.includes(s.name) ? 'Paste a new value' : 'Paste the value'
+              saved.includes(s.name)
+                ? 'Paste a new value'
+                : (s.placeholder ?? 'Paste the value')
             }
             autoComplete="off"
             disabled={disabled}

@@ -18,7 +18,6 @@ import {
   FrameIcon,
   LayersIcon,
   Maximize2Icon,
-  MessageSquarePlusIcon,
   MinusIcon,
   MonitorIcon,
   PlusIcon,
@@ -69,12 +68,13 @@ import {
   notify,
   showNotice,
 } from '@/lib/notify';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {useIsMobile} from '@/lib/use-is-mobile';
 
 import {CodeGuideView} from './code-guide-view';
 import {CommentLayer} from './comment-layer';
 import {ThreadView} from './comment-thread';
-import {CommentsBar, CommentsPanel} from './comments-summary';
+import {CommentsBar, CommentsMenu} from './comments-summary';
 import {useArtifacts} from './context';
 import {
   type Artifact,
@@ -1197,7 +1197,7 @@ function ViewportMenu({
             >
               <span>Reset</span>
               <span className="type-caption text-muted-soft">
-                {MAC ? '⌘0' : 'Ctrl+0'}
+                {shortcutHint('zoom-reset')}
               </span>
             </button>
           </>
@@ -1416,27 +1416,25 @@ function PageArtifactView({
   const flip = (d: number) => go((index + d + v.pages.length) % v.pages.length);
 
   const handleModKey = (e: React.KeyboardEvent): boolean => {
-    if (e.altKey) return false;
-
-    if (e.code === 'KeyS' && !e.shiftKey) {
+    if (isShortcut('save-file', e)) {
       if (save) void save();
 
       return true;
     }
 
-    if (e.key === '=' || e.key === '+') {
+    if (isShortcut('zoom-in', e)) {
       stepZoom(1);
 
       return true;
     }
 
-    if (e.key === '-' || e.key === '_') {
+    if (isShortcut('zoom-out', e)) {
       stepZoom(-1);
 
       return true;
     }
 
-    if (e.key === '0') {
+    if (isShortcut('zoom-reset', e)) {
       resetView();
 
       return true;
@@ -1452,25 +1450,19 @@ function PageArtifactView({
       e.target.closest('[role="listbox"],[role="option"],[role="combobox"]')
     )
       return;
-    const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
 
-    if (mod && handleModKey(e)) {
+    if (handleModKey(e)) {
       e.preventDefault();
 
       return;
     }
 
     if (e.key === 'Escape') escape();
-    else if (
-      (e.key === 'c' || e.key === 'C') &&
-      !mod &&
-      !e.altKey &&
-      comments.canComment
-    )
+    else if (isShortcut('artefact-comment', e) && comments.canComment)
       comments.toggleCommenting();
-    else if (e.key === 'ArrowRight' && several) flip(1);
-    else if (e.key === 'ArrowLeft' && several) flip(-1);
-    else if (/^[1-9]$/.test(e.key) && Number(e.key) <= v.pages.length)
+    else if (isShortcut('artefact-next-page', e) && several) flip(1);
+    else if (isShortcut('artefact-prev-page', e) && several) flip(-1);
+    else if (isShortcut('artefact-page', e) && Number(e.key) <= v.pages.length)
       go(Number(e.key) - 1);
     else return;
     e.preventDefault();
@@ -1584,21 +1576,35 @@ function PageArtifactView({
             </button>
           )}
           {comments.canComment && (
-            <button
-              type="button"
-              aria-pressed={comments.commenting}
-              onClick={comments.toggleCommenting}
-              title="Comment (C)"
-              className={cn(
-                'flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 type-caption transition-colors',
-                comments.commenting
-                  ? 'border-cta bg-cta text-on-cta'
-                  : 'border-hairline-soft bg-surface text-ink hover:bg-floor-hover',
-              )}
-            >
-              <MessageSquarePlusIcon size={13} />
-              Comment
-            </button>
+            <CommentsMenu
+              commenting={comments.commenting}
+              onToggleCommenting={comments.toggleCommenting}
+              threads={comments.threads}
+              places={comments.places}
+              version={v.n}
+              activeId={comments.activeId}
+              progress={comments.progress}
+              onActive={comments.show}
+              showResolved={comments.showResolved}
+              onToggleShowResolved={comments.toggleShowResolved}
+              onSendOne={t => void comments.sendOne(t)}
+              onSendAll={() => void comments.sendUnsent()}
+              detail={
+                lostComment && (
+                  <ThreadView
+                    t={lostComment}
+                    found={false}
+                    progress={comments.progress(lostComment)}
+                    onReply={(text, now) =>
+                      void comments.reply(lostComment, text, now)
+                    }
+                    onStatus={st => comments.setStatus(lostComment, st)}
+                    onDelete={() => comments.remove(lostComment)}
+                    onClose={() => comments.setActiveId(null)}
+                  />
+                )
+              }
+            />
           )}
           <ViewportMenu
             viewport={viewport}
@@ -1665,6 +1671,7 @@ function PageArtifactView({
                           width={width}
                           height={height}
                           commenting={comments.commenting}
+                          showResolved={comments.showResolved}
                           threads={comments.threads}
                           draft={comments.draft}
                           activeId={comments.activeId}
@@ -1702,36 +1709,9 @@ function PageArtifactView({
           </div>
         </SaveMenu>
       </div>
-      {comments.canComment && (
-        <CommentsPanel
-          threads={comments.threads}
-          places={comments.places}
-          version={v.n}
-          activeId={comments.activeId}
-          progress={comments.progress}
-          onActive={comments.show}
-          detail={
-            lostComment && (
-              <ThreadView
-                t={lostComment}
-                found={false}
-                progress={comments.progress(lostComment)}
-                onReply={(text, now) =>
-                  void comments.reply(lostComment, text, now)
-                }
-                onStatus={st => comments.setStatus(lostComment, st)}
-                onDelete={() => comments.remove(lostComment)}
-                onClose={() => comments.setActiveId(null)}
-              />
-            )
-          }
-        />
-      )}
     </div>
   );
 }
-
-const MAC = navigator.platform.startsWith('Mac');
 
 /** Right-clicking the page, or around it, offers to save it; the page's own right-clicks arrive from its frame. */
 function SaveMenu({
@@ -1751,7 +1731,7 @@ function SaveMenu({
           <DownloadIcon />
           Save page as…
           <span className="ml-auto pl-4 text-xs tracking-widest text-muted-ink">
-            {MAC ? '⌘' : 'Ctrl+'}S
+            {shortcutHint('save-file')}
           </span>
         </ContextMenuItem>
       </ContextMenuContent>

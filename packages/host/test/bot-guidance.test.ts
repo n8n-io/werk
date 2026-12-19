@@ -21,7 +21,7 @@ test('team context and handoff notes distinguish managers, teammates and reports
   const text = botContext(me, undefined, undefined, false, [...others, me]);
   assert.match(text, /You report to: Lead/);
   assert.match(text, /Your teammates .*Peer/);
-  assert.match(text, /Scout — manages: Helper/);
+  assert.match(text, /Scout - manages: Helper/);
   const note = botsNote(others, undefined, me);
   assert.ok(note);
   assert.match(note.text, /Lead \[your manager\]/);
@@ -42,8 +42,8 @@ test('team context and handoff roles follow deep reports and stop at cycles', ()
 
   for (const me of [root, {...root, parentId: deep.id}]) {
     const text = botContext(me, undefined, undefined, false, [...others, me]);
-    assert.match(text, /Helper — manages: Analyst/);
-    assert.doesNotMatch(text, /Analyst — manages: Ledger/);
+    assert.match(text, /Helper - manages: Analyst/);
+    assert.doesNotMatch(text, /Analyst - manages: Ledger/);
     assert.match(
       botsNote(others, undefined, me)!.text,
       /Helper \[reports to Scout\]/,

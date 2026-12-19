@@ -168,7 +168,15 @@ try {
   await script([
     {
       expect: 'find the needle',
-      tools: [{name: 'search', args: {pattern: 'needle'}}],
+      tools: [
+        {
+          name: 'run_script',
+          args: {
+            title: 'search for needle',
+            code: "return (await fs.search('needle')).map(m => `${m.path}:${m.line}`).join('\\n');",
+          },
+        },
+      ],
     },
     {expect: 'haystack.txt:2', say: 'Found it.'},
   ]);
@@ -204,7 +212,10 @@ try {
     {
       expect: 'hold the folder',
       tools: [
-        {name: 'run_command', args: {command: 'sleep 8', description: 'Wait'}},
+        {
+          name: 'run_script',
+          args: {title: 'Wait', code: "await sh('sleep 8');"},
+        },
       ],
     },
     {expect: 'attached', say: 'Attached.'},

@@ -1,4 +1,4 @@
-import type {TelemetrySuperProperties, TelemetryUserTraits} from './events.ts';
+import type {TelemetrySuperProperties} from './events.ts';
 import {scrubProperties} from './scrub.ts';
 import type {TelemetryAdapter} from './types.ts';
 
@@ -7,7 +7,6 @@ export type BrowserClient = Pick<
   | 'init'
   | 'capture'
   | 'captureException'
-  | 'identify'
   | 'reset'
   | 'register'
   | 'opt_in_capturing'
@@ -24,6 +23,31 @@ export interface PostHogBrowserAdapterOptions {
 }
 
 /**
+ * Properties posthog-js needs to ingest an event. It puts the project key in `token`, and it
+ * drops any event whose `token`, `distinct_id` or `$cookieless_mode` a `before_send` function
+ * removed. The scrubber would remove `token` (a forbidden key) and redact the `phc_` key itself,
+ * so these keep their original values.
+ */
+const POSTHOG_REQUIRED_PROPERTIES = [
+  'token',
+  'distinct_id',
+  '$cookieless_mode',
+] as const;
+
+/** Scrubs a posthog-js event's properties, keeping the ones posthog-js needs for ingestion. */
+function scrubBrowserEventProperties(
+  properties: Record<string, unknown>,
+): Record<string, unknown> {
+  const clean = scrubProperties(properties);
+
+  for (const key of POSTHOG_REQUIRED_PROPERTIES) {
+    if (properties[key] !== undefined) clean[key] = properties[key];
+  }
+
+  return clean;
+}
+
+/**
  * PostHog Browser adapter implementing the provider-agnostic TelemetryAdapter contract.
  * Disables DOM autocapture and session recording so UI text / repo names are never scraped.
  */
@@ -37,12 +61,16 @@ export function createPostHogBrowserAdapter(
   let enabled = !options.optOutByDefault;
   let optedIn = false;
   let bootstrapDistinctId = options.bootstrapDistinctId;
+  let activeDistinctId = options.bootstrapDistinctId;
   let pendingSuperProperties: TelemetrySuperProperties = {};
 
   const init = (posthog: BrowserClient) => {
+    const initialDistinctId = activeDistinctId ?? bootstrapDistinctId;
+
     posthog.init(options.apiKey, {
       api_host: options.host,
       defaults: '2025-05-24',
+      person_profiles: 'never',
       autocapture: false,
       capture_pageview: false,
       capture_pageleave: false,
@@ -52,25 +80,52 @@ export function createPostHogBrowserAdapter(
       disable_external_dependency_loading: true,
       persistence: 'localStorage',
       opt_out_capturing_by_default: options.optOutByDefault ?? false,
-      ...(bootstrapDistinctId && {
+      ...(initialDistinctId && {
         bootstrap: {
-          distinctID: bootstrapDistinctId,
+          distinctID: initialDistinctId,
           isIdentifiedID: false,
         },
       }),
       before_send: event => {
         if (!enabled || !event) return null;
 
-        if (event.properties) {
-          event.properties = scrubProperties(event.properties);
-        }
+        const cleanProps = event.properties
+          ? scrubBrowserEventProperties(event.properties)
+          : {};
+
+        const ingestionToken =
+          typeof cleanProps.token === 'string'
+            ? cleanProps.token
+            : options.apiKey;
+
+        const eventDistinctId =
+          typeof cleanProps.distinct_id === 'string' && cleanProps.distinct_id
+            ? cleanProps.distinct_id
+            : activeDistinctId;
+
+        event.properties = {
+          ...cleanProps,
+          token: ingestionToken,
+          ...(eventDistinctId ? {distinct_id: eventDistinctId} : {}),
+          $geoip_disable: true,
+          $process_person_profile: false,
+        };
+
+        // Never send person properties ($set / $set_once) alongside events.
+        delete (event as unknown as Record<string, unknown>).$set;
+        delete (event as unknown as Record<string, unknown>).$set_once;
 
         return event;
       },
     });
 
-    if (Object.keys(pendingSuperProperties).length > 0) {
-      posthog.register(pendingSuperProperties as Record<string, unknown>);
+    const initialProps: Record<string, unknown> = {
+      ...pendingSuperProperties,
+      ...(activeDistinctId ? {distinct_id: activeDistinctId} : {}),
+    };
+
+    if (Object.keys(initialProps).length > 0) {
+      posthog.register(initialProps);
     }
   };
 
@@ -119,28 +174,48 @@ export function createPostHogBrowserAdapter(
   return {
     name: 'posthog-browser',
 
-    capture(event: string, properties: Record<string, unknown>): void {
-      run(posthog => posthog.capture(event, properties));
+    capture(
+      event: string,
+      properties: Record<string, unknown>,
+      distinctId?: string,
+    ): void {
+      const payload = distinctId
+        ? {...properties, distinct_id: distinctId}
+        : properties;
+
+      run(posthog => posthog.capture(event, payload));
     },
 
-    captureException(error: Error, properties: Record<string, unknown>): void {
-      run(posthog => posthog.captureException(error, properties));
+    captureException(
+      error: Error,
+      properties: Record<string, unknown>,
+      distinctId?: string,
+    ): void {
+      const payload = distinctId
+        ? {...properties, distinct_id: distinctId}
+        : properties;
+
+      run(posthog => posthog.captureException(error, payload));
     },
 
-    identify(userId: string, traits?: TelemetryUserTraits): void {
+    identify(userId: string): void {
       if (!userId) return;
-      run(posthog =>
-        posthog.identify(userId, {
-          ...(traits?.email && {email: traits.email}),
-          ...(traits?.name && {name: traits.name}),
-          ...(traits?.provider && {auth_provider: traits.provider}),
-        }),
-      );
+      // Link events to the same pseudonymous distinct_id without calling
+      // posthog.identify() or creating a PostHog person profile.
+      activeDistinctId = userId;
+      client?.register({distinct_id: userId});
     },
 
     reset(): void {
-      if (client) client.reset();
-      else run(posthog => posthog.reset());
+      activeDistinctId = bootstrapDistinctId;
+
+      if (bootstrapDistinctId) {
+        client?.register({distinct_id: bootstrapDistinctId});
+      } else if (client) {
+        client.reset();
+      } else {
+        run(posthog => posthog.reset());
+      }
     },
 
     setSuperProperties(properties: TelemetrySuperProperties): void {
@@ -151,6 +226,11 @@ export function createPostHogBrowserAdapter(
     setDefaultDistinctId(distinctId: string): void {
       if (!distinctId) return;
       bootstrapDistinctId = distinctId;
+
+      if (!activeDistinctId) {
+        activeDistinctId = distinctId;
+        client?.register({distinct_id: distinctId});
+      }
     },
 
     setEnabled(next: boolean): void {

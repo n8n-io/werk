@@ -30,7 +30,7 @@ export function describeUnitCostKpi({
 
   if (stat.count <= 0) {
     return {
-      value: '—',
+      value: '-',
       sub: `No active ${unit}s`,
       subTone: 'muted',
     };

@@ -12,7 +12,6 @@ import {
 } from '../../lib/accessibility';
 import {cssColor, terminalFont} from '../../lib/code-style';
 import {
-  getExplicitTerminalSettings,
   getTerminalSettings,
   resolveTerminalFontFamily,
 } from '../../lib/terminal-settings';
@@ -77,29 +76,6 @@ type TerminalLook = Required<
     | 'theme'
   >
 >;
-
-/**
- * Command output in chat follows Loop's code theme and only honors explicit user font/size
- * overrides — never imported external terminal defaults, so opening a Terminal tab won't cause
- * chat command blocks to jump.
- */
-export function terminalLook(): TerminalLook {
-  const theme = terminalFont();
-  const explicit = getExplicitTerminalSettings();
-
-  return {
-    allowProposedApi: true,
-    fontFamily: resolveTerminalFontFamily(
-      explicit.fontFamily ?? '',
-      theme.family,
-    ),
-    fontSize: explicit.fontSize ?? theme.size,
-    fontWeight: 'normal',
-    lineHeight: explicit.lineHeight ?? theme.lineHeight / theme.size,
-    minimumContrastRatio: 4.5,
-    theme: codeTerminalTheme(),
-  };
-}
 
 function loopTabLook(): TerminalLook {
   const user = getTerminalSettings();

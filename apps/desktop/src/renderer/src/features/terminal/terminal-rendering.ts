@@ -8,6 +8,8 @@ import {
   type TerminalSettings,
 } from '@/lib/terminal-settings';
 
+import {isLightTerminal} from '../../../../shared/terminal-themes';
+
 interface TerminalRendering {
   update: () => void;
   refresh: () => void;
@@ -37,8 +39,21 @@ export function installTerminalRendering(
     const useGpu = !preview && next.gpuAcceleration;
     const prevGpu = !preview && Boolean(previous?.gpuAcceleration);
 
-    frame.style.backgroundColor = terminal.options.theme?.background ?? '';
-    frame.style.padding = `${next.paddingY}px ${next.paddingX}px`;
+    const background = terminal.options.theme?.background ?? '';
+    frame.style.backgroundColor = background;
+
+    if (/^#[0-9a-f]{6}$/i.test(background)) {
+      frame.dataset.terminalTone = isLightTerminal(background)
+        ? 'light'
+        : 'dark';
+    } else {
+      delete frame.dataset.terminalTone;
+    }
+
+    // Leave the right edge unpadded on scrollable terminals so xterm's overlay scrollbar sits flush
+    // against the pane border like native scrollbars; FitAddon still reserves 14px for the lane.
+    const paddingRight = preview ? next.paddingX : 0;
+    frame.style.padding = `${next.paddingY}px ${paddingRight}px ${next.paddingY}px ${next.paddingX}px`;
 
     // Load ligatures before WebGL builds its glyph cache. Keep the DOM renderer if WebGL fails.
     if (previous?.ligatures !== next.ligatures || prevGpu !== useGpu) {

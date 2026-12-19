@@ -25,16 +25,8 @@ body {
     'liga' 1,
     'cv11',
     'ss01';
-  text-rendering: optimizeLegibility;
-}
-
-/*
- * Light mode keeps macOS's default smoothing (as Notion and native apps do): grayscale "antialiased"
- * thins dark-on-light text until it looks uneven on scaled external displays. Light-on-dark text
- * reads better with it, so dark mode keeps it.
- */
-:root[data-color-mode='dark'] body {
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 /*
@@ -55,12 +47,6 @@ body[data-platform='darwin'] {
   background: transparent;
 }
 
-/* EXPERIMENT: opaque light-mode window, to test whether the glass shell costs text its font smoothing. */
-:root:not([data-color-mode='dark']) body[data-platform='darwin'] {
-  --color-floor: var(--floor-solid);
-  background: var(--color-floor);
-}
-
 /* Follow the resolved app mode, including explicit choices that differ from the OS. */
 :root[data-color-mode='dark'] body[data-platform='darwin'] {
   --color-floor: color-mix(in srgb, var(--floor-solid) 90%, transparent);
@@ -75,17 +61,6 @@ textarea,
 select,
 [contenteditable] {
   touch-action: manipulation;
-}
-
-/* Prevent iOS Safari from auto-zooming into text fields when focused on mobile viewports. */
-@media (max-width: 767px) {
-  input:not([type='checkbox']):not([type='radio']):not([type='range']),
-  textarea,
-  select,
-  [contenteditable='true'],
-  [contenteditable='plaintext-only'] {
-    font-size: 16px !important;
-  }
 }
 
 button,
@@ -252,9 +227,84 @@ h3 {
   background-color: var(--color-hairline-strong);
 }
 
+/* xterm 6 draws its own DOM scrollbar instead of a native one; match the 10px lane, 4px pill thumb, and palette above. */
+.xterm .xterm-scrollable-element > .scrollbar.vertical {
+  width: 10px !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  left: 0 !important;
+  width: 10px !important;
+  box-sizing: border-box;
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-strong) !important;
+  background-clip: padding-box !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+  background: var(--color-hairline-strong) !important;
+  background-clip: padding-box !important;
+}
+
+/* When a synced or preset terminal theme contrasts with the app's light/dark mode, match the thumb to the terminal surface. */
+:root[data-color-mode='dark']
+  [data-terminal-tone='light']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider {
+  background: rgb(0 0 0 / 12%) !important;
+  background-clip: padding-box !important;
+}
+
+:root[data-color-mode='dark']
+  [data-terminal-tone='light']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider:hover,
+:root[data-color-mode='dark']
+  [data-terminal-tone='light']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider.active {
+  background: rgb(0 0 0 / 22%) !important;
+  background-clip: padding-box !important;
+}
+
+:root[data-color-mode='light']
+  [data-terminal-tone='dark']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider {
+  background: rgb(255 255 255 / 14%) !important;
+  background-clip: padding-box !important;
+}
+
+:root[data-color-mode='light']
+  [data-terminal-tone='dark']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider:hover,
+:root[data-color-mode='light']
+  [data-terminal-tone='dark']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider.active {
+  background: rgb(255 255 255 / 22%) !important;
+  background-clip: padding-box !important;
+}
+
 @media (pointer: coarse) {
-  ::-webkit-scrollbar {
-    display: none;
+  ::-webkit-scrollbar,
+  .xterm .xterm-scrollable-element > .scrollbar {
+    display: none !important;
   }
 }
 
@@ -305,4 +355,13 @@ h3 {
 
 :root[data-increased-contrast] ::-webkit-scrollbar-thumb {
   background-color: var(--color-hairline);
+}
+
+:root[data-increased-contrast]
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider:not(:hover):not(.active) {
+  background: var(--color-hairline) !important;
+  background-clip: padding-box !important;
 }

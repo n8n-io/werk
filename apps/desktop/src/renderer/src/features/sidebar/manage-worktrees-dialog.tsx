@@ -40,6 +40,7 @@ import {
   paletteItemClass,
   paletteOverlayClass,
 } from '@/features/command-palette/command-palette';
+import {keyHint} from '@/lib/shortcut-labels';
 import {cn} from '@/lib/utils';
 
 import {branchesOf, displayPath, worktreeFinished} from './place-format';
@@ -549,7 +550,7 @@ export function ManageWorktreesDialog({
           className={cn(menuFooterClass, paletteFooterClass, 'items-center')}
         >
           <KeyHint k="space">Select</KeyHint>
-          <KeyHint k="⌘A">All</KeyHint>
+          <KeyHint k={keyHint('A')}>All</KeyHint>
           <KeyHint k="esc">Close</KeyHint>
           <div className="ml-auto flex items-center gap-1.5">
             {count > 0 && (

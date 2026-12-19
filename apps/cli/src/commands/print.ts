@@ -117,6 +117,7 @@ export async function runPrint(
         costEstimated: spend?.estimated ?? false,
         knownCostUsd: spend?.cost ?? 0,
         costUsd: costUnknown ? null : spend.cost,
+        ...(spend?.planCost ? {planCostUsd: spend.planCost} : {}),
       },
       durationMs: finished.durationMs ?? Date.now() - startedAt,
       error: [finished.error, ...errors].filter(Boolean).join('; ') || null,
