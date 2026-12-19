@@ -94,6 +94,7 @@ interface DiscoveredMod {
 
 interface ActiveMod {
   def: HostModDefinition;
+  fingerprint: string;
   threadEventHandlers: Set<
     (threadId: string, event: CoreEvent) => void | Promise<void>
   >;
@@ -170,7 +171,12 @@ export class ModManager {
   private readonly active = new Map<string, ActiveMod>();
   private readonly runtimeErrors = new Map<
     string,
-    {error: string; count: number}
+    {
+      error: string;
+      count: number;
+      fingerprint: string;
+      wasAutoDisabled?: boolean;
+    }
   >();
   private loadSeq = 0;
   private started = false;
@@ -223,7 +229,7 @@ export class ModManager {
       const rec = this.store.record(item.id);
       const active = this.active.get(item.id);
       const errState = this.runtimeErrors.get(item.id);
-      const approved = rec?.approved ?? item.scope === 'user';
+      const approved = this.isApproved(item, rec);
       const enabled = Boolean(rec?.enabled && approved);
 
       let status: ModStatus;
@@ -242,6 +248,11 @@ export class ModManager {
         status = 'needs-review';
       } else if (enabled && !this.store.paused) {
         status = 'active';
+
+        if (active && active.errorCount > 0) {
+          errorCount = active.errorCount;
+          error = active.lastError;
+        }
       } else {
         status = 'disabled';
       }
@@ -305,7 +316,7 @@ export class ModManager {
     if (item.parseError) throw new Error(item.parseError);
 
     const rec = this.store.record(modId);
-    const approved = rec?.approved ?? item.scope === 'user';
+    const approved = this.isApproved(item, rec);
 
     if (enabled && !approved) {
       throw new Error(
@@ -335,7 +346,11 @@ export class ModManager {
     if (item.parseError) throw new Error(item.parseError);
 
     this.runtimeErrors.delete(modId);
-    this.store.updateRecord(modId, {approved: true, enabled: enable});
+    this.store.updateRecord(modId, {
+      approved: true,
+      approvedPath: item.folderPath,
+      enabled: enable,
+    });
 
     if (this.started && enable && !this.store.paused) {
       await this.startMod(item);
@@ -384,6 +399,7 @@ export class ModManager {
   async remove(modId: string): Promise<ModsView> {
     const item = this.discovered.get(modId);
     await this.stopMod(modId);
+    this.pruneCacheForMod(modId);
     this.runtimeErrors.delete(modId);
     this.store.removeMod(modId);
 
@@ -444,7 +460,7 @@ export class ModManager {
       const itemGroup = rec?.groupId ?? DEFAULT_GROUP_ID;
       if (itemGroup !== groupId) continue;
 
-      const approved = rec?.approved ?? item.scope === 'user';
+      const approved = this.isApproved(item, rec);
       if (enabled && (!approved || item.parseError)) continue;
 
       if (enabled) this.runtimeErrors.delete(item.id);
@@ -478,7 +494,12 @@ export class ModManager {
       throw new Error(`Mod "${modId}" has no RPC method "${method}".`);
     }
 
-    return await handler(payload);
+    try {
+      return await handler(payload);
+    } catch (err) {
+      this.recordRuntimeError(modId, active, err);
+      throw err;
+    }
   }
 
   /** Forwards a live thread CoreEvent to every active mod subscribed to `onThreadEvent`. */
@@ -670,25 +691,124 @@ export class ModManager {
     for (const [id, item] of next) this.discovered.set(id, item);
   }
 
-  private async syncAllActive(): Promise<void> {
-    // Stop mods that were removed, disabled, or unapproved.
-    for (const id of Array.from(this.active.keys())) {
-      const item = this.discovered.get(id);
-      const rec = this.store.record(id);
+  private isApproved(
+    item: DiscoveredMod,
+    rec: ReturnType<ModStore['record']>,
+  ): boolean {
+    if (item.scope === 'user') return rec?.approved ?? true;
 
-      if (!item || item.parseError || !rec?.enabled || !rec.approved) {
-        await this.stopMod(id);
+    return Boolean(rec?.approved && rec.approvedPath === item.folderPath);
+  }
+
+  private modFingerprint(item: DiscoveredMod): string {
+    const parts = [item.folderPath, item.manifest.host ?? ''];
+
+    if (item.manifest.host) {
+      try {
+        const entryPath = safeResolveEntry(item.folderPath, item.manifest.host);
+
+        if (existsSync(entryPath)) {
+          const st = statSync(entryPath);
+          parts.push(String(st.mtimeMs), String(st.size));
+        } else {
+          parts.push('missing');
+        }
+      } catch {
+        parts.push('invalid');
       }
     }
 
+    return parts.join('|');
+  }
+
+  private pruneCacheForMod(modId: string, keepFile?: string): void {
+    const cacheDir = join(this.deps.userDir, '.cache');
+    if (!existsSync(cacheDir)) return;
+
+    const escaped = modId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`^${escaped}-\\d+\\.mjs$`);
+
+    try {
+      for (const entry of readdirSync(cacheDir)) {
+        if (!pattern.test(entry)) continue;
+        const full = join(cacheDir, entry);
+        if (keepFile && full === keepFile) continue;
+
+        try {
+          rmSync(full, {force: true});
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
+    } catch {
+      // Cache dir unreadable.
+    }
+  }
+
+  private pruneOrphanedCache(): void {
+    const cacheDir = join(this.deps.userDir, '.cache');
+    if (!existsSync(cacheDir)) return;
+
+    try {
+      for (const entry of readdirSync(cacheDir)) {
+        const match = /^(.+)-\d+\.mjs$/.exec(entry);
+        if (!match) continue;
+        const id = match[1]!;
+        if (this.discovered.has(id)) continue;
+
+        try {
+          rmSync(join(cacheDir, entry), {force: true});
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
+    } catch {
+      // Cache dir unreadable.
+    }
+  }
+
+  private async syncAllActive(): Promise<void> {
+    // Stop mods that were removed, disabled, unapproved, or changed on disk.
+    for (const [id, active] of Array.from(this.active.entries())) {
+      const item = this.discovered.get(id);
+      const rec = this.store.record(id);
+
+      if (
+        !item ||
+        item.parseError ||
+        !rec?.enabled ||
+        !this.isApproved(item, rec) ||
+        active.fingerprint !== this.modFingerprint(item)
+      ) {
+        await this.stopMod(id);
+        this.pruneCacheForMod(id);
+      }
+    }
+
+    this.pruneOrphanedCache();
+
     if (this.store.paused) return;
 
-    // Start mods that should be active and aren't yet.
+    // Start mods that should be active and aren't yet (and retry errored mods whose files changed on disk).
     for (const item of this.discovered.values()) {
       if (item.parseError || this.active.has(item.id)) continue;
-      const rec = this.store.record(item.id);
-      if (!rec?.enabled || !rec.approved) continue;
-      if (this.runtimeErrors.has(item.id)) continue;
+      let rec = this.store.record(item.id);
+      if (!rec || !this.isApproved(item, rec)) continue;
+
+      const errState = this.runtimeErrors.get(item.id);
+      const fp = this.modFingerprint(item);
+
+      if (errState) {
+        if (errState.fingerprint === fp) continue;
+        // Source changed on disk — clear stale error and re-enable if it was auto-disabled.
+        this.runtimeErrors.delete(item.id);
+
+        if (errState.wasAutoDisabled && !rec.enabled) {
+          rec = this.store.updateRecord(item.id, {enabled: true});
+        }
+      }
+
+      if (!rec.enabled) continue;
       await this.startMod(item);
     }
   }
@@ -714,6 +834,7 @@ export class ModManager {
       const stripped = stripTypeScriptTypes(source, {mode: 'strip'});
       importPath = join(cacheDir, `${item.id}-${version}.mjs`);
       writeFileSync(importPath, stripped, 'utf8');
+      this.pruneCacheForMod(item.id, importPath);
     }
 
     const url = `${pathToFileURL(importPath).href}?v=${version}`;
@@ -820,9 +941,11 @@ export class ModManager {
     if (!item.manifest.host) return;
 
     try {
+      const fingerprint = this.modFingerprint(item);
       const def = await this.loadHostModule(item);
       const active: ActiveMod = {
         def,
+        fingerprint,
         threadEventHandlers: new Set(),
         turnFinishedHandlers: new Set(),
         botEventHandlers: new Set(),
@@ -842,7 +965,13 @@ export class ModManager {
     } catch (err) {
       this.active.delete(item.id);
       const msg = errorMessage(err);
-      this.runtimeErrors.set(item.id, {error: msg, count: 1});
+      this.runtimeErrors.set(item.id, {
+        error: msg,
+        count: 1,
+        fingerprint: this.modFingerprint(item),
+        wasAutoDisabled: true,
+      });
+
       this.store.updateRecord(item.id, {enabled: false});
       console.error(`[mod:${item.id}] failed to start:`, err);
     }
@@ -898,10 +1027,14 @@ export class ModManager {
       this.runtimeErrors.set(modId, {
         error: `Stopped working after ${active.errorCount} errors: ${msg}`,
         count: active.errorCount,
+        fingerprint: active.fingerprint,
+        wasAutoDisabled: true,
       });
 
       this.store.updateRecord(modId, {enabled: false});
       void this.stopMod(modId).finally(() => this.deps.changed());
+    } else {
+      this.deps.changed();
     }
   }
 }

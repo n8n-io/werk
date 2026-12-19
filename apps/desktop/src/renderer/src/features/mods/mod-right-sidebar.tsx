@@ -13,11 +13,20 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 
 import {SettingsSelect} from '@/components/settings-select';
 import {StatusDot, type StatusTone} from '@/components/status-dot';
 import {Button} from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {cn} from '@/lib/utils';
 
@@ -75,6 +84,8 @@ export function ModRightSidebar({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<'overview' | 'files'>('overview');
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draftState, setDraftState] = useState<{
     modId: string;
     secrets: Record<string, string>;
@@ -93,7 +104,9 @@ export function ModRightSidebar({
   }
 
   const status = statusMeta(mod, paused);
-  const hasDraftSecrets = Object.values(draftSecrets).some(v => v.length > 0);
+  const hasDraftSecrets = Object.values(draftSecrets).some(
+    v => v.trim().length > 0,
+  );
 
   async function saveSecrets() {
     if (!hasDraftSecrets) return;
@@ -113,7 +126,7 @@ export function ModRightSidebar({
       <div className="flex items-start justify-between gap-2 border-b border-hairline-soft px-4 py-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h3 className="truncate text-[13.5px] font-medium text-ink">
+            <h3 className="truncate type-small font-semibold text-ink">
               {mod.name}
             </h3>
           </div>
@@ -133,7 +146,7 @@ export function ModRightSidebar({
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-muted-ink transition-colors hover:bg-surface-hover hover:text-ink"
+            className="cursor-pointer rounded-(--radius-control) p-1 text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             aria-label="Close inspector"
           >
             <XIcon size={14} />
@@ -142,21 +155,45 @@ export function ModRightSidebar({
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-4 border-b border-hairline-soft px-4">
+      <div
+        role="tablist"
+        aria-label="Mod details"
+        className="flex items-center gap-4 border-b border-hairline-soft px-4"
+      >
         {(
           [
             ['overview', 'Overview'],
             ['files', `Files (${mod.files.length})`],
           ] as const
-        ).map(([id, label]) => (
+        ).map(([id, label], idx, arr) => (
           <button
             key={id}
+            ref={el => {
+              tabRefs.current[idx] = el;
+            }}
             type="button"
+            role="tab"
+            aria-selected={tab === id}
+            tabIndex={tab === id ? 0 : -1}
             onClick={() => setTab(id)}
+            onKeyDown={e => {
+              let nextIdx: number | null = null;
+              if (e.key === 'ArrowRight') nextIdx = (idx + 1) % arr.length;
+              else if (e.key === 'ArrowLeft')
+                nextIdx = (idx - 1 + arr.length) % arr.length;
+              else if (e.key === 'Home') nextIdx = 0;
+              else if (e.key === 'End') nextIdx = arr.length - 1;
+
+              if (nextIdx !== null) {
+                e.preventDefault();
+                setTab(arr[nextIdx]![0]);
+                tabRefs.current[nextIdx]?.focus();
+              }
+            }}
             className={cn(
-              'relative py-2 type-caption font-medium transition-colors',
+              'relative cursor-pointer rounded-(--radius-xs) py-2 type-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring',
               tab === id
-                ? 'text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-ink'
+                ? 'text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-ink'
                 : 'text-muted-ink hover:text-ink',
             )}
           >
@@ -173,11 +210,11 @@ export function ModRightSidebar({
           <div className="flex flex-col gap-4">
             {/* Review banner for workspace mods */}
             {mod.status === 'needs-review' && (
-              <div className="rounded-lg border border-warn-ink/25 bg-warn-soft/50 p-3">
+              <div className="rounded-(--radius-control) border border-warning-ink/25 bg-warning-soft p-3">
                 <div className="flex items-start gap-2">
                   <ShieldCheckIcon
                     size={14}
-                    className="mt-0.5 shrink-0 text-warn-ink"
+                    className="mt-0.5 shrink-0 text-warning-ink"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="type-small font-medium text-ink">
@@ -209,7 +246,7 @@ export function ModRightSidebar({
 
             {/* Error banner */}
             {mod.status === 'error' && (
-              <div className="rounded-lg border border-error-ink/25 bg-error-soft p-3">
+              <div className="rounded-(--radius-control) border border-error-ink/25 bg-error-soft p-3">
                 <div className="flex items-start gap-2">
                   <AlertTriangleIcon
                     size={14}
@@ -285,7 +322,7 @@ export function ModRightSidebar({
               {mod.rpcMethods.length > 0 && (
                 <div className="flex items-center justify-between gap-3 type-caption">
                   <span className="text-muted-ink">Actions</span>
-                  <span className="truncate font-mono text-[11px] text-muted-ink">
+                  <span className="truncate font-mono type-caption text-muted-ink">
                     {mod.rpcMethods.join(', ')}
                   </span>
                 </div>
@@ -321,7 +358,7 @@ export function ModRightSidebar({
                     Saved keys
                   </p>
                 </div>
-                <p className="mb-2.5 text-[11px] text-muted-ink">
+                <p className="mb-2.5 type-caption text-muted-ink">
                   Stored encrypted on this computer. The agent never sees them.
                 </p>
                 <div className="flex flex-col gap-2">
@@ -334,8 +371,10 @@ export function ModRightSidebar({
                         <span className="text-ink">{secret.label}</span>
                         <span
                           className={cn(
-                            'text-[11px]',
-                            secret.isSet ? 'text-ok-ink' : 'text-muted-ink',
+                            'type-caption',
+                            secret.isSet
+                              ? 'text-success-ink'
+                              : 'text-muted-ink',
                           )}
                         >
                           {secret.isSet
@@ -345,7 +384,7 @@ export function ModRightSidebar({
                               : 'Not set'}
                         </span>
                       </div>
-                      <input
+                      <Input
                         type="password"
                         value={draftSecrets[secret.key] ?? ''}
                         onChange={e =>
@@ -357,7 +396,7 @@ export function ModRightSidebar({
                             : (secret.placeholder ??
                               `Enter ${secret.label.toLowerCase()}`)
                         }
-                        className="h-7 rounded-md border border-hairline bg-surface px-2 type-caption text-ink placeholder:text-muted-ink/60 focus:border-accent focus:outline-none"
+                        className="h-8 text-xs md:text-xs"
                       />
                     </label>
                   ))}
@@ -372,7 +411,7 @@ export function ModRightSidebar({
                     Save keys
                   </Button>
                   {savedNotice && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-ok-ink">
+                    <span className="inline-flex items-center gap-1 type-caption text-success-ink">
                       <CheckIcon size={11} />
                       Saved
                     </span>
@@ -391,7 +430,7 @@ export function ModRightSidebar({
           variant="secondary"
           onClick={() =>
             onAskLoop(
-              `Let's update my "${mod.name}" mod in ${mod.folderPath}. Here's what I'd like to change:`,
+              `Inspect my "${mod.name}" mod in ${mod.folderPath}, summarize what it currently does, and ask me what I'd like to change.`,
             )
           }
         >
@@ -402,7 +441,7 @@ export function ModRightSidebar({
           <button
             type="button"
             onClick={() => void onOpenFolder()}
-            className="rounded p-1.5 text-muted-ink transition-colors hover:bg-surface-hover hover:text-ink"
+            className="cursor-pointer rounded-(--radius-control) p-1.5 text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             title="Open mod folder"
             aria-label="Open mod folder"
           >
@@ -410,8 +449,8 @@ export function ModRightSidebar({
           </button>
           <button
             type="button"
-            onClick={() => void onRemove()}
-            className="rounded p-1.5 text-muted-ink transition-colors hover:bg-error-soft hover:text-error-ink"
+            onClick={() => setConfirmRemoveOpen(true)}
+            className="cursor-pointer rounded-(--radius-control) p-1.5 text-muted-ink transition-colors hover:bg-error-soft hover:text-error-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             title="Remove mod"
             aria-label="Remove mod"
           >
@@ -419,6 +458,39 @@ export function ModRightSidebar({
           </button>
         </div>
       </div>
+
+      <Dialog open={confirmRemoveOpen} onOpenChange={setConfirmRemoveOpen}>
+        <DialogContent className="sm:max-w-[420px] gap-4">
+          <DialogHeader>
+            <DialogTitle>Remove &ldquo;{mod.name}&rdquo;?</DialogTitle>
+            <DialogDescription>
+              {mod.scope === 'workspace'
+                ? `This permanently deletes the mod folder from ${mod.workspaceName ?? 'this workspace'} (${mod.folderPath}) and removes any saved keys.`
+                : `This permanently deletes the mod folder (${mod.folderPath}) and removes any saved keys.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setConfirmRemoveOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="bg-error-soft text-error-ink hover:bg-error-soft/80 hover:text-error-ink"
+              onClick={() => {
+                setConfirmRemoveOpen(false);
+                void onRemove();
+              }}
+            >
+              Remove mod
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

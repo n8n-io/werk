@@ -1,6 +1,6 @@
 import type {ModFile} from '@n8n-loop/protocol/host-api/mods';
 import {CheckIcon, CopyIcon} from 'lucide-react';
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 
 import {cn} from '@/lib/utils';
 
@@ -13,6 +13,7 @@ export function ModCodeViewer({
 }) {
   const [active, setActive] = useState(0);
   const [copied, setCopied] = useState(false);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   if (files.length === 0) {
     return (
@@ -22,7 +23,8 @@ export function ModCodeViewer({
     );
   }
 
-  const current = files[Math.min(active, files.length - 1)]!;
+  const activeIdx = Math.min(active, files.length - 1);
+  const current = files[activeIdx]!;
 
   async function copy() {
     try {
@@ -34,40 +36,70 @@ export function ModCodeViewer({
     }
   }
 
+  function handleTabKeyDown(e: React.KeyboardEvent, idx: number) {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % files.length;
+    else if (e.key === 'ArrowLeft')
+      nextIdx = (idx - 1 + files.length) % files.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = files.length - 1;
+
+    if (nextIdx !== null) {
+      e.preventDefault();
+      setActive(nextIdx);
+      tabRefs.current[nextIdx]?.focus();
+    }
+  }
+
   return (
     <div
       className={cn(
-        'flex flex-col overflow-hidden rounded-lg border border-hairline-soft bg-code-bg',
+        'flex flex-col overflow-hidden rounded-(--radius-control) border border-hairline-soft bg-code-bg',
         className,
       )}
     >
       <div className="flex items-center justify-between gap-2 border-b border-hairline-soft bg-surface-soft/50 px-2">
-        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
-          {files.map((file, i) => (
-            <button
-              key={file.name}
-              type="button"
-              onClick={() => setActive(i)}
-              className={cn(
-                'relative shrink-0 px-2 py-1.5 font-mono text-[11px] transition-colors',
-                i === active
-                  ? 'font-medium text-ink after:absolute after:inset-x-1.5 after:bottom-0 after:h-[1.5px] after:bg-ink'
-                  : 'text-muted-ink hover:text-ink',
-              )}
-            >
-              {file.name}
-            </button>
-          ))}
+        <div
+          role="tablist"
+          aria-label="Mod files"
+          className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
+        >
+          {files.map((file, i) => {
+            const selected = i === activeIdx;
+
+            return (
+              <button
+                key={file.name}
+                ref={el => {
+                  tabRefs.current[i] = el;
+                }}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => setActive(i)}
+                onKeyDown={e => handleTabKeyDown(e, i)}
+                className={cn(
+                  'relative shrink-0 cursor-pointer rounded-(--radius-xs) px-2 py-1.5 font-mono type-caption transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring',
+                  selected
+                    ? 'font-medium text-ink after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2px] after:bg-ink'
+                    : 'text-muted-ink hover:text-ink',
+                )}
+              >
+                {file.name}
+              </button>
+            );
+          })}
         </div>
         <button
           type="button"
           onClick={() => void copy()}
-          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-ink transition-colors hover:bg-surface-hover hover:text-ink"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
           title="Copy file contents"
         >
           {copied ? (
             <>
-              <CheckIcon size={11} className="text-ok-ink" />
+              <CheckIcon size={11} className="text-success-ink" />
               Copied
             </>
           ) : (
@@ -78,7 +110,13 @@ export function ModCodeViewer({
           )}
         </button>
       </div>
-      <pre className="max-h-[420px] overflow-auto p-3 font-mono text-[11.5px] leading-[1.55] text-ink">
+      <pre
+        role="region"
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable code region must be keyboard-focusable (WCAG / axe scrollable-region-focusable)
+        tabIndex={0}
+        aria-label={`${current.name} source code`}
+        className="max-h-[420px] overflow-auto p-3 type-code text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
+      >
         <code>{current.content}</code>
       </pre>
     </div>

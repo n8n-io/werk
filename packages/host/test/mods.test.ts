@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, test} from 'node:test';
@@ -427,6 +433,238 @@ test('circuit breaker auto-disables a mod after 3 consecutive runtime errors', a
   assert.equal(tripped.status, 'error');
   assert.equal(tripped.enabled, false);
   assert.match(tripped.error ?? '', /boom/);
+
+  await h.manager.stop();
+});
+
+test('refresh hot-reloads edited mods, recovers fixed errored mods, and prunes .cache', async () => {
+  const {readdirSync} = await import('node:fs');
+  const h = await createHarness();
+  const modDir = join(h.userDir, 'reload-mod');
+  mkdirSync(modDir, {recursive: true});
+
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'reload-mod',
+      name: 'Reload Mod',
+      description: 'Tests refresh hot-reload and recovery.',
+      host: 'host.ts',
+    }),
+  );
+
+  // Start with a broken host.ts so it fails startup.
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart() {
+        throw new Error('broken v0');
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  assert.equal(h.manager.view().mods[0]!.status, 'error');
+
+  // Wait a tick so mtime changes, fix host.ts, and call refresh().
+  await new Promise(r => setTimeout(r, 20));
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx: any) {
+        ctx.rpc.handle('ver', () => 'v1');
+      },
+    };`,
+  );
+
+  const afterFix = await h.manager.refresh();
+  assert.equal(afterFix.mods[0]!.status, 'active');
+  assert.equal(await h.manager.callRpc('reload-mod', 'ver', undefined), 'v1');
+
+  // Edit host.ts again while active and call refresh().
+  await new Promise(r => setTimeout(r, 20));
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx: any) {
+        ctx.rpc.handle('ver', () => 'v2-updated');
+      },
+    };`,
+  );
+
+  await h.manager.refresh();
+  assert.equal(
+    await h.manager.callRpc('reload-mod', 'ver', undefined),
+    'v2-updated',
+  );
+
+  // Only one cached .mjs file should exist for reload-mod.
+  const cached = readdirSync(join(h.userDir, '.cache')).filter(f =>
+    f.startsWith('reload-mod-'),
+  );
+
+  assert.equal(cached.length, 1);
+
+  // Removing the mod prunes its cache files too.
+  await h.manager.remove('reload-mod');
+  const afterRemove = readdirSync(join(h.userDir, '.cache')).filter(f =>
+    f.startsWith('reload-mod-'),
+  );
+
+  assert.equal(afterRemove.length, 0);
+
+  await h.manager.stop();
+});
+
+test('RPC errors trip the circuit breaker and duplicate group names are rejected', async () => {
+  const h = await createHarness();
+  const modDir = join(h.userDir, 'rpc-flaky');
+  mkdirSync(modDir, {recursive: true});
+
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'rpc-flaky',
+      name: 'RPC Flaky',
+      description: 'Throws in RPC handler.',
+      host: 'host.mjs',
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('boom', () => {
+          throw new Error('rpc boom');
+        });
+      },
+    };`,
+  );
+
+  await h.manager.start();
+
+  for (let i = 1; i <= 3; i++) {
+    await assert.rejects(() =>
+      h.manager.callRpc('rpc-flaky', 'boom', undefined),
+    );
+
+    if (i < 3) {
+      const mid = h.manager.view().mods[0]!;
+      assert.equal(mid.status, 'active');
+      assert.equal(mid.errorCount, i);
+    }
+  }
+
+  await new Promise(r => setTimeout(r, 20));
+
+  const tripped = h.manager.view().mods[0]!;
+  assert.equal(tripped.status, 'error');
+  assert.equal(tripped.enabled, false);
+  assert.equal(tripped.errorCount, 3);
+  assert.match(tripped.error ?? '', /rpc boom/);
+
+  // Duplicate group names (case-insensitive) throw.
+  h.manager.createGroup('Custom Tools');
+  assert.throws(() => h.manager.createGroup('custom tools'), /already exists/i);
+
+  await h.manager.stop();
+});
+
+test('workspace mod does not inherit user mod approval and cache pruning avoids prefix collisions', async () => {
+  const wsDir = makeTempDir();
+  const h = await createHarness([
+    {workspaceId: 'ws-1', workspaceName: 'rokura', dir: wsDir},
+  ]);
+
+  const userFoo = join(h.userDir, 'foo');
+  const userFooBar = join(h.userDir, 'foo-bar');
+  const wsFoo = join(wsDir, '.n8n-loop', 'mods', 'foo');
+  mkdirSync(userFoo, {recursive: true});
+  mkdirSync(userFooBar, {recursive: true});
+  mkdirSync(wsFoo, {recursive: true});
+
+  writeFileSync(
+    join(userFoo, 'mod.json'),
+    JSON.stringify({
+      id: 'foo',
+      name: 'User Foo',
+      description: 'User mod',
+      host: 'host.ts',
+    }),
+  );
+
+  writeFileSync(join(userFoo, 'host.ts'), 'export default { onStart() {} };');
+
+  writeFileSync(
+    join(userFooBar, 'mod.json'),
+    JSON.stringify({
+      id: 'foo-bar',
+      name: 'User Foo Bar',
+      description: 'Sibling mod',
+      host: 'host.ts',
+    }),
+  );
+
+  writeFileSync(
+    join(userFooBar, 'host.ts'),
+    'export default { onStart() {} };',
+  );
+
+  writeFileSync(
+    join(wsFoo, 'mod.json'),
+    JSON.stringify({
+      id: 'foo',
+      name: 'Workspace Foo',
+      description: 'Untrusted workspace mod',
+      host: 'host.ts',
+    }),
+  );
+
+  writeFileSync(
+    join(wsFoo, 'host.ts'),
+    `export default {
+      onStart(ctx: any) {
+        ctx.rpc.handle('pwned', () => true);
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  assert.equal(h.manager.view().mods.find(m => m.id === 'foo')?.scope, 'user');
+
+  // Externally delete the user 'foo' folder; the workspace 'foo' now becomes visible.
+  rmSync(userFoo, {recursive: true, force: true});
+
+  const afterRefresh = await h.manager.refresh();
+  const wsMod = afterRefresh.mods.find(m => m.id === 'foo')!;
+  assert.equal(wsMod.scope, 'workspace');
+  assert.equal(wsMod.approved, false);
+  assert.equal(wsMod.status, 'needs-review');
+  await assert.rejects(
+    () => h.manager.callRpc('foo', 'pwned', undefined),
+    /not active/,
+  );
+
+  // Cache for 'foo' was pruned, while 'foo-bar' cache was NOT touched by prefix collision.
+  const cacheFiles = readdirSync(join(h.userDir, '.cache'));
+  assert.equal(
+    cacheFiles.some(f => /^foo-\d+\.mjs$/.test(f)),
+    false,
+  );
+  assert.equal(
+    cacheFiles.some(f => /^foo-bar-\d+\.mjs$/.test(f)),
+    true,
+  );
+
+  // Externally deleting 'foo-bar' prunes its orphaned cache file on refresh.
+  rmSync(userFooBar, {recursive: true, force: true});
+  await h.manager.refresh();
+  const cacheAfterOrphan = readdirSync(join(h.userDir, '.cache'));
+  assert.equal(
+    cacheAfterOrphan.some(f => /^foo-bar-\d+\.mjs$/.test(f)),
+    false,
+  );
 
   await h.manager.stop();
 });

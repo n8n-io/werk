@@ -18,6 +18,8 @@ export const DEFAULT_MOD_GROUPS: readonly ModGroup[] = [
 export interface StoredModRecord {
   enabled: boolean;
   approved: boolean;
+  /** Folder path that was approved (required for workspace-scoped mods so deleting a user mod never auto-approves a shadowing workspace mod). */
+  approvedPath?: string;
   groupId?: string;
   storage?: Record<string, unknown>;
 }
@@ -155,6 +157,14 @@ export class ModStore {
 
   createGroup(name: string): ModGroup {
     const clean = name.trim();
+    if (!clean) throw new Error('Group name cannot be empty.');
+
+    if (
+      this.doc.groups.some(g => g.name.toLowerCase() === clean.toLowerCase())
+    ) {
+      throw new Error(`A group named "${clean}" already exists.`);
+    }
+
     const base = slugifyGroup(clean);
     let id = base;
     let n = 2;
