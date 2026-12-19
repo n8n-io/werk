@@ -185,6 +185,33 @@ function effortCommand(
   ];
 }
 
+/** Formats a single thread as a top-level search command in the palette (used for both local and host-side search). */
+export function threadSearchCommand(
+  t: ThreadSummary,
+  opts: {
+    projectName(id: string): string | undefined;
+    placeName?(thread: ThreadSummary): string | undefined;
+    openThread(id: string): void;
+  },
+): PaletteCommand {
+  const project = opts.projectName(t.projectId) ?? 'Threads';
+  const place = opts.placeName?.(t);
+  const age = ago(t.updatedAt);
+  const where = [project, place].filter(Boolean).join(' / ');
+
+  return {
+    id: `find-thread:${t.id}`,
+    group: project,
+    label: t.title || 'Untitled thread',
+    keywords: [where, statusWords(t)].filter(Boolean).join(' '),
+    icon: threadIcon(t),
+    meta: [place, age].filter(Boolean).join(' · '),
+    searchMeta: [where, age].filter(Boolean).join(' · '),
+    searchOnly: true,
+    run: () => opts.openThread(t.id),
+  };
+}
+
 /** Everything the Cmd+K palette offers, given what's open now. */
 export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const model = a.settings?.models.find(m => m.id === a.modelId);
@@ -491,7 +518,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const sorted = open.sort(
     (x, y) =>
       rank(y.projectId) - rank(x.projectId) ||
-      x.projectId.localeCompare(y.projectId) ||
+      (x.projectId < y.projectId ? -1 : x.projectId > y.projectId ? 1 : 0) ||
       y.updatedAt - x.updatedAt,
   );
 

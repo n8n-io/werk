@@ -108,6 +108,7 @@ export const startsTurn = (i: Item) => i.kind === 'user' && !i.steered;
 
 export interface GroupCache {
   group: typeof groupItems;
+  finishedBefore: number;
   prefix: Item[];
   grouped: Grouped[];
   finished: number;
@@ -118,6 +119,14 @@ const byTranscript = new WeakMap<
   {prefix: GroupCache; rows: Grouped[]}
 >();
 
+/** Maps a cached `groupItemsCached` output to its unchanged prefix array so downstream passes can reuse prefix work. */
+const groupedPrefix = new WeakMap<Grouped[], Grouped[]>();
+
+/** The stable grouped prefix reused to build `rows`, if `rows` came from `groupItemsCached`. */
+export function groupedPrefixOf(rows: Grouped[]): Grouped[] | undefined {
+  return groupedPrefix.get(rows);
+}
+
 /**
  * Groups `items` like groupItems, but reuses the groups of every turn before the last one when those items haven't
  * changed. A streamed reply changes only the last turn, so each frame regroups that turn instead of the whole thread,
@@ -127,10 +136,14 @@ export function groupItemsCached(
   items: Item[],
   cache: {current: GroupCache | null},
   group: (items: Item[], finishedBefore?: number) => Grouped[] = groupItems,
+  finishedBefore = 0,
 ): Grouped[] {
   const hit = byTranscript.get(items);
 
-  if (hit?.prefix.group === group) {
+  if (
+    hit?.prefix.group === group &&
+    hit.prefix.finishedBefore === finishedBefore
+  ) {
     cache.current = hit.prefix;
 
     return hit.rows;
@@ -141,11 +154,15 @@ export function groupItemsCached(
   if (start <= 0) {
     cache.current = null;
 
-    return group(items);
+    return group(items, finishedBefore);
   }
 
   const prev = cache.current;
-  let reuse = prev?.group === group && prev.prefix.length === start;
+  let reuse =
+    prev?.group === group &&
+    prev.finishedBefore === finishedBefore &&
+    prev.prefix.length === start;
+
   for (let i = 0; reuse && i < start; i++)
     if (prev!.prefix[i] !== items[i]) reuse = false;
 
@@ -153,12 +170,14 @@ export function groupItemsCached(
     const prefix = items.slice(0, start);
     cache.current = {
       group,
+      finishedBefore,
       prefix,
       // Turns after each prefix turn are counted from the whole thread: the prefix is followed by one more.
-      grouped: group(prefix).map(g =>
+      grouped: group(prefix, finishedBefore).map(g =>
         g.kind === 'worked' ? {...g, turnsAfter: g.turnsAfter + 1} : g,
       ),
-      finished: prefix.filter(i => i.kind === 'turn-end').length,
+      finished:
+        finishedBefore + prefix.filter(i => i.kind === 'turn-end').length,
     };
   }
 
@@ -166,6 +185,7 @@ export function groupItemsCached(
 
   const rows = [...c.grouped, ...group(items.slice(start), c.finished)];
   byTranscript.set(items, {prefix: c, rows});
+  groupedPrefix.set(rows, c.grouped);
 
   return rows;
 }

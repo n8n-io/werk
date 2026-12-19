@@ -111,12 +111,34 @@ function defaultName(input: SourceInput): string {
   }
 }
 
+const PATH_CACHE_TTL_MS = 5_000;
+const PATH_CACHE_MAX = 50_000;
+const existsCache = new Map<string, {ok: boolean; at: number}>();
+const realCache = new Map<string, {value: string; at: number}>();
+
+function cachedExists(p: string): boolean {
+  const now = Date.now();
+  const hit = existsCache.get(p);
+  if (hit && now - hit.at < PATH_CACHE_TTL_MS) return hit.ok;
+  if (existsCache.size >= PATH_CACHE_MAX) existsCache.clear();
+  const ok = existsSync(p);
+  existsCache.set(p, {ok, at: now});
+
+  return ok;
+}
+
+/** Clears cached source/worktree existence and realpath checks (used by tests or after FS mutations). */
+export function clearSourcePathCache(): void {
+  existsCache.clear();
+  realCache.clear();
+}
+
 export function sourceProblem(a: StoredSource): string | null {
   switch (a.kind) {
     case 'folder':
       if (!a.path) return null;
 
-      return existsSync(a.path) ? null : `Folder not found: ${a.path}`;
+      return cachedExists(a.path) ? null : `Folder not found: ${a.path}`;
     case 'repo':
       return null;
   }
@@ -137,11 +159,21 @@ export type StoredWorktree = Omit<
 };
 
 const realOrSelf = (p: string) => {
+  const now = Date.now();
+  const hit = realCache.get(p);
+  if (hit && now - hit.at < PATH_CACHE_TTL_MS) return hit.value;
+  if (realCache.size >= PATH_CACHE_MAX) realCache.clear();
+  let value: string;
+
   try {
-    return realpathSync(p);
+    value = realpathSync(p);
   } catch {
-    return resolve(p);
+    value = resolve(p);
   }
+
+  realCache.set(p, {value, at: now});
+
+  return value;
 };
 
 /** Where a project folder is inside a worktree, or null when the folder isn't in a repository the worktree covers. */
@@ -188,14 +220,14 @@ export function worktreeProblem(
   for (const repo of worktree.repos) {
     if (!repo.path)
       return 'This worktree is on another computer and has no folder here';
-    if (!existsSync(repo.path))
+    if (!cachedExists(repo.path))
       return `Worktree folder not found: ${repo.path}`;
   }
 
   for (const a of sources) {
     if (a.kind !== 'folder') continue;
     const mounted = worktreePath(a.path, worktree);
-    if (mounted && !existsSync(mounted))
+    if (mounted && !cachedExists(mounted))
       return `"${a.name}" doesn't exist on branch ${worktree.repos[0]?.branch}`;
   }
 

@@ -45,6 +45,7 @@ import {
 } from '../threads/sidebar-order';
 import {chooseModel, threadOwnSettings} from '../threads/thread-defaults';
 import {createTopicTracker} from '../threads/thread-topics';
+import {earlierEventsPage, searchThreadsView} from '../views/workspace';
 import {
   worktreeService,
   type WorktreeService,
@@ -66,6 +67,8 @@ type ThreadHandlers = Pick<
   | 'archiveThreads'
   | 'getSession'
   | 'threadEventsSince'
+  | 'getEarlierThreadEvents'
+  | 'searchThreads'
   | 'send'
   | 'sendMessage'
   | 'queueMessage'
@@ -491,10 +494,20 @@ export function threadHandlers(
     },
 
     threadEventsSince(threadId, seq) {
-      if (!store.threads.some(t => t.id === threadId))
-        throw new Error('No such thread.');
+      if (!store.thread(threadId)) throw new Error('No such thread.');
 
       return ctx.threads.eventsSince(threadId, seq);
+    },
+
+    async getEarlierThreadEvents(threadId, beforeSeq, limit) {
+      if (!store.thread(threadId)) throw new Error('No such thread.');
+      const allEvents = await ctx.threads.events(threadId);
+
+      return earlierEventsPage(allEvents, beforeSeq, limit);
+    },
+
+    searchThreads(query, opts) {
+      return searchThreadsView(ctx, query, opts);
     },
 
     async send(msg) {

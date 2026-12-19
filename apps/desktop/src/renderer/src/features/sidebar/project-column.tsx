@@ -699,6 +699,7 @@ export function HomeColumn({
   onOpenThread?: () => void;
 }): ReactNode {
   const [limit, setLimit] = useState(RECENT_PAGE);
+  const [closedLimit, setClosedLimit] = useState(RECENT_PAGE);
   const [query, setQuery] = useState('');
   const [closedOpen, setClosedOpen] = useState(false);
 
@@ -931,9 +932,24 @@ export function HomeColumn({
                     </SidebarFold>
                   </SidebarFoldRow>
                   {closedExpanded && (
-                    <ul className="flex flex-col gap-px">
-                      {mergedRecent.map(renderThreadRow)}
-                    </ul>
+                    <>
+                      <ul className="flex flex-col gap-px">
+                        {mergedRecent
+                          .slice(0, closedLimit)
+                          .map(renderThreadRow)}
+                      </ul>
+                      <MoreFewer
+                        more={Math.min(
+                          RECENT_PAGE,
+                          mergedRecent.length -
+                            Math.min(closedLimit, mergedRecent.length),
+                        )}
+                        fewer={closedLimit > RECENT_PAGE}
+                        onMore={() => setClosedLimit(n => n + RECENT_PAGE)}
+                        onFewer={() => setClosedLimit(RECENT_PAGE)}
+                        className="mt-px px-2"
+                      />
+                    </>
                   )}
                 </div>
               </div>

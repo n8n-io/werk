@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {test} from 'node:test';
+import {afterEach, test} from 'node:test';
 
 import {testEnv} from './host-env.ts';
 
@@ -18,9 +18,29 @@ const dir = mkdtempSync(path.join(tmpdir(), 'rokura-settings-'));
 // A reversible stand-in for the OS keychain.
 const env = testEnv(dir);
 
+const openedStores: Array<{flush(): Promise<void>}> = [];
+
+afterEach(async () => {
+  await Promise.all(openedStores.splice(0).map(s => s.flush()));
+});
+
 async function load() {
-  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {SettingsStore: RawSettingsStore} =
+    await import('../src/stores/settings-store.ts');
+
   const {snapshotCatalog, listProviders} = await import('@n8n-loop/core');
+  const open = RawSettingsStore.open.bind(RawSettingsStore);
+  const SettingsStore = Object.assign(
+    Object.create(RawSettingsStore) as typeof RawSettingsStore,
+    {
+      async open(...args: Parameters<typeof RawSettingsStore.open>) {
+        const store = await open(...args);
+        openedStores.push(store);
+
+        return store;
+      },
+    },
+  );
 
   return {
     SettingsStore,

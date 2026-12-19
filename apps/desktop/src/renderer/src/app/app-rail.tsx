@@ -50,6 +50,7 @@ import {
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {VirtualRows} from '@/components/virtual-rows';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
@@ -83,6 +84,13 @@ export type RailView =
 
 const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
+
+/** Above this many workspaces, only the icons in view (plus overscan) mount in the rail. */
+const VIRTUALIZE_RAIL_OVER = 40;
+/** `size-9` (36px) button plus `gap-1` (4px). */
+const RAIL_ROW_HEIGHT = 40;
+/** `size-9` icon + `gap-1` + up to two 13px label lines + `pb-0.5` + `gap-1`. */
+const RAIL_LABELED_ROW_HEIGHT = 72;
 
 interface AppRailProps {
   view: RailView;
@@ -202,6 +210,139 @@ const Rail = memo(function Rail({
 
   const byId = new Map(projects.map(p => [p.id, p]));
   const fileManager = host.platform === 'darwin' ? 'Finder' : 'file manager';
+  const virtualize = sort.order.length > VIRTUALIZE_RAIL_OVER;
+  const virtualRows = virtualize
+    ? sort.order.map((id, index) => ({id, index}))
+    : null;
+
+  const renderProjectItem = (id: string, index: number) => {
+    const p = byId.get(id);
+    if (!p) return null;
+    const shortcut =
+      index < 9 ? shortcutHint('pick-workspace', String(index + 1)) : undefined;
+
+    const threads = threadsByProject.get(id) ?? [];
+    const threadIds = threads.map(t => t.id);
+    const need = sideNeed(threads);
+    const active = view.kind === 'project' && view.projectId === id;
+    const hasLocalFolder =
+      Boolean(local()) && p.sources.some(s => s.kind === 'folder');
+
+    return (
+      <div
+        key={id}
+        ref={sort.ref(id)}
+        style={sort.styleFor(id)}
+        className="relative"
+        onPointerDown={e => {
+          if (e.button === 0) sort.onPointerDown(id, e);
+        }}
+        onKeyDown={e => {
+          if (!isShortcut('reorder-item', e)) return;
+          e.preventDefault();
+          sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
+        }}
+      >
+        {active && !showNames && <ActiveBar />}
+        <ContextMenu>
+          <ContextMenuTrigger
+            render={
+              <RailButton
+                label={p.name}
+                showLabel={showNames}
+                shortcut={shortcut}
+                status={need?.text}
+                active={active}
+                tile
+                onClick={() => onProject(id)}
+                dot={need?.dot ?? null}
+              >
+                <ProjectTile icon={p.icon} size={28} active={active} />
+              </RailButton>
+            }
+          />
+          <ContextMenuContent className="min-w-48">
+            <ContextMenuGroup>
+              <ContextMenuLabel>{p.name}</ContextMenuLabel>
+              <ContextMenuItem onClick={() => onNewThreadInProject(p)}>
+                <ComposeIcon size={13} />
+                New thread
+              </ContextMenuItem>
+              <ContextMenuItem onClick={() => onOpenProjectOverview(p)}>
+                <LayoutGridIcon size={13} />
+                Open overview
+              </ContextMenuItem>
+              {boardOn && (
+                <ContextMenuItem onClick={() => onOpenProjectBoard(p)}>
+                  <Columns3Icon size={13} />
+                  Open board
+                </ContextMenuItem>
+              )}
+            </ContextMenuGroup>
+            <ContextMenuSeparator />
+            <ContextMenuGroup>
+              <ContextMenuItem onClick={toggleNames}>
+                <PanelLeftIcon size={13} />
+                {toggleNamesLabel}
+              </ContextMenuItem>
+              {hasLocalFolder && (
+                <ContextMenuItem
+                  onClick={() =>
+                    void local()
+                      ?.openPlace({projectId: p.id, worktreeId: null}, 'reveal')
+                      .catch((err: unknown) =>
+                        notify(ipcErrorMessage(err), 'error'),
+                      )
+                  }
+                >
+                  <FolderIcon size={13} />
+                  Reveal in {fileManager}
+                </ContextMenuItem>
+              )}
+              <ContextMenuItem onClick={() => onEditProject(p)}>
+                <SettingsIcon size={13} />
+                Workspace settings
+              </ContextMenuItem>
+              <ContextMenuItem
+                disabled={threadIds.length === 0}
+                onClick={() => {
+                  const n = threadIds.length;
+                  const what = n === 1 ? 'its thread' : `all ${n} threads`;
+
+                  if (
+                    confirm(
+                      `Archive ${what} in "${p.name}"? Running threads are stopped.`,
+                    )
+                  ) {
+                    void archiveThreads(threadIds);
+                  }
+                }}
+              >
+                <ArchiveIcon size={13} />
+                Archive all threads
+              </ContextMenuItem>
+            </ContextMenuGroup>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              className={menuItemDangerClass}
+              onClick={() => {
+                if (
+                  confirm(
+                    `Delete "${p.name}" and all of its threads? Nothing on disk is touched.`,
+                  )
+                ) {
+                  void host.deleteProject(p.id);
+                }
+              }}
+            >
+              <TrashIcon size={13} />
+              Delete workspace
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      </div>
+    );
+  };
 
   return (
     <ContextMenu>
@@ -253,158 +394,37 @@ const Rail = memo(function Rail({
             aria-hidden
             className="my-1 h-px w-6 shrink-0 bg-hairline-soft"
           />
-          <div
-            className={cn(
-              'relative flex flex-col',
-              'items-center gap-1',
-              sort.dragging && '[&_*]:pointer-events-none',
-            )}
-          >
-            {sort.order.map((id, index) => {
-              const p = byId.get(id);
-              if (!p) return null;
-              const shortcut =
-                index < 9
-                  ? shortcutHint('pick-workspace', String(index + 1))
-                  : undefined;
-
-              const threads = threadsByProject.get(id) ?? [];
-              const threadIds = threads.map(t => t.id);
-              const need = sideNeed(threads);
-              const active = view.kind === 'project' && view.projectId === id;
-              const hasLocalFolder =
-                Boolean(local()) && p.sources.some(s => s.kind === 'folder');
-
-              return (
-                <div
-                  key={id}
-                  ref={sort.ref(id)}
-                  style={sort.styleFor(id)}
-                  className="relative"
-                  onPointerDown={e => {
-                    if (e.button === 0) sort.onPointerDown(id, e);
-                  }}
-                  onKeyDown={e => {
-                    if (!isShortcut('reorder-item', e)) return;
-                    e.preventDefault();
-                    sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
-                  }}
-                >
-                  {active && !showNames && <ActiveBar />}
-                  <ContextMenu>
-                    <ContextMenuTrigger
-                      render={
-                        <RailButton
-                          label={p.name}
-                          showLabel={showNames}
-                          shortcut={shortcut}
-                          status={need?.text}
-                          active={active}
-                          tile
-                          onClick={() => onProject(id)}
-                          dot={need?.dot ?? null}
-                        >
-                          <ProjectTile
-                            icon={p.icon}
-                            size={28}
-                            active={active}
-                          />
-                        </RailButton>
-                      }
-                    />
-                    <ContextMenuContent className="min-w-48">
-                      <ContextMenuGroup>
-                        <ContextMenuLabel>{p.name}</ContextMenuLabel>
-                        <ContextMenuItem
-                          onClick={() => onNewThreadInProject(p)}
-                        >
-                          <ComposeIcon size={13} />
-                          New thread
-                        </ContextMenuItem>
-                        <ContextMenuItem
-                          onClick={() => onOpenProjectOverview(p)}
-                        >
-                          <LayoutGridIcon size={13} />
-                          Open overview
-                        </ContextMenuItem>
-                        {boardOn && (
-                          <ContextMenuItem
-                            onClick={() => onOpenProjectBoard(p)}
-                          >
-                            <Columns3Icon size={13} />
-                            Open board
-                          </ContextMenuItem>
-                        )}
-                      </ContextMenuGroup>
-                      <ContextMenuSeparator />
-                      <ContextMenuGroup>
-                        <ContextMenuItem onClick={toggleNames}>
-                          <PanelLeftIcon size={13} />
-                          {toggleNamesLabel}
-                        </ContextMenuItem>
-                        {hasLocalFolder && (
-                          <ContextMenuItem
-                            onClick={() =>
-                              void local()
-                                ?.openPlace(
-                                  {projectId: p.id, worktreeId: null},
-                                  'reveal',
-                                )
-                                .catch((err: unknown) =>
-                                  notify(ipcErrorMessage(err), 'error'),
-                                )
-                            }
-                          >
-                            <FolderIcon size={13} />
-                            Reveal in {fileManager}
-                          </ContextMenuItem>
-                        )}
-                        <ContextMenuItem onClick={() => onEditProject(p)}>
-                          <SettingsIcon size={13} />
-                          Workspace settings
-                        </ContextMenuItem>
-                        <ContextMenuItem
-                          disabled={threadIds.length === 0}
-                          onClick={() => {
-                            const n = threadIds.length;
-                            const what =
-                              n === 1 ? 'its thread' : `all ${n} threads`;
-
-                            if (
-                              confirm(
-                                `Archive ${what} in "${p.name}"? Running threads are stopped.`,
-                              )
-                            ) {
-                              void archiveThreads(threadIds);
-                            }
-                          }}
-                        >
-                          <ArchiveIcon size={13} />
-                          Archive all threads
-                        </ContextMenuItem>
-                      </ContextMenuGroup>
-                      <ContextMenuSeparator />
-                      <ContextMenuItem
-                        className={menuItemDangerClass}
-                        onClick={() => {
-                          if (
-                            confirm(
-                              `Delete "${p.name}" and all of its threads? Nothing on disk is touched.`,
-                            )
-                          ) {
-                            void host.deleteProject(p.id);
-                          }
-                        }}
-                      >
-                        <TrashIcon size={13} />
-                        Delete workspace
-                      </ContextMenuItem>
-                    </ContextMenuContent>
-                  </ContextMenu>
-                </div>
-              );
-            })}
-          </div>
+          {virtualRows ? (
+            <div
+              className={cn(
+                'relative w-full',
+                sort.dragging && '[&_*]:pointer-events-none',
+              )}
+            >
+              <VirtualRows
+                rows={virtualRows}
+                rowHeight={
+                  showNames ? RAIL_LABELED_ROW_HEIGHT : RAIL_ROW_HEIGHT
+                }
+                rowKey={r => r.id}
+                renderRow={r => (
+                  <div className="flex justify-center">
+                    {renderProjectItem(r.id, r.index)}
+                  </div>
+                )}
+              />
+            </div>
+          ) : (
+            <div
+              className={cn(
+                'relative flex flex-col',
+                'items-center gap-1',
+                sort.dragging && '[&_*]:pointer-events-none',
+              )}
+            >
+              {sort.order.map((id, index) => renderProjectItem(id, index))}
+            </div>
+          )}
           <RailButton
             label="New workspace"
             caption="New"

@@ -111,6 +111,11 @@ if (server) {
         (name, pushPayload) => {
           for (const listener of serverListeners.get(name) ?? [])
             deliver(name, pushPayload, listener);
+
+          if (name === 'workspaceChanged') {
+            for (const listener of serverListeners.get('workspaceUpdate') ?? [])
+              listener(pushPayload);
+          }
         },
       );
 
@@ -177,6 +182,23 @@ const workspace = workspaceClient(cursor =>
 );
 
 api.getWorkspace = () => workspace.get();
+
+// Forward raw WorkspaceUpdate deltas across contextBridge so the renderer can apply them in its own V8 world
+// without structured-cloning the full Workspace on every push.
+api.onWorkspaceUpdate = (listener: Listener) => {
+  const channel = pushChannels.workspaceChanged;
+  const handler = (_e: IpcRendererEvent, payload: unknown) => listener(payload);
+  ipcRenderer.on(channel, handler);
+  let fromServer = serverListeners.get('workspaceUpdate');
+  if (!fromServer)
+    serverListeners.set('workspaceUpdate', (fromServer = new Set()));
+  fromServer.add(listener);
+
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+    serverListeners.get('workspaceUpdate')?.delete(listener);
+  };
+};
 
 for (const [name, channel] of Object.entries(pushChannels)) {
   api[`on${name[0]!.toUpperCase()}${name.slice(1)}`] = (listener: Listener) => {

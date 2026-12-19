@@ -37,14 +37,39 @@ function copySetting(copy: WorktreeCopy | null): {worktreeCopy?: WorktreeCopy} {
 
 /** The projects in workspace.json: their sources, worktrees and Cloud. */
 export class ProjectRepo {
+  private indexedArray: readonly StoredProject[] | null = null;
+  private indexedLength = -1;
+  private byId = new Map<string, StoredProject>();
+
   constructor(private readonly file: WorkspaceRecords) {}
+
+  private ensureIndex(): void {
+    const projects = this.file.data.projects;
+    if (
+      this.indexedArray === projects &&
+      this.indexedLength === projects.length
+    )
+      return;
+    this.byId.clear();
+
+    for (let i = 0; i < projects.length; i++) {
+      const p = projects[i]!;
+      this.byId.set(p.id, p);
+    }
+
+    this.indexedArray = projects;
+    this.indexedLength = projects.length;
+  }
 
   get all(): readonly StoredProject[] {
     return this.file.data.projects;
   }
 
   get(id: string | null): StoredProject | undefined {
-    return this.file.data.projects.find(p => p.id === id);
+    if (!id) return undefined;
+    this.ensureIndex();
+
+    return this.byId.get(id);
   }
 
   worktree(

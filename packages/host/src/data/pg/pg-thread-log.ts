@@ -203,6 +203,110 @@ export class PgThreadLog implements ThreadLog {
     return JSON.parse(events) as CoreEvent[];
   }
 
+  async readEventTail(
+    id: string,
+    limit: number,
+  ): Promise<{events: CoreEvent[]; total: number}> {
+    const version = (await this.meta(id)).version;
+    if (version === 0) return {events: [], total: 0};
+    const cached = this.cachedText(id, version);
+
+    if (cached?.events !== undefined) {
+      const all = JSON.parse(cached.events) as CoreEvent[];
+
+      return {
+        events: all.length > limit ? all.slice(all.length - limit) : all,
+        total: all.length,
+      };
+    }
+
+    const [countRows, bodyRows] = await Promise.all([
+      this.sql.query<{total: number}>(
+        `select count(*)::int as total
+         from thread_events
+         where account_id = $1 and thread_id = $2`,
+        [this.accountId, id],
+      ),
+      this.sql.query<{body: string}>(
+        `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+         from (
+           select idx, body
+           from thread_events
+           where account_id = $1 and thread_id = $2
+           order by idx desc
+           limit $3
+         ) sub`,
+        [this.accountId, id, limit],
+      ),
+    ]);
+
+    return {
+      events: JSON.parse(bodyRows[0]?.body ?? '[]') as CoreEvent[],
+      total: countRows[0]?.total ?? 0,
+    };
+  }
+
+  async readEventsBefore(
+    id: string,
+    beforeSeq: number,
+    limit: number,
+  ): Promise<{events: CoreEvent[]; total: number; hasMore: boolean}> {
+    const version = (await this.meta(id)).version;
+    if (version === 0) return {events: [], total: 0, hasMore: false};
+    const cached = this.cachedText(id, version);
+
+    if (cached?.events !== undefined) {
+      const all = JSON.parse(cached.events) as CoreEvent[];
+      let end = all.length;
+
+      for (let i = all.length - 1; i >= 0; i--) {
+        if (all[i]!.seq < beforeSeq) {
+          end = i + 1;
+          break;
+        }
+
+        if (i === 0) end = 0;
+      }
+
+      const start = Math.max(0, end - limit);
+
+      return {
+        events: all.slice(start, end),
+        total: all.length,
+        hasMore: start > 0,
+      };
+    }
+
+    const [countRows, bodyRows] = await Promise.all([
+      this.sql.query<{total: number}>(
+        `select count(*)::int as total
+         from thread_events
+         where account_id = $1 and thread_id = $2`,
+        [this.accountId, id],
+      ),
+      this.sql.query<{body: string}>(
+        `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+         from (
+           select idx, body
+           from thread_events
+           where account_id = $1 and thread_id = $2 and (body->>'seq')::int < $3
+           order by idx desc
+           limit $4
+         ) sub`,
+        [this.accountId, id, beforeSeq, limit + 1],
+      ),
+    ]);
+
+    const parsed = JSON.parse(bodyRows[0]?.body ?? '[]') as CoreEvent[];
+    const hasMore = parsed.length > limit;
+
+    return {
+      events: hasMore ? parsed.slice(parsed.length - limit) : parsed,
+      total: countRows[0]?.total ?? 0,
+      hasMore,
+    };
+  }
+
   async readHistory(id: string): Promise<History> {
     const version = (await this.meta(id)).version;
     if (version === 0) return [];

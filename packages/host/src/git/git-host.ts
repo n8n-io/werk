@@ -117,12 +117,38 @@ export interface GitHost {
   remove(abs: string): Promise<void>;
 }
 
+const NETWORK_GIT_CMDS = new Set([
+  'fetch',
+  'pull',
+  'push',
+  'clone',
+  'ls-remote',
+]);
+
+const LOCAL_GIT_TIMEOUT_MS = 60_000;
+const NETWORK_GIT_TIMEOUT_MS = 120_000;
+
+function gitTimeoutMs(args: readonly string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+
+    if (!a.startsWith('-')) {
+      return NETWORK_GIT_CMDS.has(a)
+        ? NETWORK_GIT_TIMEOUT_MS
+        : LOCAL_GIT_TIMEOUT_MS;
+    }
+  }
+
+  return LOCAL_GIT_TIMEOUT_MS;
+}
+
 export const localGit: GitHost = {
   async git(cwd, args, env = {}) {
     return withGitSlot(async () => {
       const {stdout} = await run('git', ['-C', cwd, ...args], {
         env: gitEnv(args, env),
         maxBuffer: 256 * 1024 * 1024,
+        timeout: gitTimeoutMs(args),
       });
 
       return stdout.trim();
@@ -135,6 +161,7 @@ export const localGit: GitHost = {
           cwd,
           maxBuffer: 20 * 1024 * 1024,
           env: gitEnv(args, env),
+          timeout: gitTimeoutMs(args),
         });
 
         return stdout;

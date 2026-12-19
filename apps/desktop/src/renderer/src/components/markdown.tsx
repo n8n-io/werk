@@ -342,9 +342,11 @@ const plainComponents: Components = {
 
 const plugins = [remarkGfm, remarkFileLinks];
 
-/** How many parsed blocks are kept, so going back to a thread doesn't parse its replies again. */
+/** How many parsed blocks and total characters are kept, so going back to a thread doesn't parse its replies again. */
 const CACHED_BLOCKS = 3000;
+const MAX_CACHED_CHARS = 8 * 1024 * 1024;
 const parsed = new Map<string, ReactElement>();
+let parsedChars = 0;
 
 /**
  * A block's elements, parsed once. react-markdown's `Markdown` is a plain function of its text (no hooks), and the
@@ -367,9 +369,17 @@ function parsedBlock(text: string): ReactElement {
     urlTransform,
   });
 
-  parsed.set(text, element);
-  if (parsed.size > CACHED_BLOCKS)
-    parsed.delete(parsed.keys().next().value as string);
+  if (text.length <= MAX_CACHED_CHARS) {
+    parsed.set(text, element);
+    parsedChars += text.length;
+
+    while (parsed.size > CACHED_BLOCKS || parsedChars > MAX_CACHED_CHARS) {
+      const oldest = parsed.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      parsed.delete(oldest);
+      parsedChars -= oldest.length;
+    }
+  }
 
   return element;
 }

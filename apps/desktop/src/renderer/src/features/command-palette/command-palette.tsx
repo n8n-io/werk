@@ -110,9 +110,12 @@ export interface PaletteHandle {
 export function CommandPalette({
   ref,
   commands,
+  search,
 }: {
   ref: Ref<PaletteHandle>;
   commands: () => PaletteCommand[];
+  /** Optional host-side search merged into top-level results when the workspace thread list is truncated. */
+  search?: (query: string) => Promise<PaletteCommand[]>;
 }) {
   const [open, setOpen] = useState(false);
   const [startAt, setStartAt] = useState<string>();
@@ -222,12 +225,23 @@ export function CommandPalette({
   }>();
 
   const term = query.trim();
-  const searchKey = parent?.search && term.length >= 2 ? term : '';
+  const activeSearch = parent ? parent.search : search;
+  const activeSearchRef = useRef(activeSearch);
   useEffect(() => {
-    if (!searchKey || !parent?.search) return;
+    activeSearchRef.current = activeSearch;
+  }, [activeSearch]);
+
+  const hasSearch = Boolean(activeSearch);
+  const minLen = parent ? 2 : 1;
+  const debounceMs = parent ? 200 : 120;
+  const searchKey = hasSearch && term.length >= minLen ? term : '';
+  useEffect(() => {
+    if (!searchKey || !hasSearch) return;
     let live = true;
     const timer = setTimeout(() => {
-      parent.search!(searchKey).then(
+      const fn = activeSearchRef.current;
+      if (!fn) return;
+      fn(searchKey).then(
         items => live && setFound({for: searchKey, items}),
         (err: unknown) =>
           live &&
@@ -238,33 +252,64 @@ export function CommandPalette({
             },
           }),
       );
-    }, 200);
+    }, debounceMs);
 
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [parent, searchKey]);
+  }, [hasSearch, parent, debounceMs, searchKey]);
 
   const results =
     searchKey && found?.for === searchKey ? found.items : undefined;
 
   const searching = Boolean(searchKey) && !results;
 
-  const shown = useMemo(() => {
-    if (!term) return source.filter(c => !c.searchOnly);
+  const MAX_SHOWN = 120;
+
+  const {shown, truncatedCount} = useMemo(() => {
+    if (!term) {
+      const visible: PaletteCommand[] = [];
+      let total = 0;
+
+      for (let i = 0; i < source.length; i++) {
+        const c = source[i]!;
+        if (c.searchOnly) continue;
+        total++;
+        if (visible.length < MAX_SHOWN) visible.push(c);
+      }
+
+      return {
+        shown: visible,
+        truncatedCount: Math.max(0, total - visible.length),
+      };
+    }
 
     const needle = term.toLowerCase();
-    const ranked = source
-      .map(c => ({
-        c,
-        s: score(needle, `${c.label} ${c.keywords ?? ''}`, c.wholeWords),
-      }))
-      .filter(x => x.s >= 0)
-      .sort((a, b) => b.s - a.s)
-      .map(x => x.c);
+    const matches: {c: PaletteCommand; s: number}[] = [];
 
-    return Array.isArray(results) ? [...ranked, ...results] : ranked;
+    for (let i = 0; i < source.length; i++) {
+      const c = source[i]!;
+      const s = score(needle, `${c.label} ${c.keywords ?? ''}`, c.wholeWords);
+      if (s >= 0) matches.push({c, s});
+    }
+
+    matches.sort((a, b) => b.s - a.s);
+    const ranked = matches.slice(0, MAX_SHOWN).map(x => x.c);
+    const truncated = Math.max(0, matches.length - ranked.length);
+
+    let merged = ranked;
+
+    if (Array.isArray(results) && results.length > 0) {
+      const seen = new Set(ranked.map(c => c.id));
+      const extra = results.filter(c => !seen.has(c.id));
+      if (extra.length > 0) merged = [...ranked, ...extra];
+    }
+
+    return {
+      shown: merged,
+      truncatedCount: truncated,
+    };
   }, [source, term, results]);
 
   const searchGroups = new Set(
@@ -550,6 +595,12 @@ export function CommandPalette({
               </Fragment>
             );
           })}
+          {truncatedCount > 0 && (
+            <CommandNote>
+              Showing top {MAX_SHOWN} of {MAX_SHOWN + truncatedCount} matches —
+              type more to narrow.
+            </CommandNote>
+          )}
           {searching && <CommandNote>Searching files…</CommandNote>}
           {results && !Array.isArray(results) && (
             <CommandNote>{results.error}</CommandNote>

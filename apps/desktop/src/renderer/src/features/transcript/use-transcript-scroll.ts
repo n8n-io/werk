@@ -175,6 +175,8 @@ export function useKeepPlace(
     let frame = 0;
     let frameThread: string | null = null;
 
+    const MAX_PLACES = 200;
+
     const save = () => {
       frame = 0;
       const id = shownId.current;
@@ -182,24 +184,26 @@ export function useKeepPlace(
       if (!id || id !== frameThread || pending.current) return;
 
       if (follow.following()) {
+        setAnchor(null);
         places.delete(id);
 
         return;
       }
 
-      const visible = getAnchor() ?? firstVisibleTurn(end.current, scroller);
+      const visible = firstVisibleTurn(end.current, scroller);
+      setAnchor(visible);
 
       if (!visible) return;
+      places.delete(id);
       places.set(id, visible);
+
+      if (places.size > MAX_PLACES) {
+        const oldest = places.keys().next().value;
+        if (oldest !== undefined) places.delete(oldest);
+      }
     };
 
     const onScroll = () => {
-      if (!pending.current) {
-        setAnchor(
-          follow.following() ? null : firstVisibleTurn(end.current, scroller),
-        );
-      }
-
       if (!frame) {
         frameThread = shownId.current;
         frame = requestAnimationFrame(save);

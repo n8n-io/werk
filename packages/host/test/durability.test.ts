@@ -448,6 +448,7 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
     events: [events[0]!],
   });
 
+  await store.flush();
   const reopened = await WorkspaceStore.open(null, dir);
   assert.equal(
     reopened.thread(thread.id)?.interrupted ?? false,
@@ -654,4 +655,37 @@ test('subagent records are kept per thread under safe names', async () => {
   store.deleteThread(thread.id);
   await new Promise(r => setTimeout(r, 50));
   assert.equal(store.agentStore(thread.id).load('toolu_01'), undefined);
+});
+
+test('writeFileAtomicAsync and appendLinesDurableAsync serialize concurrent writes per path', async () => {
+  const {appendLinesDurableAsync, readLines, writeFileAtomicAsync} =
+    await import('../src/stores/durable-file.ts');
+
+  const tmpDir = mkdtempSync(path.join(tmpdir(), 'rokura-async-durable-'));
+  const file = path.join(tmpDir, 'nested', 'doc.json');
+
+  await Promise.all(
+    Array.from({length: 20}, (_, i) =>
+      writeFileAtomicAsync(file, JSON.stringify({seq: i})),
+    ),
+  );
+
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {seq: 19});
+  assert.ok(
+    !readdirSync(path.join(tmpDir, 'nested')).some(f => f.endsWith('.tmp')),
+  );
+
+  const logFile = path.join(tmpDir, 'nested', 'events.jsonl');
+  await Promise.all(
+    Array.from({length: 20}, (_, i) =>
+      appendLinesDurableAsync(logFile, [JSON.stringify({i})], {
+        sync: i % 5 === 0,
+      }),
+    ),
+  );
+
+  assert.deepEqual(
+    readLines<{i: number}>(logFile),
+    Array.from({length: 20}, (_, i) => ({i})),
+  );
 });

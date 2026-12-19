@@ -217,6 +217,20 @@ export interface ModelStatus {
   at: number;
 }
 
+/**
+ * Snapshots of `items` as of the last event that could affect each derived transcript index. On ordinary streamed
+ * text deltas these keep their previous array reference so `TranscriptView` skips rescanning the full transcript.
+ */
+export interface TranscriptSnapshots {
+  commits: Item[];
+  resolves: Item[];
+  proposals: Item[];
+  jobs: Item[];
+  approvals: Item[];
+}
+
+type SnapshotKey = keyof TranscriptSnapshots;
+
 export interface Transcript {
   items: Item[];
   running: boolean;
@@ -245,14 +259,37 @@ export interface Transcript {
 export type Action =
   /** Replaces the transcript with one rebuilt from a thread's saved events. */
   | {type: 'load'; events: CoreEvent[]}
+  /** Prepends an earlier page of events before the currently loaded transcript. */
+  | {type: 'prepend'; events: CoreEvent[]}
   | {type: 'restore'; transcript: Transcript}
   | {type: 'event'; event: CoreEvent}
   /** Events that arrived within one frame, applied together so a fast stream renders once per frame. */
   | {type: 'events'; events: CoreEvent[]}
   | {type: 'error'; text: string};
 
+const emptyItems: Item[] = [];
+
+const emptySnapshots: TranscriptSnapshots = {
+  commits: emptyItems,
+  resolves: emptyItems,
+  proposals: emptyItems,
+  jobs: emptyItems,
+  approvals: emptyItems,
+};
+
+const itemSnapshots = new WeakMap<Item[], TranscriptSnapshots>();
+itemSnapshots.set(emptyItems, emptySnapshots);
+
+/**
+ * Returns the derived-index snapshots associated with a reduced `Item[]`, if it came from `reduce`. On ordinary
+ * streamed text deltas these keep their previous array reference so `TranscriptView` skips full-transcript rescans.
+ */
+export function snapshotsOf(items: Item[]): TranscriptSnapshots | undefined {
+  return itemSnapshots.get(items);
+}
+
 export const emptyTranscript: Transcript = {
-  items: [],
+  items: emptyItems,
   running: false,
   usage: {inputTokens: 0, outputTokens: 0},
   lastTurn: null,
@@ -281,21 +318,31 @@ function appendOutput(output: string, chunk: string): string {
 }
 
 /**
- * Per-batch mutable arrays and indices kept while `applyBatch` runs, so loading a thread of thousands of events is
- * linear instead of quadratic. Only the batch's own in-between states hold these arrays, so later events in the batch
- * mutate them in place rather than copying or rescanning the whole transcript on every turn and tool call.
+ * Persistent index for the most recently reduced `Item[]`, carried forward across copies and batches so neither
+ * single events nor multi-event frames rescan all `0..N` items.
  */
-interface BatchState {
-  items: Item[] | null;
-  steps: StepUsage[] | null;
-  turnSteps: StepUsage[] | null;
+interface ItemsIndex {
+  items: Item[];
   byId: Map<string, number>;
   openOffers: Set<number>;
   unresolvedAuth: Set<number>;
   openPending: Set<number>;
 }
 
+/**
+ * Per-batch mutable arrays and dirty snapshot flags kept while `applyBatch` runs, so loading a thread of thousands
+ * of events is linear instead of quadratic. Only the batch's own in-between states hold these arrays, so later events
+ * in the batch mutate them in place rather than copying or rescanning the whole transcript on every turn and tool call.
+ */
+interface BatchState {
+  items: Item[] | null;
+  steps: StepUsage[] | null;
+  turnSteps: StepUsage[] | null;
+  dirty: Set<SnapshotKey>;
+}
+
 let batch: BatchState | null = null;
+let cachedIndex: ItemsIndex | null = null;
 
 function isOpenOffer(item: Item): boolean {
   return (
@@ -324,75 +371,165 @@ function isOpenPending(item: Item): boolean {
   );
 }
 
-function trackBatchItem(b: BatchState, index: number, item: Item): void {
+function trackItem(idx: ItemsIndex, index: number, item: Item): void {
   if (item.kind === 'tool' || item.kind === 'approval')
-    b.byId.set(item.id, index);
+    idx.byId.set(item.id, index);
 
-  if (isOpenOffer(item)) b.openOffers.add(index);
-  else b.openOffers.delete(index);
+  if (isOpenOffer(item)) idx.openOffers.add(index);
+  else idx.openOffers.delete(index);
 
-  if (isUnresolvedAuth(item)) b.unresolvedAuth.add(index);
-  else b.unresolvedAuth.delete(index);
+  if (isUnresolvedAuth(item)) idx.unresolvedAuth.add(index);
+  else idx.unresolvedAuth.delete(index);
 
-  if (isOpenPending(item)) b.openPending.add(index);
-  else b.openPending.delete(index);
+  if (isOpenPending(item)) idx.openPending.add(index);
+  else idx.openPending.delete(index);
 }
 
-function rebuildBatchIndex(b: BatchState, items: readonly Item[]): void {
-  b.byId.clear();
-  b.openOffers.clear();
-  b.unresolvedAuth.clear();
-  b.openPending.clear();
-  for (let i = 0; i < items.length; i++) trackBatchItem(b, i, items[i]!);
+function dropIndicesFrom(set: Set<number>, from: number): void {
+  for (const i of set) {
+    if (i >= from) set.delete(i);
+  }
 }
 
-/** Applies events in order; the item and step lists are copied at most once, however many events change them. */
-function applyBatch(state: Transcript, events: CoreEvent[]): Transcript {
-  const merged = coalesce(events);
-  if (merged.length < 2) return merged.reduce(applyEvent, state);
+/** Updates `idx` from `from` to the end of `items` instead of rescanning unchanged prefix items `0..from-1`. */
+function rebuildIndexFrom(
+  idx: ItemsIndex,
+  items: readonly Item[],
+  from: number,
+): void {
+  if (from <= 0) {
+    idx.byId.clear();
+    idx.openOffers.clear();
+    idx.unresolvedAuth.clear();
+    idx.openPending.clear();
+    for (let i = 0; i < items.length; i++) trackItem(idx, i, items[i]!);
 
-  const b: BatchState = {
-    items: null,
-    steps: null,
-    turnSteps: null,
+    return;
+  }
+
+  dropIndicesFrom(idx.openOffers, from);
+  dropIndicesFrom(idx.unresolvedAuth, from);
+  dropIndicesFrom(idx.openPending, from);
+  for (let i = from; i < items.length; i++) trackItem(idx, i, items[i]!);
+}
+
+function indexFor(items: Item[]): ItemsIndex {
+  if (cachedIndex?.items === items) return cachedIndex;
+
+  const idx: ItemsIndex = {
+    items,
     byId: new Map(),
     openOffers: new Set(),
     unresolvedAuth: new Set(),
     openPending: new Set(),
   };
 
-  if (state.items.length > 0) rebuildBatchIndex(b, state.items);
+  for (let i = 0; i < items.length; i++) trackItem(idx, i, items[i]!);
+  cachedIndex = idx;
+
+  return idx;
+}
+
+function allSnapshotsFor(items: Item[]): TranscriptSnapshots {
+  return {
+    commits: items,
+    resolves: items,
+    proposals: items,
+    jobs: items,
+    approvals: items,
+  };
+}
+
+function recordSnapshots(
+  prevItems: Item[],
+  nextItems: Item[],
+  dirty: Iterable<SnapshotKey>,
+): void {
+  const prev = itemSnapshots.get(prevItems) ?? allSnapshotsFor(prevItems);
+  let next: TranscriptSnapshots | null = null;
+
+  for (const k of dirty) {
+    next ??= {...prev};
+    next[k] = nextItems;
+  }
+
+  itemSnapshots.set(nextItems, next ?? prev);
+}
+
+function withDirtySnapshots(
+  prevItems: Item[],
+  state: Transcript,
+  keys: readonly SnapshotKey[],
+): Transcript {
+  if (batch) {
+    for (const k of keys) batch.dirty.add(k);
+
+    return state;
+  }
+
+  if (state.items !== prevItems) recordSnapshots(prevItems, state.items, keys);
+
+  return state;
+}
+
+/** Whether the current (latest) turn is a conflict-resolution turn. */
+function inResolveTurn(items: readonly Item[]): boolean {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === 'user' && !item.steered)
+      return item.intent?.kind === 'resolve';
+  }
+
+  return false;
+}
+
+/** Applies events in order; the item and step lists are copied at most once, however many events change them. */
+function applyBatch(
+  state: Transcript,
+  events: CoreEvent[],
+  resetSnapshots = false,
+): Transcript {
+  const merged = coalesce(events);
+
+  if (merged.length < 2) {
+    const next = merged.reduce(applyEvent, state);
+
+    if (resetSnapshots)
+      itemSnapshots.set(next.items, allSnapshotsFor(next.items));
+    else if (next.items !== state.items && !itemSnapshots.has(next.items))
+      recordSnapshots(state.items, next.items, []);
+
+    return next;
+  }
+
+  const b: BatchState = {
+    items: null,
+    steps: null,
+    turnSteps: null,
+    dirty: new Set(),
+  };
+
   batch = b;
 
   try {
-    return merged.reduce(applyEvent, state);
+    const next = merged.reduce(applyEvent, state);
+
+    if (resetSnapshots)
+      itemSnapshots.set(next.items, allSnapshotsFor(next.items));
+    else if (next.items !== state.items)
+      recordSnapshots(state.items, next.items, b.dirty);
+
+    return next;
   } finally {
     batch = null;
   }
 }
 
-/**
- * The ids of one item list's tool calls, so checking whether a call is already shown doesn't scan the whole list: it
- * did for every call that started, which was most of the time spent loading a long thread. Kept for the last list
- * asked about, and carried over to copies of it and to calls added to it; any other list builds its own when asked.
- */
-let toolIds: {items: Item[]; ids: Set<string>} | null = null;
-
 /** Whether `items` has a tool call with this id. */
 function hasTool(items: Item[], id: string): boolean {
-  if (batch) {
-    const idx = batch.byId.get(id);
+  const idx = indexFor(items).byId.get(id);
 
-    return idx !== undefined && items[idx]?.kind === 'tool';
-  }
-
-  if (toolIds?.items !== items) {
-    const ids = new Set<string>();
-    for (const item of items) if (item.kind === 'tool') ids.add(item.id);
-    toolIds = {items, ids};
-  }
-
-  return toolIds.ids.has(id);
+  return idx !== undefined && items[idx]?.kind === 'tool';
 }
 
 /** `items` to change: itself when the running batch made it and no one else has seen it, otherwise a copy. */
@@ -400,8 +537,7 @@ function own(items: Item[]): Item[] {
   if (batch && items === batch.items) return items;
   const copy = items.slice();
   if (batch) batch.items = copy;
-  // The copy has the same calls; changes made to it in place never add or remove one except through `append`.
-  if (toolIds?.items === items) toolIds.items = copy;
+  if (cachedIndex?.items === items) cachedIndex.items = copy;
 
   return copy;
 }
@@ -409,10 +545,9 @@ function own(items: Item[]): Item[] {
 /** `items` with `item` added at the end, copied or not as `own` decides. */
 function append(items: Item[], item: Item): Item[] {
   const next = own(items);
-  const idx = next.length;
+  const pos = next.length;
   next.push(item);
-  if (batch) trackBatchItem(batch, idx, item);
-  if (item.kind === 'tool' && toolIds?.items === next) toolIds.ids.add(item.id);
+  if (cachedIndex?.items === next) trackItem(cachedIndex, pos, item);
 
   return next;
 }
@@ -443,25 +578,49 @@ export function reduce(state: Transcript, action: Action): Transcript {
     case 'restore':
       return action.transcript;
     case 'load':
-      return applyBatch(emptyTranscript, action.events);
+      return applyBatch(emptyTranscript, action.events, true);
+
+    case 'prepend': {
+      if (action.events.length === 0) return state;
+      const prefix = applyBatch(emptyTranscript, action.events, true);
+      if (prefix.items.length === 0) return state;
+      const combined = [...prefix.items, ...state.items];
+      // Reset cached index so subsequent lookups rebuild accurate offsets for the prepended list.
+      cachedIndex = null;
+      itemSnapshots.set(combined, allSnapshotsFor(combined));
+
+      return {
+        ...state,
+        items: combined,
+        steps:
+          prefix.steps.length > 0
+            ? [...prefix.steps, ...state.steps]
+            : state.steps,
+      };
+    }
+
     case 'error':
       return {
         ...state,
         running: false,
-        items: [
-          ...state.items,
-          {
-            kind: 'notice',
-            id: localId(),
-            tone: 'error',
-            text: action.text,
-            // A missing or rejected key gets the same fixable card as a failed turn.
-            ...(isAuthError(action.text) && {authFailed: {offer: true}}),
-          },
-        ],
+        items: append(state.items, {
+          kind: 'notice',
+          id: localId(),
+          tone: 'error',
+          text: action.text,
+          // A missing or rejected key gets the same fixable card as a failed turn.
+          ...(isAuthError(action.text) && {authFailed: {offer: true}}),
+        }),
       };
-    case 'event':
-      return applyEvent(state, action.event);
+
+    case 'event': {
+      const next = applyEvent(state, action.event);
+      if (next.items !== state.items && !itemSnapshots.has(next.items))
+        recordSnapshots(state.items, next.items, []);
+
+      return next;
+    }
+
     case 'events':
       return applyBatch(state, action.events);
   }
@@ -548,35 +707,36 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         }),
       };
 
+      const idx = indexFor(state.items);
       const items = own(state.items);
 
       // A new turn takes over from an interrupted or full one, so it can't be continued any more.
-      if (batch) {
-        for (const i of batch.openOffers) {
-          const item = items[i];
-          if (!item) continue;
-          const updated = closeOffer(item);
-          items[i] = updated;
-          trackBatchItem(batch, i, updated);
-        }
-      } else {
-        for (let i = 0; i < items.length; i++) items[i] = closeOffer(items[i]!);
+      for (const i of idx.openOffers) {
+        const item = items[i];
+        if (!item) continue;
+        const updated = closeOffer(item);
+        items[i] = updated;
+        trackItem(idx, i, updated);
       }
 
-      const idx = items.length;
+      const pos = items.length;
       items.push(userItem);
-      if (batch) trackBatchItem(batch, idx, userItem);
+      trackItem(idx, pos, userItem);
 
-      return {
-        ...state,
-        running: true,
-        modelStatus: undefined,
-        turnSteps: [],
-        turnRecalled: undefined,
-        turnStartedAt: e.at,
-        runtime: next ?? prev,
-        items,
-      };
+      return withDirtySnapshots(
+        state.items,
+        {
+          ...state,
+          running: true,
+          modelStatus: undefined,
+          turnSteps: [],
+          turnRecalled: undefined,
+          turnStartedAt: e.at,
+          runtime: next ?? prev,
+          items,
+        },
+        ['commits', 'resolves'],
+      );
     }
 
     case 'turn.steered':
@@ -696,7 +856,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         items[at - 1] = {...item, id: before.id};
       } else {
         items.splice(at, 0, item);
-        if (batch && at < items.length - 1) rebuildBatchIndex(batch, items);
+        if (cachedIndex?.items === items && at < items.length - 1)
+          rebuildIndexFrom(cachedIndex, items, at);
       }
 
       return {...state, items};
@@ -725,9 +886,9 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         safety: {kind: e.kind, ...(e.reason ? {reason: e.reason} : {})},
       };
 
-      const idx = items.length;
+      const pos = items.length;
       items.push(item);
-      if (batch) trackBatchItem(batch, idx, item);
+      if (cachedIndex?.items === items) trackItem(cachedIndex, pos, item);
 
       return {...state, modelStatus: undefined, items};
     }
@@ -742,39 +903,26 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         return {...state, modelStatus: undefined, items};
       }
 
+      const idx = indexFor(state.items);
       const items = own(state.items);
 
       // A reply means the provider accepted the key, so earlier key errors show as fixed.
-      if (batch) {
-        for (const i of batch.unresolvedAuth) {
-          const item = items[i];
+      for (const i of idx.unresolvedAuth) {
+        const item = items[i];
 
-          if (
-            item?.kind === 'notice' &&
-            item.authFailed &&
-            !item.authFailed.resolved
-          ) {
-            const updated: Item = {
-              ...item,
-              authFailed: {...item.authFailed, resolved: true},
-            };
+        if (
+          item?.kind === 'notice' &&
+          item.authFailed &&
+          !item.authFailed.resolved
+        ) {
+          const updated: Item = {
+            ...item,
+            authFailed: {...item.authFailed, resolved: true},
+          };
 
-            items[i] = updated;
-            trackBatchItem(batch, i, updated);
-          }
+          items[i] = updated;
+          trackItem(idx, i, updated);
         }
-      } else {
-        items.forEach((item, i) => {
-          if (
-            item.kind === 'notice' &&
-            item.authFailed &&
-            !item.authFailed.resolved
-          )
-            items[i] = {
-              ...item,
-              authFailed: {...item.authFailed, resolved: true},
-            };
-        });
       }
 
       items.push({kind: 'assistant', id: localId(), text: e.text});
@@ -784,99 +932,133 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
     case 'tool.started': {
       const writing = !('input' in e);
+      const dirty: SnapshotKey[] = [];
+      if (e.tool === 'run_command') dirty.push('commits', 'resolves');
+      else if (e.tool === 'run_script') dirty.push('resolves');
+
       // A call shown while it was being written gets its input, and its final name, when it runs.
       if (hasTool(state.items, e.callId))
-        return {
-          ...update(state, e.callId, item =>
-            item.kind === 'tool' && !writing
-              ? {
-                  ...item,
-                  tool: e.tool,
-                  input: e.input,
-                  writing: undefined,
-                  ...(item.startedAt === undefined &&
-                    e.at !== undefined && {startedAt: e.at}),
-                }
-              : item,
-          ),
-          modelStatus: undefined,
-        };
+        return withDirtySnapshots(
+          state.items,
+          {
+            ...update(state, e.callId, item =>
+              item.kind === 'tool' && !writing
+                ? {
+                    ...item,
+                    tool: e.tool,
+                    input: e.input,
+                    writing: undefined,
+                    ...(item.startedAt === undefined &&
+                      e.at !== undefined && {startedAt: e.at}),
+                  }
+                : item,
+            ),
+            modelStatus: undefined,
+          },
+          dirty,
+        );
 
-      return {
-        ...state,
-        modelStatus: undefined,
-        items: append(state.items, {
-          kind: 'tool',
-          id: e.callId,
-          tool: e.tool,
-          input: e.input,
-          output: '',
-          status: 'running',
-          ...(e.at !== undefined && {startedAt: e.at}),
-          ...(writing && {writing: true}),
-        }),
-      };
+      return withDirtySnapshots(
+        state.items,
+        {
+          ...state,
+          modelStatus: undefined,
+          items: append(state.items, {
+            kind: 'tool',
+            id: e.callId,
+            tool: e.tool,
+            input: e.input,
+            output: '',
+            status: 'running',
+            ...(e.at !== undefined && {startedAt: e.at}),
+            ...(writing && {writing: true}),
+          }),
+        },
+        dirty,
+      );
     }
 
-    case 'tool.output':
-      return update(state, e.callId, item =>
-        item.kind !== 'tool'
-          ? item
-          : item.job
-            ? {
-                ...item,
-                job: {
-                  ...item.job,
-                  output: appendOutput(item.job.output, e.chunk),
-                  streamed:
-                    (item.job.streamed ?? item.job.output.length) +
-                    e.chunk.length,
-                },
-              }
-            : item.status !== 'running'
-              ? item
-              : {
-                  ...item,
-                  output: appendOutput(item.output, e.chunk),
-                  streamed:
-                    (item.streamed ?? item.output.length) + e.chunk.length,
-                },
-      );
+    case 'tool.output': {
+      let dirtyResolve = false;
 
-    case 'job.updated':
-      return update(state, e.callId, item => {
+      const next = update(state, e.callId, item => {
         if (item.kind !== 'tool') return item;
-        // It starts with what its call streamed before returning; the call's result replaces that output.
-        const output = item.job?.output ?? item.output;
-        const streamed = item.job ? item.job.streamed : item.streamed;
-        const tail = e.output ?? '';
-        const kept = tail.length <= output.length;
+
+        if (item.job) {
+          return {
+            ...item,
+            job: {
+              ...item.job,
+              output: appendOutput(item.job.output, e.chunk),
+              streamed:
+                (item.job.streamed ?? item.job.output.length) + e.chunk.length,
+            },
+          };
+        }
+
+        if (item.status !== 'running') return item;
+
+        if (
+          (item.tool === 'run_command' || item.tool === 'run_script') &&
+          inResolveTurn(state.items)
+        )
+          dirtyResolve = true;
 
         return {
           ...item,
-          job: {
-            id: e.jobId,
-            state: e.state,
-            startedAt: e.startedAt,
-            waiting:
-              e.state === 'running' &&
-              (e.waiting ?? item.job?.waiting ?? false),
-            // Streamed output is lost from saved threads; the ending's tail stands in for it then.
-            output: kept ? output : tail,
-            ...(kept && streamed !== undefined && {streamed}),
-            ...(e.endedAt !== undefined && {endedAt: e.endedAt}),
-            ...(e.exitCode !== undefined && {exitCode: e.exitCode}),
-            ...(e.stoppedBy && {stoppedBy: e.stoppedBy}),
-            ...((e.logFile ?? item.job?.logFile) && {
-              logFile: e.logFile ?? item.job?.logFile,
-            }),
-          },
+          output: appendOutput(item.output, e.chunk),
+          streamed: (item.streamed ?? item.output.length) + e.chunk.length,
         };
       });
 
-    case 'tool.finished':
-      return update(state, e.callId, item => {
+      return dirtyResolve
+        ? withDirtySnapshots(state.items, next, ['resolves'])
+        : next;
+    }
+
+    case 'job.updated':
+      return withDirtySnapshots(
+        state.items,
+        update(state, e.callId, item => {
+          if (item.kind !== 'tool') return item;
+          // It starts with what its call streamed before returning; the call's result replaces that output.
+          const output = item.job?.output ?? item.output;
+          const streamed = item.job ? item.job.streamed : item.streamed;
+          const tail = e.output ?? '';
+          const kept = tail.length <= output.length;
+
+          return {
+            ...item,
+            job: {
+              id: e.jobId,
+              state: e.state,
+              startedAt: e.startedAt,
+              waiting:
+                e.state === 'running' &&
+                (e.waiting ?? item.job?.waiting ?? false),
+              // Streamed output is lost from saved threads; the ending's tail stands in for it then.
+              output: kept ? output : tail,
+              ...(kept && streamed !== undefined && {streamed}),
+              ...(e.endedAt !== undefined && {endedAt: e.endedAt}),
+              ...(e.exitCode !== undefined && {exitCode: e.exitCode}),
+              ...(e.stoppedBy && {stoppedBy: e.stoppedBy}),
+              ...((e.logFile ?? item.job?.logFile) && {
+                logFile: e.logFile ?? item.job?.logFile,
+              }),
+            },
+          };
+        }),
+        ['jobs'],
+      );
+
+    case 'tool.finished': {
+      const dirty: SnapshotKey[] = [];
+
+      const next = update(state, e.callId, item => {
         if (item.kind !== 'tool') return item;
+        if (item.tool === 'run_command') dirty.push('commits', 'resolves');
+        else if (item.tool === 'run_script') dirty.push('resolves');
+
         const raw = e.output ?? item.output;
         const output =
           raw && raw.length > MAX_TOOL_OUTPUT_CHARS
@@ -896,6 +1078,9 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         };
       });
 
+      return withDirtySnapshots(state.items, next, dirty);
+    }
+
     case 'context.updated':
       return {
         ...state,
@@ -910,17 +1095,21 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       };
 
     case 'approval.request':
-      return {
-        ...state,
-        items: append(state.items, {
-          kind: 'approval',
-          id: e.requestId,
-          callId: e.callId,
-          action: e.action,
-          status: 'pending',
-          ...(e.suggest?.length ? {suggest: e.suggest} : {}),
-        }),
-      };
+      return withDirtySnapshots(
+        state.items,
+        {
+          ...state,
+          items: append(state.items, {
+            kind: 'approval',
+            id: e.requestId,
+            callId: e.callId,
+            action: e.action,
+            status: 'pending',
+            ...(e.suggest?.length ? {suggest: e.suggest} : {}),
+          }),
+        },
+        ['approvals'],
+      );
 
     // Only threads, worktrees and bots it made or changed get their card; other changes that ran without asking stay
     // tool calls.
@@ -929,28 +1118,36 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         (e.action.proposal.domain === 'thread' ||
           e.action.proposal.domain === 'worktree' ||
           e.action.proposal.domain === 'bot')
-        ? {
-            ...state,
-            items: append(state.items, {
-              kind: 'approval',
-              id: `granted-${e.callId}`,
-              callId: e.callId,
-              action: e.action,
-              status: 'approved',
-            }),
-          }
+        ? withDirtySnapshots(
+            state.items,
+            {
+              ...state,
+              items: append(state.items, {
+                kind: 'approval',
+                id: `granted-${e.callId}`,
+                callId: e.callId,
+                action: e.action,
+                status: 'approved',
+              }),
+            },
+            ['proposals'],
+          )
         : state;
 
     case 'approval.resolved':
-      return update(state, e.requestId, item =>
-        item.kind === 'approval'
-          ? {
-              ...item,
-              status: e.approved ? 'approved' : 'rejected',
-              action: e.action ?? item.action,
-              ...(e.expired && {expired: true}),
-            }
-          : item,
+      return withDirtySnapshots(
+        state.items,
+        update(state, e.requestId, item =>
+          item.kind === 'approval'
+            ? {
+                ...item,
+                status: e.approved ? 'approved' : 'rejected',
+                action: e.action ?? item.action,
+                ...(e.expired && {expired: true}),
+              }
+            : item,
+        ),
+        e.approved ? ['approvals', 'proposals'] : ['approvals'],
       );
 
     case 'agent.started':
@@ -1061,19 +1258,51 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           }
         }
 
-        if (batch && items !== state.items) {
-          batch.items = items;
-          rebuildBatchIndex(batch, items);
+        if (items !== state.items) {
+          if (batch) batch.items = items;
+
+          if (cachedIndex?.items === state.items) {
+            if (start !== -1) {
+              for (let i = start; i < state.items.length; i++) {
+                const removed = state.items[i]!;
+
+                if (removed.kind === 'tool' || removed.kind === 'approval') {
+                  if (cachedIndex.byId.get(removed.id) === i)
+                    cachedIndex.byId.delete(removed.id);
+                }
+              }
+
+              cachedIndex.items = items;
+              rebuildIndexFrom(cachedIndex, items, start);
+
+              // A context-full notice earlier in the transcript may have had its offer reopened.
+              if (e.status === 'context-full') {
+                const reopened = items.findLastIndex(
+                  item => item.kind === 'notice' && item.contextFull,
+                );
+
+                if (reopened !== -1 && reopened < start)
+                  trackItem(cachedIndex, reopened, items[reopened]!);
+              }
+            } else {
+              cachedIndex.items = items;
+              rebuildIndexFrom(cachedIndex, items, items.length - 1);
+            }
+          }
         }
 
-        return {
-          ...state,
-          running: false,
-          modelStatus: undefined,
-          turnSteps: [],
-          turnRecalled: undefined,
-          items,
-        };
+        return withDirtySnapshots(
+          state.items,
+          {
+            ...state,
+            running: false,
+            modelStatus: undefined,
+            turnSteps: [],
+            turnRecalled: undefined,
+            items,
+          },
+          ['commits', 'resolves', 'proposals', 'jobs', 'approvals'],
+        );
       }
 
       const usage = {
@@ -1109,25 +1338,31 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       };
 
       // Anything still pending can no longer be answered, and nothing still running will report back.
+      const idx = indexFor(state.items);
       const items = own(state.items);
+      const dirty: SnapshotKey[] = [];
 
-      if (batch) {
-        for (const i of batch.openPending) {
-          const item = items[i];
-          if (!item) continue;
-          const updated = finishPending(item);
-          items[i] = updated;
-          trackBatchItem(batch, i, updated);
+      for (const i of idx.openPending) {
+        const item = items[i];
+        if (!item) continue;
+        const updated = finishPending(item);
+
+        if (updated !== item) {
+          if (item.kind === 'approval') dirty.push('approvals');
+          else if (item.kind === 'tool' && item.tool === 'run_command')
+            dirty.push('commits', 'resolves');
+          else if (item.kind === 'tool' && item.tool === 'run_script')
+            dirty.push('resolves');
         }
-      } else {
-        for (let i = 0; i < items.length; i++)
-          items[i] = finishPending(items[i]!);
+
+        items[i] = updated;
+        trackItem(idx, i, updated);
       }
 
       const pushItem = (item: Item) => {
-        const idx = items.length;
+        const pos = items.length;
         items.push(item);
-        if (batch) trackBatchItem(batch, idx, item);
+        trackItem(idx, pos, item);
       };
 
       if (e.status === 'failed' && e.errorSource !== 'safety') {
@@ -1201,16 +1436,20 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ...(e.status === 'cancelled' && {stopped: true}),
       });
 
-      return {
-        ...state,
-        items,
-        running: false,
-        modelStatus: undefined,
-        usage,
-        lastTurn: e.usage,
-        turnSteps: [],
-        turnRecalled: undefined,
-      };
+      return withDirtySnapshots(
+        state.items,
+        {
+          ...state,
+          items,
+          running: false,
+          modelStatus: undefined,
+          usage,
+          lastTurn: e.usage,
+          turnSteps: [],
+          turnRecalled: undefined,
+        },
+        dirty,
+      );
     }
 
     // Saved threads can hold event types that have since been retired, e.g. `tools.finished`.
@@ -1231,15 +1470,14 @@ function update(
   id: string,
   fn: (item: Item) => Item,
 ): Transcript {
-  const i = batch
-    ? (batch.byId.get(id) ?? -1)
-    : state.items.findLastIndex(item => item.id === id);
+  const idx = indexFor(state.items);
+  const i = idx.byId.get(id) ?? -1;
 
   if (i === -1) return state;
   const items = own(state.items);
   const next = fn(items[i]!);
   items[i] = next;
-  if (batch) trackBatchItem(batch, i, next);
+  trackItem(idx, i, next);
 
   return {...state, items};
 }

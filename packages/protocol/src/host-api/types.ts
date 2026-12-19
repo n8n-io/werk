@@ -435,6 +435,10 @@ export interface Workspace {
   local: boolean;
   /** Git changes waiting for their places' threads to finish, in the order they run. */
   gitJobs: GitJob[];
+  /** True when `threads` is a capped subset of the workspace's threads. */
+  threadsTruncated?: boolean;
+  /** Total number of visible threads in the workspace when `threadsTruncated` is true. */
+  totalThreadCount?: number;
 }
 
 /**
@@ -1018,6 +1022,14 @@ export interface SessionInfo {
    * keeps its transcript instead of rebuilding it. One showing another thread asks for the whole session.
    */
   eventsOmitted?: boolean;
+  /** True when older events precede `events[0]` and can be paged in via `getEarlierThreadEvents`. */
+  hasEarlierEvents?: boolean;
+  /** The `seq` of the earliest event included in `events`, used to page older events. */
+  earliestSeq?: number;
+  /** Total number of events in the thread when `events` is a tail slice. */
+  totalEventCount?: number;
+  /** Number of finished turns before `events[0]`, so fork/rewind keep exact host turn indices. */
+  omittedFinishedTurns?: number;
   /** Messages waiting for the thread's running turn to finish. */
   queued: QueuedMessage[];
   /** Whether the thread's special bot message queue is currently paused. */
@@ -1029,6 +1041,15 @@ export interface SessionInfo {
    * when there's none or suggestions are off.
    */
   promptSuggestion?: string | null;
+}
+
+/** A page of older events returned by `getEarlierThreadEvents`. */
+export interface EarlierEventsPage {
+  events: CoreEvent[];
+  hasMore: boolean;
+  earliestSeq: number | null;
+  totalCount: number;
+  omittedFinishedTurns?: number;
 }
 
 /** Why a thread's bot message queue is paused. */

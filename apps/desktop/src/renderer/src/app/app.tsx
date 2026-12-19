@@ -76,7 +76,10 @@ import {
   useReview,
   withOtherFiles,
 } from '@/features/changes';
-import {appCommands} from '@/features/command-palette/app-commands';
+import {
+  appCommands,
+  threadSearchCommand,
+} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
 import {QuickOpen} from '@/features/command-palette/quick-open';
 import {quickOpenPlaces} from '@/features/command-palette/quick-open-logic';
@@ -531,6 +534,9 @@ export function App() {
     retryLoad,
     skipLoad,
     opening,
+    hasEarlierEvents,
+    loadingEarlierEvents,
+    loadEarlierEvents,
     transcript,
     transcriptStore,
     queued,
@@ -3844,6 +3850,9 @@ export function App() {
                   running={transcript.running}
                   resolvingConflicts={resolvingConflicts}
                   opening={opening}
+                  hasEarlierEvents={hasEarlierEvents}
+                  loadingEarlierEvents={loadingEarlierEvents}
+                  onLoadEarlierEvents={() => void loadEarlierEvents()}
                   readOnly={readOnlyLocal}
                   transcriptStore={transcriptStore}
                   hasItems={hasItems}
@@ -4549,7 +4558,34 @@ export function App() {
                 </div>
               </div>
             )}
-            <CommandPalette ref={palette} commands={paletteCommands} />
+            <CommandPalette
+              ref={palette}
+              commands={paletteCommands}
+              search={
+                workspace.threadsTruncated
+                  ? async q => {
+                      const found = await host.searchThreads(q, {limit: 50});
+                      const localIds = new Set(
+                        workspace.threads.map(t => t.id),
+                      );
+
+                      const names = paletteNames(workspace.projects);
+
+                      return found
+                        .filter(t => !localIds.has(t.id))
+                        .map(t =>
+                          threadSearchCommand(t, {
+                            ...names,
+                            openThread: id => {
+                              toThread();
+                              void host.openThread(id);
+                            },
+                          }),
+                        );
+                    }
+                  : undefined
+              }
+            />
             {voiceControlOn && (
               <VoiceHud
                 voice={voice}

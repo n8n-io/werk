@@ -4,7 +4,46 @@ import type {
   N8nLoopApi,
 } from '@n8n-loop/protocol/host-api/ipc';
 import {previewHttpUrl} from '@n8n-loop/protocol/host-api/preview';
-import type {Placement} from '@n8n-loop/protocol/host-api/types';
+import type {Placement, Workspace} from '@n8n-loop/protocol/host-api/types';
+import {
+  type WorkspaceUpdate,
+  workspaceClient,
+} from '@n8n-loop/protocol/host-api/workspace-delta';
+
+interface RendererWorkspaceBridge {
+  api: N8nLoopApi;
+  client: ReturnType<typeof workspaceClient>;
+  listeners: Set<(ws: Workspace) => void>;
+  off: () => void;
+}
+
+let rendererWorkspace: RendererWorkspaceBridge | null = null;
+
+function getRendererWorkspace(): RendererWorkspaceBridge | null {
+  const api = window.n8nLoop as
+    | (N8nLoopApi & {
+        onWorkspaceUpdate?: (
+          listener: (update: WorkspaceUpdate) => void,
+        ) => () => void;
+      })
+    | undefined;
+
+  if (!api?.onWorkspaceUpdate || !api.getWorkspaceChanges) return null;
+  if (rendererWorkspace?.api === api) return rendererWorkspace;
+  rendererWorkspace?.off();
+
+  const client = workspaceClient(cursor => api.getWorkspaceChanges(cursor));
+  const listeners = new Set<(ws: Workspace) => void>();
+  const off = api.onWorkspaceUpdate(update => {
+    void client.received(update).then(ws => {
+      for (const listener of listeners) listener(ws);
+    });
+  });
+
+  rendererWorkspace = {api, client, listeners, off};
+
+  return rendererWorkspace;
+}
 
 /** Puts a host in place of the desktop preload's, e.g. the web client's connection to a remote host. */
 export function installHost(api: N8nLoopApi): void {
@@ -20,6 +59,25 @@ export function installHost(api: N8nLoopApi): void {
  */
 export const host: PortableApi = new Proxy({} as PortableApi, {
   get: (_, key) => {
+    if (key === 'getWorkspace') {
+      const bridge = getRendererWorkspace();
+      if (bridge) return () => bridge.client.get();
+    }
+
+    if (key === 'onWorkspaceChanged') {
+      const bridge = getRendererWorkspace();
+
+      if (bridge) {
+        return (listener: (ws: Workspace) => void) => {
+          bridge.listeners.add(listener);
+
+          return () => {
+            bridge.listeners.delete(listener);
+          };
+        };
+      }
+    }
+
     const value = Reflect.get(window.n8nLoop, key);
     if (typeof value !== 'function') return value;
 

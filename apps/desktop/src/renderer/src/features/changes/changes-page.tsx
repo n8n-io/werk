@@ -542,6 +542,12 @@ function useNearView(
   active: boolean,
 ): boolean {
   const [near, setNear] = useState(false);
+  const [prevActive, setPrevActive] = useState(active);
+
+  if (prevActive !== active) {
+    setPrevActive(active);
+    if (!active && near) setNear(false);
+  }
 
   useEffect(() => {
     const el = ref.current;
@@ -568,7 +574,7 @@ function useNearView(
     return () => observer.disconnect();
   }, [ref, active, near]);
 
-  return near;
+  return active && near;
 }
 
 /** Roughly the height a diff will take, from its changed lines and the context shown around them. */
@@ -643,13 +649,9 @@ function FileCard({
     measuredHeight ??
     (hasTextDiff && diff ? placeholderHeight(change, diff) : undefined);
 
-  const showDiff =
-    open &&
-    hasTextDiff &&
-    (near ||
-      drafts.length > 0 ||
-      comments.length > 0 ||
-      Boolean(notes?.length));
+  // Only mount Monaco when the card is near the viewport (or has an active unsaved draft); read-only comments and
+  // review findings re-render from props when scrolled back into view.
+  const showDiff = open && hasTextDiff && (near || drafts.length > 0);
 
   const status = fileStatus(diff);
   const isNew = status === 'new';

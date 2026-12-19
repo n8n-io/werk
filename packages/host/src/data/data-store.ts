@@ -33,6 +33,12 @@ export interface ChangesSince {
   reset: boolean;
 }
 
+/** Optional hint naming specific mutated record IDs within one collection (no adds/deletes/reorders). */
+export interface CommitHint {
+  kind: string;
+  ids: readonly string[];
+}
+
 /** How a collection's records are told apart and what they carry beyond their own fields. */
 export interface CollectionSpec {
   kind: string;
@@ -76,6 +82,12 @@ export class DataStore {
   private pendingWrite: Promise<void> = Promise.resolve();
   private batchDepth = 0;
   private batchDirty = false;
+  private batchFullScan = false;
+  private batchHints = new Map<string, Set<string>>();
+  private rowIndex = new Map<
+    string,
+    {arr: Row[]; len: number; byId: Map<string, Row>}
+  >();
   private loaded = false;
 
   private constructor(
@@ -160,7 +172,11 @@ export class DataStore {
     this.saved.set(kind, after);
     this.savedRevs.set(kind, revs);
     this.versions.set(kind, version);
-    this.orders.set(kind, rows.map(r => r.id).join('\n'));
+
+    if (this.specs.find(s => s.kind === kind)?.ordered) {
+      this.orders.set(kind, rows.map(r => r.id).join('\n'));
+    }
+
     if (this.loaded) this.publish(changes);
 
     return changes;
@@ -192,14 +208,29 @@ export class DataStore {
    * `changesSince` also get. Backend persistence runs asynchronously on a serialised queue; call `flush()` when you
    * need to wait for durability.
    */
-  commit(): Change[] {
+  commit(hint?: CommitHint): Change[] {
     if (this.batchDepth > 0) {
       this.batchDirty = true;
+
+      if (!hint) {
+        this.batchFullScan = true;
+      } else if (!this.batchFullScan) {
+        let set = this.batchHints.get(hint.kind);
+
+        if (!set) {
+          set = new Set();
+          this.batchHints.set(hint.kind, set);
+        }
+
+        for (const id of hint.ids) set.add(id);
+      }
 
       return [];
     }
 
-    return this.commitNow();
+    const hints = hint ? new Map([[hint.kind, new Set(hint.ids)]]) : undefined;
+
+    return this.commitNow(undefined, hints);
   }
 
   /**
@@ -220,13 +251,19 @@ export class DataStore {
 
       if (this.batchDepth === 0 && this.batchDirty) {
         this.batchDirty = false;
-        this.commitNow(opts?.after?.());
+        const hints = this.batchFullScan ? undefined : new Map(this.batchHints);
+        this.batchFullScan = false;
+        this.batchHints.clear();
+        this.commitNow(opts?.after?.(), hints);
       }
     }
   }
 
-  private commitNow(after?: Promise<unknown>): Change[] {
-    const built = this.buildBatch(false);
+  private commitNow(
+    after?: Promise<unknown>,
+    hints?: Map<string, Set<string>>,
+  ): Change[] {
+    const built = this.buildBatch(false, hints);
     if (!built) return [];
     const {batch, changes, kinds} = built;
     const wait = after
@@ -274,12 +311,21 @@ export class DataStore {
 
   private buildBatch(
     strict: boolean,
+    hints?: Map<string, Set<string>>,
   ): {batch: Batch; changes: Change[]; kinds: string[]} | undefined {
     const batch: Record<string, CollectionWrite> = {};
     const changes: Change[] = [];
     const now = Date.now();
 
     for (const spec of this.specs) {
+      if (hints) {
+        const ids = hints.get(spec.kind);
+        if (!ids || ids.size === 0) continue;
+        const write = this.diffHint(spec, ids, now, changes, strict);
+        if (write) batch[spec.kind] = write;
+        continue;
+      }
+
       const write = this.diff(spec, now, changes, strict);
       if (write) batch[spec.kind] = write;
     }
@@ -333,6 +379,67 @@ export class DataStore {
     return () => this.listeners.delete(listener);
   }
 
+  private rowById(kind: string, rows: Row[]): Map<string, Row> {
+    const cached = this.rowIndex.get(kind);
+    if (cached && cached.arr === rows && cached.len === rows.length)
+      return cached.byId;
+    const byId = new Map<string, Row>();
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]!;
+      byId.set(r.id, r);
+    }
+
+    this.rowIndex.set(kind, {arr: rows, len: rows.length, byId});
+
+    return byId;
+  }
+
+  private diffHint(
+    spec: CollectionSpec,
+    ids: ReadonlySet<string>,
+    now: number,
+    changes: Change[],
+    strict: boolean,
+  ): CollectionWrite | undefined {
+    const rows = this.records<Row>(spec.kind);
+    const saved = this.saved.get(spec.kind)!;
+
+    // Fall back to full diff if collection size changed (adds/deletes happened outside the hint).
+    if (rows.length !== saved.size) {
+      return this.diff(spec, now, changes, strict);
+    }
+
+    const savedRev = this.savedRevs.get(spec.kind) ?? new Map<string, number>();
+    const byId = this.rowById(spec.kind, rows);
+    const put: Row[] = [];
+    const expectedRev: Record<string, number> = {};
+
+    for (const id of ids) {
+      const row = byId.get(id);
+      if (!row) return this.diff(spec, now, changes, strict);
+      if (spec.scope === 'account' && !row.accountId)
+        row.accountId = this.accountId;
+      const body = content(row);
+      if (saved.get(id) === body) continue;
+      if (strict && saved.has(id)) expectedRev[id] = savedRev.get(id) ?? 0;
+      row.rev = (row.rev ?? 0) + 1;
+      row.savedAt = now;
+      saved.set(id, body);
+      savedRev.set(id, row.rev);
+      put.push(row);
+      changes.push({kind: spec.kind, id, rev: row.rev});
+    }
+
+    if (put.length === 0) return;
+
+    return {
+      put: put.map(r => structuredClone(r)),
+      delete: [],
+      ...(strict && Object.keys(expectedRev).length > 0 && {expectedRev}),
+    };
+  }
+
   private diff(
     spec: CollectionSpec,
     now: number,
@@ -374,14 +481,17 @@ export class DataStore {
       changes.push({kind: spec.kind, id, rev: 0, deleted: true});
     }
 
-    const order = rows.map(r => r.id).join('\n');
-    const reordered = spec.ordered && order !== this.orders.get(spec.kind);
+    const order = spec.ordered ? rows.map(r => r.id).join('\n') : undefined;
+    const reordered = Boolean(
+      spec.ordered && order !== this.orders.get(spec.kind),
+    );
+
     // Added and removed records already say the order changed.
     if (reordered && put.length === 0 && deleted.length === 0)
       changes.push({kind: spec.kind, id: ORDER_ID, rev: 0, reordered: true});
     this.saved.set(spec.kind, next);
     this.savedRevs.set(spec.kind, nextRevs);
-    this.orders.set(spec.kind, order);
+    if (order !== undefined) this.orders.set(spec.kind, order);
     if (put.length === 0 && deleted.length === 0 && !reordered) return;
 
     return {

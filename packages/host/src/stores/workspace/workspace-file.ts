@@ -2,7 +2,11 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 import type {Batch, DataBackend} from '../../data/backend';
-import {writeFileAtomic} from '../durable-file';
+import {
+  waitForPath,
+  writeFileAtomic,
+  writeFileAtomicAsync,
+} from '../durable-file';
 import {fileVersion} from '../file-version';
 import {fromPortable, mapWorktreePaths, toPortable} from '../portable-paths';
 import {
@@ -55,6 +59,8 @@ export class WorkspaceFile implements DataBackend {
   }
 
   async load(kind: string): Promise<unknown[]> {
+    await waitForPath(this.path);
+    this.changedOnDisk();
     const s = this.stored;
     if (kind === 'projects') return structuredClone(s.projects);
     if (kind === 'threads') return s.threads.map(t => threadFromDisk({...t}));
@@ -99,11 +105,11 @@ export class WorkspaceFile implements DataBackend {
       Object.assign(s, rest);
     }
 
-    this.save();
+    await this.saveAsync();
   }
 
-  flush(): Promise<void> {
-    return Promise.resolve();
+  async flush(): Promise<void> {
+    await waitForPath(this.path);
   }
 
   /** Writes the file as it stands, e.g. once a migration ran. */
@@ -115,6 +121,15 @@ export class WorkspaceFile implements DataBackend {
     // Not indented: it's rewritten whenever a turn starts or ends, and with hundreds of threads indenting doubles the
     // time and size. It still reads as JSON.
     writeFileAtomic(this.path, JSON.stringify(portable));
+    this.version = fileVersion(this.path);
+  }
+
+  private async saveAsync(): Promise<void> {
+    const portable = mapWorktreePaths(this.stored, p =>
+      toPortable(p, this.dataDir),
+    );
+
+    await writeFileAtomicAsync(this.path, JSON.stringify(portable));
     this.version = fileVersion(this.path);
   }
 

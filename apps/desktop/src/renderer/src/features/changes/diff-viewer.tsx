@@ -739,9 +739,13 @@ export function DiffViewer(props: Props) {
       setLineChanges(null);
       if (revealFrame) cancelAnimationFrame(revealFrame);
       hostEl.style.visibility = '';
+      // Detach models before disposing so Monaco cancels any in-flight worker diff cleanly.
+      diff?.setModel(null);
       (diff ?? side).dispose();
-      originalModel.dispose();
-      modifiedModel.dispose();
+      setTimeout(() => {
+        originalModel.dispose();
+        modifiedModel.dispose();
+      }, 0);
     };
   }, [path, original, modified, lineNumbers, sideBySide]);
 

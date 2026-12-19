@@ -168,6 +168,7 @@ import type {
   CloudProgressEvent,
   ConflictState,
   DevDataState,
+  EarlierEventsPage,
   FileDiff,
   GhTokenSyncResult,
   TerminalAppearanceCatalog,
@@ -194,6 +195,7 @@ import type {
   TerminalSnapshot,
   TerminalTab,
   ThreadContext,
+  ThreadSummary,
   ToolTab,
   UnstagedChange,
   UsageHourlyReport,
@@ -392,6 +394,42 @@ export const invokes = {
    */
   threadEventsSince: returns<ThreadEventsSince>()(
     z.tuple([Id, z.number().int().min(-1)]),
+  ),
+  /** Pages earlier events before `beforeSeq` for a huge thread loaded tail-first. */
+  getEarlierThreadEvents: returns<EarlierEventsPage>()(
+    z.tuple([
+      Id,
+      z.number().int().min(0),
+      z.number().int().min(1).max(20_000).optional(),
+    ]),
+  ),
+  /** Searches threads on the host (across all threads even when `workspace.threads` is truncated). */
+  searchThreads: returns<ThreadSummary[]>()(
+    z.tuple([
+      z.string().max(500),
+      z
+        .object({
+          projectId: Id.optional(),
+          limit: z.number().int().min(1).max(500).optional(),
+        })
+        .optional(),
+    ]),
+  ),
+  /** Lists a project's threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
+  listProjectThreads: returns<{
+    threads: ThreadSummary[];
+    total: number;
+    hasMore: boolean;
+  }>()(
+    z.tuple([
+      Id,
+      z
+        .object({
+          limit: z.number().int().min(1).max(5000).optional(),
+          offset: z.number().int().min(0).optional(),
+        })
+        .optional(),
+    ]),
   ),
   /** Approvals and cancels. Messages go through `sendMessage`, which stores their attachments first. */
   send: returns()(z.tuple([ClientMsg])),

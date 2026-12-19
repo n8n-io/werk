@@ -47,18 +47,52 @@ export interface ImportedMeta {
 
 /** The threads listed in workspace.json: their metadata, not their conversations (see ThreadFiles). */
 export class ThreadIndex {
+  private indexedArray: readonly ThreadMeta[] | null = null;
+  private indexedLength = -1;
+  private byId = new Map<string, ThreadMeta>();
+  private byProject = new Map<string, ThreadMeta[]>();
+
   constructor(private readonly file: WorkspaceRecords) {}
+
+  private ensureIndex(): void {
+    const threads = this.file.data.threads;
+    if (this.indexedArray === threads && this.indexedLength === threads.length)
+      return;
+    this.byId.clear();
+    this.byProject.clear();
+
+    for (let i = 0; i < threads.length; i++) {
+      const t = threads[i]!;
+      this.byId.set(t.id, t);
+      let list = this.byProject.get(t.projectId);
+
+      if (!list) {
+        list = [];
+        this.byProject.set(t.projectId, list);
+      }
+
+      list.push(t);
+    }
+
+    this.indexedArray = threads;
+    this.indexedLength = threads.length;
+  }
 
   get all(): readonly ThreadMeta[] {
     return this.file.data.threads;
   }
 
   get(id: string | null): ThreadMeta | undefined {
-    return this.file.data.threads.find(t => t.id === id);
+    if (!id) return undefined;
+    this.ensureIndex();
+
+    return this.byId.get(id);
   }
 
   inProject(projectId: string): ThreadMeta[] {
-    return this.file.data.threads.filter(t => t.projectId === projectId);
+    this.ensureIndex();
+
+    return [...(this.byProject.get(projectId) ?? [])];
   }
 
   /** Where a thread runs; this computer for one that doesn't exist. */
@@ -206,7 +240,7 @@ export class ThreadIndex {
       changed = true;
     }
 
-    if (changed) this.file.save();
+    if (changed) this.file.save({kind: 'threads', ids});
 
     return changed;
   }
@@ -220,7 +254,7 @@ export class ThreadIndex {
       if (t) t.worktreeId = worktreeId;
     }
 
-    this.file.save();
+    this.file.save({kind: 'threads', ids: threadIds});
   }
 
   /** Sets or clears a thread's board state. */
@@ -231,7 +265,7 @@ export class ThreadIndex {
     if (board) t.board = board;
     else delete t.board;
     t.updatedAt = Date.now();
-    this.file.save();
+    this.file.save({kind: 'threads', ids: [threadId]});
   }
 
   /** Moves a thread to another project's main checkout. */
@@ -242,7 +276,8 @@ export class ThreadIndex {
     t.projectId = projectId;
     t.worktreeId = null;
     delete t.board;
-    this.file.save();
+    this.indexedArray = null;
+    this.file.save({kind: 'threads', ids: [threadId]});
   }
 
   /** Moves a removed worktree's threads to Local, unsaved. */

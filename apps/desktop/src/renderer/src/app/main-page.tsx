@@ -160,6 +160,12 @@ interface Props {
   resolvingConflicts?: boolean;
   /** True while an uncached thread's events are still arriving from the host. */
   opening?: boolean;
+  /** True when the host only sent the latest tail of a huge thread. */
+  hasEarlierEvents?: boolean;
+  /** True while an earlier page of events is being fetched. */
+  loadingEarlierEvents?: boolean;
+  /** Loads the next earlier page of events for the open thread. */
+  onLoadEarlierEvents?: () => void;
   /** True for a synced local thread viewed on a cloud-only host (no edits or sends). */
   readOnly?: boolean;
   transcriptStore: TranscriptStore;
@@ -729,6 +735,9 @@ function Transcript({
   place,
   botWaitingMap,
   opening,
+  hasEarlierEvents,
+  loadingEarlierEvents,
+  onLoadEarlierEvents,
   readOnly,
 }: Props) {
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
@@ -747,6 +756,10 @@ function Transcript({
           threadId={session.threadId}
           topics={thread?.topics}
           loading={opening}
+          hasEarlierEvents={hasEarlierEvents}
+          loadingEarlierEvents={loadingEarlierEvents}
+          omittedFinishedTurns={session?.omittedFinishedTurns ?? 0}
+          onLoadEarlierEvents={onLoadEarlierEvents}
           pricing={session.pricing}
           onShowCost={turnsAfter => {
             threadContext.selectFromEnd(turnsAfter);

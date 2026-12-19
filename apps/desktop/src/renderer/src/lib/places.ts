@@ -101,6 +101,9 @@ const viewKey = (place: Place) =>
 const VIEWS_KEY = 'placeViews';
 const PROJECT_PLACES_KEY = 'projectPlaces';
 
+export const MAX_PLACE_VIEWS = 200;
+export const MAX_PROJECT_PLACES = 200;
+
 const kept = <T>(key: string): Record<string, T> => {
   const value = viewState.get(key);
 
@@ -108,6 +111,27 @@ const kept = <T>(key: string): Record<string, T> => {
     ? {...(value as Record<string, T>)}
     : {};
 };
+
+/**
+ * Sets `key` as the most recently used entry in `record` and drops the oldest keys when over `max`.
+ * Deleting before re-inserting moves `key` to the end of insertion order.
+ */
+function putLru<T>(
+  record: Record<string, T>,
+  key: string,
+  value: T,
+  max: number,
+): void {
+  delete record[key];
+  record[key] = value;
+
+  const keys = Object.keys(record);
+
+  if (keys.length > max) {
+    const excess = keys.length - max;
+    for (let i = 0; i < excess; i++) delete record[keys[i]!];
+  }
+}
 
 /** What each place last showed: a thread's id, or null for its new thread view. Kept by the host across restarts. */
 const lastViews = (): Record<string, string | null> => kept(VIEWS_KEY);
@@ -122,9 +146,18 @@ export function rememberPlaceView(place: Place, threadId: string | null): void {
   const places = lastPlaces();
   const prev = places[place.projectId];
   const samePlaceAsBefore = prev !== undefined && samePlace(prev, place);
-  if (key in views && views[key] === threadId && samePlaceAsBefore) return;
-  views[key] = threadId;
-  places[place.projectId] = place;
+
+  if (
+    key in views &&
+    views[key] === threadId &&
+    samePlaceAsBefore &&
+    Object.keys(views).length <= MAX_PLACE_VIEWS &&
+    Object.keys(places).length <= MAX_PROJECT_PLACES
+  )
+    return;
+
+  putLru(views, key, threadId, MAX_PLACE_VIEWS);
+  putLru(places, place.projectId, place, MAX_PROJECT_PLACES);
   viewState.set(VIEWS_KEY, views);
   viewState.set(PROJECT_PLACES_KEY, places);
 }
