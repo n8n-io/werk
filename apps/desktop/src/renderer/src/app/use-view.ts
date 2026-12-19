@@ -24,7 +24,8 @@ export type Cover =
   | {kind: 'hub'; hub: HubView}
   | {kind: 'usage'}
   | {kind: 'project'; editor: ProjectEditor}
-  | {kind: 'rail'; page: 'settings' | 'memory' | 'scratchpad' | 'todos'};
+  | {kind: 'rail'; page: 'settings' | 'memory' | 'scratchpad' | 'todos'}
+  | {kind: 'mod'; modId: string; pageId: string};
 
 /**
  * Where the user is: the thread's page, the pages covering it (bottom to top, at most one of each kind, in the order
@@ -49,6 +50,7 @@ const RANK: Record<Cover['kind'], number> = {
   usage: 1,
   project: 2,
   rail: 3,
+  mod: 3,
 };
 
 const CONVERSATION: ThreadPage = {kind: 'conversation'};

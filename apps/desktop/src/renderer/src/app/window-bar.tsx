@@ -19,6 +19,7 @@ import {
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {ModStatusPills} from '@/features/mods';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
 import {IS_MAC} from '@/lib/platform';
@@ -131,6 +132,7 @@ export function WindowBar({
       </div>
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
       <div className="flex h-full shrink-0 items-center gap-0.5">
+        <ModStatusPills slot="windowbar" className="mr-1" />
         {onToggleVoice ? (
           <Tooltip>
             <TooltipTrigger

@@ -7,6 +7,7 @@ import {
   PickerSection,
 } from '@/components/model-effort-picker';
 import {Button} from '@/components/ui/button';
+import {ModStatusPills} from '@/features/mods';
 import {host} from '@/lib/host';
 import {contextLimitOptions, formatTokens} from '@/lib/model-format';
 
@@ -383,6 +384,7 @@ export function ComposerControls({
           );
         }}
       />
+      <ModStatusPills slot="composer" className="ml-1" />
     </>
   );
 }

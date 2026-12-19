@@ -13,13 +13,26 @@ import {pathToFileURL} from 'node:url';
 
 import type {Attachment, ClientMsg, CoreEvent} from '@n8n-loop/protocol';
 import {
+  type ModCommandContribution,
+  type ModEventPayload,
   type ModFile,
   ModManifest,
+  type ModPanelContribution,
+  type ModRailContribution,
+  type ModRenderContext,
   type ModScope,
   type ModStatus,
+  type ModStatusPillContribution,
+  type ModThreadBadgeContribution,
+  type ModThreadMenuContribution,
+  type ModUiActionInput,
+  type ModUiRenderInput,
+  type ModUiRenderResult,
+  type ModUiSnapshot,
   type ModsView,
   type ModView,
 } from '@n8n-loop/protocol/host-api/mods';
+import type {ShowViewInput} from '@n8n-loop/protocol/host-api/views';
 
 import {DEFAULT_GROUP_ID, ModStore} from './mod-store';
 import type {
@@ -28,8 +41,16 @@ import type {
   HostModContext,
   HostModDefinition,
   ModBotInfo,
+  ModCommandDef,
   ModDeliverMessage,
+  ModPanelDef,
+  ModProjectInfo,
+  ModRailPageDef,
   ModSaveAttachmentInput,
+  ModStatusPillInput,
+  ModThreadBadgeInput,
+  ModThreadInfo,
+  ModThreadMenuDef,
   ModThreadOwner,
   ModWorkspaceDir,
 } from './types';
@@ -46,6 +67,7 @@ const VIEWABLE_EXTS = new Set([
   '.jsx',
   '.mjs',
   '.css',
+  '.html',
   '.md',
   '.txt',
 ]);
@@ -63,6 +85,14 @@ export interface ModManagerDeps {
   workspaceRoots(): WorkspaceModRoot[];
   /** Called whenever mod list, status, groups, or pause state changes. */
   changed(): void;
+  /** Called whenever mod UI contributions (panels, rail pages, commands, badges, menus, pills) change. */
+  uiChanged?(): void;
+  /** Broadcasts a live event emitted by an active mod via ctx.emit(event, data). */
+  emitEvent?(payload: ModEventPayload): void;
+  /** Stages rendered mod HTML on disk so the preview protocol serves it across processes. */
+  stageHtml?(html: string): string;
+  projects?(): ModProjectInfo[];
+  threads?(projectId?: string): ModThreadInfo[];
   allBots(): ModBotInfo[];
   getBot(id: string): ModBotInfo | undefined;
   botOfThread(threadId: string): ModBotInfo | undefined;
@@ -104,6 +134,12 @@ interface ActiveMod {
     (bot: ModBotInfo) => string | BotPromptAddition | void
   >;
   rpcHandlers: Map<string, (payload: unknown) => unknown | Promise<unknown>>;
+  panels: Map<string, ModPanelDef>;
+  railPages: Map<string, ModRailPageDef>;
+  commands: Map<string, ModCommandDef>;
+  threadMenus: Map<string, ModThreadMenuDef>;
+  threadBadges: Map<string, ModThreadBadgeInput>;
+  statusPills: Map<string, ModStatusPillInput>;
   errorCount: number;
   lastError?: string;
 }
@@ -166,6 +202,78 @@ function safeResolveEntry(folderPath: string, rel: string): string {
 /**
  * Discovers, persists, loads, isolates, and dispatches hooks to host mods.
  */
+function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
+  const safeCtx = JSON.stringify(context).replace(/</g, '\\u003c');
+  const injected = `<style id="n8n-loop-mod-theme">html,body{margin:0;padding:0;background:var(--color-canvas,transparent);color:var(--color-ink,inherit);font-family:var(--font-sans,system-ui,sans-serif);font-size:13px;line-height:1.45;}*{box-sizing:border-box;}</style>
+<script>
+(function(){
+  var params = new URLSearchParams(location.search);
+  var NONCE = params.get('nonce') || '';
+  var seq = 0;
+  var pending = new Map();
+  var listeners = new Set();
+  function applyTheme(vars, mode) {
+    if (!vars || typeof vars !== 'object') return;
+    var root = document.documentElement;
+    if (mode) root.dataset.colorMode = mode;
+    for (var k in vars) {
+      if (Object.prototype.hasOwnProperty.call(vars, k) && vars[k]) {
+        root.style.setProperty(k, vars[k]);
+      }
+    }
+    root.style.colorScheme = mode === 'dark' ? 'dark' : 'light';
+  }
+  window.addEventListener('message', function(e) {
+    var d = e.data;
+    if (!d || d.__loopModNonce !== NONCE) return;
+    if (d.type === 'theme') {
+      applyTheme(d.vars, d.colorMode);
+      return;
+    }
+    if (d.type === 'rpc-res') {
+      var p = pending.get(d.reqId);
+      if (!p) return;
+      pending.delete(d.reqId);
+      if (d.ok) p.resolve(d.value);
+      else p.reject(new Error(d.error || 'RPC failed'));
+    } else if (d.type === 'event') {
+      listeners.forEach(function(fn) {
+        try { fn(d.event, d.data); } catch (_) {}
+      });
+    }
+  });
+  window.n8nLoopMod = {
+    context: ${safeCtx},
+    rpc: function(method, payload) {
+      return new Promise(function(resolve, reject) {
+        var reqId = ++seq;
+        pending.set(reqId, { resolve: resolve, reject: reject });
+        window.parent.postMessage({ __loopModNonce: NONCE, type: 'rpc', reqId: reqId, method: method, payload: payload }, '*');
+      });
+    },
+    onEvent: function(fn) {
+      listeners.add(fn);
+      return function() { listeners.delete(fn); };
+    }
+  };
+  window.parent.postMessage({ __loopModNonce: NONCE, type: 'ready' }, '*');
+})();
+</script>`;
+
+  if (/<head[^>]*>/i.test(rawHtml)) {
+    return rawHtml.replace(/<head([^>]*)>/i, `<head$1>${injected}`);
+  }
+
+  if (/<html[^>]*>/i.test(rawHtml)) {
+    return rawHtml.replace(
+      /<html([^>]*)>/i,
+      `<html$1><head><meta charset="utf-8">${injected}</head>`,
+    );
+  }
+
+  return `<!doctype html><html><head><meta charset="utf-8">${injected}</head><body>${rawHtml}</body></html>`;
+}
+
 export class ModManager {
   private readonly discovered = new Map<string, DiscoveredMod>();
   private readonly active = new Map<string, ActiveMod>();
@@ -198,6 +306,9 @@ export class ModManager {
     if (!this.store.paused) {
       await this.syncAllActive();
     }
+
+    this.deps.changed();
+    this.deps.uiChanged?.();
   }
 
   /** Stops every running mod and flushes persisted state. */
@@ -206,6 +317,8 @@ export class ModManager {
     const ids = [...this.active.keys()];
     await Promise.allSettled(ids.map(id => this.stopMod(id)));
     await this.store.flush();
+    this.deps.changed();
+    this.deps.uiChanged?.();
   }
 
   /** Rescans disk and reconciles active mods. */
@@ -478,6 +591,226 @@ export class ModManager {
     this.deps.changed();
 
     return this.view();
+  }
+
+  /** Returns all UI contributions currently registered by active mods. */
+  uiSnapshot(): ModUiSnapshot {
+    const panels: ModPanelContribution[] = [];
+    const railPages: ModRailContribution[] = [];
+    const commands: ModCommandContribution[] = [];
+    const threadBadges: ModThreadBadgeContribution[] = [];
+    const threadMenus: ModThreadMenuContribution[] = [];
+    const statusPills: ModStatusPillContribution[] = [];
+
+    for (const [modId, active] of this.active) {
+      const modName = this.discovered.get(modId)?.manifest.name ?? modId;
+
+      for (const panel of active.panels.values()) {
+        panels.push({
+          id: panel.id,
+          modId,
+          modName,
+          title: panel.title,
+          icon: panel.icon,
+          badge: panel.badge,
+          order: panel.order,
+          mode: panel.render ? 'view' : 'html',
+          when: panel.when ?? 'always',
+        });
+      }
+
+      for (const page of active.railPages.values()) {
+        railPages.push({
+          id: page.id,
+          modId,
+          modName,
+          title: page.title,
+          icon: page.icon,
+          badge: page.badge,
+          order: page.order,
+          mode: page.render ? 'view' : 'html',
+        });
+      }
+
+      for (const cmd of active.commands.values()) {
+        commands.push({
+          id: cmd.id,
+          modId,
+          modName,
+          title: cmd.title,
+          subtitle: cmd.subtitle,
+          icon: cmd.icon,
+          group: cmd.group,
+        });
+      }
+
+      for (const [threadId, badge] of active.threadBadges) {
+        threadBadges.push({
+          id: badge.id ?? `${modId}:${threadId}`,
+          modId,
+          threadId,
+          label: badge.label,
+          icon: badge.icon,
+          tone: badge.tone ?? 'neutral',
+          tooltip: badge.tooltip,
+        });
+      }
+
+      for (const menu of active.threadMenus.values()) {
+        threadMenus.push({
+          id: menu.id,
+          modId,
+          modName,
+          label: menu.label,
+          icon: menu.icon,
+        });
+      }
+
+      for (const [pillId, pill] of active.statusPills) {
+        statusPills.push({
+          id: pillId,
+          modId,
+          modName,
+          slot: pill.slot,
+          label: pill.label,
+          detail: pill.detail,
+          icon: pill.icon,
+          tone: pill.tone ?? 'neutral',
+          rpcMethod: pill.rpcMethod,
+          rpcPayload: pill.rpcPayload,
+        });
+      }
+    }
+
+    const byOrder = (
+      a: {order?: number; title: string},
+      b: {order?: number; title: string},
+    ) => (a.order ?? 100) - (b.order ?? 100) || a.title.localeCompare(b.title);
+
+    panels.sort(byOrder);
+    railPages.sort(byOrder);
+    commands.sort((a, b) => a.title.localeCompare(b.title));
+    threadMenus.sort((a, b) => a.label.localeCompare(b.label));
+
+    return {
+      panels,
+      railPages,
+      commands,
+      threadBadges,
+      threadMenus,
+      statusPills,
+    };
+  }
+
+  /** Renders a mod's registered panel or rail page. */
+  async renderUi(input: ModUiRenderInput): Promise<ModUiRenderResult> {
+    const active = this.active.get(input.modId);
+    const item = this.discovered.get(input.modId);
+
+    if (!active || !item) {
+      throw new Error(`Mod "${input.modId}" is not active.`);
+    }
+
+    const def =
+      input.kind === 'panel'
+        ? active.panels.get(input.slotId)
+        : active.railPages.get(input.slotId);
+
+    if (!def) {
+      throw new Error(
+        `Mod "${input.modId}" has no ${input.kind} "${input.slotId}".`,
+      );
+    }
+
+    const context: ModRenderContext = input.context ?? {};
+
+    try {
+      if (def.render) {
+        const out = (await def.render(context)) as
+          | ShowViewInput
+          | {kind: 'view'; view: ShowViewInput}
+          | {kind: 'html'; html: string};
+
+        if (out && typeof out === 'object' && 'kind' in out) {
+          if (out.kind === 'html') {
+            const wrapped = wrapModSlotHtml(out.html, context);
+
+            return {
+              kind: 'html',
+              html: wrapped,
+              url: this.deps.stageHtml?.(wrapped),
+            };
+          }
+
+          return {kind: 'view', view: out.view};
+        }
+
+        return {kind: 'view', view: out};
+      }
+
+      if (def.renderHtml) {
+        const raw = await def.renderHtml(context);
+        const wrapped = wrapModSlotHtml(raw, context);
+
+        return {
+          kind: 'html',
+          html: wrapped,
+          url: this.deps.stageHtml?.(wrapped),
+        };
+      }
+
+      if (def.htmlFile) {
+        const full = safeResolveEntry(item.folderPath, def.htmlFile);
+
+        if (!existsSync(full)) {
+          throw new Error(`HTML file "${def.htmlFile}" was not found.`);
+        }
+
+        const raw = readFileSync(full, 'utf8');
+        const wrapped = wrapModSlotHtml(raw, context);
+
+        return {
+          kind: 'html',
+          html: wrapped,
+          url: this.deps.stageHtml?.(wrapped),
+        };
+      }
+
+      throw new Error(
+        `Mod "${input.modId}" ${input.kind} "${input.slotId}" defines neither render, renderHtml, nor htmlFile.`,
+      );
+    } catch (err) {
+      this.recordRuntimeError(input.modId, active, err);
+      throw err;
+    }
+  }
+
+  /** Runs a mod-registered Command Palette or thread context-menu action. */
+  async runUiAction(input: ModUiActionInput): Promise<unknown> {
+    const active = this.active.get(input.modId);
+
+    if (!active) {
+      throw new Error(`Mod "${input.modId}" is not active.`);
+    }
+
+    const context: ModRenderContext = input.context ?? {};
+    const target =
+      input.kind === 'command'
+        ? active.commands.get(input.itemId)
+        : active.threadMenus.get(input.itemId);
+
+    if (!target) {
+      throw new Error(
+        `Mod "${input.modId}" has no ${input.kind} "${input.itemId}".`,
+      );
+    }
+
+    try {
+      return await target.run(context);
+    } catch (err) {
+      this.recordRuntimeError(input.modId, active, err);
+      throw err;
+    }
   }
 
   async callRpc(
@@ -928,6 +1261,70 @@ export class ModManager {
           this.deps.saveAttachment(threadId, input),
         workspaceDirs: threadId => this.deps.workspaceDirs(threadId),
       },
+      emit: (event, data) => {
+        if (this.active.get(modId) !== active) return;
+        this.deps.emitEvent?.({modId, event, data});
+      },
+      ui: {
+        registerPanel: def => {
+          active.panels.set(def.id, def);
+          this.deps.uiChanged?.();
+
+          return () => {
+            if (active.panels.get(def.id) === def) {
+              active.panels.delete(def.id);
+              this.deps.uiChanged?.();
+            }
+          };
+        },
+        registerRailPage: def => {
+          active.railPages.set(def.id, def);
+          this.deps.uiChanged?.();
+
+          return () => {
+            if (active.railPages.get(def.id) === def) {
+              active.railPages.delete(def.id);
+              this.deps.uiChanged?.();
+            }
+          };
+        },
+        registerCommand: def => {
+          active.commands.set(def.id, def);
+          this.deps.uiChanged?.();
+
+          return () => {
+            if (active.commands.get(def.id) === def) {
+              active.commands.delete(def.id);
+              this.deps.uiChanged?.();
+            }
+          };
+        },
+        registerThreadMenu: def => {
+          active.threadMenus.set(def.id, def);
+          this.deps.uiChanged?.();
+
+          return () => {
+            if (active.threadMenus.get(def.id) === def) {
+              active.threadMenus.delete(def.id);
+              this.deps.uiChanged?.();
+            }
+          };
+        },
+        setThreadBadge: (threadId, badge) => {
+          if (badge === null) active.threadBadges.delete(threadId);
+          else active.threadBadges.set(threadId, badge);
+          this.deps.uiChanged?.();
+        },
+        setStatusPill: (id, pill) => {
+          if (pill === null) active.statusPills.delete(id);
+          else active.statusPills.set(id, pill);
+          this.deps.uiChanged?.();
+        },
+      },
+      workspace: {
+        projects: () => this.deps.projects?.() ?? [],
+        threads: projectId => this.deps.threads?.(projectId) ?? [],
+      },
       log: {
         info: (...args) => console.info(`[mod:${modId}]`, ...args),
         warn: (...args) => console.warn(`[mod:${modId}]`, ...args),
@@ -951,6 +1348,12 @@ export class ModManager {
         botEventHandlers: new Set(),
         botPromptExtenders: new Set(),
         rpcHandlers: new Map(),
+        panels: new Map(),
+        railPages: new Map(),
+        commands: new Map(),
+        threadMenus: new Map(),
+        threadBadges: new Map(),
+        statusPills: new Map(),
         errorCount: 0,
       };
 
@@ -962,8 +1365,10 @@ export class ModManager {
       }
 
       this.runtimeErrors.delete(item.id);
+      this.deps.uiChanged?.();
     } catch (err) {
       this.active.delete(item.id);
+      this.deps.uiChanged?.();
       const msg = errorMessage(err);
       this.runtimeErrors.set(item.id, {
         error: msg,
@@ -986,7 +1391,23 @@ export class ModManager {
     active.turnFinishedHandlers.clear();
     active.botEventHandlers.clear();
     active.botPromptExtenders.clear();
+    const hadUi =
+      active.panels.size > 0 ||
+      active.railPages.size > 0 ||
+      active.commands.size > 0 ||
+      active.threadMenus.size > 0 ||
+      active.threadBadges.size > 0 ||
+      active.statusPills.size > 0;
+
     active.rpcHandlers.clear();
+    active.panels.clear();
+    active.railPages.clear();
+    active.commands.clear();
+    active.threadMenus.clear();
+    active.threadBadges.clear();
+    active.statusPills.clear();
+
+    if (hadUi) this.deps.uiChanged?.();
 
     try {
       await active.def.onStop?.();

@@ -7,18 +7,22 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, test} from 'node:test';
 
+import {parseSkill} from '@n8n-loop/core';
 import type {CoreEvent} from '@n8n-loop/protocol';
 
 import {botContext} from '../src/bots/bot-guidance.ts';
 import type {StoredBot} from '../src/bots/bots.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
+import {modHandlers} from '../src/handlers/mod-handlers.ts';
 import {KeyCipher} from '../src/key-cipher.ts';
 import {ModManager, type WorkspaceModRoot} from '../src/mods/mod-manager.ts';
 import {ModStore} from '../src/mods/mod-store.ts';
+import {modAppTool} from '../src/mods/mod-tool.ts';
 import type {ModBotInfo, ModDeliverMessage} from '../src/mods/types.ts';
 
 const tempDirs: string[] = [];
@@ -652,6 +656,7 @@ test('workspace mod does not inherit user mod approval and cache pruning avoids 
     cacheFiles.some(f => /^foo-\d+\.mjs$/.test(f)),
     false,
   );
+
   assert.equal(
     cacheFiles.some(f => /^foo-bar-\d+\.mjs$/.test(f)),
     true,
@@ -665,6 +670,345 @@ test('workspace mod does not inherit user mod approval and cache pruning avoids 
     cacheAfterOrphan.some(f => /^foo-bar-\d+\.mjs$/.test(f)),
     false,
   );
+
+  await h.manager.stop();
+});
+
+test('registers UI slots (panel, rail, command, thread badge/menu, status pills), emits events, and cleans up on disable', async () => {
+  const h = await createHarness();
+  const emitted: Array<{modId: string; event: string; data?: unknown}> = [];
+  let uiChanges = 0;
+
+  const manager = new ModManager(h.store, {
+    userDir: h.userDir,
+    workspaceRoots: () => [],
+    changed: () => {},
+    uiChanged: () => {
+      uiChanges += 1;
+    },
+    emitEvent: payload => {
+      emitted.push(payload);
+    },
+    projects: () => [{id: 'proj-1', name: 'rokura', dirs: ['/tmp/rokura']}],
+    threads: () => [
+      {
+        id: 'thread-1',
+        title: 'Fix login',
+        projectId: 'proj-1',
+        branch: 'fix/login',
+        running: false,
+        updatedAt: 1000,
+      },
+    ],
+    allBots: () => [h.bot],
+    getBot: id => (id === h.bot.id ? h.bot : undefined),
+    botOfThread: tid => (tid === h.bot.threadId ? h.bot : undefined),
+    deliver: () => null,
+    events: () => [],
+    running: () => false,
+    threadOwner: () => undefined,
+    respondApproval: async () => {},
+    saveAttachment: async () => ({
+      id: 'att-1',
+      name: 'a.txt',
+      mediaType: 'text/plain',
+      path: '/tmp/a.txt',
+      size: 1,
+    }),
+    workspaceDirs: () => [],
+  });
+
+  const modDir = join(h.userDir, 'rig-panel');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'rig-panel',
+      name: 'Rig Controller',
+      description: 'Control local n8n instances',
+      host: 'host.ts',
+      permissions: ['ui.slots', 'workspace.read'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'sidebar.html'),
+    '<!doctype html><html><body><h1>tmux sidebar</h1></body></html>',
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx: any) {
+        let running = false;
+        ctx.rpc.handle('toggle', () => {
+          running = !running;
+          ctx.ui.setStatusPill('rig-state', {
+            slot: 'windowbar',
+            label: running ? 'n8n :5678' : 'n8n stopped',
+            tone: running ? 'good' : 'neutral',
+            rpcMethod: 'toggle',
+          });
+          ctx.emit('state', {running});
+          return {running};
+        });
+
+        ctx.ui.registerPanel({
+          id: 'rig',
+          title: 'Local n8n',
+          icon: 'plug',
+          render: (context: any) => ({
+            title: 'Local n8n',
+            meta: context.branch ?? 'main',
+            spec: {
+              root: 's',
+              elements: {
+                s: {type: 'Stack', props: {}, children: ['b']},
+                b: {
+                  type: 'Button',
+                  props: {label: running ? 'Stop' : 'Start', primary: true},
+                  children: [],
+                  on: {press: {action: 'rpc', params: {method: 'toggle'}}},
+                },
+              },
+            },
+          }),
+        });
+
+        ctx.ui.registerPanel({
+          id: 'tmux',
+          title: 'tmux',
+          icon: 'code',
+          htmlFile: 'sidebar.html',
+        });
+
+        ctx.ui.registerRailPage({
+          id: 'inbox',
+          title: 'Inbox',
+          icon: 'mail',
+          badge: 3,
+          renderHtml: () => '<div>Inbox</div>',
+        });
+
+        ctx.ui.registerCommand({
+          id: 'restart-n8n',
+          title: 'Restart local n8n',
+          run: (context: any) => ({restarted: true, threadId: context.threadId}),
+        });
+
+        ctx.ui.registerThreadMenu({
+          id: 'open-pr',
+          label: 'Open PR',
+          run: (context: any) => ({openedFor: context.threadId}),
+        });
+
+        const threads = ctx.workspace.threads();
+        if (threads[0]) {
+          ctx.ui.setThreadBadge(threads[0].id, {
+            label: 'PR #42',
+            tone: 'good',
+          });
+        }
+
+        ctx.ui.setStatusPill('rig-state', {
+          slot: 'windowbar',
+          label: 'n8n stopped',
+          tone: 'neutral',
+          rpcMethod: 'toggle',
+        });
+      },
+    };`,
+  );
+
+  await manager.start();
+  const snap = manager.uiSnapshot();
+  assert.equal(snap.panels.length, 2);
+  assert.equal(snap.railPages.length, 1);
+  assert.equal(snap.commands.length, 1);
+  assert.equal(snap.threadMenus.length, 1);
+  assert.equal(snap.threadBadges.length, 1);
+  assert.equal(snap.threadBadges[0]?.label, 'PR #42');
+  assert.equal(snap.statusPills.length, 1);
+  assert.ok(uiChanges > 0);
+
+  const viewRes = await manager.renderUi({
+    modId: 'rig-panel',
+    kind: 'panel',
+    slotId: 'rig',
+    context: {branch: 'feat/mod-system'},
+  });
+
+  assert.equal(viewRes.kind, 'view');
+  assert.equal(viewRes.view.meta, 'feat/mod-system');
+
+  const htmlRes = await manager.renderUi({
+    modId: 'rig-panel',
+    kind: 'panel',
+    slotId: 'tmux',
+  });
+
+  assert.equal(htmlRes.kind, 'html');
+  assert.match(htmlRes.html, /tmux sidebar/);
+
+  const toggled = (await manager.callRpc('rig-panel', 'toggle', undefined)) as {
+    running: boolean;
+  };
+
+  assert.equal(toggled.running, true);
+  assert.equal(emitted.length, 1);
+  assert.deepEqual(emitted[0], {
+    modId: 'rig-panel',
+    event: 'state',
+    data: {running: true},
+  });
+
+  assert.equal(manager.uiSnapshot().statusPills[0]?.label, 'n8n :5678');
+
+  const cmdRes = await manager.runUiAction({
+    modId: 'rig-panel',
+    kind: 'command',
+    itemId: 'restart-n8n',
+    context: {threadId: 'thread-1'},
+  });
+
+  assert.deepEqual(cmdRes, {restarted: true, threadId: 'thread-1'});
+
+  const menuRes = await manager.runUiAction({
+    modId: 'rig-panel',
+    kind: 'thread-menu',
+    itemId: 'open-pr',
+    context: {threadId: 'thread-1'},
+  });
+
+  assert.deepEqual(menuRes, {openedFor: 'thread-1'});
+
+  await manager.setEnabled('rig-panel', false);
+  const afterDisable = manager.uiSnapshot();
+  assert.equal(afterDisable.panels.length, 0);
+  assert.equal(afterDisable.railPages.length, 0);
+  assert.equal(afterDisable.commands.length, 0);
+  assert.equal(afterDisable.threadBadges.length, 0);
+  assert.equal(afterDisable.threadMenus.length, 0);
+  assert.equal(afterDisable.statusPills.length, 0);
+
+  await manager.stop();
+});
+
+test('loop_mods tool lists, reloads on demand, guards workspace enable, and calls rpc', async () => {
+  const workspaceDir = makeTempDir();
+  const h = await createHarness([
+    {workspaceId: 'ws-1', workspaceName: 'Demo', dir: workspaceDir},
+  ]);
+
+  await h.manager.start();
+  const tool = modAppTool(h.manager);
+  const ctx = {} as Parameters<typeof tool.run>[1];
+
+  const initial = await tool.run({action: 'list'}, ctx);
+  assert.equal(initial.ok, true);
+  assert.match(
+    initial.output,
+    new RegExp(h.userDir.replace(/[.*+?^$()|[\]\\]/g, '\\$&')),
+  );
+
+  // Agent writes a new user mod on disk and reloads on demand.
+  const modDir = join(h.userDir, 'on-demand-mod');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'on-demand-mod',
+      name: 'On-Demand Mod',
+      description: 'Created by agent and reloaded via loop_mods.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx: any) {
+        ctx.rpc.handle('echo', (p: any) => ({echoed: p}));
+        ctx.ui.registerPanel({id: 'main', title: 'Rig', render: () => ({title: 'Rig', spec: {root: 's', elements: {s: {type: 'Stack', props: {}, children: []}}}})});
+      },
+    };`,
+  );
+
+  const reloaded = await tool.run({action: 'reload', id: 'on-demand-mod'}, ctx);
+  assert.equal(reloaded.ok, true);
+  assert.match(reloaded.output, /on-demand-mod.*\[user, active\]/);
+  assert.match(reloaded.output, /panels=Rig/);
+
+  const rpcRes = await tool.run(
+    {action: 'rpc', id: 'on-demand-mod', method: 'echo', payload: {n: 42}},
+    ctx,
+  );
+
+  assert.equal(rpcRes.ok, true);
+  assert.deepEqual(JSON.parse(rpcRes.output), {echoed: {n: 42}});
+
+  // Workspace mod cannot be enabled by the agent before user approval.
+  const wsModDir = join(workspaceDir, '.n8n-loop', 'mods', 'ws-unapproved');
+  mkdirSync(wsModDir, {recursive: true});
+  writeFileSync(
+    join(wsModDir, 'mod.json'),
+    JSON.stringify({
+      id: 'ws-unapproved',
+      name: 'Workspace Mod',
+      description: 'Needs user review.',
+      host: 'host.ts',
+    }),
+  );
+
+  writeFileSync(join(wsModDir, 'host.ts'), 'export default {};');
+  await tool.run({action: 'reload'}, ctx);
+
+  const enableWs = await tool.run({action: 'enable', id: 'ws-unapproved'}, ctx);
+  assert.equal(enableWs.ok, false);
+  assert.match(enableWs.output, /approval/i);
+
+  await h.manager.stop();
+});
+
+test('built-in mod-author skill parses cleanly', () => {
+  const skillPath = join(
+    import.meta.dirname,
+    '..',
+    'skills',
+    'mod-author',
+    'SKILL.md',
+  );
+  const raw = readFileSync(skillPath, 'utf8');
+  const parsed = parseSkill(raw, skillPath);
+  assert.ok(!('error' in parsed), 'mod-author SKILL.md should parse');
+  assert.equal(parsed.name, 'mod-author');
+  assert.match(parsed.description, /mod/i);
+});
+
+test('modHandlers rejects calls when the mods feature flag is off', async () => {
+  const h = await createHarness();
+  let modsEnabled = false;
+  const handlers = modHandlers({
+    mods: h.manager,
+    env: {} as never,
+    settings: {
+      featureFlag: (id: string) => (id === 'mods' ? modsEnabled : false),
+    } as never,
+  });
+
+  assert.throws(() => handlers.modsList(), /Mods is turned off/i);
+  assert.throws(() => handlers.modsUiList(), /Mods is turned off/i);
+  assert.throws(
+    () => handlers.modsRpc({id: 'x', method: 'ping'}),
+    /Mods is turned off/i,
+  );
+
+  modsEnabled = true;
+  const view = await handlers.modsList();
+  assert.deepEqual(view.mods, []);
+  const ui = await handlers.modsUiList();
+  assert.deepEqual(ui.panels, []);
 
   await h.manager.stop();
 });

@@ -3,6 +3,7 @@ import type {ReactNode} from 'react';
 import {useMemo} from 'react';
 
 import {ChevronLeftIcon} from '@/components/icons';
+import {ModStatusPills} from '@/features/mods';
 import {
   ProjectGlyph,
   type ProjectTabId,
@@ -355,6 +356,10 @@ export function Sidebar({
         )}
       </div>
       {botsSection}
+      <ModStatusPills
+        slot="sidebar-footer"
+        className="shrink-0 border-t border-hairline-soft"
+      />
       {footer}
     </SidebarFrame>
   );

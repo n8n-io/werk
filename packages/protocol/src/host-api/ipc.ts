@@ -122,6 +122,7 @@ import type {invokeChannels, pushChannels} from './ipc-channels.ts';
 import {type LinkPreviewResult, LinkPreviewUrl} from './link-preview.ts';
 import {
   ModCreateGroupInput,
+  type ModEventPayload,
   ModGroupId,
   ModId,
   ModRenameGroupInput,
@@ -130,6 +131,10 @@ import {
   ModSetGroupEnabledInput,
   ModSetGroupInput,
   ModSetSecretsInput,
+  ModUiActionInput,
+  ModUiRenderInput,
+  type ModUiRenderResult,
+  type ModUiSnapshot,
   type ModsView,
 } from './mods.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
@@ -1453,6 +1458,12 @@ export const invokes = {
   modsOpenFolder: returns()(z.tuple([ModId.optional()])),
   /** Calls a custom RPC method registered by an active host mod. */
   modsRpc: returns<unknown>()(z.tuple([ModRpcInput])),
+  /** Lists UI contributions registered by active mods (panels, rail pages, commands, badges, menus, pills). */
+  modsUiList: returns<ModUiSnapshot>()(none),
+  /** Renders a mod's panel or rail page (returns a declarative ViewSpec or sandboxed HTML). */
+  modsUiRender: returns<ModUiRenderResult>()(z.tuple([ModUiRenderInput])),
+  /** Executes a mod-registered command palette or thread context-menu action. */
+  modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**
@@ -1501,6 +1512,10 @@ export interface Pushes {
   botsChanged: null;
   /** Mods, their groups, status or pause state changed; mods views should fetch again. */
   modsChanged: null;
+  /** Mod UI contributions changed; renderer slots should fetch modsUiList again. */
+  modsUiChanged: null;
+  /** Live event emitted by an active host mod via ctx.emit(event, data). */
+  modEvent: ModEventPayload;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */

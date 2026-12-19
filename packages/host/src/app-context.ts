@@ -688,7 +688,8 @@ export class AppContext {
 
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
-        this.mods?.onThreadEvent(threadId, event);
+        if (this.settings.featureFlag('mods'))
+          this.mods?.onThreadEvent(threadId, event);
         this.botNotices.onThreadEvent(threadId, event);
         this.loopEvents.threadEvent(threadId, event);
 
@@ -913,7 +914,8 @@ export class AppContext {
           );
         // A bot that finished work another bot handed it sends the answer back.
         void this.bots.onTurnFinished(threadId);
-        this.mods?.onTurnFinished(threadId);
+        if (this.settings.featureFlag('mods'))
+          this.mods?.onTurnFinished(threadId);
         void this.botNotices.onTurnFinished(threadId);
         this.loopEvents.turnFinished(threadId);
         void boardService(this)
@@ -1128,7 +1130,7 @@ export class AppContext {
 
     ctx.threadRoutines.start();
     ctx.todos.start();
-    await ctx.mods.start();
+    if (ctx.settings.featureFlag('mods')) await ctx.mods.start();
     ctx.triggers.start();
     ctx.commitWatch.start();
     ctx.scratchpad.start();

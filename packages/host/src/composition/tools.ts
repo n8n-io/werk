@@ -32,6 +32,7 @@ import {
   SCRIPT_MEMORY_GUIDANCE,
 } from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
+import {modAppTool} from '../mods/mod-tool';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
 import type {ThreadRegistry} from '../threads/thread-registry';
@@ -355,7 +356,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         },
         boardOn,
         () => ctx.bots.all(),
-        bot => ctx.mods.botPromptAdditions(toModBotInfo(bot)),
+        bot =>
+          settings.featureFlag('mods')
+            ? ctx.mods.botPromptAdditions(toModBotInfo(bot))
+            : {sections: [], hasExternalChannel: false},
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
@@ -450,6 +454,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             ...(!isBot && {
               bots: botSettings.tools.loop_bots,
               ...(boardTool && {board: boardTool.tools.loop_board}),
+              ...(settings.featureFlag('mods') && {mods: modAppTool(ctx.mods)}),
             }),
             // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
             // run while nobody watches, and the thread asks the user itself before anything risky.

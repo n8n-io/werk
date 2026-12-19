@@ -478,5 +478,6 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
   actions: {
     reply: async () => {},
     open: async () => {},
+    rpc: async () => {},
   },
 });

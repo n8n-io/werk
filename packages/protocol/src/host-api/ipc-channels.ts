@@ -327,6 +327,9 @@ export const invokeChannels = {
   modsSetGroupEnabled: 'mods:set-group-enabled',
   modsOpenFolder: 'mods:open-folder',
   modsRpc: 'mods:rpc',
+  modsUiList: 'mods:ui-list',
+  modsUiRender: 'mods:ui-render',
+  modsUiAction: 'mods:ui-action',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -372,6 +375,8 @@ export const pushChannels = {
   scriptsChanged: 'scripts:changed',
   todosChanged: 'todos:changed',
   modsChanged: 'mods:changed',
+  modsUiChanged: 'mods:ui-changed',
+  modEvent: 'mods:event',
   threadImportRequested: 'thread:import-requested',
   voiceToggle: 'voice:toggle',
 } as const;

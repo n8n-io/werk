@@ -127,7 +127,12 @@ import {
   MentionDirectoryContext,
   useMentionApps,
 } from '@/features/mentions';
-import {ModRightSidebar, useMods} from '@/features/mods';
+import {
+  ModRightSidebar,
+  ModUiContext,
+  useMods,
+  useModUi,
+} from '@/features/mods';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
@@ -245,6 +250,7 @@ import {
   BOT_PANEL_TABS,
   type BotPanelTab,
   fitPanelHeight,
+  modPanelTabId,
   PANEL_DOCKS,
   PANEL_TABS,
   type PanelDock,
@@ -375,6 +381,7 @@ export function App() {
 
   const boardOn = useFeatureFlag('board');
   const voiceControlOn = useFeatureFlag('voiceControl');
+  const modsOn = useFeatureFlag('mods');
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
@@ -382,8 +389,11 @@ export function App() {
     'flags',
   );
 
-  const showingMods = rail?.page === 'settings' && settingsTab === 'mods';
+  const showingMods =
+    modsOn && rail?.page === 'settings' && settingsTab === 'mods';
+
   const mods = useMods(showingMods);
+  const modUi = useModUi(modsOn);
 
   // The provider page open under Models, by credential id.
   const [settingsProvider, setSettingsProvider] = useStoredState<string | null>(
@@ -891,6 +901,7 @@ export function App() {
     workspaceHasGit,
     scheduleThread !== undefined,
     issueThread !== null,
+    modUi.snapshot.panels,
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -1793,6 +1804,21 @@ export function App() {
     [openInBrowserTab],
   );
 
+  const activeModCover = front?.kind === 'mod' ? front : null;
+  const activeModRailPage = activeModCover
+    ? (modUi.snapshot.railPages.find(
+        p => p.modId === activeModCover.modId && p.id === activeModCover.pageId,
+      ) ?? null)
+    : null;
+
+  const showingModPage = activeModRailPage !== null;
+
+  // Pop a mod rail cover if the mod was disabled, paused, or removed while viewing its page.
+  useEffect(() => {
+    if (modUi.loaded && activeModCover && !activeModRailPage) {
+      dispatch({type: 'uncover', kind: 'mod'});
+    }
+  }, [modUi.loaded, activeModCover, activeModRailPage, dispatch]);
   const revealForExplorer =
     tabs.reveal?.key === explorerKey ? tabs.reveal : null;
 
@@ -1861,6 +1887,16 @@ export function App() {
       workspace?.activeThreadId === scheduleThread.id,
     ),
     issueThread,
+    modPanels: modUi.snapshot.panels,
+    modContext: {
+      threadId: threadId ?? undefined,
+      projectId: currentProject?.id,
+      workspacePath:
+        currentProject?.sources[0]?.kind === 'folder'
+          ? currentProject.sources[0].path
+          : undefined,
+      branch: checkoutGit?.git ? (checkoutGit.branch ?? undefined) : undefined,
+    },
   });
 
   const voice = useVoiceControl(voiceControlOn);
@@ -1983,6 +2019,7 @@ export function App() {
     if (showingTodos) return 'todos';
     if (showingMemory) return 'memory';
     if (showingScratchpad) return 'scratchpad';
+    if (showingModPage) return 'mod';
     if (showSettings) return 'settings';
     if (editingProject !== undefined) return 'project';
     if (showingUsage) return 'usage';
@@ -2122,14 +2159,30 @@ export function App() {
           ? undefined
           : openBotOf;
 
+  const openModRail = (modId: string, pageId: string) => {
+    dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+  };
+
+  const openModPanel = (modId: string, panelId: string) => {
+    toThread();
+    setPanelTab(modPanelTabId(modId, panelId));
+    setPanelOpen(true);
+  };
+
   // What the rail marks: the page in front, else what the workspace column lists.
-  const railView: RailView = rail
-    ? {kind: rail.page === 'todos' && !todosOn ? 'settings' : rail.page}
-    : showingUsage || editingProject !== undefined
-      ? {kind: 'none'}
-      : column.section.kind === 'home'
-        ? {kind: 'home'}
-        : {kind: 'project', projectId: column.section.projectId};
+  const railView: RailView = activeModRailPage
+    ? {
+        kind: 'mod',
+        modId: activeModRailPage.modId,
+        pageId: activeModRailPage.id,
+      }
+    : rail
+      ? {kind: rail.page === 'todos' && !todosOn ? 'settings' : rail.page}
+      : showingUsage || editingProject !== undefined
+        ? {kind: 'none'}
+        : column.section.kind === 'home'
+          ? {kind: 'home'}
+          : {kind: 'project', projectId: column.section.projectId};
 
   const openHub = (next: HubView) => {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
@@ -3210,6 +3263,22 @@ export function App() {
       openBots,
       toggleTerminal:
         project && shells ? () => keys.current.toggleTerminal() : undefined,
+      modCommands: modUi.snapshot.commands,
+      modPanels: modUi.snapshot.panels,
+      modRailPages: modUi.snapshot.railPages,
+      modContext: {
+        threadId: session.threadId ?? undefined,
+        projectId: project?.id,
+        workspacePath:
+          project?.sources[0]?.kind === 'folder'
+            ? project.sources[0].path
+            : undefined,
+        branch: checkoutGit?.git
+          ? (checkoutGit.branch ?? undefined)
+          : undefined,
+      },
+      openModPanel,
+      openModRail,
       cycleTab:
         showingStrip && everyStop.length > 1
           ? step => keys.current.cycleTab(step)
@@ -3826,6 +3895,26 @@ export function App() {
                   todoProjects={listedWorkspace.projects}
                   mods={mods}
                   onAskLoopMod={askLoopAboutMod}
+                  modPage={
+                    activeModRailPage
+                      ? {
+                          modId: activeModRailPage.modId,
+                          pageId: activeModRailPage.id,
+                          title: activeModRailPage.title,
+                        }
+                      : null
+                  }
+                  modContext={{
+                    threadId: session.threadId ?? undefined,
+                    projectId: project?.id,
+                    workspacePath:
+                      project?.sources[0]?.kind === 'folder'
+                        ? project.sources[0].path
+                        : undefined,
+                    branch: checkoutGit?.git
+                      ? (checkoutGit.branch ?? undefined)
+                      : undefined,
+                  }}
                   scratchpad={scratchpad}
                   memory={memory}
                   memoryView={memoryView}
@@ -4205,6 +4294,14 @@ export function App() {
                     scratchpad={
                       showingScratchpad ? scratchpad.selectedPad.title : null
                     }
+                    modPage={
+                      activeModRailPage
+                        ? {
+                            title: activeModRailPage.title,
+                            icon: activeModRailPage.icon,
+                          }
+                        : null
+                    }
                     hub={
                       hubPage &&
                       (() => {
@@ -4329,6 +4426,7 @@ export function App() {
                     onScratchpad={openScratchpad}
                     onSettings={() => openSettings()}
                     onAccountSettings={() => openSettings('cloud')}
+                    onOpenModRail={openModRail}
                   />
                   {/* Stays mounted so state like scroll position is kept; hidden snaps immediately without animating width,
           avoiding per-frame layout reflows across the main pane and its ResizeObservers. */}
@@ -4698,5 +4796,9 @@ export function App() {
     </ArtifactsContext.Provider>
   );
 
-  return <Navigation params={navigation}>{shell}</Navigation>;
+  return (
+    <ModUiContext.Provider value={modUi}>
+      <Navigation params={navigation}>{shell}</Navigation>
+    </ModUiContext.Provider>
+  );
 }

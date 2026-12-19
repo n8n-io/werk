@@ -184,6 +184,7 @@ export const FeatureFlagId = z.enum([
   'scriptMode',
   'todos',
   'voiceControl',
+  'mods',
 ]);
 export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
 
@@ -215,6 +216,11 @@ export const FEATURE_FLAGS: Record<
     label: 'Voice control',
     description:
       'Control Loop hands-free with OpenAI Realtime voice commands (requires an OpenAI API key and microphone access).',
+  },
+  mods: {
+    label: 'Mods',
+    description:
+      'Build and run local add-ons with custom panels, rail pages, commands, status pills, and thread or bot hooks.',
   },
 };
 

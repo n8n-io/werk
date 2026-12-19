@@ -97,6 +97,7 @@ export const SETTINGS_TABS = [
     blurb: 'Add-ons you ask Loop to build.',
     keywords:
       'mods plugins extensions add-ons hooks telegram notifications custom',
+    flag: 'mods' satisfies FeatureFlagId,
   },
   {
     id: 'cloud',

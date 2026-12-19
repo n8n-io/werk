@@ -1,5 +1,7 @@
 import {z} from 'zod';
 
+import type {ShowViewInput} from './views.ts';
+
 /** Where a mod lives: user-wide in the Loop data folder, or shared inside a workspace's `.n8n-loop/mods/`. */
 export const ModScope = z.enum(['user', 'workspace']);
 export type ModScope = z.infer<typeof ModScope>;
@@ -33,6 +35,8 @@ export const ModPermission = z.enum([
   'bots.prompt',
   'models.transcribe',
   'desktop.renderHtml',
+  'ui.slots',
+  'workspace.read',
   'network',
 ]);
 export type ModPermission = z.infer<typeof ModPermission>;
@@ -145,3 +149,135 @@ export const ModRpcInput = z.object({
   payload: z.unknown().optional(),
 });
 export type ModRpcInput = z.infer<typeof ModRpcInput>;
+
+/** Semantic tone for mod badges and status pills. */
+export const ModUiTone = z.enum(['neutral', 'good', 'warn', 'bad']);
+export type ModUiTone = z.infer<typeof ModUiTone>;
+
+/** When a mod right/bottom panel tab should appear. */
+export const ModPanelWhen = z.enum(['always', 'git', 'thread']);
+export type ModPanelWhen = z.infer<typeof ModPanelWhen>;
+
+/** Where a mod status pill can mount. */
+export const ModStatusPillSlot = z.enum([
+  'windowbar',
+  'composer',
+  'sidebar-footer',
+]);
+export type ModStatusPillSlot = z.infer<typeof ModStatusPillSlot>;
+
+/** A tab contributed by an active mod to the right / bottom dockable panel. */
+export interface ModPanelContribution {
+  id: string;
+  modId: string;
+  modName: string;
+  title: string;
+  icon?: string;
+  badge?: string | number;
+  order?: number;
+  mode: 'view' | 'html';
+  when?: ModPanelWhen;
+}
+
+/** A full page contributed by an active mod to the left App Rail. */
+export interface ModRailContribution {
+  id: string;
+  modId: string;
+  modName: string;
+  title: string;
+  icon?: string;
+  badge?: string | number;
+  order?: number;
+  mode: 'view' | 'html';
+}
+
+/** A command contributed by an active mod to the Command Palette (Cmd+K). */
+export interface ModCommandContribution {
+  id: string;
+  modId: string;
+  modName: string;
+  title: string;
+  subtitle?: string;
+  icon?: string;
+  group?: string;
+}
+
+/** A compact badge contributed by an active mod to a thread row in the sidebar. */
+export interface ModThreadBadgeContribution {
+  id: string;
+  modId: string;
+  threadId: string;
+  label: string;
+  icon?: string;
+  tone?: ModUiTone;
+  tooltip?: string;
+}
+
+/** An item contributed by an active mod to a thread row's right-click context menu. */
+export interface ModThreadMenuContribution {
+  id: string;
+  modId: string;
+  modName: string;
+  label: string;
+  icon?: string;
+}
+
+/** A compact status pill contributed by an active mod to the window bar, composer, or sidebar footer. */
+export interface ModStatusPillContribution {
+  id: string;
+  modId: string;
+  modName: string;
+  slot: ModStatusPillSlot;
+  label: string;
+  detail?: string;
+  icon?: string;
+  tone?: ModUiTone;
+  rpcMethod?: string;
+  rpcPayload?: unknown;
+}
+
+/** Snapshot of all UI contributions currently registered by active mods. */
+export interface ModUiSnapshot {
+  panels: ModPanelContribution[];
+  railPages: ModRailContribution[];
+  commands: ModCommandContribution[];
+  threadBadges: ModThreadBadgeContribution[];
+  threadMenus: ModThreadMenuContribution[];
+  statusPills: ModStatusPillContribution[];
+}
+
+/** Active UI context passed from the renderer when rendering a mod slot or running a mod UI action. */
+export const ModRenderContext = z.object({
+  threadId: z.string().optional(),
+  projectId: z.string().optional(),
+  workspacePath: z.string().optional(),
+  branch: z.string().optional(),
+});
+export type ModRenderContext = z.infer<typeof ModRenderContext>;
+
+export const ModUiRenderInput = z.object({
+  modId: ModId,
+  kind: z.enum(['panel', 'rail']),
+  slotId: z.string().min(1).max(80),
+  context: ModRenderContext.optional(),
+});
+export type ModUiRenderInput = z.infer<typeof ModUiRenderInput>;
+
+export type ModUiRenderResult =
+  | {kind: 'view'; view: ShowViewInput}
+  | {kind: 'html'; html: string; url?: string};
+
+export const ModUiActionInput = z.object({
+  modId: ModId,
+  kind: z.enum(['command', 'thread-menu']),
+  itemId: z.string().min(1).max(80),
+  context: ModRenderContext.optional(),
+});
+export type ModUiActionInput = z.infer<typeof ModUiActionInput>;
+
+/** Live event pushed by an active host mod via `ctx.emit(event, data)`. */
+export interface ModEventPayload {
+  modId: string;
+  event: string;
+  data?: unknown;
+}

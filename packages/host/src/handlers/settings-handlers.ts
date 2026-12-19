@@ -65,7 +65,8 @@ export function settingsHandlers(
       | 'refreshCatalog'
       | 'cloudChanged'
       | 'broadcastWorkspace'
-    >,
+    > &
+    Partial<Pick<AppContext, 'mods'>>,
 ): SettingsHandlers {
   const {settings, store} = ctx;
   const activeSignIns = new Map<SubscriptionProvider, AbortController>();
@@ -133,6 +134,12 @@ export function settingsHandlers(
             if (prevFlags[flag as keyof typeof prevFlags] !== enabled) {
               ctx.telemetry?.track('feature_flag_changed', {flag, enabled});
             }
+          }
+
+          if (prevFlags.mods !== nextFlags.mods && ctx.mods) {
+            void (nextFlags.mods ? ctx.mods.start() : ctx.mods.stop()).catch(
+              () => {},
+            );
           }
         }
 

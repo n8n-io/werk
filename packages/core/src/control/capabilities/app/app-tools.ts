@@ -35,6 +35,8 @@ export interface AppToolsOptions {
   bots?: Tool;
   /** Sending threads to and moving threads along a workspace's board; provided by the host. */
   board?: Tool;
+  /** Inspecting, reloading on demand, toggling, and testing n8n Loop mods; provided by the host. */
+  mods?: Tool;
   /** A bot's conversation: the threads it starts are its tasks, which report back to it. */
   threadsReportBack?: boolean;
   /** Which of these changes the user lets run without a card; each asks when absent or false. */
@@ -69,6 +71,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     });
   if (opts.bots) deferred[APP_TOOLS.bot] = opts.bots;
   if (opts.board) deferred[APP_TOOLS.board] = opts.board;
+  if (opts.mods) deferred.loop_mods = opts.mods;
   if (Object.keys(deferred).length === 0) return {tools: {}};
   const setupTools = [
     ...(opts.mcp ? [APP_TOOLS.mcp] : []),
@@ -124,6 +127,9 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     ...(opts.bots ? ['creating and managing bots'] : []),
     ...(opts.board
       ? ['sending and moving threads on the workspace board']
+      : []),
+    ...(opts.mods
+      ? ['inspecting, reloading on demand, toggling, and testing mods']
       : []),
   ];
 

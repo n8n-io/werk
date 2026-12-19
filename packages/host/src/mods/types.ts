@@ -4,7 +4,14 @@ import type {
   CoreEvent,
   ExternalOrigin,
 } from '@n8n-loop/protocol';
-import type {ModManifest} from '@n8n-loop/protocol/host-api/mods';
+import type {
+  ModManifest,
+  ModPanelWhen,
+  ModRenderContext,
+  ModStatusPillSlot,
+  ModUiTone,
+} from '@n8n-loop/protocol/host-api/mods';
+import type {ShowViewInput} from '@n8n-loop/protocol/host-api/views';
 
 /** Minimal bot metadata exposed to host mods. */
 export interface ModBotInfo {
@@ -50,6 +57,85 @@ export interface ModThreadOwner {
 export interface ModWorkspaceDir {
   name: string;
   path: string;
+}
+
+export interface ModProjectInfo {
+  id: string;
+  name: string;
+  dirs: string[];
+}
+
+export interface ModThreadInfo {
+  id: string;
+  title: string;
+  projectId: string;
+  branch?: string;
+  running: boolean;
+  updatedAt: number;
+}
+
+export interface ModPanelDef {
+  id: string;
+  title: string;
+  icon?: string;
+  badge?: string | number;
+  order?: number;
+  when?: ModPanelWhen;
+  /** Declarative ViewSpec renderer (returns a native ShowViewInput). */
+  render?: (
+    context: ModRenderContext,
+  ) => ShowViewInput | Promise<ShowViewInput>;
+  /** Relative path to a sandboxed HTML file inside the mod folder (alternative to render). */
+  htmlFile?: string;
+  /** Inline HTML renderer (alternative to htmlFile / render). */
+  renderHtml?: (context: ModRenderContext) => string | Promise<string>;
+}
+
+export interface ModRailPageDef {
+  id: string;
+  title: string;
+  icon?: string;
+  badge?: string | number;
+  order?: number;
+  render?: (
+    context: ModRenderContext,
+  ) => ShowViewInput | Promise<ShowViewInput>;
+  htmlFile?: string;
+  renderHtml?: (context: ModRenderContext) => string | Promise<string>;
+}
+
+export interface ModCommandDef {
+  id: string;
+  title: string;
+  subtitle?: string;
+  icon?: string;
+  group?: string;
+  run: (context: ModRenderContext) => unknown | Promise<unknown>;
+}
+
+export interface ModThreadBadgeInput {
+  id?: string;
+  label: string;
+  icon?: string;
+  tone?: ModUiTone;
+  tooltip?: string;
+}
+
+export interface ModThreadMenuDef {
+  id: string;
+  label: string;
+  icon?: string;
+  run: (context: ModRenderContext) => unknown | Promise<unknown>;
+}
+
+export interface ModStatusPillInput {
+  slot: ModStatusPillSlot;
+  label: string;
+  detail?: string;
+  icon?: string;
+  tone?: ModUiTone;
+  rpcMethod?: string;
+  rpcPayload?: unknown;
 }
 
 /**
@@ -103,6 +189,22 @@ export interface HostModContext {
       input: ModSaveAttachmentInput,
     ): Promise<Attachment>;
     workspaceDirs(threadId: string): ModWorkspaceDir[];
+  };
+  /** Pushes a live event to any mounted UI slot for this mod. */
+  emit(event: string, data?: unknown): void;
+  /** Registers native UI slots (right/bottom panel tabs, rail pages, commands, thread badges/menus, status pills). */
+  readonly ui: {
+    registerPanel(def: ModPanelDef): () => void;
+    registerRailPage(def: ModRailPageDef): () => void;
+    registerCommand(def: ModCommandDef): () => void;
+    registerThreadMenu(def: ModThreadMenuDef): () => void;
+    setThreadBadge(threadId: string, badge: ModThreadBadgeInput | null): void;
+    setStatusPill(id: string, pill: ModStatusPillInput | null): void;
+  };
+  /** Read-only workspace and thread metadata. */
+  readonly workspace: {
+    projects(): ModProjectInfo[];
+    threads(projectId?: string): ModThreadInfo[];
   };
   readonly log: {
     info(...args: unknown[]): void;

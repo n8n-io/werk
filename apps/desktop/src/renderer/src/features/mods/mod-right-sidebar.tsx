@@ -42,6 +42,8 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'bots.prompt': 'Add instructions to bots',
   'models.transcribe': 'Transcribe voice audio',
   'desktop.renderHtml': 'Render HTML previews as images',
+  'ui.slots': 'Add panels, pages, badges, and commands to Loop',
+  'workspace.read': 'Read workspace and thread metadata',
   network: 'Connect to the internet',
 };
 

@@ -1,4 +1,10 @@
 import type {
+  ModCommandContribution,
+  ModPanelContribution,
+  ModRailContribution,
+  ModRenderContext,
+} from '@n8n-loop/protocol/host-api/mods';
+import type {
   AppSettings,
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
@@ -27,14 +33,17 @@ import {
   TerminalIcon,
 } from 'lucide-react';
 
+import {modIcon} from '@/features/mods';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
 } from '@/features/settings/settings-tabs';
 import {shownTabs} from '@/features/settings/shown-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
+import {host} from '@/lib/host';
 import {local} from '@/lib/host';
 import {capitalize} from '@/lib/model-format';
+import {notify} from '@/lib/notify';
 import {shortcutHint} from '@/lib/shortcuts';
 
 import type {PaletteCommand} from './command-palette';
@@ -114,6 +123,13 @@ export interface AppCommandsInput {
   openChanges?: () => void;
   /** Set when a terminal can open here. */
   toggleTerminal?: () => void;
+  /** Mod-contributed Command Palette commands, panels, and rail pages. */
+  modCommands?: readonly ModCommandContribution[];
+  modPanels?: readonly ModPanelContribution[];
+  modRailPages?: readonly ModRailContribution[];
+  modContext?: ModRenderContext;
+  openModPanel?: (modId: string, panelId: string) => void;
+  openModRail?: (modId: string, pageId: string) => void;
   /** Set when the open thread has more than one tab to step between. */
   cycleTab?: (step: 1 | -1) => void;
   newThread?: () => void;
@@ -476,6 +492,64 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <FileInputIcon />,
       run: a.importThread,
     });
+
+  for (const cmd of a.modCommands ?? []) {
+    const Icon = modIcon(cmd.icon);
+    actions.push({
+      id: `mod-cmd:${cmd.modId}:${cmd.id}`,
+      group: cmd.group ?? 'Mods',
+      label: cmd.title,
+      meta: cmd.subtitle ?? cmd.modName,
+      keywords: `mod ${cmd.modName} ${cmd.subtitle ?? ''}`,
+      icon: <Icon />,
+      run: () => {
+        void host
+          .modsUiAction({
+            modId: cmd.modId,
+            kind: 'command',
+            itemId: cmd.id,
+            context: a.modContext,
+          })
+          .catch(err =>
+            notify(
+              err instanceof Error ? err.message : `Failed to run ${cmd.title}`,
+              'error',
+            ),
+          );
+      },
+    });
+  }
+
+  for (const panel of a.modPanels ?? []) {
+    if (!a.openModPanel) continue;
+    const Icon = modIcon(panel.icon);
+    const open = a.openModPanel;
+    actions.push({
+      id: `mod-panel:${panel.modId}:${panel.id}`,
+      group: 'Mods',
+      label: `Open ${panel.title} panel`,
+      meta: panel.modName,
+      keywords: `mod panel sidebar ${panel.modName} ${panel.title}`,
+      icon: <Icon />,
+      run: () => open(panel.modId, panel.id),
+    });
+  }
+
+  for (const page of a.modRailPages ?? []) {
+    if (!a.openModRail) continue;
+    const Icon = modIcon(page.icon);
+    const open = a.openModRail;
+    actions.push({
+      id: `mod-rail:${page.modId}:${page.id}`,
+      group: 'Mods',
+      label: `Open ${page.title}`,
+      meta: page.modName,
+      keywords: `mod page rail ${page.modName} ${page.title}`,
+      icon: <Icon />,
+      run: () => open(page.modId, page.id),
+    });
+  }
+
   actions.push({
     id: 'sidebar',
     group: 'Actions',

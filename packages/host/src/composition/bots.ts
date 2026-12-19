@@ -150,15 +150,17 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
         for (const id of hidden) ctx.threads.invalidate(id);
       }
 
-      ctx.mods?.onBotEvent(
-        previous
-          ? {
-              type: 'updated',
-              bot: toModBotInfo(bot),
-              previousName: previous.name,
-            }
-          : {type: 'created', bot: toModBotInfo(bot)},
-      );
+      if (ctx.settings.featureFlag('mods')) {
+        ctx.mods?.onBotEvent(
+          previous
+            ? {
+                type: 'updated',
+                bot: toModBotInfo(bot),
+                previousName: previous.name,
+              }
+            : {type: 'created', bot: toModBotInfo(bot)},
+        );
+      }
 
       ctx.broadcastWorkspace();
       if (policyChanged) ctx.broadcastSession(false);
@@ -185,7 +187,10 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
 
       for (const id of released) ctx.threads.invalidate(id);
 
-      ctx.mods?.onBotEvent({type: 'removed', botId: bot.id});
+      if (ctx.settings.featureFlag('mods')) {
+        ctx.mods?.onBotEvent({type: 'removed', botId: bot.id});
+      }
+
       ctx.broadcastWorkspace();
     },
     busy: threadId => ctx.threads.status(threadId) !== 'idle',
@@ -202,7 +207,7 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
       if (message.intent?.kind === 'bot') {
         const targetBot = ctx.bots.ofThread(threadId);
 
-        if (targetBot) {
+        if (targetBot && ctx.settings.featureFlag('mods')) {
           ctx.mods?.onBotEvent({
             type: 'bot-delegated',
             fromBotId: message.intent.fromId,

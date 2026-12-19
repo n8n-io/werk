@@ -50,6 +50,34 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
       return roots;
     },
     changed: () => ctx.events.push('modsChanged', null),
+    uiChanged: () => ctx.events.push('modsUiChanged', null),
+    emitEvent: payload => ctx.events.push('modEvent', payload),
+    stageHtml: html => ctx.previewStage.page(html),
+    projects: () => {
+      const botProjectIds = new Set(ctx.bots.all().map(b => b.projectId));
+
+      return ctx.store.projects
+        .filter(p => !botProjectIds.has(p.id))
+        .map(p => ({
+          id: p.id,
+          name: p.name,
+          dirs: p.sources.filter(s => s.kind === 'folder').map(s => s.path),
+        }));
+    },
+    threads: projectId => {
+      const list = projectId
+        ? ctx.store.threads.filter(t => t.projectId === projectId)
+        : ctx.store.threads;
+
+      return list.map(t => ({
+        id: t.id,
+        title: t.title,
+        projectId: t.projectId,
+        branch: ctx.store.worktreeOf(t.projectId, t.id)?.name,
+        running: ctx.threads.running(t.id),
+        updatedAt: t.updatedAt,
+      }));
+    },
     allBots: () => ctx.bots.all().map(toModBotInfo),
     getBot: id => {
       const found = ctx.bots.all().find(b => b.id === id);

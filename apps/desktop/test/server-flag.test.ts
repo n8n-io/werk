@@ -23,6 +23,7 @@ test('the desktop starts with script mode on and the other feature flags off', (
     scriptMode: true,
     todos: false,
     voiceControl: false,
+    mods: false,
   });
 });
 

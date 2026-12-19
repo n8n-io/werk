@@ -1,3 +1,4 @@
+import type {ModPanelContribution} from '@n8n-loop/protocol/host-api/mods';
 import {
   AlarmClockIcon,
   CircleDotIcon,
@@ -31,6 +32,7 @@ import {
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {modIcon} from '@/features/mods';
 import {SidebarResizeHandle} from '@/features/sidebar';
 import {IS_MAC} from '@/lib/platform';
 import {cn} from '@/lib/utils';
@@ -39,6 +41,9 @@ import {type PanelShortcut, panelShortcutLabel} from './panel-shortcut';
 import {
   type BarPosition,
   type BotPanelTab,
+  type BuiltInPanelTab,
+  isModPanelTab,
+  modPanelTabId,
   type PanelDock,
   PANEL_MAX_HEIGHT,
   PANEL_MIN_HEIGHT,
@@ -48,7 +53,7 @@ import {
 } from './panel-state';
 
 const TAB_INFO: Record<
-  PanelTab,
+  BuiltInPanelTab,
   {title: string; icon: LucideIcon; shortcut?: PanelShortcut}
 > = {
   files: {title: 'Explorer', icon: FilesIcon, shortcut: 'files'},
@@ -61,16 +66,10 @@ const TAB_INFO: Record<
 };
 
 const tabShortcut = (tab: PanelTab) => {
+  if (isModPanelTab(tab)) return undefined;
   const {shortcut} = TAB_INFO[tab];
 
   return shortcut ? panelShortcutLabel(shortcut, IS_MAC) : undefined;
-};
-
-const tabLabel = (tab: PanelTab) => {
-  const {title} = TAB_INFO[tab];
-  const keys = tabShortcut(tab);
-
-  return keys ? `${title} (${keys})` : title;
 };
 
 /**
@@ -82,6 +81,7 @@ export function PanelTabs({
   onTab,
   tabs = PANEL_TABS,
   badges,
+  modPanels = [],
   position,
   onPosition,
   dock,
@@ -91,12 +91,16 @@ export function PanelTabs({
   onTab: (tab: PanelTab) => void;
   tabs?: readonly PanelTab[];
   badges: Partial<Record<PanelTab, number>>;
+  modPanels?: readonly ModPanelContribution[];
   position: BarPosition;
   onPosition: (position: BarPosition) => void;
   dock: PanelDock;
   onDock: (dock: PanelDock) => void;
 }) {
   const side = position === 'side';
+  const modPanelById = new Map(
+    modPanels.map(p => [modPanelTabId(p.modId, p.id), p]),
+  );
 
   return (
     <ContextMenu>
@@ -120,9 +124,22 @@ export function PanelTabs({
           className={cn(side && 'gap-1')}
         >
           {tabs.map(id => {
-            const {title, icon: Icon} = TAB_INFO[id];
+            const modPanel = isModPanelTab(id)
+              ? modPanelById.get(id)
+              : undefined;
+
+            const info = isModPanelTab(id)
+              ? modPanel
+                ? {title: modPanel.title, icon: modIcon(modPanel.icon)}
+                : null
+              : TAB_INFO[id];
+
+            if (!info) return null;
+            const {title, icon: Icon} = info;
             const shortcut = tabShortcut(id);
-            const badge = id === tab ? undefined : badges[id];
+            const label = shortcut ? `${title} (${shortcut})` : title;
+            const badge =
+              id === tab ? undefined : (modPanel?.badge ?? badges[id]);
 
             return (
               <Tooltip key={id}>
@@ -130,18 +147,18 @@ export function PanelTabs({
                   render={
                     <TabsTrigger
                       value={id}
-                      aria-label={tabLabel(id)}
+                      aria-label={label}
                       className={cn(side && 'size-8 justify-center')}
                     />
                   }
                 >
                   <Icon size={15} />
-                  {badge !== undefined && badge > 0 && (
+                  {badge !== undefined && badge !== '' && badge !== 0 && (
                     <span
                       aria-hidden
                       className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ink px-1 text-[9px] leading-none font-semibold text-canvas tabular-nums"
                     >
-                      {badge > 99 ? '99+' : badge}
+                      {typeof badge === 'number' && badge > 99 ? '99+' : badge}
                     </span>
                   )}
                 </TooltipTrigger>
@@ -250,7 +267,7 @@ export const RightPanel = memo(function RightPanel({
   header?: ReactNode;
   /** The tab strip, when the tabs are on the side. */
   tabs?: ReactNode;
-  panels: Record<PanelTab, ReactNode>;
+  panels: Partial<Record<PanelTab, ReactNode>>;
 }) {
   const [opened, setOpened] = useState<ReadonlySet<PanelTab>>(
     () => new Set([tab]),
