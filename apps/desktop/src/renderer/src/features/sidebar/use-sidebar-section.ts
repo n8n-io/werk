@@ -111,6 +111,8 @@ export function useSidebarSection(
   botProjectIds: ReadonlySet<string> = new Set(),
   /** The new thread page open now, if one is: Projects goes back to it from Bots. */
   draftOpen: Place | null = null,
+  /** False until the bots list has loaded, so a reload does not clear a saved Bots column prematurely. */
+  botsLoaded = true,
 ) {
   const [home, setHome] = useState(loadHome);
   const activeProjectId = workspace?.activeProjectId ?? null;
@@ -132,8 +134,8 @@ export function useSidebarSection(
 
   // Opening any non-bot thread gives the column back from Bots; clicking a bot from a workspace sidebar stays put.
   useEffect(() => {
-    if (activeThreadId && !activeIsBot) setBots(false);
-  }, [activeThreadId, activeIsBot, setBots]);
+    if (botsLoaded && activeThreadId && !activeIsBot) setBots(false);
+  }, [botsLoaded, activeThreadId, activeIsBot, setBots]);
 
   const lastPage = useLastProjectsPage(
     activeIsBot ? null : activeThreadId,

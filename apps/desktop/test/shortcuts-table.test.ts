@@ -24,6 +24,8 @@ const NOT_SHORTCUTS: Record<string, string> = {
     'a modified click opens a link elsewhere',
   'renderer/src/features/terminal/terminal-links.ts':
     'Cmd/Ctrl-click opens a terminal link',
+  'renderer/src/features/terminal/command-terminal.tsx':
+    'Ctrl-click is a context click on macOS, not a text selection',
   'renderer/src/features/explorer/content-search.tsx':
     'Cmd/Ctrl-click opens a match to the side',
   'renderer/src/features/artifacts/project-tree.tsx':

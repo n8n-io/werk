@@ -610,7 +610,12 @@ export function BotTreeList({
     maxDepth,
     onExpand: id => setFolded(id, false),
     onDragChange,
-    scrollContainer: () => listRef.current,
+    scrollContainer: () => {
+      let el: HTMLElement | null = listRef.current;
+      while (el && el.scrollHeight <= el.clientHeight) el = el.parentElement;
+
+      return el ?? listRef.current;
+    },
   });
 
   const drop = dnd.drag?.drop;

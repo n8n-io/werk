@@ -677,7 +677,20 @@ export function App() {
     [session?.projectId, session?.threadId, placeWorktreeId, placement],
   );
 
-  const column = useSidebarSection(workspace, botProjectIds, draftPlace);
+  const column = useSidebarSection(
+    workspace,
+    botProjectIds,
+    draftPlace,
+    botsView !== null,
+  );
+
+  const activeThreadIsBot = Boolean(
+    workspace?.activeThreadId &&
+    workspace.threads.some(
+      t => t.id === workspace.activeThreadId && botProjectIds.has(t.projectId),
+    ),
+  );
+
   // Every renderer event carries the sidebar view in front, e.g. which one people work from when they send a message.
   useEffect(() => {
     if (showBotsInRail) return;
@@ -685,12 +698,22 @@ export function App() {
     if (rail?.page === 'bots') dispatch({type: 'uncover', kind: 'rail'});
   }, [showBotsInRail, column, rail?.page, dispatch]);
 
-  const sidebarView =
-    showBotsInRail && column.bots
-      ? 'bots'
-      : column.section.kind === 'home'
-        ? 'recent'
-        : 'project';
+  // Leaving the Bots overview (e.g. via Back) over a non-bot conversation gives the column back to the workspace.
+  const wasShowingBots = useRef(showingBots);
+  useEffect(() => {
+    const leftOverview = wasShowingBots.current && !showingBots;
+    wasShowingBots.current = showingBots;
+
+    if (leftOverview && !rail && column.bots && !activeThreadIsBot) {
+      column.leaveBots();
+    }
+  }, [showingBots, rail, column, activeThreadIsBot]);
+
+  const sidebarView = (showBotsInRail ? column.bots : activeThreadIsBot)
+    ? 'bots'
+    : column.section.kind === 'home'
+      ? 'recent'
+      : 'project';
 
   useEffect(() => {
     telemetry.setSuperProperties({sidebar_view: sidebarView});
@@ -1483,6 +1506,9 @@ export function App() {
     (l: NavLocation) => {
       const tab = l.view.tab;
       const projectEditor = coverOf(l.view, 'project')?.editor;
+      const railPage = coverOf(l.view, 'rail')?.page;
+
+      if (railPage === 'bots' && !showBotsInRail) return false;
 
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
       // Bots pages don't need theirs: they come back over whatever thread is open. Overview and Board reopen while
@@ -1512,6 +1538,8 @@ export function App() {
       setMemoryView(l.memoryView as MemoryView);
       if (l.todosView) todos.setView(l.todosView as TodosView);
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
+      if (coverOf(l.view, 'rail')?.page === 'bots' && showBotsInRail)
+        column.openBots();
       dispatch({type: 'restore', view: {...l.view, tab}});
 
       if (l.view.page.kind === 'changes' || l.view.under?.kind === 'changes')
@@ -2305,9 +2333,8 @@ export function App() {
 
   const inBotsSection =
     showBotsInRail &&
-    editingProject === undefined &&
-    !showingUsage &&
-    (showingBots || (!rail && column.bots));
+    (showingBots ||
+      (editingProject === undefined && !showingUsage && !rail && column.bots));
 
   const railNav = inBotsSection
     ? {
