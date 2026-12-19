@@ -70,7 +70,11 @@ import {
 import {wellFormedDeep} from '../../shared/text.ts';
 import {READ_HISTORY} from '../../shared/tool-names.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
-import {historyTool} from '../capabilities/history-tool.ts';
+import {
+  type HistoryAccess,
+  historyTool,
+  type ThreadHistoryReader,
+} from '../capabilities/history-tool.ts';
 import {
   assembleTools,
   NO_PROVIDER,
@@ -244,6 +248,7 @@ export class Session {
       approvals: this.approvals,
       tools: () => this.tools,
       jobs: () => this.jobs,
+      history: () => this.historyAccess(),
       steered: () => this.steers.length > 0,
       emit,
       checkpoint: pending => this.checkpoint(pending),
@@ -1250,9 +1255,11 @@ export class Session {
     );
 
     // Always offered when memory or cross-thread history reading is on, so the tool list doesn't change (and break the cache) on a resume.
+    // When script mode (`run_script`) is active, thread history is exposed via `history.*` inside `run_script` instead of a redundant top-level tool.
     if (
       !this.memory.compactionOnly &&
-      (this.memory.settings || this.opts.loadThreadHistory)
+      (this.memory.settings || this.opts.loadThreadHistory) &&
+      !this.tools.run_script
     )
       this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
     this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
@@ -1262,6 +1269,18 @@ export class Session {
     });
 
     return this.systemPrompt;
+  }
+
+  /** History access exposed to `run_script` (`history.*`). Always covers this session's messages (including subagents); adds cross-thread reader when configured. */
+  private historyAccess(): HistoryAccess {
+    const raw = this.opts.loadThreadHistory;
+    const reader: ThreadHistoryReader | undefined =
+      typeof raw === 'function' ? {loadFull: raw} : raw;
+
+    return {
+      messages: () => this.messages,
+      ...(reader ? {reader} : {}),
+    };
   }
 
   /** Deferred namespaces currently reachable via `call_tool`, with live namespaces overriding static ones. */
@@ -1491,7 +1510,9 @@ export class Session {
         : {}),
     };
 
-    const view = modelView(this.messages);
+    const view = modelView(this.messages, {
+      scriptMode: Boolean(this.tools.run_script),
+    });
     let messages = [...view];
 
     if (this.opts.readAttachment) {

@@ -13,6 +13,7 @@ import {
 import {DEFAULT_MODEL_INPUTS, OUTPUT, PART} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
+import type {HistoryAccess} from '../capabilities/history-tool.ts';
 import {
   fail,
   type SpawnContext,
@@ -74,6 +75,7 @@ export interface ToolRunnerHost {
   readonly approvals: ApprovalFlow;
   tools(): Tools;
   jobs(): Jobs | undefined;
+  history?(): HistoryAccess | undefined;
   /** Whether the user steered the turn with a message the agent hasn't read yet. */
   steered(): boolean;
   emit(event: CoreEventInput): void;
@@ -353,6 +355,7 @@ export class ToolRunner {
     if (!parsed.ok) return finish(fail(`Invalid arguments: ${parsed.error}`));
     const {input} = parsed;
     const jobs = this.host.jobs();
+    const history = this.host.history?.();
 
     // Approval and running get different contexts: deciding never touches the sandbox's write side, and running never
     // sees the policy.
@@ -362,6 +365,7 @@ export class ToolRunner {
       signal,
       callId: toolCallId,
       ...(jobs && {jobs}),
+      ...(history && {history}),
       ...(this.host.approvals.parentPolicy && {subagent: true}),
       askApproval: gate =>
         this.host.approvals.request(gate, toolCallId, signal),

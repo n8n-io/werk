@@ -4,6 +4,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
+import type {ModelMessage} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -16,6 +17,7 @@ import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-cata
 import {Session} from '../../src/control/loop/session.ts';
 import {decideMcp} from '../../src/control/policy/approval-policy.ts';
 import {Jobs} from '../../src/execution/jobs.ts';
+import {scriptModeProvider} from '../../src/harness/script-mode.ts';
 import {harnessTools} from '../../src/harness/tools.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
@@ -1688,6 +1690,400 @@ test('run_script fs.batchEdit isolates per-file failures and sequential errors r
     assert.equal(ergoParsed.result.head, 'ALPHA');
     assert.equal(ergoParsed.result.camelOk, true);
     assert.equal(await sandbox.readFile('b.txt'), 'ONE\nTWO\n');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script exposes history.{list, search, read} with newest-first search, cross-realm RegExp, tail steps, and raw toolCall reads', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const messages = [
+      {role: 'user' as const, content: 'Run checks and dump records'},
+      {
+        role: 'assistant' as const,
+        content: [
+          {
+            type: 'tool-call' as const,
+            toolCallId: 'c_early',
+            toolName: 'run_script',
+            input: {title: 'Early fixture check', code: 'return 1'},
+          },
+        ],
+      },
+      {
+        role: 'tool' as const,
+        content: [
+          {
+            type: 'tool-result' as const,
+            toolCallId: 'c_early',
+            toolName: 'run_script',
+            output: {type: 'text' as const, value: 'ERROR old fixture noise'},
+          },
+        ],
+      },
+      {
+        role: 'assistant' as const,
+        content: [
+          {
+            type: 'tool-call' as const,
+            toolCallId: 'c_late',
+            toolName: 'run_script',
+            input: {title: 'Auth test run', code: 'return 2'},
+          },
+        ],
+      },
+      {
+        role: 'tool' as const,
+        content: [
+          {
+            type: 'tool-result' as const,
+            toolCallId: 'c_late',
+            toolName: 'run_script',
+            output: {
+              type: 'text' as const,
+              value: JSON.stringify({
+                code: 'ERR_CLOCK_SKEW_417',
+                seed: '0x8f4c',
+              }),
+            },
+          },
+        ],
+      },
+    ];
+
+    const otherThread = [
+      {role: 'user' as const, content: 'Migration thread'},
+      {role: 'assistant' as const, content: 'Cutoff is 2026-10-15.'},
+    ];
+
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'Inspect history via history.*',
+        code: `
+          const turns = await history.list();
+          const tail = await history.list({turn: 1, tail: 1});
+          // Cross-realm RegExp + role: "all" + newestFirst default
+          const hits = await history.search(/ERR_CLOCK_SKEW|ERROR/i, {role: 'all', limit: 5});
+          const raw = await history.read(hits[0].toolCallId);
+          const parsed = JSON.parse(raw.output);
+          const other = await history.search('2026-10-15', {threadId: 't_other'});
+          return {
+            totalTurns: turns.totalTurns,
+            tailTitle: tail.steps[0].title,
+            firstHitCallId: hits[0].toolCallId,
+            code: parsed.code,
+            otherTurn: other[0].turn,
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {
+          messages: () => messages,
+          reader: {
+            loadFull: async id => (id === 't_other' ? otherThread : null),
+          },
+        },
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const out = JSON.parse(res.output) as {
+      result: {
+        totalTurns: number;
+        tailTitle: string;
+        firstHitCallId: string;
+        code: string;
+        otherTurn: number;
+      };
+    };
+
+    assert.equal(out.result.totalTurns, 1);
+    assert.equal(out.result.tailTitle, 'Auth test run');
+    assert.equal(out.result.firstHitCallId, 'c_late');
+    assert.equal(out.result.code, 'ERR_CLOCK_SKEW_417');
+    assert.equal(out.result.otherTurn, 1);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('Session omits standalone read_history in script mode while exposing history.* inside run_script', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        callsStep([
+          'run_script',
+          {
+            title: 'Check history availability',
+            code: 'const t = await history.list(); return {hasHistory: Boolean(history), turns: t.totalTurns};',
+          },
+          'c1',
+        ]),
+        textStep('Done.'),
+      ],
+    });
+
+    const session = new Session({
+      model,
+      policy: 'yolo',
+      contextWindow: 200_000,
+      sandbox,
+      loadTools: async () => scriptModeProvider(),
+      memory: {
+        model: {model},
+        observeOnFinish: false,
+      },
+      onEvent: () => {},
+    });
+
+    await session.handle({type: 'session.message', text: 'check history'});
+    await session.settled();
+
+    const offeredTools = model.doStreamCalls[0]?.tools?.map(t => t.name) ?? [];
+    assert.ok(offeredTools.includes('run_script'));
+    assert.ok(!offeredTools.includes('read_history'));
+
+    const toolResult = JSON.stringify(model.doStreamCalls[1]?.prompt);
+    assert.match(toolResult, /\\"hasHistory\\":true/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('history.search searches compacted AND uncompacted prior turns while skipping only the active turn', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const {withObservation, withResume} =
+      await import('../../src/intelligence/memory/marks.ts');
+
+    const {modelView} = await import('../../src/intelligence/memory/view.ts');
+
+    const messages: ModelMessage[] = [
+      {role: 'user', content: 'turn 1: set TOKEN=alpha_v1'},
+      withObservation({role: 'assistant', content: 'Set TOKEN=alpha_v1.'}, {
+        observations: 'obs',
+        tokens: 10,
+        at: 1,
+        files: {},
+      } as never),
+      withResume(
+        {role: 'user', content: 'turn 2 (uncompacted): change TOKEN=beta_v2'},
+        {from: 2, observation: 1, changed: []},
+      ),
+      {role: 'assistant', content: 'Updated TOKEN=beta_v2.'},
+      {role: 'user' as const, content: 'turn 3 (active): what is TOKEN?'},
+    ];
+
+    // Verify modelView in scriptMode references history.* inside run_script rather than read_history
+    const viewStr = JSON.stringify(modelView(messages, {scriptMode: true}));
+    assert.match(viewStr, /history\.\* inside run_script/);
+    assert.doesNotMatch(viewStr, /Call read_history/);
+
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'Search across compacted and uncompacted turns',
+        code: `
+          const prior = await history.search(/TOKEN/);
+          const withActive = await history.search(/TOKEN/, {includeCurrentTurn: true});
+          return {
+            priorTurns: [...new Set(prior.map(h => h.turn))].sort(),
+            activeTurns: [...new Set(withActive.map(h => h.turn))].sort(),
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {messages: () => messages},
+      },
+    );
+
+    assert.equal(res.ok, true);
+    const out = JSON.parse(res.output);
+    assert.deepEqual(out.result.priorTurns, [1, 2]);
+    assert.deepEqual(out.result.activeTurns, [1, 2, 3]);
+    assert.ok(
+      res.meta?.scriptSteps?.every(
+        s => s.tool === 'read_history' && s.subject === 'TOKEN',
+      ),
+      'traced history.search should record pattern as subject',
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('history.read validates inputs, supports include_tool_results alias, and uses scriptMode hint', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const bigOutput = 'X'.repeat(500);
+    const messages: ModelMessage[] = [
+      {role: 'user', content: 'run dump'},
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'c_big',
+            toolName: 'sh',
+            input: {command: 'dump'},
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c_big',
+            toolName: 'sh',
+            output: {type: 'text', value: bigOutput},
+          },
+        ],
+      },
+      {role: 'assistant' as const, content: 'done'},
+    ];
+
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'Test history.read edge cases',
+        code: `
+          const collapsed = await history.read({turn: 1});
+          const expandedSnake = await history.read({turn: 1, include_tool_results: true});
+          const reversedSteps = await history.read({turn: 1, steps: [2, 1]});
+          const singleStep = await history.read({turn: 1, steps: [1]});
+          let badStepsErr = '';
+          try { await history.read({turn: 1, steps: 'bad'}); } catch (e) { badStepsErr = e.message; }
+          let emptyErr = '';
+          try { await history.read(); } catch (e) { emptyErr = e.message; }
+          return {
+            hasCamelHint: collapsed.includes('includeToolResults: true'),
+            hasBigInSnake: expandedSnake.includes('X'.repeat(100)),
+            hasUserInReversed: reversedSteps.includes('run dump'),
+            hasSingleStep: singleStep.includes('run dump'),
+            badStepsErr,
+            emptyErr,
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {messages: () => messages},
+      },
+    );
+
+    assert.equal(res.ok, true);
+    const out = JSON.parse(res.output);
+    assert.equal(out.result.hasCamelHint, true);
+    assert.equal(out.result.hasBigInSnake, true);
+    assert.equal(out.result.hasUserInReversed, true);
+    assert.equal(out.result.hasSingleStep, true);
+    assert.match(out.result.badStepsErr, /fromStep, toStep/);
+    assert.match(out.result.emptyErr, /Pass turn or toolCallId/);
+    assert.equal(res.meta?.scriptSteps?.[0]?.subject, 'turn 1');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('history.* isolates message mutation, handles tail turns, case-sensitive regex, object search, steps:0, NaN limits, and undefined tool outputs', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const liveInput = {title: '', sql: 'SELECT 1'};
+    const messages: ModelMessage[] = [
+      {role: 'user', content: 'Turn 1: Foo lowercase foo'},
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'c_mut',
+            toolName: 'sh',
+            input: liveInput,
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c_mut',
+            toolName: 'sh',
+            output: undefined as never,
+          },
+        ],
+      },
+      {role: 'user', content: 'Turn 2: second'},
+      {role: 'assistant', content: 'done 2'},
+      {role: 'user', content: 'Turn 3: third'},
+      {role: 'assistant', content: 'done 3'},
+      {role: 'user', content: 'Turn 4: fourth'},
+      {role: 'assistant', content: 'done 4'},
+      {role: 'user', content: 'Turn 5: active'},
+    ];
+
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'Test history hardening',
+        code: `
+          const rec = await history.read({tool_call_id: 'c_mut'});
+          rec.input.sql = 'MUTATED';
+          const tailTurns = await history.list({tail: 2});
+          const turn1Steps = await history.list({turn: 1, tail: Number.NaN});
+          const sensitive = await history.search(/Foo/, {limit: Number.NaN});
+          const objSearch = await history.search({pattern: 'second'});
+          const zeroStep = await history.read({turn: 1, steps: 0});
+          return {
+            tailTurnNums: tailTurns.turns.map(t => t.turn),
+            stepPreview: turn1Steps.steps[1].preview,
+            sensitiveCount: sensitive.length,
+            sensitiveLine: sensitive[0]?.line,
+            objSearchTurns: objSearch.map(h => h.turn),
+            zeroStep,
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {messages: () => messages},
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const out = JSON.parse(res.output);
+    // Live session message input must NOT be mutated by VM script.
+    assert.equal(liveInput.sql, 'SELECT 1');
+    // history.list({tail: 2}) returns last 2 turns (4 and 5), not turns 1 and 2.
+    assert.deepEqual(out.result.tailTurnNums, [4, 5]);
+    // Empty title falls back to JSON preview instead of empty string.
+    assert.match(out.result.stepPreview, /SELECT 1/);
+    // Case-sensitive /Foo/ matches only "Turn 1: Foo lowercase foo" (1 line, not case-folded) and respects cap.
+    assert.equal(out.result.sensitiveCount, 1);
+    assert.match(out.result.sensitiveLine, /Foo/);
+    // Object-arg history.search({pattern}) unwraps cleanly.
+    assert.deepEqual(out.result.objSearchTurns, [2]);
+    // steps: 0 does not silently return the whole turn.
+    assert.equal(out.result.zeroStep, '');
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

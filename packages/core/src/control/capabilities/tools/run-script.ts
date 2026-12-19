@@ -14,6 +14,7 @@ import type {
   ToolResultMeta,
   ToolSpillHint,
 } from '../../../shared/tool-result.ts';
+import {createHistoryApi} from '../history-tool.ts';
 import {
   type RunContext,
   type Tool,
@@ -218,7 +219,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
   return toolFromDef({
     description:
       'Run an async JavaScript program to execute multi-step coding, search, edit, shell, or MCP workflows in ONE step so large raw payloads never bloat context. ' +
-      'All `fs.*`, `sh`, and `call` helpers are async - always `await` them. Inside the script you have: ' +
+      'All `fs.*`, `sh`, `call`, and `history.*` helpers are async - always `await` them. Inside the script you have: ' +
       '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
       '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
       '`fs.readImage(path)` -> Promise<string> (attaches PNG/JPEG/GIF/WebP to view), ' +
@@ -232,7 +233,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       'for long test runs, builds and installs, wait on it with `bg.wait(job, ms)` in this or a later run_script rather than detaching with nohup or &), ' +
       '`call(namespace, tool, args)` (and shorthand `ns.tool(args)` for any catalog/MCP namespace), ' +
       'persistent `state` object (kept in memory across `run_script` calls in this session), ' +
-      "`bg.{list, status, wait, stop}` for background scripts and sh() jobs (`bg.wait(id, ms?)` returns a job's {status, exitCode, output since last read}), `log(...args)`, and `Promise.all(...)`. " +
+      "`bg.{list, status, wait, stop}` for background scripts and sh() jobs (`bg.wait(id, ms?)` returns a job's {status, exitCode, output since last read}), " +
+      '`history.{list({turn?, threadId?, offset?, limit?, tail?}), search(pattern, {threadId?, role?, tool?, newestFirst?, limit?}), read({turn?, toolCallId?, steps?, threadId?, includeToolResults?})}` for compacted/past thread history (`history.read({toolCallId})` returns raw `{turn, step, toolCallId, tool, input, output}`), ' +
+      '`log(...args)`, and `Promise.all(...)`. ' +
       'JSON MCP outputs are auto-parsed into JS objects. Store raw records in `state` and `return` only a compact summary.',
     concurrent: false,
     schema: z.object({
@@ -1294,6 +1297,81 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           if (logs.length < 200) logs.push(line);
         };
 
+        const rawHistoryApi = ctx.history
+          ? createHistoryApi(
+              ctx.history,
+              ctx.callId ? {excludeCallId: ctx.callId} : {},
+            )
+          : undefined;
+
+        const historyApi = rawHistoryApi
+          ? Object.freeze(
+              Object.assign(Object.create(null) as Record<string, unknown>, {
+                list: traced(
+                  'read_history',
+                  async (opts?: Parameters<typeof rawHistoryApi.list>[0]) => {
+                    bumpCalls();
+
+                    return rawHistoryApi.list(opts);
+                  },
+                  ([opts]) =>
+                    opts?.turn !== undefined
+                      ? `list turn ${opts.turn}`
+                      : opts?.threadId || opts?.thread_id
+                        ? `list ${opts.threadId ?? opts.thread_id}`
+                        : 'list turns',
+                ),
+                search: traced(
+                  'read_history',
+                  async (
+                    pattern: Parameters<typeof rawHistoryApi.search>[0],
+                    opts?: Parameters<typeof rawHistoryApi.search>[1],
+                  ) => {
+                    bumpCalls();
+
+                    return rawHistoryApi.search(pattern, opts);
+                  },
+                  ([pattern]) => {
+                    if (typeof pattern === 'string') return pattern;
+
+                    if (pattern && typeof pattern === 'object') {
+                      if ('source' in pattern)
+                        return String((pattern as {source: unknown}).source);
+                      const p =
+                        (pattern as Record<string, unknown>).pattern ??
+                        (pattern as Record<string, unknown>).query ??
+                        (pattern as Record<string, unknown>).search;
+
+                      if (typeof p === 'string') return p;
+                    }
+
+                    return '';
+                  },
+                ),
+                read: traced(
+                  'read_history',
+                  async (opts: Parameters<typeof rawHistoryApi.read>[0]) => {
+                    bumpCalls();
+
+                    return rawHistoryApi.read(opts);
+                  },
+                  ([opts]) => {
+                    if (typeof opts === 'string') return opts;
+                    const callId = opts?.toolCallId || opts?.tool_call_id;
+                    if (callId) return callId;
+                    const tid = opts?.threadId || opts?.thread_id;
+                    if (opts?.turn !== undefined)
+                      return tid
+                        ? `${tid} turn ${opts.turn}`
+                        : `turn ${opts.turn}`;
+
+                    return tid ?? '';
+                  },
+                ),
+              }),
+            )
+          : undefined;
+
         const globals: Record<string, unknown> = Object.assign(
           Object.create(null) as Record<string, unknown>,
           {
@@ -1301,6 +1379,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             fs: fsApi,
             sh: shFn,
             bg: bgApi,
+            ...(historyApi ? {history: historyApi} : {}),
             state: sessionState,
             log: logFn,
             setTimeout,

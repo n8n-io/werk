@@ -17,6 +17,13 @@ export {
   type ThreadSearchHit,
 } from './control/capabilities/app/memory-tool.ts';
 export {
+  createHistoryApi,
+  type HistoryAccess,
+  type HistoryListResult,
+  type HistoryScriptApi,
+  type HistorySearchHit,
+  type HistoryStepSummary,
+  type HistoryToolCallRecord,
   historyTool,
   type ThreadHistoryReader,
 } from './control/capabilities/history-tool.ts';
