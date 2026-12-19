@@ -5,7 +5,14 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import type {Pushes} from '@n8n-loop/protocol/host-api/ipc';
 import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
-import {BrowserWindow, type IpcMainInvokeEvent, shell} from 'electron';
+import {
+  BrowserWindow,
+  clipboard,
+  type IpcMainInvokeEvent,
+  Menu,
+  type MenuItemConstructorOptions,
+  shell,
+} from 'electron';
 
 import {windowKeyPush, windowMouseNav, windowTabKey} from './window-keys';
 
@@ -208,6 +215,59 @@ export class MainWindow {
       if (mouse.type !== 'mouseUp') return;
       if (!win.webContents.isFocused()) this.focusPage();
       this.push('navHistory', direction);
+    });
+
+    // Native default context menu whenever the renderer didn't open a custom one (e.g. LinkMenu, FileLink, sidebar).
+    win.webContents.on('context-menu', (_e, params) => {
+      const items: MenuItemConstructorOptions[] = [];
+
+      if (params.isEditable) {
+        if (params.misspelledWord && params.dictionarySuggestions.length > 0) {
+          for (const suggestion of params.dictionarySuggestions.slice(0, 5))
+            items.push({
+              label: suggestion,
+              click: () => win.webContents.replaceMisspelling(suggestion),
+            });
+
+          items.push({type: 'separator'});
+        }
+
+        items.push(
+          {role: 'undo', enabled: params.editFlags.canUndo},
+          {role: 'redo', enabled: params.editFlags.canRedo},
+          {type: 'separator'},
+          {role: 'cut', enabled: params.editFlags.canCut},
+          {role: 'copy', enabled: params.editFlags.canCopy},
+          {role: 'paste', enabled: params.editFlags.canPaste},
+          {role: 'pasteAndMatchStyle', enabled: params.editFlags.canPaste},
+          {role: 'selectAll', enabled: params.editFlags.canSelectAll},
+        );
+      } else {
+        if (params.selectionText.length > 0)
+          items.push({role: 'copy', enabled: params.editFlags.canCopy});
+
+        if (params.linkURL)
+          items.push({
+            label: 'Copy Link',
+            click: () => clipboard.writeText(params.linkURL),
+          });
+
+        if (params.selectionText.length > 0)
+          items.push({
+            role: 'selectAll',
+            enabled: params.editFlags.canSelectAll,
+          });
+      }
+
+      if (isDev) {
+        if (items.length > 0) items.push({type: 'separator'});
+        items.push({
+          label: 'Inspect Element',
+          click: () => win.webContents.inspectElement(params.x, params.y),
+        });
+      }
+
+      if (items.length > 0) Menu.buildFromTemplate(items).popup({window: win});
     });
 
     if (process.env.ELECTRON_RENDERER_URL)

@@ -10,6 +10,8 @@ export type QuoteSource = Omit<SavedQuote, 'id' | 'at' | 'comment'>;
 export interface OfferedSelection {
   /** Where the selection is on screen now; asked again as the page scrolls. */
   rect: () => DOMRect;
+  /** Element whose clipping ancestors bound the selection, when known. */
+  anchorEl?: Element;
   /** Exactly what's selected, for Copy. */
   text: string;
   source: QuoteSource;

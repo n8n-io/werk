@@ -69,13 +69,18 @@ function screen(
 
 /** Where the terminal's selection is on screen, for the quote pill: its rows, and its columns when on one row. */
 function selectionRect(t: Terminal, el: HTMLElement): DOMRect {
+  if (!el.isConnected) return new DOMRect();
   const box = (el.querySelector('.xterm-screen') ?? el).getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return new DOMRect();
   const pos = t.getSelectionPosition();
-  if (!pos) return box;
+  if (!pos) return new DOMRect();
+  const viewTop = t.buffer.active.viewportY;
+  if (pos.end.y < viewTop || pos.start.y >= viewTop + t.rows)
+    return new DOMRect();
   const w = box.width / t.cols;
   const h = box.height / t.rows;
-  const top = Math.max(0, pos.start.y - t.buffer.active.viewportY);
-  const bottom = Math.min(t.rows, pos.end.y - t.buffer.active.viewportY + 1);
+  const top = Math.max(0, pos.start.y - viewTop);
+  const bottom = Math.min(t.rows, pos.end.y - viewTop + 1);
   const oneRow = pos.start.y === pos.end.y;
   const left = oneRow
     ? box.left + Math.min(pos.start.x, pos.end.x) * w
@@ -347,9 +352,10 @@ export function CommandTerminal({
       selecting = t.hasSelection();
     });
 
-    const onUp = () => {
+    const onUp = (e: MouseEvent) => {
       if (!selecting) return;
       selecting = false;
+      if (e.button !== 0 || e.ctrlKey) return;
       setTimeout(() => {
         const text = t.getSelection();
         if (!t.hasSelection() || !text.trim()) return;
@@ -357,6 +363,7 @@ export function CommandTerminal({
         const subject = cmd.split('\n')[0]!.trim();
         offerSelection({
           rect: () => selectionRect(t, el),
+          anchorEl: el,
           text,
           source: {
             kind: 'tool',

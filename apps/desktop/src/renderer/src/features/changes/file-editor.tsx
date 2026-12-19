@@ -112,9 +112,10 @@ export function FileEditor({
       picking = ev.source === 'mouse' && !ev.selection.isEmpty();
     });
 
-    const onUp = () => {
+    const onUp = (ev: MouseEvent) => {
       if (!picking) return;
       picking = false;
+      if (ev.button !== 0 || ev.ctrlKey) return;
       setTimeout(() => {
         const sel = e.getSelection();
         if (!sel || sel.isEmpty()) return;
@@ -128,6 +129,7 @@ export function FileEditor({
         const ext = path.includes('.') ? path.split('.').pop() : undefined;
         offerSelection({
           rect: () => selectionRect(e, node),
+          anchorEl: node,
           text: model.getValueInRange(sel),
           source: {
             kind: 'file',
@@ -199,19 +201,25 @@ function selectionRect(
   e: monaco.editor.IStandaloneCodeEditor,
   node: HTMLElement,
 ): DOMRect {
+  if (!node.isConnected) return new DOMRect();
   const box = node.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return new DOMRect();
   const sel = e.getSelection();
   const a = sel && e.getScrolledVisiblePosition(sel.getStartPosition());
   const b = sel && e.getScrolledVisiblePosition(sel.getEndPosition());
-  if (!a || !b) return box;
-  const top = Math.max(box.top, box.top + a.top);
+  if (!a || !b) return new DOMRect();
+  const rawTop = box.top + Math.min(a.top, b.top);
+  const rawBottom = box.top + Math.max(a.top + a.height, b.top + b.height);
+  if (rawBottom <= box.top || rawTop >= box.bottom) return new DOMRect();
+  const top = Math.max(box.top, rawTop);
+  const bottom = Math.min(box.bottom, rawBottom);
   const left = box.left + Math.min(a.left, b.left);
 
   return new DOMRect(
     left,
     top,
     Math.max(1, Math.abs(b.left - a.left)),
-    Math.max(a.height, box.top + b.top + b.height - top),
+    Math.max(1, bottom - top),
   );
 }
 

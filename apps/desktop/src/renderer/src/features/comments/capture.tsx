@@ -33,40 +33,88 @@ import {
   onOfferedSelection,
   type QuoteSource,
 } from './offer';
+import {
+  type Box,
+  clipBox,
+  clippingAncestors,
+  COMMENT_BOX_SIZE,
+  PILL_SIZE,
+  placeCommentBox,
+  placePill,
+  visibleBounds,
+} from './position';
 import {sourceOf} from './sources';
 import {trayUi, useThreadComments} from './thread-comments';
 
 /** A selection the pill or box is for: text in the page (with its range) or one a terminal or editor offered. */
 interface Picked {
   rect: () => DOMRect;
+  anchorEl?: Element;
   text: string;
   source: QuoteSource;
   range?: Range;
   clear: () => void;
 }
 
-type State = (Picked & {mode: 'pill' | 'comment'}) | null;
+type State =
+  | (Picked & {
+      mode: 'pill' | 'comment';
+      threadId: string | null;
+      fallbackRect?: Box;
+    })
+  | null;
 
 const OURS = '[data-quote-ui]';
 
 const isOurs = (t: EventTarget | null) =>
   t instanceof Element && t.closest(OURS) !== null;
 
+function visibleSelection(picked: Picked): {rect: Box; bounds: Box} | null {
+  if (
+    picked.range &&
+    (!picked.range.startContainer.isConnected ||
+      !picked.range.endContainer.isConnected)
+  )
+    return null;
+
+  if (picked.anchorEl && !picked.anchorEl.isConnected) return null;
+
+  let anchor = picked.anchorEl;
+
+  if (!anchor && picked.range) {
+    const c = picked.range.commonAncestorContainer;
+    anchor = c instanceof Element ? c : (c.parentElement ?? undefined);
+  }
+
+  const raw = picked.rect();
+  if (raw.width <= 0 || raw.height <= 0) return null;
+  const bounds = visibleBounds(clippingAncestors(anchor), {
+    width: window.innerWidth,
+    height: window.innerHeight,
+  });
+
+  if (!bounds) return null;
+  const rect = clipBox(raw, bounds);
+
+  return rect ? {rect, bounds} : null;
+}
+
 function fromDom(): Picked | null {
   const sel = getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
   const range = sel.getRangeAt(0).cloneRange();
   const source = sourceOf(range);
+  if (!source) return null;
 
-  return source
-    ? {
-        rect: () => range.getBoundingClientRect(),
-        text: range.toString(),
-        source,
-        range,
-        clear: () => getSelection()?.removeAllRanges(),
-      }
-    : null;
+  const picked: Picked = {
+    rect: () => range.getBoundingClientRect(),
+    text: range.toString(),
+    source,
+    range,
+    clear: () => getSelection()?.removeAllRanges(),
+  };
+
+  return visibleSelection(picked) ? picked : null;
 }
 
 export function QuoteCapture() {
@@ -74,14 +122,21 @@ export function QuoteCapture() {
   const [state, setState] = useState<State>(null);
   const [, setTick] = useState(0);
   const [copied, setCopied] = useState(false);
-  const stateRef = useRef(state);
+  const quotes = review?.quotes;
+  const threadId = review?.threadId ?? null;
+  // Switching threads leaves any previous selection detached from the DOM.
+  const active = state && state.threadId === threadId ? state : null;
+
+  const stateRef = useRef(active);
   const reviewRef = useRef(review);
   useLayoutEffect(() => {
-    stateRef.current = state;
+    stateRef.current = active;
     reviewRef.current = review;
   });
 
-  const quotes = review?.quotes;
+  useEffect(() => {
+    setDraftRange(null);
+  }, [threadId]);
 
   // The highlights follow the thread's quotes, and the transcript: a row re-rendering or scrolling into what's loaded
   // has its quotes found again.
@@ -150,31 +205,40 @@ export function QuoteCapture() {
     const s = stateRef.current;
     if (!s) return;
     if (s.range) setDraftRange(s.range);
+    const fallbackRect = visibleSelection(s)?.rect ?? s.fallbackRect;
+    const next: State = {...s, mode: 'comment', fallbackRect};
+    stateRef.current = next;
+    setState(next);
     s.clear();
-    setState({...s, mode: 'comment'});
   }, []);
 
   useEffect(() => {
     const show = (picked: Picked | null) => {
       if (stateRef.current?.mode === 'comment') return;
       setCopied(false);
-      setState(picked && reviewRef.current ? {...picked, mode: 'pill'} : null);
+      const r = reviewRef.current;
+      setState(
+        picked && r ? {...picked, mode: 'pill', threadId: r.threadId} : null,
+      );
     };
 
     const offOffers = onOfferedSelection((offer: OfferedSelection) =>
       show(offer),
     );
 
-    // The context click of the current press (right-click, or Ctrl+click on macOS), to tell whether it opened a menu
-    // (one prevents the default, the browser's own menu). Cleared on each press.
-    let lastContext: MouseEvent | null = null;
+    // Any context click (right-click, or Ctrl+click on macOS) dismisses the pill and yields to the context menu
+    // (either a custom menu or the native default one). Cleared on each press.
+    let sawContext = false;
 
-    const onContext = (e: MouseEvent) => {
-      lastContext = e;
+    const onContext = () => {
+      sawContext = true;
+      if (stateRef.current?.mode === 'pill') setState(null);
     };
 
     const onUp = (e: MouseEvent) => {
       if (isOurs(e.target)) return;
+      // Only a primary-button gesture opens the selection pill; right-click and Ctrl+click belong to context menus.
+      if (e.button !== 0 || sawContext) return;
       // A terminal or editor offers its own selection.
       if (
         e.target instanceof Element &&
@@ -183,18 +247,23 @@ export function QuoteCapture() {
         return;
       // After the click has settled the selection.
       setTimeout(() => {
-        // On macOS a context click selects the word or link under it. When it opened a menu (a link's, a file's), that
-        // selection isn't text to quote, and the pill's Copy would copy a link's text instead of its address. Not
-        // keyed on the button: a Ctrl+click is a context click whose mouseup reports the left button.
-        if (lastContext?.defaultPrevented) return;
+        if (sawContext) return;
         show(fromDom());
       });
     };
 
     const onDown = (e: MouseEvent) => {
-      lastContext = null;
+      sawContext = false;
       if (isOurs(e.target)) return;
       if (stateRef.current?.mode === 'pill') setState(null);
+    };
+
+    const onSelectionChange = () => {
+      const s = stateRef.current;
+      if (s?.mode !== 'pill' || !s.range) return;
+      const sel = getSelection();
+      if (!sel || sel.isCollapsed)
+        setState(cur => (cur?.mode === 'pill' ? null : cur));
     };
 
     // A click on a highlight points out its quote in the tray.
@@ -242,9 +311,11 @@ export function QuoteCapture() {
     document.addEventListener('contextmenu', onContext);
     document.addEventListener('mouseup', onUp);
     document.addEventListener('mousedown', onDown);
+    document.addEventListener('selectionchange', onSelectionChange);
     document.addEventListener('click', onClick);
     document.addEventListener('keydown', onKey);
     document.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onScroll);
     document.addEventListener('copy', onCopy);
 
     return () => {
@@ -253,21 +324,28 @@ export function QuoteCapture() {
       document.removeEventListener('contextmenu', onContext);
       document.removeEventListener('mouseup', onUp);
       document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('selectionchange', onSelectionChange);
       document.removeEventListener('click', onClick);
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onScroll);
       document.removeEventListener('copy', onCopy);
     };
   }, [quote, comment, flashCopied]);
 
   // Nowhere to put a quote without a thread (a new thread's page).
-  if (!state || !review) return null;
-  const rect = state.rect();
+  if (!active || !review) return null;
+  const live = visibleSelection(active);
+  if (active.mode === 'pill' && !live) return null;
+
+  const rect = live?.rect ?? active.fallbackRect;
+  if (!rect) return null;
 
   return createPortal(
-    state.mode === 'pill' ? (
+    active.mode === 'pill' ? (
       <Pill
         rect={rect}
+        bounds={live?.bounds}
         copied={copied}
         onQuote={quote}
         onComment={comment}
@@ -276,10 +354,11 @@ export function QuoteCapture() {
     ) : (
       <CommentBox
         rect={rect}
-        source={state.source}
+        bounds={live?.bounds}
+        source={active.source}
         onCancel={close}
         onSave={text => {
-          add(state, text);
+          add(active, text);
           close();
         }}
       />
@@ -288,35 +367,44 @@ export function QuoteCapture() {
   );
 }
 
-const clampX = (x: number, w: number) =>
-  Math.max(12, Math.min(x, window.innerWidth - w - 12));
-
 const KEY = 'ml-1 font-sans text-[11px] font-normal text-muted-soft';
 
 function Pill({
   rect,
+  bounds,
   copied,
   onQuote,
   onComment,
   onCopy,
 }: {
-  rect: DOMRect;
+  rect: Box;
+  bounds?: Box | null;
   copied: boolean;
   onQuote: () => void;
   onComment: () => void;
   onCopy: () => void;
 }) {
-  const W = 328;
+  const pos = placePill(
+    rect,
+    {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    },
+    PILL_SIZE,
+    bounds,
+  );
 
   return (
     <div
       data-quote-ui
-      // Keeps the selection: a press on the pill would otherwise clear it before the click.
-      onMouseDown={e => e.preventDefault()}
+      // Keeps the selection: a primary press on the pill would otherwise clear it before the click.
+      onMouseDown={e => {
+        if (e.button === 0) e.preventDefault();
+      }}
       style={{
-        top: Math.max(8, rect.top - 42),
-        left: clampX(rect.left + rect.width / 2 - W / 2, W),
-        width: W,
+        top: pos.top,
+        left: pos.left,
+        width: PILL_SIZE.width,
       }}
       className="fixed z-50 flex animate-in items-center gap-0.5 rounded-full border border-hairline bg-surface p-0.5 shadow-(--shadow-md) duration-100 fade-in-0 zoom-in-95"
     >
@@ -362,27 +450,34 @@ function Pill({
 
 function CommentBox({
   rect,
+  bounds,
   source,
   onSave,
   onCancel,
 }: {
-  rect: DOMRect;
+  rect: Box;
+  bounds?: Box | null;
   source: QuoteSource;
   onSave: (text: string) => void;
   onCancel: () => void;
 }) {
-  const W = 360;
-  const below = rect.bottom + 230 < window.innerHeight;
+  const pos = placeCommentBox(
+    rect,
+    {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    },
+    COMMENT_BOX_SIZE,
+    bounds,
+  );
 
   return (
     <div
       data-quote-ui
       style={{
-        left: clampX(rect.left, W),
-        width: W,
-        ...(below
-          ? {top: rect.bottom + 8}
-          : {bottom: window.innerHeight - rect.top + 8}),
+        left: pos.left,
+        width: COMMENT_BOX_SIZE.width,
+        ...(pos.top !== undefined ? {top: pos.top} : {bottom: pos.bottom}),
       }}
       className={cn(
         'fixed z-50 animate-in duration-100 fade-in-0',
