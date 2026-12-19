@@ -122,18 +122,34 @@ export function useModUi(enabled = true): ModUiContextValue {
     new Map<string, Set<(payload: ModEventPayload) => void>>(),
   );
 
-  const refresh = useCallback(async () => {
-    if (!enabled) return;
+  const slotKeyRef = useRef('');
 
-    try {
-      const next = await host.modsUiList();
-      setSnapshot(next);
-      setLoaded(true);
-      setRevision(r => r + 1);
-    } catch {
-      // Host may not be ready yet; next modsUiChanged event will sync.
-    }
-  }, [enabled]);
+  const slotKey = (snap: ModUiSnapshot) =>
+    [
+      ...snap.panels.map(p => `p:${p.modId}:${p.id}:${p.title}`),
+      ...snap.railPages.map(p => `r:${p.modId}:${p.id}:${p.title}`),
+    ].join('|');
+
+  const syncSnapshot = useCallback(
+    async (forceBump: boolean) => {
+      if (!enabled) return;
+
+      try {
+        const next = await host.modsUiList();
+        const nextKey = slotKey(next);
+        const slotsChanged = nextKey !== slotKeyRef.current;
+        slotKeyRef.current = nextKey;
+        setSnapshot(next);
+        setLoaded(true);
+        if (forceBump || slotsChanged) setRevision(r => r + 1);
+      } catch {
+        // Host may not be ready yet; next modsUiChanged event will sync.
+      }
+    },
+    [enabled],
+  );
+
+  const refresh = useCallback(() => syncSnapshot(true), [syncSnapshot]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -142,6 +158,7 @@ export function useModUi(enabled = true): ModUiContextValue {
       .modsUiList()
       .then(next => {
         if (!active) return;
+        slotKeyRef.current = slotKey(next);
         setSnapshot(next);
         setLoaded(true);
         setRevision(r => r + 1);
@@ -151,11 +168,11 @@ export function useModUi(enabled = true): ModUiContextValue {
       });
 
     const offUi = host.onModsUiChanged(() => {
-      void refresh();
+      void syncSnapshot(false);
     });
 
     const offMods = host.onModsChanged(() => {
-      void refresh();
+      void syncSnapshot(true);
     });
 
     const offEvt = host.onModEvent(payload => {
@@ -172,7 +189,7 @@ export function useModUi(enabled = true): ModUiContextValue {
       setSnapshot(EMPTY_MOD_UI);
       setLoaded(false);
     };
-  }, [enabled, refresh]);
+  }, [enabled, syncSnapshot]);
 
   const subscribeEvent = useCallback(
     (modId: string, fn: (payload: ModEventPayload) => void) => {

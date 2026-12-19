@@ -3276,7 +3276,9 @@ export function App() {
       toggleTerminal:
         project && shells ? () => keys.current.toggleTerminal() : undefined,
       modCommands: modUi.snapshot.commands,
-      modPanels: modUi.snapshot.panels,
+      modPanels: modUi.snapshot.panels.filter(p =>
+        shownPanelTabs.includes(`mod:${p.modId}:${p.id}`),
+      ),
       modRailPages: modUi.snapshot.railPages,
       modContext: {
         threadId: session.threadId ?? undefined,

@@ -117,9 +117,15 @@ export function ModRightSidebar({
   );
 
   async function saveSecrets() {
-    if (!hasDraftSecrets) return;
+    const nonEmpty: Record<string, string> = {};
+
+    for (const [k, v] of Object.entries(draftSecrets)) {
+      if (v.trim().length > 0) nonEmpty[k] = v;
+    }
+
+    if (Object.keys(nonEmpty).length === 0) return;
     const targetModId = mod.id;
-    await onSaveSecrets(draftSecrets);
+    await onSaveSecrets(nonEmpty);
     setDraftState({modId: targetModId, secrets: {}, saved: true});
     setTimeout(() => {
       setDraftState(prev =>

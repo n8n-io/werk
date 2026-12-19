@@ -1218,28 +1218,33 @@ export class ModManager {
       /[.*+?^${}()|[\]\\]/g,
       '\\$&',
     );
+
     const legacyPattern = new RegExp(`^${escaped}-\\d+\\.mjs$`);
     const localPattern = new RegExp(`^${escapedPrefix}${escaped}-\\d+\\.mjs$`);
 
-    const dirs = [join(this.deps.userDir, '.cache')];
+    const targets: Array<{dir: string; pattern: RegExp}> = [
+      {dir: join(this.deps.userDir, '.cache'), pattern: legacyPattern},
+    ];
+
     const item = this.discovered.get(modId);
 
     if (item?.manifest.host) {
       try {
-        dirs.push(
-          dirname(safeResolveEntry(item.folderPath, item.manifest.host)),
-        );
+        targets.push({
+          dir: dirname(safeResolveEntry(item.folderPath, item.manifest.host)),
+          pattern: localPattern,
+        });
       } catch {
         // Ignore invalid entrypoint during cleanup.
       }
     }
 
-    for (const dir of dirs) {
+    for (const {dir, pattern} of targets) {
       if (!existsSync(dir)) continue;
 
       try {
         for (const entry of readdirSync(dir)) {
-          if (!legacyPattern.test(entry) && !localPattern.test(entry)) continue;
+          if (!pattern.test(entry)) continue;
           const full = join(dir, entry);
           if (keepFile && full === keepFile) continue;
 
@@ -1348,6 +1353,7 @@ export class ModManager {
         entryDir,
         `${MOD_CACHE_PREFIX}${item.id}-${version}.mjs`,
       );
+
       writeFileSync(importPath, stripped, 'utf8');
       tempCacheFile = importPath;
       this.pruneCacheForMod(item.id, importPath);
