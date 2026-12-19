@@ -20,8 +20,9 @@ import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const serverDir = join(dirname(fileURLToPath(import.meta.url)), '..');
-const repoRoot = join(serverDir, '..', '..');
+import {resolveVersion} from './release-version.mjs';
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const args = process.argv.slice(2);
 const positional = [];
@@ -87,33 +88,6 @@ const INFRA_TFVARS = 'infra/gcp/deployment.auto.tfvars';
 
 const ROLLOUT_TIMEOUT_MS = 5 * 60 * 1000;
 const POLL_INTERVAL_MS = 3_000;
-
-const bumpVersion = (current, raw) => {
-  const [major, minor, patch] = current.split('.').map(Number);
-
-  if (raw === 'major') return `${major + 1}.0.0`;
-  if (raw === 'minor') return `${major}.${minor + 1}.0`;
-  if (raw === 'patch') return `${major}.${minor}.${patch + 1}`;
-
-  return raw;
-};
-
-const resolveVersion = raw => {
-  const pkg = JSON.parse(
-    readFileSync(join(repoRoot, 'apps/desktop/package.json'), 'utf8'),
-  );
-
-  if (!raw) return pkg.version;
-
-  const version = bumpVersion(pkg.version, raw);
-
-  if (!/^\d+\.\d+\.\d+$/.test(version)) {
-    console.error(`Not a version or bump: ${raw}`);
-    process.exit(1);
-  }
-
-  return version;
-};
 
 const run = (cmd, cmdArgs, opts = {}) => {
   console.log(`\n$ ${cmd} ${cmdArgs.join(' ')}`);
@@ -341,7 +315,11 @@ if (!isCloudRun && !skipInfraPr && !works('gh', ['auth', 'status'])) {
   process.exit(1);
 }
 
-const version = resolveVersion(positional[0]);
+const {version: current} = JSON.parse(
+  readFileSync(join(repoRoot, 'apps/desktop/package.json'), 'utf8'),
+);
+
+const version = resolveVersion(current, positional[0] ?? current);
 const versionTag = `${IMAGE_NAME}:${version}`;
 const latestTag = `${IMAGE_NAME}:latest`;
 

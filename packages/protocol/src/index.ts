@@ -2,6 +2,7 @@ import {z} from 'zod';
 
 import {AppProposal} from './app.ts';
 import {RecalledEntry} from './long-term-memory.ts';
+import {McpUpdateCard} from './mcp.ts';
 import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 import {
@@ -120,6 +121,8 @@ export const StepUsage = z.object({
   cost: z.number().nonnegative().optional(),
   /** Some of `cost` is a lower bound: a price the catalog doesn't list was taken from another (see `CallCost`). */
   costEstimated: z.boolean().optional(),
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what it would have cost at API rates, not a charge. */
+  subscription: z.boolean().optional(),
 });
 export type StepUsage = z.infer<typeof StepUsage>;
 
@@ -232,6 +235,8 @@ export const UsageRecord = z.object({
   /** The rates it was priced at; null when the model has none listed (e.g. custom models). */
   price: ModelPrice.nullable(),
   cost: CallCost.nullable(),
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what it would have cost at the model's API rates. */
+  subscription: z.boolean().optional(),
   /** How many calls this line sums; 1 when absent. Only imported lines sum several. */
   calls: z.number().int().positive().optional(),
   /** Imported from a thread's log: its date may be the thread's, and it was priced at the thread's model then. */
@@ -542,6 +547,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
   z.object({
     ...base,
     type: z.literal('mcp.update'),
+    card: McpUpdateCard.optional(),
     key: z.string(),
     message: z.string(),
   }),

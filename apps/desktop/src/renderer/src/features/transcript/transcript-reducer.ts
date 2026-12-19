@@ -2,6 +2,7 @@ import type {
   Attachment,
   ContextBreakdown,
   CoreEvent,
+  McpUpdateCard,
   MessageIntent,
   PendingAction,
   PermissionRule,
@@ -152,7 +153,7 @@ export type Item =
        */
       turnFailed?: {offer: boolean; resumed?: boolean};
       /** Passive update delivered by an active MCP thread follow. */
-      mcpUpdate?: true;
+      mcpUpdate?: true | McpUpdateCard;
     }
   /** Observational memory changed the agent's context: shown as a divider. */
   | {
@@ -615,7 +616,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           id,
           tone: 'info',
           text: e.message,
-          mcpUpdate: true,
+          mcpUpdate: e.card ?? true,
         }),
       };
     }

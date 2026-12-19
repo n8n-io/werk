@@ -7,7 +7,6 @@ import type {
 import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
 import {
   ArrowDownIcon,
-  BellIcon,
   BotIcon,
   CalendarClockIcon,
   CircleAlertIcon,
@@ -44,7 +43,7 @@ import {parseGitErrorFixPrompt} from '@/features/changes/git-error-summary';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
-import {totalCost} from '@/lib/cost';
+import {costLabel, totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {scrollBehavior, flash} from '@/lib/motion';
 import {parsePageCommentsMessage} from '@/lib/page-comments-message';
@@ -88,6 +87,7 @@ import {jobIndex, JobIndexContext, sameJobIndex} from './job-refs';
 import {KeyErrorCard} from './key-error-card';
 import {type KeyFix, KeyFixContext} from './key-fix';
 import {LiveProposals, liveProposalIds} from './live-proposals';
+import {McpUpdate} from './mcp-update';
 import {MemoryChip, MemoryDivider} from './memory-chips';
 import {MemoryMarks} from './memory-marks';
 import {type MemoryItem, memorySummary} from './memory-summary';
@@ -2239,12 +2239,7 @@ function GroupedItemBody({
       if (item.safety)
         return <SafetyNotice kind={item.safety.kind} text={item.text} />;
       if (item.mcpUpdate)
-        return (
-          <div className="flex max-w-[540px] items-start gap-2.5 rounded-[12px] border border-hairline-soft bg-surface-card px-3.5 py-2.5 type-small text-ink wrap-anywhere">
-            <BellIcon size={14} className="mt-0.5 shrink-0 text-muted-ink" />
-            <div className="min-w-0 whitespace-pre-wrap">{item.text}</div>
-          </div>
-        );
+        return <McpUpdate update={item.mcpUpdate} text={item.text} />;
 
       if (item.tone === 'info') {
         const row = (
@@ -2523,7 +2518,7 @@ function WorkedGroup({
               className="dark:opacity-70"
               onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
             >
-              Cost of this message
+              {costLabel(item.steps, 'Cost of this message')}
             </CostTag>
           )}
         </span>
@@ -2597,7 +2592,7 @@ function BotWork({
                 className="dark:opacity-70"
                 onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
               >
-                Cost of this message
+                {costLabel(item.steps, 'Cost of this message')}
               </CostTag>
             )}
           </span>

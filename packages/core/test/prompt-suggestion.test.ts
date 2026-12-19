@@ -81,7 +81,7 @@ test('text that only starts like JSON is still a guess', () => {
   );
 });
 
-test("the instruction is Orca's, word for word", () => {
+test('the prompt suggestion instruction matches the expected wording', () => {
   assert.equal(
     PROMPT_SUGGESTION_INSTRUCTION,
     'Do not call any tools and do not continue the task. Write the message the user is most likely to send you next, worded the way they write to you: a short, direct request of at most 20 words. Prefer a concrete next step that follows from your last reply. Reply with only that message, no quotes or preamble. Reply NO_PREDICTION only if the user has said they are done.',

@@ -890,6 +890,8 @@ export interface UsageEntry {
   unreported: number;
   /** Imported from threads' logs from before the ledger: dated by turn or thread, priced at the thread's model. */
   approximate: boolean;
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what the calls would have cost at API rates. */
+  subscription?: boolean;
 }
 
 /** What a thread's own model calls cost so far, from the usage ledger: a fork's copied turns aren't in it. */
@@ -897,8 +899,10 @@ export interface ThreadSpend {
   threadId: string;
   /** Token counts across the thread's recorded calls. */
   usage: StepUsage;
-  /** USD across the calls with prices. */
+  /** USD across the calls with prices, plan calls included at API rates. */
   cost: number;
+  /** Of `cost`, what calls covered by a subscription plan would have cost at API rates; absent when none were. */
+  planCost?: number;
   calls: number;
   /** Calls on models without listed prices, not in `cost`. */
   unpriced: number;
@@ -951,6 +955,8 @@ export interface UsageHourlyEntry {
   unreported: number;
   /** Imported from threads' logs from before the ledger: dated by turn or thread, priced at the thread's model. */
   approximate: boolean;
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what the calls would have cost at API rates. */
+  subscription?: boolean;
 }
 
 export interface UsageReport {

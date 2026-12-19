@@ -8,7 +8,13 @@ import {
   SearchIcon,
   TerminalIcon,
 } from 'lucide-react';
-import {type ReactElement, type ReactNode, useEffect, useState} from 'react';
+import {
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {CodeBlock, CodePre} from '@/components/code-block';
 import {languageFor} from '@/components/code-languages';
@@ -258,7 +264,7 @@ function DiffSquares({
   );
 }
 
-/** Shows the first ~16 lines with a fade and a "Show all" link; shorter content shows whole. */
+/** Shows the first ~16 lines with a fade and a "Show all" link; clicking enables bounded scrolling. */
 function Capped({
   lines,
   unit = 'lines',
@@ -269,25 +275,45 @@ function Capped({
   children: ReactNode;
 }): ReactElement {
   const [all, setAll] = useState(false);
-  const capped = lines > CAP && !all;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const overflows = lines > CAP;
+  const capped = overflows && !all;
+  const scrollable = overflows && all;
+
+  const toggle = () => {
+    setAll(prev => {
+      if (prev && bodyRef.current) bodyRef.current.scrollTop = 0;
+
+      return !prev;
+    });
+  };
 
   return (
     <div className="border-b border-hairline bg-code-bg">
       <div
-        className={cn('relative', capped && 'max-h-[288px] overflow-hidden')}
+        ref={bodyRef}
+        className={cn(
+          'relative',
+          capped && 'max-h-[288px] overflow-hidden',
+          scrollable &&
+            'max-h-[420px] overflow-y-auto [&::-webkit-scrollbar-thumb]:bg-surface-strong [&::-webkit-scrollbar-thumb:hover]:bg-hairline-strong',
+        )}
       >
         {children}
         {capped && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-linear-to-b from-transparent to-code-bg" />
         )}
       </div>
-      {capped && (
+      {overflows && (
         <button
           type="button"
-          onClick={() => setAll(true)}
-          className="w-full cursor-pointer py-1.5 pl-[33px] text-left text-[11.5px] text-muted-soft transition-colors hover:text-ink"
+          onClick={toggle}
+          className={cn(
+            'w-full cursor-pointer py-1.5 pl-[33px] text-left text-[11.5px] text-muted-soft transition-colors hover:text-ink',
+            scrollable && 'border-t border-hairline/70',
+          )}
         >
-          Show all {lines} {unit}
+          {scrollable ? 'Show less' : `Show all ${lines} ${unit}`}
         </button>
       )}
     </div>

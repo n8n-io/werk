@@ -6,6 +6,7 @@ import type {Storage} from './data/storage';
 import {Dispatcher, type Handlers} from './dispatcher';
 import type {HostEnv} from './env';
 import {HostEvents} from './events';
+import {withGitPriority} from './git/git-host';
 import {refreshRepoIdentities} from './git/repo-identity';
 import {agentSessionsHandlers} from './handlers/agent-sessions-handlers';
 import {boardHandlers} from './handlers/board-handlers';
@@ -52,6 +53,12 @@ function hostHandlers(ctx: AppContext) {
     ...settingsHandlers(ctx),
     ...projectHandlers(ctx),
     ...threads,
+    // A diff opened in the window goes ahead of background git, such as a project switch's refreshes. Agent reviews
+    // read theirs through the plain calls below, at normal priority.
+    getFileDiff: (...args: Parameters<typeof threads.getFileDiff>) =>
+      withGitPriority('high', async () => threads.getFileDiff(...args)),
+    getFileDiffs: (...args: Parameters<typeof threads.getFileDiffs>) =>
+      withGitPriority('high', async () => threads.getFileDiffs(...args)),
     ...reviewHandlers(ctx, threads.getFileDiffs, async (threadId, scope) => {
       const [log, pr] = await Promise.all([
         Promise.resolve(threads.getBranchLog(threadId, scope.base)).catch(

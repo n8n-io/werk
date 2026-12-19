@@ -1,4 +1,8 @@
 import {hostTerminalCall} from '@n8n-loop/protocol/host-api/capabilities';
+import {
+  encodeHostError,
+  hostErrorInfo,
+} from '@n8n-loop/protocol/host-api/errors';
 import type {N8nLoopApi} from '@n8n-loop/protocol/host-api/ipc';
 import {
   invokeChannels,
@@ -125,7 +129,18 @@ if (server) {
   ipcRenderer.send(HOST_PORT_REQUEST);
 }
 
+/** The context bridge hands the page only an error's message, so a host error's code rides along on it. */
+function bridgeError(err: unknown): never {
+  const info = hostErrorInfo(err);
+  if (!info) throw err;
+  throw new Error(encodeHostError((err as Error).message, info));
+}
+
 function callServer(name: string, args: unknown[]): Promise<unknown> {
+  return callServerRaw(name, args).catch(bridgeError);
+}
+
+function callServerRaw(name: string, args: unknown[]): Promise<unknown> {
   if (peer) return peer.call(name, args);
   if (connectError) return Promise.reject(connectError);
 

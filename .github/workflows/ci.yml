@@ -25,9 +25,17 @@ jobs:
       - name: Use the host's bundled ripgrep for search tests
         working-directory: packages/host
         run: node -p "require('node:path').dirname(require('@vscode/ripgrep').rgPath)" >> "$GITHUB_PATH"
+      - run: node --test scripts/release*.test.mjs
       - run: pnpm lint
       - run: pnpm boundaries
       - run: pnpm turbo run typecheck test build
+
+  workflow-lint:
+    runs-on: blacksmith-2vcpu-bmi-node
+    steps:
+      - *checkout
+      - name: Lint workflows with actionlint and ShellCheck
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
   cli-package:
     runs-on: blacksmith-2vcpu-bmi-node

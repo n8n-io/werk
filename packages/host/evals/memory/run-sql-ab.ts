@@ -669,7 +669,7 @@ async function main() {
         const totalTokens = inputTokens + outputTokens;
         const badge = graded.passed ? 'PASS' : 'FAIL';
         console.log(
-          `  [${arm}] ${badge} ${c.id} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ` mem:${memoryCalls} hist:${historyCalls}`} tok:${inputTokens.toLocaleString()}in/${outputTokens.toLocaleString()}out ${(latencyMs / 1000).toFixed(1)}s)${graded.reason ? ` — ${graded.reason}` : ''}`,
+          `  [${arm}] ${badge} ${c.id} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ` mem:${memoryCalls} hist:${historyCalls}`} tok:${inputTokens.toLocaleString()}in/${outputTokens.toLocaleString()}out ${(latencyMs / 1000).toFixed(1)}s)${graded.reason ? ` - ${graded.reason}` : ''}`,
         );
 
         return {

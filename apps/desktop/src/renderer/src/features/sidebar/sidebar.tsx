@@ -208,7 +208,7 @@ export function Sidebar({
                       <i className="size-1.5 rounded-full bg-muted-soft/60" />
                     </span>
                     <SidebarLabel>{t.text || '(empty message)'}</SidebarLabel>
-                    <SidebarMeta>{t.window ?? '—'}</SidebarMeta>
+                    <SidebarMeta>{t.window ?? '-'}</SidebarMeta>
                   </SidebarRowMain>
                 </SidebarRow>
               </div>

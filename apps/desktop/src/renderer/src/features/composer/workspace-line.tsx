@@ -33,8 +33,10 @@ import {
   PlaceActionsPicker,
   worktreeActions,
 } from '@/features/sidebar';
+import {usdCents} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import {pickFreshWorktree, useFreshWorktree} from './fresh-worktree';
 
@@ -53,6 +55,7 @@ export function WorkspaceLine({
   onGoToWorktree,
   onOpenTerminal,
   cost,
+  planCost,
   onShowCost,
   sourceNames,
 }: {
@@ -74,6 +77,8 @@ export function WorkspaceLine({
   onOpenTerminal?: () => void;
   /** What the thread has cost so far in USD; hidden when absent. */
   cost?: number;
+  /** Of `cost`, what plan calls would have cost at API rates; they aren't charged. */
+  planCost?: number;
   /** Opens the cost breakdown, from the thread cost. */
   onShowCost?: () => void;
 }) {
@@ -571,7 +576,11 @@ export function WorkspaceLine({
           className="shrink-0 text-muted-soft"
           onClick={onShowCost}
         >
-          Thread cost so far
+          {planCost
+            ? planCost >= cost - 1e-9
+              ? 'Thread cost so far at API rates, included in your plan'
+              : `Thread cost so far, ${usdCents(planCost)} of it at API rates included in your plan`
+            : 'Thread cost so far'}
         </CostTag>
       )}
       {onOpenTerminal && (
@@ -596,9 +605,7 @@ export function WorkspaceLine({
                 ? `Open terminal on ${worktree ? `${worktree.name}, ` : ''}${branch}`
                 : 'Open terminal'}
             </span>
-            <TooltipShortcut>
-              {navigator.platform.startsWith('Mac') ? '⌃`' : 'Ctrl+`'}
-            </TooltipShortcut>
+            <TooltipShortcut>{shortcutHint('toggle-terminal')}</TooltipShortcut>
           </TooltipContent>
         </Tooltip>
       )}

@@ -266,8 +266,6 @@ const runtime = new HostRuntime({
       ...(signedIn?.accountId && {
         account: {
           id: signedIn.accountId,
-          email: signedIn.email,
-          name: signedIn.name,
         },
       }),
     };
@@ -352,10 +350,7 @@ function bootApp(): void {
       },
       onSignedIn: async session => {
         const telemetry = getMainTelemetry();
-        telemetry.identify(session.accountId, {
-          email: session.email,
-          name: session.name,
-        });
+        telemetry.identify(session.accountId);
 
         telemetry.track('cloud_signed_in', {
           provider: 'google',
@@ -516,10 +511,7 @@ app.whenReady().then(async () => {
   const telemetry = getMainTelemetry();
 
   if (signedIn?.accountId) {
-    telemetry.identify(signedIn.accountId, {
-      email: signedIn.email,
-      name: signedIn.name,
-    });
+    telemetry.identify(signedIn.accountId);
   }
 
   telemetry.setSuperProperties({

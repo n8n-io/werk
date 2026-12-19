@@ -1,3 +1,4 @@
+import type {SubscriptionProvider} from '@n8n-loop/protocol';
 import type {
   AddModelInput,
   CredentialInput,
@@ -22,6 +23,7 @@ import {
 import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
+import {ModelAuthBadge} from '@/components/model-auth-badge';
 import {PickerOption, PickerSection} from '@/components/model-effort-picker';
 import {
   SettingsCard,
@@ -51,11 +53,18 @@ import {
   capitalize,
   contextLimitOptions,
   formatTokens,
+  matchesModelSearch,
 } from '@/lib/model-format';
 import {cn} from '@/lib/utils';
 
 import {AddCredentialDialog} from './add-credential-dialog';
 import type {Save} from './agent-tab';
+import {
+  credentialAuthBadge,
+  isSubscriptionCredential,
+  modelAuthBadge,
+  modelGroupLabel,
+} from './credential-state';
 import {CredentialStatusDot} from './credential-status';
 import {ModelControls} from './model-controls';
 import {ProviderAvatar} from './provider-avatar';
@@ -69,6 +78,12 @@ export interface CredentialActions {
   remove: (id: string) => Promise<void>;
   /** Re-runs the connection check; the result comes back as the credential's status. */
   test: (id: string) => Promise<void>;
+  /** Connects or reconnects a Claude or ChatGPT subscription credential. */
+  signInSubscription: (
+    provider: SubscriptionProvider,
+    credentialId?: string,
+  ) => Promise<void>;
+  cancelSignIn: (provider: SubscriptionProvider) => Promise<void>;
 }
 
 export interface ModelActions {
@@ -89,10 +104,12 @@ const effortLabel = (model: ModelSummary, level: string) =>
 
 function FavoriteModelsSection({
   models,
+  credentials,
   favoriteModels,
   onSave,
 }: {
   models: readonly ModelSummary[];
+  credentials: readonly CredentialSummary[];
   favoriteModels: readonly FavoriteModel[];
   onSave: Save;
 }) {
@@ -112,13 +129,8 @@ function FavoriteModelsSection({
     })
     .filter((x): x is {fav: FavoriteModel; model: ModelSummary} => Boolean(x));
 
-  const q = query.trim().toLowerCase();
-  const filtered = available.filter(
-    m =>
-      !q ||
-      m.name.toLowerCase().includes(q) ||
-      m.providerName.toLowerCase().includes(q) ||
-      m.modelId.toLowerCase().includes(q),
+  const filtered = available.filter(m =>
+    matchesModelSearch(query, m.name, m.providerName, m.modelId),
   );
 
   const providers = [...new Set(filtered.map(m => m.providerName))];
@@ -302,6 +314,7 @@ function FavoriteModelsSection({
                               const at = rows.indexOf(m);
                               const isFav = favMap.has(m.id);
                               const isFocused = focusedModel?.id === m.id;
+                              const authBadge = modelAuthBadge(m, credentials);
 
                               return (
                                 <CommandItem
@@ -318,6 +331,9 @@ function FavoriteModelsSection({
                                   <span className="min-w-0 truncate">
                                     {m.name}
                                   </span>
+                                  {authBadge && (
+                                    <ModelAuthBadge badge={authBadge} />
+                                  )}
                                   {isFav && (
                                     <CheckIcon className="text-attention-ink!" />
                                   )}
@@ -441,7 +457,7 @@ function FavoriteModelsSection({
             const eff = fav.effort ?? m.effort;
             const ctx = fav.contextLimit ?? m.contextLimit ?? m.contextWindow;
             const detail = [
-              m.providerName,
+              modelGroupLabel(m, credentials),
               m.reasoning && eff ? effortLabel(m, eff) : null,
               m.supportsFast && (fav.fast ?? m.fast) ? 'Fast' : null,
               `${formatTokens(ctx)} context`,
@@ -585,12 +601,17 @@ export function ModelsTab({
 
   const dialog = connecting && (
     <AddCredentialDialog
-      providerId={connecting}
+      providerId={connecting === 'any' ? undefined : connecting}
       onClose={() => setConnecting(null)}
       onAdd={async input => {
         await onCredentials.add(input);
         setQuery('');
       }}
+      onSignIn={async provider => {
+        await onCredentials.signInSubscription(provider);
+        setQuery('');
+      }}
+      onCancelSignIn={onCredentials.cancelSignIn}
     />
   );
 
@@ -661,13 +682,28 @@ export function ModelsTab({
 
       <FavoriteModelsSection
         models={settings.models}
+        credentials={settings.credentials}
         favoriteModels={settings.favoriteModels}
         onSave={onSave}
       />
 
       <SettingsSection
         title="Connected"
-        hint="Open a provider to manage its key and model settings."
+        hint="Open a provider to manage its connection and model settings."
+        actions={
+          settings.credentials.length > 0 && (
+            <div className="flex flex-1 items-center justify-end">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setConnecting('any')}
+              >
+                <PlusIcon size={13} />
+                Add connection
+              </Button>
+            </div>
+          )
+        }
       >
         {settings.credentials.length === 0 ? (
           <SettingsCard>
@@ -678,31 +714,51 @@ export function ModelsTab({
           </SettingsCard>
         ) : (
           <SettingsCard>
-            {settings.credentials.map(c => (
-              <SettingsRow
-                key={c.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setOpen(c.id)}
-                onKeyDown={e => {
-                  if (e.key !== 'Enter' && e.key !== ' ') return;
-                  e.preventDefault();
-                  setOpen(c.id);
-                }}
-                className="group/row cursor-pointer rounded-(--radius-xs) focus-visible:outline-2 focus-visible:outline-ring"
-                icon={
-                  <ProviderAvatar providerId={c.providerId} name={c.name} />
-                }
-                title={c.name}
-                description={connectedDetail(c)}
-              >
-                <CredentialStatusDot credential={c} />
-                <ChevronRightIcon
-                  size={14}
-                  className="text-muted-ink transition-colors group-hover/row:text-ink"
-                />
-              </SettingsRow>
-            ))}
+            {settings.credentials.map(c => {
+              const authBadge = credentialAuthBadge(c, settings.credentials);
+
+              return (
+                <SettingsRow
+                  key={c.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setOpen(c.id)}
+                  onKeyDown={e => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                    e.preventDefault();
+                    setOpen(c.id);
+                  }}
+                  className="group/row cursor-pointer rounded-(--radius-xs) focus-visible:outline-2 focus-visible:outline-ring"
+                  icon={
+                    <ProviderAvatar providerId={c.providerId} name={c.name} />
+                  }
+                  title={
+                    <span className="flex items-center gap-2">
+                      <span>{c.name}</span>
+                      {authBadge && isSubscriptionCredential(c) ? (
+                        <ModelAuthBadge badge={authBadge} />
+                      ) : (
+                        authBadge && (
+                          <Badge
+                            variant="outline"
+                            className="h-[19px] rounded-full border-hairline bg-surface-soft px-2 text-[11px] font-medium text-muted-ink"
+                          >
+                            {authBadge}
+                          </Badge>
+                        )
+                      )}
+                    </span>
+                  }
+                  description={connectedDetail(c)}
+                >
+                  <CredentialStatusDot credential={c} />
+                  <ChevronRightIcon
+                    size={14}
+                    className="text-muted-ink transition-colors group-hover/row:text-ink"
+                  />
+                </SettingsRow>
+              );
+            })}
           </SettingsCard>
         )}
       </SettingsSection>
@@ -840,9 +896,20 @@ export function ModelsTab({
 function connectedDetail(c: CredentialSummary) {
   const host = c.baseURL ? new URL(c.baseURL).host : null;
   const count = c.modelCount;
+  const sub =
+    c.authKind === 'claude-subscription'
+      ? c.accountEmail
+        ? `Claude plan · ${c.accountEmail}`
+        : 'Claude plan'
+      : c.authKind === 'chatgpt-subscription'
+        ? c.accountEmail
+          ? `ChatGPT plan · ${c.accountEmail}`
+          : 'ChatGPT plan'
+        : null;
 
   return [
     `${count} ${count === 1 ? 'model' : 'models'}`,
+    sub,
     c.providerId === CUSTOM || c.providerId === 'bifrost' ? host : null,
   ]
     .filter(Boolean)

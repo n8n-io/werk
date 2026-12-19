@@ -1073,7 +1073,7 @@ export class Bots {
       const status = q.paused ? `paused: ${q.reason ?? 'working'}` : 'active';
       const lines = q.messages.map(m =>
         formatQueuedBotItem(m, bot.id, {
-          mineLabel: ' (yours — already queued from a previous run)',
+          mineLabel: ' (yours - already queued from a previous run)',
           indent: '',
         }),
       );

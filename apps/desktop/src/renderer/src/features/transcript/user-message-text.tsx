@@ -1,3 +1,4 @@
+import {isFollowUrl} from '@n8n-loop/protocol';
 import {ChevronDownIcon} from 'lucide-react';
 import {
   Fragment,
@@ -39,11 +40,33 @@ function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
   return out;
 }
 
+/** Keep balanced parentheses in paths, but not a closing delimiter from the surrounding prose. */
+function trimUrl(value: string): string {
+  let extra = 0;
+
+  for (const char of value) {
+    if (char === '(') extra--;
+    if (char === ')') extra++;
+  }
+
+  let end = value.length;
+
+  while (end > 0) {
+    const last = value.charAt(end - 1);
+    if (last === ')' && extra > 0) extra--;
+    else if (!'.,;:!?]}'.includes(last)) break;
+    end--;
+  }
+
+  return value.slice(0, end);
+}
+
 /** A run of text between mentions, its links and image chips keyed by where they are in the whole message. */
 function links(
   text: string,
   offset: number,
   renderImage?: RenderImageChip,
+  allowUrl?: (url: string) => boolean,
 ): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
@@ -60,10 +83,10 @@ function links(
       continue;
     }
 
-    // Trailing punctuation usually ends the sentence, not the URL.
-    const url = match[0].replace(/[.,;:!?)\]}]+$/, '');
+    const url = trimUrl(match[0]);
     if (start > last) out.push(text.slice(last, start));
-    out.push(<LinkChip key={offset + start} url={url} />);
+    if (allowUrl && !allowUrl(url)) out.push(url);
+    else out.push(<LinkChip key={offset + start} url={url} />);
 
     last = start + url.length;
   }
@@ -71,6 +94,11 @@ function links(
   if (last < text.length) out.push(text.slice(last));
 
   return out;
+}
+
+/** Remote notices are plain text, not Markdown, mentions or attachments. */
+export function NoticeText({text}: {text: string}): ReactNode {
+  return <>{links(text, 0, undefined, isFollowUrl)}</>;
 }
 
 /** A sent user message's text bubble; long ones collapse behind a fade that is itself the "Show more" toggle. */

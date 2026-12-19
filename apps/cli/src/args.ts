@@ -105,6 +105,7 @@ Commands:
   settings set <key> <value>  Change one: model, effort, policy, context-limit, or
                               any other setting by its name (value as JSON)
   login [--server <url>]      Sign in to your n8n Loop account
+  login <claude|chatgpt>      Connect a Claude or ChatGPT subscription
   logout                      Sign out
 
 Options:

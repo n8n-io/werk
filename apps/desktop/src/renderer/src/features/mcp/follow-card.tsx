@@ -146,9 +146,13 @@ export function FollowCard({
   ];
 
   const count = reads.length;
-  const note = count
+  let note = count
     ? 'Loop checks for updates when reconnecting. It never replies for you.'
     : 'Push and available replay only. Loop never replies for you.';
+
+  if (notices?.some(n => n.snapshot?.onMissingDetail))
+    note =
+      'Loop checks for updates on reconnect and looks up missing details when alerts arrive. It never replies for you.';
 
   return (
     <Decision
@@ -184,6 +188,11 @@ export function FollowCard({
       confirm={stop ? 'Stop following' : 'Follow in this thread'}
       onAnswer={onAnswer}
     >
+      {!stop && request.subjectUrl && (
+        <div className="type-caption text-muted-ink">
+          Source: {request.subjectUrl}
+        </div>
+      )}
       {stop && 'New updates and automatic lookups for this follow will stop.'}
       {!stop &&
         (!notices || !notices.length) &&
@@ -194,7 +203,7 @@ export function FollowCard({
         groups.map(({category, title, icon: Icon}) => {
           const labels = notices
             .filter(n => n.category === category)
-            .map(n => n.label);
+            .map(n => (n.link ? `${n.label} (${n.link.label})` : n.label));
 
           if (!labels.length) return null;
 

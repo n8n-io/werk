@@ -72,6 +72,7 @@ export function fileHandlers(
   | 'editComments'
   | 'readFile'
   | 'saveFile'
+  | 'saveFileAsset'
   | 'listDir'
   | 'searchCode'
   | 'watchFiles'
@@ -245,6 +246,21 @@ export function fileHandlers(
         );
 
       return {saved: true};
+    },
+
+    async saveFileAsset(path, base64) {
+      const fs = activeWorkspaceFS();
+      if (!fs) throw new Error(`${path} isn't in this project.`);
+      const where = await fs.saveFileAsset(path, base64);
+      const savedPath =
+        fs.folderCount > 1
+          ? `${where.folder}/${where.relative}`
+          : where.relative;
+
+      const threadId = store.activeThreadId;
+      if (threadId) ctx.userEdits?.add(threadId, savedPath, true);
+
+      return {path: savedPath, relative: where.relative};
     },
 
     async listDir(path, options?: ListDirOptions): Promise<DirEntry[]> {

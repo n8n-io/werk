@@ -841,7 +841,7 @@ export function SourceControlPrTab({
                     }
                   />
                 )}
-                {summary.total > 0 ? `${summary.passed}/${summary.total}` : '—'}
+                {summary.total > 0 ? `${summary.passed}/${summary.total}` : '-'}
               </div>
             </div>
             <div className="rounded-(--radius-sm) bg-surface px-2.5 py-2">

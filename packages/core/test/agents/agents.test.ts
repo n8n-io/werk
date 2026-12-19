@@ -60,6 +60,7 @@ function setup(
     modelHarness?: AgentToolsOptions['modelHarness'];
     scriptMode?: boolean;
     workspaceKey?: string;
+    onFinish?: AgentToolsOptions['onFinish'];
   } = {},
 ) {
   const {dir, sandbox: baseSandbox} = tempSandbox();
@@ -82,6 +83,7 @@ function setup(
     parentJobs,
     longRunning: _,
     workspaceKey,
+    onFinish,
     ...agentExtra
   } = extra;
 
@@ -102,6 +104,7 @@ function setup(
         store,
         parentId: 'thread-1',
         ...(services ? {services} : {}),
+        ...(onFinish ? {onFinish} : {}),
         ...agentExtra,
       }),
     onEvent: e => events.push(e),
@@ -1711,3 +1714,35 @@ function record(patch: Partial<AgentRecord>): AgentRecord {
     ...patch,
   };
 }
+
+test('a finished subagent reports the model and effort it actually ran on, through onFinish', async () => {
+  const finished: {modelName: string; effort?: string | null}[] = [];
+  let subModel: never;
+  const {session, model} = setup(
+    [
+      spawn('call-1', {task: 'Where is login defined?', effort: 'high'}),
+      textStep('login is defined at auth.ts:1.'),
+      textStep("It's in auth.ts."),
+    ],
+    new MemoryAgentStore(),
+    undefined,
+    {
+      onFinish: info => finished.push(info),
+      chooseModel: request => {
+        assert.equal(request.effort, 'high');
+
+        subModel = model as never;
+
+        return {
+          model: subModel,
+          modelName: 'Chosen Model',
+          providerOptions: {openai: {reasoningEffort: 'high'}},
+        };
+      },
+    },
+  );
+
+  await session.handle({type: 'session.message', text: 'where is login?'});
+
+  assert.deepEqual(finished, [{modelName: 'Chosen Model', effort: 'high'}]);
+});

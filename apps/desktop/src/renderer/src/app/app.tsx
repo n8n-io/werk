@@ -142,6 +142,11 @@ import {
   type SettingsTabId,
   useSettingsTabs,
 } from '@/features/settings';
+import {
+  isSubscriptionCredential,
+  subscriptionLabel,
+  subscriptionProviderFor,
+} from '@/features/settings/credential-state';
 import {tabToOpen} from '@/features/settings/shown-tabs';
 import {
   BotsSection,
@@ -1110,6 +1115,34 @@ export function App() {
   const revealPath = tabs.revealPath;
   const openInSplit = panes.openInSplit;
 
+  /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
+  const openBrowserTab = browserTabs.open;
+  const openBesideChat = panes.openBesideChat;
+  const openInBrowserTab = useCallback(
+    async (url: string, side = false, split?: Edge) => {
+      const id = local ? await openBrowserTab() : null;
+      if (!id || !local) return void window.open(url, '_blank');
+      if (split) openInSplit(id, split);
+      else if (side) openBesideChat(id);
+      selectTab(id);
+      await local.browserNavigate(id, url);
+    },
+    [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
+  );
+
+  const front = frontCover(view);
+  // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
+  const overviewOpen =
+    Boolean(currentProject && workspace?.overview) && !session?.threadId;
+
+  const boardOpen =
+    boardOn &&
+    Boolean(currentProject && workspace?.board) &&
+    !session?.threadId;
+
+  const showingThreadArea =
+    Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
+
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
@@ -1167,6 +1200,13 @@ export function App() {
             else setActiveTabId(id);
           }
         : undefined,
+      // A web link opens in a browser tab of the thread; with no thread (or no local host) to hold one, or with a page
+      // such as Settings or Scratchpad covering it (the tab would open out of sight), its menu offers only the default
+      // browser.
+      openUrl:
+        local && threadId && showingThreadArea
+          ? (url, split) => void openInBrowserTab(url, false, split)
+          : undefined,
     }),
     [
       threadId,
@@ -1185,6 +1225,9 @@ export function App() {
       setPanelTab,
       cloudThread,
       setActiveTabId,
+      local,
+      showingThreadArea,
+      openInBrowserTab,
     ],
   );
 
@@ -1599,21 +1642,6 @@ export function App() {
     [place, shells, explorerKey, openInSplit, selectTab],
   );
 
-  /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
-  const openBrowserTab = browserTabs.open;
-  const openBesideChat = panes.openBesideChat;
-  const openInBrowserTab = useCallback(
-    async (url: string, side = false, split?: Edge) => {
-      const id = local ? await openBrowserTab() : null;
-      if (!id || !local) return void window.open(url, '_blank');
-      if (split) openInSplit(id, split);
-      else if (side) openBesideChat(id);
-      selectTab(id);
-      await local.browserNavigate(id, url);
-    },
-    [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
-  );
-
   const panelBadges = useMemo<Partial<Record<PanelTab, number>>>(
     () => ({changes: changes.length}),
     [changes.length],
@@ -1755,19 +1783,6 @@ export function App() {
     [openInBrowserTab],
   );
 
-  const front = frontCover(view);
-  // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
-  const overviewOpen =
-    Boolean(currentProject && workspace?.overview) && !session?.threadId;
-
-  const boardOpen =
-    boardOn &&
-    Boolean(currentProject && workspace?.board) &&
-    !session?.threadId;
-
-  const showingThreadArea =
-    Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
-
   const revealForExplorer =
     tabs.reveal?.key === explorerKey ? tabs.reveal : null;
 
@@ -1831,7 +1846,10 @@ export function App() {
     onOpenPortUrl,
     scheduleThreadId: scheduleThread?.id ?? null,
     scheduleThreadStatus: scheduleThread?.status,
-    scheduleThreadArchived: Boolean(scheduleThread?.archivedAt),
+    scheduleThreadArchived: Boolean(
+      scheduleThread?.archivedAt &&
+      workspace?.activeThreadId === scheduleThread.id,
+    ),
     issueThread,
   });
 
@@ -1937,7 +1955,13 @@ export function App() {
     showingContextPage ||
     showingChanges;
 
-  const archivedAt = thread?.archivedAt ?? null;
+  // Main pushes the workspace (marking the archived thread and switching activeThreadId) before the replacement
+  // session finishes loading. While session still points at the outgoing thread, don't flash archived chrome for it.
+  const archivedAt =
+    thread && workspace.activeThreadId === thread.id
+      ? (thread.archivedAt ?? null)
+      : null;
+
   const isArchived = archivedAt !== null;
   const canAttach = ready && !showingProjectPage && !chatCovered && !isArchived;
   const hasItems = transcript.items.length > 0;
@@ -2174,9 +2198,46 @@ export function App() {
 
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
+  const threadCredential = threadModel?.credentialId
+    ? settings?.credentials.find(c => c.id === threadModel.credentialId)
+    : undefined;
+
+  const threadSubProvider =
+    threadCredential && isSubscriptionCredential(threadCredential)
+      ? subscriptionProviderFor(threadCredential)
+      : null;
+
+  const threadSubLabel =
+    threadCredential && threadSubProvider
+      ? (subscriptionLabel(threadCredential) ?? undefined)
+      : undefined;
+
+  const desktopApi = localApi();
   const keyFix = threadModel
     ? {
         provider: threadModel.providerName,
+        subscriptionLabel: threadSubLabel,
+        reconnectSubscription:
+          threadSubProvider && threadCredential && desktopApi
+            ? async () => {
+                setSettings(
+                  await desktopApi.signInSubscription(
+                    threadSubProvider,
+                    threadCredential.id,
+                  ),
+                );
+
+                const last = transcript.items.findLast(
+                  item => item.kind === 'user',
+                );
+
+                if (last?.kind === 'user') void send(last.text, []);
+              }
+            : undefined,
+        cancelSubscriptionReconnect:
+          threadSubProvider && desktopApi
+            ? () => desktopApi.cancelSubscriptionSignIn(threadSubProvider)
+            : undefined,
         openSettings: () => {
           setSettingsTab('models');
           openSettings();
@@ -2194,6 +2255,17 @@ export function App() {
   // For an error that stopped the session, saving a key only fixes the session: there's no failed message to resend.
   const sessionKeyFix = keyFix && {
     ...keyFix,
+    reconnectSubscription:
+      threadSubProvider && threadCredential && desktopApi
+        ? async () => {
+            setSettings(
+              await desktopApi.signInSubscription(
+                threadSubProvider,
+                threadCredential.id,
+              ),
+            );
+          }
+        : undefined,
     save: async (apiKey: string) =>
       setSettings(await host.testModelKey(threadModel!.id, apiKey)),
   };
@@ -2416,6 +2488,7 @@ export function App() {
         // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
         // now. A fork's copied turns are its source's spend, not this thread's.
         cost={threadCost(session.spend)}
+        planCost={session.spend?.planCost}
         onShowCost={() => {
           threadContext.selectFromEnd(0);
           openPage({kind: 'context'});

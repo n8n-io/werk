@@ -8,6 +8,25 @@ export const McpServerName = z
   );
 
 const field = z.string().min(1).max(256);
+
+/** Only web destinations are safe to open from a passive update. */
+export function isFollowUrl(value: string): boolean {
+  if (!/^https?:\/\//i.test(value) || /[\s\\]/.test(value)) return false;
+
+  try {
+    const url = new URL(value);
+
+    return !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+const webUrl = z
+  .string()
+  .max(2048)
+  .refine(isFollowUrl, 'Expected a web URL without credentials.');
+
 const equals = z.record(
   field,
   z.union([z.string(), z.number(), z.boolean(), z.null()]),
@@ -24,6 +43,12 @@ const noticeRule = z.strictObject({
       'How to group this notice on the follow card. Omit for general updates.',
     ),
   detail: field.optional().describe('One scalar field to show.'),
+  link: z
+    .strictObject({field, label: field})
+    .optional()
+    .describe(
+      'A web URL field and short action label, e.g. Review PR. Separate from the text detail.',
+    ),
   key: field
     .optional()
     .describe(
@@ -33,6 +58,12 @@ const noticeRule = z.strictObject({
     .strictObject({
       tool: field,
       arguments: z.record(z.string(), z.unknown()).optional(),
+      onMissingDetail: z
+        .boolean()
+        .optional()
+        .describe(
+          'Also read on a push missing detail. Requires a matching event key. Set snapshot.key if the row field differs.',
+        ),
       rows: field.describe('Array field of the structured result.'),
       where: equals
         .optional()
@@ -72,9 +103,24 @@ export const McpFollow = z.object({
     .describe(
       'Short plain-language name of the exact item being followed, including its identifier.',
     ),
+  subjectUrl: webUrl
+    .optional()
+    .describe('Known web URL of the followed item, shown on every update.'),
   notices: z.array(noticeRule).min(1).max(24).optional(),
 });
 export type McpFollow = z.infer<typeof McpFollow>;
+
+/** Presentation only. No remote fields beyond the approved projection. */
+export const McpUpdateCard = z.object({
+  server: McpServerName,
+  subject: z.string(),
+  subjectUrl: webUrl.optional(),
+  label: field,
+  category: noticeRule.shape.category,
+  detail: z.string().optional(),
+  link: z.object({label: field, url: webUrl}).optional(),
+});
+export type McpUpdateCard = z.infer<typeof McpUpdateCard>;
 
 /** Older follows and raw subscriptions need no presentation metadata. */
 export function followSubject(f: McpFollow): string {
@@ -256,6 +302,10 @@ export const McpCatalogSecret = z.object({
   name: McpSecretName,
   /** What it is, in plain words, e.g. "GitHub personal access token". */
   label: z.string().min(1).max(200),
+  /** Example value shown when the field is empty, e.g. "https://you.app.n8n.cloud". */
+  placeholder: z.string().min(1).max(200).optional(),
+  /** Input kind: defaults to a masked secret; 'url' renders a visible URL input. */
+  kind: z.enum(['secret', 'url']).optional(),
   /** The page where the user creates or finds it. */
   help: z.url().optional(),
 });

@@ -189,7 +189,7 @@ const BROWSER_INSTRUCTIONS = `Drive the built-in browser with these 4 tools:
   - \`await page.read({selector?})\` -> \`{url, title, text}\`
   - \`await page.url()\` -> current URL string; \`await page.title()\` -> current page title string
   - \`await page.eval(fnOrScript, ...args)\` -> parsed JSON value from inside the page (pass a function like \`(n) => document.title + n\` with JSON args, an \`async () => { ... }\`, or a JS string)
-  - \`await page.sleep(ms)\` (last resort only — prefer \`waitFor\`, \`waitForText\`, or \`waitForFunction\` instead of fixed sleeps)
+  - \`await page.sleep(ms)\` (last resort only - prefer \`waitFor\`, \`waitForText\`, or \`waitForFunction\` instead of fixed sleeps)
   Return any value from the script to get it back directly; if you don't return a value, \`browser_run\` returns what changed on the page (or the full new page if it navigated).
 - \`browser_screenshot\`: capture a PNG of the visible viewport.
 
@@ -201,7 +201,7 @@ const clip = (text: string, max: number) =>
     : `${text.slice(0, max)}\n… (${text.length - max} more characters cut)`;
 
 const describePage = (p: BrowserPage) =>
-  `${p.title || '(untitled)'} — ${p.url}`;
+  `${p.title || '(untitled)'} - ${p.url}`;
 
 const errorText = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
@@ -661,7 +661,7 @@ export function browserTools({
     }),
     browser_run: browserTool('browser_run', false, {
       description:
-        'Run an async JavaScript script on the host with a `page` helper to batch multi-step browser work into one call (open pages, fill forms, click, loop through pagination, confirm modals, wait for results, and extract data). Methods on `page`: open(url), click(target) (ref or CSS selector), clickText(text), type(target, text, {submit?}), select(target, value), go("back"|"forward"|"reload"), waitFor(selector, timeoutMs?), waitForText(text, timeoutMs?), waitForFunction(fnOrScript, timeoutMs?), read({selector?}), url(), title(), eval(fnOrScript, ...args), and sleep(ms) (last resort only — prefer waitFor/waitForText/waitForFunction over fixed sleeps). Return any value to get it back directly, or return nothing to get what changed on the page.',
+        'Run an async JavaScript script on the host with a `page` helper to batch multi-step browser work into one call (open pages, fill forms, click, loop through pagination, confirm modals, wait for results, and extract data). Methods on `page`: open(url), click(target) (ref or CSS selector), clickText(text), type(target, text, {submit?}), select(target, value), go("back"|"forward"|"reload"), waitFor(selector, timeoutMs?), waitForText(text, timeoutMs?), waitForFunction(fnOrScript, timeoutMs?), read({selector?}), url(), title(), eval(fnOrScript, ...args), and sleep(ms) (last resort only - prefer waitFor/waitForText/waitForFunction over fixed sleeps). Return any value to get it back directly, or return nothing to get what changed on the page.',
       schema: z.object({
         title: z
           .string()
@@ -743,7 +743,7 @@ export function browserTools({
 - Prefer \`browser_run\` to batch multi-step flows into as few calls as possible. Combine \`page.open(url)\`, form fills, clicks, pagination loops, modal confirmations, waits, and DOM extraction in one script instead of splitting them across turns. Always pass a short \`title\`.
 - Wait on real DOM signals with \`page.waitFor\`, \`page.waitForText\`, or \`page.waitForFunction\` instead of \`page.sleep()\`; avoid fixed sleeps.
 - Use \`browser_open\` when you need to inspect an unknown page first before deciding what to do, and \`browser_read\` (returns only changes on the same URL unless \`full: true\`, with optional \`selector\`) to re-read without re-opening. Go straight to a direct URL when you know it.
-- Never use the browser for a service that has a connected MCP server (even if its sign-in expired—call \`loop_mcp\` with \`action: "sign_in"\` so the user can sign in here), unless the task specifically needs the page itself (e.g. visual inspection, or a step the MCP tools don't support). Use the browser for web apps you're working on, pages to read, sites with no connected MCP or API, or UI-only steps.`,
+- Never use the browser for a service that has a connected MCP server (even if its sign-in expired - call \`loop_mcp\` with \`action: "sign_in"\` so the user can sign in here), unless the task specifically needs the page itself (e.g. visual inspection, or a step the MCP tools don't support). Use the browser for web apps you're working on, pages to read, sites with no connected MCP or API, or UI-only steps.`,
       },
     ],
   };

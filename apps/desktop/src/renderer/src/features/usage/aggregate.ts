@@ -218,6 +218,8 @@ export interface WindowUnitCosts {
 export interface DayTotal {
   day: string;
   cost: number;
+  /** The part of `cost` made on a Claude or ChatGPT plan, at API rates. */
+  planCost: number;
   calls: number;
   tokens: number;
   cacheReadTokens: number;
@@ -352,7 +354,7 @@ export function dailyTotals(
   const totals = new Map(
     days.map(day => [
       day,
-      {day, cost: 0, calls: 0, tokens: 0, cacheReadTokens: 0},
+      {day, cost: 0, planCost: 0, calls: 0, tokens: 0, cacheReadTokens: 0},
     ]),
   );
 
@@ -360,6 +362,7 @@ export function dailyTotals(
     const t = totals.get(e.day);
     if (!t) continue;
     t.cost += e.cost?.total ?? 0;
+    if (e.subscription) t.planCost += e.cost?.total ?? 0;
     t.calls += e.calls;
 
     if (e.cost) {
@@ -459,6 +462,12 @@ export interface Slice {
 
 export interface Breakdown {
   total: number;
+  /** Of `total`, what calls covered by a subscription plan would have cost at API rates. */
+  planTotal: number;
+  /** Models whose calls all ran on a subscription plan. */
+  planModels: Set<string>;
+  /** Models with calls on both a plan and an API key, e.g. Claude Sonnet signed in both ways. */
+  mixedModels: Set<string>;
   tokens: number;
   inputTokens: number;
   outputTokens: number;
@@ -510,6 +519,9 @@ function breakdownEntries<E extends UsageSample>(
 ): Breakdown {
   const result: Breakdown = {
     total: 0,
+    planTotal: 0,
+    planModels: new Set(),
+    mixedModels: new Set(),
     tokens: 0,
     inputTokens: 0,
     outputTokens: 0,
@@ -528,6 +540,8 @@ function breakdownEntries<E extends UsageSample>(
   };
 
   const models = new Map<string, Slice>();
+  const planSeen = new Set<string>();
+  const apiSeen = new Set<string>();
   const bots = new Map<string, Slice>();
   const projects = new Map<string, Slice>();
   const threads = new Map<
@@ -566,6 +580,7 @@ function breakdownEntries<E extends UsageSample>(
 
     const cost = e.cost.total;
     result.total += cost;
+    if (e.subscription) result.planTotal += cost;
     result.tokens += e.usage.inputTokens + e.usage.outputTokens;
     result.inputTokens += e.usage.inputTokens;
     result.outputTokens += e.usage.outputTokens;
@@ -584,6 +599,8 @@ function breakdownEntries<E extends UsageSample>(
     result.estimated ||= e.cost.estimated;
     for (const p of COST_PARTS) result.parts[p.key] += e.cost[p.key];
     const model = e.modelName || 'Unknown model';
+    if (e.subscription) planSeen.add(model);
+    else apiSeen.add(model);
     add(models, () => emptySlice(model, model), model, cost, e.calls, e.usage);
 
     // Work no project owns (dreaming, memory upkeep) counts under no project, and as one row, '', among threads. A
@@ -624,6 +641,8 @@ function breakdownEntries<E extends UsageSample>(
     );
   }
 
+  for (const m of planSeen)
+    (apiSeen.has(m) ? result.mixedModels : result.planModels).add(m);
   const byCost = (a: Slice, b: Slice) => b.cost - a.cost;
   result.models = [...models.values()].sort(byCost);
   result.bots = [...bots.values()].sort(byCost);

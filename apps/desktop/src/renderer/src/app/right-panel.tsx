@@ -32,6 +32,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {SidebarResizeHandle} from '@/features/sidebar';
+import {IS_MAC} from '@/lib/platform';
 import {cn} from '@/lib/utils';
 
 import {type PanelShortcut, panelShortcutLabel} from './panel-shortcut';
@@ -59,12 +60,10 @@ const TAB_INFO: Record<
   issue: {title: 'Issue', icon: CircleDotIcon},
 };
 
-const MAC = navigator.platform.startsWith('Mac');
-
 const tabShortcut = (tab: PanelTab) => {
   const {shortcut} = TAB_INFO[tab];
 
-  return shortcut ? panelShortcutLabel(shortcut, MAC) : undefined;
+  return shortcut ? panelShortcutLabel(shortcut, IS_MAC) : undefined;
 };
 
 const tabLabel = (tab: PanelTab) => {

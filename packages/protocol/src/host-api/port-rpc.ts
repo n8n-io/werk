@@ -1,3 +1,5 @@
+import {hostErrorInfo, type HostErrorInfo, rebuildHostError} from './errors.ts';
+
 /**
  * Calls and pushes over a message port, for the desktop app's processes: the window and Electron main talk to the
  * server process this way (`apps/desktop/src/server`). Messages are structured-cloned, so bytes, dates and maps cross
@@ -6,7 +8,14 @@
 
 export type RpcMessage =
   | {t: 'call'; id: number; name: string; args: unknown[]}
-  | {t: 'reply'; id: number; value?: unknown; error?: string}
+  | {
+      t: 'reply';
+      id: number;
+      value?: unknown;
+      error?: string;
+      /** What `error` is, when the handler threw a `HostError`. */
+      errorInfo?: HostErrorInfo;
+    }
   | {t: 'push'; name: string; payload: unknown};
 
 /** One end of a port, whatever kind it is (a DOM `MessagePort`, Electron's `MessagePortMain`, a utility process). */
@@ -77,7 +86,8 @@ export class RpcPeer {
       const waiting = this.pending.get(data.id);
       if (!waiting) return;
       this.pending.delete(data.id);
-      if (data.error !== undefined) waiting.reject(new Error(data.error));
+      if (data.error !== undefined)
+        waiting.reject(rebuildHostError(data.error, data.errorInfo));
       else waiting.resolve(data.value);
 
       return;
@@ -122,10 +132,12 @@ export class RpcPeer {
       return;
     }
 
+    const errorInfo = hostErrorInfo(err);
     this.port.post({
       t: 'reply',
       id,
       error: err instanceof Error ? err.message : String(err),
+      ...(errorInfo && {errorInfo}),
     });
   }
 }

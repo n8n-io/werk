@@ -225,8 +225,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
   return toolFromDef({
     description:
       'Run an async JavaScript program to execute multi-step coding, search, edit, shell, or MCP workflows in ONE step so large raw payloads never bloat context. ' +
-      'All `fs.*`, `sh`, and `call` helpers are async—always `await` them. Inside the script you have: ' +
-      '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]`—pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
+      'All `fs.*`, `sh`, and `call` helpers are async - always `await` them. Inside the script you have: ' +
+      '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
       '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
       '`fs.readImage(path)` -> Promise<string> (attaches PNG/JPEG/GIF/WebP to view), ' +
       '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?}?)` -> Promise<Array<{path, line, text}>> (or Promise<string[]> with filesOnly), ' +

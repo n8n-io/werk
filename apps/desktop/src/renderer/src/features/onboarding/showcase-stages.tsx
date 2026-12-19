@@ -1,25 +1,19 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  ArrowUpIcon,
+  BellIcon,
   BrainIcon,
   CheckCircle2Icon,
   CheckIcon,
   ChevronRightIcon,
-  ClockIcon,
-  CornerDownRightIcon,
   HandIcon,
-  LayersIcon,
   LockIcon,
-  MessageCircleQuestionIcon,
   MessageSquareIcon,
   MonitorIcon,
   PlugIcon,
   RotateCwIcon,
-  SearchIcon,
   SmartphoneIcon,
   SparklesIcon,
-  StarIcon,
   ZapIcon,
 } from 'lucide-react';
 import {useState} from 'react';
@@ -159,82 +153,43 @@ function StageToggle({
   );
 }
 
-interface PricingTier {
-  id: 'starter' | 'pro' | 'team';
-  name: string;
-  blurb: string;
-  monthly: number;
-  annual: number;
-  popular?: boolean;
-  perks: string[];
-}
-
-const PRICING_TIERS: PricingTier[] = [
-  {
-    id: 'starter',
-    name: 'Starter',
-    blurb: 'For individuals',
-    monthly: 0,
-    annual: 0,
-    perks: ['3 active projects', 'Community support'],
-  },
-  {
-    id: 'pro',
-    name: 'Pro',
-    blurb: 'For growing makers',
-    monthly: 24,
-    annual: 19,
-    popular: true,
-    perks: ['Unlimited projects', 'Custom domains', 'Priority support'],
-  },
-  {
-    id: 'team',
-    name: 'Team',
-    blurb: 'For shared workspaces',
-    monthly: 49,
-    annual: 39,
-    perks: ['Everything in Pro', 'SAML SSO & roles'],
-  },
-];
-
-interface InboxItem {
+interface NotificationItem {
   id: string;
-  sender: string;
-  initials: string;
-  subject: string;
-  preview: string;
+  group: 'Mentions' | 'Updates';
+  actor: string;
+  title: string;
+  detail: string;
   time: string;
-  unread?: boolean;
-  starred?: boolean;
+  unread: boolean;
 }
 
-const INITIAL_INBOX: InboxItem[] = [
+const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
-    id: 'm1',
-    sender: 'Hannah Lin',
-    initials: 'HL',
-    subject: 'Q4 launch deck feedback',
-    preview: 'Left two notes on the pricing slide before tomorrow.',
-    time: '9:42 AM',
-    unread: true,
-    starred: true,
-  },
-  {
-    id: 'm2',
-    sender: 'Marcus Reed',
-    initials: 'MR',
-    subject: 'Berlin offsite hotel block',
-    preview: 'Confirmed 14 rooms at Michelberger through Sunday.',
-    time: '8:15 AM',
+    id: 'n1',
+    group: 'Mentions',
+    actor: 'HL',
+    title: 'Hannah mentioned you in #design-review',
+    detail: 'Can we test the compact width before merging?',
+    time: '2m',
     unread: true,
   },
   {
-    id: 'm3',
-    sender: 'Stripe Billing',
-    initials: 'SB',
-    subject: 'Your November payout is on the way',
-    preview: '$18,420.00 will arrive in your bank account Dec 5.',
-    time: 'Yesterday',
+    id: 'n2',
+    group: 'Mentions',
+    actor: 'MR',
+    title: 'Marcus requested your review on PR #418',
+    detail: 'Refactor keyboard shortcuts for tab switcher',
+    time: '18m',
+    unread: true,
+  },
+  {
+    id: 'n3',
+    group: 'Updates',
+    actor: 'CI',
+    title: 'Nightly preview deployed to staging',
+    detail: 'Build #892 · all 14 checks passed',
+    time: '1h',
+    unread: false,
   },
 ];
 
@@ -244,36 +199,35 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
     'spawn',
   );
 
-  const [threadMode, setThreadMode] = useState<'steer' | 'collab'>('steer');
-
-  const [protoVariant, setProtoVariant] = useState<'pricing' | 'inbox'>(
-    'pricing',
+  const [protoVariant, setProtoVariant] = useState<'grouped' | 'feed'>(
+    'grouped',
   );
 
   const [protoWidth, setProtoWidth] = useState<'desktop' | 'compact'>(
     'desktop',
   );
 
-  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>(
-    'annual',
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
+  const [notifications, setNotifications] = useState<NotificationItem[]>(
+    INITIAL_NOTIFICATIONS,
   );
 
-  const [selectedTier, setSelectedTier] = useState<'starter' | 'pro' | 'team'>(
-    'pro',
-  );
-
-  const [inboxItems, setInboxItems] = useState<InboxItem[]>(INITIAL_INBOX);
-  const [selectedMailId, setSelectedMailId] = useState<string>('m1');
   const [browserMode, setBrowserMode] = useState<'agent' | 'takeover'>('agent');
   const [selectedInvoice, setSelectedInvoice] = useState<string>('INV-4092');
   const [memorySaved, setMemorySaved] = useState(false);
   const [botApproved, setBotApproved] = useState(false);
 
-  const toggleStar = (mailId: string) => {
-    setInboxItems(prev =>
-      prev.map(m => (m.id === mailId ? {...m, starred: !m.starred} : m)),
+  const toggleNotificationRead = (notifId: string) => {
+    setNotifications(prev =>
+      prev.map(n => (n.id === notifId ? {...n, unread: !n.unread} : n)),
     );
   };
+
+  const unreadNotifications = notifications.filter(n => n.unread).length;
+  const visibleNotifications =
+    notifFilter === 'unread'
+      ? notifications.filter(n => n.unread)
+      : notifications;
 
   switch (id) {
     case 'bots-team':
@@ -482,123 +436,6 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
         </div>
       );
 
-    case 'threads':
-      return (
-        <div className="flex h-full w-full flex-col justify-center gap-3 p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-2">
-            <StageToggle
-              value={threadMode}
-              onChange={v => setThreadMode(v as 'steer' | 'collab')}
-              options={[
-                {value: 'steer', label: 'Queue, steer & /btw'},
-                {value: 'collab', label: 'Threads & subagents'},
-              ]}
-            />
-            <span className="text-[11px] text-muted-soft">
-              {threadMode === 'steer'
-                ? 'Never wait to type'
-                : 'Parallel execution'}
-            </span>
-          </div>
-
-          {threadMode === 'steer' ? (
-            <div className="flex flex-col gap-2.5 animate-in fade-in duration-150">
-              <div className="overflow-hidden rounded-xl border border-hairline bg-surface">
-                <div className="flex items-center gap-1.5 border-b border-hairline-soft px-3 py-1.5 text-[11.5px]">
-                  <MessageCircleQuestionIcon className="size-3.5 shrink-0 text-muted-ink" />
-                  <span className="font-mono text-[11px] font-medium text-muted-ink">
-                    /btw
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-medium text-ink">
-                    What time is the Friday design review?
-                  </span>
-                  <span className="shrink-0 text-[10.5px] text-muted-soft">
-                    not saved
-                  </span>
-                </div>
-                <div className="px-3 py-2 text-[12px] text-muted-ink">
-                  Friday at{' '}
-                  <span className="font-medium text-ink">2:00 PM</span> with
-                  Maya &amp; Sam (Google Calendar).
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-xl border border-hairline bg-surface-card">
-                <div className="flex items-center gap-2 px-3 py-2 text-[12px]">
-                  <ClockIcon className="size-3.5 shrink-0 text-muted-ink" />
-                  <span className="min-w-0 flex-1 truncate text-ink">
-                    Also pull the Q3 churn chart before wrapping up
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-md border border-hairline-soft bg-surface px-2 py-0.5 text-[10.5px] font-medium text-ink">
-                    <CornerDownRightIcon className="size-3" /> Steer
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-md bg-ink px-2 py-0.5 text-[10.5px] font-medium text-canvas">
-                    <ArrowUpIcon className="size-3" /> Now
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 border-t border-hairline-soft px-3 py-2 text-[12px]">
-                  <MessageSquareIcon className="size-3.5 shrink-0 text-muted-ink" />
-                  <span className="min-w-0 flex-1 truncate text-muted-ink">
-                    <span className="text-ink">From Q4 Launch thread ·</span>{' '}
-                    Share the finalized slide link here once ready
-                  </span>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2.5 animate-in fade-in duration-150">
-              <RunCard
-                icon={<LayersIcon size={14} />}
-                label="3 subagents"
-                progress="2 done, 1 working"
-              >
-                <div className="divide-y divide-hairline-soft">
-                  {[
-                    {
-                      title: 'Pull Q3 retention numbers from Notion & Sheets',
-                      state: 'done' as const,
-                    },
-                    {
-                      title: 'Audit onboarding drop-off across 12 recordings',
-                      state: 'done' as const,
-                    },
-                    {
-                      title: 'Draft slide outline for Friday exec review',
-                      state: 'running' as const,
-                    },
-                  ].map(agent => (
-                    <div
-                      key={agent.title}
-                      className="flex items-center gap-2.5 px-3 py-2 text-[12px]"
-                    >
-                      <RunMark state={agent.state} />
-                      <span className="min-w-0 flex-1 truncate font-medium text-ink">
-                        {agent.title}
-                      </span>
-                      <span className="shrink-0 text-[11px] text-muted-soft">
-                        {agent.state === 'done' ? 'Done' : 'Working'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </RunCard>
-
-              <div className="flex items-center gap-2 px-1 text-[11.5px] text-muted-soft">
-                <MessageSquareIcon className="size-3 shrink-0" />
-                <span>
-                  Threads can also spawn &amp; message{' '}
-                  <span className="text-ink underline decoration-hairline-strong underline-offset-2">
-                    sibling threads
-                  </span>{' '}
-                  in parallel
-                </span>
-                <span className="h-px flex-1 border-t border-hairline" />
-              </div>
-            </div>
-          )}
-        </div>
-      );
-
     case 'apps':
       return (
         <div className="flex h-full w-full flex-col justify-center gap-3 p-5 sm:p-6">
@@ -690,20 +527,25 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
 
     case 'prototypes':
       return (
-        <div className="flex h-full w-full flex-col justify-center p-4 sm:p-5">
+        <div className="flex h-full w-full flex-col justify-center gap-2.5 p-4 sm:p-5">
+          <div className="ml-auto max-w-[90%] rounded-2xl border border-hairline-soft bg-surface px-3.5 py-2 text-[12px] leading-snug text-ink">
+            Show me two versions of the notification popover so we can compare
+            them
+          </div>
+
           <div className="overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline-soft px-3.5 py-2">
               <div className="flex items-center gap-2 text-[12px] font-medium text-ink">
                 <SparklesIcon className="size-3.5 text-muted-ink" />
-                <span>Interactive preview</span>
+                <span>Notification popover</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <StageToggle
                   value={protoVariant}
-                  onChange={v => setProtoVariant(v as 'pricing' | 'inbox')}
+                  onChange={v => setProtoVariant(v as 'grouped' | 'feed')}
                   options={[
-                    {value: 'pricing', label: 'A: Pricing'},
-                    {value: 'inbox', label: 'B: Inbox'},
+                    {value: 'grouped', label: 'A: Grouped'},
+                    {value: 'feed', label: 'B: Feed'},
                   ]}
                 />
                 <div className="inline-flex items-center rounded-lg border border-hairline-soft bg-surface p-0.5">
@@ -737,210 +579,212 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
               </div>
             </div>
 
-            <div className="mx-2 mb-2 flex h-[296px] justify-center overflow-y-auto rounded-[12px] border border-hairline-soft bg-canvas p-3">
+            <div className="flex h-[306px] justify-center overflow-y-auto bg-canvas">
               <div
                 className={cn(
-                  'my-auto w-full transition-all duration-200',
-                  protoWidth === 'compact' && 'max-w-[290px]',
+                  'flex w-full flex-col bg-surface transition-all duration-200 animate-in fade-in',
+                  protoWidth === 'compact' &&
+                    'max-w-[300px] border-x border-hairline-soft',
                 )}
               >
-                {protoVariant === 'pricing' ? (
-                  <div className="space-y-3 animate-in fade-in duration-150">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[13px] font-semibold tracking-[-0.01em] text-ink">
-                          Plans that scale with your team
-                        </div>
-                        <div className="text-[11px] text-muted-soft">
-                          Switch billing or pick a plan to preview the state
-                        </div>
-                      </div>
-                      <div className="inline-flex items-center rounded-full border border-hairline-soft bg-surface p-0.5 text-[10.5px]">
-                        <button
-                          type="button"
-                          onClick={() => setBillingCycle('monthly')}
-                          className={cn(
-                            'rounded-full px-2.5 py-0.5 font-medium transition-colors',
-                            billingCycle === 'monthly'
-                              ? 'bg-ink text-canvas'
-                              : 'text-muted-ink hover:text-ink',
-                          )}
-                        >
-                          Monthly
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBillingCycle('annual')}
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium transition-colors',
-                            billingCycle === 'annual'
-                              ? 'bg-ink text-canvas'
-                              : 'text-muted-ink hover:text-ink',
-                          )}
-                        >
-                          Annual
-                          <span className="opacity-75">-20%</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div
-                      className={cn(
-                        'grid gap-2',
-                        protoWidth === 'compact'
-                          ? 'grid-cols-1'
-                          : 'grid-cols-3',
-                      )}
-                    >
-                      {PRICING_TIERS.map(tier => {
-                        const price =
-                          billingCycle === 'annual'
-                            ? tier.annual
-                            : tier.monthly;
-
-                        const active = selectedTier === tier.id;
-
-                        return (
+                <div
+                  className={cn(
+                    'flex border-b border-hairline-soft px-3.5 py-2',
+                    protoWidth === 'compact'
+                      ? 'flex-col gap-2'
+                      : 'items-center justify-between gap-2',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <BellIcon className="size-3.5 shrink-0 text-muted-ink" />
+                      <span className="text-[12px] font-semibold text-ink">
+                        Notifications
+                      </span>
+                      {protoWidth !== 'compact' && (
+                        <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-surface-card p-0.5 text-[10px]">
                           <button
-                            key={tier.id}
                             type="button"
-                            onClick={() => setSelectedTier(tier.id)}
+                            onClick={() => setNotifFilter('all')}
                             className={cn(
-                              'flex flex-col rounded-xl border p-3 text-left transition-all',
-                              active
-                                ? 'border-ink bg-surface shadow-sm'
-                                : 'border-hairline-soft bg-surface/60 hover:border-hairline-strong hover:bg-floor-hover',
+                              'whitespace-nowrap rounded px-1.5 py-0.5 font-medium transition-colors',
+                              notifFilter === 'all'
+                                ? 'bg-selected text-ink'
+                                : 'text-muted-soft hover:text-ink',
                             )}
                           >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-[12px] font-semibold text-ink">
-                                {tier.name}
-                              </span>
-                              {tier.popular && (
-                                <span className="rounded-full bg-selected px-1.5 py-0.5 text-[9.5px] font-medium text-ink">
-                                  Popular
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 text-[10.5px] text-muted-soft">
-                              {tier.blurb}
-                            </div>
-                            <div className="mt-2.5 flex items-baseline gap-0.5">
-                              <span className="text-[20px] leading-none font-semibold tracking-[-0.02em] tabular-nums text-ink">
-                                ${price}
-                              </span>
-                              <span className="text-[10.5px] text-muted-soft">
-                                /mo
-                              </span>
-                            </div>
-                            <div className="mt-2.5 flex flex-1 flex-col gap-1 border-t border-hairline-soft pt-2">
-                              {tier.perks.map(perk => (
-                                <div
-                                  key={perk}
-                                  className="flex items-center gap-1.5 text-[10.5px] text-muted-ink"
-                                >
-                                  <CheckIcon className="size-2.5 shrink-0 text-ink" />
-                                  <span className="truncate">{perk}</span>
-                                </div>
-                              ))}
-                            </div>
-                            <div
-                              className={cn(
-                                'mt-3 flex h-6 items-center justify-center rounded-md text-[10.5px] font-medium transition-colors',
-                                active
-                                  ? 'bg-ink text-canvas'
-                                  : 'border border-hairline-soft bg-surface-card text-ink',
-                              )}
-                            >
-                              {active ? 'Selected' : `Choose ${tier.name}`}
-                            </div>
+                            All
                           </button>
-                        );
-                      })}
+                          <button
+                            type="button"
+                            onClick={() => setNotifFilter('unread')}
+                            className={cn(
+                              'whitespace-nowrap rounded px-1.5 py-0.5 font-medium transition-colors',
+                              notifFilter === 'unread'
+                                ? 'bg-selected text-ink'
+                                : 'text-muted-soft hover:text-ink',
+                            )}
+                          >
+                            Unread ({unreadNotifications})
+                          </button>
+                        </div>
+                      )}
                     </div>
+                    {protoWidth === 'compact' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          unreadNotifications > 0
+                            ? setNotifications(prev =>
+                                prev.map(n => ({...n, unread: false})),
+                              )
+                            : setNotifications(INITIAL_NOTIFICATIONS)
+                        }
+                        className="shrink-0 whitespace-nowrap text-[10.5px] text-muted-ink transition-colors hover:text-ink"
+                      >
+                        {unreadNotifications > 0 ? 'Mark all read' : 'Reset'}
+                      </button>
+                    )}
+                  </div>
+                  {protoWidth === 'compact' ? (
+                    <div className="grid grid-cols-2 gap-0.5 rounded-md bg-surface-card p-0.5 text-[10.5px]">
+                      <button
+                        type="button"
+                        onClick={() => setNotifFilter('all')}
+                        className={cn(
+                          'whitespace-nowrap rounded py-0.5 font-medium transition-colors',
+                          notifFilter === 'all'
+                            ? 'bg-selected text-ink'
+                            : 'text-muted-soft hover:text-ink',
+                        )}
+                      >
+                        All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNotifFilter('unread')}
+                        className={cn(
+                          'whitespace-nowrap rounded py-0.5 font-medium transition-colors',
+                          notifFilter === 'unread'
+                            ? 'bg-selected text-ink'
+                            : 'text-muted-soft hover:text-ink',
+                        )}
+                      >
+                        Unread ({unreadNotifications})
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        unreadNotifications > 0
+                          ? setNotifications(prev =>
+                              prev.map(n => ({...n, unread: false})),
+                            )
+                          : setNotifications(INITIAL_NOTIFICATIONS)
+                      }
+                      className="shrink-0 whitespace-nowrap text-[10.5px] text-muted-ink transition-colors hover:text-ink"
+                    >
+                      {unreadNotifications > 0 ? 'Mark all read' : 'Reset'}
+                    </button>
+                  )}
+                </div>
+
+                {visibleNotifications.length === 0 ? (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 px-3 py-8 text-center">
+                    <span className="text-[11.5px] text-muted-soft">
+                      All caught up
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifications(INITIAL_NOTIFICATIONS)}
+                      className="rounded-md border border-hairline-soft bg-surface-card px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:bg-floor-hover"
+                    >
+                      Reset sample
+                    </button>
+                  </div>
+                ) : protoVariant === 'grouped' ? (
+                  <div className="divide-y divide-hairline-soft">
+                    {(['Mentions', 'Updates'] as const).map(group => {
+                      const groupItems = visibleNotifications.filter(
+                        n => n.group === group,
+                      );
+
+                      if (groupItems.length === 0) return null;
+
+                      return (
+                        <div key={group}>
+                          <div className="bg-surface-card/40 px-3.5 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-soft">
+                            {group}
+                          </div>
+                          <div className="divide-y divide-hairline-soft">
+                            {groupItems.map(n => (
+                              <button
+                                key={n.id}
+                                type="button"
+                                onClick={() => toggleNotificationRead(n.id)}
+                                className="flex w-full items-start gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-floor-hover"
+                              >
+                                <span
+                                  className={cn(
+                                    'mt-1.5 size-1.5 shrink-0 rounded-full',
+                                    n.unread ? 'bg-ink' : 'bg-transparent',
+                                  )}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="truncate text-[11.5px] font-medium text-ink">
+                                      {n.title}
+                                    </span>
+                                    <span className="shrink-0 text-[10px] tabular-nums text-muted-soft">
+                                      {n.time}
+                                    </span>
+                                  </div>
+                                  <div className="truncate text-[10.5px] text-muted-soft">
+                                    {n.detail}
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
-                  <div className="overflow-hidden rounded-xl border border-hairline-soft bg-surface animate-in fade-in duration-150">
-                    <div className="flex items-center justify-between gap-2 border-b border-hairline-soft px-3 py-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[12px] font-semibold text-ink">
-                          Inbox
+                  <div className="divide-y divide-hairline-soft">
+                    {visibleNotifications.map(n => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => toggleNotificationRead(n.id)}
+                        className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-floor-hover"
+                      >
+                        <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-hairline-soft bg-surface-card text-[10px] font-semibold text-ink">
+                          {n.actor}
                         </span>
-                        <span className="rounded-full bg-selected px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-ink">
-                          {inboxItems.filter(m => m.unread).length} unread
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 rounded-md border border-hairline-soft bg-surface-card px-2 py-0.5 text-[10.5px] text-muted-soft">
-                        <SearchIcon className="size-2.5" />
-                        <span>Filter mail…</span>
-                      </div>
-                    </div>
-
-                    <div className="divide-y divide-hairline-soft">
-                      {inboxItems.map(mail => {
-                        const selected = selectedMailId === mail.id;
-
-                        return (
-                          <div
-                            key={mail.id}
-                            className={cn(
-                              'flex items-start gap-2.5 px-3 py-2.5 transition-colors',
-                              selected
-                                ? 'bg-selected/70'
-                                : 'hover:bg-floor-hover',
-                            )}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => setSelectedMailId(mail.id)}
-                              className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={cn(
+                                'truncate text-[11.5px]',
+                                n.unread
+                                  ? 'font-semibold text-ink'
+                                  : 'font-medium text-muted-ink',
+                              )}
                             >
-                              <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-hairline-soft bg-surface-card text-[10px] font-semibold text-ink">
-                                {mail.initials}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span
-                                    className={cn(
-                                      'truncate text-[11.5px]',
-                                      mail.unread
-                                        ? 'font-semibold text-ink'
-                                        : 'font-medium text-muted-ink',
-                                    )}
-                                  >
-                                    {mail.sender}
-                                  </span>
-                                  <span className="shrink-0 text-[10px] tabular-nums text-muted-soft">
-                                    {mail.time}
-                                  </span>
-                                </div>
-                                <div className="truncate text-[11.5px] font-medium text-ink">
-                                  {mail.subject}
-                                </div>
-                                <div className="truncate text-[10.5px] text-muted-soft">
-                                  {mail.preview}
-                                </div>
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={
-                                mail.starred ? 'Unstar message' : 'Star message'
-                              }
-                              onClick={() => toggleStar(mail.id)}
-                              className="mt-0.5 shrink-0 p-0.5 text-muted-soft transition-colors hover:text-ink"
-                            >
-                              <StarIcon
-                                className={cn(
-                                  'size-3.5',
-                                  mail.starred && 'fill-current text-ink',
-                                )}
-                              />
-                            </button>
+                              {n.title}
+                            </span>
+                            <span className="shrink-0 text-[10px] tabular-nums text-muted-soft">
+                              {n.time}
+                            </span>
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="truncate text-[10.5px] text-muted-soft">
+                            {n.detail}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>

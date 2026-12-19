@@ -13,6 +13,7 @@ import {
 import {menuItemClass} from '@/components/ui/menu-styles';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {host} from '@/lib/host';
+import {keyHint} from '@/lib/shortcut-labels';
 import {cn} from '@/lib/utils';
 
 import type {PlaceAction} from './place-actions';
@@ -20,8 +21,7 @@ import {ActionRows} from './place-actions-picker';
 import {BRANCH_LINE, PLACE_ICON_BUTTON} from './place-format';
 
 /** Why a branch can't be switched to right now. */
-const WAITING =
-  'Switching waits for the git change under way. ⌘↵ still opens it in a new worktree.';
+const WAITING = `Switching waits for the git change under way. ${keyHint('↵')} still opens it in a new worktree.`;
 
 /**
  * Local's branch, as a command-menu popover: type to filter or name a new branch, arrows to move, Enter to switch
@@ -487,7 +487,7 @@ export function BranchPicker({
                 ]
               : [
                   ['↵', 'Switch'],
-                  ['⌘↵', 'Worktree'],
+                  [keyHint('↵'), 'Worktree'],
                   ['esc', 'Close'],
                 ]
           }

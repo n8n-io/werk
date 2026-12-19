@@ -1092,11 +1092,21 @@ export class Session {
 
         // Things the agent should know before its next call ride on this step's results, which keeps the history's
         // shape (a user message here would read as a new turn).
-        const ranStepCalls = runnableCalls.map(c => ({
-          tool: c.toolName,
-          input: c.input,
-          ...(metas.has(c.toolCallId) ? {meta: metas.get(c.toolCallId)} : {}),
-        }));
+        const partById = new Map(pending.map(p => [p.toolCallId, p]));
+        const ranStepCalls = runnableCalls.map(c => {
+          const outType = partById.get(c.toolCallId)?.output.type;
+          const ok =
+            outType !== OUTPUT.errorText &&
+            outType !== OUTPUT.errorJson &&
+            outType !== OUTPUT.executionDenied;
+
+          return {
+            tool: c.toolName,
+            input: c.input,
+            ok,
+            ...(metas.has(c.toolCallId) ? {meta: metas.get(c.toolCallId)} : {}),
+          };
+        });
 
         const {notes, told, recalled} = await this.collectNotes(
           'step',

@@ -52,6 +52,64 @@ export interface ModelConfig {
   price?: CustomModelPrice;
 }
 
+/** Subscription transport for models backed by a user's Claude or ChatGPT plan. */
+export type ModelSubscription =
+  | {kind: 'claude-cli'; configDir?: string; accountId?: string}
+  | {
+      kind: 'chatgpt-oauth';
+      getAccessToken: (forceRefresh?: boolean) => Promise<string>;
+    };
+
+/** Static feature capabilities for each subscription transport. */
+export interface SubscriptionCapabilities {
+  supportsFastMode: boolean;
+  supportsExplicitCachePoints: boolean;
+  supportsVoiceRealtime: boolean;
+  supportsCloudSignIn: boolean;
+  requiresLocalCli: boolean;
+}
+
+export const SUBSCRIPTION_CAPABILITIES: Record<
+  ModelSubscription['kind'],
+  SubscriptionCapabilities
+> = {
+  'claude-cli': {
+    supportsFastMode: true,
+    supportsExplicitCachePoints: false,
+    supportsVoiceRealtime: false,
+    supportsCloudSignIn: false,
+    requiresLocalCli: true,
+  },
+  'chatgpt-oauth': {
+    supportsFastMode: false,
+    supportsExplicitCachePoints: false,
+    supportsVoiceRealtime: false,
+    supportsCloudSignIn: false,
+    requiresLocalCli: false,
+  },
+};
+
+const subscriptionKinds = new WeakMap<object, ModelSubscription['kind']>();
+
+/** Tags a resolved LanguageModel with its subscription transport kind for runtime error/timeout handling. */
+export function markSubscriptionModel(
+  model: LanguageModel,
+  kind: ModelSubscription['kind'],
+): void {
+  if (model && typeof model === 'object') {
+    subscriptionKinds.set(model, kind);
+  }
+}
+
+/** Returns the subscription transport kind for a model created by `resolveModel`, if any. */
+export function subscriptionKindOf(
+  model: LanguageModel | undefined,
+): ModelSubscription['kind'] | undefined {
+  return model && typeof model === 'object'
+    ? subscriptionKinds.get(model)
+    : undefined;
+}
+
 /** What a model connects with: the key and endpoint of its credential, or keys by provider id. */
 export interface ModelKeys {
   providers?: Record<string, string | undefined>;
@@ -62,6 +120,8 @@ export interface ModelKeys {
   /** Google Cloud project and region for Vertex AI Application Default Credentials. */
   project?: string;
   location?: string;
+  /** Subscription transport (Claude Code CLI or ChatGPT OAuth). */
+  subscription?: ModelSubscription;
 }
 
 export interface ResolvedModel {
@@ -72,6 +132,8 @@ export interface ResolvedModel {
   providerOptions?: ProviderOptions;
   /** How to shape each call for this model; pass it to the session with the model. */
   modelHarness: ModelHarness;
+  /** True when the model connects through a Claude or ChatGPT subscription. */
+  subscription?: boolean;
 }
 
 export type KeySource = 'model' | 'provider' | 'env' | 'missing';
@@ -89,7 +151,22 @@ export function findApiKey(
       location: string;
       source: 'model' | 'env';
     }
+  | {
+      key?: undefined;
+      subscription: ModelSubscription;
+      source: 'model';
+    }
   | undefined {
+  if (
+    keys.subscription &&
+    ((keys.subscription.kind === 'claude-cli' &&
+      config.adapter === 'anthropic') ||
+      (keys.subscription.kind === 'chatgpt-oauth' &&
+        config.adapter === 'openai'))
+  ) {
+    return {subscription: keys.subscription, source: 'model'};
+  }
+
   if (keys.model) return {key: keys.model, source: 'model'};
 
   if (config.adapter === 'google-vertex' && keys.project && keys.location) {

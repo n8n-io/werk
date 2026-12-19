@@ -571,7 +571,7 @@ async function folderOrigin(
     }
   }
 
-  // On a cloud host, synced folder sources have no local path — fall back to their recorded repo identity.
+  // On a cloud host, synced folder sources have no local path - fall back to their recorded repo identity.
   if (repo?.remote) {
     const url = /^https?:\/\/|^git@/i.test(repo.remote)
       ? repo.remote

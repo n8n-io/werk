@@ -25,6 +25,8 @@ export interface ToolResultMeta {
   spill?: ToolSpillHint;
   /** A command that kept running as a background job after its call returned: the job's id. */
   job?: string;
+  /** Process exit code when the tool ran a command to completion. */
+  exitCode?: number;
 }
 
 export interface ToolResult {

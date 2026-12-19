@@ -30,7 +30,7 @@ import type {
 
 /** Number of most recent threads synced before switching the app to signed-in mode (~5–10s). */
 const PRIORITY_THREAD_COUNT = 25;
-/** Concurrent thread batch uploads (`POST /api/sync/threads`) — matches the server's 3-slot semaphore. */
+/** Concurrent thread batch uploads (`POST /api/sync/threads`); matches the server's 3-slot semaphore. */
 const THREAD_BATCH_CONCURRENCY = 3;
 /** Concurrent small-blob batch uploads (`POST /api/sync/blobs-batch`). */
 const SMALL_BLOB_BATCH_CONCURRENCY = 2;

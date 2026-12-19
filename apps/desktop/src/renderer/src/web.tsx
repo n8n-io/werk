@@ -194,7 +194,7 @@ async function boot(): Promise<void> {
     root.render(
       <StrictMode>
         <ConnectionErrorPage
-          message={`The server returned ${res.status}. Your session is still saved — try again in a moment.`}
+          message={`The server returned ${res.status}. Your session is still saved. Try again in a moment.`}
           onRetry={() => {
             root.unmount();
             void boot();

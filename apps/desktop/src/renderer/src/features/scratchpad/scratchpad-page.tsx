@@ -87,7 +87,7 @@ function formatRemainingExpiry(expiresAt: number, now = Date.now()): string {
 }
 
 function formatTime(epochMs: number): string {
-  if (!epochMs) return '—';
+  if (!epochMs) return '-';
   const d = new Date(epochMs);
 
   return d.toLocaleString(undefined, {

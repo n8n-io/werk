@@ -29,6 +29,7 @@ export function UsageCard({
 
   const today = totals.at(-1)?.cost ?? 0;
   const recent = totals.reduce((n, t) => n + t.cost, 0);
+  const plan = totals.reduce((n, t) => n + t.planCost, 0);
 
   return (
     <button
@@ -37,7 +38,7 @@ export function UsageCard({
       aria-current={active ? 'page' : undefined}
       title={
         entries
-          ? `Usage: ${usdCents(today)} today, ${usdCents(recent)} in ${DAYS} days`
+          ? `Usage: ${usdCents(today)} today, ${usdCents(recent)} in ${DAYS} days${plan > 0 ? ` (${usdCents(plan)} of it at API rates, included in your plan)` : ''}`
           : "Usage: what n8n Loop's model calls cost, day by day"
       }
       className={cn(
@@ -59,7 +60,7 @@ export function UsageCard({
           <MiniSpendChart totals={totals} className="h-3 w-[22px] shrink-0" />
         )}
         <span className="shrink-0 type-caption font-normal text-muted-soft tabular-nums">
-          {entries ? `${usdCents(today)} today` : '—'}
+          {entries ? `${usdCents(today)} today` : '-'}
         </span>
       </span>
     </button>

@@ -6,6 +6,7 @@ import {
   type PromptSizes,
 } from '../../intelligence/context/context-breakdown.ts';
 import {modelView} from '../../intelligence/memory/index.ts';
+import {subscriptionKindOf} from '../../intelligence/models/model-config.ts';
 import {type Metered, metered} from '../../intelligence/models/usage/meter.ts';
 import {PART, ROLE} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
@@ -144,8 +145,14 @@ export async function runModelStep(
   const {params, names} = await ctx.request(step, retryHint);
   const callStart = Date.now();
   const overallStart = firstStart ?? callStart;
+  const subKind = subscriptionKindOf(params.model);
+  // claude-cli spends time in acquireTurn (cap 6), CLI+MCP spawn, and history replay before upstream HTTP starts;
+  // its own startTimeoutMs (90s) bounds hung spawns and silent upstreams, so give the outer timer headroom.
   const responseCapMs =
-    ctx.opts.firstResponseTimeoutMs ?? FIRST_RESPONSE_TIMEOUT_MS;
+    ctx.opts.firstResponseTimeoutMs ??
+    (subKind === 'claude-cli'
+      ? Math.max(FIRST_RESPONSE_TIMEOUT_MS, 240_000)
+      : FIRST_RESPONSE_TIMEOUT_MS);
 
   const responseAbort = new AbortController();
   let timedOutOnFirstResponse = false;
@@ -343,6 +350,7 @@ export async function runModelStep(
                   : {}),
                 ...(cost ? {cost: cost.total} : {}),
                 ...(cost?.estimated ? {costEstimated: true} : {}),
+                ...(subKind ? {subscription: true} : {}),
               },
             });
           }
@@ -515,6 +523,7 @@ export async function runModelStep(
       received: lastPartAt !== undefined,
       quietMs: now - (lastPartAt ?? callStart),
       tries,
+      ...(subKind ? {subscription: true} : {}),
       ...(timedOutOnFirstResponse && lastPartAt === undefined
         ? {firstResponseTimeoutMs: responseCapMs}
         : {}),

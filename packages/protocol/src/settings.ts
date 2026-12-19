@@ -123,6 +123,17 @@ export const CredentialStatus = z.enum([
 ]);
 export type CredentialStatus = z.infer<typeof CredentialStatus>;
 
+export const CredentialAuthKind = z.enum([
+  'api-key',
+  'vertex-adc',
+  'claude-subscription',
+  'chatgpt-subscription',
+]);
+export type CredentialAuthKind = z.infer<typeof CredentialAuthKind>;
+
+export const SubscriptionProvider = z.enum(['anthropic', 'openai']);
+export type SubscriptionProvider = z.infer<typeof SubscriptionProvider>;
+
 /** A saved key and endpoint that any number of models can point to. Never contains the key itself. */
 export const CredentialSummary = z.object({
   id: z.string(),
@@ -135,6 +146,12 @@ export const CredentialSummary = z.object({
   /** Vertex AI with Application Default Credentials: the GCP project and location. */
   project: z.string().optional(),
   location: z.string().optional(),
+  /** How this credential authenticates: API key, Vertex ADC, or a Claude/ChatGPT subscription. */
+  authKind: CredentialAuthKind.optional(),
+  /** Connected account email for subscription credentials, when available. */
+  accountEmail: z.string().optional(),
+  /** Connected plan name for subscription credentials (e.g. "pro", "max"), when available. */
+  accountPlan: z.string().optional(),
   hasKey: z.boolean(),
   /** The last connection check: "untested" until one has run against the current key and endpoint. */
   status: CredentialStatus,
@@ -283,6 +300,8 @@ export const SettingsView = z.object({
    * the box. Each guess is one extra request to the small model. On by default.
    */
   promptSuggestions: z.boolean(),
+  /** End git commit messages with Co-Authored-By and Assisted-By trailers for the model and subagents that wrote them. Off by default. */
+  commitAttribution: z.boolean(),
   /**
    * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
    * checkout, in every project; a project can add to them or replace them.

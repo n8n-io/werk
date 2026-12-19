@@ -138,7 +138,7 @@ export function TerminalThemes(): ReactElement {
   const syncOptions = useMemo<SettingsOption[]>(() => {
     const autoDescription = catalog.recommended
       ? `Matched ${catalog.recommended}`
-      : 'No local terminal detected — using Loop';
+      : 'No local terminal detected; using Loop';
 
     const options: SettingsOption[] = [
       {

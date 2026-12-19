@@ -46,6 +46,7 @@ import {Textarea} from '@/components/ui/textarea';
 import {usePage} from '@/components/use-page';
 import {NEED_DOT} from '@/features/sidebar/thread-needs';
 import {showNotice} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {
@@ -502,7 +503,7 @@ function NewTaskDialog({
               value={title}
               onChange={e => setTitle(e.target.value)}
               onKeyDown={e => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                if (isShortcut('submit-field', e)) {
                   e.preventDefault();
                   void submit(false);
                 }
@@ -688,6 +689,7 @@ export function TodosPage({
       if (q) {
         const hay =
           `${t.title} ${t.key ?? ''} ${t.notes ?? ''} ${t.assignee ?? ''}`.toLowerCase();
+
         if (!hay.includes(q)) return false;
       }
 

@@ -1,4 +1,4 @@
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {hostId} from '@n8n-loop/host/desktop';
@@ -83,12 +83,13 @@ export function getMainTelemetry(): TelemetryClient {
       arch: process.arch,
     },
     enabled: config.enabled && !optedOut,
-    aiObservabilityEnabled: config.aiObservabilityEnabled,
   });
 
   if (userDataDir) {
     try {
-      client.setDefaultDistinctId(hostId(userDataDir));
+      const installId = hostId(userDataDir);
+      client.setDefaultDistinctId(installId);
+      client.setSuperProperties({install_id: installId});
     } catch {
       // userData may not be writable in restricted environments; adapter falls back cleanly.
     }
@@ -107,6 +108,24 @@ export function getMainTelemetry(): TelemetryClient {
   }
 
   return client;
+}
+
+/** Updates main-process telemetry consent and mirrors the local opt-out marker for next launch. */
+export function setMainTelemetryEnabled(next: boolean): void {
+  getMainTelemetry().setEnabled(next);
+
+  try {
+    const userDataDir = app.getPath('userData');
+    const marker = join(userDataDir, 'telemetry-disabled');
+
+    if (next) {
+      rmSync(marker, {force: true});
+    } else {
+      writeFileSync(marker, '1\n', 'utf8');
+    }
+  } catch {
+    // Best-effort; never fail settings sync.
+  }
 }
 
 export async function shutdownMainTelemetry(): Promise<void> {

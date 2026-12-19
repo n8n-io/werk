@@ -58,9 +58,26 @@ pnpm loopctl click menuitem "Copy link" --task t
 printf 'https://example.com/releases/v2?ref=loop' | cmp - <(pbpaste)
 ```
 
-End state: the menu shows the URL, `Open link` and `Copy link`, and no Quote/Comment/Copy pill; then "Copied link"
-and the URL on the clipboard. (macOS selects a link's text on right-click; without the link menu the pill's Copy
-copied that text.)
+End state: the menu shows the URL, `Open in browser`, `Open in split`, `Open in default browser` and `Copy link`,
+and no Quote/Comment/Copy pill; then "Copied link" and the URL on the clipboard. (macOS selects a link's text on
+right-click; without the link menu the pill's Copy copied that text.) `click link Ana --right` (a mailto link) shows
+only `Copy email address`.
+
+Open a web link in Loop's browser from its menu (same script):
+
+```sh
+pnpm loopctl click link "release notes" --right --task t
+pnpm loopctl click menuitem "Open in browser" --task t
+pnpm loopctl call browserTabs --task t                       # a tab of the thread at the URL
+pnpm loopctl click tab Chat --task t
+pnpm loopctl click link "release notes" --right --task t
+pnpm loopctl hover menuitem "Open in split" --task t          # opens the submenu; a click would close it
+pnpm loopctl click menuitem Right --task t
+```
+
+End state: `browserTabs` lists a tab per open at `https://example.com/releases/v2?ref=loop`; after Right there are two
+`[data-pane]`, the new one holding only the browser tab. The page itself may screenshot as white (no GPU); its tab
+title "Example Domain" shows it loaded.
 
 ask_user (`scripts/ask-user.json`):
 

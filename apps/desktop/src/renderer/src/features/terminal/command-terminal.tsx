@@ -437,7 +437,12 @@ export function CommandTerminal({
       )}
     >
       {/* Padding goes around the terminal's element, not on it, so the fit measures only the space for text. */}
-      <div className={cn(padding ?? 'px-3.5 py-3', fill && 'min-h-0 flex-1')}>
+      <div
+        className={cn(
+          padding ?? (fill ? 'py-3 pr-0 pl-3.5' : 'px-3.5 py-3'),
+          fill && 'min-h-0 flex-1',
+        )}
+      >
         <div
           ref={host}
           className={fill ? 'size-full' : undefined}

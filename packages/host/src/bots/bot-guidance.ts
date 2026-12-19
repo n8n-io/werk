@@ -114,7 +114,7 @@ function formatQueuedBotMessages(
           fromName: m.intent?.kind === 'task' ? m.intent.fromName : undefined,
         },
         botId,
-        {mineLabel: ' (yours — can update/remove)'},
+        {mineLabel: ' (yours - can update/remove)'},
       ),
     );
 
@@ -155,7 +155,7 @@ function teamContext(
     parts.push(
       lead === bot
         ? `Bots reporting to you: ${names}`
-        : `- ${lead.name} — manages: ${names}`,
+        : `- ${lead.name} - manages: ${names}`,
     );
   }
 

@@ -6,16 +6,16 @@ import type {RetrievalEvalCase} from './core-experience-cases';
  * Unlike `CORE_EXPERIENCE_CASES` (which serves as a deterministic regression floor),
  * these cases deliberately remove exact identifier anchors and test real-world failure modes:
  *
- * 1. zero-overlap-semantic — Natural-language questions using synonyms / concepts with
+ * 1. zero-overlap-semantic - Natural-language questions using synonyms / concepts with
  *    minimal or zero shared identifiers with the target thread (tests lexical FTS ceiling)
- * 2. ambiguous-short       — 2–3 word queries that a busy engineer actually types
- * 3. distractor-collision  — Signal thread vs NEWER adversarial near-duplicate distractors
- * 4. giant-thread-hard     — Natural-language queries against 220-turn threads that contain
+ * 2. ambiguous-short       - 2–3 word queries that a busy engineer actually types
+ * 3. distractor-collision  - Signal thread vs NEWER adversarial near-duplicate distractors
+ * 4. giant-thread-hard     - Natural-language queries against 220-turn threads that contain
  *    earlier decoy turns mentioning the same topic
- * 5. temporal-filter       — Queries scoped by `since` / `until` or `project`
- * 6. negative-abstention   — Real-looking queries using existing org terms combined into
+ * 5. temporal-filter       - Queries scoped by `since` / `until` or `project`
+ * 6. negative-abstention   - Real-looking queries using existing org terms combined into
  *    a nonexistent decision/incident (tests false-positive resistance)
- * 7. multi-hop-hard        — Cross-squad questions without naming the squad or project IDs
+ * 7. multi-hop-hard        - Cross-squad questions without naming the squad or project IDs
  */
 
 export const CORE_EXPERIENCE_HARD_CASES: readonly RetrievalEvalCase[] = [

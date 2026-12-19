@@ -144,8 +144,14 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // thread so they can be resumed.
     const runtime = ctx.runtime(projectId, threadId);
     const custom = resolveSubagentModel(settings, store.thread(threadId));
-    const {model, modelName, providerOptions, modelHarness, contextWindow} =
-      custom ?? runtime;
+    const {
+      model,
+      modelName,
+      effort,
+      providerOptions,
+      modelHarness,
+      contextWindow,
+    } = custom ?? runtime;
 
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
@@ -164,9 +170,16 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         custom_model: customModel || Boolean(custom),
       });
 
+    const attribution = !reviewer
+      ? ctx.commitAttributionFor(threadId)
+      : undefined;
+
+    const attributionNotes = attribution ? [attribution.noteSource()] : [];
+
     const subagents = agentTools({
       model,
       modelName,
+      effort,
       providerOptions,
       modelHarness,
       contextWindow,
@@ -179,6 +192,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       store: store.agentStore(threadId),
       parentId: threadId,
       onSpawn: onSubagentSpawn,
+      onFinish: ({modelName, effort}) =>
+        attribution?.recordSubagent(modelName, effort),
     });
 
     const review = reviewer && ctx.agentReviews.tools(threadId);
@@ -225,6 +240,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       subagents: {
         model,
         modelName,
+        effort,
         providerOptions,
         modelHarness,
         contextWindow,
@@ -236,6 +252,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         store: store.agentStore(threadId),
         parentId: threadId,
         onSpawn: onSubagentSpawn,
+        onFinish: ({modelName, effort}) =>
+          attribution?.recordSubagent(modelName, effort),
       },
       skills: skillOptions,
       // The MCP servers this thread has (including any that connect mid-turn); read-only subagents get their read-only tools, full ones all of them.
@@ -249,11 +267,20 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     // An ephemeral CLI run has no desktop surfaces or thread-specific Pages folder.
     if (headless) {
-      return mergeProviders(harness, UNATTENDED);
+      return mergeProviders(
+        harness,
+        ...(attribution
+          ? [{tools: {}, notes: attributionNotes} as ToolProvider]
+          : []),
+        UNATTENDED,
+      );
     }
 
     return mergeProviders(
       harness,
+      ...(attribution
+        ? [{tools: {}, notes: attributionNotes} as ToolProvider]
+        : []),
       ...(follows ? [follows.guidance] : []),
       store.thread(threadId)?.unattended ? UNATTENDED : askUserTools(),
       botGuidance(

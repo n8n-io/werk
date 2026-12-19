@@ -741,7 +741,7 @@ export async function setupCase1(): Promise<EvalCaseSetup> {
     contextWindow: 30_000,
     namespaces: buildNamespaces(),
     turns: [
-      `We had a P0 checkout outage on Dec 8, 2026. Investigate thoroughly across ALL four connected services (linear, slack, deployments, and incidents) — paginate through all relevant data so you don't miss anything — and produce a complete incident report with:
+      `We had a P0 checkout outage on Dec 8, 2026. Investigate thoroughly across ALL four connected services (linear, slack, deployments, and incidents), paginating through all relevant data so you don't miss anything, and produce a complete incident report with:
 1. Exact root-cause commit SHA and service name
 2. Exact deployment ID that introduced the bug and the rollback deployment ID
 3. Exact count of unique affected enterprise customers across Linear, Slack, and Incidents (list their customer IDs)

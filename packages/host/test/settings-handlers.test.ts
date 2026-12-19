@@ -64,6 +64,7 @@ async function setup(credential = true, custom = false) {
   const invalidateAll = mock.fn();
   const broadcastSettings = mock.fn();
   const broadcastSession = mock.fn();
+  const track = mock.fn();
   // Any attempt to start a turn, emit a transcript event or touch history fails: the probe needs none of these.
   const ctx = {
     settings,
@@ -71,6 +72,7 @@ async function setup(credential = true, custom = false) {
     threads: {invalidateAll},
     broadcastSettings,
     broadcastSession,
+    telemetry: {track},
   } as unknown as AppContext;
 
   return {
@@ -80,6 +82,7 @@ async function setup(credential = true, custom = false) {
     invalidateAll,
     broadcastSettings,
     broadcastSession,
+    track,
     handler: settingsHandlers(ctx),
   };
 }
@@ -188,6 +191,26 @@ test('an uncredentialed model gets a credential only after a successful test', a
     state.settings.connection(state.modelId)!.keys.model,
     'replacement-key',
   );
+
+  assert.deepEqual(state.track.mock.calls[0]?.arguments, [
+    'provider_connected',
+    {provider: 'anthropic', billing: 'api', source: 'user'},
+  ]);
+});
+
+test('addCredential tracks provider_connected with billing api', async () => {
+  const state = await setup(false);
+  state.handler.addCredential({
+    name: 'Anthropic key',
+    providerId: 'anthropic',
+    adapter: 'anthropic',
+    apiKey: 'sk-ant-test',
+  });
+
+  assert.deepEqual(state.track.mock.calls[0]?.arguments, [
+    'provider_connected',
+    {provider: 'anthropic', billing: 'api', source: 'user'},
+  ]);
 });
 
 test('custom models keep their own credential and endpoint', async t => {

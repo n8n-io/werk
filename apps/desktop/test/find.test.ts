@@ -81,6 +81,15 @@ test('the bar shrinks to a narrow tab and never leaves the window', () => {
   assert.equal(b.x, 0);
 });
 
+test('the bar scales its bounds with the window zoom factor', () => {
+  assert.deepEqual(findBarBounds({width: 1280, height: 800}, null, 0.8), {
+    x: Math.round(1280 - FIND_VIEW.width * 0.8 - 8 * 0.8),
+    y: Math.round(40 * 0.8),
+    width: Math.round(FIND_VIEW.width * 0.8),
+    height: Math.round(FIND_VIEW.height * 0.8),
+  });
+});
+
 const key = (
   k: string,
   mods: Partial<KeyboardEvent> = {},

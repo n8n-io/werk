@@ -21,6 +21,7 @@ import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
 import type {ThreadMeta} from './stores/workspace/types';
+import {autoSmallModelConfig} from './thread-model';
 import {chooseModel, type ModelRequest} from './threads/thread-defaults';
 
 /** The agent can't run because of the project, so the fix lives on the project page rather than in settings. */
@@ -85,7 +86,15 @@ export function resolveRuntime(
   const thread = threadId ? store.thread(threadId) : undefined;
   const config = settings.modelFor(thread?.modelId);
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
-  const {config: connected, keys, env} = settings.connection(config.id)!;
+  const connection = settings.connection(config.id);
+
+  if (!connection) {
+    throw new Error(
+      `The model "${config.name}" is not available on this device. Reconnect your subscription or pick another model in Settings.`,
+    );
+  }
+
+  const {config: connected, keys, env} = connection;
   const effort = threadEffort(connected, thread?.effort);
   const fast = threadFast(connected, thread?.fast);
   // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
@@ -126,7 +135,7 @@ export function resolveRuntime(
 }
 
 /** A thread's own effort when its model offers it (a bot's conversation keeps one), else the model's setting. */
-function threadEffort(
+export function threadEffort(
   config: ModelConfig,
   own: string | undefined,
 ): string | null {
@@ -232,12 +241,34 @@ export function resolveMemoryModel(
   settings: Pick<
     SettingsStore,
     'observerModel' | 'smallModel' | 'models' | 'connection'
-  >,
+  > & {
+    subscriptionModelIds?: SettingsStore['subscriptionModelIds'];
+  },
   catalog: Catalog,
   thread: {config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv},
   tags: UsageTags,
 ): MemoryModel | undefined {
-  return resolveHarnessMemoryModel(settings, catalog, thread, tags);
+  const choices = settings.subscriptionModelIds
+    ? {
+        observerModel: settings.observerModel,
+        smallModel: settings.smallModel,
+        models: settings.models,
+        connection: (id: string) => settings.connection(id),
+        smallModelFor: (conn: {config: ModelConfig; keys?: ModelKeys}) =>
+          autoSmallModelConfig(
+            {
+              settings: settings as Pick<
+                SettingsStore,
+                'models' | 'subscriptionModelIds'
+              >,
+              catalog,
+            },
+            {config: conn.config, keys: conn.keys ?? {}},
+          ),
+      }
+    : settings;
+
+  return resolveHarnessMemoryModel(choices, catalog, thread, tags);
 }
 
 /** Inherit the thread's actual window. A different subagent model can have a smaller limit of its own. */
@@ -277,7 +308,17 @@ export function resolveSubagentModel(
     (thread?.subagentEffort ? settings.modelFor(thread.modelId) : undefined);
 
   if (!config) return undefined;
-  const {config: connected, keys, env} = settings.connection(config.id)!;
+  const connection = settings.connection(config.id);
+
+  if (!connection) {
+    console.warn(
+      `Subagents fall back to the thread's model: "${config.name}" is not available on this device.`,
+    );
+
+    return undefined;
+  }
+
+  const {config: connected, keys, env} = connection;
   const effort = threadEffort(connected, thread?.subagentEffort);
 
   try {
@@ -295,6 +336,7 @@ export function resolveSubagentModel(
     return {
       model,
       modelName: config.name,
+      effort,
       providerOptions,
       modelHarness,
       contextWindow: subagentWindow(settings, thread, config),
@@ -340,7 +382,15 @@ export function resolveRequestedSubagentModel(
     request,
   );
 
-  const {config: connected, keys, env} = settings.connection(choice.model.id)!;
+  const connection = settings.connection(choice.model.id);
+
+  if (!connection) {
+    throw new Error(
+      `The model "${choice.model.name}" is not available on this device. Reconnect your subscription or pick another model in Settings.`,
+    );
+  }
+
+  const {config: connected, keys, env} = connection;
   const {model, providerOptions, modelHarness} = resolveModel(
     {...connected, ...(choice.effort && {effort: choice.effort})},
     keys,
@@ -352,6 +402,7 @@ export function resolveRequestedSubagentModel(
   return {
     model,
     modelName: choice.model.name,
+    effort: threadEffort(connected, choice.effort),
     providerOptions,
     modelHarness,
     contextWindow:

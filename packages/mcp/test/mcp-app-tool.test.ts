@@ -334,7 +334,7 @@ test("the catalog is searched without asking, and adding from it proposes the en
 
   assert.match(
     search?.output ?? '',
-    /- linear: Linear — .*\n {2}verified; the user signs in from the card; https:\/\/mcp\.linear\.app\/mcp/,
+    /- linear: Linear - .*\n {2}verified; the user signs in from the card; https:\/\/mcp\.linear\.app\/mcp/,
   );
 
   assert.match(search?.output ?? '', /from_catalog/);

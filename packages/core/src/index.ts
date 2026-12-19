@@ -70,10 +70,39 @@ export {
   findApiKey,
   type ModelConfig,
   type ModelKeys,
+  type ModelSubscription,
+  markSubscriptionModel,
   modelFastMode,
   modelFromSpec,
   modelInputs,
+  SUBSCRIPTION_CAPABILITIES,
+  type SubscriptionCapabilities,
+  subscriptionKindOf,
 } from './intelligence/models/model-config.ts';
+export {
+  type ChatGptOAuth,
+  chatGptOAuthSchema,
+  chatgptRefresh,
+  chatgptSignIn,
+  createChatGptFetch,
+  discoverChatGptSubscriptionModels,
+  parseChatGptOAuth,
+} from './intelligence/models/subscriptions/chatgpt-oauth.ts';
+export {
+  type ClaudeCliAuth,
+  ClaudeCliError,
+  type ClaudePickerModel,
+  claudeChildEnv,
+  claudeCliAuthSchema,
+  claudeCliRefresh,
+  claudeInvocation,
+  claudePickerModels,
+  claudeSignIn,
+  createClaudeCodeFetch,
+  discoverClaudeSubscriptionModels,
+  parseClaudeCliAuth,
+  resolveClaudeCli,
+} from './intelligence/models/subscriptions/claude-cli.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
   cleanCommitMessage,
@@ -201,6 +230,14 @@ export {
   trackedCall,
 } from './intelligence/memory/index.ts';
 export {type Middleware, tokenBudget} from './control/loop/middleware.ts';
+export {
+  appendCommitTrailers,
+  assistedByTrailer,
+  coAuthoredByTrailer,
+  COMMIT_ATTRIBUTION_EMAIL,
+  CommitAttributionTracker,
+  formatAttributionLabel,
+} from './intelligence/context/commit-attribution.ts';
 export {Session, type SessionOptions} from './control/loop/session.ts';
 export {REVIEW_PROFILE} from './control/review-profile.ts';
 export type {AgentRole} from './intelligence/context/system-prompt.ts';

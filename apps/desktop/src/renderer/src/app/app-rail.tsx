@@ -66,6 +66,7 @@ import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 import {notify} from '@/lib/notify';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {useRailScratchpad} from '@/lib/rail-scratchpad';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {RailAccountButton} from './rail-account';
@@ -201,7 +202,6 @@ const Rail = memo(function Rail({
 
   const byId = new Map(projects.map(p => [p.id, p]));
   const fileManager = host.platform === 'darwin' ? 'Finder' : 'file manager';
-  const modKey = host.platform === 'darwin' ? '⌘' : 'Ctrl+';
 
   return (
     <ContextMenu>
@@ -263,7 +263,11 @@ const Rail = memo(function Rail({
             {sort.order.map((id, index) => {
               const p = byId.get(id);
               if (!p) return null;
-              const shortcut = index < 9 ? `${modKey}${index + 1}` : undefined;
+              const shortcut =
+                index < 9
+                  ? shortcutHint('pick-workspace', String(index + 1))
+                  : undefined;
+
               const threads = threadsByProject.get(id) ?? [];
               const threadIds = threads.map(t => t.id);
               const need = sideNeed(threads);
@@ -281,12 +285,9 @@ const Rail = memo(function Rail({
                     if (e.button === 0) sort.onPointerDown(id, e);
                   }}
                   onKeyDown={e => {
-                    if (!e.altKey || !e.shiftKey) return;
-
-                    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
-                    }
+                    if (!isShortcut('reorder-item', e)) return;
+                    e.preventDefault();
+                    sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
                   }}
                 >
                   {active && !showNames && <ActiveBar />}

@@ -994,7 +994,7 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
   const session = new Session({
     model: new MockLanguageModelV4({
       doStream: [
-        // Step 1: mixed batch — read_file should run, git commit should be soft-blocked once
+        // Step 1: mixed batch - read_file should run, git commit should be soft-blocked once
         toolCallReply([
           {id: 'c1', name: 'read_file', input: {path: 'note.txt'}},
           {
@@ -1003,7 +1003,7 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
             input: {command: 'git commit -m "test"'},
           },
         ]),
-        // Step 2: retry the same git commit — now rule is in `told`, so it executes normally (no second block)
+        // Step 2: retry the same git commit - now rule is in `told`, so it executes normally (no second block)
         toolCallReply([
           {
             id: 'c3',

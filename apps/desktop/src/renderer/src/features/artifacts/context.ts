@@ -39,6 +39,8 @@ export interface ArtifactsContextValue {
   openFile?: (path: string, split?: Edge) => void;
   /** Opens a run_command call's output full size in its own tab (or in a new split pane); absent hides Open in tab. */
   openCommand?: (callId: string, command: string, split?: Edge) => void;
+  /** Opens a web page in a browser tab of the thread (or in a new split pane); absent hides Open in browser. */
+  openUrl?: (url: string, split?: Edge) => void;
 }
 
 export const ArtifactsContext = createContext<ArtifactsContextValue>({

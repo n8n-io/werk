@@ -33,6 +33,7 @@ import {cn} from '@/lib/utils';
 
 /** Popular apps surfaced first when the user hasn't typed a search query. */
 const FEATURED_ORDER = [
+  'n8n',
   'linear',
   'notion',
   'slack',
@@ -43,7 +44,6 @@ const FEATURED_ORDER = [
   'google-drive',
   'google-docs',
   'google-sheets',
-  'n8n',
   'atlassian',
   'figma',
   'sentry',
@@ -585,7 +585,7 @@ export function ToolsStep({
             }}
             className="mt-2.5 space-y-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3 sm:ml-10"
           >
-            {missingSecrets.map(secret => (
+            {missingSecrets.map((secret, i) => (
               <div key={secret.name}>
                 <div className="flex items-center justify-between text-[11px]">
                   <label
@@ -601,15 +601,15 @@ export function ToolsStep({
                       rel="noreferrer"
                       className="inline-flex items-center gap-0.5 text-muted-soft hover:text-ink"
                     >
-                      Get token
+                      {secret.kind === 'url' ? 'Docs' : 'Get token'}
                       <ExternalLinkIcon className="size-2.5" />
                     </a>
                   )}
                 </div>
                 <input
                   id={`onboarding-secret-${secret.name}`}
-                  autoFocus
-                  type="password"
+                  autoFocus={i === 0}
+                  type={secret.kind === 'url' ? 'url' : 'password'}
                   value={secretValues[secret.name] ?? ''}
                   onChange={e =>
                     setSecretValues(prev => ({
@@ -617,7 +617,7 @@ export function ToolsStep({
                       [secret.name]: e.target.value,
                     }))
                   }
-                  placeholder="Paste token…"
+                  placeholder={secret.placeholder ?? 'Paste token…'}
                   className="mt-1 h-8 w-full rounded-md border border-hairline bg-surface px-2.5 font-mono text-[12px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none"
                 />
               </div>

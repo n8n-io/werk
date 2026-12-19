@@ -1,4 +1,5 @@
 import {API_ROUTES} from '../constants/index.ts';
+import {type HostErrorInfo, rebuildHostError} from './errors.ts';
 import {
   API_VERSION_HEADER,
   decodeWire,
@@ -55,6 +56,7 @@ interface CallEnvelope {
   ok?: boolean;
   value?: unknown;
   error?: string;
+  errorInfo?: HostErrorInfo;
 }
 
 function authHeaders(token?: string): Record<string, string> {
@@ -118,7 +120,7 @@ export async function callRemoteHost<T = unknown>(
   }
 
   if (body.ok === false) {
-    throw new Error(body.error ?? 'The call failed.');
+    throw rebuildHostError(body.error ?? 'The call failed.', body.errorInfo);
   }
 
   // Support envelopes with `ok: true`; if a server omits `ok` on 200, treat `value` as the payload.

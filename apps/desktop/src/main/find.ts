@@ -275,8 +275,13 @@ export class AppFind {
     const win = this.host;
     if (!bar || !win || win.isDestroyed()) return;
     const [width = 0, height = 0] = win.getContentSize();
+    const zoom = win.webContents.isDestroyed()
+      ? 1
+      : win.webContents.getZoomFactor();
+
+    if (!bar.webContents.isDestroyed()) bar.webContents.setZoomFactor(zoom);
     const tab = this.target ? this.browser.boundsOf(this.target) : null;
-    bar.setBounds(findBarBounds({width, height}, tab));
+    bar.setBounds(findBarBounds({width, height}, tab, zoom));
     // Views added since (a browser tab's page, its agent veil) would sit above it.
     win.contentView.addChildView(bar);
   }

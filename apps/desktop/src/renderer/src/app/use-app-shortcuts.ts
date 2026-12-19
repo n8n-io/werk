@@ -3,16 +3,16 @@ import {useEffect, useRef, useState} from 'react';
 
 import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import type {PaletteHandle} from '@/features/command-palette/command-palette';
-import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {useLatest} from '@/lib/hooks';
+import {IS_MAC} from '@/lib/platform';
+import {type ShortcutId, isShortcut} from '@/lib/shortcuts';
 import {
   captureWindowShortcut,
   isShortcutsCaptureActive,
 } from '@/lib/shortcuts-capture';
 
+import {tabSwitch} from '../../../shared/shortcuts';
 import {type PanelShortcut, panelShortcut} from './panel-shortcut';
-import {isSettingsShortcut} from './settings-shortcut';
-import {tabShortcut} from './tab-shortcut';
 
 interface Options {
   local: LocalApi | undefined;
@@ -37,8 +37,6 @@ interface Options {
   /** Cmd+1 to Cmd+9: that 1-based workspace in the rail. */
   onPickWorkspace(index: number): void;
 }
-
-const isMac = () => navigator.platform.startsWith('Mac');
 
 /** Listens on the window in the capture phase, so a focused terminal doesn't take the key first. */
 function useCaptureKey(onKey: (e: KeyboardEvent) => void, enabled = true) {
@@ -83,7 +81,7 @@ export function useAppShortcuts({
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. The shell never sees it.
   useCaptureKey(e => {
-    if (!e.ctrlKey || e.metaKey || e.altKey || e.code !== 'Backquote') return;
+    if (!isShortcut('toggle-terminal', e)) return;
     e.preventDefault();
     e.stopPropagation();
     onToggleTerminal();
@@ -136,7 +134,7 @@ export function useAppShortcuts({
   );
 
   useCaptureKey(e => {
-    if (!isSettingsShortcut(e, isMac())) return;
+    if (!isShortcut('settings', e)) return;
     e.preventDefault();
     e.stopPropagation();
     palette.current?.close();
@@ -146,29 +144,19 @@ export function useAppShortcuts({
 
   useCaptureKey(e => {
     if (local) return;
-    if (e.shiftKey) return;
-    const altOnly = e.altKey && !e.metaKey && !e.ctrlKey;
-    const modOnly = isMac()
-      ? e.metaKey && !e.ctrlKey && !e.altKey
-      : e.ctrlKey && !e.metaKey && !e.altKey;
+    const webKeys: [ShortcutId, {current: () => void}][] = [
+      ['close-tab', closeKey],
+      ['new-thread', newKey],
+      ['new-tab', newTabKey],
+    ];
 
-    if (!altOnly && !modOnly) return;
+    const action = webKeys.find(([id]) => isShortcut(id, e))?.[1];
+    if (!action) return;
     // In a terminal, Alt+W/N/T may be shell bindings; only take them outside xterm.
-    if (altOnly && (e.target as Element | null)?.closest?.('.xterm')) return;
-
-    if (e.code === 'KeyW') {
-      e.preventDefault();
-      e.stopPropagation();
-      closeKey.current();
-    } else if (e.code === 'KeyN') {
-      e.preventDefault();
-      e.stopPropagation();
-      newKey.current();
-    } else if (e.code === 'KeyT') {
-      e.preventDefault();
-      e.stopPropagation();
-      newTabKey.current();
-    }
+    if (e.altKey && (e.target as Element | null)?.closest?.('.xterm')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    action.current();
   }, !local);
 
   // Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+[ / ] switch tabs; Cmd+1…9 switches workspaces in the rail (Slack /
@@ -186,7 +174,7 @@ export function useAppShortcuts({
   );
 
   useCaptureKey(e => {
-    const action = tabShortcut(e, isMac());
+    const action = tabSwitch(e, {mac: IS_MAC, local: false});
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
@@ -198,8 +186,7 @@ export function useAppShortcuts({
 
   // Cmd+K (Ctrl+K elsewhere) opens the command palette.
   useCaptureKey(e => {
-    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+    if (!isShortcut('palette', e)) return;
     // In a terminal, Cmd+K clears the screen (and Ctrl+K kills to end of line).
     if ((e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();
@@ -209,26 +196,27 @@ export function useAppShortcuts({
 
   // Cmd+D (split right) and Cmd+Shift+D (split down), as in iTerm: opens the new-artefact page in a split pane.
   useCaptureKey(e => {
-    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || e.altKey || e.code !== 'KeyD') return;
+    let edge: 'right' | 'bottom' | null = null;
+    if (isShortcut('split-right', e)) edge = 'right';
+    else if (isShortcut('split-down', e)) edge = 'bottom';
+    if (!edge) return;
     // On non-Mac, Ctrl+D in a terminal sends EOF to the shell.
     if (
-      !isMac() &&
-      !e.shiftKey &&
+      !IS_MAC &&
+      edge === 'right' &&
       (e.target as Element | null)?.closest?.('.xterm')
     )
       return;
     e.preventDefault();
     e.stopPropagation();
-    onSplitKey(e.shiftKey ? 'bottom' : 'right');
+    onSplitKey(edge);
   });
 
   // Cmd+E (Ctrl+E elsewhere) opens the palette on every thread, to switch by typing part of a title or place.
   useCaptureKey(e => {
-    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || e.altKey || e.shiftKey || e.code !== 'KeyE') return;
+    if (!isShortcut('switch-thread', e)) return;
     // A terminal's Ctrl+E is the shell's (end of line).
-    if (!isMac() && (e.target as Element | null)?.closest?.('.xterm')) return;
+    if (!IS_MAC && (e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();
     e.stopPropagation();
     setQuickOpen(false);
@@ -237,7 +225,7 @@ export function useAppShortcuts({
 
   // The right panel's keys. Capture phase, like Cmd+K, so a focused control doesn't take them.
   useCaptureKey(e => {
-    const action = panelShortcut(e, isMac());
+    const action = panelShortcut(e, IS_MAC);
     if (!action || !onPanelKey(action)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -245,7 +233,7 @@ export function useAppShortcuts({
 
   // Cmd+P (Ctrl+P elsewhere) opens a file by name, only where the project's files are.
   useCaptureKey(e => {
-    if (!isQuickOpenShortcut(e, isMac())) return;
+    if (!isShortcut('quick-open', e)) return;
     // A terminal's Ctrl+P is the shell's.
     if ((e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();

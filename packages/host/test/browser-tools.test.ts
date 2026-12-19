@@ -140,7 +140,7 @@ test('browser_run returns a compact diff when script returns undefined, and full
     await runTool(tools.browser_open, {url: 'https://example.com/'}),
   );
 
-  assert.match(opened, /Example — https:\/\/example\.com\//);
+  assert.match(opened, /Example - https:\/\/example\.com\//);
   assert.match(opened, /Section A/);
   assert.match(opened, /\[1\] checkbox "Alerts" \(unchecked\)/);
 
@@ -186,7 +186,7 @@ test('browser_run returns a compact diff when script returns undefined, and full
     await runTool(tools.browser_run, {script: 'await page.click(1);'}),
   );
 
-  assert.match(moved, /Next — https:\/\/example\.com\/next/);
+  assert.match(moved, /Next - https:\/\/example\.com\/next/);
   assert.match(moved, /# Next page/);
   assert.doesNotMatch(moved, /Changes since last read:/);
 });

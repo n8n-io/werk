@@ -8,13 +8,13 @@ import {
 } from 'lucide-react';
 
 import {host} from '@/lib/host';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import type {PaletteCommand} from './command-palette';
 
-const IS_MAC = navigator.platform.startsWith('Mac');
-const QUICK_OPEN_KEY = IS_MAC ? '⌘P' : 'Ctrl+P';
-const SEARCH_FILES_KEY = IS_MAC ? '⇧⌘F' : 'Ctrl+Shift+F';
-const SHOW_FILES_KEY = IS_MAC ? '⇧⌘E' : 'Ctrl+Shift+E';
+const QUICK_OPEN_KEY = shortcutHint('quick-open');
+const SEARCH_FILES_KEY = shortcutHint('panel-search');
+const SHOW_FILES_KEY = shortcutHint('panel-files');
 
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 

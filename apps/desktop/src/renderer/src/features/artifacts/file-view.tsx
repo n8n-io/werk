@@ -3,7 +3,10 @@ import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
 import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 import {cn} from 'cn';
 import {
+  Code2Icon,
+  Columns2Icon,
   ExternalLinkIcon,
+  FileTextIcon,
   FolderOpenIcon,
   GitCompareIcon,
   RotateCcwIcon,
@@ -43,15 +46,29 @@ import {
 } from '@/features/changes/lazy-viewers';
 import {LineStat} from '@/features/changes/source-control';
 import {useDiffLayout} from '@/features/changes/use-diff-layout';
+import {deferred} from '@/lib/deferred';
 import {host, local as localApi, previewSrc} from '@/lib/host';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
 import {ArtifactIcon, IconButton} from './parts';
+import {tabDiffKey, tabDiffs} from './tab-diffs';
 import type {FileTab} from './use-file-tabs';
 
-const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
+/** The diff a tab showed last, kept across remounts; none for a tab that isn't a diff. */
+const lastDiff = (key: string | null): FileDiff | null =>
+  key ? (tabDiffs.get(key) ?? null) : null;
 
-type Rendered = 'rendered' | 'source';
+const DocEditor = deferred(
+  () => import('./doc-editor/doc-editor').then(m => m.DocEditor),
+  () => <div className="size-full bg-surface" />,
+);
+
+const isRichMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
+const isMdx = (path: string) => /\.mdx$/i.test(path);
+const isMarkdown = (path: string) => isRichMarkdown(path) || isMdx(path);
+
+type Rendered = 'rendered' | 'split' | 'source';
 
 /** A word in the bar about what just happened, gone after a moment. */
 type Note = 'saved' | 'updated' | null;
@@ -126,7 +143,16 @@ export function FileView({
     getDraft(scope, tab.path)?.created ? blankFile(tab.path) : null,
   );
 
-  const [diff, setDiff] = useState<FileDiff | null>(null);
+  // A diff tab mounted again, e.g. back from another project, shows its last diff at once while it reads it again.
+  const diffKey = tab.diff && at ? tabDiffKey(at, tab.id) : null;
+  const [diffEntry, setDiffEntry] = useState<{
+    key: string | null;
+    diff: FileDiff | null;
+  }>(() => ({key: diffKey, diff: lastDiff(diffKey)}));
+
+  // Only this tab's diff in this checkout: the same tab in another thread has its own.
+  const diff = diffEntry.key === diffKey ? diffEntry.diff : lastDiff(diffKey);
+
   const [error, setError] = useState<string | null>(null);
   const review = reviewMenu?.review;
   const [diffLayout, setDiffLayout] = useDiffLayout();
@@ -143,9 +169,9 @@ export function FileView({
   const draft = useDraft(scope, tab.path);
 
   // Read in effects and callbacks without re-subscribing them on every keystroke.
-  const latest = useRef({file, draft});
+  const latest = useRef({file, draft, diff});
   useLayoutEffect(() => {
-    latest.current = {file, draft};
+    latest.current = {file, draft, diff};
   });
 
   // Counts saves: a read begun before the last save may have seen the file before it, so what it got is dropped.
@@ -166,6 +192,8 @@ export function FileView({
       const current = () => live && saved === saves.current;
 
       if (tab.diff && at) {
+        const key = tabDiffKey(at, tab.id);
+
         host.getFileDiff(at, tab.path, tab.diff, tab.base).then(
           d => {
             if (!current()) return;
@@ -173,21 +201,27 @@ export function FileView({
 
             // A binary file has no lines to show or count: a notice stands in, as for a file that can't be shown.
             if (d.binary) {
-              setDiff(null);
+              tabDiffs.set(key, null);
+              setDiffEntry({key, diff: null});
               setError("Binary file changed; there's no text diff to show.");
 
               return;
             }
 
-            // Keep the previous object when the diff hasn't changed so DiffViewer doesn't tear down and rebuild Monaco.
-            setDiff(prev =>
-              prev &&
-              prev.original === d.original &&
-              prev.modified === d.modified &&
-              prev.additions === d.additions &&
-              prev.deletions === d.deletions
-                ? prev
-                : d,
+            // Keep the shown object when the diff hasn't changed so DiffViewer doesn't tear down and rebuild Monaco.
+            const was = latest.current.diff;
+            const next =
+              was &&
+              was.original === d.original &&
+              was.modified === d.modified &&
+              was.additions === d.additions &&
+              was.deletions === d.deletions
+                ? was
+                : d;
+
+            tabDiffs.set(key, next);
+            setDiffEntry(prev =>
+              prev.key === key && prev.diff === next ? prev : {key, diff: next},
             );
 
             setError(null);
@@ -266,7 +300,7 @@ export function FileView({
 
       return stop;
     },
-    [tab.path, tab.diff, tab.base, at, scope],
+    [tab.id, tab.path, tab.diff, tab.base, at, scope],
   );
 
   // Only reload while this tab is active; hidden tabs stay mounted in ThreadTabDeck so skipping them avoids
@@ -317,6 +351,7 @@ export function FileView({
   const dirty = !!draft && (draft.text !== draft.base || !!draft.created);
   const created = !!draft?.created;
   const conflict = draft?.theirs !== undefined;
+  const richMarkdown = file?.type === 'text' && isRichMarkdown(file.relative);
   const markdown = file?.type === 'text' && isMarkdown(file.relative);
   const markdownBase = useMemo<MarkdownBase | undefined>(
     () =>
@@ -538,6 +573,42 @@ export function FileView({
         </audio>
       </div>
     );
+  } else if (richMarkdown && view === 'rendered' && !comparing) {
+    body = (
+      <DocEditor
+        path={tab.path}
+        value={shown ?? file.text}
+        markdownBase={markdownBase}
+        showOutline
+        autoFocus={focused && created}
+        onChange={edit}
+        onSave={() => void save()}
+      />
+    );
+  } else if (richMarkdown && view === 'split' && !comparing) {
+    body = (
+      <div className="grid size-full grid-cols-2 divide-x divide-hairline-soft">
+        <div className="relative min-w-0 overflow-hidden bg-surface">
+          <DocEditor
+            path={tab.path}
+            value={shown ?? file.text}
+            markdownBase={markdownBase}
+            showOutline={false}
+            onChange={edit}
+            onSave={() => void save()}
+          />
+        </div>
+        <div className="relative min-w-0 overflow-hidden bg-surface">
+          <FileEditor
+            path={file.relative}
+            value={shown ?? file.text}
+            onChange={edit}
+            onSave={() => void save()}
+            flash={flash}
+          />
+        </div>
+      </div>
+    );
   } else if (markdown && view === 'rendered' && !comparing) {
     body = (
       <div className="size-full overflow-y-auto">
@@ -585,10 +656,10 @@ export function FileView({
         e.preventDefault();
         onBack();
       }}
-      className="absolute inset-0 flex flex-col bg-surface-soft outline-none"
+      className="absolute inset-0 flex flex-col bg-surface outline-none"
     >
       {/* The tab names the file and closes it; this bar says where it lives and what can be done with it. */}
-      <div className="flex h-11 shrink-0 items-center gap-3 px-4">
+      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline-soft px-4">
         <span
           className="min-w-0 truncate type-small text-muted-ink"
           title={file ? `${file.folder}/${file.relative}` : undefined}
@@ -625,13 +696,24 @@ export function FileView({
             {note === 'saved' ? 'Saved' : 'Updated by the agent'}
           </span>
         )}
-        {markdown && !comparing && (
+        {richMarkdown && !comparing && (
+          <Segmented
+            options={[
+              {value: 'rendered', label: 'Document', icon: FileTextIcon},
+              {value: 'split', label: 'Split', icon: Columns2Icon},
+              {value: 'source', label: 'Source', icon: Code2Icon},
+            ]}
+            value={view}
+            onChange={setView}
+          />
+        )}
+        {markdown && !richMarkdown && !comparing && (
           <Segmented
             options={[
               {value: 'rendered', label: 'Preview'},
               {value: 'source', label: 'Source'},
             ]}
-            value={view}
+            value={view === 'split' ? 'rendered' : view}
             onChange={setView}
           />
         )}
@@ -646,7 +728,9 @@ export function FileView({
             )}
             <Button size="sm" disabled={busy} onClick={() => void save()}>
               Save
-              <span className="font-normal opacity-60">⌘S</span>
+              <span className="font-normal opacity-60">
+                {shortcutHint('save-file')}
+              </span>
             </Button>
           </>
         ) : (
@@ -775,31 +859,39 @@ function Segmented<T extends string>({
   value,
   onChange,
 }: {
-  options: {value: T; label: string}[];
+  options: {value: T; label: string; icon?: typeof FileTextIcon}[];
   value: T;
   onChange: (value: T) => void;
 }) {
   return (
-    <div
-      className="grid shrink-0 rounded-(--radius-sm) bg-surface-card p-0.5"
-      style={{gridTemplateColumns: `repeat(${options.length}, auto)`}}
-    >
-      {options.map(o => (
-        <button
-          key={o.value}
-          type="button"
-          aria-pressed={o.value === value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'cursor-pointer rounded-[calc(var(--radius-sm)-2px)] px-2 type-caption leading-6 transition-colors',
-            o.value === value
-              ? 'bg-surface font-medium text-ink shadow-(--shadow-sm)'
-              : 'text-muted-ink hover:text-ink',
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
+    <div className="inline-flex h-[30px] shrink-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline-soft bg-floor/80 p-0.5">
+      {options.map(o => {
+        const active = o.value === value;
+        const Icon = o.icon;
+
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              'inline-flex h-full cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-control)-3px)] px-2.5 type-caption outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
+              active
+                ? 'bg-selected font-medium text-ink ring-1 ring-inset ring-hairline shadow-(--shadow-card-edge)'
+                : 'text-muted-soft hover:bg-floor-hover hover:text-ink',
+            )}
+          >
+            {Icon && (
+              <Icon
+                size={12.5}
+                className={active ? 'text-ink' : 'text-muted-soft'}
+              />
+            )}
+            {o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

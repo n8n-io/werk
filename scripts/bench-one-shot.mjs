@@ -1,4 +1,4 @@
-// pnpm bench:cli [trials] [micro|cold] — see docs/cli-ci-contract.md.
+// pnpm bench:cli [trials] [micro|cold] - see docs/cli-ci-contract.md.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -355,7 +355,7 @@ try {
 }
 
 function summarize(values) {
-  if (!values.length) return '—';
+  if (!values.length) return '-';
   values.sort((a, b) => a - b);
   const mid = Math.floor(values.length / 2);
   const median =

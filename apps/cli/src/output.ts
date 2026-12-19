@@ -17,6 +17,8 @@ export interface CliResult {
     costEstimated?: boolean;
     knownCostUsd?: number;
     costUsd?: number | null;
+    /** Of the cost, what calls on a subscription plan would have cost at API rates; they aren't charged. */
+    planCostUsd?: number;
   };
   durationMs: number;
   error: string | null;

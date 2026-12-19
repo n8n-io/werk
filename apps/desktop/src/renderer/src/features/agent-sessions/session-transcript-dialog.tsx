@@ -239,7 +239,7 @@ export function SessionTranscriptDialog({
 
           {truncated && (
             <DialogDescription className="text-[11.5px] text-muted-soft">
-              Long session — showing the beginning of the conversation.
+              Long session: showing the beginning of the conversation.
             </DialogDescription>
           )}
         </DialogHeader>

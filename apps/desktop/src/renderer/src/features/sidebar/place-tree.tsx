@@ -35,6 +35,7 @@ import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {type Activity, ActivityLine} from './activity-line';
@@ -283,10 +284,12 @@ export function PlaceTree({
       !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
   );
 
-  // Grouped, the project has worktrees somewhere, so main keeps its header like it does among them.
-  const showMainHeader =
-    group !== undefined ||
-    showMainPlaceHeader(status, worktrees.length, pendingCreating.length);
+  // Show the main checkout header only when git or worktrees exist on this placement; non-git status groups list threads directly.
+  const showMainHeader = showMainPlaceHeader(
+    status,
+    worktrees.length,
+    pendingCreating.length,
+  );
 
   const mainDrafting = ownsMain && shared.draftPlace === pl;
   // Elsewhere the main checkout's row only holds threads linked to the group's issue status; No issue shows the rest.
@@ -848,13 +851,10 @@ export function PlaceTree({
               role="presentation"
               className="relative"
               onKeyDown={e => {
-                if (!canReorder || isRenaming || !e.altKey || !e.shiftKey)
+                if (!canReorder || isRenaming || !isShortcut('reorder-item', e))
                   return;
-
-                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  sort.moveBy(key, e.key === 'ArrowUp' ? -1 : 1);
-                }
+                e.preventDefault();
+                sort.moveBy(key, e.key === 'ArrowUp' ? -1 : 1);
               }}
             >
               {item.kind === 'worktree'

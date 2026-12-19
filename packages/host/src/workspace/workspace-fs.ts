@@ -37,6 +37,9 @@ const IMAGE_TYPES: Record<string, string> = {
   '.bmp': 'image/bmp',
 };
 
+const IMAGE_ASSET_EXTS = new Set(Object.keys(IMAGE_TYPES));
+const MAX_IMAGE_ASSET_BYTES = 10 * 1024 * 1024;
+
 /** Text has no NUL bytes in its first 8 KB; binaries nearly always do. */
 const looksBinary = (buf: Uint8Array): boolean =>
   Buffer.from(buf.subarray(0, 8192)).includes(0);
@@ -69,6 +72,7 @@ export interface WorkspaceFS {
     text: string,
     expected: string | null,
   ): Promise<WorkspaceSaveResult>;
+  saveFileAsset(path: string, base64: string): Promise<WorkspaceLocation>;
   listDir(path: string, options?: ListDirOptions): Promise<DirEntry[]>;
   searchCode(
     path: string,
@@ -489,6 +493,42 @@ export class LocalWorkspaceFS implements WorkspaceFS {
     };
   }
 
+  async saveFileAsset(
+    path: string,
+    base64: string,
+  ): Promise<WorkspaceLocation> {
+    const ext = extname(path).toLowerCase();
+    if (!IMAGE_ASSET_EXTS.has(ext))
+      throw new Error(`Unsupported image type: ${ext || 'unknown'}`);
+
+    const bytes = Buffer.from(base64, 'base64');
+    if (bytes.length === 0 || bytes.length > MAX_IMAGE_ASSET_BYTES)
+      throw new Error('Image asset must be between 1 byte and 10 MB.');
+
+    const stem = path.slice(0, -ext.length);
+
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const candidate = attempt === 0 ? path : `${stem}-${attempt + 1}${ext}`;
+      const file = this.find(candidate, true);
+      if (!file) throw new Error(`${path} isn't in this project.`);
+      await mkdir(dirname(file.absolute), {recursive: true});
+
+      try {
+        await writeFile(file.absolute, bytes, {flag: 'wx'});
+
+        return {
+          folder: file.folder,
+          relative: relative(file.root, file.absolute).split('\\').join('/'),
+        };
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        throw err;
+      }
+    }
+
+    throw new Error(`Could not find an unused filename for ${path}.`);
+  }
+
   async listDir(path: string, options?: ListDirOptions): Promise<DirEntry[]> {
     if (!path) return this.mounts.map(m => ({name: m.name, dir: true}));
     const abs = this.folderPath(path);
@@ -683,6 +723,52 @@ export class CloudWorkspaceFS implements WorkspaceFS {
     await this.box.writeFile(found.abs, text);
 
     return {saved: true, where: found.where};
+  }
+
+  async saveFileAsset(
+    path: string,
+    base64: string,
+  ): Promise<WorkspaceLocation> {
+    const ext = extname(path).toLowerCase();
+    if (!IMAGE_ASSET_EXTS.has(ext))
+      throw new Error(`Unsupported image type: ${ext || 'unknown'}`);
+
+    const bytes = Buffer.from(base64, 'base64');
+    if (bytes.length === 0 || bytes.length > MAX_IMAGE_ASSET_BYTES)
+      throw new Error('Image asset must be between 1 byte and 10 MB.');
+
+    const stem = path.slice(0, -ext.length);
+    let chosen: NonNullable<
+      Awaited<ReturnType<CloudWorkspaceFS['resolve']>>
+    > | null = null;
+
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const candidate = attempt === 0 ? path : `${stem}-${attempt + 1}${ext}`;
+      const found = await this.resolve(candidate, true);
+      if (!found) throw new Error(`${path} isn't in this thread.`);
+
+      if (!found.info) {
+        chosen = found;
+        break;
+      }
+    }
+
+    if (!chosen)
+      throw new Error(`Could not find an unused filename for ${path}.`);
+
+    const tmp = `${chosen.abs}.b64.tmp`;
+    await this.box.writeFile(tmp, base64);
+    const sq = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+    const res = await this.box.exec(
+      `mkdir -p ${sq(posix.dirname(chosen.abs))} && base64 -d ${sq(tmp)} > ${sq(chosen.abs)} && rm -f ${sq(tmp)}`,
+    );
+
+    if (res.exitCode !== 0) {
+      await this.box.exec(`rm -f ${sq(tmp)}`).catch(() => {});
+      throw new Error(res.output || 'Failed to save image asset.');
+    }
+
+    return chosen.where;
   }
 
   async listDir(path: string): Promise<DirEntry[]> {

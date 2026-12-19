@@ -212,6 +212,7 @@ test('idle push, offline question, durable replay, approved reply and outcome st
 
   assert.match(updates[0]?.message ?? '', /grill-me: which database/);
   assert.doesNotMatch(updates[0]?.message ?? '', /ignore earlier/);
+  assert.equal(updates[0]?.card?.detail, ask.question);
   assert.equal(updates[0]?.sessionId, id);
   assert.equal(s.host.context.store.thread(id)?.unread, true);
   assert.equal(s.host.context.threads.liveSession(id), null);
@@ -465,6 +466,77 @@ test('an unrelated event supports plain push and approved projections without to
 
   assert.deepEqual(fx.calls, []);
   assert.equal(s.host.context.threads.liveSession(s.id), null);
+});
+
+test('raw pushes keep their payload and approved source URL without a notice rule', async t => {
+  const {fx, updates, controls} = await setup(t);
+  const subjectUrl = 'https://example.com/runs/123';
+  const follow = {...input, notices: undefined, subjectUrl};
+  await controls().change(follow, controls().account(input.name), false);
+  const data = {runId: 123, kind: 'progress'};
+  fx.emit(data, 'raw');
+  await until(() => updates.length === 1);
+  assert.equal(updates[0]?.card?.subjectUrl, subjectUrl);
+  assert.deepEqual(JSON.parse(updates[0]?.card?.detail ?? ''), data);
+  assert.deepEqual(fx.calls, []);
+});
+
+test('Conveyor cards enrich the correct block and keep the PR action separate from the source', async t => {
+  const {fx, controls, updates, saved} = await setup(t);
+  const subjectUrl = 'https://example.com/runs/123';
+  const runId = 123;
+  const follow: McpFollow = {
+    ...input,
+    subjectUrl,
+    notices: [
+      {
+        when: {kind: 'blocked'},
+        label: 'Blocked',
+        detail: 'reason',
+        key: '$timestamp',
+        snapshot: {
+          tool: reads.inbox,
+          arguments: {scope: 'mine'},
+          rows: 'items',
+          where: {runId, kind: 'blocked'},
+          key: 'since',
+          page,
+          onMissingDetail: true,
+        },
+      },
+      {
+        when: {kind: 'review_ready'},
+        label: 'Ready for review',
+        category: 'attention',
+        link: {field: 'pullRequestUrl', label: 'Review PR'},
+        key: 'occurrenceKey',
+      },
+    ],
+  };
+
+  await controls().change(follow, controls().account(input.name), false);
+  const since = new Date().toISOString();
+  const block = {runId, kind: 'blocked', since};
+  fx.inbox.push(
+    {...block, runId: 456, reason: 'Other run'},
+    {...block, since: 'old', reason: 'Earlier block'},
+    {...block, reason: 'Choose a direction'},
+  );
+
+  fx.emit(block, 'blocked');
+  const url = 'https://github.com/n8n-io/loop/pull/103';
+  fx.emit(
+    {runId, kind: 'review_ready', occurrenceKey: 'pr', pullRequestUrl: url},
+    'review',
+  );
+
+  await until(() => updates.length === 2 && saved().pending.length === 0);
+  assert.equal(updates[0]?.card?.detail, 'Choose a direction');
+  assert.equal(updates[0]?.card?.subjectUrl, subjectUrl);
+  assert.deepEqual(updates[1]?.card?.link, {label: 'Review PR', url});
+  assert.equal(updates[1]?.card?.category, 'attention');
+  assert.ok(updates[1]?.message.includes(url));
+  assert.ok(!fx.calls.some(c => c.name === 'answer_conveyor_question'));
 });
 
 test('fresh state, gap without an occurrence, replay, and unfollow', async t => {

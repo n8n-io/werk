@@ -105,13 +105,33 @@ async function registerModel(
   const cut = wanted.indexOf('/');
   const providerId = wanted.slice(0, cut);
   const modelId = wanted.slice(cut + 1);
-  const found = () =>
-    settings.models.find(
-      m =>
-        m.id === wanted ||
-        (m.modelId === modelId &&
-          (m.providerId === providerId || m.source === 'custom')),
+  const isSubscriptionModel = (id: string) =>
+    id.startsWith('claude-subscription/') ||
+    id.startsWith('chatgpt-subscription/');
+
+  const found = () => {
+    if (credentialId) {
+      // Never reuse or overwrite an existing subscription model when --base-url targets a custom endpoint.
+      return settings.models.find(
+        m =>
+          m.credentialId === credentialId &&
+          (m.id === wanted || m.modelId === modelId),
+      );
+    }
+
+    return (
+      settings.models.find(m => m.id === wanted) ??
+      settings.models.find(
+        m =>
+          !isSubscriptionModel(m.id) &&
+          m.modelId === modelId &&
+          (m.providerId === providerId || m.source === 'custom'),
+      ) ??
+      settings.models.find(
+        m => m.modelId === modelId && m.providerId === providerId,
+      )
     );
+  };
 
   if (!found()) {
     try {
@@ -141,8 +161,12 @@ async function registerModel(
   const added = found();
   if (!added) throw new Error(`Couldn't add the model ${wanted}.`);
 
-  // A model the data folder had, now on this endpoint.
-  if (credentialId && added.credentialId !== credentialId)
+  // A model the data folder had, now on this endpoint (never mutate a subscription model).
+  if (
+    credentialId &&
+    added.credentialId !== credentialId &&
+    !isSubscriptionModel(added.id)
+  )
     await client.invoke('updateModel', added.id, {credentialId});
 
   return added;

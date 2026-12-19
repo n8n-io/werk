@@ -127,7 +127,7 @@ const SAMPLE_CLAUDE_JSONL = [
     message: {
       role: 'assistant',
       usage: {input_tokens: 1800, output_tokens: 90},
-      content: [{type: 'text', text: 'Done — removed the duplicate redirect.'}],
+      content: [{type: 'text', text: 'Done - removed the duplicate redirect.'}],
     },
   }),
 ].join('\n');

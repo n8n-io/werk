@@ -25,6 +25,7 @@ import {
   ScratchpadUpsertEntryInput,
   ScratchpadUpsertPadInput,
   SettingsRequest,
+  SubscriptionProvider,
   AddSkillSourceInput,
   InspectSkillRepoInput,
   type InspectSkillRepoResult,
@@ -281,6 +282,12 @@ export const invokes = {
   removeCredential: returns<AppSettings>()(z.tuple([Id])),
   /** Checks a saved credential against its provider; the result arrives as its `status`. */
   testCredential: returns<AppSettings>()(z.tuple([Id])),
+  /** Signs in with a Claude or ChatGPT subscription and saves (or reconnects) the credential. */
+  signInSubscription: returns<AppSettings>()(
+    z.tuple([SubscriptionProvider, Id.optional()]),
+  ),
+  /** Cancels an in-progress Claude or ChatGPT subscription sign-in. */
+  cancelSubscriptionSignIn: returns()(z.tuple([SubscriptionProvider])),
   /** Discovers the models a gateway credential (such as Bifrost) currently allows. */
   discoverCredentialModels: returns<CatalogProviderSummary['models']>()(
     z.tuple([Id]),
@@ -952,6 +959,19 @@ export const invokes = {
         .string()
         .max(5 * 1024 * 1024)
         .nullable(),
+    ]),
+  ),
+  /**
+   * Writes a binary image asset (base64-encoded) into the open project, e.g. pasted or dropped into a Markdown
+   * document. Creates parent folders and avoids overwriting an existing file by adding a numeric suffix when needed.
+   */
+  saveFileAsset: returns<{path: string; relative: string}>()(
+    z.tuple([
+      z.string().min(1).max(4096),
+      z
+        .string()
+        .min(1)
+        .max(16 * 1024 * 1024),
     ]),
   ),
   /**

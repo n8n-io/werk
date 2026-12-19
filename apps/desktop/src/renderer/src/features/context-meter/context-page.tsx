@@ -64,6 +64,10 @@ const sumOf = (r: Record<string, number>) =>
 
 const callName = (s: StepInfo) => s.calls.join(', ') || 'reply';
 
+/** Says the cost is at API rates when the calls were made on a plan. */
+const planNote = (steps: readonly StepInfo[]) =>
+  steps.some(s => s.cost && s.plan) ? ' at API rates, in your plan' : '';
+
 /** The turn as one of its calls saw it: that call's parts, cache and prompt. */
 function scopeTo(info: TurnInfo, s: StepInfo): TurnInfo {
   return {
@@ -134,7 +138,9 @@ function TurnView({info, context}: {info: TurnInfo; context: ThreadContext}) {
             {info.steps.length === 1 ? 'call' : 'calls'} · {compact(info.read)}{' '}
             read from cache · {compact(info.written)} written ·{' '}
             {compact(info.outTokens)} out
-            {info.steps.some(s => s.cost) ? ` · ${usdCents(info.cost)}` : ''}
+            {info.steps.some(s => s.cost)
+              ? ` · ${usdCents(info.cost)}${planNote(info.steps)}`
+              : ''}
           </p>
         </>
       )}
@@ -227,7 +233,9 @@ function CallChart({
         </div>
         <span className="shrink-0 type-small text-muted-ink tabular-nums">
           {percent(shown.cache.read, Math.max(shown.input, 1))} cached
-          {shown.cost ? ` · ${usdCents(shown.cost.total)}` : ''}
+          {shown.cost
+            ? ` · ${usdCents(shown.cost.total)}${planNote([shown])}`
+            : ''}
         </span>
       </div>
 

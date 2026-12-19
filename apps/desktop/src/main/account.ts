@@ -603,7 +603,7 @@ export class AccountManager {
       }
     }
 
-    // Revoke on the server (best effort — even if unreachable, proceed to sign out locally).
+    // Revoke on the server (best effort; even if unreachable, proceed to sign out locally).
     await fetch(`${active.serverUrl}${API_ROUTES.signOut}`, {
       method: 'POST',
       headers: {authorization: `Bearer ${active.token}`},

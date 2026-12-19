@@ -439,6 +439,24 @@ export function AgentTab({
       </SettingsSection>
 
       <SettingsSection
+        title="Git"
+        hint="How commits created from Loop are attributed."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title="Commit attribution"
+            description="End git commit messages with Co-Authored-By and Assisted-By trailers for the model and subagents that wrote them."
+          >
+            <Switch
+              checked={settings.commitAttribution}
+              aria-label="Commit attribution"
+              onCheckedChange={on => void onSave({commitAttribution: on})}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
         title="Turns"
         hint="How the agent handles each message you send."
       >

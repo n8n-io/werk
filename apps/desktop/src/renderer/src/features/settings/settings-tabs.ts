@@ -51,8 +51,7 @@ export const SETTINGS_TABS = [
     id: 'shortcuts',
     label: 'Shortcuts',
     icon: KeyboardIcon,
-    blurb:
-      'Hover or click a highlighted key — or press a key on your keyboard — to see what it does.',
+    blurb: 'Press any key or click a keycap to filter shortcuts.',
     keywords:
       'keyboard shortcuts hotkeys keybindings keys cmd ctrl palette panel terminal tabs find composer',
   },

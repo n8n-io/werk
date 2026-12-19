@@ -16,6 +16,7 @@ import {
 import {
   type Attachment,
   type CoreEvent,
+  type McpUpdateCard,
   memoryMarks,
   type PermissionRule,
   rulesForProject,
@@ -384,6 +385,7 @@ export class ThreadRegistry {
     key: string,
     message: string,
     valid: () => boolean,
+    card?: McpUpdateCard,
   ): Promise<boolean> {
     const {store} = this.deps;
 
@@ -419,6 +421,7 @@ export class ThreadRegistry {
 
       const event: CoreEvent = {
         type: 'mcp.update',
+        ...(card && {card}),
         sessionId: threadId,
         key,
         message,

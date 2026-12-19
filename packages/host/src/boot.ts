@@ -1,3 +1,6 @@
+import {existsSync, readFileSync} from 'node:fs';
+import {join} from 'node:path';
+
 import type {FeatureFlagId} from '@n8n-loop/protocol';
 import {remoteCloudProvider} from '@n8n-loop/sandbox';
 import {
@@ -177,17 +180,40 @@ function followAccount(
   return watcher;
 }
 
+function isLocallyOptedOut(dataDir: string): boolean {
+  try {
+    if (existsSync(join(dataDir, 'telemetry-disabled'))) return true;
+    const settingsPath = join(dataDir, 'settings.json');
+
+    if (existsSync(settingsPath)) {
+      const parsed = JSON.parse(readFileSync(settingsPath, 'utf8')) as {
+        telemetryEnabled?: unknown;
+      };
+
+      if (parsed.telemetryEnabled === false) return true;
+    }
+  } catch {
+    // Unreadable settings file; fall back to env config.
+  }
+
+  return false;
+}
+
 /** A Node process's telemetry client, configured from the environment (`N8N_LOOP_TELEMETRY`, `DO_NOT_TRACK`…). */
 export function hostTelemetry({
   runtime,
   isProduction,
   appVersion,
+  dataDir,
 }: {
   runtime: TelemetryRuntime;
   isProduction: boolean;
   appVersion?: string;
+  /** When provided, checks `telemetry-disabled` / `settings.json` synchronously before enabling. */
+  dataDir?: string;
 }): TelemetryClient {
   const config = resolveNodeTelemetryConfig({isProduction});
+  const optedOut = dataDir ? isLocallyOptedOut(dataDir) : false;
 
   return createTelemetryClient({
     adapter:
@@ -204,7 +230,6 @@ export function hostTelemetry({
       platform: process.platform,
       arch: process.arch,
     },
-    enabled: config.enabled,
-    aiObservabilityEnabled: config.aiObservabilityEnabled,
+    enabled: config.enabled && !optedOut,
   });
 }
