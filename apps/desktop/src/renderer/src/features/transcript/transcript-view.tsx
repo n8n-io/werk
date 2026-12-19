@@ -784,7 +784,11 @@ export function TranscriptView({
   useEffect(() => {
     const check = () => {
       const target = peekTopicJump(threadId);
-      if (target !== null && segments.length > 0) jumpToTurn(target);
+
+      if (target !== null && segments.length > 0) {
+        if (threadId) clearTopicJump(threadId, target);
+        jumpToTurn(target);
+      }
     };
 
     check();
@@ -837,6 +841,7 @@ export function TranscriptView({
         attempt.omitted === omittedFinishedTurns
       ) {
         jumpLoadAttempt.current = null;
+        clearTopicJump(threadId, targetTurn);
         let cancelled = false;
 
         const raf = requestAnimationFrame(() => {
