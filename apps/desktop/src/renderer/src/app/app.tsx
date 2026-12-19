@@ -1,6 +1,6 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
 import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
 import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   ChangeStage,
@@ -42,6 +42,7 @@ import {
 import {
   botPeers,
   BotRequestsScope,
+  BotsOverviewNav,
   confirmDeleteBot,
   FoldersPanel,
   lastBot,
@@ -163,6 +164,7 @@ import {
   canManageWorktrees,
   canNewWorktree,
   fitSidebarWidth,
+  NEED_DOT,
   requestManageWorktrees,
   requestNewWorktree,
   Sidebar,
@@ -233,6 +235,7 @@ import {
   returnToPlace,
   samePlace,
 } from '@/lib/places';
+import {useRailBots} from '@/lib/rail-bots';
 import {useRailNames} from '@/lib/rail-names';
 import {telemetry} from '@/lib/telemetry';
 import {transcriptLink} from '@/lib/transcript-links';
@@ -336,6 +339,8 @@ export function App() {
   const rail = coverOf(view, 'rail');
   const showSettings = Boolean(rail);
   const todosOn = useFeatureFlag('todos');
+  const showBotsInRail = useRailBots();
+  const showingBots = showBotsInRail && rail?.page === 'bots';
   const showingMemory = rail?.page === 'memory';
   const showingScratchpad = rail?.page === 'scratchpad';
   const scratchpad = useScratchpad(showingScratchpad);
@@ -689,9 +694,44 @@ export function App() {
     [session?.projectId, session?.threadId, placeWorktreeId, placement],
   );
 
-  const column = useSidebarSection(workspace, botProjectIds, draftPlace);
+  const column = useSidebarSection(
+    workspace,
+    botProjectIds,
+    draftPlace,
+    botsView !== null,
+  );
+
+  const activeThreadIsBot = Boolean(
+    workspace?.activeThreadId &&
+    workspace.threads.some(
+      t => t.id === workspace.activeThreadId && botProjectIds.has(t.projectId),
+    ),
+  );
+
   // Every renderer event carries the sidebar view in front, e.g. which one people work from when they send a message.
-  const sidebarView = column.bots
+  useEffect(() => {
+    if (showBotsInRail) return;
+    if (column.bots) column.leaveBots();
+    if (rail?.page === 'bots') dispatch({type: 'uncover', kind: 'rail'});
+  }, [showBotsInRail, column, rail?.page, dispatch]);
+
+  const isBotHubOpen = coverOf(view, 'hub')?.hub.page === 'bot';
+  // Leaving Bots (e.g. via Back, even through Settings → Bots → Back → Back) over a non-bot conversation gives the
+  // column back to the workspace, while keeping it for the Bots overview, bot hub pages, and bot conversations.
+  useEffect(() => {
+    if (
+      workspace !== null &&
+      botsView !== null &&
+      column.bots &&
+      !rail &&
+      !isBotHubOpen &&
+      !activeThreadIsBot
+    ) {
+      column.leaveBots();
+    }
+  }, [workspace, botsView, column, rail, isBotHubOpen, activeThreadIsBot]);
+
+  const sidebarView = (showBotsInRail ? column.bots : activeThreadIsBot)
     ? 'bots'
     : column.section.kind === 'home'
       ? 'recent'
@@ -1489,6 +1529,9 @@ export function App() {
     (l: NavLocation) => {
       const tab = l.view.tab;
       const projectEditor = coverOf(l.view, 'project')?.editor;
+      const railPage = coverOf(l.view, 'rail')?.page;
+
+      if (railPage === 'bots' && !showBotsInRail) return false;
 
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
       // Bots pages don't need theirs: they come back over whatever thread is open. Overview and Board reopen while
@@ -1518,6 +1561,8 @@ export function App() {
       setMemoryView(l.memoryView as MemoryView);
       if (l.todosView) todos.setView(l.todosView as TodosView);
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
+      if (coverOf(l.view, 'rail')?.page === 'bots' && showBotsInRail)
+        column.openBots();
       dispatch({type: 'restore', view: {...l.view, tab}});
 
       if (l.view.page.kind === 'changes' || l.view.under?.kind === 'changes')
@@ -2021,6 +2066,7 @@ export function App() {
 
   const mainKind = ((): MainPageKind => {
     if (showingTodos) return 'todos';
+    if (showingBots) return 'bots';
     if (showingMemory) return 'memory';
     if (showingScratchpad) return 'scratchpad';
     if (showingModPage) return 'mod';
@@ -2149,6 +2195,7 @@ export function App() {
 
   // The bot currently open in the main pane (its conversation or settings), highlighted in the Bots section.
   const pickedBot =
+    showingBots ||
     showingTodos ||
     showingMemory ||
     showSettings ||
@@ -2181,12 +2228,20 @@ export function App() {
         pageId: activeModRailPage.id,
       }
     : rail
-      ? {kind: rail.page === 'todos' && !todosOn ? 'settings' : rail.page}
+      ? {
+          kind:
+            (rail.page === 'todos' && !todosOn) ||
+            (rail.page === 'bots' && !showBotsInRail)
+              ? 'settings'
+              : rail.page,
+        }
       : showingUsage || editingProject !== undefined
         ? {kind: 'none'}
-        : column.section.kind === 'home'
-          ? {kind: 'home'}
-          : {kind: 'project', projectId: column.section.projectId};
+        : showBotsInRail && column.bots
+          ? {kind: 'bots'}
+          : column.section.kind === 'home'
+            ? {kind: 'home'}
+            : {kind: 'project', projectId: column.section.projectId};
 
   const openHub = (next: HubView) => {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
@@ -2216,20 +2271,65 @@ export function App() {
     void host.openThread(bot.threadId);
   };
 
-  // Bots opens on a conversation: the one open, else the last one, else a new bot. Nothing until the bots are read.
+  const openBotsOverview = () => {
+    if (!showBotsInRail) return;
+    column.openBots();
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'bots'}});
+  };
+
+  // Bots opens on the overview when Bots is in the rail; otherwise on a conversation or a new bot.
   const openBots = () => {
+    if (showBotsInRail) {
+      openBotsOverview();
+
+      return;
+    }
+
     if (!botsView) return;
     const bot = openBotOf ?? lastBot(botsView);
     if (bot) openBot(bot);
     else openHub({page: 'bot', id: null});
   };
 
-  // Leaving a bot's settings, or a new bot's, lands on a conversation; with no bot left, on what was under the page.
+  const openBotFromRail = (bot: Bot) => {
+    column.openBots();
+    // Only uncover synchronously when already on that thread; otherwise thread-shown clears covers cleanly for history.
+    if (bot.threadId === session?.threadId)
+      dispatch({type: 'uncover', kind: 'rail'});
+    openBot(bot);
+  };
+
+  const openNewBotFromRail = (draft?: BotInput) => {
+    column.openBots();
+    dispatch({type: 'uncover', kind: 'rail'});
+    openHub({page: 'bot', id: null, draft});
+  };
+
+  const openEditBotFromRail = (bot: Bot) => {
+    column.openBots();
+    dispatch({type: 'uncover', kind: 'rail'});
+    openHub({page: 'bot', id: bot.id});
+  };
+
+  const toggleBotMute = (bot: Bot) => {
+    void host
+      .muteBot(bot.id, !bot.muted)
+      .catch((err: unknown) => console.error(err));
+  };
+
+  const deleteBot = (bot: Bot) => {
+    confirmDeleteBot(bot, () => {
+      if (bot.id === pickedBot?.id) leaveBotPage(bot.id);
+    });
+  };
+
+  // Leaving a bot's settings, or a new bot's, lands on a conversation; with no bot left, on the Bots overview or what was under the page.
   const leaveBotPage = (gone?: string) => {
     const bot =
       openBotOf && openBotOf.id !== gone ? openBotOf : lastBot(botsView, gone);
 
     if (bot) openBot(bot);
+    else if (showBotsInRail && column.bots) openBotsOverview();
     else dispatch({type: 'uncover', kind: 'hub'});
   };
 
@@ -2272,21 +2372,103 @@ export function App() {
       : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
         'You');
 
-  const railNav = showingScratchpad
-    ? {
-        title: 'Scratchpad',
-        label: scratchpad.selectedPad.title,
-        content: <ScratchpadNav data={scratchpad} />,
-      }
-    : showingMemory
-      ? {
-          title: 'Memory',
-          label: memoryLabel,
-          content: (
-            <MemoryNav data={memory} view={memoryView} onView={setMemoryView} />
-          ),
+  const botsRailNeed = showBotsInRail
+    ? (() => {
+        const bots = botsView?.bots ?? [];
+        const byId = new Map(botThreads.map(th => [th.id, th]));
+        let waiting = 0;
+        let working = 0;
+        let failed = 0;
+        let interrupted = 0;
+        let unread = 0;
+
+        for (const b of bots) {
+          const w = botWaitingMap.get(b.id);
+          const t = byId.get(b.threadId);
+          if (w?.directWaiting || t?.status === 'waiting') waiting++;
+          else if (t?.status === 'running') working++;
+          else if (t?.failed) failed++;
+          else if (t?.interrupted) interrupted++;
+          else if (t?.unread) unread++;
         }
-      : null;
+
+        if (waiting > 0)
+          return {
+            dot: NEED_DOT.waiting,
+            text: `${waiting} need${waiting === 1 ? 's' : ''} input`,
+          };
+        if (working > 0)
+          return {
+            dot: NEED_DOT.running,
+            text: `${working} working`,
+          };
+        if (failed > 0)
+          return {
+            dot: NEED_DOT.failed,
+            text: `${failed} failed`,
+          };
+        if (interrupted > 0)
+          return {
+            dot: NEED_DOT.interrupted,
+            text: `${interrupted} interrupted`,
+          };
+        if (unread > 0)
+          return {
+            dot: NEED_DOT.unread,
+            text: `${unread} unread`,
+          };
+
+        return null;
+      })()
+    : null;
+
+  const inBotsSection =
+    showBotsInRail &&
+    (showingBots ||
+      (editingProject === undefined && !showingUsage && !rail && column.bots));
+
+  const railNav = inBotsSection
+    ? {
+        title: 'Bots',
+        label: showingBots ? 'Overview' : (pickedBot?.name ?? 'Bots'),
+        back: false,
+        content: (
+          <BotsOverviewNav
+            botsView={botsView}
+            threads={botThreads}
+            maxDepth={settings.botTeamMaxDepth}
+            waitingMap={botWaitingMap}
+            overviewActive={showingBots}
+            selectedBotId={showingBots ? null : (pickedBot?.id ?? null)}
+            onSelectOverview={openBotsOverview}
+            onSelectBot={openBotFromRail}
+            onNewBot={openNewBotFromRail}
+            onBotSettings={openEditBotFromRail}
+            onToggleBotMute={toggleBotMute}
+            onDeleteBot={deleteBot}
+            onRunBotRoutine={runRoutineNow}
+          />
+        ),
+      }
+    : showingScratchpad
+      ? {
+          title: 'Scratchpad',
+          label: scratchpad.selectedPad.title,
+          content: <ScratchpadNav data={scratchpad} />,
+        }
+      : showingMemory
+        ? {
+            title: 'Memory',
+            label: memoryLabel,
+            content: (
+              <MemoryNav
+                data={memory}
+                view={memoryView}
+                onView={setMemoryView}
+              />
+            ),
+          }
+        : null;
 
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
@@ -3935,7 +4117,14 @@ export function App() {
                   onMemoryView={setMemoryView}
                   usage={usage}
                   bots={botsView}
+                  botThreads={botThreads}
                   botWaitingMap={botWaitingMap}
+                  onSelectBot={openBotFromRail}
+                  onNewBot={openNewBotFromRail}
+                  onEditBot={openEditBotFromRail}
+                  onToggleBotMute={toggleBotMute}
+                  onDeleteBot={deleteBot}
+                  onRunBotRoutine={runRoutineNow}
                   queued={queued}
                   hub={hubPage}
                   mcpIcons={mcpIcons}
@@ -4166,7 +4355,7 @@ export function App() {
                   setSettingsProvider(null);
                   setSettingsTab(t);
                 }}
-                railNav={railNav}
+                railNav={rail ? railNav : null}
                 showingUsage={showingUsage}
                 editingProject={editingProject}
                 projectTab={projectTab}
@@ -4304,6 +4493,7 @@ export function App() {
                       setSettingsTab(tab);
                     }}
                     todos={showingTodos ? todosLabel : null}
+                    bots={showingBots ? 'Overview' : null}
                     memory={showingMemory ? memoryLabel : null}
                     scratchpad={
                       showingScratchpad ? scratchpad.selectedPad.title : null
@@ -4336,12 +4526,18 @@ export function App() {
                             name: editing.name,
                             onOpen: () => openBot(editing),
                           },
-                          onSection: () => leaveBotPage(),
+                          onSection: () =>
+                            showBotsInRail && column.bots
+                              ? openBotsOverview()
+                              : leaveBotPage(),
                         };
                       })()
                     }
                     // A bot's conversation names Bots rather than its hidden place.
                     bot={Boolean(openBotOf)}
+                    onBotsOverview={
+                      showBotsInRail ? openBotsOverview : undefined
+                    }
                     projectTab={editingProject ? projectTab : null}
                     creatingProject={editingProject === null}
                     overview={overviewOpen && !front}
@@ -4407,9 +4603,11 @@ export function App() {
                     projects={listedWorkspace.projects}
                     threadsByProject={threadsByProject}
                     threadsTruncated={workspace.threadsTruncated}
+                    botsNeed={showBotsInRail ? botsRailNeed : null}
                     todosPending={todos.needsCount}
                     memorySuggestions={memory.pending.length}
                     creatingProject={editingProject === null}
+                    onBots={openBotsOverview}
                     onHome={() => {
                       column.openHome();
                       dispatch({type: 'leave'});
@@ -4482,17 +4680,8 @@ export function App() {
                           onBotSettings={bot =>
                             openHub({page: 'bot', id: bot.id})
                           }
-                          onToggleBotMute={bot =>
-                            void host
-                              .muteBot(bot.id, !bot.muted)
-                              .catch((err: unknown) => console.error(err))
-                          }
-                          onDeleteBot={bot =>
-                            confirmDeleteBot(bot, () => {
-                              if (bot.id === pickedBot?.id)
-                                leaveBotPage(bot.id);
-                            })
-                          }
+                          onToggleBotMute={toggleBotMute}
+                          onDeleteBot={deleteBot}
                           onRunBotRoutine={runRoutineNow}
                         />
                       }

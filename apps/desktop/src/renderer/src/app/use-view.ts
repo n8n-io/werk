@@ -24,7 +24,10 @@ export type Cover =
   | {kind: 'hub'; hub: HubView}
   | {kind: 'usage'}
   | {kind: 'project'; editor: ProjectEditor}
-  | {kind: 'rail'; page: 'settings' | 'memory' | 'scratchpad' | 'todos'}
+  | {
+      kind: 'rail';
+      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots';
+    }
   | {kind: 'mod'; modId: string; pageId: string};
 
 /**
@@ -268,7 +271,8 @@ function isCover(v: unknown): v is Cover {
         v.page === 'settings' ||
         v.page === 'memory' ||
         v.page === 'scratchpad' ||
-        v.page === 'todos'
+        v.page === 'todos' ||
+        v.page === 'bots'
       );
     case 'mod':
       return typeof v.modId === 'string' && typeof v.pageId === 'string';

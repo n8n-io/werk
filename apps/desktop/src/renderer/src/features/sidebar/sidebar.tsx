@@ -71,8 +71,8 @@ export function Sidebar({
   onSettingsTab: (tab: SettingsTabId) => void;
   /** Non-null while the Tasks page is open; the sidebar then shows its views and sources. */
   todosNav?: ReactNode;
-  /** Navigation shared with the mobile sheet for Memory and Scratchpad. */
-  railNav?: {title: string; content: ReactNode} | null;
+  /** Navigation shared with the mobile sheet for Bots, Memory and Scratchpad. */
+  railNav?: {title: string; content: ReactNode; back?: boolean} | null;
   /** Leaves the open rail page (Tasks, Memory, Scratchpad, Settings) back to what's under it. */
   onCloseRail?: () => void;
   /** The collapsible, resizable Bots section rendered at the bottom of the sidebar. */
@@ -243,7 +243,7 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title={railNav.title} />
-        {railBack}
+        {railNav.back !== false && railBack}
         <SidebarScroll>{railNav.content}</SidebarScroll>
       </SidebarFrame>
     );

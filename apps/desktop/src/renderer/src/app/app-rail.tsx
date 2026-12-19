@@ -5,7 +5,9 @@ import type {
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
+  BotIcon,
   ClockIcon,
+  MessagesSquareIcon,
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
@@ -66,6 +68,7 @@ import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 import {notify} from '@/lib/notify';
+import {useRailBots} from '@/lib/rail-bots';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {useRailScratchpad} from '@/lib/rail-scratchpad';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
@@ -76,6 +79,7 @@ import {RailAccountButton} from './rail-account';
 /** What the rail marks as current: a place in the app, or the workspace in front. */
 export type RailView =
   | {kind: 'home'}
+  | {kind: 'bots'}
   | {kind: 'project'; projectId: string}
   | {kind: 'todos'}
   | {kind: 'memory'}
@@ -101,12 +105,15 @@ interface AppRailProps {
   threadsByProject: ReadonlyMap<string, ThreadSummary[]>;
   /** True when the workspace thread list is capped, so project-wide actions must query the host. */
   threadsTruncated?: boolean;
+  /** Bots needing input or working, for the Bots button's dot. */
+  botsNeed?: {dot: string; text: string} | null;
   /** Tasks needing attention, for the Tasks button's dot. */
   todosPending?: number;
   /** Memory suggestions waiting for the user, for the Memory button's dot. */
   memorySuggestions: number;
   creatingProject: boolean;
   onHome: () => void;
+  onBots: () => void;
   onProject: (id: string) => void;
   onNewProject: () => void;
   onNewThreadInProject: (project: Project) => void;
@@ -130,6 +137,7 @@ interface AppRailProps {
  */
 export function AppRail(props: AppRailProps): ReactNode {
   const onHome = useStableCallback(props.onHome);
+  const onBots = useStableCallback(props.onBots);
   const onProject = useStableCallback(props.onProject);
   const onNewProject = useStableCallback(props.onNewProject);
   const onNewThreadInProject = useStableCallback(props.onNewThreadInProject);
@@ -149,6 +157,7 @@ export function AppRail(props: AppRailProps): ReactNode {
     <Rail
       {...props}
       onHome={onHome}
+      onBots={onBots}
       onProject={onProject}
       onNewProject={onNewProject}
       onNewThreadInProject={onNewThreadInProject}
@@ -178,9 +187,16 @@ function sameRail(a: AppRailProps, b: AppRailProps): boolean {
 
   return (
     keys.length === Object.keys(b).length &&
-    keys.every(key =>
-      key === 'view' ? viewKey(a.view) === viewKey(b.view) : a[key] === b[key],
-    )
+    keys.every(key => {
+      if (key === 'view') return viewKey(a.view) === viewKey(b.view);
+      if (key === 'botsNeed')
+        return (
+          a.botsNeed?.dot === b.botsNeed?.dot &&
+          a.botsNeed?.text === b.botsNeed?.text
+        );
+
+      return a[key] === b[key];
+    })
   );
 }
 
@@ -189,10 +205,12 @@ const Rail = memo(function Rail({
   projects,
   threadsByProject,
   threadsTruncated = false,
+  botsNeed = null,
   todosPending = 0,
   memorySuggestions,
   creatingProject,
   onHome,
+  onBots,
   onProject,
   onNewProject,
   onNewThreadInProject,
@@ -209,6 +227,7 @@ const Rail = memo(function Rail({
   const share = useBranding() === 'share';
   const {snapshot: modUi} = useModUiContext();
   const showNames = useRailNames();
+  const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
   const toggleNamesLabel = showNames
     ? 'Hide workspace names'
@@ -422,16 +441,36 @@ const Rail = memo(function Rail({
               : 'pb-1',
           )}
         >
+          {showBots && (
+            <div className="relative">
+              {view.kind === 'bots' && !showNames && <ActiveBar />}
+              <RailButton
+                label="Bots"
+                caption="Bots"
+                showLabel={showNames}
+                status={botsNeed?.text}
+                active={view.kind === 'bots'}
+                onClick={onBots}
+                dot={botsNeed?.dot ?? null}
+              >
+                <BotIcon size={iconSize} />
+              </RailButton>
+            </div>
+          )}
           <div className="relative">
             {view.kind === 'home' && !showNames && <ActiveBar />}
             <RailButton
-              label="Recent threads"
-              caption="Recent"
+              label={showBots ? 'Threads' : 'Recent threads'}
+              caption={showBots ? 'Threads' : 'Recent'}
               showLabel={showNames}
               active={view.kind === 'home'}
               onClick={onHome}
             >
-              <ClockIcon size={iconSize} />
+              {showBots ? (
+                <MessagesSquareIcon size={iconSize} />
+              ) : (
+                <ClockIcon size={iconSize} />
+              )}
             </RailButton>
           </div>
           <span

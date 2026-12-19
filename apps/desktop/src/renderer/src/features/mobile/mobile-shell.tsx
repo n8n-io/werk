@@ -1070,11 +1070,17 @@ export function MobileShell({
                   aria-label={
                     railNav.title === 'Memory'
                       ? 'Memory topics'
-                      : 'Scratchpad pads'
+                      : railNav.title === 'Bots'
+                        ? 'Bots navigation'
+                        : 'Scratchpad pads'
                   }
                   className="flex h-9 items-center gap-1 rounded-full bg-floor px-3 text-[12px] font-medium text-ink ring-1 ring-inset ring-hairline-soft"
                 >
-                  {railNav.title === 'Memory' ? 'Topics' : 'Pads'}
+                  {railNav.title === 'Memory'
+                    ? 'Topics'
+                    : railNav.title === 'Bots'
+                      ? 'Bots'
+                      : 'Pads'}
                 </button>
               )}
 

@@ -1,5 +1,10 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
-import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
+import type {
+  Bot,
+  BotInput,
+  BotRoutine,
+  BotsView,
+} from '@n8n-loop/protocol/host-api/bots';
 import type {
   AppSettings,
   Project,
@@ -19,6 +24,7 @@ import {type Artifacts, versionAt} from '@/features/artifacts';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {botLook} from '@/features/bots/bot-look';
 import type {BotWaitingSummary} from '@/features/bots/bot-tree';
+import {BotsOverviewPage} from '@/features/bots/bots-overview-page';
 import {routineBusyReason, runRoutineNow} from '@/features/bots/run-routine';
 import {browserTitle} from '@/features/browser/browser-tabs';
 import {ChangesPage, type ReviewMode} from '@/features/changes';
@@ -72,6 +78,7 @@ const BoardPage = deferred(() =>
 
 /** What the page under the window bar shows, from the view and what the open thread has. */
 export type MainPageKind =
+  | 'bots'
   | 'todos'
   | 'memory'
   | 'scratchpad'
@@ -149,7 +156,14 @@ interface Props {
   scratchpad: ScratchpadState;
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
+  botThreads: readonly ThreadSummary[];
   botWaitingMap: ReadonlyMap<string, BotWaitingSummary>;
+  onSelectBot: (bot: Bot) => void;
+  onNewBot: (draft?: BotInput) => void;
+  onEditBot: (bot: Bot) => void;
+  onToggleBotMute: (bot: Bot) => void;
+  onDeleteBot: (bot: Bot) => void;
+  onRunBotRoutine: (bot: Bot, routine: BotRoutine) => void;
   /** Messages the open thread's running turn hasn't taken yet. */
   queued: QueuedMessage[];
   hub: HubView | null;
@@ -270,6 +284,22 @@ export function MainPage(props: Props): ReactNode {
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
         </McpIconsContext.Provider>
+      );
+
+    case 'bots':
+      return (
+        <BotsOverviewPage
+          botsView={props.bots}
+          threads={props.botThreads}
+          maxDepth={settings.botTeamMaxDepth}
+          waitingMap={props.botWaitingMap}
+          onSelectBot={props.onSelectBot}
+          onNewBot={props.onNewBot}
+          onEditBot={props.onEditBot}
+          onToggleBotMute={props.onToggleBotMute}
+          onDeleteBot={props.onDeleteBot}
+          onRunBotRoutine={props.onRunBotRoutine}
+        />
       );
 
     case 'memory':

@@ -51,8 +51,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
-import {BotFace, moodOf} from '@/features/bots';
+import {BotFace} from '@/features/bots/bot-face';
 import {useBotFolds} from '@/features/bots/bot-folds';
+import {moodOf} from '@/features/bots/bot-palette';
 import {
   type BotDropTarget,
   type BotWaitingSummary,
@@ -399,52 +400,7 @@ export function BotsSection({
     }
   };
 
-  const [folds, toggleFold, setFolded] = useBotFolds();
   const [lockedHeight, setLockedHeight] = useState<number | null>(null);
-  const rows = useMemo(
-    () => flattenBotTree(buildBotTree(bots), folds),
-    [bots, folds],
-  );
-
-  const destinations = useMemo(
-    () =>
-      new Map(
-        bots.map(bot => [bot.id, validMoveTargets(bots, bot.id, maxDepth)]),
-      ),
-    [bots, maxDepth],
-  );
-
-  function move(id: string, index: number, parentId: string | null) {
-    // A menu destination can be inside another collapsed branch.
-    const seen = new Set<string>();
-    let current = parentId;
-
-    while (current && !seen.has(current)) {
-      seen.add(current);
-      setFolded(current, false);
-      current = bots.find(bot => bot.id === current)?.parentId ?? null;
-    }
-
-    void host
-      .moveBot(id, index, parentId)
-      .catch((error: unknown) => console.error(error));
-  }
-
-  const dnd = useBotTreeDnd(bots, rows, move, {
-    maxDepth,
-    onExpand: id => setFolded(id, false),
-    onDragChange: id => {
-      if (id) {
-        const measured = listRef.current?.getBoundingClientRect().height;
-        setLockedHeight(measured ? Math.ceil(measured) : null);
-      } else {
-        setLockedHeight(null);
-      }
-    },
-    scrollContainer: () => listRef.current,
-  });
-
-  const drop = dnd.drag?.drop;
   let collapsedNeed: {dot: string; text: string} | null = null;
 
   if (!open && bots.length > 0) {
@@ -452,8 +408,6 @@ export function BotsSection({
       ? {dot: NEED_DOT.waiting, text: 'A bot needs your input'}
       : sideNeed([...threads]);
   }
-
-  const threadById = new Map(threads.map(t => [t.id, t]));
 
   return (
     <div className="relative shrink-0 border-t border-hairline-soft px-2 pt-1">
@@ -508,202 +462,33 @@ export function BotsSection({
       </SidebarFoldRow>
 
       {open && bots.length > 0 && (
-        <div
-          ref={listRef}
+        <BotTreeList
+          bots={bots}
+          threads={threads}
+          activeBotId={activeBotId}
+          maxDepth={maxDepth}
+          waitingMap={waitingMap}
+          onSelectBot={onSelectBot}
+          onBotSettings={onBotSettings}
+          onToggleBotMute={onToggleBotMute}
+          onDeleteBot={onDeleteBot}
+          onRunBotRoutine={onRunBotRoutine}
+          listRef={listRef}
           style={{
             height: lockedHeight ?? undefined,
             maxHeight: height,
           }}
-          className={cn(
-            'relative flex min-h-[160px] flex-col gap-px overflow-y-auto pb-12 [scrollbar-width:thin]',
-            dnd.drag && 'select-none [&_*]:pointer-events-none',
-          )}
-        >
-          {rows.map(row => {
-            const {bot, depth, hasChildren, collapsed} = row;
-            const target = drop?.targetId === bot.id ? drop : null;
-            const summary = waitingMap.get(bot.id);
-            const waitText = summary && waitingLabel(summary, collapsed);
-            const targets = destinations.get(bot.id);
-            const moveTo = (parentId: string | null) =>
-              move(bot.id, siblingCountOf(bots, parentId, bot.id), parentId);
-
-            const thread = threadById.get(bot.threadId);
-            const active = activeBotId === bot.id;
-            const routines = bot.routines.filter(r => r.prompt.trim());
-            const busyReason = routineBusyReason(bot, thread);
-
-            return (
-              <Fragment key={bot.id}>
-                {target?.kind === 'before' && (
-                  <DropSlot target={target} slotRef={dnd.slotRef} />
-                )}
-                <ContextMenu>
-                  <ContextMenuTrigger
-                    render={
-                      <SidebarRow
-                        active={active}
-                        ref={dnd.ref(bot.id)}
-                        data-bot-id={bot.id}
-                        data-bot-depth={depth}
-                        data-bot-parent-id={row.parentId ?? ''}
-                        data-bot-waiting={waitText ? 'true' : undefined}
-                        style={{paddingLeft: BASE_PAD + depth * INDENT}}
-                        {...dropProps(
-                          target,
-                          dnd.drag?.id === bot.id ||
-                            Boolean(dnd.drag?.descendants.has(bot.id)),
-                        )}
-                      >
-                        {Array.from({length: depth}, (_, level) => (
-                          <span
-                            key={level}
-                            aria-hidden
-                            style={{left: BASE_PAD + level * INDENT + 8}}
-                            className="pointer-events-none absolute inset-y-0 w-px bg-hairline-soft"
-                          />
-                        ))}
-                        {hasChildren ? (
-                          <button
-                            type="button"
-                            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${bot.name} reports`}
-                            aria-expanded={!collapsed}
-                            onClick={() => toggleFold(bot.id)}
-                            className="flex h-full w-4 shrink-0 cursor-pointer items-center justify-center text-muted-ink hover:text-ink"
-                          >
-                            <ChevronRightIcon
-                              size={12}
-                              className={!collapsed ? 'rotate-90' : undefined}
-                            />
-                          </button>
-                        ) : (
-                          <span aria-hidden className="w-4 shrink-0" />
-                        )}
-                        <SidebarRowMain
-                          className="pl-1"
-                          onClick={() => onSelectBot(bot)}
-                          title={
-                            waitText ? `${bot.name} · ${waitText}` : bot.name
-                          }
-                          onPointerDown={e => dnd.onPointerDown(bot.id, e)}
-                          onKeyDown={e => {
-                            if (isShortcut('reorder-item', e)) {
-                              e.preventDefault();
-                              dnd.moveBy(row, e.key === 'ArrowUp' ? -1 : 1);
-                            }
-                          }}
-                        >
-                          <BotFace
-                            face={bot.face}
-                            shape={bot.shape}
-                            size={16}
-                            mood={waitText ? 'waiting' : moodOf(thread)}
-                            seed={bot.id}
-                          />
-                          <SidebarLabel>{bot.name}</SidebarLabel>
-                          {bot.muted && (
-                            <BellOffIcon
-                              size={11}
-                              aria-label="Notifications muted"
-                              className="shrink-0 text-muted-soft"
-                            />
-                          )}
-                          {target?.valid && target.kind === 'into' ? (
-                            <span className="shrink-0 rounded-(--radius-xs) bg-primary/20 px-1.5 py-px text-[10px] font-medium text-attention-ink">
-                              Nest
-                            </span>
-                          ) : waitText ? (
-                            <span
-                              aria-label={waitText}
-                              title={waitText}
-                              className={cn('shrink-0', NEED_DOT.waiting)}
-                            />
-                          ) : (
-                            thread && <ThreadStatusMark thread={thread} />
-                          )}
-                        </SidebarRowMain>
-                        <SidebarRowActions>
-                          <SidebarAction
-                            title="Bot settings"
-                            aria-label={`Settings for ${bot.name}`}
-                            onClick={() => onBotSettings(bot)}
-                          >
-                            <Settings2Icon size={12} />
-                          </SidebarAction>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              render={
-                                <SidebarAction
-                                  title={`${bot.name} actions`}
-                                  aria-label={`Actions for ${bot.name}`}
-                                />
-                              }
-                            >
-                              <MoreIcon size={14} />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              align="end"
-                              sideOffset={6}
-                              className="min-w-48"
-                            >
-                              <BotMenuItems
-                                kind="dropdown"
-                                bot={bot}
-                                routines={routines}
-                                busyReason={busyReason}
-                                targets={targets}
-                                onMoveTo={moveTo}
-                                onRunBotRoutine={onRunBotRoutine}
-                                onToggleBotMute={onToggleBotMute}
-                                onBotSettings={onBotSettings}
-                                onDeleteBot={onDeleteBot}
-                              />
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </SidebarRowActions>
-                      </SidebarRow>
-                    }
-                  />
-                  <ContextMenuContent className="min-w-48">
-                    <BotMenuItems
-                      kind="context"
-                      bot={bot}
-                      routines={routines}
-                      busyReason={busyReason}
-                      targets={targets}
-                      onMoveTo={moveTo}
-                      onRunBotRoutine={onRunBotRoutine}
-                      onToggleBotMute={onToggleBotMute}
-                      onBotSettings={onBotSettings}
-                      onDeleteBot={onDeleteBot}
-                    />
-                  </ContextMenuContent>
-                </ContextMenu>
-                {target?.kind === 'after' && (
-                  <DropSlot target={target} slotRef={dnd.slotRef} />
-                )}
-              </Fragment>
-            );
-          })}
-          {dnd.drag && (
-            <div
-              aria-hidden
-              data-drop-kind={
-                drop?.kind === 'top-level-end' ? 'top-level-end' : undefined
-              }
-              className={cn(
-                'mt-1.5 flex h-8 shrink-0 items-center justify-center rounded-(--radius-sm) border border-dashed text-[11px] font-medium transition-colors',
-                drop?.kind === 'top-level-end'
-                  ? 'border-primary bg-primary/12 text-attention-ink'
-                  : 'border-hairline-soft text-muted-soft/80',
-              )}
-            >
-              Drop here for top level
-            </div>
-          )}
-        </div>
+          className="min-h-[160px] overflow-y-auto pb-12 [scrollbar-width:thin]"
+          onDragChange={id => {
+            if (id) {
+              const measured = listRef.current?.getBoundingClientRect().height;
+              setLockedHeight(measured ? Math.ceil(measured) : null);
+            } else {
+              setLockedHeight(null);
+            }
+          }}
+        />
       )}
-      {dnd.drag && <BotDragGhost drag={dnd.drag} bots={bots} />}
 
       {open && bots.length === 0 && (
         <div className="pt-1 pb-2">
@@ -755,7 +540,291 @@ export function BotsSection({
   );
 }
 
-function BotMenuItems({
+/**
+ * Shared bot tree list used in both the workspace sidebar BotsSection and the Bots rail sidebar,
+ * so rows, folds, drag-and-drop, hover actions, context menus, and status marks are identical.
+ */
+export function BotTreeList({
+  bots,
+  threads,
+  activeBotId,
+  maxDepth,
+  waitingMap,
+  onSelectBot,
+  onBotSettings,
+  onToggleBotMute,
+  onDeleteBot,
+  onRunBotRoutine,
+  listRef: externalRef,
+  style,
+  className,
+  onDragChange,
+}: {
+  bots: readonly Bot[];
+  threads: readonly ThreadSummary[];
+  activeBotId: string | null;
+  maxDepth?: number;
+  waitingMap: ReadonlyMap<string, BotWaitingSummary>;
+  onSelectBot: (bot: Bot) => void;
+  onBotSettings: (bot: Bot) => void;
+  onToggleBotMute: (bot: Bot) => void;
+  onDeleteBot: (bot: Bot) => void;
+  onRunBotRoutine: (bot: Bot, routine: BotRoutine) => void;
+  listRef?: React.RefObject<HTMLDivElement | null>;
+  style?: React.CSSProperties;
+  className?: string;
+  onDragChange?: (id: string | null) => void;
+}) {
+  const internalRef = useRef<HTMLDivElement>(null);
+  const listRef = externalRef ?? internalRef;
+  const [folds, toggleFold, setFolded] = useBotFolds();
+  const rows = useMemo(
+    () => flattenBotTree(buildBotTree(bots), folds),
+    [bots, folds],
+  );
+
+  const destinations = useMemo(
+    () =>
+      new Map(
+        bots.map(bot => [bot.id, validMoveTargets(bots, bot.id, maxDepth)]),
+      ),
+    [bots, maxDepth],
+  );
+
+  function move(id: string, index: number, parentId: string | null) {
+    const seen = new Set<string>();
+    let current = parentId;
+
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      setFolded(current, false);
+      current = bots.find(bot => bot.id === current)?.parentId ?? null;
+    }
+
+    void host
+      .moveBot(id, index, parentId)
+      .catch((error: unknown) => console.error(error));
+  }
+
+  const dnd = useBotTreeDnd(bots, rows, move, {
+    maxDepth,
+    onExpand: id => setFolded(id, false),
+    onDragChange,
+    boundsContainer: () => listRef.current,
+    scrollContainer: () => {
+      let el: HTMLElement | null = listRef.current;
+      while (el && el.scrollHeight <= el.clientHeight) el = el.parentElement;
+
+      return el ?? listRef.current;
+    },
+  });
+
+  const drop = dnd.drag?.drop;
+  const threadById = useMemo(
+    () => new Map(threads.map(t => [t.id, t])),
+    [threads],
+  );
+
+  return (
+    <>
+      <div
+        ref={listRef}
+        style={style}
+        className={cn(
+          'relative flex flex-col gap-px',
+          className,
+          dnd.drag && 'select-none [&_*]:pointer-events-none',
+        )}
+      >
+        {rows.map(row => {
+          const {bot, depth, hasChildren, collapsed} = row;
+          const target = drop?.targetId === bot.id ? drop : null;
+          const summary = waitingMap.get(bot.id);
+          const waitText = summary && waitingLabel(summary, collapsed);
+          const targets = destinations.get(bot.id);
+          const moveTo = (parentId: string | null) =>
+            move(bot.id, siblingCountOf(bots, parentId, bot.id), parentId);
+
+          const thread = threadById.get(bot.threadId);
+          const active = activeBotId === bot.id;
+          const routines = bot.routines.filter(r => r.prompt.trim());
+          const busyReason = routineBusyReason(bot, thread);
+
+          return (
+            <Fragment key={bot.id}>
+              {target?.kind === 'before' && (
+                <DropSlot target={target} slotRef={dnd.slotRef} />
+              )}
+              <ContextMenu>
+                <ContextMenuTrigger
+                  render={
+                    <SidebarRow
+                      active={active}
+                      ref={dnd.ref(bot.id)}
+                      data-bot-id={bot.id}
+                      data-bot-depth={depth}
+                      data-bot-parent-id={row.parentId ?? ''}
+                      data-bot-waiting={waitText ? 'true' : undefined}
+                      style={{paddingLeft: BASE_PAD + depth * INDENT}}
+                      {...dropProps(
+                        target,
+                        dnd.drag?.id === bot.id ||
+                          Boolean(dnd.drag?.descendants.has(bot.id)),
+                      )}
+                    >
+                      {Array.from({length: depth}, (_, level) => (
+                        <span
+                          key={level}
+                          aria-hidden
+                          style={{left: BASE_PAD + level * INDENT + 8}}
+                          className="pointer-events-none absolute inset-y-0 w-px bg-hairline-soft"
+                        />
+                      ))}
+                      {hasChildren ? (
+                        <button
+                          type="button"
+                          aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${bot.name} reports`}
+                          aria-expanded={!collapsed}
+                          onClick={() => toggleFold(bot.id)}
+                          className="flex h-full w-4 shrink-0 cursor-pointer items-center justify-center text-muted-ink hover:text-ink"
+                        >
+                          <ChevronRightIcon
+                            size={12}
+                            className={!collapsed ? 'rotate-90' : undefined}
+                          />
+                        </button>
+                      ) : (
+                        <span aria-hidden className="w-4 shrink-0" />
+                      )}
+                      <SidebarRowMain
+                        className="pl-1"
+                        onClick={() => onSelectBot(bot)}
+                        title={
+                          waitText ? `${bot.name} · ${waitText}` : bot.name
+                        }
+                        onPointerDown={e => dnd.onPointerDown(bot.id, e)}
+                        onKeyDown={e => {
+                          if (isShortcut('reorder-item', e)) {
+                            e.preventDefault();
+                            dnd.moveBy(row, e.key === 'ArrowUp' ? -1 : 1);
+                          }
+                        }}
+                      >
+                        <BotFace
+                          face={bot.face}
+                          shape={bot.shape}
+                          size={16}
+                          mood={waitText ? 'waiting' : moodOf(thread)}
+                          seed={bot.id}
+                        />
+                        <SidebarLabel>{bot.name}</SidebarLabel>
+                        {bot.muted && (
+                          <BellOffIcon
+                            size={11}
+                            aria-label="Notifications muted"
+                            className="shrink-0 text-muted-soft"
+                          />
+                        )}
+                        {target?.valid && target.kind === 'into' ? (
+                          <span className="shrink-0 rounded-(--radius-xs) bg-primary/20 px-1.5 py-px text-[10px] font-medium text-attention-ink">
+                            Nest
+                          </span>
+                        ) : waitText ? (
+                          <span
+                            aria-label={waitText}
+                            title={waitText}
+                            className={cn('shrink-0', NEED_DOT.waiting)}
+                          />
+                        ) : (
+                          thread && <ThreadStatusMark thread={thread} />
+                        )}
+                      </SidebarRowMain>
+                      <SidebarRowActions>
+                        <SidebarAction
+                          title="Bot settings"
+                          aria-label={`Settings for ${bot.name}`}
+                          onClick={() => onBotSettings(bot)}
+                        >
+                          <Settings2Icon size={12} />
+                        </SidebarAction>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <SidebarAction
+                                title={`${bot.name} actions`}
+                                aria-label={`Actions for ${bot.name}`}
+                              />
+                            }
+                          >
+                            <MoreIcon size={14} />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            align="end"
+                            sideOffset={6}
+                            className="min-w-48"
+                          >
+                            <BotMenuItems
+                              kind="dropdown"
+                              bot={bot}
+                              routines={routines}
+                              busyReason={busyReason}
+                              targets={targets}
+                              onMoveTo={moveTo}
+                              onRunBotRoutine={onRunBotRoutine}
+                              onToggleBotMute={onToggleBotMute}
+                              onBotSettings={onBotSettings}
+                              onDeleteBot={onDeleteBot}
+                            />
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </SidebarRowActions>
+                    </SidebarRow>
+                  }
+                />
+                <ContextMenuContent className="min-w-48">
+                  <BotMenuItems
+                    kind="context"
+                    bot={bot}
+                    routines={routines}
+                    busyReason={busyReason}
+                    targets={targets}
+                    onMoveTo={moveTo}
+                    onRunBotRoutine={onRunBotRoutine}
+                    onToggleBotMute={onToggleBotMute}
+                    onBotSettings={onBotSettings}
+                    onDeleteBot={onDeleteBot}
+                  />
+                </ContextMenuContent>
+              </ContextMenu>
+              {target?.kind === 'after' && (
+                <DropSlot target={target} slotRef={dnd.slotRef} />
+              )}
+            </Fragment>
+          );
+        })}
+        {dnd.drag && (
+          <div
+            aria-hidden
+            data-drop-kind={
+              drop?.kind === 'top-level-end' ? 'top-level-end' : undefined
+            }
+            className={cn(
+              'mt-1.5 flex h-8 shrink-0 items-center justify-center rounded-(--radius-sm) border border-dashed text-[11px] font-medium transition-colors',
+              drop?.kind === 'top-level-end'
+                ? 'border-primary bg-primary/12 text-attention-ink'
+                : 'border-hairline-soft text-muted-soft/80',
+            )}
+          >
+            Drop here for top level
+          </div>
+        )}
+      </div>
+      {dnd.drag && <BotDragGhost drag={dnd.drag} bots={bots} />}
+    </>
+  );
+}
+
+export function BotMenuItems({
   kind,
   bot,
   routines,
