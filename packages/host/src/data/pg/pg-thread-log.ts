@@ -24,6 +24,7 @@ import {
 } from './pg-helpers';
 import {
   buildOrTsQuery,
+  computeMessageOccurredAt,
   computeMessageTurnNumbers,
   extractMessageSearchText,
   type ThreadSearchHit,
@@ -429,6 +430,10 @@ export class PgThreadLog implements ThreadLog {
       msgPrefix === 0 ? data.history : data.history.slice(msgPrefix);
 
     const tailSearchTexts = tailHistory.map(extractMessageSearchText);
+    const allOccurredAt = computeMessageOccurredAt(data.history);
+    const tailOccurredAt =
+      msgPrefix === 0 ? allOccurredAt : allOccurredAt.slice(msgPrefix);
+
     const tailTurnNums: number[] = [];
     const tailUserCounts: number[] = [];
     let userCount =
@@ -589,6 +594,7 @@ export class PgThreadLog implements ThreadLog {
           tailMsgRows,
           tailSearchTexts,
           tailTurnNums,
+          tailOccurredAt,
           evtPrefix,
           tailEvtRows,
           compactedTail,
@@ -723,6 +729,12 @@ export class PgThreadLog implements ThreadLog {
           [this.accountId, id, patch.msgFrom],
         );
 
+        const fallbackOccurredAts = patch.messages.some(
+          m => m.occurredAt === undefined,
+        )
+          ? computeMessageOccurredAt(patch.messages.map(m => m.body) as History)
+          : undefined;
+
         for (let i = 0; i < msgRows.length; i += UNNEST_CHUNK) {
           const chunk = msgRows.slice(i, i + UNNEST_CHUNK);
           const idxs: number[] = [];
@@ -730,6 +742,7 @@ export class PgThreadLog implements ThreadLog {
           const bodies: string[] = [];
           const searches: string[] = [];
           const turns: (number | null)[] = [];
+          const occurredAts: (number | null)[] = [];
 
           for (let j = 0; j < chunk.length; j++) {
             const r = chunk[j]!;
@@ -739,12 +752,17 @@ export class PgThreadLog implements ThreadLog {
             bodies.push(r.json);
             searches.push(src.searchText ?? '');
             turns.push(src.turnNum ?? 1);
+            occurredAts.push(
+              src.occurredAt !== undefined
+                ? src.occurredAt
+                : (fallbackOccurredAts?.[i + j] ?? null),
+            );
           }
 
           await tx.query(
-            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num)
-             select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num
-             from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[]) as u(idx, hash, body, search_text, turn_num)`,
+            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+             select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num, u.occurred_at
+             from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bigint[]) as u(idx, hash, body, search_text, turn_num, occurred_at)`,
             [
               this.accountId,
               id,
@@ -753,6 +771,7 @@ export class PgThreadLog implements ThreadLog {
               pgTextArray(bodies),
               pgTextArray(searches),
               pgIntArray(turns),
+              pgIntArray(occurredAts),
             ],
           );
         }
@@ -938,6 +957,7 @@ export class PgThreadLog implements ThreadLog {
     const prepared = entries.map(({id, data}) => {
       const searchTexts = data.history.map(extractMessageSearchText);
       const turnNums = computeMessageTurnNumbers(data.history);
+      const occurredAts = computeMessageOccurredAt(data.history);
       const messages = rowsOf(packHistory(data.history));
       const compacted = compactEvents(data.events);
       const events = rowsOf(compacted);
@@ -946,7 +966,16 @@ export class PgThreadLog implements ThreadLog {
         0,
       );
 
-      return {id, messages, searchTexts, turnNums, events, compacted, size};
+      return {
+        id,
+        messages,
+        searchTexts,
+        turnNums,
+        occurredAts,
+        events,
+        compacted,
+        size,
+      };
     });
 
     for (const entry of prepared) this.dropText(entry.id);
@@ -974,6 +1003,7 @@ export class PgThreadLog implements ThreadLog {
         const msgBodies: string[] = [];
         const msgSearch: string[] = [];
         const msgTurns: number[] = [];
+        const msgOccurredAts: (number | null)[] = [];
 
         const evtTids: string[] = [];
         const evtIdxs: number[] = [];
@@ -990,6 +1020,7 @@ export class PgThreadLog implements ThreadLog {
             msgBodies.push(r.json);
             msgSearch.push(entry.searchTexts[i] ?? '');
             msgTurns.push(entry.turnNums[i] ?? 1);
+            msgOccurredAts.push(entry.occurredAts[i] ?? null);
           }
 
           for (let i = 0; i < entry.events.length; i++) {
@@ -1007,9 +1038,9 @@ export class PgThreadLog implements ThreadLog {
         for (let i = 0; i < msgTids.length; i += UNNEST_CHUNK) {
           const end = i + UNNEST_CHUNK;
           await tx.query(
-            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num)
-             select $1, u.tid, u.idx, u.hash, u.body::json, u.search_text, u.turn_num
-             from unnest($2::text[], $3::int[], $4::text[], $5::text[], $6::text[], $7::int[]) as u(tid, idx, hash, body, search_text, turn_num)`,
+            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+             select $1, u.tid, u.idx, u.hash, u.body::json, u.search_text, u.turn_num, u.occurred_at
+             from unnest($2::text[], $3::int[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bigint[]) as u(tid, idx, hash, body, search_text, turn_num, occurred_at)`,
             [
               this.accountId,
               pgTextArray(msgTids.slice(i, end)),
@@ -1018,6 +1049,7 @@ export class PgThreadLog implements ThreadLog {
               pgTextArray(msgBodies.slice(i, end)),
               pgTextArray(msgSearch.slice(i, end)),
               pgIntArray(msgTurns.slice(i, end)),
+              pgIntArray(msgOccurredAts.slice(i, end)),
             ],
           );
         }
@@ -1103,6 +1135,7 @@ export class PgThreadLog implements ThreadLog {
     tailMessages: readonly Row[],
     tailSearchTexts: readonly string[],
     tailTurnNums: readonly number[],
+    tailOccurredAt: readonly (number | null)[],
     evtPrefix: number,
     tailEvents: readonly Row[],
     compactedTail: readonly CoreEvent[],
@@ -1119,6 +1152,7 @@ export class PgThreadLog implements ThreadLog {
       i => [
         tailSearchTexts[i - msgPrefix] ?? '',
         tailTurnNums[i - msgPrefix] ?? 1,
+        tailOccurredAt[i - msgPrefix] ?? null,
       ],
     );
 
@@ -1669,6 +1703,7 @@ export class PgThreadLog implements ThreadLog {
         const bodies: string[] = [];
         const searches: string[] = [];
         const turns: (number | null)[] = [];
+        const occurredAts: (number | null)[] = [];
 
         for (let j = 0; j < chunk.length; j++) {
           const r = chunk[j]!;
@@ -1679,12 +1714,13 @@ export class PgThreadLog implements ThreadLog {
           const ext = extra(idx);
           searches.push(typeof ext[0] === 'string' ? ext[0] : '');
           turns.push(typeof ext[1] === 'number' ? ext[1] : null);
+          occurredAts.push(typeof ext[2] === 'number' ? ext[2] : null);
         }
 
         await tx.query(
-          `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num)
-           select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num
-           from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[]) as u(idx, hash, body, search_text, turn_num)`,
+          `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+           select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num, u.occurred_at
+           from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bigint[]) as u(idx, hash, body, search_text, turn_num, occurred_at)`,
           [
             this.accountId,
             id,
@@ -1693,6 +1729,7 @@ export class PgThreadLog implements ThreadLog {
             pgTextArray(bodies),
             pgTextArray(searches),
             pgIntArray(turns),
+            pgIntArray(occurredAts),
           ],
         );
       }

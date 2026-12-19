@@ -8,6 +8,7 @@ import {
   toldFullContext,
 } from '../context/context-block.ts';
 import {memoryNotes} from '../context/notes.ts';
+import {reduceCodingLedger, renderCodingLedger} from './coding-ledger.ts';
 import {latestResume, marksOf, turnStarts} from './marks.ts';
 import {collapseRepeatedReads} from './repeated-reads.ts';
 import type {Observation, Resume} from './types.ts';
@@ -34,7 +35,14 @@ function visibleHistory(
   const first = messages[resume.from];
   if (first?.role !== ROLE.user) return messages;
 
-  const memory = {type: PART.text, text: renderMemory(observation, resume)};
+  const codingLedger = renderCodingLedger(
+    reduceCodingLedger(messages.slice(0, resume.from)),
+  );
+
+  const memory = {
+    type: PART.text,
+    text: renderMemory(observation, resume, false, codingLedger),
+  };
 
   return [
     {...first, content: [memory, ...partsOf(first)]},
@@ -69,9 +77,13 @@ function midTurnView(
 
   // Once a later turn has started, the request the observations stopped partway through is finished.
   const midTurn = !turnStarts(messages).some(s => s > resume.from);
+  const codingLedger = renderCodingLedger(
+    reduceCodingLedger(messages.slice(0, resume.from)),
+  );
+
   const memory = {
     type: PART.text,
-    text: renderMemory(observation, resume, midTurn),
+    text: renderMemory(observation, resume, midTurn, codingLedger),
   };
 
   const context = state ? [{type: PART.text, text: renderState(state)}] : [];
@@ -93,8 +105,11 @@ function renderMemory(
   observation: Observation,
   resume: Resume,
   midTurn = false,
+  codingLedger?: string,
 ): string {
-  return renderNotes(memoryNotes(observation, resume.changed, midTurn));
+  return renderNotes(
+    memoryNotes(observation, resume.changed, midTurn, codingLedger),
+  );
 }
 
 /**

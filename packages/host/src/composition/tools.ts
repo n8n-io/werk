@@ -25,7 +25,12 @@ import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
-import {MEMORY_SQL_GUIDANCE, memorySqlTool} from '../memory/memory-sql-tool';
+import {
+  MEMORY_SQL_GUIDANCE,
+  memoryScriptNamespace,
+  memorySqlTool,
+  SCRIPT_MEMORY_GUIDANCE,
+} from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
@@ -235,6 +240,39 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           .map(({id, name}) => ({id, name})),
     });
 
+    const scriptMode = settings.featureFlag('scriptMode');
+    const orgMemorySqlOpts =
+      !headless && memory && isPgStorage(ctx.storage)
+        ? {
+            sql: ctx.storage.sql,
+            accountId: ctx.storage.accountId,
+            onQuery: (stats: {
+              elapsedMs: number;
+              rows: number;
+              ok: boolean;
+              error?: string;
+            }) => {
+              if (!stats.ok) {
+                console.warn(
+                  `[memory-sql] error (${Math.round(stats.elapsedMs)}ms): ${stats.error}`,
+                );
+              } else if (stats.elapsedMs > 500) {
+                console.info(
+                  `[memory-sql] slow query (${Math.round(stats.elapsedMs)}ms, ${stats.rows} rows)`,
+                );
+              }
+            },
+          }
+        : undefined;
+
+    const memNamespace =
+      orgMemorySqlOpts && scriptMode
+        ? memoryScriptNamespace(
+            orgMemorySqlOpts,
+            ctx.threads.threadHistoryReader(),
+          )
+        : undefined;
+
     // The same subagents, skills, services and script mode the CLI gets (see core's harnessTools).
     const harness = await harnessTools({
       subagents: {
@@ -259,10 +297,16 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       // The MCP servers this thread has (including any that connect mid-turn); read-only subagents get their read-only tools, full ones all of them.
       services: {
         provider: mcp,
-        namespaces: mcp.deferred ?? [],
-        live: () => mcp.liveDeferred?.() ?? mcp.deferred ?? [],
+        namespaces: [
+          ...(mcp.deferred ?? []),
+          ...(memNamespace ? [memNamespace] : []),
+        ],
+        live: () => [
+          ...(mcp.liveDeferred?.() ?? mcp.deferred ?? []),
+          ...(memNamespace ? [memNamespace] : []),
+        ],
       },
-      scriptMode: settings.featureFlag('scriptMode'),
+      scriptMode,
     });
 
     // An ephemeral CLI run has no desktop surfaces or thread-specific Pages folder.
@@ -417,35 +461,35 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             },
           }),
       ...(memory ? [memory] : []),
-      ...(memory && isPgStorage(ctx.storage)
-        ? [
-            {
-              tools: {
-                query_memory: memorySqlTool({
-                  sql: ctx.storage.sql,
-                  accountId: ctx.storage.accountId,
-                  onQuery: stats => {
-                    if (!stats.ok) {
-                      console.warn(
-                        `[memory-sql] error (${Math.round(stats.elapsedMs)}ms): ${stats.error}`,
-                      );
-                    } else if (stats.elapsedMs > 500) {
-                      console.info(
-                        `[memory-sql] slow query (${Math.round(stats.elapsedMs)}ms, ${stats.rows} rows)`,
-                      );
-                    }
+      ...(orgMemorySqlOpts
+        ? memNamespace
+          ? [
+              {
+                tools: {},
+                deferred: [memNamespace],
+                sections: [
+                  {
+                    slot: 'memory' as const,
+                    title: 'Querying org memory',
+                    body: SCRIPT_MEMORY_GUIDANCE,
                   },
-                }),
+                ],
               },
-              sections: [
-                {
-                  slot: 'memory' as const,
-                  title: 'Querying org memory',
-                  body: MEMORY_SQL_GUIDANCE,
+            ]
+          : [
+              {
+                tools: {
+                  query_memory: memorySqlTool(orgMemorySqlOpts),
                 },
-              ],
-            },
-          ]
+                sections: [
+                  {
+                    slot: 'memory' as const,
+                    title: 'Querying org memory',
+                    body: MEMORY_SQL_GUIDANCE,
+                  },
+                ],
+              },
+            ]
         : []),
     );
   };

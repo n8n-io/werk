@@ -743,11 +743,22 @@ export class MemoryScheduler {
     const previous = latestObservation(before)?.observation;
     const start = previous?.covers ?? 0;
     const window = this.memoryWindow(memory);
-    const longTerm =
-      !skipDurable && typeof opts.memory === 'object'
-        ? await opts.memory.longTerm?.().catch(() => undefined)
-        : undefined;
+    const preTouched = touchedFiles(
+      before,
+      name => this.host.toolByModelName(name)?.spec,
+    );
 
+    const [longTerm, preFiles] = await Promise.all([
+      !skipDurable && typeof opts.memory === 'object'
+        ? opts.memory.longTerm?.().catch(() => undefined)
+        : Promise.resolve(undefined),
+      hashFiles(opts.sandbox, preTouched),
+    ]);
+
+    // During blocking in-turn / overflow compaction (`skipDurable: true`), defer reflection
+    // unless the log has crossed the emergency ceiling so a 120–210s Reflector call never
+    // stalls a running coding turn. Post-turn background observations still reflect normally.
+    const reflectDeferred = skipDurable || Date.now() < this.reflectPausedUntil;
     const timeout = AbortSignal.timeout(300_000);
     const result = await observe({
       ...(longTerm && {longTerm}),
@@ -760,12 +771,12 @@ export class MemoryScheduler {
       ...(window && {
         reflectAboveTokens: Math.floor(
           window *
-            (Date.now() < this.reflectPausedUntil
+            (reflectDeferred
               ? Math.max(memory.reflectAtShare, REFLECT_CEILING_SHARE)
               : memory.reflectAtShare),
         ),
         reflectToTokens: Math.floor(window * memory.reflectToShare),
-        continueReflecting: Date.now() >= this.reflectPausedUntil,
+        continueReflecting: !reflectDeferred,
         workingSetTokens: Math.floor(window * memory.workingSetShare),
       }),
       ...(maxBatches !== undefined && {maxBatches}),
@@ -778,16 +789,41 @@ export class MemoryScheduler {
     if (turn?.aborted) return false;
 
     const covers = start + result.count;
-    const touched = touchedFiles(
-      messages.slice(0, covers),
-      name => this.host.toolByModelName(name)?.spec,
-    );
 
     // A failed rewrite still leaves an observation to keep; the Reflector rests before it's asked again.
     if (result.reflectError !== undefined)
       this.reflectPausedUntil = Date.now() + REFLECT_COOLDOWN_MS;
     else if (result.reflected) this.reflectPausedUntil = 0;
-    const files = await hashFiles(opts.sandbox, touched);
+
+    // Use the file hashes captured before `observe()` ran so edits made while the Observer
+    // was in flight are accurately flagged by `changedFiles()` on resume.
+    // For partial observations, any covered file pushed past the 40-file cap by the uncovered
+    // tail is missing from `preFiles`; hash those covered paths rather than dropping them.
+    const files =
+      covers === upTo
+        ? preFiles
+        : await (async () => {
+            const coveredPaths = touchedFiles(
+              messages.slice(0, covers),
+              name => this.host.toolByModelName(name)?.spec,
+            );
+
+            const filtered: Record<string, string> = {};
+            const missing: string[] = [];
+
+            for (const filePath of coveredPaths) {
+              if (filePath in preFiles)
+                filtered[filePath] = preFiles[filePath]!;
+              else missing.push(filePath);
+            }
+
+            if (missing.length > 0) {
+              Object.assign(filtered, await hashFiles(opts.sandbox, missing));
+            }
+
+            return filtered;
+          })();
+
     // The turn it covers was taken back meanwhile. Compared by count, not identity: messages are replaced in place
     // (thinking dropped, resume marks) without being taken back.
     if (

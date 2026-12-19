@@ -247,8 +247,9 @@ export function runCommandTool({
           output: `${whole || '(no output)'}\n\n[${status}]${denied}${hint}`,
           summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
           meta: {
+            ...(ended !== 'aborted' &&
+              r.exitCode != null && {exitCode: r.exitCode}),
             spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})},
-            ...(r.exitCode !== null ? {exitCode: r.exitCode} : {}),
           },
         };
       }
@@ -289,8 +290,8 @@ export function runCommandTool({
         output,
         summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
         meta: {
+          ...(!r.timedOut && r.exitCode != null && {exitCode: r.exitCode}),
           spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})},
-          ...(r.exitCode !== null ? {exitCode: r.exitCode} : {}),
         },
       };
     },

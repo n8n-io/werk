@@ -123,8 +123,11 @@ test('parallel sessions use shared output limits and separate files for the same
       policy: 'read-only',
       reviewProfile: REVIEW_PROFILE,
       onEvent(e) {
-        if (e.type === 'tool.finished' && e.output)
+        if (e.type === 'tool.finished' && e.output) {
           results.set(e.callId, e.output);
+          if (e.exitCode !== undefined)
+            results.set(`exit:${e.callId}`, String(e.exitCode));
+        }
       },
     });
 
@@ -148,6 +151,9 @@ test('parallel sessions use shared output limits and separate files for the same
   assert.ok(shell.get('inline')?.includes(lines.slice(0, 130).join('\n')));
   assert.ok(search.get('inline')?.endsWith(`sample:130:${lines[129]}`));
 
+  assert.equal(shell.get('exit:inline'), '0');
+  assert.equal(shell.get('exit:large'), '1');
+  assert.equal(search.has('exit:large'), false);
   const cmd = shell.get('large') ?? '';
   const hits = search.get('large') ?? '';
 
@@ -204,6 +210,7 @@ test('reviewProfile caps default read_file lines and search matches when script 
     results.get('read') ?? '',
     /1 more lines; continue with offset=201/,
   );
+
   assert.match(results.get('search') ?? '', /Clamped context from 25 to 20/);
   assert.match(
     results.get('search') ?? '',

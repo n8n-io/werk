@@ -14,6 +14,7 @@ import {turnStarts} from './marks.ts';
 import {
   CHILD_SYSTEMS,
   notesShare,
+  OBSERVER_CONTEXT_TAIL_TOKENS,
   OBSERVER_SYSTEM,
   OBSERVER_SYSTEM_NO_DURABLE,
   observerPrompt,
@@ -385,7 +386,14 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     count < messages.length &&
     batches < (input.maxBatches ?? Number.POSITIVE_INFINITY)
   ) {
-    const room = batchBudget - (memory?.tokens ?? 0);
+    // Only the recent tail of `memory.observations` is sent in `observerPrompt`, so reserve
+    // room for that tail rather than the entire accumulated log.
+    const carriedTokens = Math.min(
+      memory?.tokens ?? 0,
+      OBSERVER_CONTEXT_TAIL_TOKENS,
+    );
+
+    const room = batchBudget - carriedTokens;
     let end = batchEnd(messages, count, room);
     let observed: Awaited<ReturnType<typeof ask>> | undefined;
 

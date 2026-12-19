@@ -137,13 +137,6 @@ function unwrapToolReturn(raw: unknown): unknown {
   return tryParseJson(raw);
 }
 
-function parseExitCode(output: string, succeeded: boolean): number | null {
-  const m = /\[exit code (\d+)\]\s*$/m.exec(output);
-  if (m) return Number(m[1]);
-
-  return succeeded ? 0 : null;
-}
-
 /** Strips the trailing `[exit code N]` / `[timed out]` / `[stopped]` footer added by `run_command` so `sh().output` is clean stdout/stderr. */
 function stripCommandFooter(raw: string): string {
   const stripped = raw.replace(
@@ -332,6 +325,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         };
       };
 
+      class StepDeniedError extends Error {}
+
       // Reserve slots before validation/approval so parallel calls retain start order.
       // Only shell commands opt into output capture, never files or catalog payloads.
       const traced = <Args extends unknown[], Result>(
@@ -363,7 +358,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
             return result;
           } catch (err) {
-            step.status = 'error';
+            step.status = err instanceof StepDeniedError ? 'denied' : 'error';
             throw err;
           }
         });
@@ -449,7 +444,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             const auth = await baseCtx.authorizeTool(tool, parsed.input, name);
 
             if ('refused' in auth) {
-              throw new Error(auth.refused.reason);
+              throw new StepDeniedError(auth.refused.reason);
             }
 
             if (auth.approved) {
@@ -462,7 +457,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             tool.policy.approval ||
             !tool.policy.readOnly
           ) {
-            throw new Error(
+            throw new StepDeniedError(
               `Tool ${name} requires approval and cannot run without session authorization`,
             );
           }
@@ -1102,7 +1097,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               job: res.meta.job,
             };
 
-          const exitCode = parseExitCode(res.output, res.ok);
+          const exitCode = res.meta?.exitCode ?? null;
 
           return {
             ok: res.ok && exitCode === 0,

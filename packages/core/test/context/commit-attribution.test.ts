@@ -312,6 +312,54 @@ test('non-zero exit codes on run_command and run_script keep subagent credit', a
 
   assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
 
+  // A denied commit step (caught inside the script) keeps the credit.
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_script',
+        input: {code: "try { await sh('git commit -m fix'); } catch {}"},
+        ok: true,
+        meta: {
+          scriptSteps: [
+            {
+              tool: 'run_command',
+              subject: 'git commit -m fix',
+              status: 'denied',
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
+
+  // A denied clipped command also keeps the credit.
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_script',
+        input: {
+          code: "try { await sh('git add long && git commit -m fix'); } catch {}",
+        },
+        ok: true,
+        meta: {
+          scriptSteps: [
+            {
+              tool: 'run_command',
+              subject: 'git add ' + 'a/'.repeat(130) + '…',
+              status: 'denied',
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
+
   await source.check({
     moment: 'step',
     calls: [

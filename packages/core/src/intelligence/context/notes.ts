@@ -252,6 +252,7 @@ export function memoryNotes(
   }: Observation & {compactionOnly?: boolean},
   changed: readonly string[],
   midTurn: boolean,
+  codingLedger?: string,
 ): string[] {
   return [
     'The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.',
@@ -260,6 +261,11 @@ export function memoryNotes(
       (compactionOnly
         ? ''
         : ' Call read_history to see a turn or tool result in full when you need details the observations left out.'),
+    ...(codingLedger
+      ? [
+          `File and command ledger from the compacted history (deterministic record of model-visible tool calls; verify current file state on disk if needed):\n<coding-ledger>\n${codingLedger}\n</coding-ledger>`,
+        ]
+      : []),
     ...(workingSet
       ? [
           `The plan you are carrying out and the commands found to work, as of the observations:\n<working-set>\n${workingSet}\n</working-set>`,

@@ -12,6 +12,7 @@ import {
   REVIEW_PROFILE,
   Session,
   type SessionOptions,
+  type ThreadHistoryReader,
 } from '@n8n-loop/core';
 import {
   type Attachment,
@@ -231,6 +232,43 @@ export class ThreadRegistry {
   }
 
   /** A thread's history without opening it, held here when it's current (as peekEvents), else read from its file. */
+  /** Shared ACL-checked history reader for both direct read_history and script-mode mem.read_history. */
+  threadHistoryReader(): ThreadHistoryReader {
+    return {
+      readTurn: async (otherId, turn) => {
+        if (!this.deps.store.thread(otherId)) return null;
+
+        try {
+          return await this.deps.store.readTurnWindow(otherId, turn);
+        } catch {
+          return null;
+        }
+      },
+      listTurns: async (otherId, offset, limit) => {
+        if (!this.deps.store.thread(otherId)) return null;
+
+        try {
+          return await this.deps.store.listTurnSummaries(
+            otherId,
+            offset,
+            limit,
+          );
+        } catch {
+          return null;
+        }
+      },
+      loadFull: async otherId => {
+        if (!this.deps.store.thread(otherId)) return null;
+
+        try {
+          return await this.peekHistory(otherId);
+        } catch {
+          return null;
+        }
+      },
+    };
+  }
+
   async peekHistory(id: string): Promise<Readonly<History>> {
     const t = this.live.get(id);
     if (t?.session?.running) return t.session.history;
@@ -566,39 +604,7 @@ export class ThreadRegistry {
         },
       },
       history: [...(await this.ensureHistory(threadId, t))],
-      loadThreadHistory: {
-        readTurn: async (otherId, turn) => {
-          if (!this.deps.store.thread(otherId)) return null;
-
-          try {
-            return await this.deps.store.readTurnWindow(otherId, turn);
-          } catch {
-            return null;
-          }
-        },
-        listTurns: async (otherId, offset, limit) => {
-          if (!this.deps.store.thread(otherId)) return null;
-
-          try {
-            return await this.deps.store.listTurnSummaries(
-              otherId,
-              offset,
-              limit,
-            );
-          } catch {
-            return null;
-          }
-        },
-        loadFull: async otherId => {
-          if (!this.deps.store.thread(otherId)) return null;
-
-          try {
-            return await this.peekHistory(otherId);
-          } catch {
-            return null;
-          }
-        },
-      },
+      loadThreadHistory: this.threadHistoryReader(),
       firstSeq: Math.max(t.events.at(-1)?.seq ?? -1, t.minNextSeq ?? -1) + 1,
       // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.
       runtime: () =>

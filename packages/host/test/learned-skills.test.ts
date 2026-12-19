@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   existsSync,
+  readFileSync,
   mkdtempSync,
   realpathSync,
   writeFileSync,
@@ -472,7 +473,47 @@ test('the watch records a use under the name the skill is listed by, when the ag
   assert.deepEqual(await store.runs('create-pr'), []);
 });
 
-test('the daily pass rolls back a version that does clearly worse, and retires what nobody uses', async () => {
+test('secrets stay out of runs and evals', async () => {
+  const {store} = setup();
+  const run = {at: 1, threadId: 't1', outcome: 'corrected' as const};
+  const steer = 'sk-saved-secret-value';
+  await store.logRun('deploy', {...run, version: 1, steer});
+  await store.addEval('deploy', {...run, task: 'Deploy', steer});
+  await store.addEval('deploy', {...run, task: steer});
+  assert.deepEqual(await store.runs('deploy'), [{...run, version: 1}]);
+  assert.deepEqual(await store.evals('deploy'), []);
+});
+
+test('a damaged eval log keeps valid cases and repairs a torn tail on the next write', async () => {
+  const {store} = setup();
+  const item = {
+    threadId: 't1',
+    outcome: 'used' as const,
+    task: 'Deploy',
+    at: 1,
+  };
+
+  await store.addEval('deploy', item);
+  const path = join(store.dir, '.meta', 'deploy', 'evals.jsonl');
+  const later = {...item, at: 2};
+  writeFileSync(
+    path,
+    `${JSON.stringify(item)}\n{broken\n${JSON.stringify(later)}\n{"at":`,
+  );
+
+  assert.deepEqual(await store.evals('deploy'), [item, later]);
+  const newest = {...item, at: 3};
+  await store.addEval('deploy', newest);
+  assert.deepEqual(
+    readFileSync(path, 'utf8')
+      .trim()
+      .split('\n')
+      .map(s => JSON.parse(s)),
+    [item, later, newest],
+  );
+});
+
+test('the daily pass leaves interrupted skills alone and retires what nobody uses', async () => {
   const {store} = setup();
   const now = Date.now();
   await store.writeSkill(
@@ -512,9 +553,8 @@ test('the daily pass rolls back a version that does clearly worse, and retires w
     now: now + 1000,
   });
 
-  assert.deepEqual(result.log, ['rolled deploy back to version 1']);
-  assert.match((await store.read('deploy'))!, /v1/);
-  assert.equal((await store.history('deploy')).at(-1)?.actor, 'dream:test');
+  assert.deepEqual(result.log, []);
+  assert.equal(await store.version('deploy'), 2);
 
   const later = await skillPass({
     store,

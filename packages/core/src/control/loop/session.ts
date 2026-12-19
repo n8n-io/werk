@@ -1027,7 +1027,7 @@ export class Session {
           );
 
           if (pre.notes.length) {
-            stepTold = mergeTold(stepTold, pre.told);
+            stepTold = mergeTold(stepTold, pre.told, baseTold);
 
             for (const entry of pre.recalled) {
               if (!preRecalledIds.has(entry.id)) {
@@ -1664,14 +1664,31 @@ interface Steer {
 function mergeTold(
   base: Record<string, string>,
   next: Record<string, string>,
+  original: Record<string, string>,
 ): Record<string, string> {
   const out = {...base};
 
   for (const [id, key] of Object.entries(next)) {
     const prev = out[id];
 
-    if (!prev || prev === key) {
+    if (key === original[id] || key === prev) continue;
+
+    if (!prev) {
       out[id] = key;
+    } else if (id === 'memory-recall') {
+      // Every sibling starts from the same snapshot. Apply only its changes, keeping
+      // one digest per rule so a correction followed by an undo cannot loop on retry.
+      const unchanged = new Set(original[id]?.split(','));
+      const latest = new Map(prev.split(',').map(k => [k.split(':')[0], k]));
+
+      for (const k of key.split(',')) {
+        if (unchanged.has(k)) continue;
+        const rule = k.split(':')[0];
+        latest.delete(rule);
+        latest.set(rule, k);
+      }
+
+      out[id] = [...latest.values()].slice(-80).join(',');
     } else {
       out[id] = [...new Set([...prev.split(','), ...key.split(',')])]
         .filter(Boolean)

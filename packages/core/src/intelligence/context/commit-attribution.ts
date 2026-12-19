@@ -147,7 +147,7 @@ export class CommitAttributionTracker {
               if (steps?.length) {
                 const stepOk = (step: (typeof steps)[number]) =>
                   step.tool === 'run_command' &&
-                  step.status !== 'error' &&
+                  step.status === 'ok' &&
                   (step.exitCode === undefined || step.exitCode === 0);
 
                 if (

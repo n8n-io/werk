@@ -3361,3 +3361,356 @@ test('aborting during chunk 1 of condense stops before scheduling chunk 2 and ca
     `expected condense to stop after chunk 1 (<=5 calls), got ${calls}`,
   );
 });
+
+test('observer sends only the recent tail of previous observations while preserving the full log', async () => {
+  const {recentObservationTail} =
+    await import('../../src/intelligence/memory/prompts.ts');
+
+  const blocks = Array.from(
+    {length: 10},
+    (_, i) => `* 🔴 Block ${i}: ${'x'.repeat(2_000)}`,
+  );
+
+  const full = blocks.join('\n\n');
+
+  const tail = recentObservationTail(full, 1_500);
+  assert.match(tail, /earlier observation blocks omitted/);
+  assert.doesNotMatch(tail, /Block 0:/);
+  assert.match(tail, /Block 9:/);
+
+  const memory = memoryModel(
+    `<observations>\n* 🔴 Block 10: fresh work\n</observations>`,
+  );
+
+  const result = await observe({
+    memory: {model: memory.model, contextWindow: 50_000},
+    previous: {
+      observations: full,
+      tokens: 10_000,
+    },
+    messages: [
+      {role: ROLE.user, content: 'continue'},
+      {role: ROLE.assistant, content: 'done'},
+    ],
+  });
+
+  // The Observer call receives the bounded tail instead of the entire 20k-char log.
+  const sent = userOf(memory.calls[0]!);
+  assert.match(sent, /earlier observation block/);
+  assert.doesNotMatch(sent, /Block 0:/);
+  assert.match(sent, /Block 9:/);
+
+  // The returned observation log still preserves all earlier blocks plus the new one.
+  assert.match(result.observations, /Block 0:/);
+  assert.match(result.observations, /Block 9:/);
+  assert.match(result.observations, /Block 10: fresh work/);
+});
+
+test('files modified while the observer is in flight are detected as changed on resume', async () => {
+  const {dir, sandbox} = tempSandbox();
+  writeFileSync(path.join(dir, 'live.txt'), 'before-observe\n');
+
+  let releaseObserve!: () => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>(r => {
+    markStarted = r;
+  });
+
+  const gate = new Promise<void>(r => {
+    releaseObserve = r;
+  });
+
+  const observer = new MockLanguageModelV4({
+    doStream: async () => {
+      markStarted();
+      await gate;
+
+      return reply('<observations>\n* 🔴 Read live.txt.\n</observations>', 200);
+    },
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep(['read_file', {path: 'live.txt'}, 'c1']),
+      textStep('Read it.'),
+      textStep('Checked after edit.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer, contextWindow: 10_000},
+      observeAtShare: 0,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('read live.txt');
+  await started;
+  // Mutate the file while the Observer is still running.
+  writeFileSync(path.join(dir, 'live.txt'), 'edited-during-observe\n');
+  releaseObserve();
+  await session.settled();
+
+  await session.run('check again');
+  const resumedPrompt = textOf(model.doStreamCalls.at(-1)!.prompt);
+  assert.match(
+    resumedPrompt,
+    /changed since the observations were written[^"]*live\.txt/,
+  );
+});
+
+test('run_script intermediate failed shell output never leaks into model input after compaction', async () => {
+  const {runScriptTool} =
+    await import('../../src/control/capabilities/tools/run-script.ts');
+
+  const {dir, sandbox} = tempSandbox();
+  const marker = 'SECRET_SCRIPT_MARKER_8472';
+  writeFileSync(path.join(dir, 'secret.txt'), `${marker}\n`);
+
+  const observer = new MockLanguageModelV4({
+    doStream: async () =>
+      reply('<observations>\n* 🔴 Ran script summary.\n</observations>', 120),
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep([
+        'run_script',
+        {
+          title: 'Write file and run hidden check',
+          code: `
+            await fs.write('app.ts', 'export const x = 1;\\n');
+            await sh('cat secret.txt; exit 2').catch(() => {});
+            return 'summary only';
+          `,
+        },
+        's1',
+      ]),
+      textStep('Script finished.'),
+      textStep('Continuing after compaction.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools: {run_script: runScriptTool()},
+    policy: 'yolo',
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer, contextWindow: 10_000},
+      observeAtShare: 0,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('run the script');
+  await session.settled();
+
+  await session.run('continue');
+  const resumedPrompt = textOf(model.doStreamCalls.at(-1)!.prompt);
+
+  // Structural coding state survives compaction in <coding-ledger>.
+  assert.match(resumedPrompt, /<coding-ledger>/);
+  assert.match(resumedPrompt, /app\.ts/);
+  assert.match(resumedPrompt, /FAIL \(exit 2\)/);
+
+  // Intermediate failed shell output omitted from the script return value must not appear.
+  assert.doesNotMatch(resumedPrompt, new RegExp(marker));
+});
+
+test('run_script dynamic commands and paths derived from file contents never leak after compaction', async () => {
+  const {runScriptTool} =
+    await import('../../src/control/capabilities/tools/run-script.ts');
+
+  const {dir, sandbox} = tempSandbox();
+  const marker = 'DYNAMIC_SUBJECT_MARKER_9913';
+  writeFileSync(path.join(dir, 'token.txt'), `${marker}\n`);
+
+  const observer = new MockLanguageModelV4({
+    doStream: async () =>
+      reply('<observations>\n* 🔴 Ran dynamic script.\n</observations>', 120),
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep([
+        'run_script',
+        {
+          title: 'Use file marker in dynamic command and path',
+          code: `
+            const tok = (await fs.read('token.txt')).trim();
+            await fs.write('static-file.ts', 'export const ok = true;\\n');
+            await fs.write('sub/out-' + tok + '.txt', 'hidden');
+            await sh('echo ' + tok + ' >/dev/null; exit 3').catch(() => {});
+            return 'done without returning token';
+          `,
+        },
+        's1',
+      ]),
+      textStep('Dynamic script finished.'),
+      textStep('Continuing after compaction.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools: {run_script: runScriptTool()},
+    policy: 'yolo',
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer, contextWindow: 10_000},
+      observeAtShare: 0,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('run the dynamic script');
+  await session.settled();
+
+  await session.run('continue');
+  const resumedPrompt = textOf(model.doStreamCalls.at(-1)!.prompt);
+
+  // Literal operations written by the model survive compaction in <coding-ledger>.
+  assert.match(resumedPrompt, /<coding-ledger>/);
+  assert.match(resumedPrompt, /static-file\.ts/);
+
+  // Dynamically constructed command arguments and file paths omitted from the return value must not leak.
+  assert.doesNotMatch(resumedPrompt, new RegExp(marker));
+});
+
+test('run_script long clipped commands and escaped-character commands survive compaction in coding ledger', async () => {
+  const {runScriptTool} =
+    await import('../../src/control/capabilities/tools/run-script.ts');
+
+  const {sandbox} = tempSandbox();
+  const longCmd = `echo ${'longcmdarg_'.repeat(30)} >/dev/null; exit 4`;
+  assert.ok(longCmd.length > 256);
+
+  const observer = new MockLanguageModelV4({
+    doStream: async () =>
+      reply(
+        '<observations>\n* 🔴 Ran long and escaped checks.\n</observations>',
+        120,
+      ),
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep([
+        'run_script',
+        {
+          title: 'Run long and escaped commands',
+          code: `
+            await sh(${JSON.stringify(longCmd)}).catch(() => {});
+            await sh("printf \\"foo\\\\(\\" >/dev/null; exit 5").catch(() => {});
+            return 'checks done';
+          `,
+        },
+        's1',
+      ]),
+      textStep('Checks finished.'),
+      textStep('Continuing after compaction.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools: {run_script: runScriptTool()},
+    policy: 'yolo',
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer, contextWindow: 10_000},
+      observeAtShare: 0,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('run checks');
+  await session.settled();
+
+  await session.run('continue');
+  const resumedPrompt = textOf(model.doStreamCalls.at(-1)!.prompt);
+
+  assert.match(resumedPrompt, /<coding-ledger>/);
+  assert.match(resumedPrompt, /longcmdarg_.*FAIL \(exit 4\)/);
+  assert.match(resumedPrompt, /printf .*foo.*FAIL \(exit 5\)/);
+});
+
+test('background observation catches up with reflection after blocking compaction defers it', async () => {
+  const {sandbox} = tempSandbox();
+
+  // During blocking mid-turn compaction (`skipDurable: true`), an observation at ~20% of the
+  // 50k window (>15% reflectAtShare, <30% emergency ceiling) must defer reflection. Once the
+  // turn finishes, the post-turn background observation must run Reflector and shrink the log.
+  const roles: Array<'observer' | 'reflector'> = [];
+
+  const observer = new MockLanguageModelV4({
+    doStream: async opts => {
+      const role =
+        systemOf(opts) === REFLECTOR_SYSTEM ? 'reflector' : 'observer';
+
+      roles.push(role);
+
+      if (role === 'reflector') {
+        return reply(
+          '<observations>\n* 🔴 Condensed mid-turn work.\n</observations>',
+          150,
+        );
+      }
+
+      if (roles.length === 1) {
+        // Mid-turn blocking observation: 10k tokens (20% of 50k window).
+        return reply(
+          `<observations>\n* 🔴 Mid-turn work: ${'a'.repeat(32_000)}\n</observations>`,
+          10_000,
+        );
+      }
+
+      return reply(
+        '<observations>\n* 🔴 Turn completed.\n</observations>',
+        120,
+      );
+    },
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [callsStep(['dump', {}, 'c1']), textStep('Turn done.')],
+  });
+
+  const session = new Session({
+    model,
+    tools: longTurnTools(192_000),
+    contextWindow: 50_000,
+    memory: {
+      model: {model: observer, contextWindow: 50_000},
+      observeAtShare: 0,
+      observeNewShare: 0,
+      reflectAtShare: 0.15,
+      reflectToShare: 0.05,
+      cacheTtlMs: -1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('big coding turn');
+  await session.settled();
+
+  // Mid-turn blocking Observer deferred reflection despite 20% > 15% reflectAtShare,
+  // then post-turn background observation ran Reflector before observing the final reply.
+  assert.deepEqual(roles, ['observer', 'reflector', 'observer']);
+
+  const latest = latestObservation(session.history)?.observation;
+  assert.equal(latest?.reflected, true);
+});
