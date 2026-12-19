@@ -850,4 +850,93 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  it('keeps recent summaries in chronological order and bounds broad OR fallback in search_events', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-org-mem-v2-bound-'));
+    const {storage} = await openStorage(dir, true);
+
+    try {
+      const pgStorage = storage as unknown as {
+        sql: import('../../src/data/pg/sql').Sql;
+        accountId: string;
+      };
+
+      const orgEvents = new PgOrgEventStore(pgStorage.sql, pgStorage.accountId);
+      const baseMs = Date.UTC(2026, 0, 1);
+      const dayMs = 86_400_000;
+
+      // Seed 45 days of session_summary rows and >500 thread messages matching common tokens.
+      for (let d = 1; d <= 45; d++) {
+        const tid = `t-bound-${String(d).padStart(2, '0')}`;
+        const at = baseMs + d * dayMs;
+
+        await pgStorage.sql.query(
+          `insert into records (account_id, kind, id, pos, data)
+           values ($1, 'threads', $2, $3, $4::jsonb)
+           on conflict (account_id, kind, id) do update set data = excluded.data`,
+          [
+            pgStorage.accountId,
+            tid,
+            d,
+            JSON.stringify({
+              id: tid,
+              title: `Day ${d} work`,
+              updatedAt: at,
+              visibility: 'private',
+            }),
+          ],
+        );
+
+        const history = Array.from({length: 14}, (_, i) => ({
+          role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+          content: `Day ${d} step ${i}: gateway retry policy update`,
+          providerOptions: {rokura: {at: at + i * 1000}},
+        }));
+
+        await storage.threadLog.write(tid, {events: [], history});
+
+        await orgEvents.upsert({
+          id: `sum-${tid}`,
+          sourceType: 'session_summary',
+          externalId: tid,
+          title: `Summary Day ${d}`,
+          body: `Milestones for Day ${d}.`,
+          visibility: 'private',
+          occurredAt: at,
+        });
+      }
+
+      const sqlOpts = {sql: pgStorage.sql, accountId: pgStorage.accountId};
+
+      // Summary intent must return the 30 most recent summaries (Days 16..45) in chronological order.
+      const summaryPack = await compileRecallEvidence(sqlOpts, {
+        queries: ['gateway retry'],
+        intent: 'summary',
+        includeSummaries: true,
+      });
+
+      const idx16 = summaryPack.text.indexOf('Summary Day 16');
+      const idx45 = summaryPack.text.indexOf('Summary Day 45');
+      assert.equal(summaryPack.summaryCount, 30);
+      assert.ok(
+        idx16 !== -1 && idx45 !== -1 && idx16 < idx45,
+        'summary pack should include newest summaries (Day 16..45) in chronological order',
+      );
+
+      // Broad OR fallback (>= 500 single-term matches, 0 strict AND hits) returns ranked >=2-term hits.
+      const orRes = await runMemorySql(
+        sqlOpts,
+        "SELECT id, container_id FROM search_events('gateway retry nonexistent_token_zzz', null, null, null, 10)",
+      );
+
+      assert.equal(orRes.rows.length, 10);
+      assert.ok(
+        orRes.rows.some(r => String(r.container_id) === 't-bound-45'),
+        'broad OR fallback should surface recent matching threads',
+      );
+    } finally {
+      await storage.close();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });

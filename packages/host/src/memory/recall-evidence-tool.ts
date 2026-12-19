@@ -332,13 +332,17 @@ export async function compileRecallEvidence(
   const summaryPromise = wantSummaries
     ? runMemorySql(
         opts,
-        `select container_id, title, left(body, 1200) as body, occurred_at, occurred_iso
-         from events
-         where source_type = 'session_summary'
-           ${sinceMs !== null ? `and occurred_at >= ${sinceMs}` : ''}
-           ${untilMs !== null ? `and occurred_at <= ${untilMs}` : ''}
-         order by occurred_at asc
-         limit 30`,
+        `select container_id, title, body, occurred_at, occurred_iso
+         from (
+           select container_id, title, left(body, 1200) as body, occurred_at, occurred_iso
+           from events
+           where source_type = 'session_summary'
+             ${sinceMs !== null ? `and occurred_at >= ${sinceMs}` : ''}
+             ${untilMs !== null ? `and occurred_at <= ${untilMs}` : ''}
+           order by occurred_at desc
+           limit 30
+         ) s
+         order by occurred_at asc`,
       ).catch(() => ({
         rows: [] as Record<string, unknown>[],
         truncated: false,
@@ -363,18 +367,24 @@ export async function compileRecallEvidence(
   if (wantSummaries && summaryResult.rows.length === 0) {
     const indexRes = await runMemorySql(
       opts,
-      `select container_id,
-              max(title) as title,
-              min(occurred_iso) as first_iso,
-              max(occurred_iso) as last_iso,
-              max(turn_num) as turns
-       from events
-       where source_type = 'thread'
-         ${sinceMs !== null ? `and occurred_at >= ${sinceMs}` : ''}
-         ${untilMs !== null ? `and occurred_at <= ${untilMs}` : ''}
-       group by container_id
-       order by min(occurred_at) asc
-       limit 40`,
+      `select container_id, title, first_iso, last_iso, turns
+       from (
+         select container_id,
+                max(title) as title,
+                min(occurred_iso) as first_iso,
+                max(occurred_iso) as last_iso,
+                max(turn_num) as turns,
+                min(occurred_at) as first_at,
+                max(occurred_at) as last_at
+         from events
+         where source_type = 'thread'
+           ${sinceMs !== null ? `and occurred_at >= ${sinceMs}` : ''}
+           ${untilMs !== null ? `and occurred_at <= ${untilMs}` : ''}
+         group by container_id
+         order by max(occurred_at) desc
+         limit 40
+       ) idx
+       order by first_at asc`,
     ).catch(() => ({rows: [] as Record<string, unknown>[]}));
 
     threadIndexRows = indexRes.rows;

@@ -259,7 +259,7 @@ export function memoryNotes(
         : ' Call read_history to see a turn or tool result in full when you need details the observations left out.'),
     ...(codingLedger
       ? [
-          `Exact file and command ledger from the compacted history (deterministic, authoritative for paths and exit codes):\n<coding-ledger>\n${codingLedger}\n</coding-ledger>`,
+          `File and command ledger from the compacted history (deterministic record of model-visible tool calls; verify current file state on disk if needed):\n<coding-ledger>\n${codingLedger}\n</coding-ledger>`,
         ]
       : []),
     ...(workingSet

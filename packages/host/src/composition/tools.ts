@@ -26,7 +26,6 @@ import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {MEMORY_SQL_GUIDANCE, memorySqlTool} from '../memory/memory-sql-tool';
-import {recallEvidenceTool} from '../memory/recall-evidence-tool';
 import {searchThreads} from '../memory/thread-search';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
@@ -395,10 +394,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? [
             {
               tools: {
-                recall_evidence: recallEvidenceTool({
-                  sql: ctx.storage.sql,
-                  accountId: ctx.storage.accountId,
-                }),
                 query_memory: memorySqlTool({
                   sql: ctx.storage.sql,
                   accountId: ctx.storage.accountId,

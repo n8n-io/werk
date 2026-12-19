@@ -1553,6 +1553,134 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
 
             v_or_q := to_tsquery('english', array_to_string(v_or_terms, ' | '));
 
+            v_probe_count := 0;
+            if p_source_type is null or p_source_type = 'thread' then
+              select count(*) into v_probe_count
+              from (
+                select 1
+                from thread_messages m
+                join records r
+                  on r.account_id = m.account_id
+                 and r.kind = 'threads'
+                 and r.id = m.thread_id
+                where m.account_id = v_acct
+                  and m.search_tsv @@ v_or_q
+                  and (v_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(v_vis_raw, ',')))
+                  and (p_since_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                  and (p_until_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+                limit v_probe_cap
+              ) probe;
+            end if;
+
+            if v_probe_count >= v_probe_cap then
+              -- Broad OR fallback (>= 500 matches): bound thread candidates to 1000 most recently updated threads
+              -- and cap candidate rows before ranking so worst-case latency stays predictable.
+              return query
+              with parsed_terms as materialized (
+                select array_agg(plainto_tsquery('english', term)) as tsqs
+                from unnest(v_or_terms) as term
+              ),
+              recent_threads as materialized (
+                select r.account_id, r.id, r.data
+                from records r
+                where r.account_id = v_acct
+                  and r.kind = 'threads'
+                  and (v_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(v_vis_raw, ',')))
+                  and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id
+                limit 1000
+              ),
+              bounded_th as (
+                select
+                  m.thread_id, m.idx, m.turn_num, m.body, m.search_text, m.search_tsv, m.occurred_at,
+                  r.data
+                from recent_threads r
+                cross join parsed_terms pt
+                join lateral (
+                  select m.thread_id, m.idx, m.turn_num, m.body, m.search_text, m.search_tsv, m.occurred_at
+                  from thread_messages m
+                  where m.account_id = r.account_id
+                    and m.thread_id = r.id
+                    and m.search_tsv @@ v_or_q
+                    and (select count(*) from unnest(pt.tsqs) as tsq where m.search_tsv @@ tsq) >= 2
+                    and (p_since_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                    and (p_until_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+                  order by coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) desc, m.idx desc
+                  limit v_lim
+                ) m on true
+                where (p_source_type is null or p_source_type = 'thread')
+                limit v_probe_cap
+              )
+              select
+                c.id, c.source_type, c.container_id, c.turn_num, c.seq, c.role,
+                c.title, c.body, c.author_id, c.project_id, c.team, c.visibility,
+                c.source_url, c.occurred_at, c.occurred_iso
+              from (
+                select * from (
+                  select
+                    (m.thread_id || ':' || m.idx::text) as id,
+                    'thread'::text as source_type,
+                    m.thread_id as container_id,
+                    m.turn_num,
+                    m.idx as seq,
+                    coalesce(m.body->>'role', '') as role,
+                    coalesce(m.data->>'title', '') as title,
+                    coalesce(m.search_text, '') as body,
+                    null::text as author_id,
+                    coalesce(m.data->>'projectId', '') as project_id,
+                    null::text as team,
+                    coalesce(m.data->>'visibility', 'private') as visibility,
+                    null::text as source_url,
+                    coalesce(m.occurred_at, (m.data->>'updatedAt')::bigint, 0) as occurred_at,
+                    to_char(
+                      to_timestamp(coalesce(m.occurred_at, (m.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+                      'YYYY-MM-DD'
+                    ) as occurred_iso,
+                    ts_rank_cd(m.search_tsv, v_or_q, 32) as _rank
+                  from bounded_th m
+                  order by _rank desc, occurred_at desc, m.idx desc
+                  limit v_lim
+                ) th
+                union all
+                select * from (
+                  select
+                    e.id,
+                    e.source_type,
+                    coalesce(e.external_id, e.id) as container_id,
+                    null::integer as turn_num,
+                    0::integer as seq,
+                    null::text as role,
+                    e.title,
+                    e.body,
+                    e.author_id,
+                    null::text as project_id,
+                    e.team,
+                    e.visibility,
+                    e.source_url,
+                    e.occurred_at,
+                    to_char(
+                      to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+                      'YYYY-MM-DD'
+                    ) as occurred_iso,
+                    ts_rank_cd(e.search_tsv, v_or_q, 32) as _rank
+                  from org_events e
+                  cross join parsed_terms pt
+                  where (p_source_type is null or e.source_type = p_source_type)
+                    and e.account_id = v_acct
+                    and e.search_tsv @@ v_or_q
+                    and (select count(*) from unnest(pt.tsqs) as tsq where e.search_tsv @@ tsq) >= 2
+                    and (v_vis_raw = '' or e.visibility = any(string_to_array(v_vis_raw, ',')))
+                    and (p_since_ms is null or e.occurred_at >= p_since_ms)
+                    and (p_until_ms is null or e.occurred_at <= p_until_ms)
+                  order by _rank desc, e.occurred_at desc
+                  limit v_lim
+                ) oe
+              ) c
+              order by c._rank desc, c.occurred_at desc, c.seq desc
+              limit v_lim;
+              return;
+            end if;
+
             return query
             with parsed_terms as materialized (
               select array_agg(plainto_tsquery('english', term)) as tsqs
