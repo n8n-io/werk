@@ -4,7 +4,9 @@ import {test} from 'node:test';
 import {
   executeVoiceTool,
   findBestByName,
+  resolveSettingsTab,
 } from '../src/renderer/src/features/voice/voice-actions.ts';
+import {describeVoiceToolCall} from '../src/renderer/src/features/voice/voice-tools.ts';
 import type {
   VoiceAppBridge,
   VoiceAppSnapshot,
@@ -23,9 +25,28 @@ function makeSnapshot(
     sidebarOpen: true,
     panelOpen: false,
     panelTab: 'changes',
+    panelDock: 'right',
     modelId: 'm1',
     modelName: 'Claude Opus 4.6',
     effort: 'medium',
+    policy: 'ask',
+    network: 'full',
+    changesCount: 2,
+    openTabs: [
+      {id: 'tab-1', title: 'voice-hud.tsx', kind: 'file', active: false},
+      {id: 'tab-2', title: 'Terminal', kind: 'terminal', active: true},
+    ],
+    capabilities: {
+      canNewWorktree: true,
+      canManageWorktrees: true,
+      canOpenChanges: true,
+      canOpenTodos: true,
+      canOpenTerminal: true,
+      canExport: true,
+      canFork: true,
+      hasActiveThread: true,
+      isArchived: false,
+    },
     pendingApproval: null,
     projects: [
       {id: 'p1', name: 'rokura'},
@@ -52,6 +73,16 @@ function makeSnapshot(
         failed: false,
         updatedAt: 100,
       },
+      {
+        id: 't3',
+        title: 'Deploy staging pipeline',
+        projectId: 'p2',
+        projectName: 'n8n-cloud',
+        status: 'idle',
+        unread: false,
+        failed: true,
+        updatedAt: 50,
+      },
     ],
     bots: [{id: 'b1', name: 'Research Bot', threadId: 'bt1', status: 'idle'}],
     models: [
@@ -69,11 +100,35 @@ function makeBridge(snapshot: VoiceAppSnapshot) {
     openThread: id => {
       calls.push({fn: 'openThread', args: id});
     },
+    searchThreads: async query => {
+      calls.push({fn: 'searchThreads', args: query});
+
+      return query.includes('billing')
+        ? [
+            {
+              id: 't99',
+              title: 'Billing webhooks cleanup',
+              projectId: 'p2',
+              projectName: 'n8n-cloud',
+              status: 'idle',
+              unread: false,
+              failed: false,
+              updatedAt: 10,
+            },
+          ]
+        : [];
+    },
     newThread: opts => {
       calls.push({fn: 'newThread', args: opts});
     },
+    manageThread: opts => {
+      calls.push({fn: 'manageThread', args: opts});
+    },
     newWorktree: pid => {
       calls.push({fn: 'newWorktree', args: pid});
+    },
+    manageWorktrees: pid => {
+      calls.push({fn: 'manageWorktrees', args: pid});
     },
     switchProject: pid => {
       calls.push({fn: 'switchProject', args: pid});
@@ -83,6 +138,21 @@ function makeBridge(snapshot: VoiceAppSnapshot) {
     },
     stopTurn: () => {
       calls.push({fn: 'stopTurn', args: null});
+    },
+    readThread: limit => {
+      calls.push({fn: 'readThread', args: limit});
+
+      return {
+        title: snapshot.activeThreadTitle,
+        running: snapshot.activeThreadRunning,
+        status: 'idle',
+        messages: [
+          {role: 'user', text: 'Run tests'},
+          {role: 'assistant', text: 'All 12 tests passed.'},
+        ],
+        pendingApproval: snapshot.pendingApproval,
+        changesCount: snapshot.changesCount ?? 0,
+      };
     },
     respondToApproval: opts => {
       calls.push({fn: 'respondToApproval', args: opts});
@@ -101,6 +171,9 @@ function makeBridge(snapshot: VoiceAppSnapshot) {
     },
     setModel: opts => {
       calls.push({fn: 'setModel', args: opts});
+    },
+    updateSettings: opts => {
+      calls.push({fn: 'updateSettings', args: opts});
     },
     endVoiceSession: () => {
       calls.push({fn: 'endVoiceSession', args: null});
@@ -157,20 +230,100 @@ test('findBestByName matches exact IDs, prefixes, substrings, and token overlap'
   );
 });
 
-test('switch_thread jumps to waiting thread or matches by title', async () => {
+test('resolveSettingsTab maps real tabs and conversational aliases', () => {
+  assert.equal(resolveSettingsTab('editor'), 'editor');
+  assert.equal(resolveSettingsTab('general'), 'editor');
+  assert.equal(resolveSettingsTab('account'), 'cloud');
+  assert.equal(resolveSettingsTab('integrations'), 'mcp');
+  assert.equal(resolveSettingsTab('about'), 'updates');
+  assert.equal(resolveSettingsTab('permissions'), 'agent');
+  assert.equal(resolveSettingsTab('nonexistent'), undefined);
+});
+
+test('switch_thread supports waiting, failed, unread, direction, and host search fallback', async () => {
   const {bridge, calls} = makeBridge(makeSnapshot());
+
   const r1 = await executeVoiceTool('switch_thread', {waiting: true}, bridge);
   assert.equal(r1.ok, true);
   assert.deepEqual(calls[0], {fn: 'openThread', args: 't2'});
 
-  const r2 = await executeVoiceTool(
+  const r2 = await executeVoiceTool('switch_thread', {failed: true}, bridge);
+  assert.equal(r2.ok, true);
+  assert.deepEqual(calls[1], {fn: 'openThread', args: 't3'});
+
+  const r3 = await executeVoiceTool(
     'switch_thread',
-    {query: 'voice memo'},
+    {direction: 'next'},
     bridge,
   );
 
-  assert.equal(r2.ok, true);
-  assert.deepEqual(calls[1], {fn: 'openThread', args: 't1'});
+  assert.equal(r3.ok, true);
+  assert.deepEqual(calls[2], {fn: 'openThread', args: 't2'});
+
+  const r4 = await executeVoiceTool(
+    'switch_thread',
+    {query: 'billing'},
+    bridge,
+  );
+
+  assert.equal(r4.ok, true);
+  assert.deepEqual(calls[3], {fn: 'searchThreads', args: 'billing'});
+  assert.deepEqual(calls[4], {fn: 'openThread', args: 't99'});
+
+  const r5 = await executeVoiceTool(
+    'switch_thread',
+    {query: 'completely missing'},
+    bridge,
+  );
+
+  assert.equal(r5.ok, false);
+  assert.ok(r5.detail && r5.detail.includes('Try one of:'));
+  assert.ok(Array.isArray(r5.data?.suggestions));
+});
+
+test('search_threads and read_thread return structured conversational context', async () => {
+  const {bridge} = makeBridge(makeSnapshot());
+
+  const searchRes = await executeVoiceTool(
+    'search_threads',
+    {status: 'failed'},
+    bridge,
+  );
+
+  assert.equal(searchRes.ok, true);
+  assert.equal(
+    ((searchRes.data?.matches as unknown[] | undefined) ?? []).length,
+    1,
+  );
+
+  const readRes = await executeVoiceTool('read_thread', {limit: 4}, bridge);
+  assert.equal(readRes.ok, true);
+  assert.equal(readRes.summary, 'Read "Voice memo"');
+});
+
+test('manage_thread validates inputs and invokes bridge', async () => {
+  const {bridge, calls} = makeBridge(makeSnapshot());
+
+  const missingTitle = await executeVoiceTool(
+    'manage_thread',
+    {action: 'rename'},
+    bridge,
+  );
+
+  assert.equal(missingTitle.ok, false);
+  assert.ok(missingTitle.detail);
+
+  const renamed = await executeVoiceTool(
+    'manage_thread',
+    {action: 'rename', title: 'Voice polish'},
+    bridge,
+  );
+
+  assert.equal(renamed.ok, true);
+  assert.deepEqual(calls[0], {
+    fn: 'manageThread',
+    args: {action: 'rename', threadId: 't1', title: 'Voice polish'},
+  });
 });
 
 test('new_thread creates worktree thread with prompt in named project', async () => {
@@ -192,7 +345,7 @@ test('new_thread creates worktree thread with prompt in named project', async ()
   });
 });
 
-test('respond_to_approval approves pending tool approval and rejects when none pending', async () => {
+test('respond_to_approval approves pending tool approval and suggests waiting thread when none pending', async () => {
   const empty = makeBridge(makeSnapshot());
   const noneRes = await executeVoiceTool(
     'respond_to_approval',
@@ -201,6 +354,7 @@ test('respond_to_approval approves pending tool approval and rejects when none p
   );
 
   assert.equal(noneRes.ok, false);
+  assert.ok(noneRes.detail?.includes('Fix auth middleware'));
 
   const withApproval = makeBridge(
     makeSnapshot({
@@ -223,9 +377,99 @@ test('respond_to_approval approves pending tool approval and rejects when none p
     fn: 'respondToApproval',
     args: {requestId: 'req-1', approved: true, note: undefined, remember: true},
   });
+
+  // String "false" from model tool calls must be parsed as false, not Boolean("false") === true.
+  const rejectRes = await executeVoiceTool(
+    'respond_to_approval',
+    {approved: 'false', remember: 'false'},
+    withApproval.bridge,
+  );
+
+  assert.equal(rejectRes.ok, true);
+  assert.equal(rejectRes.summary, 'Rejected');
+  assert.deepEqual(withApproval.calls[1], {
+    fn: 'respondToApproval',
+    args: {
+      requestId: 'req-1',
+      approved: false,
+      note: undefined,
+      remember: false,
+    },
+  });
 });
 
-test('navigate_view, control_ui, open_bot, and set_model invoke bridge cleanly', async () => {
+test('get_app_state returns capabilities and manage_thread unarchive forwards archived thread ref', async () => {
+  const {bridge, calls} = makeBridge(makeSnapshot());
+  const stateRes = await executeVoiceTool('get_app_state', {}, bridge);
+  assert.equal(stateRes.ok, true);
+  assert.ok(stateRes.data?.capabilities);
+
+  const unarchiveRes = await executeVoiceTool(
+    'manage_thread',
+    {action: 'unarchive', thread: 'Old archived thread'},
+    bridge,
+  );
+
+  assert.equal(unarchiveRes.ok, true);
+  assert.deepEqual(calls[0], {
+    fn: 'manageThread',
+    args: {
+      action: 'unarchive',
+      threadId: 'Old archived thread',
+      title: undefined,
+    },
+  });
+});
+
+test('navigate_view validates capabilities and resolves settings aliases', async () => {
+  const noChanges = makeBridge(
+    makeSnapshot({
+      capabilities: {
+        canNewWorktree: false,
+        canManageWorktrees: false,
+        canOpenChanges: false,
+        canOpenTodos: false,
+        canOpenTerminal: true,
+        canExport: true,
+        canFork: false,
+        hasActiveThread: true,
+        isArchived: false,
+      },
+    }),
+  );
+
+  const changesRes = await executeVoiceTool(
+    'navigate_view',
+    {view: 'changes'},
+    noChanges.bridge,
+  );
+
+  assert.equal(changesRes.ok, false);
+  assert.ok(changesRes.detail?.includes('no uncommitted'));
+
+  const todosRes = await executeVoiceTool(
+    'navigate_view',
+    {view: 'todos'},
+    noChanges.bridge,
+  );
+
+  assert.equal(todosRes.ok, false);
+  assert.ok(todosRes.detail?.includes('Feature flags'));
+
+  const aliasRes = await executeVoiceTool(
+    'navigate_view',
+    {view: 'settings', settings_tab: 'general'},
+    noChanges.bridge,
+  );
+
+  assert.equal(aliasRes.ok, true);
+  assert.deepEqual(noChanges.calls[0], {
+    fn: 'navigateView',
+    args: {view: 'settings', settingsTab: 'editor', projectId: undefined},
+  });
+});
+
+test('navigate_view, control_ui, open_bot, set_model, and update_settings invoke bridge cleanly', async () => {
   const {bridge, calls} = makeBridge(makeSnapshot());
 
   await executeVoiceTool(
@@ -241,12 +485,28 @@ test('navigate_view, control_ui, open_bot, and set_model invoke bridge cleanly',
   );
 
   await executeVoiceTool(
+    'control_ui',
+    {action: 'switch_tab', tab: 'voice-hud'},
+    bridge,
+  );
+
+  await executeVoiceTool(
     'open_bot',
     {bot: 'research', message: 'Check Linear'},
     bridge,
   );
 
-  await executeVoiceTool('set_model', {model: 'gpt-5', effort: 'high'}, bridge);
+  await executeVoiceTool(
+    'set_model',
+    {model: 'gpt-5', effort: 'high', subagent_model: 'default'},
+    bridge,
+  );
+
+  await executeVoiceTool(
+    'update_settings',
+    {policy: 'auto', theme: 'dark'},
+    bridge,
+  );
 
   assert.deepEqual(calls, [
     {
@@ -259,6 +519,17 @@ test('navigate_view, control_ui, open_bot, and set_model invoke bridge cleanly',
         action: 'open_browser',
         url: 'https://example.com',
         path: undefined,
+        tab: undefined,
+        panelTab: undefined,
+      },
+    },
+    {
+      fn: 'controlUi',
+      args: {
+        action: 'switch_tab',
+        url: undefined,
+        path: undefined,
+        tab: 'voice-hud',
         panelTab: undefined,
       },
     },
@@ -268,7 +539,36 @@ test('navigate_view, control_ui, open_bot, and set_model invoke bridge cleanly',
     },
     {
       fn: 'setModel',
-      args: {modelId: 'm2', effort: 'high'},
+      args: {
+        modelId: 'm2',
+        effort: 'high',
+        subagentModelId: null,
+        subagentEffort: undefined,
+      },
+    },
+    {
+      fn: 'updateSettings',
+      args: {policy: 'auto', network: undefined, theme: 'dark'},
     },
   ]);
+});
+
+test('describeVoiceToolCall returns friendly in-flight status messages', () => {
+  assert.equal(
+    describeVoiceToolCall('navigate_view', {
+      view: 'settings',
+      settings_tab: 'models',
+    }),
+    'Opening settings (models)...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('switch_thread', {waiting: true}),
+    'Finding a waiting thread...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('read_thread', {}),
+    'Reading this thread...',
+  );
 });

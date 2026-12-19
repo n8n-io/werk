@@ -207,6 +207,7 @@ import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
+import {findBestByName} from '@/features/voice/voice-actions';
 import {VoiceHud} from '@/features/voice/voice-hud';
 import type {
   VoiceAppBridge,
@@ -238,6 +239,7 @@ import {
 import {useRailBots} from '@/lib/rail-bots';
 import {useRailNames} from '@/lib/rail-names';
 import {telemetry} from '@/lib/telemetry';
+import {setThemePreference} from '@/lib/theme';
 import {transcriptLink} from '@/lib/transcript-links';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
@@ -1948,7 +1950,13 @@ export function App() {
     },
   });
 
-  const voice = useVoiceControl(voiceControlOn);
+  const voice = useVoiceControl(voiceControlOn, {
+    modelId: settings?.voiceModelId,
+    voiceName: settings?.voiceName,
+    spokenReplies: settings?.voiceSpokenReplies,
+    inputMode: settings?.voiceInputMode,
+    credentials: settings?.credentials,
+  });
 
   if (!settings || !workspace || !session)
     return (
@@ -3052,366 +3060,6 @@ export function App() {
   const toThread = () => dispatch({type: 'to-thread'});
 
   const openThreadId = session.threadId;
-  const voiceSnapshot: VoiceAppSnapshot = (() => {
-    const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
-    const pendingItem = [...transcript.items]
-      .reverse()
-      .find(
-        (
-          item,
-        ): item is Extract<
-          (typeof transcript.items)[number],
-          {kind: 'approval'}
-        > => item.kind === 'approval' && item.status === 'pending',
-      );
-
-    let pendingApproval: VoicePendingApproval | null = null;
-
-    if (pendingItem) {
-      const action = pendingItem.action;
-
-      if (action.kind === 'question') {
-        pendingApproval = {
-          id: pendingItem.id,
-          kind: 'question',
-          summary: action.questions.map(q => q.prompt).join(' | '),
-          questions: action.questions.map(q => ({
-            prompt: q.prompt,
-            type: q.type,
-            options:
-              q.type === 'choice' ? q.options?.map(o => o.label) : undefined,
-            multiple: q.type === 'choice' ? q.multiple : undefined,
-          })),
-        };
-      } else if (action.kind === 'app') {
-        pendingApproval = {
-          id: pendingItem.id,
-          kind: 'app',
-          summary: `App proposal (${action.proposal.domain})`,
-        };
-      } else {
-        pendingApproval = {
-          id: pendingItem.id,
-          kind: 'tool',
-          summary:
-            'command' in action && typeof action.command === 'string'
-              ? `Run command: ${action.command}`
-              : `Tool approval: ${action.kind}`,
-        };
-      }
-    }
-
-    const activeModel = settings?.models.find(m => m.id === session.modelId);
-    const activeViewName = rail
-      ? railNav
-        ? rail.page
-        : `settings:${settingsTab}`
-      : showUsage
-        ? 'usage'
-        : boardOpen
-          ? 'board'
-          : overviewOpen
-            ? 'overview'
-            : showChanges
-              ? 'changes'
-              : showContext
-                ? 'context'
-                : 'conversation';
-
-    return {
-      activeProjectId: project?.id ?? null,
-      activeProjectName: project?.name ?? null,
-      activeThreadId: session.threadId ?? null,
-      activeThreadTitle: thread?.title ?? null,
-      activeThreadRunning: transcript.running || sending,
-      activeView: activeViewName,
-      sidebarOpen: columnShown,
-      panelOpen: rightOpen,
-      panelTab:
-        panelTab === 'changes' ||
-        panelTab === 'files' ||
-        panelTab === 'agents' ||
-        panelTab === 'ports' ||
-        panelTab === 'scripts' ||
-        panelTab === 'schedules' ||
-        panelTab === 'issue'
-          ? panelTab
-          : 'changes',
-      modelId: session.modelId ?? null,
-      modelName: activeModel?.name ?? activeModel?.modelId ?? null,
-      effort:
-        (openThreadId ? session.threadEffort : activeModel?.effort) ?? null,
-      pendingApproval,
-      projects: workspace.projects
-        .filter(p => !botProjectIds.has(p.id))
-        .map(p => ({id: p.id, name: p.name})),
-      threads: workspace.threads
-        .filter(t => !t.archivedAt && !botProjectIds.has(t.projectId))
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, 30)
-        .map(t => ({
-          id: t.id,
-          title: t.title || 'New thread',
-          projectId: t.projectId,
-          projectName: projectMap.get(t.projectId) ?? 'Workspace',
-          status: t.status,
-          unread: Boolean(t.unread),
-          failed: Boolean(t.failed),
-          updatedAt: t.updatedAt,
-        })),
-      bots: (botsView?.bots ?? []).map(b => {
-        const bt = workspace.threads.find(t => t.id === b.threadId);
-
-        return {
-          id: b.id,
-          name: b.name,
-          threadId: b.threadId,
-          status: bt?.status ?? 'idle',
-        };
-      }),
-      models: (settings?.models ?? []).map(m => ({
-        id: m.id,
-        name: m.name || m.modelId,
-        efforts: m.reasoning?.levels,
-      })),
-    };
-  })();
-
-  const voiceBridge: VoiceAppBridge = {
-    getSnapshot: () => voiceSnapshot,
-    openThread: async id => {
-      toThread();
-      await host.openThread(id);
-    },
-    newThread: async ({projectId, freshWorktree, prompt}) => {
-      toThread();
-      const targetId = projectId ?? project?.id;
-
-      if (targetId) {
-        await host.newThread(targetId);
-      } else {
-        newThread();
-      }
-
-      if (prompt) {
-        if (freshWorktree) {
-          await host.sendMessage({
-            text: prompt,
-            attachments: [],
-            freshWorktree: true,
-          });
-        } else {
-          await send(prompt, []);
-        }
-      }
-    },
-    newWorktree: projectId => {
-      const targetId = projectId ?? project?.id;
-      if (!targetId) return;
-      toThread();
-      requestNewWorktree(targetId);
-    },
-    switchProject: async projectId => {
-      toThread();
-      await host.newThread(projectId);
-    },
-    sendMessage: async ({text, threadId, mode}) => {
-      if (threadId && threadId !== session.threadId) {
-        await send(text, [], undefined, threadId);
-
-        return;
-      }
-
-      if (transcript.running || sending) {
-        await queue(text, [], undefined, mode === 'steer' ? 'steer' : 'queue');
-      } else {
-        await send(text, []);
-      }
-    },
-    stopTurn: () => {
-      stop();
-    },
-    respondToApproval: ({requestId, approved, note, remember}) => {
-      const pending = transcript.items.find(
-        (
-          it,
-        ): it is Extract<
-          (typeof transcript.items)[number],
-          {kind: 'approval'}
-        > => it.kind === 'approval' && it.id === requestId,
-      );
-
-      answer(
-        requestId,
-        approved,
-        note,
-        undefined,
-        remember && pending?.suggest?.length ? pending.suggest : undefined,
-      );
-    },
-    answerQuestion: ({requestId, answers, skipped}) => {
-      const item = transcript.items.find(
-        (
-          it,
-        ): it is Extract<
-          (typeof transcript.items)[number],
-          {kind: 'approval'}
-        > => it.kind === 'approval' && it.id === requestId,
-      );
-
-      if (!item || item.action.kind !== 'question') return;
-
-      if (skipped) {
-        answer(requestId, true, undefined, {
-          kind: 'question',
-          questions: item.action.questions,
-          skipped: true,
-        });
-
-        return;
-      }
-
-      answer(requestId, true, undefined, {
-        kind: 'question',
-        questions: item.action.questions,
-        answers: (answers ?? []) as never[],
-      });
-    },
-    navigateView: async ({view: targetView, settingsTab: sTab, projectId}) => {
-      switch (targetView) {
-        case 'conversation':
-          toThread();
-          toChat();
-          break;
-        case 'changes':
-          toThread();
-          openChanges();
-          break;
-        case 'context':
-          toThread();
-          openPage({kind: 'context'});
-          break;
-
-        case 'board': {
-          const pid = projectId ?? project?.id;
-
-          if (pid) {
-            toThread();
-            await host.openBoard(pid);
-          }
-
-          break;
-        }
-
-        case 'overview': {
-          const pid = projectId ?? project?.id;
-
-          if (pid) {
-            toThread();
-            await host.openOverview(pid);
-          }
-
-          break;
-        }
-
-        case 'bots':
-          openBots?.();
-          break;
-        case 'memory':
-          openMemory();
-          break;
-        case 'settings':
-          openSettings(sTab as SettingsTabId | undefined);
-          break;
-        case 'usage':
-          dispatch({type: 'cover', cover: {kind: 'usage'}});
-          break;
-      }
-    },
-    controlUi: async ({action, url, path, panelTab: nextPanelTab}) => {
-      switch (action) {
-        case 'toggle_sidebar':
-          toggleSidebar();
-          break;
-        case 'toggle_terminal':
-          keys.current.toggleTerminal();
-          break;
-        case 'open_terminal':
-          if (place && shells && explorerKey) {
-            const tab = await shells.openTerminalTab(place, explorerKey);
-            selectTab(tab.id);
-          }
-
-          break;
-        case 'open_browser':
-          if (url) {
-            const fullUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
-
-            await openInBrowserTab(fullUrl);
-          } else {
-            const id = await openBrowserTab();
-            if (id) selectTab(id);
-          }
-
-          break;
-        case 'close_tab':
-          if (view.tab) closeTabNow(view.tab);
-          break;
-        case 'toggle_panel':
-          setPanelOpen(open => !open);
-          break;
-        case 'set_panel_tab':
-          if (nextPanelTab) {
-            setPanelTab(nextPanelTab);
-            setPanelOpen(true);
-          }
-
-          break;
-        case 'open_file':
-          if (path) {
-            toThread();
-            setActiveTabId(openProjectFile(path));
-          }
-
-          break;
-        case 'open_command_palette':
-          palette.current?.open();
-          break;
-      }
-    },
-    openBot: async (botId, message) => {
-      const bot = botsView?.bots.find(b => b.id === botId);
-      if (!bot) return;
-      openBot(bot);
-
-      if (message) {
-        await send(message, [], undefined, bot.threadId);
-      }
-    },
-    setModel: async ({modelId: nextModelId, effort}) => {
-      const resolvedModelId = nextModelId ?? session.modelId;
-
-      if (nextModelId) {
-        const updated = await host.selectModel(nextModelId);
-        setSettings(updated);
-      }
-
-      if (effort && resolvedModelId) {
-        const updated = openThreadId
-          ? await host.settings({
-              type: 'settings.setThreadAccess',
-              threadId: openThreadId,
-              effort,
-            })
-          : await host.updateModel(resolvedModelId, {effort});
-
-        setSettings(updated);
-      }
-    },
-    endVoiceSession: () => {
-      // Handled inside useVoiceControl wrapper.
-    },
-  };
 
   const paletteCommands = () =>
     appCommands({
@@ -3819,6 +3467,994 @@ export function App() {
     (!openBotOf || openItems.length + threadPages.length > 0);
 
   const stripItems = new Map(openItems.map(i => [i.id, i]));
+
+  const voiceSnapshot: VoiceAppSnapshot = (() => {
+    const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
+    const pendingItem = [...transcript.items]
+      .reverse()
+      .find(
+        (
+          item,
+        ): item is Extract<
+          (typeof transcript.items)[number],
+          {kind: 'approval'}
+        > => item.kind === 'approval' && item.status === 'pending',
+      );
+
+    let pendingApproval: VoicePendingApproval | null = null;
+
+    if (pendingItem) {
+      const action = pendingItem.action;
+
+      if (action.kind === 'question') {
+        pendingApproval = {
+          id: pendingItem.id,
+          kind: 'question',
+          summary: action.questions.map(q => q.prompt).join(' | '),
+          questions: action.questions.map(q => ({
+            prompt: q.prompt,
+            type: q.type,
+            options:
+              q.type === 'choice' ? q.options?.map(o => o.label) : undefined,
+            multiple: q.type === 'choice' ? q.multiple : undefined,
+          })),
+        };
+      } else if (action.kind === 'app') {
+        pendingApproval = {
+          id: pendingItem.id,
+          kind: 'app',
+          summary: `App proposal (${action.proposal.domain})`,
+        };
+      } else {
+        pendingApproval = {
+          id: pendingItem.id,
+          kind: 'tool',
+          summary:
+            'command' in action && typeof action.command === 'string'
+              ? `Run command: ${action.command}`
+              : `Tool approval: ${action.kind}`,
+        };
+      }
+    }
+
+    const activeModel = settings?.models.find(m => m.id === session.modelId);
+    const activeViewName = rail
+      ? railNav
+        ? rail.page
+        : `settings:${settingsTab}`
+      : showUsage
+        ? 'usage'
+        : boardOpen
+          ? 'board'
+          : overviewOpen
+            ? 'overview'
+            : showingChanges
+              ? 'changes'
+              : showingContextPage
+                ? 'context'
+                : showingConflicts
+                  ? 'conflicts'
+                  : showingNewArtifact
+                    ? 'new-artifact'
+                    : 'conversation';
+
+    const clip = (s: string, max = 220) => {
+      const clean = s.replace(/\s+/g, ' ').trim();
+
+      return clean.length > max ? `${clean.slice(0, max)}...` : clean;
+    };
+
+    const lastUser = transcript.items.findLast(
+      (i): i is Extract<(typeof transcript.items)[number], {kind: 'user'}> =>
+        i.kind === 'user',
+    );
+
+    const lastAssistant = transcript.items.findLast(
+      (
+        i,
+      ): i is Extract<(typeof transcript.items)[number], {kind: 'assistant'}> =>
+        i.kind === 'assistant' && Boolean(i.text.trim()),
+    );
+
+    const runningTool = transcript.items.findLast(
+      (i): i is Extract<(typeof transcript.items)[number], {kind: 'tool'}> =>
+        i.kind === 'tool' && i.status === 'running',
+    );
+
+    const lastErrorNotice = transcript.items.findLast(
+      (i): i is Extract<(typeof transcript.items)[number], {kind: 'notice'}> =>
+        i.kind === 'notice' && i.tone === 'error',
+    );
+
+    const lastErrorTool = transcript.items.findLast(
+      (i): i is Extract<(typeof transcript.items)[number], {kind: 'tool'}> =>
+        i.kind === 'tool' && i.status === 'error',
+    );
+
+    const changesTotal = changes.length + branchChanges.length;
+    const totalTurns = transcript.items.filter(
+      item => item.kind === 'turn-end',
+    ).length;
+
+    const openTabs = openItems.map(item => ({
+      id: item.id,
+      title: item.title,
+      kind: item.kind,
+      active: frontStop === item.id,
+    }));
+
+    return {
+      activeProjectId: project?.id ?? null,
+      activeProjectName: project?.name ?? null,
+      activeThreadId: session.threadId ?? null,
+      activeThreadTitle: thread?.title ?? null,
+      activeThreadRunning: transcript.running || sending,
+      activeView: activeViewName,
+      sidebarOpen: columnShown,
+      panelOpen: rightOpen,
+      panelTab:
+        panelTab === 'changes' ||
+        panelTab === 'files' ||
+        panelTab === 'agents' ||
+        panelTab === 'ports' ||
+        panelTab === 'scripts' ||
+        panelTab === 'schedules' ||
+        panelTab === 'issue'
+          ? panelTab
+          : 'changes',
+      panelDock,
+      modelId: session.modelId ?? null,
+      modelName: activeModel?.name ?? activeModel?.modelId ?? null,
+      effort:
+        (openThreadId ? session.threadEffort : activeModel?.effort) ?? null,
+      policy:
+        (openThreadId ? session.threadPolicy : null) ??
+        settings?.policy ??
+        null,
+      network:
+        (openThreadId ? session.threadNetwork : null) ??
+        settings?.network ??
+        null,
+      changesCount: changesTotal,
+      openTabs,
+      activeThreadContext: session.threadId
+        ? {
+            lastUserMessage: lastUser ? clip(lastUser.text, 160) : undefined,
+            lastAssistantMessage: lastAssistant
+              ? clip(lastAssistant.text, 220)
+              : undefined,
+            runningTool: runningTool
+              ? runningTool.summary || runningTool.tool
+              : undefined,
+            lastError: lastErrorNotice
+              ? clip(lastErrorNotice.text, 180)
+              : lastErrorTool
+                ? clip(
+                    `${lastErrorTool.tool}: ${lastErrorTool.output || 'failed'}`,
+                    180,
+                  )
+                : undefined,
+            changesCount: changesTotal,
+            messageCount: transcript.items.filter(
+              i => i.kind === 'user' || i.kind === 'assistant',
+            ).length,
+          }
+        : null,
+      capabilities: {
+        canNewWorktree: Boolean(project && canNewWorktree(project.id)),
+        canManageWorktrees: Boolean(project && canManageWorktrees(project.id)),
+        canOpenChanges: Boolean(session.threadId && changesTotal > 0),
+        canOpenTodos: Boolean(todosOn),
+        canOpenTerminal: Boolean(project && shells && explorerKey),
+        canExport: Boolean(thread && canExport()),
+        canFork: Boolean(
+          thread && !openBotOf && !readOnlyLocal && totalTurns > 0,
+        ),
+        hasActiveThread: Boolean(session.threadId),
+        isArchived,
+      },
+      pendingApproval,
+      projects: workspace.projects
+        .filter(p => !botProjectIds.has(p.id))
+        .map(p => ({id: p.id, name: p.name})),
+      threads: workspace.threads
+        .filter(t => !t.archivedAt && !botProjectIds.has(t.projectId))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 30)
+        .map(t => ({
+          id: t.id,
+          title: t.title || 'New thread',
+          projectId: t.projectId,
+          projectName: projectMap.get(t.projectId) ?? 'Workspace',
+          status: t.status,
+          unread: Boolean(t.unread),
+          failed: Boolean(t.failed),
+          updatedAt: t.updatedAt,
+        })),
+      bots: (botsView?.bots ?? []).map(b => {
+        const bt = workspace.threads.find(t => t.id === b.threadId);
+
+        return {
+          id: b.id,
+          name: b.name,
+          threadId: b.threadId,
+          status: bt?.status ?? 'idle',
+        };
+      }),
+      models: (settings?.models ?? []).map(m => ({
+        id: m.id,
+        name: m.name || m.modelId,
+        efforts: m.reasoning?.levels,
+      })),
+    };
+  })();
+
+  const voiceBridge: VoiceAppBridge = {
+    getSnapshot: () => voiceSnapshot,
+    openThread: async id => {
+      toThread();
+      await host.openThread(id);
+    },
+    searchThreads: async query => {
+      const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
+      const found = await host.searchThreads(query, {limit: 20});
+
+      return found
+        .filter(t => !t.archivedAt && !botProjectIds.has(t.projectId))
+        .map(t => ({
+          id: t.id,
+          title: t.title || 'New thread',
+          projectId: t.projectId,
+          projectName: projectMap.get(t.projectId) ?? 'Workspace',
+          status: t.status,
+          unread: Boolean(t.unread),
+          failed: Boolean(t.failed),
+          updatedAt: t.updatedAt,
+        }));
+    },
+    newThread: async ({projectId, freshWorktree, prompt}) => {
+      if (freshWorktree && !prompt) {
+        throw new Error(
+          'A prompt is required to start a fresh worktree thread. Tell me what you want to work on.',
+        );
+      }
+
+      toThread();
+      const targetId = projectId ?? project?.id;
+
+      if (targetId) {
+        await host.newThread(targetId);
+      } else {
+        newThread();
+      }
+
+      if (prompt) {
+        if (freshWorktree) {
+          await host.sendMessage({
+            text: prompt,
+            attachments: [],
+            freshWorktree: true,
+          });
+        } else {
+          await send(prompt, []);
+        }
+      }
+    },
+    manageThread: async ({action, threadId: targetId, title}) => {
+      switch (action) {
+        case 'rename':
+          if (!targetId || !title) {
+            return {ok: false, summary: 'Missing thread or new title'};
+          }
+
+          await host.renameThread(targetId, title);
+
+          return {ok: true, summary: `Renamed thread to "${title}"`};
+
+        case 'archive':
+          if (!targetId) return {ok: false, summary: 'No thread to archive'};
+          await archiveThreads([targetId], true);
+
+          return {ok: true, summary: 'Archived thread'};
+
+        case 'unarchive': {
+          if (!targetId) return {ok: false, summary: 'No thread to restore'};
+          const archived = workspace.threads.filter(
+            t => Boolean(t.archivedAt) && !botProjectIds.has(t.projectId),
+          );
+
+          const q = targetId.toLowerCase();
+          const match =
+            archived.find(t => t.id === targetId) ??
+            archived.find(t => (t.title || '').toLowerCase() === q) ??
+            archived.find(t => (t.title || '').toLowerCase().includes(q));
+
+          if (!match) {
+            return {
+              ok: false,
+              summary: `Archived thread not found: ${targetId}`,
+              detail: archived.length
+                ? `Archived threads: ${archived
+                    .slice(0, 3)
+                    .map(t => t.title || 'New thread')
+                    .join(', ')}`
+                : 'There are no archived threads.',
+            };
+          }
+
+          await archiveThreads([match.id], false);
+
+          return {
+            ok: true,
+            summary: `Restored "${match.title || 'New thread'}"`,
+          };
+        }
+
+        case 'delete':
+          if (!targetId) return {ok: false, summary: 'No thread to delete'};
+          await host.deleteThread(targetId);
+
+          return {ok: true, summary: 'Deleted thread'};
+
+        case 'fork': {
+          if (targetId && targetId !== session.threadId) {
+            return {
+              ok: false,
+              summary: 'Switch to that thread before forking',
+              detail:
+                'Forking only works on the currently open thread. Switch to it first, then ask me to fork it.',
+            };
+          }
+
+          const turns = transcript.items.filter(
+            item => item.kind === 'turn-end',
+          ).length;
+
+          if (!thread || openBotOf || readOnlyLocal || turns === 0) {
+            return {
+              ok: false,
+              summary: 'Cannot fork this thread',
+              detail:
+                turns === 0
+                  ? 'Wait until at least one turn finishes before forking.'
+                  : 'Forking is only available on regular local threads.',
+            };
+          }
+
+          await fork(turns);
+
+          return {ok: true, summary: `Forked "${thread.title}"`};
+        }
+
+        case 'export':
+          if (!targetId || !canExport()) {
+            return {
+              ok: false,
+              summary: 'Export unavailable',
+              detail: 'Open a thread on desktop to export a problem report.',
+            };
+          }
+
+          openExport(targetId);
+
+          return {ok: true, summary: 'Opened thread export'};
+
+        case 'import':
+          if (!canExport()) {
+            return {
+              ok: false,
+              summary: 'Import unavailable',
+              detail: 'Thread import is not available in this environment.',
+            };
+          }
+
+          await openImport();
+
+          return {ok: true, summary: 'Opened thread import'};
+      }
+    },
+    newWorktree: projectId => {
+      const targetId = projectId ?? project?.id;
+
+      if (!targetId) {
+        throw new Error('No project is selected.');
+      }
+
+      if (!canNewWorktree(targetId)) {
+        throw new Error('This project is not a git repository.');
+      }
+
+      toThread();
+      requestNewWorktree(targetId);
+    },
+    manageWorktrees: projectId => {
+      const targetId = projectId ?? project?.id;
+
+      if (!targetId) {
+        throw new Error('No project is selected.');
+      }
+
+      if (!canManageWorktrees(targetId)) {
+        throw new Error('This project has no git worktrees to manage.');
+      }
+
+      toThread();
+      requestManageWorktrees(targetId);
+    },
+    switchProject: async projectId => {
+      toThread();
+      await host.newThread(projectId);
+    },
+    sendMessage: async ({text, threadId, mode}) => {
+      if (threadId && threadId !== session.threadId) {
+        await send(text, [], undefined, threadId);
+
+        return;
+      }
+
+      if (transcript.running || sending) {
+        await queue(text, [], undefined, mode === 'steer' ? 'steer' : 'queue');
+      } else {
+        await send(text, []);
+      }
+    },
+    stopTurn: () => {
+      stop();
+    },
+    readThread: (limit = 6) => {
+      const clipText = (s: string, max = 320) => {
+        const clean = s.replace(/\s+/g, ' ').trim();
+
+        return clean.length > max ? `${clean.slice(0, max)}...` : clean;
+      };
+
+      const msgs: Array<{
+        role: 'user' | 'assistant' | 'error' | 'tool';
+        text: string;
+      }> = [];
+
+      for (const item of transcript.items) {
+        if (item.kind === 'user') {
+          msgs.push({role: 'user', text: clipText(item.text)});
+        } else if (item.kind === 'assistant' && item.text.trim()) {
+          msgs.push({role: 'assistant', text: clipText(item.text)});
+        } else if (item.kind === 'notice' && item.tone === 'error') {
+          msgs.push({role: 'error', text: clipText(item.text)});
+        } else if (
+          item.kind === 'tool' &&
+          (item.status === 'running' || item.status === 'error')
+        ) {
+          msgs.push({
+            role: item.status === 'error' ? 'error' : 'tool',
+            text: clipText(
+              item.status === 'error'
+                ? `${item.tool} failed: ${item.output || item.summary || 'unknown error'}`
+                : `Running ${item.summary || item.tool}`,
+            ),
+          });
+        }
+      }
+
+      return {
+        title: thread?.title ?? null,
+        running: transcript.running || sending,
+        status: thread?.status ?? (transcript.running ? 'running' : 'idle'),
+        messages: msgs.slice(-limit),
+        pendingApproval: voiceSnapshot.pendingApproval,
+        changesCount: changes.length + branchChanges.length,
+      };
+    },
+    respondToApproval: ({requestId, approved, note, remember}) => {
+      const pending = transcript.items.find(
+        (
+          it,
+        ): it is Extract<
+          (typeof transcript.items)[number],
+          {kind: 'approval'}
+        > => it.kind === 'approval' && it.id === requestId,
+      );
+
+      answer(
+        requestId,
+        approved,
+        note,
+        undefined,
+        remember && pending?.suggest?.length ? pending.suggest : undefined,
+      );
+    },
+    answerQuestion: ({requestId, answers, skipped}) => {
+      const item = transcript.items.find(
+        (
+          it,
+        ): it is Extract<
+          (typeof transcript.items)[number],
+          {kind: 'approval'}
+        > => it.kind === 'approval' && it.id === requestId,
+      );
+
+      if (!item || item.action.kind !== 'question') return;
+
+      if (skipped) {
+        answer(requestId, true, undefined, {
+          kind: 'question',
+          questions: item.action.questions,
+          skipped: true,
+        });
+
+        return;
+      }
+
+      const raw = answers ?? [];
+      const normalized = item.action.questions.map((q, idx) => {
+        const val = raw[idx];
+        if (val === undefined || val === null) return null;
+
+        if (typeof val === 'object' && !Array.isArray(val)) {
+          return val;
+        }
+
+        if (q.type === 'confirm') {
+          if (typeof val === 'boolean') return {confirmed: val};
+          const s = String(val).trim().toLowerCase();
+
+          return {confirmed: /^(yes|true|y|ok|confirm|approve|sure)/.test(s)};
+        }
+
+        if (q.type === 'text') {
+          return {text: String(val)};
+        }
+
+        const opts = q.options ?? [];
+
+        const pickOne = (entry: string): string | undefined => {
+          const matched = findBestByName(
+            opts,
+            entry,
+            o => o.label,
+            o => o.label,
+          );
+
+          return matched?.label;
+        };
+
+        const list = Array.isArray(val) ? val.map(String) : [String(val)];
+        const matchedChoices: string[] = [];
+        const freeText: string[] = [];
+
+        for (const entry of list) {
+          const m = pickOne(entry);
+          if (m) matchedChoices.push(m);
+          else if (entry.trim()) freeText.push(entry.trim());
+        }
+
+        return {
+          ...(matchedChoices.length ? {choices: matchedChoices} : {}),
+          ...(freeText.length ? {text: freeText.join(', ')} : {}),
+        };
+      });
+
+      answer(requestId, true, undefined, {
+        kind: 'question',
+        questions: item.action.questions,
+        answers: normalized as never[],
+      });
+    },
+    navigateView: async ({view: targetView, settingsTab: sTab, projectId}) => {
+      switch (targetView) {
+        case 'conversation':
+          toThread();
+          toChat();
+          break;
+        case 'changes':
+          toThread();
+          openChanges();
+          break;
+        case 'context':
+          toThread();
+          openPage({kind: 'context'});
+          break;
+        case 'new_artifact':
+          toThread();
+          openPage({kind: 'new-artifact'});
+          break;
+
+        case 'board': {
+          const pid = projectId ?? project?.id;
+
+          if (!pid) throw new Error('No project is selected.');
+          toThread();
+          await host.openBoard(pid);
+          break;
+        }
+
+        case 'overview': {
+          const pid = projectId ?? project?.id;
+
+          if (!pid) throw new Error('No project is selected.');
+          toThread();
+          await host.openOverview(pid);
+          break;
+        }
+
+        case 'bots':
+          if (!openBots) throw new Error('Bots is not enabled.');
+          openBots();
+          break;
+        case 'todos':
+          if (!todosOn)
+            throw new Error('Tasks is not enabled in Feature flags.');
+          openTodos();
+          break;
+        case 'memory':
+          openMemory();
+          break;
+        case 'scratchpad':
+          openScratchpad();
+          break;
+        case 'settings':
+          openSettings(sTab as SettingsTabId | undefined);
+          break;
+        case 'usage':
+          dispatch({type: 'cover', cover: {kind: 'usage'}});
+          break;
+      }
+    },
+    controlUi: async ({action, url, path, tab, panelTab: nextPanelTab}) => {
+      switch (action) {
+        case 'toggle_sidebar':
+          toggleSidebar();
+          break;
+        case 'open_sidebar':
+          if (!columnShown) toggleSidebar();
+          break;
+        case 'close_sidebar':
+          if (columnShown) toggleSidebar();
+          break;
+        case 'toggle_terminal':
+          if (!project || !shells) {
+            return {
+              ok: false,
+              summary: 'Terminal unavailable',
+              detail: 'Open a local project thread to use the terminal.',
+            };
+          }
+
+          keys.current.toggleTerminal();
+          break;
+        case 'open_terminal':
+          if (!place || !shells || !explorerKey) {
+            return {
+              ok: false,
+              summary: 'Terminal unavailable',
+              detail: 'Open a local project thread to start a terminal.',
+            };
+          }
+
+          {
+            const opened = await shells.openTerminalTab(place, explorerKey);
+            selectTab(opened.id);
+          }
+
+          break;
+        case 'open_browser':
+          if (url) {
+            const fullUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+
+            await openInBrowserTab(fullUrl);
+          } else {
+            const id = await openBrowserTab();
+            if (id) selectTab(id);
+          }
+
+          break;
+        case 'next_tab':
+          if (!showingStrip || everyStop.length <= 1) {
+            return {
+              ok: false,
+              summary: 'No other tabs open',
+              detail: 'Only one tab is open in this thread.',
+            };
+          }
+
+          keys.current.cycleTab(1);
+          break;
+        case 'previous_tab':
+          if (!showingStrip || everyStop.length <= 1) {
+            return {
+              ok: false,
+              summary: 'No other tabs open',
+              detail: 'Only one tab is open in this thread.',
+            };
+          }
+
+          keys.current.cycleTab(-1);
+          break;
+
+        case 'switch_tab': {
+          if (!tab) return {ok: false, summary: 'No tab specified'};
+
+          if (/^(chat|conversation)$/i.test(tab.trim())) {
+            toThread();
+            toChat();
+
+            return {ok: true, summary: 'Switched to Chat'};
+          }
+
+          const matched = findBestByName(
+            openItems,
+            tab,
+            i => i.id,
+            i => `${i.title} ${i.kind}`,
+          );
+
+          if (!matched) {
+            return {
+              ok: false,
+              summary: `Tab not found: ${tab}`,
+              detail: openItems.length
+                ? `Open tabs: Chat, ${openItems.map(i => i.title).join(', ')}`
+                : 'Only Chat is open.',
+            };
+          }
+
+          toThread();
+          goToStop(matched.id);
+
+          return {ok: true, summary: `Switched to ${matched.title}`};
+        }
+
+        case 'close_tab': {
+          if (tab) {
+            const matched = findBestByName(
+              openItems,
+              tab,
+              i => i.id,
+              i => `${i.title} ${i.kind}`,
+            );
+
+            if (!matched) {
+              return {
+                ok: false,
+                summary: `Tab not found: ${tab}`,
+                detail: 'That tab is not open.',
+              };
+            }
+
+            closeStripTab(matched.id);
+
+            return {ok: true, summary: `Closed ${matched.title}`};
+          }
+
+          if (view.tab) {
+            closeStripTab(view.tab);
+            break;
+          }
+
+          if (shownPage) {
+            shownPage.close();
+            break;
+          }
+
+          return {
+            ok: false,
+            summary: 'No tab to close',
+            detail: 'You are on the main Chat view.',
+          };
+        }
+
+        case 'split_right':
+          if (!showingStrip || isMobile) {
+            return {
+              ok: false,
+              summary: 'Cannot split pane here',
+              detail: 'Open a thread on desktop to split panes.',
+            };
+          }
+
+          splitNewArtifact('right');
+          break;
+        case 'split_down':
+          if (!showingStrip || isMobile) {
+            return {
+              ok: false,
+              summary: 'Cannot split pane here',
+              detail: 'Open a thread on desktop to split panes.',
+            };
+          }
+
+          splitNewArtifact('bottom');
+          break;
+        case 'toggle_panel':
+          setPanelOpen(open => !open);
+          break;
+        case 'open_panel':
+          setPanelOpen(true);
+          break;
+        case 'close_panel':
+          setPanelOpen(false);
+          break;
+        case 'set_panel_tab':
+          if (nextPanelTab) {
+            setPanelTab(nextPanelTab);
+            setPanelOpen(true);
+          }
+
+          break;
+        case 'dock_panel_right':
+          setPanelDock('right');
+          if (panelAllowed) setPanelOpen(true);
+          else if (requestsAllowed) setRequestsOpen(true);
+          break;
+        case 'dock_panel_bottom':
+          setPanelDock('bottom');
+          if (panelAllowed) setPanelOpen(true);
+          else if (requestsAllowed) setRequestsOpen(true);
+          break;
+
+        case 'open_file': {
+          if (!path) return {ok: false, summary: 'No file path given'};
+
+          if (!explorerKey) {
+            return {
+              ok: false,
+              summary: 'No project open',
+              detail: 'Open a project thread before opening files.',
+            };
+          }
+
+          toThread();
+          const found = await host.findFile(path).catch(() => null);
+
+          if (found?.dir) {
+            const dir = `${found.folder}/${found.relative}`;
+            setPanelOpen(true);
+            setPanelTab('files');
+            revealPath(dir, true);
+
+            return {ok: true, summary: `Revealed folder ${found.relative}`};
+          }
+
+          if (found) {
+            const full = `${found.folder}/${found.relative}`;
+            setActiveTabId(openProjectFile(full));
+
+            return {ok: true, summary: `Opened ${found.relative}`};
+          }
+
+          return {
+            ok: false,
+            summary: `File not found: ${path}`,
+            detail: 'Check the file name or path and try again.',
+          };
+        }
+
+        case 'create_file':
+          if (!explorerKey) {
+            return {
+              ok: false,
+              summary: 'No project open',
+              detail: 'Open a project thread to create a file.',
+            };
+          }
+
+          toThread();
+          showFiles();
+          setAskNewFile(true);
+          break;
+        case 'search_files':
+          if (!panelAllowed) {
+            return {
+              ok: false,
+              summary: 'File search unavailable here',
+              detail: 'Open a project thread to search files.',
+            };
+          }
+
+          keys.current.panel('search');
+          break;
+        case 'open_command_palette':
+          palette.current?.open();
+          break;
+      }
+    },
+    openBot: async (botId, message) => {
+      const bot = botsView?.bots.find(b => b.id === botId);
+      if (!bot) throw new Error('Bot not found.');
+      openBot(bot);
+
+      if (message) {
+        await send(message, [], undefined, bot.threadId);
+      }
+    },
+    setModel: async ({
+      modelId: nextModelId,
+      effort,
+      subagentModelId,
+      subagentEffort,
+    }) => {
+      const resolvedModelId = nextModelId ?? session.modelId;
+
+      if (nextModelId) {
+        const updated = await host.selectModel(nextModelId);
+        setSettings(updated);
+      }
+
+      if (effort && resolvedModelId) {
+        const updated = openThreadId
+          ? await host.settings({
+              type: 'settings.setThreadAccess',
+              threadId: openThreadId,
+              effort,
+            })
+          : await host.updateModel(resolvedModelId, {effort});
+
+        setSettings(updated);
+      }
+
+      if (
+        (subagentModelId !== undefined || subagentEffort !== undefined) &&
+        !openThreadId
+      ) {
+        throw new Error(
+          'Open a thread first to change its subagent model or reasoning effort.',
+        );
+      }
+
+      if (subagentModelId !== undefined && openThreadId) {
+        const updated = await host.settings({
+          type: 'settings.setThreadSubagentModel',
+          threadId: openThreadId,
+          modelId: subagentModelId,
+        });
+
+        setSettings(updated);
+      }
+
+      if (subagentEffort !== undefined && openThreadId) {
+        const updated = await host.settings({
+          type: 'settings.setThreadSubagentEffort',
+          threadId: openThreadId,
+          effort: subagentEffort,
+        });
+
+        setSettings(updated);
+      }
+    },
+    updateSettings: async ({policy, network, theme}) => {
+      if (policy) {
+        const updated = openThreadId
+          ? await host.settings({
+              type: 'settings.setThreadAccess',
+              threadId: openThreadId,
+              policy,
+            })
+          : await host.settings({type: 'settings.setPolicy', policy});
+
+        setSettings(updated);
+      }
+
+      if (network) {
+        if (!openThreadId) {
+          throw new Error('Open a thread to change its network access.');
+        }
+
+        const updated = await host.settings({
+          type: 'settings.setThreadAccess',
+          threadId: openThreadId,
+          network,
+        });
+
+        setSettings(updated);
+      }
+
+      if (theme) {
+        setThemePreference(theme);
+      }
+    },
+    endVoiceSession: () => {
+      // Handled inside useVoiceControl wrapper.
+    },
+  };
 
   /**
    * Move tab to split: the sides of its pane a tab can split off on, then the other panes it can join, each named

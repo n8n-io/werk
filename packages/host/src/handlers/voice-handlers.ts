@@ -1,6 +1,8 @@
 import type {
   VoiceRealtimeConnectInput,
   VoiceRealtimeConnectResult,
+  VoiceRealtimeSessionInput,
+  VoiceRealtimeSessionResult,
 } from '@n8n-loop/protocol/host-api/ipc';
 
 import type {AppContext} from '../app-context';
@@ -8,9 +10,16 @@ import type {AppContext} from '../app-context';
 const DEFAULT_REALTIME_MODELS = [
   'gpt-realtime-2.1',
   'gpt-realtime',
+  'gpt-realtime-2.1-mini',
   'gpt-realtime-mini',
   'gpt-4o-realtime-preview',
 ] as const;
+
+const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-live-1';
+const DEFAULT_XAI_VOICE_MODEL = 'grok-voice-2.0';
+
+// Cache the last working realtime model per endpoint so reconnects don't waste a 404/400 round-trip.
+const resolvedRealtimeModels = new Map<string, string>();
 
 function realtimeCallsUrl(baseURL?: string): string {
   const base = (baseURL ?? 'https://api.openai.com/v1').replace(/\/+$/, '');
@@ -29,7 +38,11 @@ function isModelUnavailable(status: number, body: string): boolean {
   return false;
 }
 
-function extractApiError(status: number, body: string): string {
+function extractApiError(
+  providerLabel: string,
+  status: number,
+  body: string,
+): string {
   try {
     const parsed = JSON.parse(body) as {error?: {message?: string}};
     if (parsed.error?.message) return parsed.error.message;
@@ -40,7 +53,11 @@ function extractApiError(status: number, body: string): string {
   const trimmed = body.trim();
   if (trimmed) return trimmed.slice(0, 240);
 
-  return `OpenAI Realtime request failed (${status}).`;
+  return `${providerLabel} request failed (${status}).`;
+}
+
+function toWebSocketBase(httpUrl: string): string {
+  return httpUrl.replace(/\/+$/, '').replace(/^http/i, 'ws');
 }
 
 export function voiceHandlers(ctx: AppContext) {
@@ -69,11 +86,14 @@ export function voiceHandlers(ctx: AppContext) {
         );
       }
 
+      const url = realtimeCallsUrl(conn.baseURL);
+      const cached = !input.model ? resolvedRealtimeModels.get(url) : undefined;
       const candidates = input.model
         ? [input.model]
-        : [...DEFAULT_REALTIME_MODELS];
+        : cached
+          ? [cached, ...DEFAULT_REALTIME_MODELS.filter(m => m !== cached)]
+          : [...DEFAULT_REALTIME_MODELS];
 
-      const url = realtimeCallsUrl(conn.baseURL);
       const outputModalities = input.outputModalities ?? ['text'];
       let lastError = 'Could not connect to OpenAI Realtime.';
 
@@ -106,16 +126,145 @@ export function voiceHandlers(ctx: AppContext) {
         });
 
         const text = await res.text();
-        if (res.ok) return {sdp: text, model};
 
-        lastError = extractApiError(res.status, text);
+        if (res.ok) {
+          if (!input.model) resolvedRealtimeModels.set(url, model);
+
+          return {sdp: text, model};
+        }
+
+        lastError = extractApiError('OpenAI Realtime', res.status, text);
         const hasFallback = i < candidates.length - 1;
-        if (hasFallback && isModelUnavailable(res.status, text)) continue;
+
+        if (hasFallback && isModelUnavailable(res.status, text)) {
+          if (cached === model) resolvedRealtimeModels.delete(url);
+          continue;
+        }
 
         throw new Error(lastError);
       }
 
       throw new Error(lastError);
+    },
+
+    voiceRealtimeSession: async (
+      input: VoiceRealtimeSessionInput,
+    ): Promise<VoiceRealtimeSessionResult> => {
+      if (!ctx.settings.featureFlag('voiceControl')) {
+        throw new Error(
+          'Voice control is disabled. Turn on the Voice control feature flag in Settings -> Feature flags.',
+        );
+      }
+
+      if (input.provider === 'google') {
+        const conn = ctx.settings.googleConnection();
+
+        if (!conn) {
+          throw new Error(
+            'No Google API key found. Add a Google API key in Settings -> Models or set GEMINI_API_KEY.',
+          );
+        }
+
+        const model = input.model?.trim() || DEFAULT_GEMINI_LIVE_MODEL;
+        const rawBase = (
+          conn.baseURL ?? 'https://generativelanguage.googleapis.com'
+        )
+          .replace(/\/+$/, '')
+          .replace(/\/v1(?:beta|alpha)?$/i, '');
+
+        const now = Date.now();
+        const res = await fetch(rawBase + '/v1alpha/auth_tokens', {
+          method: 'POST',
+          headers: {
+            'x-goog-api-key': conn.apiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            uses: 1,
+            expireTime: new Date(now + 30 * 60_000).toISOString(),
+            newSessionExpireTime: new Date(now + 2 * 60_000).toISOString(),
+          }),
+        });
+
+        const text = await res.text();
+
+        if (!res.ok) {
+          throw new Error(extractApiError('Gemini Live', res.status, text));
+        }
+
+        let token = '';
+
+        try {
+          const parsed = JSON.parse(text) as {name?: string};
+          token = parsed.name ?? '';
+        } catch {
+          // Fall through to missing-token error below.
+        }
+
+        if (!token) {
+          throw new Error('Gemini Live did not return an ephemeral token.');
+        }
+
+        const wsUrl =
+          toWebSocketBase(rawBase) +
+          '/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=' +
+          encodeURIComponent(token);
+
+        return {provider: 'google', model, wsUrl};
+      }
+
+      const conn = ctx.settings.xaiConnection();
+
+      if (!conn) {
+        throw new Error(
+          'No xAI API key found. Add an xAI API key in Settings -> Models or set XAI_API_KEY.',
+        );
+      }
+
+      const model = input.model?.trim() || DEFAULT_XAI_VOICE_MODEL;
+      const base = (conn.baseURL ?? 'https://api.x.ai/v1').replace(/\/+$/, '');
+
+      const res = await fetch(base + '/realtime/client_secrets', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + conn.apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({expires_after: {seconds: 300}}),
+      });
+
+      const text = await res.text();
+
+      if (!res.ok) {
+        throw new Error(extractApiError('xAI Realtime', res.status, text));
+      }
+
+      let secret = '';
+
+      try {
+        const parsed = JSON.parse(text) as {
+          value?: string;
+          client_secret?: {value?: string};
+        };
+
+        secret = parsed.value ?? parsed.client_secret?.value ?? '';
+      } catch {
+        // Fall through to missing-secret error below.
+      }
+
+      if (!secret) {
+        throw new Error('xAI Realtime did not return a client secret.');
+      }
+
+      return {
+        provider: 'xai',
+        model,
+        wsUrl:
+          toWebSocketBase(base) +
+          '/realtime?model=' +
+          encodeURIComponent(model),
+        protocols: ['xai-client-secret.' + secret],
+      };
     },
   };
 }

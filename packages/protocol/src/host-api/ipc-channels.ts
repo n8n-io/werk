@@ -311,6 +311,7 @@ export const invokeChannels = {
   todosUpdateSource: 'todos:update-source',
   linkPreview: 'links:preview',
   voiceRealtimeConnect: 'voice:realtime-connect',
+  voiceRealtimeSession: 'voice:realtime-session',
   voiceMicStatus: 'voice:mic-status',
   voiceRequestMicPermission: 'voice:request-mic-permission',
   modsList: 'mods:list',

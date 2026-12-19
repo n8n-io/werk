@@ -33,6 +33,7 @@ import {
 import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
 import {
   type AdapterId,
+  type VoiceInputMode,
   type ApprovalPolicy,
   type CredentialAuthKind,
   DEFAULT_ARCHIVE_RETENTION_DAYS,
@@ -175,6 +176,10 @@ interface StoredSettings {
   subagentMaxConcurrent?: number;
   observerModelId?: string | null;
   decisionModelId?: string | null;
+  voiceModelId?: string | null;
+  voiceName?: string | null;
+  voiceSpokenReplies?: boolean;
+  voiceInputMode?: VoiceInputMode;
   /** Push thread snapshots to origin; off when absent. */
   pushSnapshots?: boolean;
   /** What a message sent while the agent runs does; `steer` when absent. */
@@ -1118,6 +1123,13 @@ export class SettingsStore {
       if (id !== null && !this.model(id)) throw new Error('Model not found.');
       this.data[key] = id;
     }
+
+    if (u.voiceModelId !== undefined) this.data.voiceModelId = u.voiceModelId;
+    if (u.voiceName !== undefined) this.data.voiceName = u.voiceName;
+    if (u.voiceSpokenReplies !== undefined)
+      this.data.voiceSpokenReplies = u.voiceSpokenReplies;
+    if (u.voiceInputMode !== undefined)
+      this.data.voiceInputMode = u.voiceInputMode;
 
     this.save();
   }
@@ -2137,6 +2149,10 @@ export class SettingsStore {
       subagentMaxConcurrent: this.subagentMaxConcurrent,
       observerModelId: this.observerModel?.id ?? null,
       decisionModelId: this.decisionModel?.id ?? null,
+      voiceModelId: this.data.voiceModelId ?? null,
+      voiceName: this.data.voiceName ?? null,
+      voiceSpokenReplies: this.data.voiceSpokenReplies ?? true,
+      voiceInputMode: this.data.voiceInputMode ?? 'live',
       pushSnapshots: this.pushSnapshots,
       messageWhileRunning: this.messageWhileRunning,
       memoryAskFirst: this.memoryAskFirst,
@@ -2248,6 +2264,52 @@ export class SettingsStore {
     }
 
     const envKey = process.env.OPENAI_API_KEY?.trim();
+    if (envKey) return {apiKey: envKey};
+
+    return null;
+  }
+
+  /**
+   * Returns a Google Gemini API key and optional base URL for Gemini Live voice control:
+   * prefers a saved Google credential, then falls back to GEMINI_API_KEY / GOOGLE_GENERATIVE_AI_API_KEY / GOOGLE_API_KEY.
+   */
+  googleConnection(): {apiKey: string; baseURL?: string} | null {
+    for (const credential of this.data.credentials) {
+      if (credential.providerId !== 'google' && credential.adapter !== 'google')
+        continue;
+      const apiKey = this.decrypt(
+        this.auth.credentials?.[credential.id],
+      )?.trim();
+
+      if (apiKey) return {apiKey, baseURL: credential.baseURL};
+    }
+
+    const envKey = (
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ??
+      process.env.GEMINI_API_KEY ??
+      process.env.GOOGLE_API_KEY
+    )?.trim();
+
+    if (envKey) return {apiKey: envKey};
+
+    return null;
+  }
+
+  /**
+   * Returns an xAI API key and optional base URL for Grok Voice realtime control:
+   * prefers a saved xAI credential, then falls back to XAI_API_KEY.
+   */
+  xaiConnection(): {apiKey: string; baseURL?: string} | null {
+    for (const credential of this.data.credentials) {
+      if (credential.providerId !== 'xai') continue;
+      const apiKey = this.decrypt(
+        this.auth.credentials?.[credential.id],
+      )?.trim();
+
+      if (apiKey) return {apiKey, baseURL: credential.baseURL};
+    }
+
+    const envKey = process.env.XAI_API_KEY?.trim();
     if (envKey) return {apiKey: envKey};
 
     return null;

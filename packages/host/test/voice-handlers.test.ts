@@ -9,10 +9,16 @@ import {voiceHandlers} from '../src/handlers/voice-handlers.ts';
 function fakeCtx(
   conn: {apiKey: string; baseURL?: string} | null,
   voiceControlEnabled = true,
+  extra?: {
+    google?: {apiKey: string; baseURL?: string} | null;
+    xai?: {apiKey: string; baseURL?: string} | null;
+  },
 ): AppContext {
   return {
     settings: {
       openaiConnection: () => conn,
+      googleConnection: () => extra?.google ?? null,
+      xaiConnection: () => extra?.xai ?? null,
       featureFlag: (id: string) =>
         id === 'voiceControl' ? voiceControlEnabled : false,
     },
@@ -76,4 +82,89 @@ test('voiceRealtimeConnect exchanges SDP and falls back when primary model is un
   assert.equal(seenModels[1], 'gpt-realtime');
   assert.equal(result.model, 'gpt-realtime');
   assert.equal(result.sdp, 'v=0\r\no=answer\r\n');
+});
+
+test('voiceRealtimeSession mints ephemeral token for Gemini Live without exposing API key', async t => {
+  const server = createServer((req, res) => {
+    assert.equal(req.url, '/v1alpha/auth_tokens');
+    assert.equal(req.headers['x-goog-api-key'], 'AIza-test-key');
+    res.writeHead(200, {'Content-Type': 'application/json'});
+    res.end(JSON.stringify({name: 'auth_tokens/ephemeral-gemini-tok'}));
+  });
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const {port} = server.address() as AddressInfo;
+
+  const handlers = voiceHandlers(
+    fakeCtx(null, true, {
+      google: {
+        apiKey: 'AIza-test-key',
+        baseURL: `http://127.0.0.1:${port}/v1beta`,
+      },
+    }),
+  );
+
+  const res = await handlers.voiceRealtimeSession({
+    provider: 'google',
+    model: 'gemini-live-1',
+  });
+
+  assert.equal(res.provider, 'google');
+  assert.equal(res.model, 'gemini-live-1');
+  assert.equal(
+    res.wsUrl,
+    `ws://127.0.0.1:${port}/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=auth_tokens%2Fephemeral-gemini-tok`,
+  );
+
+  assert.equal(res.wsUrl.includes('AIza-test-key'), false);
+});
+
+test('voiceRealtimeSession throws clear error when Google or xAI key is missing', async () => {
+  const handlers = voiceHandlers(fakeCtx(null, true));
+  await assert.rejects(
+    () => handlers.voiceRealtimeSession({provider: 'google'}),
+    /No Google API key found/,
+  );
+
+  await assert.rejects(
+    () => handlers.voiceRealtimeSession({provider: 'xai'}),
+    /No xAI API key found/,
+  );
+});
+
+test('voiceRealtimeSession mints ephemeral secret for xAI Grok Voice', async t => {
+  const server = createServer((req, res) => {
+    assert.equal(req.url, '/v1/realtime/client_secrets');
+    assert.equal(req.headers.authorization, 'Bearer xai-test-key');
+    res.writeHead(200, {'Content-Type': 'application/json'});
+    res.end(JSON.stringify({value: 'ephemeral-secret-123'}));
+  });
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const {port} = server.address() as AddressInfo;
+
+  const handlers = voiceHandlers(
+    fakeCtx(null, true, {
+      xai: {
+        apiKey: 'xai-test-key',
+        baseURL: 'http://127.0.0.1:' + port + '/v1',
+      },
+    }),
+  );
+
+  const res = await handlers.voiceRealtimeSession({
+    provider: 'xai',
+    model: 'grok-voice-2.0',
+  });
+
+  assert.equal(res.provider, 'xai');
+  assert.equal(res.model, 'grok-voice-2.0');
+  assert.equal(
+    res.wsUrl,
+    `ws://127.0.0.1:${port}/v1/realtime?model=grok-voice-2.0`,
+  );
+
+  assert.deepEqual(res.protocols, ['xai-client-secret.ephemeral-secret-123']);
 });

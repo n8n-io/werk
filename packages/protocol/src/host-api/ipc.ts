@@ -290,6 +290,22 @@ export interface VoiceRealtimeConnectResult {
   model: string;
 }
 
+export const VoiceRealtimeSessionInput = z.object({
+  provider: z.enum(['google', 'xai']),
+  model: z.string().min(1).max(120).optional(),
+});
+
+export type VoiceRealtimeSessionInput = z.infer<
+  typeof VoiceRealtimeSessionInput
+>;
+
+export interface VoiceRealtimeSessionResult {
+  provider: 'google' | 'xai';
+  model: string;
+  wsUrl: string;
+  protocols?: string[];
+}
+
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
@@ -1425,6 +1441,10 @@ export const invokes = {
   /** Exchanges a WebRTC SDP offer for an OpenAI Realtime SDP answer using the host's configured OpenAI API key. */
   voiceRealtimeConnect: returns<VoiceRealtimeConnectResult>()(
     z.tuple([VoiceRealtimeConnectInput]),
+  ),
+  /** Returns WebSocket connection details (or an ephemeral client secret) for Google Gemini Live or xAI Grok Voice. */
+  voiceRealtimeSession: returns<VoiceRealtimeSessionResult>()(
+    z.tuple([VoiceRealtimeSessionInput]),
   ),
   /** Checks macOS microphone permission status without prompting. */
   voiceMicStatus: returns<VoiceMicStatus>()(none),

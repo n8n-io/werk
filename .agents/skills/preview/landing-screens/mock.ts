@@ -226,6 +226,10 @@ const settings: AppSettings = {
   subagentModelId: 'claude-sonnet-4-5',
   observerModelId: null,
   decisionModelId: null,
+  voiceModelId: null,
+  voiceName: null,
+  voiceSpokenReplies: true,
+  voiceInputMode: 'live',
 };
 
 let seq = 0;

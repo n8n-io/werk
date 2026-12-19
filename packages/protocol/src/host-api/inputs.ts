@@ -14,6 +14,7 @@ import {
   StartThreadsIn,
   SubagentAccess,
   ThreadPlacementDefault,
+  VoiceInputMode,
 } from '../index.ts';
 import {
   MAX_PROJECT_IMAGE_CHARS,
@@ -75,6 +76,10 @@ export const SettingsUpdate = z.strictObject({
   subagentMaxConcurrent: z.number().int().min(1).max(64).optional(),
   observerModelId: Id.nullable().optional(),
   decisionModelId: Id.nullable().optional(),
+  voiceModelId: text(120).nullable().optional(),
+  voiceName: text(60).nullable().optional(),
+  voiceSpokenReplies: z.boolean().optional(),
+  voiceInputMode: VoiceInputMode.optional(),
   pushSnapshots: z.boolean().optional(),
   messageWhileRunning: MessageWhileRunning.optional(),
   memoryAskFirst: z.boolean().optional(),

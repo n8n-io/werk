@@ -2,6 +2,9 @@ import {z} from 'zod';
 
 import {PermissionRule} from './permissions.ts';
 
+export const VoiceInputMode = z.enum(['live', 'ptt']);
+export type VoiceInputMode = z.infer<typeof VoiceInputMode>;
+
 export const ApprovalPolicy = z.enum(['read-only', 'ask', 'auto', 'yolo']);
 export type ApprovalPolicy = z.infer<typeof ApprovalPolicy>;
 
@@ -284,6 +287,14 @@ export const SettingsView = z.object({
   observerModelId: z.string().nullable(),
   /** The model that evaluates risky actions in Auto approval mode, always at its lowest effort; null uses the small model. */
   decisionModelId: z.string().nullable(),
+  /** Realtime voice model id (e.g. 'openai/gpt-realtime-2.1', 'google/gemini-live-1', 'xai/grok-voice-2.0'); null picks automatically. */
+  voiceModelId: z.string().nullable(),
+  /** Preferred spoken voice name for the selected voice provider; null uses that provider's default. */
+  voiceName: z.string().nullable(),
+  /** Whether voice mode reads short confirmations and replies aloud by default. */
+  voiceSpokenReplies: z.boolean(),
+  /** How voice mode listens by default: hands-free ('live') or push-to-talk ('ptt'). */
+  voiceInputMode: VoiceInputMode,
   /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */
   pushSnapshots: z.boolean(),
   /** What a message sent while the agent is working does. */

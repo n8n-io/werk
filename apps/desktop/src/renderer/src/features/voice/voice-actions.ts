@@ -1,12 +1,19 @@
 import type {
   VoiceAppBridge,
+  VoiceApprovalPolicy,
   VoiceBotInfo,
   VoiceModelInfo,
+  VoiceNetworkAccess,
   VoicePanelTab,
   VoiceProjectInfo,
   VoiceSettingsTab,
+  VoiceTabInfo,
+  VoiceThemePreference,
+  VoiceThreadAction,
   VoiceThreadInfo,
   VoiceToolResult,
+  VoiceUiAction,
+  VoiceView,
 } from './voice-types';
 
 function norm(s: string): string {
@@ -63,6 +70,81 @@ export function findBestByName<T>(
   }
 
   return bestScore >= 30 ? best : undefined;
+}
+
+function suggestNames<T>(
+  items: readonly T[],
+  query: string,
+  getLabel: (item: T) => string,
+  limit = 4,
+): string[] {
+  if (items.length === 0) return [];
+  const scored = items
+    .map(item => ({
+      label: getLabel(item),
+      score: scoreMatch(getLabel(item), query),
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  const positive = scored.filter(s => s.score > 0).slice(0, limit);
+  const chosen = positive.length > 0 ? positive : scored.slice(0, limit);
+
+  return chosen.map(s => s.label);
+}
+
+const SETTINGS_TAB_ALIASES: Record<string, VoiceSettingsTab> = {
+  editor: 'editor',
+  general: 'editor',
+  appearance: 'editor',
+  theme: 'editor',
+  accessibility: 'accessibility',
+  a11y: 'accessibility',
+  terminal: 'terminal',
+  shell: 'terminal',
+  shortcuts: 'shortcuts',
+  keybindings: 'shortcuts',
+  hotkeys: 'shortcuts',
+  models: 'models',
+  model: 'models',
+  providers: 'models',
+  agent: 'agent',
+  permissions: 'agent',
+  approvals: 'agent',
+  sandbox: 'agent',
+  mcp: 'mcp',
+  integrations: 'mcp',
+  connections: 'mcp',
+  servers: 'mcp',
+  skills: 'skills',
+  plugins: 'skills',
+  cloud: 'cloud',
+  account: 'cloud',
+  sync: 'cloud',
+  updates: 'updates',
+  about: 'updates',
+  version: 'updates',
+  flags: 'flags',
+  experimental: 'flags',
+  labs: 'flags',
+};
+
+export function resolveSettingsTab(raw?: string): VoiceSettingsTab | undefined {
+  if (!raw) return undefined;
+  const key = norm(raw).replace(/\s+/g, '');
+
+  return SETTINGS_TAB_ALIASES[key] ?? SETTINGS_TAB_ALIASES[norm(raw)];
+}
+
+function parseBoolArg(raw: unknown): boolean {
+  if (typeof raw === 'boolean') return raw;
+
+  if (typeof raw === 'string') {
+    const v = raw.trim().toLowerCase();
+    if (v === 'false' || v === '0' || v === 'no' || v === '') return false;
+    if (v === 'true' || v === '1' || v === 'yes') return true;
+  }
+
+  return Boolean(raw);
 }
 
 function findThread(
@@ -125,6 +207,33 @@ function findModel(
   );
 }
 
+function findTab(
+  tabs: readonly VoiceTabInfo[],
+  query: string,
+): VoiceTabInfo | undefined {
+  return findBestByName(
+    tabs,
+    query,
+    t => t.id,
+    t => `${t.title} ${t.kind}`,
+  );
+}
+
+const VIEW_LABELS: Record<VoiceView, string> = {
+  conversation: 'Chat',
+  changes: 'Code Review',
+  context: 'Context',
+  board: 'Board',
+  overview: 'Overview',
+  bots: 'Bots',
+  todos: 'Tasks',
+  memory: 'Memory',
+  scratchpad: 'Scratchpad',
+  settings: 'Settings',
+  usage: 'Usage',
+  new_artifact: 'New tab picker',
+};
+
 export async function executeVoiceTool(
   name: string,
   rawArgs: Record<string, unknown>,
@@ -142,23 +251,73 @@ export async function executeVoiceTool(
           activeThread: snap.activeThreadTitle,
           activeThreadRunning: snap.activeThreadRunning,
           activeView: snap.activeView,
+          sidebarOpen: snap.sidebarOpen,
+          panelOpen: snap.panelOpen,
+          panelTab: snap.panelTab,
+          panelDock: snap.panelDock ?? 'right',
           model: snap.modelName ?? snap.modelId,
           effort: snap.effort,
+          policy: snap.policy ?? null,
+          network: snap.network ?? null,
+          changesCount: snap.changesCount ?? 0,
+          openTabs: (snap.openTabs ?? []).map(t => ({
+            title: t.title,
+            kind: t.kind,
+            active: t.active,
+          })),
+          activeThreadContext: snap.activeThreadContext ?? null,
+          capabilities: snap.capabilities ?? null,
           waitingThreads: snap.threads
             .filter(t => t.status === 'waiting')
+            .map(t => ({id: t.id, title: t.title, project: t.projectName})),
+          runningThreads: snap.threads
+            .filter(t => t.status === 'running')
+            .map(t => ({id: t.id, title: t.title, project: t.projectName})),
+          failedThreads: snap.threads
+            .filter(t => t.failed)
             .map(t => ({id: t.id, title: t.title, project: t.projectName})),
           pendingApproval: snap.pendingApproval,
         },
       };
     }
 
+    case 'read_thread': {
+      if (!bridge.readThread) {
+        return {
+          ok: false,
+          summary: 'Cannot read thread right now',
+          detail: 'Thread inspection is not available in this view.',
+        };
+      }
+
+      const rawLimit =
+        typeof rawArgs.limit === 'number' && Number.isFinite(rawArgs.limit)
+          ? Math.max(1, Math.min(15, Math.round(rawArgs.limit)))
+          : 6;
+
+      const info = bridge.readThread(rawLimit);
+
+      return {
+        ok: true,
+        summary: info.title ? `Read "${info.title}"` : 'Read current thread',
+        data: info as unknown as Record<string, unknown>,
+      };
+    }
+
     case 'switch_thread': {
       const waiting = Boolean(rawArgs.waiting);
+      const unread = Boolean(rawArgs.unread);
+      const failed = Boolean(rawArgs.failed);
+      const direction =
+        rawArgs.direction === 'next' || rawArgs.direction === 'previous'
+          ? rawArgs.direction
+          : undefined;
+
       const threadId =
         typeof rawArgs.thread_id === 'string' ? rawArgs.thread_id : undefined;
 
       const query =
-        typeof rawArgs.query === 'string' ? rawArgs.query : undefined;
+        typeof rawArgs.query === 'string' ? rawArgs.query.trim() : undefined;
 
       let target: VoiceThreadInfo | undefined;
 
@@ -169,17 +328,87 @@ export async function executeVoiceTool(
           ) ?? snap.threads.find(t => t.status === 'waiting');
 
         if (!target) {
-          return {ok: false, summary: 'No threads waiting'};
+          return {
+            ok: false,
+            summary: 'No threads waiting',
+            detail: 'None of your threads are waiting for input right now.',
+          };
         }
-      } else {
-        target = findThread(snap.threads, threadId, query);
+      } else if (unread) {
+        target =
+          snap.threads.find(t => t.unread && t.id !== snap.activeThreadId) ??
+          snap.threads.find(t => t.unread);
 
         if (!target) {
           return {
             ok: false,
-            summary: `Thread not found: ${query ?? threadId ?? 'unknown'}`,
+            summary: 'No unread threads',
+            detail: 'All of your threads are caught up.',
           };
         }
+      } else if (failed) {
+        target =
+          snap.threads.find(t => t.failed && t.id !== snap.activeThreadId) ??
+          snap.threads.find(t => t.failed);
+
+        if (!target) {
+          return {
+            ok: false,
+            summary: 'No failed threads',
+            detail: 'None of your recent threads have failed.',
+          };
+        }
+      } else if (direction) {
+        if (snap.threads.length === 0) {
+          return {
+            ok: false,
+            summary: 'No threads available',
+            detail: 'There are no threads to switch between yet.',
+          };
+        }
+
+        const idx = snap.threads.findIndex(t => t.id === snap.activeThreadId);
+        const step = direction === 'next' ? 1 : -1;
+        const nextIdx =
+          idx < 0
+            ? 0
+            : (idx + step + snap.threads.length) % snap.threads.length;
+
+        target = snap.threads[nextIdx];
+      } else {
+        target = findThread(snap.threads, threadId, query);
+
+        // Fallback to host-wide search if not found in the recent snapshot.
+        if (!target && query && bridge.searchThreads) {
+          try {
+            const remote = await bridge.searchThreads(query);
+            target = findThread(remote, threadId, query) ?? remote[0];
+          } catch {
+            // Fall through to helpful error below.
+          }
+        }
+
+        if (!target) {
+          const suggestions = suggestNames(
+            snap.threads,
+            query ?? threadId ?? '',
+            t => t.title,
+          );
+
+          return {
+            ok: false,
+            summary: `Thread not found: ${query ?? threadId ?? 'unknown'}`,
+            detail:
+              suggestions.length > 0
+                ? `Try one of: ${suggestions.join(', ')}`
+                : 'No matching threads found.',
+            data: {suggestions},
+          };
+        }
+      }
+
+      if (!target) {
+        return {ok: false, summary: 'Could not find a thread to open'};
       }
 
       await bridge.openThread(target.id);
@@ -187,7 +416,72 @@ export async function executeVoiceTool(
       return {
         ok: true,
         summary: `Switched to ${target.title}`,
-        data: {threadId: target.id, title: target.title},
+        data: {
+          threadId: target.id,
+          title: target.title,
+          project: target.projectName,
+          status: target.status,
+          failed: Boolean(target.failed),
+          unread: Boolean(target.unread),
+        },
+      };
+    }
+
+    case 'search_threads': {
+      const query =
+        typeof rawArgs.query === 'string' ? rawArgs.query.trim() : '';
+
+      const status =
+        typeof rawArgs.status === 'string' ? rawArgs.status : 'all';
+
+      let pool = [...snap.threads];
+
+      if (query && bridge.searchThreads) {
+        try {
+          const extra = await bridge.searchThreads(query);
+          const seen = new Set(pool.map(t => t.id));
+
+          for (const t of extra) {
+            if (!seen.has(t.id)) {
+              pool.push(t);
+              seen.add(t.id);
+            }
+          }
+        } catch {
+          // Use local pool only.
+        }
+      }
+
+      if (status === 'waiting') pool = pool.filter(t => t.status === 'waiting');
+      else if (status === 'running')
+        pool = pool.filter(t => t.status === 'running');
+      else if (status === 'failed') pool = pool.filter(t => t.failed);
+      else if (status === 'unread') pool = pool.filter(t => t.unread);
+
+      if (query) {
+        pool = pool
+          .map(t => ({t, score: scoreMatch(t.title, query)}))
+          .filter(x => x.score >= 25)
+          .sort((a, b) => b.score - a.score)
+          .map(x => x.t);
+      }
+
+      const matches = pool.slice(0, 8).map(t => ({
+        id: t.id,
+        title: t.title,
+        project: t.projectName,
+        status: t.status,
+        unread: t.unread,
+        failed: t.failed,
+      }));
+
+      return {
+        ok: true,
+        summary:
+          matches.length > 0
+            ? `Found ${matches.length} thread${matches.length === 1 ? '' : 's'}`
+            : 'No matching threads',
+        data: {matches, total: pool.length},
       };
     }
 
@@ -206,7 +500,16 @@ export async function executeVoiceTool(
         : undefined;
 
       if (projectQuery && !project) {
-        return {ok: false, summary: `Project not found: ${projectQuery}`};
+        const available = snap.projects.map(p => p.name);
+
+        return {
+          ok: false,
+          summary: `Project not found: ${projectQuery}`,
+          detail: available.length
+            ? `Available projects: ${available.join(', ')}`
+            : 'No projects are open.',
+          data: {available},
+        };
       }
 
       await bridge.newThread({
@@ -224,6 +527,92 @@ export async function executeVoiceTool(
       };
     }
 
+    case 'manage_thread': {
+      if (!bridge.manageThread) {
+        return {
+          ok: false,
+          summary: 'Thread management unavailable',
+          detail: 'Managing threads is not supported in this view.',
+        };
+      }
+
+      const action = rawArgs.action as VoiceThreadAction;
+      const threadRef =
+        typeof rawArgs.thread === 'string' ? rawArgs.thread.trim() : undefined;
+
+      const title =
+        typeof rawArgs.title === 'string' ? rawArgs.title.trim() : undefined;
+
+      let targetThreadId = snap.activeThreadId ?? undefined;
+      let targetTitle = snap.activeThreadTitle ?? 'current thread';
+
+      if (threadRef) {
+        const found = findThread(snap.threads, threadRef, threadRef);
+
+        if (!found) {
+          if (action === 'unarchive') {
+            // Archived threads are excluded from the active snapshot; let the host bridge resolve them.
+            targetThreadId = threadRef;
+            targetTitle = threadRef;
+          } else {
+            const suggestions = suggestNames(
+              snap.threads,
+              threadRef,
+              t => t.title,
+            );
+
+            return {
+              ok: false,
+              summary: `Thread not found: ${threadRef}`,
+              detail: suggestions.length
+                ? `Did you mean: ${suggestions.join(', ')}?`
+                : undefined,
+              data: {suggestions},
+            };
+          }
+        } else {
+          targetThreadId = found.id;
+          targetTitle = found.title;
+        }
+      }
+
+      if (action !== 'import' && !targetThreadId) {
+        return {
+          ok: false,
+          summary: 'No thread open',
+          detail: 'Open or name a thread first.',
+        };
+      }
+
+      if (action === 'rename' && !title) {
+        return {
+          ok: false,
+          summary: 'Missing new title',
+          detail: 'Tell me what you want to rename this thread to.',
+        };
+      }
+
+      const res = await bridge.manageThread({
+        action,
+        threadId: targetThreadId,
+        title,
+      });
+
+      if (res) return res;
+
+      const labels: Record<VoiceThreadAction, string> = {
+        rename: `Renamed thread to "${title}"`,
+        archive: `Archived "${targetTitle}"`,
+        unarchive: `Restored "${targetTitle}"`,
+        delete: `Deleted "${targetTitle}"`,
+        fork: `Forked "${targetTitle}"`,
+        export: `Opened export for "${targetTitle}"`,
+        import: 'Opened thread import',
+      };
+
+      return {ok: true, summary: labels[action] ?? 'Updated thread'};
+    }
+
     case 'new_worktree': {
       const projectQuery =
         typeof rawArgs.project === 'string' ? rawArgs.project : undefined;
@@ -233,16 +622,92 @@ export async function executeVoiceTool(
         : undefined;
 
       if (projectQuery && !project) {
-        return {ok: false, summary: `Project not found: ${projectQuery}`};
+        const available = snap.projects.map(p => p.name);
+
+        return {
+          ok: false,
+          summary: `Project not found: ${projectQuery}`,
+          detail: available.length
+            ? `Available projects: ${available.join(', ')}`
+            : undefined,
+          data: {available},
+        };
       }
 
-      bridge.newWorktree(project?.id);
+      if (!project && !snap.activeProjectId) {
+        return {
+          ok: false,
+          summary: 'No project selected',
+          detail: 'Switch to a git project before creating a worktree.',
+        };
+      }
+
+      if (!project && snap.capabilities && !snap.capabilities.canNewWorktree) {
+        return {
+          ok: false,
+          summary: 'Worktrees unavailable here',
+          detail: `${snap.activeProjectName ?? 'This project'} is not a git repository.`,
+        };
+      }
+
+      await bridge.newWorktree(project?.id);
 
       return {
         ok: true,
         summary: project
           ? `New worktree for ${project.name}`
           : 'Opened new worktree dialog',
+      };
+    }
+
+    case 'manage_worktrees': {
+      if (!bridge.manageWorktrees) {
+        return {
+          ok: false,
+          summary: 'Worktree manager unavailable',
+          detail: 'Cannot open the worktree manager from this view.',
+        };
+      }
+
+      const projectQuery =
+        typeof rawArgs.project === 'string' ? rawArgs.project : undefined;
+
+      const project = projectQuery
+        ? findProject(snap.projects, projectQuery)
+        : undefined;
+
+      if (projectQuery && !project) {
+        const available = snap.projects.map(p => p.name);
+
+        return {
+          ok: false,
+          summary: `Project not found: ${projectQuery}`,
+          detail: available.length
+            ? `Available projects: ${available.join(', ')}`
+            : undefined,
+          data: {available},
+        };
+      }
+
+      if (
+        !project &&
+        snap.capabilities &&
+        !snap.capabilities.canManageWorktrees
+      ) {
+        return {
+          ok: false,
+          summary: 'Worktrees unavailable here',
+          detail: `${snap.activeProjectName ?? 'This project'} has no git worktrees to manage.`,
+        };
+      }
+
+      await bridge.manageWorktrees(project?.id);
+
+      return {
+        ok: true,
+        summary: project
+          ? `Opened worktrees for ${project.name}`
+          : 'Opened Worktree Manager',
       };
     }
 
@@ -253,7 +718,16 @@ export async function executeVoiceTool(
       const project = findProject(snap.projects, projectQuery);
 
       if (!project) {
-        return {ok: false, summary: `Project not found: ${projectQuery}`};
+        const available = snap.projects.map(p => p.name);
+
+        return {
+          ok: false,
+          summary: `Project not found: ${projectQuery}`,
+          detail: available.length
+            ? `Available projects: ${available.join(', ')}`
+            : 'No projects are open.',
+          data: {available},
+        };
       }
 
       await bridge.switchProject(project.id);
@@ -269,7 +743,11 @@ export async function executeVoiceTool(
       const text = typeof rawArgs.text === 'string' ? rawArgs.text.trim() : '';
 
       if (!text) {
-        return {ok: false, summary: 'Empty message'};
+        return {
+          ok: false,
+          summary: 'Empty message',
+          detail: 'Tell me what message you want to send.',
+        };
       }
 
       const threadRef =
@@ -287,7 +765,20 @@ export async function executeVoiceTool(
         const target = findThread(snap.threads, threadRef, threadRef);
 
         if (!target) {
-          return {ok: false, summary: `Thread not found: ${threadRef}`};
+          const suggestions = suggestNames(
+            snap.threads,
+            threadRef,
+            t => t.title,
+          );
+
+          return {
+            ok: false,
+            summary: `Thread not found: ${threadRef}`,
+            detail: suggestions.length
+              ? `Try: ${suggestions.join(', ')}`
+              : undefined,
+            data: {suggestions},
+          };
         }
 
         targetThreadId = target.id;
@@ -305,7 +796,11 @@ export async function executeVoiceTool(
 
     case 'stop_turn': {
       if (!snap.activeThreadRunning) {
-        return {ok: true, summary: 'Nothing running'};
+        return {
+          ok: true,
+          summary: 'Nothing running',
+          detail: 'The current thread is already idle.',
+        };
       }
 
       bridge.stopTurn();
@@ -317,13 +812,23 @@ export async function executeVoiceTool(
       const pending = snap.pendingApproval;
 
       if (!pending || pending.kind === 'question') {
-        return {ok: false, summary: 'No pending approval'};
+        const waiting = snap.threads
+          .filter(t => t.status === 'waiting')
+          .map(t => t.title);
+
+        return {
+          ok: false,
+          summary: 'No pending approval',
+          detail: waiting.length
+            ? `Nothing pending here, but ${waiting[0]} is waiting.`
+            : 'There is no approval waiting in this thread.',
+          data: {waitingThreads: waiting},
+        };
       }
 
-      const approved = Boolean(rawArgs.approved);
+      const approved = parseBoolArg(rawArgs.approved);
       const note = typeof rawArgs.note === 'string' ? rawArgs.note : undefined;
-
-      const remember = Boolean(rawArgs.remember);
+      const remember = parseBoolArg(rawArgs.remember);
 
       bridge.respondToApproval({
         requestId: pending.id,
@@ -342,13 +847,25 @@ export async function executeVoiceTool(
       const pending = snap.pendingApproval;
 
       if (!pending || pending.kind !== 'question') {
-        return {ok: false, summary: 'No pending question'};
+        return {
+          ok: false,
+          summary: 'No pending question',
+          detail: 'There is no question card waiting in this thread.',
+        };
       }
 
       const skipped = Boolean(rawArgs.skip);
       const answers = Array.isArray(rawArgs.answers)
         ? rawArgs.answers
         : undefined;
+
+      if (!skipped && (!answers || answers.length === 0)) {
+        return {
+          ok: false,
+          summary: 'No answer provided',
+          detail: 'Give an answer or say skip.',
+        };
+      }
 
       bridge.answerQuestion({
         requestId: pending.id,
@@ -363,21 +880,22 @@ export async function executeVoiceTool(
     }
 
     case 'navigate_view': {
-      const view = rawArgs.view as
-        | 'conversation'
-        | 'changes'
-        | 'context'
-        | 'board'
-        | 'overview'
-        | 'bots'
-        | 'memory'
-        | 'settings'
-        | 'usage';
-
-      const settingsTab =
+      const view = rawArgs.view as VoiceView;
+      const rawSettingsTab =
         typeof rawArgs.settings_tab === 'string'
-          ? (rawArgs.settings_tab as VoiceSettingsTab)
+          ? rawArgs.settings_tab
           : undefined;
+
+      const settingsTab = resolveSettingsTab(rawSettingsTab);
+
+      if (view === 'settings' && rawSettingsTab && !settingsTab) {
+        return {
+          ok: false,
+          summary: `Unknown settings tab: ${rawSettingsTab}`,
+          detail:
+            'Available tabs: editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, cloud, updates, flags.',
+        };
+      }
 
       const projectQuery =
         typeof rawArgs.project === 'string' ? rawArgs.project : undefined;
@@ -386,43 +904,153 @@ export async function executeVoiceTool(
         ? findProject(snap.projects, projectQuery)
         : undefined;
 
+      if (projectQuery && !project) {
+        const available = snap.projects.map(p => p.name);
+
+        return {
+          ok: false,
+          summary: `Project not found: ${projectQuery}`,
+          detail: available.length
+            ? `Available projects: ${available.join(', ')}`
+            : undefined,
+          data: {available},
+        };
+      }
+
+      if (
+        (view === 'board' || view === 'overview') &&
+        !project &&
+        !snap.activeProjectId
+      ) {
+        return {
+          ok: false,
+          summary: `Cannot open ${VIEW_LABELS[view]}`,
+          detail: 'No project is currently selected.',
+        };
+      }
+
+      if (
+        view === 'changes' &&
+        snap.capabilities &&
+        !snap.capabilities.canOpenChanges
+      ) {
+        return {
+          ok: false,
+          summary: 'No changes to review',
+          detail: 'This thread has no uncommitted or branch changes yet.',
+        };
+      }
+
+      if (
+        view === 'todos' &&
+        snap.capabilities &&
+        !snap.capabilities.canOpenTodos
+      ) {
+        return {
+          ok: false,
+          summary: 'Tasks is disabled',
+          detail: 'Enable Tasks under Settings → Feature flags to use it.',
+        };
+      }
+
       await bridge.navigateView({
         view,
         settingsTab,
         projectId: project?.id,
       });
 
+      const baseLabel = VIEW_LABELS[view] ?? view;
       const label =
         view === 'settings' && settingsTab
           ? `Settings (${settingsTab})`
-          : view.charAt(0).toUpperCase() + view.slice(1);
+          : project
+            ? `${baseLabel} for ${project.name}`
+            : baseLabel;
 
       return {ok: true, summary: `Opened ${label}`};
     }
 
     case 'control_ui': {
-      const action = rawArgs.action as Parameters<
-        VoiceAppBridge['controlUi']
-      >[0]['action'];
-
+      const action = rawArgs.action as VoiceUiAction;
       const url = typeof rawArgs.url === 'string' ? rawArgs.url : undefined;
-      const path = typeof rawArgs.path === 'string' ? rawArgs.path : undefined;
+      const path =
+        typeof rawArgs.path === 'string' ? rawArgs.path.trim() : undefined;
+
+      const tab =
+        typeof rawArgs.tab === 'string' ? rawArgs.tab.trim() : undefined;
+
       const panelTab =
         typeof rawArgs.panel_tab === 'string'
           ? (rawArgs.panel_tab as VoicePanelTab)
           : undefined;
 
-      await bridge.controlUi({action, url, path, panelTab});
+      if (action === 'open_file' && !path) {
+        return {
+          ok: false,
+          summary: 'Missing file name',
+          detail: 'Tell me which file you want to open.',
+        };
+      }
 
-      const labels: Record<typeof action, string> = {
-        toggle_sidebar: 'Toggled sidebar',
+      if (action === 'switch_tab') {
+        if (!tab) {
+          const open = (snap.openTabs ?? []).map(t => t.title);
+
+          return {
+            ok: false,
+            summary: 'Missing tab name',
+            detail: open.length
+              ? `Open tabs: Chat, ${open.join(', ')}`
+              : 'Only Chat is open right now.',
+            data: {openTabs: ['Chat', ...open]},
+          };
+        }
+
+        if (norm(tab) !== 'chat' && norm(tab) !== 'conversation') {
+          const matched = findTab(snap.openTabs ?? [], tab);
+
+          if (!matched) {
+            const open = (snap.openTabs ?? []).map(t => t.title);
+
+            return {
+              ok: false,
+              summary: `Tab not found: ${tab}`,
+              detail: open.length
+                ? `Open tabs: Chat, ${open.join(', ')}`
+                : 'Only Chat is open right now.',
+              data: {openTabs: ['Chat', ...open]},
+            };
+          }
+        }
+      }
+
+      const res = await bridge.controlUi({action, url, path, tab, panelTab});
+      if (res) return res;
+
+      const labels: Record<VoiceUiAction, string> = {
+        toggle_sidebar: snap.sidebarOpen ? 'Hid sidebar' : 'Showed sidebar',
+        open_sidebar: 'Showed sidebar',
+        close_sidebar: 'Hid sidebar',
         toggle_terminal: 'Toggled terminal',
         open_terminal: 'Opened terminal',
         open_browser: url ? `Opened ${url}` : 'Opened browser',
-        close_tab: 'Closed tab',
-        toggle_panel: 'Toggled side panel',
+        next_tab: 'Switched to next tab',
+        previous_tab: 'Switched to previous tab',
+        switch_tab: tab ? `Switched to ${tab}` : 'Switched tab',
+        close_tab: tab ? `Closed ${tab}` : 'Closed tab',
+        split_right: 'Split pane right',
+        split_down: 'Split pane down',
+        toggle_panel: snap.panelOpen
+          ? 'Closed side panel'
+          : 'Opened side panel',
+        open_panel: 'Opened side panel',
+        close_panel: 'Closed side panel',
         set_panel_tab: panelTab ? `Opened ${panelTab} panel` : 'Switched panel',
+        dock_panel_right: 'Docked panel to right',
+        dock_panel_bottom: 'Docked panel to bottom',
         open_file: path ? `Opened ${path}` : 'Opened file',
+        create_file: 'Opened new file prompt',
+        search_files: 'Opened file search',
         open_command_palette: 'Opened command palette',
       };
 
@@ -439,7 +1067,16 @@ export async function executeVoiceTool(
       const bot = findBot(snap.bots, botQuery);
 
       if (!bot) {
-        return {ok: false, summary: `Bot not found: ${botQuery}`};
+        const available = snap.bots.map(b => b.name);
+
+        return {
+          ok: false,
+          summary: `Bot not found: ${botQuery}`,
+          detail: available.length
+            ? `Available bots: ${available.join(', ')}`
+            : 'You do not have any bots set up yet.',
+          data: {available},
+        };
       }
 
       await bridge.openBot(bot.id, message);
@@ -452,10 +1089,20 @@ export async function executeVoiceTool(
 
     case 'set_model': {
       const modelQuery =
-        typeof rawArgs.model === 'string' ? rawArgs.model : undefined;
+        typeof rawArgs.model === 'string' ? rawArgs.model.trim() : undefined;
 
       const effort =
-        typeof rawArgs.effort === 'string' ? rawArgs.effort : undefined;
+        typeof rawArgs.effort === 'string' ? rawArgs.effort.trim() : undefined;
+
+      const subagentModelQuery =
+        typeof rawArgs.subagent_model === 'string'
+          ? rawArgs.subagent_model.trim()
+          : undefined;
+
+      const subagentEffortRaw =
+        typeof rawArgs.subagent_effort === 'string'
+          ? rawArgs.subagent_effort.trim()
+          : undefined;
 
       let matchedModel: VoiceModelInfo | undefined;
 
@@ -463,20 +1110,123 @@ export async function executeVoiceTool(
         matchedModel = findModel(snap.models, modelQuery);
 
         if (!matchedModel) {
-          return {ok: false, summary: `Model not found: ${modelQuery}`};
+          const available = snap.models.slice(0, 6).map(m => m.name);
+
+          return {
+            ok: false,
+            summary: `Model not found: ${modelQuery}`,
+            detail: available.length
+              ? `Available models: ${available.join(', ')}`
+              : 'No models are configured.',
+            data: {available},
+          };
         }
       }
 
-      await bridge.setModel({modelId: matchedModel?.id, effort});
+      let subagentModelId: string | null | undefined;
+      let subagentModelLabel: string | undefined;
+
+      if (subagentModelQuery) {
+        if (norm(subagentModelQuery) === 'default') {
+          subagentModelId = null;
+          subagentModelLabel = 'default';
+        } else {
+          const matchedSub = findModel(snap.models, subagentModelQuery);
+
+          if (!matchedSub) {
+            const available = snap.models.slice(0, 6).map(m => m.name);
+
+            return {
+              ok: false,
+              summary: `Subagent model not found: ${subagentModelQuery}`,
+              detail: available.length
+                ? `Available models: ${available.join(', ')}`
+                : undefined,
+              data: {available},
+            };
+          }
+
+          subagentModelId = matchedSub.id;
+          subagentModelLabel = matchedSub.name;
+        }
+      }
+
+      const subagentEffort =
+        subagentEffortRaw !== undefined
+          ? norm(subagentEffortRaw) === 'default'
+            ? null
+            : subagentEffortRaw
+          : undefined;
+
+      await bridge.setModel({
+        modelId: matchedModel?.id,
+        effort,
+        subagentModelId,
+        subagentEffort,
+      });
 
       const parts: string[] = [];
       if (matchedModel) parts.push(matchedModel.name);
-      if (effort) parts.push(`effort: ${effort}`);
+      if (effort) parts.push(`effort ${effort}`);
+      if (subagentModelLabel) parts.push(`subagent ${subagentModelLabel}`);
+
+      if (subagentEffort !== undefined) {
+        parts.push(`subagent effort ${subagentEffort ?? 'default'}`);
+      }
 
       return {
         ok: true,
         summary: parts.length ? `Set ${parts.join(', ')}` : 'Updated model',
       };
+    }
+
+    case 'update_settings': {
+      if (!bridge.updateSettings) {
+        return {
+          ok: false,
+          summary: 'Cannot update settings here',
+          detail: 'Settings control is unavailable right now.',
+        };
+      }
+
+      const policy =
+        rawArgs.policy === 'read-only' ||
+        rawArgs.policy === 'ask' ||
+        rawArgs.policy === 'auto' ||
+        rawArgs.policy === 'yolo'
+          ? (rawArgs.policy as VoiceApprovalPolicy)
+          : undefined;
+
+      const network =
+        rawArgs.network === 'off' ||
+        rawArgs.network === 'git' ||
+        rawArgs.network === 'full'
+          ? (rawArgs.network as VoiceNetworkAccess)
+          : undefined;
+
+      const theme =
+        rawArgs.theme === 'light' ||
+        rawArgs.theme === 'dark' ||
+        rawArgs.theme === 'system'
+          ? (rawArgs.theme as VoiceThemePreference)
+          : undefined;
+
+      if (!policy && !network && !theme) {
+        return {
+          ok: false,
+          summary: 'No setting specified',
+          detail: 'Specify a policy, network level, or theme to change.',
+        };
+      }
+
+      await bridge.updateSettings({policy, network, theme});
+
+      const parts: string[] = [];
+      if (policy) parts.push(`policy to ${policy}`);
+      if (network) parts.push(`network to ${network}`);
+      if (theme) parts.push(`theme to ${theme}`);
+
+      return {ok: true, summary: `Set ${parts.join(', ')}`};
     }
 
     case 'end_voice_session': {
@@ -486,6 +1236,10 @@ export async function executeVoiceTool(
     }
 
     default:
-      return {ok: false, summary: `Unknown tool: ${name}`};
+      return {
+        ok: false,
+        summary: `Unknown tool: ${name}`,
+        detail: 'That voice action is not recognized.',
+      };
   }
 }

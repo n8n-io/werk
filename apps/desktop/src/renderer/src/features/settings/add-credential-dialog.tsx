@@ -68,6 +68,7 @@ const ADAPTERS: {value: AdapterId; label: string}[] = [
  */
 export function AddCredentialDialog({
   providerId: fixedProvider,
+  initialAuthMode = 'subscription',
   credentials,
   onClose,
   onAdd,
@@ -76,6 +77,7 @@ export function AddCredentialDialog({
   onConfigure,
 }: {
   providerId?: string;
+  initialAuthMode?: 'subscription' | 'api-key';
   credentials?: CredentialSummary[];
   onClose: () => void;
   onAdd: (input: CredentialInput) => Promise<void>;
@@ -92,7 +94,7 @@ export function AddCredentialDialog({
   const [vertexAuth, setVertexAuth] = useState<'adc' | 'api-key'>('adc');
   const [subscriptionAuth, setSubscriptionAuth] = useState<
     'subscription' | 'api-key'
-  >('subscription');
+  >(initialAuthMode);
 
   const [signingInProvider, setSigningInProvider] =
     useState<SubscriptionProvider | null>(null);

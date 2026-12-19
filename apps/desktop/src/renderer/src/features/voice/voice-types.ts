@@ -8,13 +8,68 @@ export type VoicePanelTab =
   | 'issue';
 
 export type VoiceSettingsTab =
-  | 'general'
+  | 'editor'
+  | 'accessibility'
+  | 'terminal'
+  | 'shortcuts'
   | 'models'
+  | 'agent'
   | 'mcp'
   | 'skills'
-  | 'integrations'
-  | 'account'
-  | 'about';
+  | 'cloud'
+  | 'updates'
+  | 'flags';
+
+export type VoiceView =
+  | 'conversation'
+  | 'changes'
+  | 'context'
+  | 'board'
+  | 'overview'
+  | 'bots'
+  | 'todos'
+  | 'memory'
+  | 'scratchpad'
+  | 'settings'
+  | 'usage'
+  | 'new_artifact';
+
+export type VoiceUiAction =
+  | 'toggle_sidebar'
+  | 'open_sidebar'
+  | 'close_sidebar'
+  | 'toggle_terminal'
+  | 'open_terminal'
+  | 'open_browser'
+  | 'next_tab'
+  | 'previous_tab'
+  | 'switch_tab'
+  | 'close_tab'
+  | 'split_right'
+  | 'split_down'
+  | 'toggle_panel'
+  | 'open_panel'
+  | 'close_panel'
+  | 'set_panel_tab'
+  | 'dock_panel_right'
+  | 'dock_panel_bottom'
+  | 'open_file'
+  | 'create_file'
+  | 'search_files'
+  | 'open_command_palette';
+
+export type VoiceThreadAction =
+  | 'rename'
+  | 'archive'
+  | 'unarchive'
+  | 'delete'
+  | 'fork'
+  | 'export'
+  | 'import';
+
+export type VoiceApprovalPolicy = 'read-only' | 'ask' | 'auto' | 'yolo';
+export type VoiceNetworkAccess = 'off' | 'git' | 'full';
+export type VoiceThemePreference = 'light' | 'dark' | 'system';
 
 export type VoiceStatus =
   | 'idle'
@@ -30,6 +85,7 @@ export interface VoiceActionLog {
   id: string;
   tool: string;
   summary: string;
+  detail?: string;
   ok: boolean;
   at: number;
 }
@@ -63,6 +119,39 @@ export interface VoiceModelInfo {
   efforts?: string[];
 }
 
+export interface VoiceTabInfo {
+  id: string;
+  title: string;
+  kind: string;
+  active: boolean;
+}
+
+interface VoiceThreadMessage {
+  role: 'user' | 'assistant' | 'error' | 'tool';
+  text: string;
+}
+
+interface VoiceThreadContext {
+  lastUserMessage?: string;
+  lastAssistantMessage?: string;
+  runningTool?: string;
+  lastError?: string;
+  changesCount: number;
+  messageCount: number;
+}
+
+interface VoiceCapabilities {
+  canNewWorktree: boolean;
+  canManageWorktrees: boolean;
+  canOpenChanges: boolean;
+  canOpenTodos: boolean;
+  canOpenTerminal: boolean;
+  canExport: boolean;
+  canFork: boolean;
+  hasActiveThread: boolean;
+  isArchived: boolean;
+}
+
 export interface VoicePendingApproval {
   id: string;
   kind: 'tool' | 'app' | 'question';
@@ -85,9 +174,16 @@ export interface VoiceAppSnapshot {
   sidebarOpen: boolean;
   panelOpen: boolean;
   panelTab: VoicePanelTab;
+  panelDock?: 'right' | 'bottom';
   modelId: string | null;
   modelName: string | null;
   effort: string | null;
+  policy?: VoiceApprovalPolicy | null;
+  network?: VoiceNetworkAccess | null;
+  changesCount?: number;
+  openTabs?: VoiceTabInfo[];
+  activeThreadContext?: VoiceThreadContext | null;
+  capabilities?: VoiceCapabilities;
   pendingApproval: VoicePendingApproval | null;
   projects: VoiceProjectInfo[];
   threads: VoiceThreadInfo[];
@@ -98,18 +194,26 @@ export interface VoiceAppSnapshot {
 export interface VoiceToolResult {
   ok: boolean;
   summary: string;
+  detail?: string;
   data?: Record<string, unknown>;
 }
 
 export interface VoiceAppBridge {
   getSnapshot: () => VoiceAppSnapshot;
   openThread: (threadId: string) => Promise<void> | void;
+  searchThreads?: (query: string) => Promise<VoiceThreadInfo[]>;
   newThread: (opts: {
     projectId?: string;
     freshWorktree?: boolean;
     prompt?: string;
   }) => Promise<void> | void;
-  newWorktree: (projectId?: string) => void;
+  manageThread?: (opts: {
+    action: VoiceThreadAction;
+    threadId?: string;
+    title?: string;
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
+  newWorktree: (projectId?: string) => Promise<void> | void;
+  manageWorktrees?: (projectId?: string) => Promise<void> | void;
   switchProject: (projectId: string) => Promise<void> | void;
   sendMessage: (opts: {
     text: string;
@@ -117,6 +221,14 @@ export interface VoiceAppBridge {
     mode?: 'steer' | 'queue';
   }) => Promise<void> | void;
   stopTurn: () => void;
+  readThread?: (limit?: number) => {
+    title: string | null;
+    running: boolean;
+    status: string;
+    messages: VoiceThreadMessage[];
+    pendingApproval: VoicePendingApproval | null;
+    changesCount: number;
+  };
   respondToApproval: (opts: {
     requestId: string;
     approved: boolean;
@@ -129,35 +241,28 @@ export interface VoiceAppBridge {
     skipped?: boolean;
   }) => void;
   navigateView: (opts: {
-    view:
-      | 'conversation'
-      | 'changes'
-      | 'context'
-      | 'board'
-      | 'overview'
-      | 'bots'
-      | 'memory'
-      | 'settings'
-      | 'usage';
+    view: VoiceView;
     settingsTab?: VoiceSettingsTab;
     projectId?: string;
   }) => Promise<void> | void;
   controlUi: (opts: {
-    action:
-      | 'toggle_sidebar'
-      | 'toggle_terminal'
-      | 'open_terminal'
-      | 'open_browser'
-      | 'close_tab'
-      | 'toggle_panel'
-      | 'set_panel_tab'
-      | 'open_file'
-      | 'open_command_palette';
+    action: VoiceUiAction;
     url?: string;
     path?: string;
+    tab?: string;
     panelTab?: VoicePanelTab;
-  }) => Promise<void> | void;
+  }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   openBot: (botId: string, message?: string) => Promise<void> | void;
-  setModel: (opts: {modelId?: string; effort?: string}) => Promise<void> | void;
+  setModel: (opts: {
+    modelId?: string;
+    effort?: string;
+    subagentModelId?: string | null;
+    subagentEffort?: string | null;
+  }) => Promise<void> | void;
+  updateSettings?: (opts: {
+    policy?: VoiceApprovalPolicy;
+    network?: VoiceNetworkAccess;
+    theme?: VoiceThemePreference;
+  }) => Promise<void> | void;
   endVoiceSession: () => void;
 }

@@ -71,6 +71,7 @@ import {ProviderAvatar} from './provider-avatar';
 import {ProviderPage} from './provider-page';
 import {quietOthers, RECOMMENDED_PROVIDER} from './recommended-provider';
 import {TaskModels} from './task-models';
+import {VoiceSettingsSection} from './voice-settings-section';
 
 export interface CredentialActions {
   add: (input: CredentialInput) => Promise<void>;
@@ -550,6 +551,7 @@ export function ModelsTab({
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
+  const [connectingApiKeyOnly, setConnectingApiKeyOnly] = useState(false);
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -602,8 +604,12 @@ export function ModelsTab({
   const dialog = connecting && (
     <AddCredentialDialog
       providerId={connecting === 'any' ? undefined : connecting}
+      initialAuthMode={connectingApiKeyOnly ? 'api-key' : 'subscription'}
       credentials={settings.credentials}
-      onClose={() => setConnecting(null)}
+      onClose={() => {
+        setConnecting(null);
+        setConnectingApiKeyOnly(false);
+      }}
       onAdd={async input => {
         await onCredentials.add(input);
         setQuery('');
@@ -797,6 +803,15 @@ export function ModelsTab({
       <TaskModels
         settings={settings}
         onSave={update => run(() => onSave(update))}
+      />
+
+      <VoiceSettingsSection
+        settings={settings}
+        onSave={update => run(() => onSave(update))}
+        onConnectProvider={providerId => {
+          setConnectingApiKeyOnly(true);
+          setConnecting(providerId);
+        }}
       />
 
       {alert}
