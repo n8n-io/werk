@@ -691,32 +691,37 @@ export async function buildSyncManifest(
     : {version: 1, threads, blobs, recordCounts};
 }
 
-/** Transforms every encrypted secret value in `mod-secrets.json` (`{version, secrets: {[modId]: {[key]: value}}}`). */
+/** Transforms every encrypted secret value in `mod-secrets.json` (`{[modId]: {[key]: value}}`). */
 function transformModSecretsJson(
   text: string,
   fn: (value: string) => string,
 ): string {
   try {
-    const parsed = JSON.parse(text) as {
-      version?: number;
-      secrets?: Record<string, Record<string, string>>;
-    };
+    const parsed = JSON.parse(text) as unknown;
 
-    if (!parsed || typeof parsed !== 'object' || !parsed.secrets) return text;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return text;
+    }
+
     const next: Record<string, Record<string, string>> = {};
 
-    for (const [modId, entries] of Object.entries(parsed.secrets)) {
-      if (!entries || typeof entries !== 'object') continue;
+    for (const [modId, entries] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
+        continue;
+      }
+
       const mapped: Record<string, string> = {};
 
-      for (const [k, v] of Object.entries(entries)) {
+      for (const [k, v] of Object.entries(entries as Record<string, unknown>)) {
         if (typeof v === 'string') mapped[k] = fn(v);
       }
 
       next[modId] = mapped;
     }
 
-    return JSON.stringify({...parsed, secrets: next}, null, 2);
+    return JSON.stringify(next, null, 2);
   } catch {
     return text;
   }
