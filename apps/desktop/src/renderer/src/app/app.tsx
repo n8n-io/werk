@@ -679,11 +679,18 @@ export function App() {
 
   const column = useSidebarSection(workspace, botProjectIds, draftPlace);
   // Every renderer event carries the sidebar view in front, e.g. which one people work from when they send a message.
-  const sidebarView = column.bots
-    ? 'bots'
-    : column.section.kind === 'home'
-      ? 'recent'
-      : 'project';
+  useEffect(() => {
+    if (showBotsInRail) return;
+    if (column.bots) column.leaveBots();
+    if (rail?.page === 'bots') dispatch({type: 'uncover', kind: 'rail'});
+  }, [showBotsInRail, column, rail?.page, dispatch]);
+
+  const sidebarView =
+    showBotsInRail && column.bots
+      ? 'bots'
+      : column.section.kind === 'home'
+        ? 'recent'
+        : 'project';
 
   useEffect(() => {
     telemetry.setSuperProperties({sidebar_view: sidebarView});
@@ -2146,6 +2153,7 @@ export function App() {
   };
 
   const openBotsOverview = () => {
+    if (!showBotsInRail) return;
     column.openBots();
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'bots'}});
   };
@@ -2245,53 +2253,55 @@ export function App() {
       : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
         'You');
 
-  const botsRailNeed = (() => {
-    const bots = botsView?.bots ?? [];
-    const byId = new Map(botThreads.map(th => [th.id, th]));
-    let waiting = 0;
-    let working = 0;
-    let failed = 0;
-    let interrupted = 0;
-    let unread = 0;
+  const botsRailNeed = showBotsInRail
+    ? (() => {
+        const bots = botsView?.bots ?? [];
+        const byId = new Map(botThreads.map(th => [th.id, th]));
+        let waiting = 0;
+        let working = 0;
+        let failed = 0;
+        let interrupted = 0;
+        let unread = 0;
 
-    for (const b of bots) {
-      const w = botWaitingMap.get(b.id);
-      const t = byId.get(b.threadId);
-      if (w?.directWaiting || t?.status === 'waiting') waiting++;
-      else if (t?.status === 'running') working++;
-      else if (t?.failed) failed++;
-      else if (t?.interrupted) interrupted++;
-      else if (t?.unread) unread++;
-    }
+        for (const b of bots) {
+          const w = botWaitingMap.get(b.id);
+          const t = byId.get(b.threadId);
+          if (w?.directWaiting || t?.status === 'waiting') waiting++;
+          else if (t?.status === 'running') working++;
+          else if (t?.failed) failed++;
+          else if (t?.interrupted) interrupted++;
+          else if (t?.unread) unread++;
+        }
 
-    if (waiting > 0)
-      return {
-        dot: NEED_DOT.waiting,
-        text: `${waiting} need${waiting === 1 ? 's' : ''} input`,
-      };
-    if (working > 0)
-      return {
-        dot: NEED_DOT.running,
-        text: `${working} working`,
-      };
-    if (failed > 0)
-      return {
-        dot: NEED_DOT.failed,
-        text: `${failed} failed`,
-      };
-    if (interrupted > 0)
-      return {
-        dot: NEED_DOT.interrupted,
-        text: `${interrupted} interrupted`,
-      };
-    if (unread > 0)
-      return {
-        dot: NEED_DOT.unread,
-        text: `${unread} unread`,
-      };
+        if (waiting > 0)
+          return {
+            dot: NEED_DOT.waiting,
+            text: `${waiting} need${waiting === 1 ? 's' : ''} input`,
+          };
+        if (working > 0)
+          return {
+            dot: NEED_DOT.running,
+            text: `${working} working`,
+          };
+        if (failed > 0)
+          return {
+            dot: NEED_DOT.failed,
+            text: `${failed} failed`,
+          };
+        if (interrupted > 0)
+          return {
+            dot: NEED_DOT.interrupted,
+            text: `${interrupted} interrupted`,
+          };
+        if (unread > 0)
+          return {
+            dot: NEED_DOT.unread,
+            text: `${unread} unread`,
+          };
 
-    return null;
-  })();
+        return null;
+      })()
+    : null;
 
   const inBotsSection =
     showBotsInRail &&

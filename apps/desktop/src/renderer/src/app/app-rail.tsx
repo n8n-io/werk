@@ -6,6 +6,7 @@ import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   BotIcon,
+  ClockIcon,
   MessagesSquareIcon,
   Columns3Icon,
   FolderIcon,
@@ -446,13 +447,17 @@ const Rail = memo(function Rail({
           <div className="relative">
             {view.kind === 'home' && !showNames && <ActiveBar />}
             <RailButton
-              label="Threads"
-              caption="Threads"
+              label={showBots ? 'Threads' : 'Recent threads'}
+              caption={showBots ? 'Threads' : 'Recent'}
               showLabel={showNames}
               active={view.kind === 'home'}
               onClick={onHome}
             >
-              <MessagesSquareIcon size={iconSize} />
+              {showBots ? (
+                <MessagesSquareIcon size={iconSize} />
+              ) : (
+                <ClockIcon size={iconSize} />
+              )}
             </RailButton>
           </div>
           <span
