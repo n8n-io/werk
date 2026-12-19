@@ -192,28 +192,34 @@ export const ThreadListRow = memo(function ThreadListRow({
           className="h-5 px-0.5"
         />
       )}
-      {modBadges.map(badge => (
-        <span
-          key={`${badge.modId}:${badge.id}`}
-          title={badge.tooltip ?? badge.label}
-          aria-label={
-            badge.tooltip ? `${badge.label}: ${badge.tooltip}` : badge.label
-          }
-          data-mod-thread-badge={`${badge.modId}:${badge.id}`}
-          className={cn(
-            'inline-flex max-w-[110px] shrink-0 items-center gap-1 rounded-(--radius-xs) px-1.5 py-0.5 text-[10px] leading-none font-medium',
-            badge.tone === 'good'
-              ? 'bg-success-soft text-success-ink'
-              : badge.tone === 'warn'
-                ? 'bg-warning-soft text-warning-ink'
-                : badge.tone === 'bad'
-                  ? 'bg-error-soft text-error-ink'
-                  : 'bg-surface-soft text-muted-ink',
-          )}
-        >
-          <span className="truncate">{badge.label}</span>
+      {modBadges.length > 0 && (
+        <span className="flex max-w-[45%] min-w-0 shrink items-center gap-1">
+          {modBadges.map(badge => {
+            const Icon = badge.icon ? modIcon(badge.icon) : null;
+
+            return (
+              <span
+                key={`${badge.modId}:${badge.id}`}
+                title={badge.tooltip ?? badge.label}
+                data-mod-thread-badge={`${badge.modId}:${badge.id}`}
+                className={cn(
+                  'inline-flex max-w-[84px] min-w-0 shrink items-center gap-1 rounded-(--radius-xs) px-1.5 py-0.5 type-badge',
+                  badge.tone === 'good'
+                    ? 'bg-success-soft text-success-ink'
+                    : badge.tone === 'warn'
+                      ? 'bg-warning-soft text-warning-ink'
+                      : badge.tone === 'bad'
+                        ? 'bg-error-soft text-error-ink'
+                        : 'bg-surface-soft text-muted-ink',
+                )}
+              >
+                {Icon && <Icon size={10} className="shrink-0" aria-hidden />}
+                <span className="truncate">{badge.label}</span>
+              </span>
+            );
+          })}
         </span>
-      ))}
+      )}
       {trailing}
       <SidebarRowActions inline>
         <SidebarAction

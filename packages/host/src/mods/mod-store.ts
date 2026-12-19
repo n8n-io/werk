@@ -20,6 +20,8 @@ export interface StoredModRecord {
   approved: boolean;
   /** Folder path that was approved (required for workspace-scoped mods so deleting a user mod never auto-approves a shadowing workspace mod). */
   approvedPath?: string;
+  /** SHA-256 content hash of the workspace mod when approved; changes to manifest or code trigger re-review. */
+  approvedHash?: string;
   groupId?: string;
   storage?: Record<string, unknown>;
 }

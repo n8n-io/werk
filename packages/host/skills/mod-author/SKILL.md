@@ -38,7 +38,7 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 ```
 
 - `id`: lowercase kebab-case (`/^[a-z0-9][a-z0-9-]{0,63}$/`).
-- `permissions`: declare only what the mod uses. Valid values: `ui.slots`, `workspace.read`, `threads.events`, `threads.deliver`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `network`.
+- `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `workspace.read`, `threads.events`, `threads.deliver`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `network`.
 - `secrets`: keys must match `/^[A-Z][A-Z0-9_]{0,63}$/`. **Never** ask the user to paste secrets into chat or hardcode them in files. Declare them in `mod.json`, read them via `ctx.secrets.get('KEY')`, and tell the user to enter them in **Settings → Mods** (where they are stored encrypted).
 
 ## Host entrypoint (`host.ts`)
@@ -79,9 +79,9 @@ export default {
             },
             btn: {
               type: 'Button',
-              props: {
-                label: 'Refresh',
-                action: {name: 'rpc', params: {method: 'ping'}},
+              props: {label: 'Refresh'},
+              on: {
+                press: {action: 'rpc', params: {method: 'ping'}},
               },
             },
           },
@@ -95,7 +95,7 @@ export default {
       label: 'n8n :5678',
       detail: 'Click to ping',
       icon: 'terminal',
-      tone: 'good', // 'neutral' | 'good' | 'warn' | 'bad' | 'accent'
+      tone: 'good', // 'neutral' | 'good' | 'warn' | 'bad'
       rpcMethod: 'ping',
     });
 
@@ -136,13 +136,13 @@ export default {
 
 ## Choosing between ViewSpec and sandboxed HTML
 
-- **Prefer declarative `render(context)` (ViewSpec)** for compact status panels, KPIs, lists, and action buttons — it matches Loop's native chrome automatically. Buttons invoke mod RPC with `action: {name: 'rpc', params: {method: '...', payload: ...}}`.
+- **Prefer declarative `render(context)` (ViewSpec)** for compact status panels, KPIs, lists, and action buttons — it matches Loop's native chrome automatically. Buttons invoke mod RPC via element-level `on: {press: {action: 'rpc', params: {method: '...', payload: ...}}}`.
 - **Use `htmlFile: 'panel.html'` or `renderHtml(context)`** when you need custom layouts, dense multi-pane dashboards (like a tmux-style sidebar or interactive controls), or live streaming updates without full re-renders.
   - Loop injects `window.n8nLoopMod` with:
-    - `window.n8nLoopMod.context` (`{projectId, threadId, cwd, branch}`)
+    - `window.n8nLoopMod.context` (`{projectId, threadId, workspacePath, branch}`)
     - `await window.n8nLoopMod.rpc(method, payload)`
     - `window.n8nLoopMod.onEvent((event, data) => { ... })`
-  - Style using Loop's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-ink`, `--color-muted`, `--color-faint`, `--color-hairline`, `--color-hairline-soft`, `--color-primary`, `--color-on-primary`, `--color-success-ink`, `--color-success-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
+  - Style using Loop's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-ink`, `--color-muted`, `--color-muted-ink`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-primary`, `--color-on-primary`, `--color-accent`, `--color-accent-ink`, `--color-success-ink`, `--color-success-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
 
 ## Good practices
 

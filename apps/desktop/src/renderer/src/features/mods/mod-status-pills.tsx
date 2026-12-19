@@ -86,7 +86,7 @@ function PillItem({
 
   const cls = cn(
     'inline-flex h-6 items-center rounded-(--radius-control) border border-hairline-soft bg-surface-soft px-2 type-caption transition-colors',
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring',
     fullWidth ? 'max-w-full' : 'max-w-[200px]',
     clickable && 'cursor-pointer hover:bg-floor-hover',
     busy && 'opacity-60',
@@ -102,14 +102,6 @@ function PillItem({
       onClick={() => void handleClick()}
       className={cls}
       data-mod-pill={`${pill.modId}:${pill.id}`}
-    >
-      {content}
-    </button>
-  ) : hasTooltip ? (
-    <button
-      type="button"
-      data-mod-pill={`${pill.modId}:${pill.id}`}
-      className={cn(cls, 'cursor-default')}
     >
       {content}
     </button>
@@ -152,7 +144,9 @@ export function ModStatusPills({
     <div
       data-mod-pill-slot={slot}
       className={cn(
-        'inline-flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]',
+        fullWidth
+          ? 'flex min-w-0 flex-wrap items-center gap-1.5 px-3 py-2 [-webkit-app-region:no-drag]'
+          : 'inline-flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]',
         className,
       )}
     >

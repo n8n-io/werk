@@ -121,6 +121,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? undefined
         : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
       extraGlobalRoots: () => ctx.skillSources.extraRoots(),
+      excludeAppSkills: settings.featureFlag('mods')
+        ? undefined
+        : ['mod-author'],
     };
 
     const follows =
@@ -217,6 +220,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         undefined,
         s.extraSkills,
         s.extraGlobalRoots,
+        s.excludeAppSkills,
       );
 
       return mergeProviders(subagents, skills, review);

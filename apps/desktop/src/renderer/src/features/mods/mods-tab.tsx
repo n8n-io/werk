@@ -1,7 +1,6 @@
 import type {ModView} from '@n8n-loop/protocol/host-api/mods';
 import {
   AlertCircleIcon,
-  BlocksIcon,
   ChevronRightIcon,
   FolderOpenIcon,
   FolderPlusIcon,
@@ -52,6 +51,7 @@ import {Switch} from '@/components/ui/switch';
 import {Textarea} from '@/components/ui/textarea';
 import {cn} from '@/lib/utils';
 
+import {modIcon} from './use-mod-ui';
 import type {ModsState} from './use-mods';
 
 const STARTER_IDEAS = [
@@ -266,9 +266,10 @@ export function ModsTab({
       }
     }
 
-    window.addEventListener('keydown', onKeyDown);
+    // Capture phase so Escape closes the mod inspector before SettingsPage closes Settings.
+    window.addEventListener('keydown', onKeyDown, true);
 
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [visibleOrder, mods, newModOpen, newGroupOpen]);
 
   function startNewMod(prompt: string) {
@@ -305,6 +306,7 @@ export function ModsTab({
   const renderModRow = (mod: ModView) => {
     const selected = mods.inspectorOpen && mods.selectedId === mod.id;
     const dimmed = paused || (!mod.enabled && mod.status !== 'error');
+    const RowIcon = modIcon(mod.icon);
 
     return (
       <ItemRow
@@ -312,7 +314,7 @@ export function ModsTab({
         data-mod-row-id={mod.id}
         className={cn(
           selected &&
-            '-mx-5 bg-selected/80 !px-5 hover:!bg-selected/80 dark:bg-selected/50 dark:hover:!bg-selected/50 first:rounded-t-(--radius-card) last:rounded-b-(--radius-card) max-md:-mx-3.5 max-md:!px-3.5',
+            '-mx-5 bg-selected !px-5 hover:!bg-selected first:rounded-t-(--radius-card) last:rounded-b-(--radius-card) max-md:-mx-3.5 max-md:!px-3.5',
         )}
       >
         <ItemMain>
@@ -331,7 +333,7 @@ export function ModsTab({
                 dimmed && 'opacity-60',
               )}
             >
-              <BlocksIcon className="size-4" />
+              <RowIcon className="size-4" />
             </ItemIcon>
             <ItemText>
               <span className="flex items-center gap-2">
@@ -575,7 +577,7 @@ export function ModsTab({
       {allMods.length === 0 && !mods.loading ? (
         <SettingsSection
           title="Installed"
-          hint="Ask Loop to build a mod, or drop a mod folder into your mods directory."
+          hint="Your personal and workspace mods appear here."
           hintTitle={view?.userDir}
         >
           <SettingsCard>
@@ -586,16 +588,13 @@ export function ModsTab({
                 notification — or drop a folder into your mods directory.
               </p>
               <div className="mt-4 flex items-center gap-2">
-                <Button size="sm" onClick={() => setNewModOpen(true)}>
-                  <PlusIcon className="size-3.5" />
-                  New mod
-                </Button>
                 <Button
                   size="sm"
-                  variant="outline"
-                  onClick={() => void mods.openFolder()}
+                  data-mods-new-button=""
+                  onClick={() => setNewModOpen(true)}
                 >
-                  Open folder
+                  <PlusIcon className="size-3.5" />
+                  Ask Loop to build a mod
                 </Button>
               </div>
             </div>
@@ -629,6 +628,22 @@ export function ModsTab({
             m => m.status === 'active',
           ).length;
 
+          const erroredInGroup = allInGroup.filter(
+            m => m.status === 'error',
+          ).length;
+
+          const reviewInGroup = allInGroup.filter(
+            m => m.status === 'needs-review',
+          ).length;
+
+          const statusParts = [
+            `${activeInGroup} of ${allInGroup.length} on`,
+            ...(erroredInGroup > 0 ? [`${erroredInGroup} stopped`] : []),
+            ...(reviewInGroup > 0 ? [`${reviewInGroup} to review`] : []),
+          ];
+
+          const groupSummary = statusParts.join(' · ');
+
           const anyEnabled = allInGroup.some(m => m.enabled);
           const canToggle = !paused && allInGroup.some(m => m.approved);
 
@@ -644,9 +659,7 @@ export function ModsTab({
               hint={
                 canToggle ? (
                   <span className="inline-flex items-center gap-1.5">
-                    <span>
-                      {activeInGroup} of {allInGroup.length} on
-                    </span>
+                    <span>{groupSummary}</span>
                     <span aria-hidden="true">·</span>
                     <button
                       type="button"
@@ -660,7 +673,7 @@ export function ModsTab({
                     </button>
                   </span>
                 ) : (
-                  `${activeInGroup} of ${allInGroup.length} on`
+                  groupSummary
                 )
               }
             >

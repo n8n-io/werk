@@ -72,12 +72,12 @@ const ROOT_THEME_VARS = [
   '--color-surface-soft',
   '--color-ink',
   '--color-muted',
-  '--color-faint',
+  '--color-muted-soft',
   '--color-hairline',
   '--color-hairline-soft',
   '--color-primary',
   '--color-on-primary',
-  '--color-accent',
+  '--color-attention-ink',
   '--color-selected',
   '--color-success-ink',
   '--color-success-soft',
@@ -102,16 +102,17 @@ function collectThemeVars(): {
   }
 
   // Map Tailwind @theme aliases that mod HTML commonly references.
-  if (vars['--color-muted'] && !vars['--color-muted-ink']) {
+  if (vars['--color-muted']) {
     vars['--color-muted-ink'] = vars['--color-muted'];
   }
 
-  if (vars['--color-primary'] && !vars['--color-accent']) {
+  if (vars['--color-primary']) {
     vars['--color-accent'] = vars['--color-primary'];
   }
 
-  if (vars['--color-on-primary'] && !vars['--color-accent-ink']) {
-    vars['--color-accent-ink'] = vars['--color-on-primary'];
+  if (vars['--color-attention-ink'] || vars['--color-primary']) {
+    vars['--color-accent-ink'] =
+      vars['--color-attention-ink'] ?? vars['--color-primary']!;
   }
 
   const colorMode = document.documentElement.dataset.colorMode || 'dark';
@@ -145,6 +146,20 @@ function SandboxedModHtml({
 
     return `${base}${sep}nonce=${encodeURIComponent(nonce)}`;
   }, [url, nonce]);
+
+  const fallbackSrcDoc = useMemo(() => {
+    if (frameSrc) return undefined;
+    const meta = `<meta name="loop-mod-nonce" content="${nonce.replace(/"/g, '&quot;')}">`;
+
+    if (/<head[^>]*>/i.test(html)) {
+      return html.replace(
+        /<head([^>]*)>/i,
+        (_, attrs: string) => `<head${attrs}>${meta}`,
+      );
+    }
+
+    return `${meta}${html}`;
+  }, [frameSrc, html, nonce]);
 
   const pushTheme = useCallback(() => {
     const target = iframeRef.current?.contentWindow;
@@ -235,7 +250,7 @@ function SandboxedModHtml({
       title={title}
       sandbox="allow-scripts allow-forms"
       src={frameSrc}
-      srcDoc={frameSrc ? undefined : html}
+      srcDoc={fallbackSrcDoc}
       onLoad={pushTheme}
       className={cn('h-full w-full border-0 bg-canvas', className)}
     />
@@ -335,12 +350,22 @@ export function ModSlotRenderer({
   }, [modId, result?.kind, subscribeEvent, load]);
 
   const handleRpc = useCallback(
-    async (method: string, payload?: unknown) => {
+    async (
+      method: string,
+      payload?: unknown,
+      formValues?: Record<string, unknown>,
+    ) => {
       try {
         const merged =
           payload && typeof payload === 'object' && !Array.isArray(payload)
-            ? {...stableContext, ...(payload as Record<string, unknown>)}
-            : (payload ?? stableContext);
+            ? {
+                ...stableContext,
+                ...(formValues ? {values: formValues} : {}),
+                ...(payload as Record<string, unknown>),
+              }
+            : formValues
+              ? {...stableContext, payload, values: formValues}
+              : (payload ?? stableContext);
 
         await host.modsRpc({id: modId, method, payload: merged});
         await load();

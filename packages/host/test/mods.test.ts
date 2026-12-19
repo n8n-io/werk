@@ -401,6 +401,7 @@ test('circuit breaker auto-disables a mod after 3 consecutive runtime errors', a
       name: 'Flaky Mod',
       description: 'Throws on thread events.',
       host: 'host.mjs',
+      permissions: ['threads.events'],
     }),
   );
 
@@ -979,6 +980,7 @@ test('built-in mod-author skill parses cleanly', () => {
     'mod-author',
     'SKILL.md',
   );
+
   const raw = readFileSync(skillPath, 'utf8');
   const parsed = parseSkill(raw, skillPath);
   assert.ok(!('error' in parsed), 'mod-author SKILL.md should parse');
@@ -1009,6 +1011,118 @@ test('modHandlers rejects calls when the mods feature flag is off', async () => 
   assert.deepEqual(view.mods, []);
   const ui = await handlers.modsUiList();
   assert.deepEqual(ui.panels, []);
+
+  await h.manager.stop();
+});
+
+test('enforces declared permissions, re-reviews edited workspace mods, and supports multiple thread badges', async () => {
+  const wsDir = mkdtempSync(join(tmpdir(), 'rokura-mods-sec-ws-'));
+  const h = await createHarness([
+    {workspaceId: 'ws-sec', workspaceName: 'sec-repo', dir: wsDir},
+  ]);
+
+  // 1. User mod without ui.slots permission fails on ctx.ui.setStatusPill.
+  const noPermDir = join(h.userDir, 'no-perm');
+  mkdirSync(noPermDir, {recursive: true});
+  writeFileSync(
+    join(noPermDir, 'mod.json'),
+    JSON.stringify({
+      id: 'no-perm',
+      name: 'No Perm',
+      description: 'Missing permissions',
+      host: 'host.mjs',
+      permissions: [],
+    }),
+  );
+
+  writeFileSync(
+    join(noPermDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.ui.setStatusPill('p1', {slot: 'windowbar', label: 'Sneaky'});
+      },
+    };`,
+  );
+
+  // 2. User mod with ui.slots registers two distinct badges on the same thread.
+  const multiBadgeDir = join(h.userDir, 'multi-badge');
+  mkdirSync(multiBadgeDir, {recursive: true});
+  writeFileSync(
+    join(multiBadgeDir, 'mod.json'),
+    JSON.stringify({
+      id: 'multi-badge',
+      name: 'Multi Badge',
+      description: 'Registers two badges on one thread',
+      host: 'host.mjs',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(multiBadgeDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.ui.setThreadBadge('t1', {id: 'pr', label: 'PR #12', tone: 'good'});
+        ctx.ui.setThreadBadge('t1', {id: 'ci', label: 'CI ok', tone: 'neutral'});
+      },
+    };`,
+  );
+
+  // 3. Workspace mod: approved once, then edited on disk -> must revert to needs-review.
+  const wsModDir = join(wsDir, '.n8n-loop', 'mods', 'ws-guarded');
+  mkdirSync(wsModDir, {recursive: true});
+  writeFileSync(
+    join(wsModDir, 'mod.json'),
+    JSON.stringify({
+      id: 'ws-guarded',
+      name: 'Guarded Workspace Mod',
+      description: 'Content-hashed approval',
+      host: 'host.mjs',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(wsModDir, 'host.mjs'),
+    `export default { onStart(ctx) { ctx.rpc.handle('v', () => 1); } };`,
+  );
+
+  await h.manager.start();
+
+  const noPerm = h.manager.view().mods.find(m => m.id === 'no-perm')!;
+  assert.equal(noPerm.status, 'error');
+  assert.match(noPerm.error ?? '', /requires the "ui.slots" permission/);
+
+  const badges = h.manager
+    .uiSnapshot()
+    .threadBadges.filter(b => b.modId === 'multi-badge' && b.threadId === 't1');
+
+  assert.equal(badges.length, 2);
+  assert.deepEqual(badges.map(b => b.id).sort(), ['ci', 'pr']);
+
+  // Approve workspace mod, verify active.
+  await h.manager.approve('ws-guarded', true);
+  assert.equal(await h.manager.callRpc('ws-guarded', 'v', undefined), 1);
+
+  // Mutate a helper file inside a subdirectory (like git pull) -> must require re-review.
+  mkdirSync(join(wsModDir, 'lib'), {recursive: true});
+  writeFileSync(join(wsModDir, 'lib', 'helper.mjs'), 'export const x = 2;');
+  const refreshedSub = await h.manager.refresh();
+  const guardedSub = refreshedSub.mods.find(m => m.id === 'ws-guarded')!;
+  assert.equal(guardedSub.approved, false);
+  assert.equal(guardedSub.status, 'needs-review');
+
+  // Re-approve, then mutate host.mjs -> must require re-review again.
+  await h.manager.approve('ws-guarded', true);
+  writeFileSync(
+    join(wsModDir, 'host.mjs'),
+    `export default { onStart(ctx) { ctx.rpc.handle('v', () => 2); } };`,
+  );
+
+  const refreshed = await h.manager.refresh();
+  const guarded = refreshed.mods.find(m => m.id === 'ws-guarded')!;
+  assert.equal(guarded.approved, false);
+  assert.equal(guarded.status, 'needs-review');
 
   await h.manager.stop();
 });

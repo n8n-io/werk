@@ -1,8 +1,12 @@
+import {createHash} from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -18,6 +22,7 @@ import {
   type ModFile,
   ModManifest,
   type ModPanelContribution,
+  type ModPermission,
   type ModRailContribution,
   type ModRenderContext,
   type ModScope,
@@ -138,8 +143,9 @@ interface ActiveMod {
   railPages: Map<string, ModRailPageDef>;
   commands: Map<string, ModCommandDef>;
   threadMenus: Map<string, ModThreadMenuDef>;
-  threadBadges: Map<string, ModThreadBadgeInput>;
+  threadBadges: Map<string, Map<string, ModThreadBadgeInput>>;
   statusPills: Map<string, ModStatusPillInput>;
+  starting: boolean;
   errorCount: number;
   lastError?: string;
 }
@@ -196,6 +202,18 @@ function safeResolveEntry(folderPath: string, rel: string): string {
     throw new Error(`Mod entrypoint "${rel}" escapes its folder.`);
   }
 
+  // Also guard against symlinks inside the mod folder pointing outside it.
+  if (existsSync(root) && existsSync(full)) {
+    const realRoot = realpathSync(root);
+    const realFull = realpathSync(full);
+
+    if (realFull !== realRoot && !realFull.startsWith(`${realRoot}/`)) {
+      throw new Error(`Mod entrypoint "${rel}" resolves outside its folder.`);
+    }
+
+    return realFull;
+  }
+
   return full;
 }
 
@@ -208,7 +226,8 @@ function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
 <script>
 (function(){
   var params = new URLSearchParams(location.search);
-  var NONCE = params.get('nonce') || '';
+  var metaNonce = document.querySelector('meta[name="loop-mod-nonce"]');
+  var NONCE = params.get('nonce') || (metaNonce ? metaNonce.getAttribute('content') || '' : '');
   var seq = 0;
   var pending = new Map();
   var listeners = new Set();
@@ -261,13 +280,17 @@ function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
 </script>`;
 
   if (/<head[^>]*>/i.test(rawHtml)) {
-    return rawHtml.replace(/<head([^>]*)>/i, `<head$1>${injected}`);
+    return rawHtml.replace(
+      /<head([^>]*)>/i,
+      (_, attrs: string) => `<head${attrs}>${injected}`,
+    );
   }
 
   if (/<html[^>]*>/i.test(rawHtml)) {
     return rawHtml.replace(
       /<html([^>]*)>/i,
-      `<html$1><head><meta charset="utf-8">${injected}</head>`,
+      (_, attrs: string) =>
+        `<html${attrs}><head><meta charset="utf-8">${injected}</head>`,
     );
   }
 
@@ -394,7 +417,6 @@ export class ModManager {
           isSet: this.store.hasSecret(item.id, s.key),
         })),
         hasHost: Boolean(item.manifest.host),
-        hasUi: Boolean(item.manifest.ui),
         rpcMethods: active ? [...active.rpcHandlers.keys()].sort() : [],
         files: item.files,
       });
@@ -462,6 +484,7 @@ export class ModManager {
     this.store.updateRecord(modId, {
       approved: true,
       approvedPath: item.folderPath,
+      approvedHash: this.modContentHash(item),
       enabled: enable,
     });
 
@@ -644,16 +667,18 @@ export class ModManager {
         });
       }
 
-      for (const [threadId, badge] of active.threadBadges) {
-        threadBadges.push({
-          id: badge.id ?? `${modId}:${threadId}`,
-          modId,
-          threadId,
-          label: badge.label,
-          icon: badge.icon,
-          tone: badge.tone ?? 'neutral',
-          tooltip: badge.tooltip,
-        });
+      for (const [threadId, byId] of active.threadBadges) {
+        for (const [badgeId, badge] of byId) {
+          threadBadges.push({
+            id: badgeId,
+            modId,
+            threadId,
+            label: badge.label,
+            icon: badge.icon,
+            tone: badge.tone ?? 'neutral',
+            tooltip: badge.tooltip,
+          });
+        }
       }
 
       for (const menu of active.threadMenus.values()) {
@@ -1024,13 +1049,68 @@ export class ModManager {
     for (const [id, item] of next) this.discovered.set(id, item);
   }
 
+  private modContentHash(item: DiscoveredMod): string {
+    const hash = createHash('sha256');
+    hash.update(item.folderPath);
+    hash.update('\0');
+
+    const walk = (dir: string, relPrefix: string, depth: number) => {
+      if (depth > 8) {
+        hash.update('__depth_limit__:' + relPrefix + '\0');
+
+        return;
+      }
+
+      let entries: string[];
+
+      try {
+        entries = readdirSync(dir).sort();
+      } catch {
+        return;
+      }
+
+      for (const name of entries) {
+        if (name === 'node_modules' || name === '.cache') continue;
+        const full = join(dir, name);
+        const rel = relPrefix ? `${relPrefix}/${name}` : name;
+
+        try {
+          const st = lstatSync(full);
+
+          if (st.isSymbolicLink()) {
+            hash.update('L:' + rel + '\0');
+            hash.update(readlinkSync(full));
+            hash.update('\0');
+          } else if (st.isDirectory()) {
+            hash.update('D:' + rel + '\0');
+            walk(full, rel, depth + 1);
+          } else if (st.isFile()) {
+            hash.update('F:' + rel + '\0');
+            hash.update(readFileSync(full));
+            hash.update('\0');
+          }
+        } catch {
+          hash.update('E:' + rel + '\0');
+        }
+      }
+    };
+
+    walk(item.folderPath, '', 0);
+
+    return hash.digest('hex');
+  }
+
   private isApproved(
     item: DiscoveredMod,
     rec: ReturnType<ModStore['record']>,
   ): boolean {
     if (item.scope === 'user') return rec?.approved ?? true;
 
-    return Boolean(rec?.approved && rec.approvedPath === item.folderPath);
+    return Boolean(
+      rec?.approved &&
+      rec.approvedPath === item.folderPath &&
+      rec.approvedHash === this.modContentHash(item),
+    );
   }
 
   private modFingerprint(item: DiscoveredMod): string {
@@ -1194,6 +1274,19 @@ export class ModManager {
     active: ActiveMod,
   ): HostModContext {
     const modId = item.id;
+    const perms = new Set<ModPermission>(item.manifest.permissions);
+
+    const requirePerm = (perm: ModPermission) => {
+      if (!perms.has(perm)) {
+        throw new Error(
+          `Mod "${modId}" requires the "${perm}" permission in mod.json.`,
+        );
+      }
+    };
+
+    const notifyUi = () => {
+      if (!active.starting) this.deps.uiChanged?.();
+    };
 
     return {
       modId,
@@ -1222,44 +1315,85 @@ export class ModManager {
         },
       },
       onThreadEvent: fn => {
+        requirePerm('threads.events');
         active.threadEventHandlers.add(fn);
 
         return () => active.threadEventHandlers.delete(fn);
       },
       onTurnFinished: fn => {
+        requirePerm('threads.events');
         active.turnFinishedHandlers.add(fn);
 
         return () => active.turnFinishedHandlers.delete(fn);
       },
       onBotEvent: fn => {
+        requirePerm('bots.events');
         active.botEventHandlers.add(fn);
 
         return () => active.botEventHandlers.delete(fn);
       },
       extendBotPrompt: fn => {
+        requirePerm('bots.prompt');
         active.botPromptExtenders.add(fn);
 
         return () => active.botPromptExtenders.delete(fn);
       },
       bots: {
-        all: () => this.deps.allBots(),
-        get: id => this.deps.getBot(id),
-        ofThread: threadId => this.deps.botOfThread(threadId),
-        deliver: (threadId, message) =>
-          this.deps.deliver(threadId, {
+        all: () => {
+          requirePerm('bots.read');
+
+          return this.deps.allBots();
+        },
+        get: id => {
+          requirePerm('bots.read');
+
+          return this.deps.getBot(id);
+        },
+        ofThread: threadId => {
+          requirePerm('bots.read');
+
+          return this.deps.botOfThread(threadId);
+        },
+        deliver: (threadId, message) => {
+          requirePerm('threads.deliver');
+
+          return this.deps.deliver(threadId, {
             ...message,
             external: message.external ?? {modId},
-          }),
+          });
+        },
       },
       threads: {
-        events: threadId => this.deps.events(threadId),
-        running: threadId => this.deps.running(threadId),
-        owner: threadId => this.deps.threadOwner(threadId),
-        respondApproval: (threadId, msg) =>
-          this.deps.respondApproval(threadId, msg),
-        saveAttachment: (threadId, input) =>
-          this.deps.saveAttachment(threadId, input),
-        workspaceDirs: threadId => this.deps.workspaceDirs(threadId),
+        events: threadId => {
+          requirePerm('threads.events');
+
+          return this.deps.events(threadId);
+        },
+        running: threadId => {
+          requirePerm('threads.events');
+
+          return this.deps.running(threadId);
+        },
+        owner: threadId => {
+          requirePerm('threads.events');
+
+          return this.deps.threadOwner(threadId);
+        },
+        respondApproval: (threadId, msg) => {
+          requirePerm('threads.approvals');
+
+          return this.deps.respondApproval(threadId, msg);
+        },
+        saveAttachment: (threadId, input) => {
+          requirePerm('threads.attachments');
+
+          return this.deps.saveAttachment(threadId, input);
+        },
+        workspaceDirs: threadId => {
+          requirePerm('threads.events');
+
+          return this.deps.workspaceDirs(threadId);
+        },
       },
       emit: (event, data) => {
         if (this.active.get(modId) !== active) return;
@@ -1267,63 +1401,90 @@ export class ModManager {
       },
       ui: {
         registerPanel: def => {
+          requirePerm('ui.slots');
           active.panels.set(def.id, def);
-          this.deps.uiChanged?.();
+          notifyUi();
 
           return () => {
             if (active.panels.get(def.id) === def) {
               active.panels.delete(def.id);
-              this.deps.uiChanged?.();
+              notifyUi();
             }
           };
         },
         registerRailPage: def => {
+          requirePerm('ui.slots');
           active.railPages.set(def.id, def);
-          this.deps.uiChanged?.();
+          notifyUi();
 
           return () => {
             if (active.railPages.get(def.id) === def) {
               active.railPages.delete(def.id);
-              this.deps.uiChanged?.();
+              notifyUi();
             }
           };
         },
         registerCommand: def => {
+          requirePerm('ui.slots');
           active.commands.set(def.id, def);
-          this.deps.uiChanged?.();
+          notifyUi();
 
           return () => {
             if (active.commands.get(def.id) === def) {
               active.commands.delete(def.id);
-              this.deps.uiChanged?.();
+              notifyUi();
             }
           };
         },
         registerThreadMenu: def => {
+          requirePerm('ui.slots');
           active.threadMenus.set(def.id, def);
-          this.deps.uiChanged?.();
+          notifyUi();
 
           return () => {
             if (active.threadMenus.get(def.id) === def) {
               active.threadMenus.delete(def.id);
-              this.deps.uiChanged?.();
+              notifyUi();
             }
           };
         },
         setThreadBadge: (threadId, badge) => {
-          if (badge === null) active.threadBadges.delete(threadId);
-          else active.threadBadges.set(threadId, badge);
-          this.deps.uiChanged?.();
+          requirePerm('ui.slots');
+
+          if (badge === null) {
+            active.threadBadges.delete(threadId);
+          } else {
+            const badgeId = badge.id ?? `${modId}:${threadId}`;
+            let byId = active.threadBadges.get(threadId);
+
+            if (!byId) {
+              byId = new Map();
+              active.threadBadges.set(threadId, byId);
+            }
+
+            byId.set(badgeId, badge);
+          }
+
+          notifyUi();
         },
         setStatusPill: (id, pill) => {
+          requirePerm('ui.slots');
           if (pill === null) active.statusPills.delete(id);
           else active.statusPills.set(id, pill);
-          this.deps.uiChanged?.();
+          notifyUi();
         },
       },
       workspace: {
-        projects: () => this.deps.projects?.() ?? [],
-        threads: projectId => this.deps.threads?.(projectId) ?? [],
+        projects: () => {
+          requirePerm('workspace.read');
+
+          return this.deps.projects?.() ?? [];
+        },
+        threads: projectId => {
+          requirePerm('workspace.read');
+
+          return this.deps.threads?.(projectId) ?? [];
+        },
       },
       log: {
         info: (...args) => console.info(`[mod:${modId}]`, ...args),
@@ -1354,6 +1515,7 @@ export class ModManager {
         threadMenus: new Map(),
         threadBadges: new Map(),
         statusPills: new Map(),
+        starting: true,
         errorCount: 0,
       };
 
@@ -1364,6 +1526,7 @@ export class ModManager {
         await def.onStart(ctx);
       }
 
+      active.starting = false;
       this.runtimeErrors.delete(item.id);
       this.deps.uiChanged?.();
     } catch (err) {

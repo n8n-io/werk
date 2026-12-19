@@ -33,8 +33,6 @@ export const ModPermission = z.enum([
   'bots.read',
   'bots.events',
   'bots.prompt',
-  'models.transcribe',
-  'desktop.renderHtml',
   'ui.slots',
   'workspace.read',
   'network',
@@ -49,7 +47,6 @@ export const ModManifest = z.object({
   icon: z.string().max(40).optional(),
   group: z.string().min(1).max(60).optional(),
   host: z.string().min(1).max(120).optional(),
-  ui: z.string().min(1).max(120).optional(),
   secrets: z.array(ModSecretSpec).max(20).optional(),
   permissions: z.array(ModPermission).max(20).optional(),
 });
@@ -95,7 +92,6 @@ export interface ModView {
   permissions: ModPermission[];
   secrets: ModSecretView[];
   hasHost: boolean;
-  hasUi: boolean;
   rpcMethods: string[];
   files: ModFile[];
 }

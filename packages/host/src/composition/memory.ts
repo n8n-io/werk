@@ -155,6 +155,8 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
             undefined,
             undefined,
             await deps.extraSkillRoots?.(),
+            undefined,
+            settings.featureFlag('mods') ? undefined : ['mod-author'],
           )
         ).values(),
       ].map(s => ({name: s.name, description: s.description}));

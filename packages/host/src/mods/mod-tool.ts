@@ -19,14 +19,14 @@ const ModToolInput = z.object({
     ),
   id: z
     .string()
-    .max(64)
+    .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
     .optional()
     .describe(
       'Mod id (required for enable, disable, rpc; optional filter for reload).',
     ),
   method: z
     .string()
-    .max(120)
+    .max(80)
     .optional()
     .describe('rpc: registered RPC method name on the mod.'),
   payload: z.unknown().optional().describe('rpc: optional JSON payload.'),
@@ -39,12 +39,15 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
   const railPages = ui.railPages
     .filter(p => p.modId === mod.id)
     .map(p => p.title);
+
   const commands = ui.commands
     .filter(c => c.modId === mod.id)
     .map(c => c.title);
+
   const pills = ui.statusPills
     .filter(p => p.modId === mod.id)
     .map(p => `${p.slot}:${p.label}`);
+
   const parts = [
     `- ${mod.id} (${mod.name}) [${mod.scope}, ${mod.status}]`,
     `  folder: ${mod.folderPath}`,
@@ -149,6 +152,7 @@ export function modAppTool(mods: ModManager): Tool {
             input.id,
             input.action === 'enable',
           );
+
           const after = view.mods.find(m => m.id === input.id);
           const ui = mods.uiSnapshot();
 
@@ -166,8 +170,11 @@ export function modAppTool(mods: ModManager): Tool {
             input.method,
             input.payload,
           );
+
           const serialized =
-            value === undefined ? 'undefined' : JSON.stringify(value, null, 2);
+            value === undefined
+              ? 'undefined'
+              : (JSON.stringify(value, null, 2) ?? 'undefined');
 
           const clipped =
             serialized.length > MAX_RPC_OUTPUT_CHARS

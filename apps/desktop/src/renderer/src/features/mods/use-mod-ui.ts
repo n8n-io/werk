@@ -168,6 +168,8 @@ export function useModUi(enabled = true): ModUiContextValue {
       offUi();
       offMods();
       offEvt();
+      setSnapshot(EMPTY_MOD_UI);
+      setLoaded(false);
     };
   }, [enabled, refresh]);
 

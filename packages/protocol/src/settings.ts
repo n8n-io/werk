@@ -220,7 +220,7 @@ export const FEATURE_FLAGS: Record<
   mods: {
     label: 'Mods',
     description:
-      'Build and run local add-ons with custom panels, rail pages, commands, status pills, and thread or bot hooks.',
+      'Build and run local add-ons with custom panels, sidebar pages, commands, status indicators, and automations.',
   },
 };
 

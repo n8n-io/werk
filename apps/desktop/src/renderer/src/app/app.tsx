@@ -2192,15 +2192,23 @@ export function App() {
   const openFromPage = (id: string) => {
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
     // the page and the thread, so Back would land there instead of on the page.
-    if (id === session?.threadId) dispatch({type: 'uncover', kind: 'hub'});
+    if (id === session?.threadId) {
+      dispatch({type: 'uncover', kind: 'hub'});
+      dispatch({type: 'uncover', kind: 'mod'});
+    }
+
     void host.openThread(id);
   };
 
   // Opens a bot's conversation in the main pane while keeping the unified sidebar in place.
   const openBot = (bot: Bot) => {
     rememberBot(bot.id);
-    if (bot.threadId === session?.threadId)
+
+    if (bot.threadId === session?.threadId) {
       dispatch({type: 'uncover', kind: 'hub'});
+      dispatch({type: 'uncover', kind: 'mod'});
+    }
+
     void host.openThread(bot.threadId);
   };
 
@@ -4510,6 +4518,7 @@ export function App() {
                         dispatch({type: 'uncover', kind: 'usage'});
                         dispatch({type: 'uncover', kind: 'project'});
                         dispatch({type: 'uncover', kind: 'hub'});
+                        dispatch({type: 'uncover', kind: 'mod'});
                       }}
                       onOpenConflicts={openConflicts}
                       onOpenTerminal={target => void openArtifactsAt(target)}
@@ -4662,6 +4671,7 @@ export function App() {
                             }}
                             onOpenThread={id => {
                               dispatch({type: 'uncover', kind: 'rail'});
+                              dispatch({type: 'uncover', kind: 'mod'});
                               void host.openThread(id);
                             }}
                           />

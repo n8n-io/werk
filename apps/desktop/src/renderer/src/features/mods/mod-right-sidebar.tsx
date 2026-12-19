@@ -40,8 +40,6 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'bots.read': 'See your bots',
   'bots.events': 'React when bots change',
   'bots.prompt': 'Add instructions to bots',
-  'models.transcribe': 'Transcribe voice audio',
-  'desktop.renderHtml': 'Render HTML previews as images',
   'ui.slots': 'Add panels, pages, badges, and commands to Loop',
   'workspace.read': 'Read workspace and thread metadata',
   network: 'Connect to the internet',
@@ -85,7 +83,15 @@ export function ModRightSidebar({
   onAskLoop: (prompt: string) => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<'overview' | 'files'>('overview');
+  const [tabState, setTabState] = useState<{
+    modId: string;
+    tab: 'overview' | 'files';
+  }>({modId: mod.id, tab: 'overview'});
+
+  const tab = tabState.modId === mod.id ? tabState.tab : 'overview';
+  const setTab = (next: 'overview' | 'files') =>
+    setTabState({modId: mod.id, tab: next});
+
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draftState, setDraftState] = useState<{
@@ -320,15 +326,6 @@ export function ModRightSidebar({
                   onValueChange={groupId => void onChangeGroup(groupId)}
                 />
               </div>
-
-              {mod.rpcMethods.length > 0 && (
-                <div className="flex items-center justify-between gap-3 type-caption">
-                  <span className="text-muted-ink">Actions</span>
-                  <span className="truncate font-mono type-caption text-muted-ink">
-                    {mod.rpcMethods.join(', ')}
-                  </span>
-                </div>
-              )}
             </div>
 
             {/* Permissions */}
@@ -369,21 +366,34 @@ export function ModRightSidebar({
                       key={secret.key}
                       className="flex flex-col gap-1 type-caption"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-ink">{secret.label}</span>
-                        <span
-                          className={cn(
-                            'type-caption',
-                            secret.isSet
-                              ? 'text-success-ink'
-                              : 'text-muted-ink',
+                        <span className="flex items-center gap-2">
+                          <span
+                            className={cn(
+                              'type-caption',
+                              secret.isSet
+                                ? 'text-success-ink'
+                                : 'text-muted-ink',
+                            )}
+                          >
+                            {secret.isSet
+                              ? 'Saved'
+                              : secret.required
+                                ? 'Required'
+                                : 'Not set'}
+                          </span>
+                          {secret.isSet && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onSaveSecrets({[secret.key]: ''})
+                              }
+                              className="cursor-pointer rounded-(--radius-xs) type-caption text-muted-ink underline-offset-2 hover:text-error-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                            >
+                              Clear
+                            </button>
                           )}
-                        >
-                          {secret.isSet
-                            ? 'Saved'
-                            : secret.required
-                              ? 'Required'
-                              : 'Not set'}
                         </span>
                       </div>
                       <Input
@@ -398,7 +408,7 @@ export function ModRightSidebar({
                             : (secret.placeholder ??
                               `Enter ${secret.label.toLowerCase()}`)
                         }
-                        className="h-8 text-xs md:text-xs"
+                        className="h-8 type-caption"
                       />
                     </label>
                   ))}
@@ -485,7 +495,19 @@ export function ModRightSidebar({
               className="bg-error-soft text-error-ink hover:bg-error-soft/80 hover:text-error-ink"
               onClick={() => {
                 setConfirmRemoveOpen(false);
-                void onRemove();
+                void onRemove().then(() => {
+                  requestAnimationFrame(() => {
+                    const target =
+                      document.querySelector<HTMLButtonElement>(
+                        '[data-mod-row-id] button',
+                      ) ??
+                      document.querySelector<HTMLButtonElement>(
+                        '[data-mods-new-button]',
+                      );
+
+                    target?.focus();
+                  });
+                });
               }}
             >
               Remove mod

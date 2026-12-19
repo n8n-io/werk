@@ -134,6 +134,7 @@ export async function skillsForSession(
   extraGlobalRoots?:
     | readonly SkillRoot[]
     | (() => readonly SkillRoot[] | Promise<readonly SkillRoot[]>),
+  excludeAppSkills?: readonly string[],
 ): Promise<ToolProvider> {
   const scanLocal = async () => {
     const extra =
@@ -149,6 +150,7 @@ export async function skillsForSession(
       sandbox,
       extra,
       extraSkills,
+      excludeAppSkills,
     );
   };
 
@@ -553,6 +555,7 @@ export async function scanSkills(
   sandbox?: SkillSandbox,
   extraGlobalRoots?: readonly SkillRoot[],
   extraSkills?: readonly SkillInfo[],
+  excludeAppSkills?: readonly string[],
 ): Promise<Map<string, SkillInfo>> {
   const {skills} = await listSkills(
     null,
@@ -566,9 +569,11 @@ export async function scanSkills(
     ),
   );
 
+  const excluded = excludeAppSkills?.length ? new Set(excludeAppSkills) : null;
   const byName = new Map<string, SkillInfo>();
 
   for (const s of skills) {
+    if (excluded && s.scope === 'app' && excluded.has(s.name)) continue;
     const prev = byName.get(s.name);
     if (!prev || PRECEDENCE[s.scope] > PRECEDENCE[prev.scope])
       byName.set(s.name, s);
