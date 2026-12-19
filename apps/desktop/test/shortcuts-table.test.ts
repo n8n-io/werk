@@ -56,6 +56,8 @@ const NOT_SHORTCUTS: Record<string, string> = {
     'matches user-defined and synced terminal key bindings',
   'renderer/src/features/settings/terminal-key-bindings.tsx':
     'records user-defined terminal key bindings in Settings',
+  'renderer/src/features/mods/mods-tab.tsx':
+    "filter '/' steps aside for modified presses and Cmd/Ctrl+Enter submits the New mod dialog",
 };
 
 const MODIFIER_CHECK =

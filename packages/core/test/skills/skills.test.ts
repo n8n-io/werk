@@ -230,6 +230,7 @@ test("the skills shipped with the app parse, so they're listed", async () => {
   assert.deepEqual(view.problems, []);
   assert.deepEqual(view.skills.map(s => s.name).sort(), [
     'canvas',
+    'mod-author',
     'prototype',
   ]);
 });
