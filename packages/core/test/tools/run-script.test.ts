@@ -2088,3 +2088,110 @@ test('history.* isolates message mutation, handles tail turns, case-sensitive re
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('history.search includes mid-turn compacted messages of the current turn and history.list pages parallel calls by step', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const tool = runScriptTool();
+    const {withObservation, withResume} =
+      await import('../../src/intelligence/memory/marks.ts');
+
+    const m0: ModelMessage = {role: 'user', content: 'Turn 1 question'};
+    const m1: ModelMessage = {role: 'assistant', content: 'Turn 1 answer'};
+    const m2: ModelMessage = {role: 'user', content: 'Turn 2 long task'};
+    // Step 2 of turn 2: assistant makes TWO parallel tool calls (must share step 2, not inflate totalSteps).
+    const m3: ModelMessage = {
+      role: 'assistant',
+      content: [
+        {
+          type: 'tool-call',
+          toolCallId: 'p1',
+          toolName: 'sh',
+          input: {command: 'cmd1'},
+        },
+        {
+          type: 'tool-call',
+          toolCallId: 'p2',
+          toolName: 'sh',
+          input: {command: 'cmd2'},
+        },
+      ],
+    };
+
+    const m4: ModelMessage = withObservation(
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'p1',
+            toolName: 'sh',
+            output: {type: 'text', value: 'MIDTURN_COMPACTED_NEEDLE_999'},
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'p2',
+            toolName: 'sh',
+            output: {type: 'text', value: 'second parallel result'},
+          },
+        ],
+      },
+      {
+        text: 'Observed mid-turn',
+        tokens: 10,
+        at: Date.now(),
+        files: {},
+      } as never,
+    );
+
+    // Mid-turn resume starts at index 5 (uncompacted tail of turn 2).
+    const m5: ModelMessage = withResume(
+      {role: 'assistant', content: 'UNCOMPACTED_TAIL_SHOULD_SKIP'},
+      {from: 5, observation: 4, changed: []},
+    );
+
+    const messages: ModelMessage[] = [m0, m1, m2, m3, m4, m5];
+
+    const res = await tool.run(
+      {
+        title: 'Test mid-turn compacted search and parallel step paging',
+        code: `
+          const compactedHits = await history.search('MIDTURN_COMPACTED_NEEDLE_999');
+          const tailHits = await history.search('UNCOMPACTED_TAIL_SHOULD_SKIP');
+          const listed = await history.list({turn: 2});
+          const lastStep = await history.list({turn: 2, tail: 1});
+          const lastRead = await history.read({turn: 2, steps: listed.totalSteps});
+          return {
+            compactedHitCount: compactedHits.length,
+            compactedToolCallId: compactedHits[0]?.toolCallId,
+            tailHitCount: tailHits.length,
+            totalSteps: listed.totalSteps,
+            lastStepTools: lastStep.steps.map(s => s.toolCallId ?? s.role),
+            lastReadHasTail: lastRead.includes('UNCOMPACTED_TAIL_SHOULD_SKIP'),
+            step2Tail: (await history.list({turn: 2, offset: 1, limit: 1})).steps.map(s => s.toolCallId),
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {messages: () => messages},
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const out = JSON.parse(res.output);
+    assert.equal(out.result.compactedHitCount, 1);
+    assert.equal(out.result.compactedToolCallId, 'p1');
+    assert.equal(out.result.tailHitCount, 0);
+    // Turn 2 has 3 steps: user (1), parallel tool-call assistant (2), assistant tail (3).
+    assert.equal(out.result.totalSteps, 3);
+    assert.deepEqual(out.result.step2Tail, ['p1', 'p2']);
+    assert.deepEqual(out.result.lastStepTools, ['assistant']);
+    assert.equal(out.result.lastReadHasTail, true);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

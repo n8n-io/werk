@@ -95,10 +95,13 @@ export function botActivity(
       case 'tool.finished': {
         const t = started.get(e.callId);
         if (!t || (!t.app && QUIET.has(t.tool))) break;
+        // Hide run_script only when its trace is complete (strictly below MAX_SCRIPT_STEPS = 64)
+        // and every recorded step is a quiet read/lookup tool.
         if (
           !t.app &&
           t.tool === 'run_script' &&
           e.scriptSteps?.length &&
+          e.scriptSteps.length < 64 &&
           e.scriptSteps.every(s => QUIET.has(s.tool))
         )
           break;

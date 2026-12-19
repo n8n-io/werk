@@ -1238,42 +1238,56 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 logFile: s.logFile,
               };
             },
-            wait: guarded(async (id: string, waitMs: number = 60_000) => {
-              usedJobs = true;
-              if (isJobId(id)) return waitJob(id, waitMs);
-              const s = bgScripts.get(id);
-              if (!s) throw new Error(`Unknown background script "${id}"`);
+            wait: traced(
+              'bg_wait',
+              async (id: string, waitMs: number = 60_000) => {
+                usedJobs = true;
+                if (isJobId(id)) return waitJob(id, waitMs);
+                const s = bgScripts.get(id);
+                if (!s) throw new Error(`Unknown background script "${id}"`);
 
-              if (s.status === 'running') {
-                let t: ReturnType<typeof setTimeout> | undefined;
-                await Promise.race([
-                  s.done,
-                  new Promise<void>(resolve => {
-                    t = setTimeout(resolve, Math.min(waitMs, MAX_TIMEOUT_MS));
-                    t.unref();
-                  }),
-                ]);
+                if (s.status === 'running') {
+                  let t: ReturnType<typeof setTimeout> | undefined;
+                  await Promise.race([
+                    s.done,
+                    new Promise<void>(resolve => {
+                      t = setTimeout(resolve, Math.min(waitMs, MAX_TIMEOUT_MS));
+                      t.unref();
+                    }),
+                  ]);
 
-                if (t) clearTimeout(t);
-              }
+                  if (t) clearTimeout(t);
+                }
 
-              if (s.fileEdits.length) fileEdits.push(...s.fileEdits.splice(0));
-              if (s.images.length) images.push(...s.images.splice(0));
+                if (s.fileEdits.length)
+                  fileEdits.push(...s.fileEdits.splice(0));
+                if (s.images.length) images.push(...s.images.splice(0));
 
-              return {
-                id: s.id,
-                title: s.title,
-                status: s.status,
-                calls: s.calls,
-                elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
-                logs: s.logs.slice(-50),
-                ...(s.status === 'completed' ? {result: s.result} : {}),
-                ...(s.error ? {error: s.error} : {}),
-                logFile: s.logFile,
-              };
-            }),
+                return {
+                  id: s.id,
+                  title: s.title,
+                  status: s.status,
+                  calls: s.calls,
+                  elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
+                  logs: s.logs.slice(-50),
+                  ...(s.status === 'completed' ? {result: s.result} : {}),
+                  ...(s.error ? {error: s.error} : {}),
+                  logFile: s.logFile,
+                };
+              },
+              ([id]) => id,
+            ),
             stop: (id: string) => {
               usedJobs = true;
+
+              if (!background && scriptSteps.length < MAX_SCRIPT_STEPS) {
+                scriptSteps.push({
+                  tool: 'bg_stop',
+                  subject: clip(String(id), MAX_STEP_SUBJECT_CHARS),
+                  status: 'ok',
+                });
+              }
+
               if (isJobId(id)) return guarded(stopJob)(id);
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);

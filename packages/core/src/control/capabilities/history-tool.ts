@@ -1,7 +1,7 @@
 import type {ModelMessage} from 'ai';
 import {z} from 'zod';
 
-import {turnStarts} from '../../intelligence/memory/marks.ts';
+import {latestResume, turnStarts} from '../../intelligence/memory/marks.ts';
 import {
   renderMessage,
   renderPart,
@@ -207,7 +207,7 @@ function summarizeTurnSteps(
     }
   }
 
-  const all: HistoryStepSummary[] = [];
+  const groups: HistoryStepSummary[][] = [];
   let stepNum = 0;
 
   for (const m of turnMessages) {
@@ -220,6 +220,8 @@ function summarizeTurnSteps(
       );
 
       if (calls.length > 0) {
+        const stepGroup: HistoryStepSummary[] = [];
+
         for (const call of calls) {
           const toolName =
             typeof call.toolName === 'string' ? call.toolName : 'tool';
@@ -238,7 +240,7 @@ function summarizeTurnSteps(
           const callId =
             typeof call.toolCallId === 'string' ? call.toolCallId : undefined;
 
-          all.push({
+          stepGroup.push({
             step: stepNum,
             role: m.role,
             tool: toolName,
@@ -254,6 +256,8 @@ function summarizeTurnSteps(
           });
         }
 
+        if (stepGroup.length > 0) groups.push(stepGroup);
+
         continue;
       }
     }
@@ -266,14 +270,16 @@ function summarizeTurnSteps(
       .replace(/\s+/g, ' ')
       .trim();
 
-    all.push({
-      step: stepNum,
-      role: m.role,
-      preview: clip(text, 140),
-    });
+    groups.push([
+      {
+        step: stepNum,
+        role: m.role,
+        preview: clip(text, 140),
+      },
+    ]);
   }
 
-  const totalSteps = all.length;
+  const totalSteps = stepNum;
 
   if (opts.tail !== undefined && opts.tail !== false) {
     const rawTail =
@@ -286,7 +292,7 @@ function summarizeTurnSteps(
       MAX_STEP_LIST_LIMIT,
     );
 
-    return {totalSteps, steps: all.slice(-n)};
+    return {totalSteps, steps: groups.slice(-n).flat()};
   }
 
   const offset = clampInt(opts.offset, 0, 0, Number.MAX_SAFE_INTEGER);
@@ -297,7 +303,7 @@ function summarizeTurnSteps(
     MAX_STEP_LIST_LIMIT,
   );
 
-  return {totalSteps, steps: all.slice(offset, offset + limit)};
+  return {totalSteps, steps: groups.slice(offset, offset + limit).flat()};
 }
 
 function compileSearchPattern(pattern: string | RegExp): RegExp {
@@ -723,16 +729,19 @@ export function createHistoryApi(
 
       const threadId = opts.threadId || opts.thread_id || undefined;
       const messages = await loadMessages(threadId);
-      // For multi-turn current threads, skip ONLY the active turn by default so search hits come from prior turns
-      // (both compacted and uncompacted), not the user's current question or earlier search scripts in this turn.
-      // Single-turn threads search the entire turn while still excluding this running run_script call via excludeCallId.
+      // For multi-turn current threads, skip the visible uncompacted tail of the active turn by default so hits come
+      // from prior turns AND any mid-turn compacted portion of the current turn, not the current question or earlier
+      // search scripts in this turn. Single-turn threads search the entire turn while excluding this running call.
       let beforeIndex: number | undefined;
 
       if (!threadId && !opts.includeCurrentTurn) {
         const starts = turnStarts(messages);
 
         if (starts.length > 1) {
-          beforeIndex = starts[starts.length - 1];
+          const lastTurnStart = starts[starts.length - 1]!;
+          const resume = latestResume(messages);
+          beforeIndex =
+            resume && resume.from > lastTurnStart ? resume.from : lastTurnStart;
         }
       }
 
