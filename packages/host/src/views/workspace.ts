@@ -264,11 +264,12 @@ export function workspaceView(
 export function searchThreadsView(
   ctx: Pick<AppContext, 'store' | 'threads' | 'cloudHidden' | 'queue'>,
   query: string,
-  opts?: {projectId?: string; limit?: number},
+  opts?: {projectId?: string; limit?: number; excludeIds?: string[]},
 ): ThreadSummary[] {
   const {store} = ctx;
   const q = query.trim().toLowerCase();
   const limit = opts?.limit ?? 50;
+  const excluded = opts?.excludeIds?.length ? new Set(opts.excludeIds) : null;
   const activeThreadId = store.activeThreadId;
   const candidates = opts?.projectId
     ? store.threadIndex.inProject(opts.projectId)
@@ -290,6 +291,8 @@ export function searchThreadsView(
 
   for (let i = 0; i < candidates.length; i++) {
     const t = candidates[i]!;
+    if (t.archivedAt || t.privateTo) continue;
+    if (excluded?.has(t.id)) continue;
     if (ctx.cloudHidden(t)) continue;
     if (t.reviewOf && t.id !== activeThreadId) continue;
 

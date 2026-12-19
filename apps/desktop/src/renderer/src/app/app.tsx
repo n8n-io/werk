@@ -4270,6 +4270,7 @@ export function App() {
                     view={railView}
                     projects={listedWorkspace.projects}
                     threadsByProject={threadsByProject}
+                    threadsTruncated={workspace.threadsTruncated}
                     todosPending={todos.needsCount}
                     memorySuggestions={memory.pending.length}
                     creatingProject={editingProject === null}
@@ -4564,24 +4565,23 @@ export function App() {
               search={
                 workspace.threadsTruncated
                   ? async q => {
-                      const found = await host.searchThreads(q, {limit: 50});
-                      const localIds = new Set(
-                        workspace.threads.map(t => t.id),
-                      );
+                      const localIds = workspace.threads.map(t => t.id);
+                      const found = await host.searchThreads(q, {
+                        limit: 50,
+                        excludeIds: localIds,
+                      });
 
                       const names = paletteNames(workspace.projects);
 
-                      return found
-                        .filter(t => !localIds.has(t.id))
-                        .map(t =>
-                          threadSearchCommand(t, {
-                            ...names,
-                            openThread: id => {
-                              toThread();
-                              void host.openThread(id);
-                            },
-                          }),
-                        );
+                      return found.map(t =>
+                        threadSearchCommand(t, {
+                          ...names,
+                          openThread: id => {
+                            toThread();
+                            void host.openThread(id);
+                          },
+                        }),
+                      );
                     }
                   : undefined
               }

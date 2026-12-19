@@ -412,12 +412,18 @@ export class DataStore {
 
     const savedRev = this.savedRevs.get(spec.kind) ?? new Map<string, number>();
     const byId = this.rowById(spec.kind, rows);
+
+    // Validate all hint IDs exist before mutating saved/savedRev/rev so a fallback to full diff
+    // cannot miss earlier rows that were already marked as saved.
+    for (const id of ids) {
+      if (!byId.has(id)) return this.diff(spec, now, changes, strict);
+    }
+
     const put: Row[] = [];
     const expectedRev: Record<string, number> = {};
 
     for (const id of ids) {
-      const row = byId.get(id);
-      if (!row) return this.diff(spec, now, changes, strict);
+      const row = byId.get(id)!;
       if (spec.scope === 'account' && !row.accountId)
         row.accountId = this.accountId;
       const body = content(row);

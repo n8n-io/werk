@@ -97,6 +97,8 @@ interface AppRailProps {
   projects: readonly Project[];
   /** Each project's listed threads, for the dot that says what they need. */
   threadsByProject: ReadonlyMap<string, ThreadSummary[]>;
+  /** True when the workspace thread list is capped, so project-wide actions must query the host. */
+  threadsTruncated?: boolean;
   /** Tasks needing attention, for the Tasks button's dot. */
   todosPending?: number;
   /** Memory suggestions waiting for the user, for the Memory button's dot. */
@@ -175,6 +177,7 @@ const Rail = memo(function Rail({
   view,
   projects,
   threadsByProject,
+  threadsTruncated = false,
   todosPending = 0,
   memorySuggestions,
   creatingProject,
@@ -304,18 +307,46 @@ const Rail = memo(function Rail({
                 Workspace settings
               </ContextMenuItem>
               <ContextMenuItem
-                disabled={threadIds.length === 0}
+                disabled={!threadsTruncated && threadIds.length === 0}
                 onClick={() => {
-                  const n = threadIds.length;
-                  const what = n === 1 ? 'its thread' : `all ${n} threads`;
+                  void (async () => {
+                    let ids = threadIds;
 
-                  if (
-                    confirm(
-                      `Archive ${what} in "${p.name}"? Running threads are stopped.`,
-                    )
-                  ) {
-                    void archiveThreads(threadIds);
-                  }
+                    if (threadsTruncated) {
+                      const all: string[] = [];
+                      let offset = 0;
+
+                      for (;;) {
+                        const page = await host.listProjectThreads(p.id, {
+                          limit: 1000,
+                          offset,
+                        });
+
+                        for (const t of page.threads) {
+                          if (!t.archivedAt) all.push(t.id);
+                        }
+
+                        if (!page.hasMore || page.threads.length === 0) break;
+                        offset += page.threads.length;
+                      }
+
+                      ids = all;
+                    }
+
+                    if (ids.length === 0) return;
+                    const n = ids.length;
+                    const what = n === 1 ? 'its thread' : `all ${n} threads`;
+
+                    if (
+                      confirm(
+                        `Archive ${what} in "${p.name}"? Running threads are stopped.`,
+                      )
+                    ) {
+                      void archiveThreads(ids);
+                    }
+                  })().catch((err: unknown) =>
+                    notify(ipcErrorMessage(err), 'error'),
+                  );
                 }}
               >
                 <ArchiveIcon size={13} />

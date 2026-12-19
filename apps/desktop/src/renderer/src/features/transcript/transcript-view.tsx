@@ -722,12 +722,34 @@ export function TranscriptView({
   const jumpToTurn = useCallback(
     (turnIndex: number) => {
       if (segments.length === 0) return;
-      const clamped = Math.max(0, Math.min(turnIndex, segments.length - 1));
-      const needed = segments.length - clamped + KEEP_PLACE_BUFFER;
+
+      // Target turn is in an omitted earlier page: queue it and start loading earlier events.
+      if (turnIndex < omittedFinishedTurns) {
+        setPendingTurn(turnIndex);
+
+        if (hasEarlierEvents && onLoadEarlierEvents && !loadingEarlierEvents) {
+          onLoadEarlierEvents();
+        }
+
+        return;
+      }
+
+      const localIdx = Math.max(
+        0,
+        Math.min(turnIndex - omittedFinishedTurns, segments.length - 1),
+      );
+
+      const needed = segments.length - localIdx + KEEP_PLACE_BUFFER;
       setShown(n => (n < needed ? needed : n));
-      setPendingTurn(clamped);
+      setPendingTurn(omittedFinishedTurns + localIdx);
     },
-    [segments.length],
+    [
+      segments.length,
+      omittedFinishedTurns,
+      hasEarlierEvents,
+      loadingEarlierEvents,
+      onLoadEarlierEvents,
+    ],
   );
 
   // Pick up topic jumps dispatched from the sidebar hover card (same thread or after opening another thread).
@@ -745,10 +767,42 @@ export function TranscriptView({
 
   useEffect(() => {
     if (pendingTurn === null || !threadId) return;
+
+    // Keep loading earlier pages until the target turn is within the loaded tail.
+    if (
+      pendingTurn < omittedFinishedTurns &&
+      hasEarlierEvents &&
+      onLoadEarlierEvents
+    ) {
+      if (!loadingEarlierEvents) onLoadEarlierEvents();
+
+      return;
+    }
+
     let cancelled = false;
 
     const raf = requestAnimationFrame(() => {
       if (cancelled) return;
+
+      if (pendingTurn < omittedFinishedTurns) {
+        setPendingTurn(omittedFinishedTurns);
+
+        return;
+      }
+
+      const localIdx = Math.max(
+        0,
+        Math.min(pendingTurn - omittedFinishedTurns, segments.length - 1),
+      );
+
+      const needed = segments.length - localIdx + KEEP_PLACE_BUFFER;
+
+      if (shown < needed) {
+        setShown(needed);
+
+        return;
+      }
+
       const el = turnEl(end.current, pendingTurn);
       if (!el) return;
       flash(el);
@@ -760,7 +814,16 @@ export function TranscriptView({
       cancelled = true;
       cancelAnimationFrame(raf);
     };
-  }, [pendingTurn, shown, threadId]);
+  }, [
+    pendingTurn,
+    shown,
+    segments.length,
+    omittedFinishedTurns,
+    hasEarlierEvents,
+    loadingEarlierEvents,
+    onLoadEarlierEvents,
+    threadId,
+  ]);
 
   // Bots this one asked that haven't answered: what they're stuck on goes at the foot of the chat.
   const askedOpen = useMemo(
@@ -1149,7 +1212,11 @@ export function TranscriptView({
                                                 <TurnRow
                                                   key={seg.key}
                                                   seg={seg}
-                                                  turnIndex={hidden + i}
+                                                  turnIndex={
+                                                    omittedFinishedTurns +
+                                                    hidden +
+                                                    i
+                                                  }
                                                   isLatest={isLatest}
                                                   hasLastWorked={hasLastWorked}
                                                   threadId={threadId}

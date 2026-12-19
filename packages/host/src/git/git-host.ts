@@ -117,29 +117,57 @@ export interface GitHost {
   remove(abs: string): Promise<void>;
 }
 
-const NETWORK_GIT_CMDS = new Set([
-  'fetch',
-  'pull',
-  'push',
-  'clone',
-  'ls-remote',
+/**
+ * Short read-only git subcommands that are safe to bound with a timeout.
+ * Commands that run user hooks (commit, push, rebase, merge, checkout) or transfer large
+ * amounts of data (fetch, pull, clone) are intentionally left unbounded.
+ */
+const READONLY_GIT_CMDS = new Set([
+  'status',
+  'rev-parse',
+  'symbolic-ref',
+  'show-ref',
+  'for-each-ref',
+  'diff',
+  'diff-index',
+  'diff-tree',
+  'log',
+  'show',
+  'ls-files',
+  'ls-tree',
+  'branch',
+  'tag',
+  'config',
+  'merge-base',
+  'rev-list',
+  'cat-file',
+  'check-ignore',
+  'remote',
+  'describe',
+  'shortlog',
 ]);
 
-const LOCAL_GIT_TIMEOUT_MS = 60_000;
-const NETWORK_GIT_TIMEOUT_MS = 120_000;
+const READONLY_GIT_TIMEOUT_MS = 60_000;
 
-function gitTimeoutMs(args: readonly string[]): number {
+function gitTimeoutMs(args: readonly string[]): number | undefined {
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
 
+    if (a === '-c' || a === '-C' || a === '--git-dir' || a === '--work-tree') {
+      i++;
+      continue;
+    }
+
     if (!a.startsWith('-')) {
-      return NETWORK_GIT_CMDS.has(a)
-        ? NETWORK_GIT_TIMEOUT_MS
-        : LOCAL_GIT_TIMEOUT_MS;
+      if (a === 'worktree') {
+        return args[i + 1] === 'list' ? READONLY_GIT_TIMEOUT_MS : undefined;
+      }
+
+      return READONLY_GIT_CMDS.has(a) ? READONLY_GIT_TIMEOUT_MS : undefined;
     }
   }
 
-  return LOCAL_GIT_TIMEOUT_MS;
+  return undefined;
 }
 
 export const localGit: GitHost = {

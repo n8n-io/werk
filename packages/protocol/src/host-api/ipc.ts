@@ -411,6 +411,7 @@ export const invokes = {
         .object({
           projectId: Id.optional(),
           limit: z.number().int().min(1).max(500).optional(),
+          excludeIds: z.array(Id).max(10_000).optional(),
         })
         .optional(),
     ]),

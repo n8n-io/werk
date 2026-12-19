@@ -507,7 +507,20 @@ export function useAppState(callbacks: Callbacks) {
         const expectedThread = opening.current?.thread ?? info.threadId;
 
         if (!navigated && seenSession.current && !opening.current) {
-          setSession(info);
+          setSession(prev =>
+            prev && prev.threadId === info.threadId
+              ? {
+                  ...info,
+                  hasEarlierEvents:
+                    info.hasEarlierEvents ?? prev.hasEarlierEvents,
+                  earliestSeq: info.earliestSeq ?? prev.earliestSeq,
+                  totalEventCount: info.totalEventCount ?? prev.totalEventCount,
+                  omittedFinishedTurns:
+                    info.omittedFinishedTurns ?? prev.omittedFinishedTurns,
+                }
+              : info,
+          );
+
           setQueued(info.queued);
           setBotQueueState({
             paused: Boolean(info.botQueuePaused),

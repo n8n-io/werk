@@ -207,7 +207,19 @@ export async function returnToPlace(
     return;
   }
 
-  const thread = last ? threads.find(t => t.id === last) : undefined;
+  let thread = last ? threads.find(t => t.id === last) : undefined;
+
+  if (!thread && last && typeof host.listProjectThreads === 'function') {
+    try {
+      const page = await host.listProjectThreads(place.projectId, {
+        limit: 500,
+      });
+
+      thread = page.threads.find(t => t.id === last);
+    } catch {
+      // Fall back to local threads if the host query fails.
+    }
+  }
 
   if (
     thread &&

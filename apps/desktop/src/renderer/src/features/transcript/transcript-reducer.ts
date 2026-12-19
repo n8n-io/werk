@@ -254,6 +254,8 @@ export interface Transcript {
   turnStartedAt?: number;
   /** How the latest stamped turn ran; later turns note where their model or effort changed from it. */
   runtime?: TurnRuntime;
+  /** `job.updated` events whose starting tool call lives in an omitted earlier page, replayed on `prepend`. */
+  pendingJobUpdates?: Extract<CoreEvent, {type: 'job.updated'}>[];
 }
 
 export type Action =
@@ -573,6 +575,42 @@ function appendStep(
   return copy;
 }
 
+function closeNoticeOffer(
+  item: Item,
+  intent?: {kind: string; after?: string},
+): Item {
+  if (
+    item.kind !== 'notice' ||
+    (!item.resumable &&
+      !item.contextFull?.offer &&
+      !item.turnFailed?.offer &&
+      !item.authFailed?.offer)
+  ) {
+    return item;
+  }
+
+  return {
+    ...item,
+    resumable: false,
+    ...(item.resumable &&
+      intent?.kind === 'resume' &&
+      intent.after !== 'context-full' && {resumed: true}),
+    ...(item.contextFull && {contextFull: {offer: false}}),
+    ...(item.turnFailed && {
+      turnFailed: {
+        offer: false,
+        resumed:
+          item.turnFailed.offer &&
+          intent?.kind === 'resume' &&
+          intent.after === 'failed',
+      },
+    }),
+    ...(item.authFailed && {
+      authFailed: {...item.authFailed, offer: false},
+    }),
+  };
+}
+
 export function reduce(state: Transcript, action: Action): Transcript {
   switch (action.type) {
     case 'restore':
@@ -584,12 +622,29 @@ export function reduce(state: Transcript, action: Action): Transcript {
       if (action.events.length === 0) return state;
       const prefix = applyBatch(emptyTranscript, action.events, true);
       if (prefix.items.length === 0) return state;
-      const combined = [...prefix.items, ...state.items];
+      let prefixItems = prefix.items;
+
+      // Newer turns already follow this prefix, so any Continue/interrupted offer on the prefix's
+      // trailing turn is stale and must be closed (as `turn.started` would have done).
+      if (state.items.length > 0) {
+        const prefixIdx = indexFor(prefixItems);
+
+        if (prefixIdx.openOffers.size > 0) {
+          prefixItems = prefixItems.slice();
+
+          for (const i of prefixIdx.openOffers) {
+            const item = prefixItems[i];
+            if (item) prefixItems[i] = closeNoticeOffer(item);
+          }
+        }
+      }
+
+      const combined = [...prefixItems, ...state.items];
       // Reset cached index so subsequent lookups rebuild accurate offsets for the prepended list.
       cachedIndex = null;
       itemSnapshots.set(combined, allSnapshotsFor(combined));
 
-      return {
+      let next: Transcript = {
         ...state,
         items: combined,
         steps:
@@ -597,6 +652,25 @@ export function reduce(state: Transcript, action: Action): Transcript {
             ? [...prefix.steps, ...state.steps]
             : state.steps,
       };
+
+      // Replay any `job.updated` events from newer pages whose tool call just arrived in this prefix.
+      const pending = [
+        ...(prefix.pendingJobUpdates ?? []),
+        ...(state.pendingJobUpdates ?? []),
+      ];
+
+      if (pending.length > 0) {
+        next = {...next, pendingJobUpdates: undefined};
+
+        for (const ev of pending) {
+          next = applyEvent(next, ev);
+        }
+
+        cachedIndex = null;
+        itemSnapshots.set(next.items, allSnapshotsFor(next.items));
+      }
+
+      return next;
     }
 
     case 'error':
@@ -666,33 +740,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         next &&
         (prev.model.id !== next.model.id || prev.effort !== next.effort);
 
-      const closeOffer = (item: Item): Item =>
-        item.kind === 'notice' &&
-        (item.resumable ||
-          item.contextFull?.offer ||
-          item.turnFailed?.offer ||
-          item.authFailed?.offer)
-          ? {
-              ...item,
-              resumable: false,
-              ...(item.resumable &&
-                e.intent?.kind === 'resume' &&
-                e.intent.after !== 'context-full' && {resumed: true}),
-              ...(item.contextFull && {contextFull: {offer: false}}),
-              ...(item.turnFailed && {
-                turnFailed: {
-                  offer: false,
-                  resumed:
-                    item.turnFailed.offer &&
-                    e.intent?.kind === 'resume' &&
-                    e.intent.after === 'failed',
-                },
-              }),
-              ...(item.authFailed && {
-                authFailed: {...item.authFailed, offer: false},
-              }),
-            }
-          : item;
+      const closeOffer = (item: Item): Item => closeNoticeOffer(item, e.intent);
 
       const userItem: Item = {
         kind: 'user',
@@ -1016,7 +1064,14 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         : next;
     }
 
-    case 'job.updated':
+    case 'job.updated': {
+      if (!indexFor(state.items).byId.has(e.callId)) {
+        return {
+          ...state,
+          pendingJobUpdates: [...(state.pendingJobUpdates ?? []), e],
+        };
+      }
+
       return withDirtySnapshots(
         state.items,
         update(state, e.callId, item => {
@@ -1050,6 +1105,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         }),
         ['jobs'],
       );
+    }
 
     case 'tool.finished': {
       const dirty: SnapshotKey[] = [];
