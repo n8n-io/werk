@@ -58,6 +58,8 @@ const NOT_SHORTCUTS: Record<string, string> = {
     'records user-defined terminal key bindings in Settings',
   'renderer/src/features/mods/mods-tab.tsx':
     "filter '/' steps aside for modified presses and Cmd/Ctrl+Enter submits the New mod dialog",
+  'renderer/src/features/terminal/command-terminal.tsx':
+    'Ctrl-click opens the context menu instead of offering a selection',
 };
 
 const MODIFIER_CHECK =
