@@ -402,7 +402,7 @@ export const SCRIPT_MEMORY_GUIDANCE = [
   '',
   'When recalling decisions, timelines, reversals, or cross-thread/org history:',
   '- In your first `run_script`, batch 2–5 varied lexical queries in parallel with `Promise.all([mem.query(...), ...])` (e.g. `search_events(...)` with exact terms + synonyms, `memories`, `session_summary`, or `title ILIKE`).',
-  '- Dedupe hits by `(container_id, turn_num)`, check `occurred_at DESC, turn_num DESC` for later updates or reversals, and fetch full candidate turns with `Promise.all(top.map(h => mem.read_history({ thread_id: h.container_id, turn: h.turn_num })))` whenever exact code, wording, numbers, dates, preferences, or contradictions matter.',
+  "- Read non-thread rows (such as `source_type = 'session_summary'`, where `turn_num` is null and `container_id` is not a thread id) directly from `body`. For `source_type = 'thread'` hits with `turn_num != null`, dedupe by `(container_id, turn_num)`, check `occurred_at DESC, turn_num DESC` for later updates or reversals, and fetch full candidate turns with `Promise.all(threadHits.filter(h => h.source_type === 'thread' && h.turn_num != null).map(h => mem.read_history({ thread_id: h.container_id, turn: h.turn_num })))` whenever exact code, wording, numbers, dates, preferences, or contradictions matter.",
   '- Return only the compact, verified facts/excerpts needed to answer. If no evidence directly supports an answer, state that clearly rather than guessing. Use `memory` to remember, update, or forget durable facts, or for simple topic lookups.',
 ].join('\n');
 
