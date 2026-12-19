@@ -104,7 +104,15 @@ export function useProjectSort(
       for (let i = 0; i < order.length; i++) {
         const el = nodes.current.get(order[i]!);
         if (!el) continue;
-        mounted.push({index: i, top: el.offsetTop, height: el.offsetHeight});
+        const rect = el.getBoundingClientRect();
+        const tf = getComputedStyle(el).transform;
+        const ty = tf && tf !== 'none' ? new DOMMatrixReadOnly(tf).m42 : 0;
+
+        mounted.push({
+          index: i,
+          top: rect.top - ty,
+          height: rect.height || el.offsetHeight,
+        });
       }
 
       const self = mounted.find(b => b.index === from);

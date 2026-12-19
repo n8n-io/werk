@@ -323,7 +323,7 @@ const Rail = memo(function Rail({
                         });
 
                         for (const t of page.threads) {
-                          if (!t.archivedAt) all.push(t.id);
+                          if (!t.archivedAt && !t.privateTo) all.push(t.id);
                         }
 
                         if (!page.hasMore || page.threads.length === 0) break;

@@ -639,18 +639,26 @@ export function TranscriptView({
   );
 
   // Initial turn count for a thread: latest few turns, or enough to include a saved scroll place plus buffer.
-  const initialShownFor = (id: string | null, total: number) => {
+  const initialShownFor = (
+    id: string | null,
+    total: number,
+    omitted: number,
+  ) => {
     const saved = id ? places.get(id) : undefined;
 
-    if (saved && total > 0 && saved.turn < total) {
-      return Math.max(FIRST_TURNS, total - saved.turn + KEEP_PLACE_BUFFER);
+    if (saved && total > 0) {
+      const localTurn = saved.turn - omitted;
+
+      if (localTurn >= 0 && localTurn < total) {
+        return Math.max(FIRST_TURNS, total - localTurn + KEEP_PLACE_BUFFER);
+      }
     }
 
     return FIRST_TURNS;
   };
 
   const [shown, setShown] = useState(() =>
-    initialShownFor(threadId, segments.length),
+    initialShownFor(threadId, segments.length, omittedFinishedTurns),
   );
 
   const [shownFor, setShownFor] = useState(threadId);
@@ -658,7 +666,7 @@ export function TranscriptView({
   // Another thread starts from its latest few turns (or its saved place), set before rendering so the old count is never drawn for it.
   if (shownFor !== threadId) {
     setShownFor(threadId);
-    setShown(initialShownFor(threadId, segments.length));
+    setShown(initialShownFor(threadId, segments.length, omittedFinishedTurns));
   }
 
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
@@ -717,22 +725,41 @@ export function TranscriptView({
 
   const observeTurn = useTurnObserver(follow, threadId);
 
-  const [pendingTurn, setPendingTurn] = useState<number | null>(null);
+  const [pendingTurn, setPendingTurn] = useState<{
+    threadId: string;
+    turn: number;
+  } | null>(null);
+
+  // Track the last omittedFinishedTurns value at which a jump triggered load-earlier so a failed
+  // load-earlier request (where omittedFinishedTurns doesn't decrease) stops retrying instead of looping.
+  const jumpLoadAttempt = useRef<{
+    threadId: string;
+    omitted: number;
+    sawLoading: boolean;
+  } | null>(null);
 
   const jumpToTurn = useCallback(
     (turnIndex: number) => {
-      if (segments.length === 0) return;
+      if (segments.length === 0 || !threadId) return;
 
       // Target turn is in an omitted earlier page: queue it and start loading earlier events.
       if (turnIndex < omittedFinishedTurns) {
-        setPendingTurn(turnIndex);
+        setPendingTurn({threadId, turn: turnIndex});
 
         if (hasEarlierEvents && onLoadEarlierEvents && !loadingEarlierEvents) {
+          jumpLoadAttempt.current = {
+            threadId,
+            omitted: omittedFinishedTurns,
+            sawLoading: false,
+          };
+
           onLoadEarlierEvents();
         }
 
         return;
       }
+
+      jumpLoadAttempt.current = null;
 
       const localIdx = Math.max(
         0,
@@ -741,9 +768,10 @@ export function TranscriptView({
 
       const needed = segments.length - localIdx + KEEP_PLACE_BUFFER;
       setShown(n => (n < needed ? needed : n));
-      setPendingTurn(omittedFinishedTurns + localIdx);
+      setPendingTurn({threadId, turn: omittedFinishedTurns + localIdx});
     },
     [
+      threadId,
       segments.length,
       omittedFinishedTurns,
       hasEarlierEvents,
@@ -766,33 +794,87 @@ export function TranscriptView({
   }, [threadId, segments.length, jumpToTurn]);
 
   useEffect(() => {
-    if (pendingTurn === null || !threadId) return;
+    if (!pendingTurn || !threadId) return;
+
+    // Thread changed while a jump was pending: clear it so it cannot carry over to the next thread.
+    if (pendingTurn.threadId !== threadId) {
+      jumpLoadAttempt.current = null;
+      let cancelled = false;
+
+      const raf = requestAnimationFrame(() => {
+        if (!cancelled) setPendingTurn(null);
+      });
+
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(raf);
+      };
+    }
+
+    const targetTurn = pendingTurn.turn;
 
     // Keep loading earlier pages until the target turn is within the loaded tail.
     if (
-      pendingTurn < omittedFinishedTurns &&
+      targetTurn < omittedFinishedTurns &&
       hasEarlierEvents &&
       onLoadEarlierEvents
     ) {
-      if (!loadingEarlierEvents) onLoadEarlierEvents();
+      const attempt = jumpLoadAttempt.current;
+
+      if (loadingEarlierEvents) {
+        if (attempt && attempt.threadId === threadId) {
+          attempt.sawLoading = true;
+        }
+
+        return;
+      }
+
+      // If a previous load attempt finished without reducing omittedFinishedTurns, it failed: stop retrying.
+      if (
+        attempt &&
+        attempt.threadId === threadId &&
+        attempt.sawLoading &&
+        attempt.omitted === omittedFinishedTurns
+      ) {
+        jumpLoadAttempt.current = null;
+        let cancelled = false;
+
+        const raf = requestAnimationFrame(() => {
+          if (!cancelled) setPendingTurn(null);
+        });
+
+        return () => {
+          cancelled = true;
+          cancelAnimationFrame(raf);
+        };
+      }
+
+      jumpLoadAttempt.current = {
+        threadId,
+        omitted: omittedFinishedTurns,
+        sawLoading: false,
+      };
+
+      onLoadEarlierEvents();
 
       return;
     }
 
+    jumpLoadAttempt.current = null;
     let cancelled = false;
 
     const raf = requestAnimationFrame(() => {
       if (cancelled) return;
 
-      if (pendingTurn < omittedFinishedTurns) {
-        setPendingTurn(omittedFinishedTurns);
+      if (targetTurn < omittedFinishedTurns) {
+        setPendingTurn({threadId, turn: omittedFinishedTurns});
 
         return;
       }
 
       const localIdx = Math.max(
         0,
-        Math.min(pendingTurn - omittedFinishedTurns, segments.length - 1),
+        Math.min(targetTurn - omittedFinishedTurns, segments.length - 1),
       );
 
       const needed = segments.length - localIdx + KEEP_PLACE_BUFFER;
@@ -803,10 +885,10 @@ export function TranscriptView({
         return;
       }
 
-      const el = turnEl(end.current, pendingTurn);
+      const el = turnEl(end.current, targetTurn);
       if (!el) return;
       flash(el);
-      clearTopicJump(threadId, pendingTurn);
+      clearTopicJump(threadId, targetTurn);
       setPendingTurn(null);
     });
 
@@ -951,6 +1033,7 @@ export function TranscriptView({
     follow,
     threadId,
     segments.length,
+    omittedFinishedTurns,
     setShown,
     getAnchor,
     setAnchor,

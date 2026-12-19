@@ -211,11 +211,18 @@ export async function returnToPlace(
 
   if (!thread && last && typeof host.listProjectThreads === 'function') {
     try {
-      const page = await host.listProjectThreads(place.projectId, {
-        limit: 500,
-      });
+      let offset = 0;
 
-      thread = page.threads.find(t => t.id === last);
+      for (;;) {
+        const page = await host.listProjectThreads(place.projectId, {
+          limit: 1000,
+          offset,
+        });
+
+        thread = page.threads.find(t => t.id === last);
+        if (thread || !page.hasMore || page.threads.length === 0) break;
+        offset += page.threads.length;
+      }
     } catch {
       // Fall back to local threads if the host query fails.
     }
