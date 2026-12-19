@@ -12,6 +12,7 @@ import {
 import {useContext, useMemo, useState} from 'react';
 
 import {MarkdownImage} from '@/components/markdown-image';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {DocEditorContext} from './doc-context';
@@ -73,10 +74,7 @@ export function FrontmatterView({
             spellCheck={false}
             onChange={e => updateAttributes({content: e.target.value})}
             onKeyDown={e => {
-              if (
-                e.key === 'Escape' ||
-                ((e.metaKey || e.ctrlKey) && e.key === 'Enter')
-              ) {
+              if (e.key === 'Escape' || isShortcut('submit-field', e)) {
                 e.preventDefault();
                 insertParagraphAfterNode(editor, getPos);
               }
@@ -200,10 +198,7 @@ export function RawHtmlView({
               spellCheck={false}
               onChange={e => updateAttributes({content: e.target.value})}
               onKeyDown={e => {
-                if (
-                  e.key === 'Escape' ||
-                  ((e.metaKey || e.ctrlKey) && e.key === 'Enter')
-                ) {
+                if (e.key === 'Escape' || isShortcut('submit-field', e)) {
                   e.preventDefault();
                   setEditing(false);
                   insertParagraphAfterNode(editor, getPos);
@@ -276,10 +271,7 @@ export function RawHtmlView({
             spellCheck={false}
             onChange={e => updateAttributes({content: e.target.value})}
             onKeyDown={e => {
-              if (
-                e.key === 'Escape' ||
-                ((e.metaKey || e.ctrlKey) && e.key === 'Enter')
-              ) {
+              if (e.key === 'Escape' || isShortcut('submit-field', e)) {
                 e.preventDefault();
                 setEditing(false);
                 insertParagraphAfterNode(editor, getPos);

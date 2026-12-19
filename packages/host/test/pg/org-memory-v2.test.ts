@@ -934,6 +934,91 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         orRes.rows.some(r => String(r.container_id) === 't-bound-45'),
         'broad OR fallback should surface recent matching threads',
       );
+
+      // Broad OR fallback with >1000 newer threads:
+      // 1) respects `until` before the 1000-thread cutoff so older matching threads before `until` are still found
+      // 2) falls through to the full OR search when the 1000 newest threads only have single-term matches
+      const oldAt = baseMs - 10 * dayMs;
+      await pgStorage.sql.query(
+        `insert into records (account_id, kind, id, pos, data, rev)
+         values ($1, 'threads', 't-ancient-or-hit', 10000, $2::json, 1)`,
+        [
+          pgStorage.accountId,
+          JSON.stringify({
+            id: 't-ancient-or-hit',
+            title: 'Ancient OR hit',
+            updatedAt: oldAt,
+            visibility: 'private',
+          }),
+        ],
+      );
+
+      await pgStorage.sql.query(
+        `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+         values ($1, 't-ancient-or-hit', 0, 'h-anc-0', '{"role":"user"}'::json, 'orfallbacksolo orfallbackpair', 1, $2)`,
+        [pgStorage.accountId, oldAt],
+      );
+
+      // Insert 1005 newer threads after day 50; 510 of them contain only the single term `orfallbacksolo`.
+      await pgStorage.sql.query(
+        `insert into records (account_id, kind, id, pos, data, rev)
+         select
+           $1,
+           'threads',
+           't-newer-or-' || g,
+           20000 + g,
+           json_build_object(
+             'id', 't-newer-or-' || g,
+             'title', 'Newer OR ' || g,
+             'visibility', 'private',
+             'updatedAt', $2::bigint + g * 1000
+           ),
+           1
+         from generate_series(1, 1005) g`,
+        [pgStorage.accountId, baseMs + 60 * dayMs],
+      );
+
+      await pgStorage.sql.query(
+        `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+         select
+           $1,
+           't-newer-or-' || g,
+           0,
+           'h-nor-' || g,
+           '{"role":"user"}'::json,
+           'orfallbacksolo unrelated noise ' || g,
+           1,
+           $2::bigint + g * 1000
+         from generate_series(1, 510) g`,
+        [pgStorage.accountId, baseMs + 60 * dayMs],
+      );
+
+      // (a) No until: >500 single-term matches trigger broad OR probe, but 0 >=2-term matches exist in the 1000 newest threads;
+      // must fall through to the full OR search and find t-ancient-or-hit.
+      const orFallthrough = await runMemorySql(
+        sqlOpts,
+        "SELECT id, container_id FROM search_events('orfallbacksolo orfallbackpair nonexistent_token_zzz', 'thread', null, null, 10)",
+      );
+
+      assert.equal(orFallthrough.rows.length, 1);
+      assert.equal(
+        String(orFallthrough.rows[0]?.container_id),
+        't-ancient-or-hit',
+      );
+
+      // (b) With until before the 1005 newer threads: >500 older messages in t-bound-01..45 match gateway+retry,
+      // and the 1005 newer threads must not crowd them out of recent_threads.
+      const untilBeforeNewer = baseMs + 50 * dayMs;
+      const orUntil = await runMemorySql(
+        sqlOpts,
+        `SELECT id, container_id FROM search_events('gateway retry nonexistent_token_zzz', 'thread', null, ${untilBeforeNewer}, 10)`,
+      );
+
+      assert.equal(orUntil.rows.length, 10);
+      assert.ok(
+        orUntil.rows.some(r => String(r.container_id) === 't-bound-45'),
+        'broad OR fallback with until should exclude threads updated after until before applying the 1000-thread limit',
+      );
     } finally {
       await storage.close();
       rmSync(dir, {recursive: true, force: true});

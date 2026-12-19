@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {host} from '@/lib/host';
+import {isShortcut} from '@/lib/shortcuts';
 
 import {BlockGutter} from './block-gutter';
 import {BubbleBar} from './bubble-bar';
@@ -182,10 +183,7 @@ export function DocEditor({
     autofocus: autoFocus ? 'end' : false,
     editorProps: {
       handleKeyDown: (_view, event) => {
-        if (
-          (event.metaKey || event.ctrlKey) &&
-          event.key.toLowerCase() === 's'
-        ) {
+        if (isShortcut('save-file', event)) {
           event.preventDefault();
           onSave();
 

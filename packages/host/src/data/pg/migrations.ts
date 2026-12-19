@@ -1572,8 +1572,48 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               ) probe;
             end if;
 
-            if v_probe_count >= v_probe_cap then
-              -- Broad OR fallback (>= 500 matches): bound thread candidates to 1000 most recently updated threads
+            if v_probe_count >= v_probe_cap and exists (
+              with parsed_terms as materialized (
+                select array_agg(plainto_tsquery('english', term)) as tsqs
+                from unnest(v_or_terms) as term
+              ),
+              recent_threads as materialized (
+                select r.account_id, r.id, r.data
+                from records r
+                where r.account_id = v_acct
+                  and r.kind = 'threads'
+                  and (v_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(v_vis_raw, ',')))
+                  and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                  and (
+                    p_until_ms is null
+                    or exists (
+                      select 1
+                      from thread_messages m0
+                      where m0.account_id = r.account_id
+                        and m0.thread_id = r.id
+                        and coalesce(m0.occurred_at, (r.data->>'updatedAt')::bigint, 0) <= p_until_ms
+                    )
+                  )
+                order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id
+                limit 1000
+              )
+              select 1
+              from recent_threads r
+              cross join parsed_terms pt
+              join lateral (
+                select 1
+                from thread_messages m
+                where m.account_id = r.account_id
+                  and m.thread_id = r.id
+                  and m.search_tsv @@ v_or_q
+                  and (select count(*) from unnest(pt.tsqs) as tsq where m.search_tsv @@ tsq) >= 2
+                  and (p_since_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                  and (p_until_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
+                limit 1
+              ) m on true
+              limit 1
+            ) then
+              -- Broad OR fallback (>= 500 matches with bounded >=2-term hits): bound thread candidates to 1000 most recently updated matching threads
               -- and cap candidate rows before ranking so worst-case latency stays predictable.
               return query
               with parsed_terms as materialized (
@@ -1587,6 +1627,16 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
                   and r.kind = 'threads'
                   and (v_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(v_vis_raw, ',')))
                   and (p_since_ms is null or coalesce((r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
+                  and (
+                    p_until_ms is null
+                    or exists (
+                      select 1
+                      from thread_messages m0
+                      where m0.account_id = r.account_id
+                        and m0.thread_id = r.id
+                        and coalesce(m0.occurred_at, (r.data->>'updatedAt')::bigint, 0) <= p_until_ms
+                    )
+                  )
                 order by coalesce((r.data->>'updatedAt')::bigint, 0) desc, r.id
                 limit 1000
               ),

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import {useEffect, useState} from 'react';
 
+import {keyHint} from '@/lib/shortcut-labels';
 import {cn} from '@/lib/utils';
 
 export function BubbleBar({
@@ -146,21 +147,21 @@ export function BubbleBar({
       ) : (
         <>
           <BarBtn
-            label="Bold (⌘B)"
+            label={`Bold (${keyHint('B')})`}
             active={editor.isActive('bold')}
             onClick={() => editor.chain().focus().toggleBold().run()}
           >
             <BoldIcon size={13} />
           </BarBtn>
           <BarBtn
-            label="Italic (⌘I)"
+            label={`Italic (${keyHint('I')})`}
             active={editor.isActive('italic')}
             onClick={() => editor.chain().focus().toggleItalic().run()}
           >
             <ItalicIcon size={13} />
           </BarBtn>
           <BarBtn
-            label="Inline code (⌘E)"
+            label={`Inline code (${keyHint('E')})`}
             active={editor.isActive('code')}
             onClick={() => editor.chain().focus().toggleCode().run()}
           >
@@ -175,7 +176,7 @@ export function BubbleBar({
           </BarBtn>
           <span className="mx-0.5 h-3.5 w-px bg-hairline-soft" />
           <BarBtn
-            label="Link (⌘K)"
+            label={`Link (${keyHint('K')})`}
             active={isLink}
             onClick={() => {
               const current = editor.getAttributes('link').href ?? '';
