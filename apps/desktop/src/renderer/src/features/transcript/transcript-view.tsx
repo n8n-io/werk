@@ -786,7 +786,10 @@ export function TranscriptView({
       const target = peekTopicJump(threadId);
 
       if (target !== null && segments.length > 0) {
-        if (threadId) clearTopicJump(threadId, target);
+        if (threadId && target < omittedFinishedTurns + segments.length) {
+          clearTopicJump(threadId, target);
+        }
+
         jumpToTurn(target);
       }
     };
@@ -795,7 +798,7 @@ export function TranscriptView({
     window.addEventListener(TOPIC_JUMP_EVENT, check);
 
     return () => window.removeEventListener(TOPIC_JUMP_EVENT, check);
-  }, [threadId, segments.length, jumpToTurn]);
+  }, [threadId, segments.length, omittedFinishedTurns, jumpToTurn]);
 
   useEffect(() => {
     if (!pendingTurn || !threadId) return;
