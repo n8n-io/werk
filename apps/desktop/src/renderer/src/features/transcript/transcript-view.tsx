@@ -785,11 +785,12 @@ export function TranscriptView({
     const check = () => {
       const target = peekTopicJump(threadId);
 
-      if (target !== null && segments.length > 0) {
-        if (threadId && target < omittedFinishedTurns + segments.length) {
-          clearTopicJump(threadId, target);
-        }
-
+      if (
+        target !== null &&
+        segments.length > 0 &&
+        target < omittedFinishedTurns + segments.length
+      ) {
+        if (threadId) clearTopicJump(threadId, target);
         jumpToTurn(target);
       }
     };
