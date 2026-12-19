@@ -1377,7 +1377,7 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
             v_probe_cap integer := 500;
             v_probe_count integer := 0;
             v_returned integer := 0;
-            v_or_terms text[];
+            v_or_tsqs tsquery[];
             v_or_q tsquery;
           begin
             if p_source_type is null or p_source_type = 'thread' then
@@ -1534,24 +1534,29 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               return;
             end if;
 
-            select array_agg(distinct tok) into v_or_terms
+            select
+              array_agg(tsq_txt::tsquery),
+              string_agg('(' || tsq_txt || ')', ' | ')::tsquery
+            into v_or_tsqs, v_or_q
             from (
-              select lower(tok) as tok
-              from unnest(
-                regexp_split_to_array(
-                  regexp_replace(coalesce(p_query, ''), '(^|\\s)-\\S+', ' ', 'g'),
-                  '[^A-Za-z0-9_]+'
-                )
-              ) as tok
-              where length(tok) >= 2
+              select distinct tsq_txt
+              from (
+                select plainto_tsquery('english', lower(tok))::text as tsq_txt
+                from unnest(
+                  regexp_split_to_array(
+                    regexp_replace(coalesce(p_query, ''), '(^|\\s)-\\S+', ' ', 'g'),
+                    '[^A-Za-z0-9_]+'
+                  )
+                ) as tok
+                where length(tok) >= 2
+              ) raw_terms
+              where tsq_txt <> ''
               limit 12
-            ) t;
+            ) deduped;
 
-            if coalesce(array_length(v_or_terms, 1), 0) < 2 then
+            if coalesce(array_length(v_or_tsqs, 1), 0) < 2 then
               return;
             end if;
-
-            v_or_q := to_tsquery('english', array_to_string(v_or_terms, ' | '));
 
             v_probe_count := 0;
             if p_source_type is null or p_source_type = 'thread' then
@@ -1573,11 +1578,7 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
             end if;
 
             if v_probe_count >= v_probe_cap and exists (
-              with parsed_terms as materialized (
-                select array_agg(plainto_tsquery('english', term)) as tsqs
-                from unnest(v_or_terms) as term
-              ),
-              recent_threads as materialized (
+              with recent_threads as materialized (
                 select r.account_id, r.id, r.data
                 from records r
                 where r.account_id = v_acct
@@ -1599,14 +1600,13 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               )
               select 1
               from recent_threads r
-              cross join parsed_terms pt
               join lateral (
                 select 1
                 from thread_messages m
                 where m.account_id = r.account_id
                   and m.thread_id = r.id
                   and m.search_tsv @@ v_or_q
-                  and (select count(*) from unnest(pt.tsqs) as tsq where m.search_tsv @@ tsq) >= 2
+                  and (select count(*) from unnest(v_or_tsqs) as tsq where m.search_tsv @@ tsq) >= 2
                   and (p_since_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
                   and (p_until_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
                 limit 1
@@ -1616,11 +1616,7 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
               -- Broad OR fallback (>= 500 matches with bounded >=2-term hits): bound thread candidates to 1000 most recently updated matching threads
               -- and cap candidate rows before ranking so worst-case latency stays predictable.
               return query
-              with parsed_terms as materialized (
-                select array_agg(plainto_tsquery('english', term)) as tsqs
-                from unnest(v_or_terms) as term
-              ),
-              recent_threads as materialized (
+              with recent_threads as materialized (
                 select r.account_id, r.id, r.data
                 from records r
                 where r.account_id = v_acct
@@ -1645,14 +1641,13 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
                   m.thread_id, m.idx, m.turn_num, m.body, m.search_text, m.search_tsv, m.occurred_at,
                   r.data
                 from recent_threads r
-                cross join parsed_terms pt
                 join lateral (
                   select m.thread_id, m.idx, m.turn_num, m.body, m.search_text, m.search_tsv, m.occurred_at
                   from thread_messages m
                   where m.account_id = r.account_id
                     and m.thread_id = r.id
                     and m.search_tsv @@ v_or_q
-                    and (select count(*) from unnest(pt.tsqs) as tsq where m.search_tsv @@ tsq) >= 2
+                    and (select count(*) from unnest(v_or_tsqs) as tsq where m.search_tsv @@ tsq) >= 2
                     and (p_since_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
                     and (p_until_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
                   order by coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) desc, m.idx desc
@@ -1714,11 +1709,10 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
                     ) as occurred_iso,
                     ts_rank_cd(e.search_tsv, v_or_q, 32) as _rank
                   from org_events e
-                  cross join parsed_terms pt
                   where (p_source_type is null or e.source_type = p_source_type)
                     and e.account_id = v_acct
                     and e.search_tsv @@ v_or_q
-                    and (select count(*) from unnest(pt.tsqs) as tsq where e.search_tsv @@ tsq) >= 2
+                    and (select count(*) from unnest(v_or_tsqs) as tsq where e.search_tsv @@ tsq) >= 2
                     and (v_vis_raw = '' or e.visibility = any(string_to_array(v_vis_raw, ',')))
                     and (p_since_ms is null or e.occurred_at >= p_since_ms)
                     and (p_until_ms is null or e.occurred_at <= p_until_ms)
@@ -1732,10 +1726,6 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
             end if;
 
             return query
-            with parsed_terms as materialized (
-              select array_agg(plainto_tsquery('english', term)) as tsqs
-              from unnest(v_or_terms) as term
-            )
             select
               c.id, c.source_type, c.container_id, c.turn_num, c.seq, c.role,
               c.title, c.body, c.author_id, c.project_id, c.team, c.visibility,
@@ -1767,11 +1757,10 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
                   on r.account_id = m.account_id
                  and r.kind = 'threads'
                  and r.id = m.thread_id
-                cross join parsed_terms pt
                 where (p_source_type is null or p_source_type = 'thread')
                   and m.account_id = v_acct
                   and m.search_tsv @@ v_or_q
-                  and (select count(*) from unnest(pt.tsqs) as tsq where m.search_tsv @@ tsq) >= 2
+                  and (select count(*) from unnest(v_or_tsqs) as tsq where m.search_tsv @@ tsq) >= 2
                   and (v_vis_raw = '' or coalesce(r.data->>'visibility', 'private') = any(string_to_array(v_vis_raw, ',')))
                   and (p_since_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) >= p_since_ms)
                   and (p_until_ms is null or coalesce(m.occurred_at, (r.data->>'updatedAt')::bigint, 0) <= p_until_ms)
@@ -1801,11 +1790,10 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
                   ) as occurred_iso,
                   ts_rank_cd(e.search_tsv, v_or_q, 32) as _rank
                 from org_events e
-                cross join parsed_terms pt
                 where (p_source_type is null or e.source_type = p_source_type)
                   and e.account_id = v_acct
                   and e.search_tsv @@ v_or_q
-                  and (select count(*) from unnest(pt.tsqs) as tsq where e.search_tsv @@ tsq) >= 2
+                  and (select count(*) from unnest(v_or_tsqs) as tsq where e.search_tsv @@ tsq) >= 2
                   and (v_vis_raw = '' or e.visibility = any(string_to_array(v_vis_raw, ',')))
                   and (p_since_ms is null or e.occurred_at >= p_since_ms)
                   and (p_until_ms is null or e.occurred_at <= p_until_ms)

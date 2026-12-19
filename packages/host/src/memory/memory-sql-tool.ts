@@ -373,7 +373,7 @@ Available views & functions (SELECT / WITH only):
 2. events(id text, source_type text, container_id text, turn_num int, seq int, role text, title text, body text, author_id text, project_id text, team text, visibility text, source_url text, occurred_at bigint, occurred_iso text, search_tsv tsvector)
    Unified event log: Loop thread messages (source_type = 'thread', container_id = thread_id, turn_num = 1-based user turn), per-session chronological summaries (source_type = 'session_summary', container_id = thread_id), and any other recorded events.
 3. search_events(p_query text, p_source_type text default null, p_since_ms bigint default null, p_until_ms bigint default null, p_limit int default 20)
-   Fast indexed FTS function returning the most recent matching events (same columns as \`events\` minus \`search_tsv\`), ordered by \`occurred_at DESC\`. Prefer \`SELECT id, source_type, container_id, turn_num, left(body, 200), occurred_iso FROM search_events('...')\` for full-text searches over \`events\`.
+   Fast indexed FTS function returning matching events (same columns as \`events\` minus \`search_tsv\`), ordered by relevance first and recency (\`occurred_at DESC\`) second. Prefer \`SELECT id, source_type, container_id, turn_num, left(body, 200), occurred_iso FROM search_events('...')\` for full-text searches over \`events\`; add \`ORDER BY occurred_at DESC, turn_num DESC\` when you need the latest value.
 
 Tips:
 - Use \`events WHERE source_type = 'session_summary' ORDER BY occurred_at\` as a compact index to find relevant sessions, then inspect the underlying \`events\` rows before reporting timelines, ordering, or specifics.

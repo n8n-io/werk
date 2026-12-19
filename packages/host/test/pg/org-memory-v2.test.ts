@@ -1019,6 +1019,19 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         orUntil.rows.some(r => String(r.container_id) === 't-bound-45'),
         'broad OR fallback with until should exclude threads updated after until before applying the 1000-thread limit',
       );
+
+      // (c) Same-stem terms ('retry retrying') must be deduplicated after stemming so a single-stem match
+      // does not satisfy the >= 2 distinct terms rule in OR fallback.
+      const sameStemRes = await runMemorySql(
+        sqlOpts,
+        "SELECT id, container_id FROM search_events('retry retrying nonexistent_token_zzz', 'thread', null, null, 10)",
+      );
+
+      assert.equal(
+        sameStemRes.rows.length,
+        0,
+        'OR fallback should deduplicate same-stem tokens before enforcing >= 2 matching terms',
+      );
     } finally {
       await storage.close();
       rmSync(dir, {recursive: true, force: true});
