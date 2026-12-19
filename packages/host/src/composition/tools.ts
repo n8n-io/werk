@@ -25,7 +25,10 @@ import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
-import {MEMORY_SQL_GUIDANCE, memorySqlTool} from '../memory/memory-sql-tool';
+import {
+  RECALL_EVIDENCE_GUIDANCE,
+  recallEvidenceTool,
+} from '../memory/recall-evidence-tool';
 import {searchThreads} from '../memory/thread-search';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
@@ -421,17 +424,17 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? [
             {
               tools: {
-                query_memory: memorySqlTool({
+                recall_evidence: recallEvidenceTool({
                   sql: ctx.storage.sql,
                   accountId: ctx.storage.accountId,
                   onQuery: stats => {
                     if (!stats.ok) {
                       console.warn(
-                        `[memory-sql] error (${Math.round(stats.elapsedMs)}ms): ${stats.error}`,
+                        `[recall-evidence] error (${Math.round(stats.elapsedMs)}ms): ${stats.error}`,
                       );
                     } else if (stats.elapsedMs > 500) {
                       console.info(
-                        `[memory-sql] slow query (${Math.round(stats.elapsedMs)}ms, ${stats.rows} rows)`,
+                        `[recall-evidence] slow query (${Math.round(stats.elapsedMs)}ms, ${stats.rows} events)`,
                       );
                     }
                   },
@@ -441,7 +444,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 {
                   slot: 'memory' as const,
                   title: 'Querying org memory',
-                  body: MEMORY_SQL_GUIDANCE,
+                  body: RECALL_EVIDENCE_GUIDANCE,
                 },
               ],
             },

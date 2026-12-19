@@ -586,9 +586,12 @@ export async function compileRecallEvidence(
 }
 
 const RECALL_EVIDENCE_DOC = `Single-call evidence compiler over org memories and events (RLS + ACL enforced).
-Pass 1–5 varied lexical queries (synonyms, identifiers, entity names) to retrieve a deduplicated, budget-capped evidence pack in ONE tool call instead of multiple exploratory SQL queries.
+Pass 1–5 varied lexical queries (synonyms, identifiers, entity names) to retrieve a deduplicated, budget-capped evidence pack in ONE tool call.
 Use \`intent: 'timeline'\` for chronological ordering, \`intent: 'update_check'\` for newest-first reversal checks, \`intent: 'summary'\` to include chronological session summaries, and \`expandContext: true\` to include ±1 turn context around the top 3 hits.
-Follow up with \`query_memory\` only when you need custom SQL aggregation, exact full-turn reads, or a wider turn window.`;
+Follow up with \`read_history(thread_id, turn)\` when you need exact full-turn text, code, numbers, or surrounding turns.`;
+
+export const RECALL_EVIDENCE_GUIDANCE =
+  "When recalling decisions, timelines, reversals, or cross-thread/org history, start with `recall_evidence` (1–5 varied lexical queries in one call) to retrieve active memories, session summaries, and query-centered event excerpts with thread IDs and turn numbers. Use `intent: 'timeline'` for chronological ordering, `intent: 'update_check'` for newest-first reversal checks, `intent: 'summary'` for broad/multi-session overviews, and `expandContext: true` for ±1 surrounding turns. Because `recall_evidence` returns excerpts, inspect candidate turns in full with `read_history(thread_id, turn)` whenever exact code, wording, numbers, dates, preferences, or contradictions matter. Always check for later updates (`intent: 'update_check'`), and if no returned evidence directly supports an answer, state that clearly rather than guessing or extrapolating. Use `memory` to remember, update, or forget durable facts, or for simple topic lookups.";
 
 /** Creates the high-level `recall_evidence` tool for an agent session. */
 export function recallEvidenceTool(opts: RecallEvidenceOptions): Tool {
@@ -644,8 +647,16 @@ export function recallEvidenceTool(opts: RecallEvidenceOptions): Tool {
         ),
     }),
     async run(input) {
+      const start = performance.now();
+
       try {
         const res = await compileRecallEvidence(opts, input);
+        opts.onQuery?.({
+          elapsedMs: res.elapsedMs,
+          rows: res.hitCount,
+          truncated: false,
+          ok: true,
+        });
 
         return ok(
           res.text,
@@ -653,6 +664,13 @@ export function recallEvidenceTool(opts: RecallEvidenceOptions): Tool {
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        opts.onQuery?.({
+          elapsedMs: performance.now() - start,
+          rows: 0,
+          truncated: false,
+          ok: false,
+          error: msg,
+        });
 
         return fail(`recall_evidence error: ${msg}`);
       }
