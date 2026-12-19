@@ -144,6 +144,7 @@ export function useModUi(enabled = true): ModUiContextValue {
         if (!active) return;
         setSnapshot(next);
         setLoaded(true);
+        setRevision(r => r + 1);
       })
       .catch(() => {
         // Host may not be ready yet; next modsUiChanged event will sync.

@@ -25,7 +25,6 @@ export interface ModsState {
 
 export function useMods(active: boolean): ModsState {
   const [view, setView] = useState<ModsView | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -44,9 +43,6 @@ export function useMods(active: boolean): ModsState {
       .catch(err => {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
 
     const off = host.onModsChanged(() => {
@@ -87,6 +83,8 @@ export function useMods(active: boolean): ModsState {
       setError(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  const loading = active && view === null && error === null;
 
   return {
     view,

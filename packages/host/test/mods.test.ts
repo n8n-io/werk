@@ -503,20 +503,15 @@ test('refresh hot-reloads edited mods, recovers fixed errored mods, and prunes .
     'v2-updated',
   );
 
-  // Only one cached .mjs file should exist for reload-mod.
-  const cached = readdirSync(join(h.userDir, '.cache')).filter(f =>
-    f.startsWith('reload-mod-'),
+  // Temp stripped .mjs file is cleaned up immediately after import (no leftover cache files).
+  const leftovers = readdirSync(modDir).filter(f =>
+    f.startsWith('.n8n-loop-mod-cache-'),
   );
 
-  assert.equal(cached.length, 1);
+  assert.equal(leftovers.length, 0);
 
-  // Removing the mod prunes its cache files too.
+  // Removing the mod deletes its folder cleanly.
   await h.manager.remove('reload-mod');
-  const afterRemove = readdirSync(join(h.userDir, '.cache')).filter(f =>
-    f.startsWith('reload-mod-'),
-  );
-
-  assert.equal(afterRemove.length, 0);
 
   await h.manager.stop();
 });
@@ -651,24 +646,39 @@ test('workspace mod does not inherit user mod approval and cache pruning avoids 
     /not active/,
   );
 
-  // Cache for 'foo' was pruned, while 'foo-bar' cache was NOT touched by prefix collision.
-  const cacheFiles = readdirSync(join(h.userDir, '.cache'));
+  // Neither mod leaves temp stripped cache files behind in its folder.
   assert.equal(
-    cacheFiles.some(f => /^foo-\d+\.mjs$/.test(f)),
+    readdirSync(userFooBar).some(f => f.startsWith('.n8n-loop-mod-cache-')),
     false,
   );
 
-  assert.equal(
-    cacheFiles.some(f => /^foo-bar-\d+\.mjs$/.test(f)),
-    true,
+  // Relative imports from a .ts entrypoint resolve against the mod's own folder.
+  writeFileSync(
+    join(userFooBar, 'helper.mjs'),
+    `export const greeting = 'hello-from-sibling';`,
   );
 
-  // Externally deleting 'foo-bar' prunes its orphaned cache file on refresh.
+  writeFileSync(
+    join(userFooBar, 'host.ts'),
+    `import {greeting} from './helper.mjs';
+    export default {
+      async onStart(ctx: any) {
+        ctx.rpc.handle('greet', () => greeting);
+      },
+    };`,
+  );
+
+  await h.manager.refresh();
+  assert.equal(
+    await h.manager.callRpc('foo-bar', 'greet', undefined),
+    'hello-from-sibling',
+  );
+
+  // Externally deleting 'foo-bar' removes it cleanly on refresh.
   rmSync(userFooBar, {recursive: true, force: true});
   await h.manager.refresh();
-  const cacheAfterOrphan = readdirSync(join(h.userDir, '.cache'));
   assert.equal(
-    cacheAfterOrphan.some(f => /^foo-bar-\d+\.mjs$/.test(f)),
+    h.manager.view().mods.some(m => m.id === 'foo-bar'),
     false,
   );
 

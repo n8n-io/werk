@@ -466,7 +466,10 @@ export function App() {
   const [panelTab, setPanelTab] = useStoredState<PanelTab>(
     'rokura.panel.tab',
     'changes',
-    oneOf(PANEL_TABS),
+    (v): v is PanelTab =>
+      typeof v === 'string' &&
+      ((PANEL_TABS as readonly string[]).includes(v) ||
+        /^mod:[^:]+:[^:]+$/.test(v)),
   );
 
   const panelWidth = usePanelWidth();

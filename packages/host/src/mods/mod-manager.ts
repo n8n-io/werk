@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
-import {extname, join, resolve} from 'node:path';
+import {dirname, extname, isAbsolute, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 import type {Attachment, ClientMsg, CoreEvent} from '@n8n-loop/protocol';
@@ -194,11 +194,45 @@ function readModFiles(folderPath: string): ModFile[] {
   return files;
 }
 
+const MOD_CACHE_PREFIX = '.n8n-loop-mod-cache-';
+const MOD_START_TIMEOUT_MS = 15_000;
+
+function isInsideDir(root: string, target: string): boolean {
+  const rel = relative(root, target);
+
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+): Promise<T> {
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    const timer = setTimeout(() => {
+      rejectPromise(new Error(`${label} timed out after ${ms}ms.`));
+    }, ms);
+
+    timer.unref?.();
+
+    promise.then(
+      val => {
+        clearTimeout(timer);
+        resolvePromise(val);
+      },
+      err => {
+        clearTimeout(timer);
+        rejectPromise(err);
+      },
+    );
+  });
+}
+
 function safeResolveEntry(folderPath: string, rel: string): string {
   const root = resolve(folderPath);
   const full = resolve(root, rel);
 
-  if (full !== root && !full.startsWith(`${root}/`)) {
+  if (!isInsideDir(root, full)) {
     throw new Error(`Mod entrypoint "${rel}" escapes its folder.`);
   }
 
@@ -207,7 +241,7 @@ function safeResolveEntry(folderPath: string, rel: string): string {
     const realRoot = realpathSync(root);
     const realFull = realpathSync(full);
 
-    if (realFull !== realRoot && !realFull.startsWith(`${realRoot}/`)) {
+    if (!isInsideDir(realRoot, realFull)) {
       throw new Error(`Mod entrypoint "${rel}" resolves outside its folder.`);
     }
 
@@ -520,11 +554,15 @@ export class ModManager {
 
     this.store.setSecrets(modId, secrets);
 
-    // Restart an active mod so it picks up updated secrets cleanly.
+    // Restart an active mod so it picks up updated secrets cleanly — but re-check approval hash first for workspace mods.
     if (this.started && this.active.has(modId) && !this.store.paused) {
       await this.stopMod(modId);
-      this.runtimeErrors.delete(modId);
-      await this.startMod(item);
+      const rec = this.store.record(modId);
+
+      if (this.isApproved(item, rec)) {
+        this.runtimeErrors.delete(modId);
+        await this.startMod(item);
+      }
     }
 
     this.deps.changed();
@@ -758,6 +796,12 @@ export class ModManager {
 
         if (out && typeof out === 'object' && 'kind' in out) {
           if (out.kind === 'html') {
+            if (typeof out.html !== 'string') {
+              throw new Error(
+                `Mod "${input.modId}" ${input.kind} "${input.slotId}" returned an HTML result without a string html field.`,
+              );
+            }
+
             const wrapped = wrapModSlotHtml(out.html, context);
 
             return {
@@ -767,7 +811,23 @@ export class ModManager {
             };
           }
 
+          if (
+            !out.view ||
+            typeof out.view !== 'object' ||
+            !('spec' in out.view)
+          ) {
+            throw new Error(
+              `Mod "${input.modId}" ${input.kind} "${input.slotId}" returned a view result without a valid view.spec.`,
+            );
+          }
+
           return {kind: 'view', view: out.view};
+        }
+
+        if (!out || typeof out !== 'object' || !('spec' in out)) {
+          throw new Error(
+            `Mod "${input.modId}" ${input.kind} "${input.slotId}" returned an invalid render result.`,
+          );
         }
 
         return {kind: 'view', view: out};
@@ -775,6 +835,13 @@ export class ModManager {
 
       if (def.renderHtml) {
         const raw = await def.renderHtml(context);
+
+        if (typeof raw !== 'string') {
+          throw new Error(
+            `Mod "${input.modId}" ${input.kind} "${input.slotId}" renderHtml did not return a string.`,
+          );
+        }
+
         const wrapped = wrapModSlotHtml(raw, context);
 
         return {
@@ -1070,7 +1137,14 @@ export class ModManager {
       }
 
       for (const name of entries) {
-        if (name === 'node_modules' || name === '.cache') continue;
+        if (
+          name === 'node_modules' ||
+          name === '.cache' ||
+          name.startsWith(MOD_CACHE_PREFIX)
+        ) {
+          continue;
+        }
+
         const full = join(dir, name);
         const rel = relPrefix ? `${relPrefix}/${name}` : name;
 
@@ -1114,7 +1188,11 @@ export class ModManager {
   }
 
   private modFingerprint(item: DiscoveredMod): string {
-    const parts = [item.folderPath, item.manifest.host ?? ''];
+    const parts = [
+      item.folderPath,
+      item.manifest.host ?? '',
+      JSON.stringify(item.manifest),
+    ];
 
     if (item.manifest.host) {
       try {
@@ -1135,26 +1213,45 @@ export class ModManager {
   }
 
   private pruneCacheForMod(modId: string, keepFile?: string): void {
-    const cacheDir = join(this.deps.userDir, '.cache');
-    if (!existsSync(cacheDir)) return;
-
     const escaped = modId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pattern = new RegExp(`^${escaped}-\\d+\\.mjs$`);
+    const escapedPrefix = MOD_CACHE_PREFIX.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      '\\$&',
+    );
+    const legacyPattern = new RegExp(`^${escaped}-\\d+\\.mjs$`);
+    const localPattern = new RegExp(`^${escapedPrefix}${escaped}-\\d+\\.mjs$`);
 
-    try {
-      for (const entry of readdirSync(cacheDir)) {
-        if (!pattern.test(entry)) continue;
-        const full = join(cacheDir, entry);
-        if (keepFile && full === keepFile) continue;
+    const dirs = [join(this.deps.userDir, '.cache')];
+    const item = this.discovered.get(modId);
 
-        try {
-          rmSync(full, {force: true});
-        } catch {
-          // Best-effort cleanup.
-        }
+    if (item?.manifest.host) {
+      try {
+        dirs.push(
+          dirname(safeResolveEntry(item.folderPath, item.manifest.host)),
+        );
+      } catch {
+        // Ignore invalid entrypoint during cleanup.
       }
-    } catch {
-      // Cache dir unreadable.
+    }
+
+    for (const dir of dirs) {
+      if (!existsSync(dir)) continue;
+
+      try {
+        for (const entry of readdirSync(dir)) {
+          if (!legacyPattern.test(entry) && !localPattern.test(entry)) continue;
+          const full = join(dir, entry);
+          if (keepFile && full === keepFile) continue;
+
+          try {
+            rmSync(full, {force: true});
+          } catch {
+            // Best-effort cleanup.
+          }
+        }
+      } catch {
+        // Cache dir unreadable.
+      }
     }
   }
 
@@ -1240,20 +1337,44 @@ export class ModManager {
     const version = ++this.loadSeq;
     let importPath = entryPath;
 
+    let tempCacheFile: string | undefined;
+
     if (ext === '.ts' || ext === '.mts') {
-      const cacheDir = join(this.deps.userDir, '.cache');
-      mkdirSync(cacheDir, {recursive: true});
+      // Write next to the original entrypoint so relative imports (./lib.ts) resolve against the mod folder.
+      const entryDir = dirname(entryPath);
       const source = readFileSync(entryPath, 'utf8');
       const stripped = stripTypeScriptTypes(source, {mode: 'strip'});
-      importPath = join(cacheDir, `${item.id}-${version}.mjs`);
+      importPath = join(
+        entryDir,
+        `${MOD_CACHE_PREFIX}${item.id}-${version}.mjs`,
+      );
       writeFileSync(importPath, stripped, 'utf8');
+      tempCacheFile = importPath;
       this.pruneCacheForMod(item.id, importPath);
     }
 
     const url = `${pathToFileURL(importPath).href}?v=${version}`;
-    const mod = (await import(url)) as {
+    let mod: {
       default?: HostModDefinition;
     } & HostModDefinition;
+
+    try {
+      mod = (await withTimeout(
+        import(url),
+        MOD_START_TIMEOUT_MS,
+        `Loading mod "${item.id}"`,
+      )) as {
+        default?: HostModDefinition;
+      } & HostModDefinition;
+    } finally {
+      if (tempCacheFile) {
+        try {
+          rmSync(tempCacheFile, {force: true});
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
+    }
 
     const def = mod.default ?? mod;
 
@@ -1498,9 +1619,12 @@ export class ModManager {
     await this.stopMod(item.id);
     if (!item.manifest.host) return;
 
+    let loadedDef: HostModDefinition | undefined;
+
     try {
       const fingerprint = this.modFingerprint(item);
       const def = await this.loadHostModule(item);
+      loadedDef = def;
       const active: ActiveMod = {
         def,
         fingerprint,
@@ -1523,13 +1647,28 @@ export class ModManager {
       this.active.set(item.id, active);
 
       if (def.onStart) {
-        await def.onStart(ctx);
+        await withTimeout(
+          Promise.resolve(def.onStart(ctx)),
+          MOD_START_TIMEOUT_MS,
+          `Starting mod "${item.id}"`,
+        );
       }
 
       active.starting = false;
       this.runtimeErrors.delete(item.id);
       this.deps.uiChanged?.();
     } catch (err) {
+      if (loadedDef?.onStop) {
+        try {
+          await loadedDef.onStop();
+        } catch (stopErr) {
+          console.error(
+            `[mod:${item.id}] error cleaning up after failed start:`,
+            stopErr,
+          );
+        }
+      }
+
       this.active.delete(item.id);
       this.deps.uiChanged?.();
       const msg = errorMessage(err);

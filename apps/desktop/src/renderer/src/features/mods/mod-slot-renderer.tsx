@@ -135,9 +135,12 @@ function SandboxedModHtml({
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const {subscribeEvent} = useModUiContext();
-  const [nonce] = useState(
-    () => `${modId}-${Math.random().toString(36).slice(2, 10)}`,
-  );
+  const [nonce] = useState(() => {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+
+    return `${modId}-${Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')}`;
+  });
 
   const frameSrc = useMemo(() => {
     if (!url) return undefined;
@@ -165,6 +168,8 @@ function SandboxedModHtml({
     const target = iframeRef.current?.contentWindow;
     if (!target) return;
     const {vars, colorMode} = collectThemeVars();
+    // Sandboxed iframe (no allow-same-origin) has an opaque 'null' origin, so '*' is required;
+    // the 128-bit per-mount nonce + e.source check authenticate the channel.
     target.postMessage(
       {__loopModNonce: nonce, type: 'theme', vars, colorMode},
       '*',

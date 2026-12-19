@@ -336,15 +336,21 @@ export class ModStore {
       ? JSON.stringify(this.secrets, null, 2)
       : undefined;
 
-    this.writeChain = this.writeChain.then(async () => {
-      if (docText !== undefined) {
-        await this.documents.write(MODS_DOC, docText);
-      }
+    this.writeChain = this.writeChain
+      .then(async () => {
+        if (docText !== undefined) {
+          await this.documents.write(MODS_DOC, docText);
+        }
 
-      if (secretsText !== undefined) {
-        await this.documents.write(SECRETS_DOC, secretsText);
-      }
-    });
+        if (secretsText !== undefined) {
+          await this.documents.write(SECRETS_DOC, secretsText);
+        }
+      })
+      .catch(err => {
+        if (writeDoc) this.dirty = true;
+        if (writeSecrets) this.secretsDirty = true;
+        console.error('[mods] failed to persist mod store:', err);
+      });
 
     return this.writeChain;
   }

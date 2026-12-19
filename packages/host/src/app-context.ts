@@ -1130,7 +1130,13 @@ export class AppContext {
 
     ctx.threadRoutines.start();
     ctx.todos.start();
-    if (ctx.settings.featureFlag('mods')) await ctx.mods.start();
+
+    if (ctx.settings.featureFlag('mods')) {
+      void ctx.mods.start().catch(err => {
+        console.error('[mods] failed to start during boot:', err);
+      });
+    }
+
     ctx.triggers.start();
     ctx.commitWatch.start();
     ctx.scratchpad.start();

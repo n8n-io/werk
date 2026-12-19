@@ -270,6 +270,8 @@ function isCover(v: unknown): v is Cover {
         v.page === 'scratchpad' ||
         v.page === 'todos'
       );
+    case 'mod':
+      return typeof v.modId === 'string' && typeof v.pageId === 'string';
     default:
       return false;
   }

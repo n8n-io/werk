@@ -495,19 +495,23 @@ export function ModRightSidebar({
               className="bg-error-soft text-error-ink hover:bg-error-soft/80 hover:text-error-ink"
               onClick={() => {
                 setConfirmRemoveOpen(false);
-                void onRemove().then(() => {
-                  requestAnimationFrame(() => {
-                    const target =
-                      document.querySelector<HTMLButtonElement>(
-                        '[data-mod-row-id] button',
-                      ) ??
-                      document.querySelector<HTMLButtonElement>(
-                        '[data-mods-new-button]',
-                      );
+                void onRemove()
+                  .then(() => {
+                    requestAnimationFrame(() => {
+                      const target =
+                        document.querySelector<HTMLButtonElement>(
+                          '[data-mod-row-id] button',
+                        ) ??
+                        document.querySelector<HTMLButtonElement>(
+                          '[data-mods-new-button]',
+                        );
 
-                    target?.focus();
+                      target?.focus();
+                    });
+                  })
+                  .catch(() => {
+                    // Error notification is handled by useMods().remove.
                   });
-                });
               }}
             >
               Remove mod
