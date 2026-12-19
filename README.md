@@ -6,7 +6,9 @@ An open-source agent workspace for engineering work.
 
 [**Download for Mac**](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg)
 
-<sub>Apple Silicon · macOS 12 or later · Research preview from n8n Labs</sub>
+[**Download for Linux (x86_64)**](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-linux-x86_64.AppImage)
+
+<sub>Apple Silicon · macOS 12 or later | Linux · x86_64 AppImage · Research preview from n8n Labs</sub>
 
 ![n8n Loop running agents side by side, with worktrees in the sidebar and design options in the thread](docs/assets/screenshot.jpg)
 
@@ -14,7 +16,7 @@ An open-source agent workspace for engineering work.
 
 ## What it is
 
-n8n Loop is a Mac app where you run coding agents side by side, review every change they make, and hand recurring work to bots. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
+n8n Loop is a desktop app where you run coding agents side by side, review every change they make, and hand recurring work to bots. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
 
 ## Why n8n Loop?
 
@@ -38,9 +40,24 @@ Building a product is easy today with AI, building a good one is still hard.
 
 ## Install
 
+### macOS (Apple Silicon)
+
 1. Download the [latest Mac installer](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg).
 2. Open it and drag **n8n Loop** into Applications.
 3. Open it from Applications. Loop keeps itself up to date from then on.
+
+### Linux (x86_64 preview)
+
+Download the [AppImage](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-linux-x86_64.AppImage) to a folder you can write to so that Loop can update itself. From that folder, run:
+
+```sh
+chmod +x Loop-linux-x86_64.AppImage
+./Loop-linux-x86_64.AppImage
+```
+
+If you see a missing `libfuse.so.2` error, install FUSE 2 compatibility libraries (`libfuse2t64` on Ubuntu 24.04). Run Loop as your normal user, not with sudo.
+
+**Linux does not isolate agent commands at the OS level.** Approved commands run with your user account's full permissions. Use trusted projects and review commands before approving them.
 
 ## Getting started
 
@@ -53,7 +70,6 @@ Building a product is easy today with AI, building a good one is still hard.
 
 ## Good to know
 
-- **macOS only** for now.
 - **Bring your own provider (chatgpt and claude subscriptions are available)**
 - **No hosted or team version** yet.
 - **Usage data.** Loop collects usage data to help us improve it. It never includes personal data, prompts, code, file paths or secrets. Turn it off in **Settings → Editor → Privacy**.

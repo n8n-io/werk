@@ -1,0 +1,72 @@
+// Verify the deliverable, not just linux-unpacked. Extraction works on CI without FUSE.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {
+  createReadStream,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+import {parse} from 'yaml';
+
+const desktop = fileURLToPath(new URL('../apps/desktop/', import.meta.url));
+const {version} = JSON.parse(
+  readFileSync(join(desktop, 'package.json'), 'utf8'),
+);
+
+const filename = `Loop-${version}-linux-x86_64.AppImage`;
+const image = join(desktop, 'dist', filename);
+const info = parse(
+  readFileSync(join(desktop, 'dist/latest-linux.yml'), 'utf8'),
+);
+
+assert.equal(info.version, version);
+assert.equal(info.path, filename);
+assert.equal(info.files.length, 1);
+const [file] = info.files;
+assert.equal(file.url, filename);
+assert.equal(file.size, statSync(image).size);
+const hash = createHash('sha512');
+for await (const chunk of createReadStream(image)) hash.update(chunk);
+assert.equal(file.sha512, hash.digest('base64'));
+assert.equal(info.sha512, file.sha512);
+
+const cwd = mkdtempSync(join(tmpdir(), 'loop-appimage-'));
+
+try {
+  execFileSync(image, ['--appimage-extract'], {
+    cwd,
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+
+  const modules = join(
+    cwd,
+    'squashfs-root/resources/app.asar.unpacked/node_modules',
+  );
+
+  const pg = join(modules, '@embedded-postgres/linux-x64');
+  assert.match(
+    readFileSync(join(pg, 'dist/index.js'), 'utf8'),
+    /app\.asar\.unpacked/,
+  );
+
+  for (const binary of ['postgres', 'initdb', 'pg_ctl']) {
+    execFileSync(join(pg, 'native/bin', binary), ['--version'], {
+      stdio: 'inherit',
+    });
+  }
+
+  execFileSync(
+    join(modules, '@vscode/ripgrep-linux-x64/bin/rg'),
+    ['--version'],
+    {stdio: 'inherit'},
+  );
+} finally {
+  rmSync(cwd, {recursive: true, force: true});
+}

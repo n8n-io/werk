@@ -1,5 +1,5 @@
-// electron-builder `afterPack` hook: shrinks the unpacked `@embedded-postgres/darwin-*` native tree before macOS
-// code signing and archiving.
+// Prepare native executables for read-only AppImages and signed macOS bundles.
+// macOS also shrinks the unpacked `@embedded-postgres/darwin-*` native tree:
 //
 // 1. Deduplicates byte-identical `.dylib` copies in `native/lib` into relative symlinks. Upstream's `pg-symlinks.json`
 //    is empty in 17.12.0-beta.19, so npm/electron-builder ships e.g. three 55 MB copies of `libicudata`.
@@ -155,24 +155,9 @@ function thinUniversalBinaries(nativeDir, targetArch) {
   return savedBytes;
 }
 
-export default async function afterPack(context) {
-  if (context.electronPlatformName !== 'darwin') return;
-
-  const targetArch = LIPO_ARCH[context.arch];
-  const nodeArch = NODE_ARCH[context.arch];
-  const appName = `${context.packager.appInfo.productFilename}.app`;
-  const unpackedModules = join(
-    context.appOutDir,
-    appName,
-    'Contents',
-    'Resources',
-    'app.asar.unpacked',
-    'node_modules',
-  );
-
+function preparePostgres(unpackedModules, mac, targetArch) {
   let chmodCount = 0;
-
-  // 1. Slim @embedded-postgres and ensure its binaries are executable before signing.
+  // The AppImage mount is read-only: fix paths and permissions at build time.
   const pgScopeDir = join(unpackedModules, '@embedded-postgres');
 
   if (existsSync(pgScopeDir)) {
@@ -185,11 +170,9 @@ export default async function afterPack(context) {
       const nativeDir = join(pkgDir, 'native');
       if (!existsSync(nativeDir)) continue;
 
-      // Electron resolves `import('@embedded-postgres/darwin-arm64')` to `app.asar/...` even when the package is in
+      // Electron resolves the platform package to `app.asar/...` even when the package is in
       // `asarUnpack`, so `dist/index.js`'s `import.meta.url`-relative binary paths point inside `app.asar` and fail
-      // `spawn`/`chmod` with `ENOTDIR`. Rewrite `dist/index.js` (in both unpacked and asar-resolved paths? Only the
-      // unpacked copy exists when `asarUnpack` extracts it, and Electron reads unpacked files from `app.asar.unpacked`
-      // while reporting `import.meta.url` under `app.asar`) to redirect `app.asar` -> `app.asar.unpacked`.
+      // `spawn`/`chmod` with ENOTDIR. Patch the unpacked copy Electron reads.
       const distIndex = join(pkgDir, 'dist', 'index.js');
 
       if (existsSync(distIndex)) {
@@ -202,9 +185,9 @@ export default async function afterPack(context) {
         if (patched !== src) writeFileSync(distIndex, patched);
       }
 
-      dedupSaved += dedupDylibs(join(nativeDir, 'lib'));
+      if (mac) dedupSaved += dedupDylibs(join(nativeDir, 'lib'));
 
-      if (targetArch) {
+      if (mac && targetArch) {
         thinSaved += thinUniversalBinaries(nativeDir, targetArch);
       }
 
@@ -219,11 +202,35 @@ export default async function afterPack(context) {
       }
     }
 
-    const mb = bytes => (bytes / (1024 * 1024)).toFixed(1);
-    console.log(
-      `  • slimmed @embedded-postgres  dedupSaved=${mb(dedupSaved)}MB thinSaved=${mb(thinSaved)}MB`,
-    );
+    if (mac) {
+      const mb = bytes => (bytes / (1024 * 1024)).toFixed(1);
+      console.log(
+        `  • slimmed @embedded-postgres  dedupSaved=${mb(dedupSaved)}MB thinSaved=${mb(thinSaved)}MB`,
+      );
+    }
   }
+
+  return chmodCount;
+}
+
+export default async function afterPack(context) {
+  const mac = context.electronPlatformName === 'darwin';
+  if (!mac && context.electronPlatformName !== 'linux') return;
+
+  const targetArch = LIPO_ARCH[context.arch];
+  const nodeArch = NODE_ARCH[context.arch];
+  const resources = mac
+    ? join(
+        context.appOutDir,
+        context.packager.appInfo.productFilename + '.app',
+        'Contents',
+        'Resources',
+      )
+    : join(context.appOutDir, 'resources');
+
+  const unpackedModules = join(resources, 'app.asar.unpacked', 'node_modules');
+
+  let chmodCount = preparePostgres(unpackedModules, mac, targetArch);
 
   // 2. Strip unused node-pty prebuild architectures and ensure spawn-helper is executable before signing.
   const nodePtyDir = join(unpackedModules, 'node-pty');
@@ -235,7 +242,7 @@ export default async function afterPack(context) {
       for (const entry of readdirSync(prebuildsDir, {withFileTypes: true})) {
         if (!entry.isDirectory()) continue;
 
-        if (entry.name !== `darwin-${nodeArch}`) {
+        if (entry.name !== `${context.electronPlatformName}-${nodeArch}`) {
           rmSync(join(prebuildsDir, entry.name), {
             recursive: true,
             force: true,
@@ -247,7 +254,13 @@ export default async function afterPack(context) {
     const helperCandidates = [
       join(nodePtyDir, 'build', 'Release', 'spawn-helper'),
       ...(nodeArch
-        ? [join(prebuildsDir, `darwin-${nodeArch}`, 'spawn-helper')]
+        ? [
+            join(
+              prebuildsDir,
+              `${context.electronPlatformName}-${nodeArch}`,
+              'spawn-helper',
+            ),
+          ]
         : []),
     ];
 

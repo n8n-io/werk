@@ -1,7 +1,7 @@
 name: Release
 
 # Manually trigger a patch release of the cloud server (GCP Cloud Run) and signed/notarized
-# macOS desktop app + CLI tarball (published to n8n-io/loop-releases), then commit the
+# macOS desktop app, Linux AppImage and CLI tarball (published to n8n-io/loop-releases), then commit the
 # version bump back to main.
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ on:
         options:
           - all
           - cloud
-          - mac
+          - desktop
 
 permissions:
   contents: read
@@ -60,7 +60,7 @@ jobs:
 
   cloud:
     needs: prepare
-    if: ${{ (inputs.target || 'all') != 'mac' }}
+    if: ${{ (inputs.target || 'all') != 'desktop' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -69,7 +69,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set release version in apps/desktop/package.json
+      - &set-version
+        name: Set release version in apps/desktop/package.json
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -92,6 +93,31 @@ jobs:
       - name: Build and deploy cloud server
         run: node scripts/release-cloud.mjs "${{ needs.prepare.outputs.version }}"
 
+  linux:
+    needs: prepare
+    if: ${{ (inputs.target || 'all') != 'cloud' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *set-version
+      - name: Build Linux AppImage and verify updater metadata
+        env:
+          N8N_LOOP_RELEASE_BUILD: '1'
+        run: |
+          pnpm --filter @n8n-loop/desktop dist:linux
+          node scripts/release-linux.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-linux
+          path: |
+            apps/desktop/dist/*.AppImage
+            apps/desktop/dist/latest-linux.yml
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
   mac:
     needs: prepare
     if: ${{ (inputs.target || 'all') != 'cloud' }}
@@ -102,8 +128,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Build, sign, notarize, and publish macOS release
+      - name: Build, sign, notarize, and stage macOS release
         env:
+          LOOP_STAGE_DIR: ${{ runner.temp }}/desktop-mac
           LOOP_PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
           GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
@@ -115,15 +142,42 @@ jobs:
           POSTHOG_CLI_PROJECT_ID: ${{ vars.POSTHOG_CLI_PROJECT_ID || '393382' }}
           POSTHOG_CLI_HOST: ${{ vars.POSTHOG_CLI_HOST || 'https://eu.posthog.com' }}
         run: node scripts/release-mac.mjs "${{ needs.prepare.outputs.version }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-mac
+          path: ${{ runner.temp }}/desktop-mac
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  publish:
+    needs: [prepare, linux, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+      - name: Publish both desktop builds and the CLI together
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          cp "Loop-$VERSION-linux-x86_64.AppImage" Loop-linux-x86_64.AppImage
+          gh release create "v$VERSION" --repo n8n-io/loop-releases --latest \
+            --title "Loop $VERSION" --notes-file notes.md \
+            "Loop-$VERSION-mac.dmg" Loop-mac.dmg "Loop-$VERSION-mac.zip" \
+            "Loop-$VERSION-mac.zip.blockmap" latest-mac.yml "loop-cli-$VERSION.tgz" \
+            "Loop-$VERSION-linux-x86_64.AppImage" Loop-linux-x86_64.AppImage latest-linux.yml
 
   commit-version:
-    needs: [prepare, cloud, mac]
+    needs: [prepare, cloud, publish]
     if: >-
       always() &&
       github.ref == 'refs/heads/main' &&
       needs.prepare.result == 'success' &&
       !contains(fromJSON('["failure","cancelled"]'), needs.cloud.result) &&
-      !contains(fromJSON('["failure","cancelled"]'), needs.mac.result)
+      (inputs.target == 'cloud' || needs.publish.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write

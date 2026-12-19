@@ -8,8 +8,14 @@
 // Override the notary profile with APPLE_KEYCHAIN_PROFILE. Release notes list the commits since the last release (shown in
 // Settings › Updates); pass LOOP_RELEASE_NOTES=<file> to write them yourself.
 import {execFile, execFileSync} from 'node:child_process';
-import {copyFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import {basename, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseEnv, promisify} from 'node:util';
 
@@ -250,6 +256,16 @@ for (const f of files) {
 }
 
 await finalizeMacMetadata({manifest, version, dmg, zip});
+
+// In Actions, wait for Linux before making this release visible to either updater.
+const stage = process.env.LOOP_STAGE_DIR;
+
+if (stage) {
+  mkdirSync(stage, {recursive: true});
+  for (const file of files) copyFileSync(file, join(stage, basename(file)));
+  writeFileSync(join(stage, 'notes.md'), notes);
+  process.exit(0);
+}
 
 run('gh', [
   'release',

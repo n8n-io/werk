@@ -29,7 +29,7 @@ const check = (target, flags) =>
 
 test('each target requires only its own configuration', () => {
   assert.equal(check('cloud', cloud).status, 0);
-  assert.equal(check('mac', mac).status, 0);
+  assert.equal(check('desktop', mac).status, 0);
   assert.equal(check('all', {...cloud, ...mac}).status, 0);
   assert.equal(check('other', {...cloud, ...mac}).status, 1);
 });
@@ -45,7 +45,7 @@ test('a combined release stops if any selected prerequisite is missing', () => {
 });
 
 test('reports all missing names together and omits unselected targets', () => {
-  const {status, stderr} = check('mac', {});
+  const {status, stderr} = check('desktop', {});
   assert.equal(status, 1);
   assert.match(stderr, /APPLE_APP_SPECIFIC_PASSWORD/);
   assert.match(stderr, /RELEASES_REPO_TOKEN/);
