@@ -703,6 +703,7 @@ export function App() {
   // column back to the workspace, while keeping it for the Bots overview, bot hub pages, and bot conversations.
   useEffect(() => {
     if (
+      workspace !== null &&
       botsView !== null &&
       column.bots &&
       !rail &&
@@ -711,7 +712,7 @@ export function App() {
     ) {
       column.leaveBots();
     }
-  }, [botsView, column, rail, isBotHubOpen, activeThreadIsBot]);
+  }, [workspace, botsView, column, rail, isBotHubOpen, activeThreadIsBot]);
 
   const sidebarView = (showBotsInRail ? column.bots : activeThreadIsBot)
     ? 'bots'

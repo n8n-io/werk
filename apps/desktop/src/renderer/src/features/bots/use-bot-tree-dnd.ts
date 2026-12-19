@@ -144,14 +144,28 @@ export function useBotTreeDnd(
       scrollContainer?.() ??
       nodes.current.get(id)?.parentElement;
 
+    const scrollEl = scrollContainer?.() ?? container;
+
     const bounds = container?.getBoundingClientRect();
+    const scrollBounds = scrollEl?.getBoundingClientRect();
+    const top =
+      bounds && scrollBounds
+        ? Math.max(bounds.top, scrollBounds.top)
+        : bounds?.top;
+
+    const bottom =
+      bounds && scrollBounds
+        ? Math.min(bounds.bottom, scrollBounds.bottom)
+        : bounds?.bottom;
 
     if (
       !bounds ||
+      top === undefined ||
+      bottom === undefined ||
       x < bounds.left - HORIZONTAL_SLOP ||
       x > bounds.right + HORIZONTAL_SLOP ||
-      y < bounds.top - TOP_SLOP ||
-      y > bounds.bottom + BOTTOM_SLOP
+      y < top - TOP_SLOP ||
+      y > bottom + BOTTOM_SLOP
     ) {
       return null;
     }
