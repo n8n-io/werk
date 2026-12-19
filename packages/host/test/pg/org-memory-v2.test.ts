@@ -5,6 +5,8 @@ import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
 import {historyTool} from '@n8n-loop/core';
+import {scriptModeProvider} from '@n8n-loop/core';
+import {LocalSandbox} from '@n8n-loop/sandbox';
 
 import {startEmbeddedPostgres} from '../../src/data/pg/local-pg';
 import {migrate} from '../../src/data/pg/migrations';
@@ -13,11 +15,11 @@ import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
 import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';
 import {SharedPgPool} from '../../src/data/pg/server-sql';
 import {
+  memoryScriptNamespace,
   memorySqlTool,
   runMemorySql,
   validateMemorySql,
 } from '../../src/memory/memory-sql-tool';
-import {compileRecallEvidence} from '../../src/memory/recall-evidence-tool';
 import {searchThreads} from '../../src/memory/thread-search';
 import type {WorkspaceStore} from '../../src/stores/workspace-store';
 
@@ -789,7 +791,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
 
       assert.equal(excludedHits.rows.length, 0);
 
-      // 5. End-to-end compileRecallEvidence against Postgres: lookup, update_check recency, until, and ACL isolation.
+      // 5. End-to-end script-mode mem namespace against Postgres: JSON rows, Promise.all, read_history, ACL isolation, and telemetry.
       await pgStorage.sql.query(
         `insert into records (account_id, kind, id, rev, pos, data)
          values ($1, 'threads', 't-private-secret', 1, 3, $2::json)`,
@@ -816,35 +818,87 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         ],
       });
 
-      const lookupPack = await compileRecallEvidence(sqlOpts, {
-        queries: ['januaryneedle', 'juneneedle'],
-        intent: 'lookup',
-      });
+      const telemetry: Array<{ok: boolean; rows: number}> = [];
+      const memNs = memoryScriptNamespace(
+        {
+          ...sqlOpts,
+          onQuery: stats => telemetry.push({ok: stats.ok, rows: stats.rows}),
+        },
+        {
+          readTurn: async (id, turn) =>
+            id === 't-private-secret'
+              ? null
+              : storage.threadLog.readTurnWindow!(id, turn),
+          listTurns: async (id, offset, limit) =>
+            id === 't-private-secret'
+              ? null
+              : storage.threadLog.listTurnSummaries!(id, offset, limit),
+          loadFull: async id => {
+            if (id === 't-private-secret') return null;
+            const loaded = await storage.threadLog.read(id);
 
-      assert.match(lookupPack.text, /januaryneedle/);
-      assert.match(lookupPack.text, /juneneedle/);
-      assert.doesNotMatch(lookupPack.text, /SECRET_ACL_TOKEN_7721/);
-
-      const updatePack = await compileRecallEvidence(sqlOpts, {
-        queries: ['januaryneedle', 'juneneedle'],
-        intent: 'update_check',
-      });
-
-      const junePos = updatePack.text.indexOf('juneneedle');
-      const janPos = updatePack.text.indexOf('januaryneedle');
-      assert.ok(
-        junePos !== -1 && janPos !== -1 && junePos < janPos,
-        'update_check should rank the newer June event ahead of January',
+            return loaded?.history ?? null;
+          },
+        },
       );
 
-      const boundedPack = await compileRecallEvidence(sqlOpts, {
-        queries: ['januaryneedle', 'juneneedle'],
-        intent: 'timeline',
-        until: '2026-03-01T10:00:00.000Z',
-      });
+      const scriptProvider = scriptModeProvider({namespaces: [memNs]});
+      const runScript = scriptProvider.tools.run_script!;
+      const sandbox = new LocalSandbox({root: dir, allowNetwork: 'off'});
 
-      assert.match(boundedPack.text, /januaryneedle/);
-      assert.doesNotMatch(boundedPack.text, /juneneedle/);
+      const scriptRes = await runScript.run(
+        {
+          title: 'Query org memory and read full turn',
+          code: `
+            const [jan, jun] = await Promise.all([
+              mem.query({ sql: "SELECT id, container_id, turn_num, body, occurred_at FROM search_events('januaryneedle', 'thread', null, null, 10)" }),
+              mem.query({ sql: "SELECT id, container_id, turn_num, body, occurred_at FROM search_events('juneneedle', 'thread', null, null, 10)" }),
+            ]);
+            const fullTurn = await mem.read_history({
+              thread_id: jun.rows[0].container_id,
+              turn: jun.rows[0].turn_num,
+            });
+            const deniedTurn = await mem
+              .read_history({
+                thread_id: 't-private-secret',
+                turn: 1,
+              })
+              .catch(e => String(e));
+            return {
+              janCount: jan.rows.length,
+              junCount: jun.rows.length,
+              janBodies: jan.rows.map(r => r.body),
+              fullTurn,
+              deniedTurn,
+            };
+          `,
+        },
+        {sandbox, signal: new AbortController().signal, onOutput: () => {}},
+      );
+
+      assert.equal(scriptRes.ok, true, scriptRes.output);
+      const parsed = JSON.parse(scriptRes.output) as {
+        result: {
+          janCount: number;
+          junCount: number;
+          janBodies: string[];
+          fullTurn: string;
+          deniedTurn: string;
+        };
+      };
+
+      assert.ok(parsed.result.janCount >= 1);
+      assert.ok(parsed.result.junCount >= 1);
+      assert.doesNotMatch(
+        parsed.result.janBodies.join('\n'),
+        /SECRET_ACL_TOKEN_7721/,
+      );
+
+      assert.match(parsed.result.fullTurn, /juneneedle/);
+      assert.match(parsed.result.deniedTurn, /not found/i);
+      assert.doesNotMatch(parsed.result.deniedTurn, /SECRET_ACL_TOKEN_7721/);
+      assert.equal(telemetry.length, 2);
+      assert.ok(telemetry.every(t => t.ok && t.rows >= 1));
     } finally {
       await storage.close();
       rmSync(dir, {recursive: true, force: true});
@@ -908,20 +962,15 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
 
       const sqlOpts = {sql: pgStorage.sql, accountId: pgStorage.accountId};
 
-      // Summary intent must return the 30 most recent summaries (Days 16..45) in chronological order.
-      const summaryPack = await compileRecallEvidence(sqlOpts, {
-        queries: ['gateway retry'],
-        intent: 'summary',
-        includeSummaries: true,
-      });
-
-      const idx16 = summaryPack.text.indexOf('Summary Day 16');
-      const idx45 = summaryPack.text.indexOf('Summary Day 45');
-      assert.equal(summaryPack.summaryCount, 30);
-      assert.ok(
-        idx16 !== -1 && idx45 !== -1 && idx16 < idx45,
-        'summary pack should include newest summaries (Day 16..45) in chronological order',
+      // Session summaries remain queryable in chronological order via events view.
+      const recentSummaries = await runMemorySql(
+        sqlOpts,
+        "SELECT title FROM (SELECT title, occurred_at FROM events WHERE source_type = 'session_summary' ORDER BY occurred_at DESC LIMIT 30) s ORDER BY occurred_at ASC",
       );
+
+      assert.equal(recentSummaries.rows.length, 30);
+      assert.equal(recentSummaries.rows[0]?.title, 'Summary Day 16');
+      assert.equal(recentSummaries.rows[29]?.title, 'Summary Day 45');
 
       // Broad OR fallback (>= 500 single-term matches, 0 strict AND hits) returns ranked >=2-term hits.
       const orRes = await runMemorySql(

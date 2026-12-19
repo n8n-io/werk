@@ -31,8 +31,10 @@ import {performance} from 'node:perf_hooks';
 
 import {
   memoryTools,
+  mergeProviders,
   observe,
   resolveModel,
+  scriptModeProvider,
   Session,
   type ThreadHistoryReader,
 } from '@n8n-loop/core';
@@ -52,15 +54,16 @@ import type {PgStorage} from '../../src/data/pg/pg-storage';
 import {plainCipher} from '../../src/key-cipher';
 import {
   MEMORY_SQL_GUIDANCE,
+  memoryScriptNamespace,
   memorySqlTool,
+  SCRIPT_MEMORY_GUIDANCE,
 } from '../../src/memory/memory-sql-tool';
-import {recallEvidenceTool} from '../../src/memory/recall-evidence-tool';
 import {searchThreads} from '../../src/memory/thread-search';
 import {SettingsStore} from '../../src/stores/settings-store';
 import type {WorkspaceStore} from '../../src/stores/workspace-store';
 
 type BeamSplit = '100K' | '500K' | '1M' | '10M';
-type Arm = 'fixed' | 'sql' | 'recall' | 'hybrid';
+type Arm = 'fixed' | 'sql' | 'script_sql';
 
 const SPLIT_COUNTS: Record<BeamSplit, number> = {
   '100K': 20,
@@ -568,8 +571,7 @@ async function main() {
   const arms = armsArg
     .split(',')
     .filter(
-      (a): a is Arm =>
-        a === 'fixed' || a === 'sql' || a === 'recall' || a === 'hybrid',
+      (a): a is Arm => a === 'fixed' || a === 'sql' || a === 'script_sql',
     );
 
   const concurrency = Math.max(
@@ -1195,15 +1197,30 @@ async function main() {
                   answer = turn.text.trim();
                   inputTokens = turn.usage.inputTokens;
                   outputTokens = turn.usage.outputTokens;
-                } else if (arm === 'recall') {
-                  const sqlOpts = {
-                    sql: pgStorage.sql,
-                    accountId: pgStorage.accountId,
-                    visibilities: ['private', 'org'] as const,
-                  };
+                } else if (arm === 'script_sql') {
+                  const memNs = memoryScriptNamespace(
+                    {
+                      sql: pgStorage.sql,
+                      accountId: pgStorage.accountId,
+                      visibilities: ['private', 'org'],
+                    },
+                    historyReader,
+                  );
 
-                  const recallTool = recallEvidenceTool(sqlOpts);
-                  const sqlTool = memorySqlTool(sqlOpts);
+                  const scriptProvider = mergeProviders(
+                    scriptModeProvider({namespaces: [memNs]}),
+                    {
+                      tools: {},
+                      deferred: [memNs],
+                      sections: [
+                        {
+                          slot: 'memory',
+                          title: 'Querying org memory',
+                          body: SCRIPT_MEMORY_GUIDANCE,
+                        },
+                      ],
+                    },
+                  );
 
                   const session = new Session({
                     model: resolved.model,
@@ -1213,84 +1230,20 @@ async function main() {
                     sandbox,
                     policy: 'yolo' as ApprovalPolicy,
                     maxSteps,
-                    tools: {
-                      recall_evidence: recallTool,
-                      query_memory: sqlTool,
-                    },
-                    sections: [
-                      {
-                        slot: 'memory',
-                        title: 'Querying memory',
-                        body: 'Prefer `recall_evidence` first with 2–4 varied lexical queries (synonyms, entity names, exact terms) to get a deduplicated, ranked evidence pack in ONE tool call. Use `query_memory` only as a follow-up for custom SQL aggregation, exact turn windows, or chronological scans.',
-                      },
-                      ...(l0MemoryContext
-                        ? [
-                            {
-                              slot: 'memory' as const,
-                              title: 'Remembered preferences & instructions',
-                              body: l0MemoryContext,
-                            },
-                          ]
-                        : []),
-                    ],
-                    watchWorkspace: false,
-                    memory: false,
-                    onEvent,
-                  });
-
-                  const prompt = [
-                    'Answer the user question below using ONLY the past conversation history stored in Postgres.',
-                    'Start with a SINGLE `recall_evidence` call passing 2–5 varied lexical queries (exact keywords, synonyms, entity names) and appropriate `intent` (`lookup`, `timeline`, `summary`, or `update_check`, plus `expandContext: true` when surrounding turn context helps).',
-                    'Only call `query_memory` if you need a follow-up exact turn window, full message body, or custom SQL scan.',
-                    'If the user made contradictory statements across sessions, explicitly point out both statements. If facts were updated later, use the latest value (check session numbers and dates). If there is no evidence in the past conversations, clearly state that there is no information about it.',
-                    'Follow any user preferences or instructions found in the past conversations. Answer directly and concisely.',
-                    '',
-                    `User question: ${item.q.question}`,
-                  ].join('\n');
-
-                  const turn = await session.run(prompt);
-                  answer = turn.text.trim();
-                  inputTokens = turn.usage.inputTokens;
-                  outputTokens = turn.usage.outputTokens;
-                } else if (arm === 'hybrid') {
-                  const sqlOpts = {
-                    sql: pgStorage.sql,
-                    accountId: pgStorage.accountId,
-                    visibilities: ['private', 'org'] as const,
-                  };
-
-                  const recallTool = recallEvidenceTool(sqlOpts);
-                  const sqlTool = memorySqlTool(sqlOpts);
-
-                  const session = new Session({
-                    model: resolved.model,
-                    modelId: chosenModel.id,
-                    providerOptions: resolved.providerOptions,
-                    modelHarness: resolved.modelHarness,
-                    sandbox,
-                    policy: 'yolo' as ApprovalPolicy,
-                    maxSteps,
-                    tools: {
-                      recall_evidence: recallTool,
-                      query_memory: sqlTool,
-                    },
+                    tools: {},
+                    loadTools: async () => scriptProvider,
                     loadThreadHistory: historyReader,
-                    sections: [
-                      {
-                        slot: 'memory',
-                        title: 'Querying memory',
-                        body: 'Start with `recall_evidence` (2–5 varied lexical queries: exact terms, synonyms, entity names) to find relevant threads and turn numbers in one call. Then use `read_history(thread_id, turn)` to read full unclipped turns whenever details, numbers, dates, or preferences matter, or `query_memory` for custom SQL scans.',
-                      },
-                      ...(l0MemoryContext
-                        ? [
+                    ...(l0MemoryContext
+                      ? {
+                          sections: [
                             {
                               slot: 'memory' as const,
                               title: 'Remembered preferences & instructions',
                               body: l0MemoryContext,
                             },
-                          ]
-                        : []),
-                    ],
+                          ],
+                        }
+                      : {}),
                     watchWorkspace: false,
                     memory: false,
                     onEvent,
@@ -1298,8 +1251,7 @@ async function main() {
 
                   const prompt = [
                     'Answer the user question below using ONLY the past conversation history stored in your memory/past-threads archive.',
-                    'Start with a SINGLE `recall_evidence` call passing 2–5 varied lexical queries (exact keywords, synonyms, entity names) and appropriate `intent` (`lookup`, `timeline`, `summary`, or `update_check`).',
-                    'Because `recall_evidence` returns excerpts, inspect relevant candidate turns in full with `read_history(thread_id: ..., turn: ...)` whenever exact wording, numbers, dates, preferences, or contradictions matter, and use `query_memory` if you need custom SQL scans.',
+                    'Use `run_script` with `mem.query({ sql })` and `mem.read_history({ thread_id, turn })` to run parallel lexical/SQL queries (e.g. `search_events(...)`, `memories`, `session_summary`), dedupe/sort by `occurred_at DESC, turn_num DESC`, and verify full turns in as few tool calls as possible.',
                     'If the user made contradictory statements across sessions, explicitly point out both statements. If facts were updated later, use the latest value (check session numbers and dates). If there is no evidence in the past conversations, clearly state that there is no information about it.',
                     'Follow any user preferences or instructions found in the past conversations. Answer directly and concisely.',
                     '',
