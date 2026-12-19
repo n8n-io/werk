@@ -50,10 +50,6 @@ const NOT_SHORTCUTS: Record<string, string> = {
     "onboarding's keys step aside for modified presses",
   'renderer/src/features/settings/use-shortcuts-view.ts':
     "the shortcuts page's own key capture",
-  'renderer/src/features/artifacts/doc-editor/doc-editor.tsx':
-    'Cmd/Ctrl+S saves the open markdown document',
-  'renderer/src/features/artifacts/doc-editor/node-views.tsx':
-    'Cmd/Ctrl+Enter commits an edited diagram or block',
 };
 
 const MODIFIER_CHECK =
