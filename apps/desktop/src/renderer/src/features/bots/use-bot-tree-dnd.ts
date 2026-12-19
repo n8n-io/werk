@@ -50,6 +50,7 @@ export function useBotTreeDnd(
     maxDepth?: number;
     onExpand?: (id: string) => void;
     onDragChange?: (id: string | null) => void;
+    boundsContainer?: () => HTMLElement | null;
     scrollContainer?: () => HTMLElement | null;
   },
 ): {
@@ -72,6 +73,7 @@ export function useBotTreeDnd(
     maxDepth: options?.maxDepth,
     onExpand: options?.onExpand,
     onDragChange: options?.onDragChange,
+    boundsContainer: options?.boundsContainer,
     scrollContainer: options?.scrollContainer,
   });
 
@@ -83,6 +85,7 @@ export function useBotTreeDnd(
       maxDepth: options?.maxDepth,
       onExpand: options?.onExpand,
       onDragChange: options?.onDragChange,
+      boundsContainer: options?.boundsContainer,
       scrollContainer: options?.scrollContainer,
     };
   }, [
@@ -92,6 +95,7 @@ export function useBotTreeDnd(
     options?.maxDepth,
     options?.onExpand,
     options?.onDragChange,
+    options?.boundsContainer,
     options?.scrollContainer,
   ]);
 
@@ -131,11 +135,14 @@ export function useBotTreeDnd(
       bots: all,
       rows: allVisible,
       maxDepth: limit,
+      boundsContainer,
       scrollContainer,
     } = latest.current;
 
     const container =
-      scrollContainer?.() ?? nodes.current.get(id)?.parentElement;
+      boundsContainer?.() ??
+      scrollContainer?.() ??
+      nodes.current.get(id)?.parentElement;
 
     const bounds = container?.getBoundingClientRect();
 

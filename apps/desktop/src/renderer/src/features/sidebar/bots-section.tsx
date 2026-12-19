@@ -610,6 +610,7 @@ export function BotTreeList({
     maxDepth,
     onExpand: id => setFolded(id, false),
     onDragChange,
+    boundsContainer: () => listRef.current,
     scrollContainer: () => {
       let el: HTMLElement | null = listRef.current;
       while (el && el.scrollHeight <= el.clientHeight) el = el.parentElement;

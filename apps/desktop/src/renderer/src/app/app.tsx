@@ -698,16 +698,20 @@ export function App() {
     if (rail?.page === 'bots') dispatch({type: 'uncover', kind: 'rail'});
   }, [showBotsInRail, column, rail?.page, dispatch]);
 
-  // Leaving the Bots overview (e.g. via Back) over a non-bot conversation gives the column back to the workspace.
-  const wasShowingBots = useRef(showingBots);
+  const isBotHubOpen = coverOf(view, 'hub')?.hub.page === 'bot';
+  // Leaving Bots (e.g. via Back, even through Settings → Bots → Back → Back) over a non-bot conversation gives the
+  // column back to the workspace, while keeping it for the Bots overview, bot hub pages, and bot conversations.
   useEffect(() => {
-    const leftOverview = wasShowingBots.current && !showingBots;
-    wasShowingBots.current = showingBots;
-
-    if (leftOverview && !rail && column.bots && !activeThreadIsBot) {
+    if (
+      botsView !== null &&
+      column.bots &&
+      !rail &&
+      !isBotHubOpen &&
+      !activeThreadIsBot
+    ) {
       column.leaveBots();
     }
-  }, [showingBots, rail, column, activeThreadIsBot]);
+  }, [botsView, column, rail, isBotHubOpen, activeThreadIsBot]);
 
   const sidebarView = (showBotsInRail ? column.bots : activeThreadIsBot)
     ? 'bots'
