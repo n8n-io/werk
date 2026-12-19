@@ -95,6 +95,13 @@ export function botActivity(
       case 'tool.finished': {
         const t = started.get(e.callId);
         if (!t || (!t.app && QUIET.has(t.tool))) break;
+        if (
+          !t.app &&
+          t.tool === 'run_script' &&
+          e.scriptSteps?.length &&
+          e.scriptSteps.every(s => QUIET.has(s.tool))
+        )
+          break;
         const answer = answers.get(e.callId);
         out.push({
           callId: e.callId,
