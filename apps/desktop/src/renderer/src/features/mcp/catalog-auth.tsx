@@ -44,7 +44,7 @@ export function AdvancedToken({
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1 self-start type-caption text-muted-ink hover:text-ink"
+        className="flex items-center gap-1 self-end type-caption text-muted-ink hover:text-ink"
       >
         <ChevronRightIcon className={cn('size-3', open && 'rotate-90')} />
         Advanced: Use an MCP access token
@@ -67,7 +67,7 @@ export function AdvancedToken({
             type="submit"
             size="xs"
             variant="outline"
-            className="self-start"
+            className="self-end"
             disabled={!ready}
           >
             Connect with token

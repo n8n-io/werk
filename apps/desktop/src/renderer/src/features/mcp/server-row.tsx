@@ -371,7 +371,7 @@ export function ServerRow({
             onChange={setSecretValues}
             disabled={savingSecrets}
           />
-          <div>
+          <div className="flex justify-end">
             <Button
               type="submit"
               size="sm"

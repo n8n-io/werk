@@ -346,7 +346,7 @@ export function McpPanel() {
                             onChange={setSecretValues}
                             disabled={isPending}
                           />
-                          <div>
+                          <div className="flex justify-end">
                             <Button
                               type="submit"
                               size="xs"
