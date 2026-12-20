@@ -83,7 +83,7 @@ function placePopover(
 }
 
 const PIN_SHAPE =
-  'absolute grid size-7 -translate-y-full place-items-center rounded-[50%_50%_50%_4px] type-caption font-semibold shadow-(--shadow-md) ring-2';
+  'absolute grid size-7 -translate-y-full place-items-center rounded-[50%_50%_50%_4px] type-caption font-semibold tabular-nums shadow-(--shadow-md) ring-[1.5px]';
 
 /** The dot on a pin: the agent works on it (pulses), it waits for the user or the agent, or the agent replied. */
 function PinDot({t, progress}: {t: CommentThread; progress: Progress | null}) {
@@ -263,11 +263,12 @@ export function CommentLayer({
             }}
             className={cn(
               PIN_SHAPE,
-              'pointer-events-auto animate-[comment-pin-in_220ms_var(--ease-out)] transition-transform [transform-origin:0_100%] hover:scale-110',
+              'pointer-events-auto animate-[comment-pin-in_220ms_var(--ease-out)] transition-all [transform-origin:0_100%] hover:scale-110',
               t.status === 'resolved'
-                ? 'bg-surface-strong text-muted-ink ring-hairline-strong'
-                : 'bg-success-ink text-canvas ring-white',
-              activeId === t.id && 'scale-110',
+                ? 'bg-surface-strong/80 text-muted-soft ring-hairline'
+                : activeId === t.id
+                  ? 'scale-110 bg-surface-card text-success-ink ring-success-ink/60'
+                  : 'bg-surface-strong text-ink ring-hairline-strong hover:text-success-ink hover:ring-success-ink/50',
             )}
             style={pos}
           >
@@ -280,7 +281,7 @@ export function CommentLayer({
       {draft && openAt && (
         <span
           aria-hidden
-          className={cn(PIN_SHAPE, 'bg-cta text-on-cta ring-white')}
+          className={cn(PIN_SHAPE, 'bg-cta text-on-cta ring-canvas')}
           style={openAt}
         >
           +
@@ -295,7 +296,7 @@ export function CommentLayer({
           className={cn(
             'pointer-events-auto absolute animate-[rise-in_160ms_var(--ease-out)] overflow-hidden',
             active
-              ? 'rounded-[16px] border border-hairline bg-surface shadow-(--shadow-md)'
+              ? 'rounded-[16px] border border-hairline bg-surface-card shadow-(--shadow-md)'
               : COMMENT_BOX,
           )}
           style={popover.style}

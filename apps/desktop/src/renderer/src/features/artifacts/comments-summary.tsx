@@ -17,6 +17,7 @@ import {
 import {Fragment, type ReactNode, useState} from 'react';
 
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import {CommentPin, QUOTE_TAG} from '@/features/comments/comment-pin';
 
 import {AGENT_NAME} from './comment-store';
 import {StateTag} from './comment-thread';
@@ -142,13 +143,14 @@ export function CommentsMenu({
   const row = (t: CommentThread) => {
     const replies = t.messages.length - 1;
     const canSend = t.status === 'open' && isUnsent(t) && !!onSendOne;
+    const isActive = activeId === t.id;
 
     return (
-      <div
+      <li
         key={t.id}
         className={cn(
-          'group/row flex w-full items-start rounded-(--radius-sm) transition-colors hover:bg-floor-hover',
-          activeId === t.id && 'bg-selected',
+          'group/row flex w-full items-start transition-colors hover:bg-floor-hover',
+          isActive && 'bg-selected/70',
         )}
       >
         <button
@@ -157,27 +159,20 @@ export function CommentsMenu({
             onActive(t.id);
             if (found(t)) setOpen(false);
           }}
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-2 py-2 text-left"
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-2.5 py-2 text-left"
         >
-          <span
-            className={cn(
-              'mt-0.5 grid size-5 shrink-0 place-items-center rounded-[50%_50%_50%_3px] text-[10px] leading-none font-semibold tabular-nums ring-[1.5px]',
-              t.status === 'resolved'
-                ? 'bg-surface-strong text-muted-ink ring-hairline-strong'
-                : 'bg-success-ink text-canvas ring-white',
-            )}
-          >
-            {t.n}
+          <span className="mt-[1px]">
+            <CommentPin n={t.n} active={isActive} />
           </span>
-          <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
             <span className="line-clamp-2 type-small leading-snug text-ink">
               {t.messages[0]?.text}
             </span>
-            <span className="mt-1 flex min-w-0 items-center gap-1.5 type-caption text-muted-soft">
-              <StateTag t={t} found={found(t)} progress={progress(t)} />
-              <span className="min-w-0 flex-1 truncate">
+            <span className="flex w-full min-w-0 items-center gap-1.5 type-caption text-muted-soft">
+              <span className={cn(QUOTE_TAG, 'min-w-0 shrink type-caption')}>
                 {targetSummary(t)}
               </span>
+              <StateTag t={t} found={found(t)} progress={progress(t)} />
               {replies > 0 && (
                 <span className="shrink-0 whitespace-nowrap">
                   · {plural(replies, 'reply', 'replies')}
@@ -197,13 +192,13 @@ export function CommentsMenu({
             onClick={() => onSendOne(t)}
             title="Send to agent"
             aria-label={`Send comment #${t.n} to agent`}
-            className="mt-1.5 mr-1.5 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-sm) border border-hairline-soft bg-surface px-2 type-caption text-muted-ink opacity-75 transition-all group-hover/row:opacity-100 hover:border-hairline hover:bg-surface-strong hover:text-ink focus-visible:opacity-100"
+            className="mt-2 mr-2 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-sm) border border-hairline-soft bg-surface-card px-2 type-caption text-muted-ink opacity-75 transition-all group-hover/row:opacity-100 hover:border-hairline hover:bg-surface-strong hover:text-ink focus-visible:opacity-100"
           >
             <SendIcon size={11} />
             <span>Send</span>
           </button>
         )}
-      </div>
+      </li>
     );
   };
 
@@ -265,7 +260,7 @@ export function CommentsMenu({
         aria-label="Comments"
         align="end"
         sideOffset={6}
-        className="flex max-h-[min(28rem,calc(var(--available-height)-0.5rem))] w-[340px] flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[min(28rem,calc(var(--available-height)-0.5rem))] w-[340px] flex-col gap-0 overflow-hidden bg-surface-card p-0"
       >
         <div className="flex items-center justify-between gap-2 border-b border-hairline-soft px-2.5 py-2">
           <span className="pl-0.5 type-caption font-medium text-muted-ink">
@@ -306,7 +301,9 @@ export function CommentsMenu({
                     )}
                   </div>
                 )}
-                <div className="flex flex-col gap-0.5">{list.map(row)}</div>
+                <ul className="divide-y divide-hairline-soft overflow-hidden rounded-[10px] border border-hairline-soft bg-surface">
+                  {list.map(row)}
+                </ul>
               </Fragment>
             ) : null,
           )}

@@ -21,8 +21,8 @@ import {
   GitCommitHorizontalIcon,
   GitPullRequestIcon,
   LoaderIcon,
-  MessageSquareIcon,
   SparklesIcon,
+  XIcon,
 } from 'lucide-react';
 import {
   type ComponentProps,
@@ -42,6 +42,7 @@ import {scrollParent} from '@/components/scroll-row-into-view';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
+import {CommentPin, QUOTE_TAG} from '@/features/comments/comment-pin';
 import {WithSplitMenu} from '@/features/panes';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -62,7 +63,7 @@ import {findingNotes} from './finding-notes';
 import {GitErrorCard} from './git-error';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
-import {askAsComment, type ReviewComment} from './review';
+import {askAsComment, lineLabel, type ReviewComment} from './review';
 import {
   getReviewSummary,
   type ReviewDraft,
@@ -100,7 +101,7 @@ const GROUP_END = 'rounded-r-[calc(var(--radius-control)-1px)]';
 
 // Shared by the commit and review popovers.
 const POPOVER =
-  'absolute top-full right-0 z-50 mt-1 w-[min(440px,calc(100vw-2rem))] overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md)';
+  'absolute top-full right-0 z-50 mt-1 w-[min(440px,calc(100vw-2rem))] overflow-hidden rounded-[16px] border border-hairline bg-surface-card shadow-(--shadow-md)';
 
 const FIELD =
   'block w-full rounded-(--radius-input) border border-input-border bg-surface px-2.5 py-1.5 type-body text-ink outline-none placeholder:text-muted-soft focus:border-hairline-strong focus:shadow-[0_0_0_3px_var(--color-focus-ring)]';
@@ -470,6 +471,7 @@ export function ChangesPage({
             ? c.path === path && c.stage === 'branch'
             : c.path === path && c.stage !== 'branch',
         )}
+        commentNumbers={new Map(comments.map((c, i) => [c.id, i + 1]))}
         reviewing={comments.length > 0}
         drafts={drafts.filter(d => d.path === path)}
         onStartDraft={d => review.startDraft(path, d)}
@@ -593,6 +595,7 @@ function FileCard({
   onToggleOpen,
   onToggleViewed,
   comments,
+  commentNumbers,
   reviewing,
   drafts,
   onStartDraft,
@@ -614,6 +617,7 @@ function FileCard({
   onToggleOpen: () => void;
   onToggleViewed: () => void;
   comments: ReviewComment[];
+  commentNumbers?: Map<string, number>;
   reviewing: boolean;
   drafts: ReviewDraft[];
   onStartDraft: (draft: Draft) => void;
@@ -772,6 +776,7 @@ function FileCard({
                 setMeasuredHeight(prev => (prev === h ? prev : h))
               }
               comments={comments}
+              commentNumbers={commentNumbers}
               drafts={drafts}
               reviewing={reviewing}
               onStartDraft={onStartDraft}
@@ -1159,21 +1164,6 @@ export function ReviewMenu({
     setReviewSummary(threadId, text);
   };
 
-  // A file can have distinct staged and branch diffs. Reopen the one the comment refers to.
-  const groups = useMemo(() => {
-    const files = new Map<string, {first: ReviewComment; total: number}>();
-
-    for (const comment of comments) {
-      const key = JSON.stringify([comment.path, comment.stage, comment.base]);
-      const group = files.get(key);
-
-      if (group) group.total++;
-      else files.set(key, {first: comment, total: 1});
-    }
-
-    return [...files.values()];
-  }, [comments]);
-
   const fileCount = new Set(comments.map(c => c.path)).size;
   const canSendAgent = !running && (count > 0 || summary.trim() !== '');
   const canPostGithub =
@@ -1257,12 +1247,20 @@ export function ReviewMenu({
             onClick={() => setOpen(false)}
           />
           <div className={POPOVER}>
-            <div className="flex items-center justify-between border-b border-hairline px-3 py-2">
-              <span className="type-body-strong text-ink">Review changes</span>
-              <span className="type-caption text-muted-ink">
-                {count} {count === 1 ? 'comment' : 'comments'} · {fileCount}{' '}
-                {fileCount === 1 ? 'file' : 'files'}
+            <div className="flex items-center justify-between px-3.5 pt-2.5 pb-2">
+              <span className="flex items-center gap-1.5 type-small font-medium text-ink">
+                Review changes
+                {count > 0 && (
+                  <span className="type-caption font-normal text-muted-ink">
+                    · {count}
+                  </span>
+                )}
               </span>
+              {fileCount > 0 && (
+                <span className="type-caption text-muted-soft">
+                  {fileCount} {fileCount === 1 ? 'file' : 'files'}
+                </span>
+              )}
             </div>
             {canPostPr && pr && (
               <div className="border-b border-hairline px-3 py-2">
@@ -1330,60 +1328,83 @@ export function ReviewMenu({
                 )}
               </div>
             )}
-            <div className="max-h-48 overflow-y-auto px-1.5 py-1.5">
-              {groups.map(({first, total}) => {
-                const parts = first.path.split('/');
-                const name = parts.pop();
+            {(comments.length > 0 ||
+              quotes.length > 0 ||
+              (dest === 'agent' && running)) && (
+              <div className="mx-2 mb-2 flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+                {comments.length > 0 && (
+                  <ul className="divide-y divide-hairline-soft overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
+                    {comments.map((c, i) => {
+                      const name = c.path.split('/').pop() ?? c.path;
 
-                return (
-                  <button
-                    key={first.id}
-                    onClick={() => {
-                      setOpen(false);
-                      onSelect(first);
-                    }}
-                    className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-selected"
-                  >
-                    <FileTextIcon
-                      size={16}
-                      className="shrink-0 text-muted-ink"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate type-small font-medium text-ink">
-                          {name}
-                        </span>
-                        <span className="truncate type-caption text-muted-soft">
-                          {parts.join('/')}
-                        </span>
-                        {first.stage && first.stage !== 'unstaged' && (
-                          <span className="truncate type-caption text-muted-soft">
-                            {first.base ?? first.stage}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 truncate type-caption text-muted-ink">
-                        {first.text}
-                      </div>
-                    </div>
-                    <span className="flex items-center gap-1 type-caption text-muted-ink">
-                      <MessageSquareIcon size={13} />
-                      {total}
-                    </span>
-                  </button>
-                );
-              })}
-              {quotes.length > 0 && (
-                <div className="px-2.5 py-1 type-caption text-muted-ink">
-                  {quotes.length} from the thread
-                </div>
-              )}
-              {dest === 'agent' && running && (
-                <p className="px-2.5 py-1 type-caption text-muted-ink">
-                  Send when the agent finishes working.
-                </p>
-              )}
-            </div>
+                      return (
+                        <li
+                          key={c.id}
+                          className="group flex items-start transition-colors hover:bg-floor-hover"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpen(false);
+                              onSelect(c);
+                            }}
+                            className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-3 py-2 text-left"
+                          >
+                            <span className="mt-[1px]">
+                              <CommentPin n={i + 1} />
+                            </span>
+                            <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                              <span className="line-clamp-2 type-small leading-snug text-ink">
+                                {c.text}
+                              </span>
+                              <span className="flex max-w-full flex-wrap items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    QUOTE_TAG,
+                                    'font-mono text-[11px]',
+                                  )}
+                                >
+                                  {name} · {lineLabel(c)}
+                                </span>
+                                {c.stage && c.stage !== 'unstaged' && (
+                                  <span className="truncate type-caption text-muted-soft">
+                                    {c.base ?? c.stage}
+                                  </span>
+                                )}
+                              </span>
+                            </span>
+                          </button>
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label="Delete comment"
+                            title="Delete comment"
+                            className="mt-2 mr-2 shrink-0 rounded-full text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 hover:text-error-ink focus-visible:opacity-100"
+                            onClick={() =>
+                              review.setComments(
+                                comments.filter(item => item.id !== c.id),
+                              )
+                            }
+                          >
+                            <XIcon className="size-3.5" />
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {quotes.length > 0 && (
+                  <div className="px-2 py-0.5 type-caption text-muted-ink">
+                    {quotes.length} from the thread
+                  </div>
+                )}
+                {dest === 'agent' && running && (
+                  <p className="px-2 py-0.5 type-caption text-muted-ink">
+                    Send when the agent finishes working.
+                  </p>
+                )}
+              </div>
+            )}
             {postError && (
               <div className={cn(ERROR_BANNER, 'mx-3 mb-2')}>{postError}</div>
             )}

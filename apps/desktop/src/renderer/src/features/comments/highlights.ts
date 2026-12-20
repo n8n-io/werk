@@ -108,6 +108,8 @@ export function visibleQuoteMarkers(): QuoteMarker[] {
         : range.startContainer.parentElement;
 
     if (!container) continue;
+    // Inactive tabs keep their DOM mounted with visibility: hidden; skip them so pins never bleed onto other tabs.
+    if (getComputedStyle(container).visibility !== 'visible') continue;
 
     const bounds = visibleBounds(clippingAncestors(container), viewport);
     if (!bounds) continue;
@@ -128,9 +130,16 @@ export function visibleQuoteMarkers(): QuoteMarker[] {
 
 /** The quote highlighted at a point on screen, for a click on it. */
 export function quoteAt(x: number, y: number): string | null {
-  for (const [id, range] of ranges)
+  for (const [id, range] of ranges) {
+    const el =
+      range.startContainer instanceof Element
+        ? range.startContainer
+        : range.startContainer.parentElement;
+
+    if (!el || getComputedStyle(el).visibility !== 'visible') continue;
     for (const r of range.getClientRects())
       if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return id;
+  }
 
   return null;
 }

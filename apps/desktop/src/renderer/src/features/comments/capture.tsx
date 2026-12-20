@@ -187,19 +187,61 @@ export function QuoteCapture() {
       characterData: true,
     });
 
+    // Track layout shifts (e.g. expanding/collapsing disclosures or tool groups above a quoted message)
+    // that change element positions without scrolling or mutating the quoted node itself.
+    const resizeObserver = new ResizeObserver(schedule);
+    const observed = new Set<Element>();
+
+    const watchLayout = () => {
+      for (const item of document.querySelectorAll('[data-quote-item]')) {
+        const container = item.parentElement;
+
+        if (container && !observed.has(container)) {
+          observed.add(container);
+          resizeObserver.observe(container);
+        }
+      }
+    };
+
+    watchLayout();
+
+    const onMutate = () => {
+      watchLayout();
+      schedule();
+    };
+
+    observer.disconnect();
+    const layoutObserver = new MutationObserver(onMutate);
+    layoutObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: [
+        'class',
+        'style',
+        'hidden',
+        'aria-hidden',
+        'data-state',
+      ],
+    });
+
     const onMove = (e: MouseEvent) => {
       if (isOurs(e.target)) return;
       trayUi.setHover(quoteAt(e.clientX, e.clientY));
     };
 
     document.addEventListener('scroll', schedule, true);
+    document.addEventListener('transitionend', schedule, true);
     window.addEventListener('resize', schedule);
     document.addEventListener('mousemove', onMove, {passive: true});
 
     return () => {
-      observer.disconnect();
+      layoutObserver.disconnect();
+      resizeObserver.disconnect();
       cancelAnimationFrame(frame);
       document.removeEventListener('scroll', schedule, true);
+      document.removeEventListener('transitionend', schedule, true);
       window.removeEventListener('resize', schedule);
       document.removeEventListener('mousemove', onMove);
       setActiveHighlight(null);
@@ -598,19 +640,43 @@ function MarginPinCluster({
   hover: string | null;
   flash: string | null;
 }) {
-  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const open = hovered || pinned;
   const linkedItem = items.find(i => i.id === hover || i.id === flash);
   const front = linkedItem ?? items[0]!;
 
+  useEffect(() => {
+    if (!pinned) return;
+
+    const onDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setPinned(false);
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPinned(false);
+    };
+
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [pinned]);
+
   return (
     <div
+      ref={rootRef}
       data-quote-ui
       data-quote-cluster
       style={{top, left}}
       className={cn('fixed -translate-y-1/2', open ? 'z-30' : 'z-20')}
-      onMouseEnter={() => setOpen(true)}
+      onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {
-        setOpen(false);
+        setHovered(false);
         trayUi.setHover(null);
       }}
     >
@@ -620,7 +686,7 @@ function MarginPinCluster({
         aria-label={`${items.length} comments on this line`}
         title={`${items.length} comments (#${items.map(i => i.n).join(', #')})`}
         className="block cursor-pointer"
-        onClick={() => setOpen(o => !o)}
+        onClick={() => setPinned(p => !p)}
       >
         <CommentPinStack
           n={front.n}
@@ -647,7 +713,8 @@ function MarginPinCluster({
                   onMouseLeave={() => trayUi.setHover(null)}
                   onClick={() => {
                     trayUi.point(item.id);
-                    setOpen(false);
+                    setPinned(false);
+                    setHovered(false);
                   }}
                 >
                   <CommentPin n={item.n} active={linked} size="xs" />

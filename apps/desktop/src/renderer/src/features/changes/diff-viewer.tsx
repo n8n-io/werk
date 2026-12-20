@@ -1,4 +1,4 @@
-import {Trash2, UserRound} from 'lucide-react';
+import {XIcon} from 'lucide-react';
 import {
   type ReactNode,
   useEffect,
@@ -9,7 +9,7 @@ import {
 import {createRoot, type Root} from 'react-dom/client';
 
 import {Button} from '@/components/ui/button';
-import {Tooltip, TooltipTrigger, TooltipContent} from '@/components/ui/tooltip';
+import {CommentPin, QUOTE_TAG} from '@/features/comments/comment-pin';
 import {
   getActiveEditorSelection,
   setActiveEditorSelection,
@@ -45,6 +45,8 @@ interface Props {
   original: string;
   modified: string;
   comments?: ReviewComment[];
+  /** 1-based global comment number by comment id, matching the Review changes menu. */
+  commentNumbers?: Map<string, number>;
   drafts?: ReviewDraft[];
   /** Other comments are waiting, so a new one joins the review rather than starting it. */
   reviewing?: boolean;
@@ -802,7 +804,9 @@ export function DiffViewer(props: Props) {
   const commentItems: ViewZoneItem[] = [];
   const origCommentItems: ViewZoneItem[] = [];
 
-  for (const c of comments) {
+  for (let i = 0; i < comments.length; i++) {
+    const c = comments[i]!;
+    const number = props.commentNumbers?.get(c.id) ?? i + 1;
     const onOrig = Boolean(origEditor) && c.side === 'old';
     (onOrig ? origCommentItems : commentItems).push({
       key: `comment:${c.id}`,
@@ -812,6 +816,7 @@ export function DiffViewer(props: Props) {
       initialHeight: 120,
       node: (
         <CommentCard
+          number={number}
           comment={c}
           onDelete={() => latest.current.onDeleteComment?.(c.id)}
         />
@@ -1182,41 +1187,44 @@ function ZoneBox({
 }
 
 function CommentCard({
+  number,
   comment,
   onDelete,
 }: {
+  number: number;
   comment: ReviewComment;
   onDelete: () => void;
 }) {
   return (
-    <div className="w-fit min-w-[min(280px,100%)] max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
-      <div className="flex items-center gap-1 px-3.5 pt-1.5 type-caption text-ink">
-        <UserRound size={12} className="text-muted-ink" />
-        <span className="font-medium">You</span>
-        <Tooltip>
-          <TooltipTrigger
-            aria-label="Pending"
-            className="flex size-5 items-center justify-center rounded-full hover:bg-surface-strong"
-          >
-            <span className="size-[5px] rounded-full bg-warning-ink ring-2 ring-warning-ink/25" />
-          </TooltipTrigger>
-          <TooltipContent>Pending</TooltipContent>
-        </Tooltip>
+    <div className="w-fit min-w-[min(320px,100%)] max-w-[min(560px,100%)] overflow-hidden rounded-[14px] border border-hairline bg-surface-card">
+      <div className="flex items-start gap-2.5 px-3 py-2.5">
+        <div className="mt-[1px]">
+          <CommentPin n={number} />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+          <p className="max-h-[240px] max-w-[62ch] overflow-y-auto type-small leading-snug wrap-anywhere whitespace-pre-wrap text-ink">
+            {comment.text}
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={cn(QUOTE_TAG, 'font-mono text-[11px]')}>
+              {lineLabel(comment)}
+            </span>
+            <span className="inline-flex items-center gap-1 type-caption text-muted-soft">
+              <span className="size-1.5 rounded-full bg-warning-ink" />
+              Pending
+            </span>
+          </div>
+        </div>
         <Button
           variant="ghost"
-          size="sm"
+          size="icon-xs"
           aria-label="Delete comment"
           title="Delete comment"
-          className="ml-auto size-5 rounded-full p-0 text-muted-soft hover:text-error-ink"
+          className="shrink-0 rounded-full text-muted-soft hover:text-error-ink"
           onClick={onDelete}
         >
-          <Trash2 size={12} />
+          <XIcon className="size-3.5" />
         </Button>
-      </div>
-      <div className="px-2.5 pb-2.5 pt-1.5">
-        <p className="max-h-[240px] max-w-[62ch] overflow-y-auto rounded-[10px] border border-hairline-soft bg-surface px-2.5 py-2 type-body wrap-anywhere whitespace-pre-wrap text-ink">
-          {comment.text}
-        </p>
       </div>
     </div>
   );
