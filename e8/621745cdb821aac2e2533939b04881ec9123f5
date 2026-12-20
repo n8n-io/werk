@@ -1,0 +1,24 @@
+apps/desktop/src/renderer/src/features/mcp/mcp-panel.tsx
+  h_23d60aac2fe72e 33,52,179-181,366
+apps/desktop/src/renderer/src/features/mcp/mcp-proposal-card.tsx
+  h_23d60aac2fe72e 36,235,296-302,380-387,464,615-617
+apps/desktop/src/renderer/src/features/mcp/secret-fields.tsx
+  h_23d60aac2fe72e 23,33-35,46,70-74,87-92
+apps/desktop/src/renderer/src/features/mcp/server-dialog.tsx
+  h_23d60aac2fe72e 34,37,93-95,141-146,168-187,294-296,300,306
+apps/desktop/src/renderer/src/features/mcp/use-n8n-discovery.tsx
+  h_23d60aac2fe72e 1-90
+apps/desktop/src/renderer/src/features/onboarding/tools-step.tsx
+  h_23d60aac2fe72e 32,336,450-452,654
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e8621745cdb821aac2e2533939b04881ec9123f5",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}
