@@ -41,37 +41,29 @@ export function SecretFields({
             {s.kind !== 'url' && (
               <KeyIcon size={13} className="mt-0.75 shrink-0 text-muted-ink" />
             )}
-            <span className="flex min-w-0 flex-col gap-px">
+            <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-px">
               <label
                 htmlFor={`secret-${s.name}`}
                 className={cn(
-                  'truncate type-small text-ink',
+                  'wrap-anywhere type-small text-ink',
                   !s.label && 'font-mono',
                 )}
               >
                 {s.label ?? s.name}
               </label>
-              {s.kind !== 'url' && (s.label || s.help) && (
-                <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
-                  {s.label && (
-                    <span className="truncate font-mono">{s.name}</span>
-                  )}
-                  {s.label && s.help && <span aria-hidden>·</span>}
-                  {s.help && (
-                    <a
-                      href={
-                        s.name === 'N8N_MCP_TOKEN'
-                          ? (n8nSettings ?? s.help)
-                          : s.help
-                      }
-                      target="_blank"
-                      rel="noreferrer"
-                      className="shrink-0 underline decoration-dotted underline-offset-2 hover:text-ink"
-                    >
-                      Where do I get this?
-                    </a>
-                  )}
-                </span>
+              {s.kind !== 'url' && s.help && (
+                <a
+                  href={
+                    s.name === 'N8N_MCP_TOKEN'
+                      ? (n8nSettings ?? s.help)
+                      : s.help
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  className="type-caption text-muted-ink underline decoration-dotted underline-offset-2 [--text-caption-size:11px] hover:text-ink"
+                >
+                  Where do I get this?
+                </a>
               )}
             </span>
           </div>
