@@ -20,7 +20,12 @@ import type {IconFinder} from '../src/icons.ts';
 
 test('n8n defaults only bare loopback instance URLs to HTTP', () => {
   const entry = new McpCatalogSource().entry('n8n');
-  assert.ok(entry);
+  assert.ok(entry?.tokenAuth);
+  assert.equal(entry.auth, 'oauth');
+  assert.deepEqual(
+    entry.secrets.map(s => s.name),
+    ['N8N_INSTANCE_URL'],
+  );
 
   for (const [input, base] of [
     ['localhost:5678', 'http://localhost:5678'],
@@ -36,7 +41,13 @@ test('n8n defaults only bare loopback instance URLs to HTTP', () => {
     );
 
     assert.equal(expanded.url, `${base}/mcp-server/http`);
-    assert.equal(expanded.headers?.Authorization, 'Bearer token');
+    assert.equal(expanded.headers, undefined);
+    const manual = expandConfig(entry.tokenAuth.config, name =>
+      name === 'N8N_INSTANCE_URL' ? input : 'token',
+    );
+
+    assert.equal(manual.config.url, expanded.url);
+    assert.equal(manual.config.headers?.Authorization, 'Bearer token');
   }
 });
 
@@ -53,7 +64,12 @@ test('every curated entry is a valid catalog entry whose secrets are the ones it
     );
 
     assert.equal(entry.source, 'curated');
-    assert.equal(entry.auth === 'secret', entry.secrets.length > 0, c.id);
+    assert.equal(
+      entry.auth === 'secret',
+      entry.secrets.some(s => s.kind !== 'url'),
+      c.id,
+    );
+
     // Signing in happens without headers; the button appears when the server answers 401.
     if (entry.auth === 'oauth')
       assert.ok(entry.config.url && !entry.config.headers, c.id);

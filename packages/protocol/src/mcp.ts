@@ -312,7 +312,7 @@ export const McpCatalogSecret = z.object({
 export type McpCatalogSecret = z.infer<typeof McpCatalogSecret>;
 
 /**
- * `oauth`: a remote server the user signs in to, no secrets. `secret`: needs the values in `secrets`.
+ * `oauth`: sign in after supplying any instance URL. `secret`: needs the values in `secrets`.
  * `none`: works as it is.
  */
 export const McpCatalogAuth = z.enum(['oauth', 'secret', 'none']);
@@ -341,6 +341,13 @@ export const McpCatalogEntry = McpCatalogInfo.extend({
   /** The name it's saved under unless the user picks another. */
   server: McpServerName,
   config: McpServerConfig,
+  /** Optional manual alternative to the default OAuth flow. */
+  tokenAuth: z
+    .object({config: McpServerConfig, secrets: z.array(McpCatalogSecret)})
+    .refine(
+      e => mcpSecretRefs(e.config).join() === e.secrets.map(s => s.name).join(),
+    )
+    .optional(),
   /** The vendor's logo as a data URL, once the host has found it. */
   icon: z.string().optional(),
 }).refine(

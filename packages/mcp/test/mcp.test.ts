@@ -1487,8 +1487,8 @@ async function until(check: () => boolean) {
   }
 }
 
-async function oauthSetup(onOpen?: () => void) {
-  const oauth = await startOAuthServer({issuerParameter: true});
+async function oauthSetup(onOpen?: () => void, resourcePath?: string) {
+  const oauth = await startOAuthServer({issuerParameter: true, resourcePath});
   after(() => oauth.close());
   const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-oauth-'));
   after(() => rmSync(base, {recursive: true, force: true}));
@@ -1502,6 +1502,15 @@ async function oauthSetup(onOpen?: () => void) {
     auth,
     oauthCallback: callback,
     oauthBrokerUrl: null,
+    secrets: {
+      names: () => ['N8N_INSTANCE_URL', 'N8N_MCP_TOKEN'],
+      get: name =>
+        name === 'N8N_INSTANCE_URL'
+          ? new URL(oauth.url).host
+          : name === 'N8N_MCP_TOKEN'
+            ? 'access-1'
+            : undefined,
+    },
     openUrl: url => {
       opened.push(url);
       onOpen?.();
@@ -1521,6 +1530,54 @@ async function oauthSetup(onOpen?: () => void) {
 
   return {oauth, auth, globalFile, service, opened, finishInBrowser};
 }
+
+test('n8n setup waits for OAuth despite a saved token and forgets the grant on removal', async () => {
+  const {service, oauth, auth, finishInBrowser} = await oauthSetup(
+    undefined,
+    '/mcp-server/http',
+  );
+
+  const entry = (await service.catalog({id: 'n8n'})).entries[0];
+  assert.ok(entry?.tokenAuth);
+  await service.handle({type: 'mcp.save', name: 'gated', config: entry.config});
+  assert.equal(service.server('gated')?.state, 'needs-auth');
+  assert.deepEqual(await service.connections(), []);
+  const pending = service.signIn('gated');
+  await finishInBrowser();
+  await pending;
+  assert.equal(service.server('gated')?.state, 'connected');
+  assert.ok(isSignedIn(auth, authKey(oauth.url)));
+  await service.handle({type: 'mcp.remove', name: 'gated'});
+  assert.equal(auth.get(authKey(oauth.url)), undefined);
+  await service.handle({
+    type: 'mcp.save',
+    name: 'gated',
+    config: entry.tokenAuth.config,
+  });
+
+  assert.equal((await service.connections()).length, 1);
+  assert.equal(oauth.registrations, 1);
+});
+
+test('removing an n8n OAuth server preserves a disabled alias’s grant', async () => {
+  const {service, oauth, auth} = await oauthSetup(
+    undefined,
+    '/mcp-server/http',
+  );
+
+  const entry = service.catalogEntry('n8n');
+  assert.ok(entry);
+  await service.handle({type: 'mcp.save', name: 'gated', config: entry.config});
+  await service.handle({
+    type: 'mcp.save',
+    name: 'alias',
+    config: {url: oauth.url, disabled: true},
+  });
+
+  auth.set(authKey(oauth.url), '{}');
+  await service.handle({type: 'mcp.remove', name: 'gated'});
+  assert.equal(auth.get(authKey(oauth.url)), '{}');
+});
 
 const cancelGated = (service: McpService) =>
   service.handle({type: 'mcp.cancelSignIn', name: 'gated'});

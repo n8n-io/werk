@@ -52,6 +52,14 @@ export function curatedName(config: McpServerConfig): string | undefined {
   return CURATED.find(e => e.config.url === config.url)?.name;
 }
 
+export const N8N_MCP_URL = '${N8N_INSTANCE_URL}/mcp-server/http';
+const instanceUrl = {
+  name: 'N8N_INSTANCE_URL',
+  label: 'n8n instance URL',
+  placeholder: 'https://you.app.n8n.cloud',
+  kind: 'url',
+} as const;
+
 const oauth = {auth: 'oauth' as const, secrets: []};
 const none = {auth: 'none' as const, secrets: []};
 
@@ -72,25 +80,23 @@ export const CURATED: readonly Curated[] = [
     site: 'n8n.io',
     tags: ['workflows', 'automation'],
     icon: N8N_ICON,
-    // Each instance hosts its own server, enabled in Settings → MCP Access, which also gives the access token.
-    config: {
-      url: '${N8N_INSTANCE_URL}/mcp-server/http',
-      headers: {Authorization: 'Bearer ${N8N_MCP_TOKEN}'},
+    config: {url: N8N_MCP_URL},
+    auth: 'oauth',
+    secrets: [instanceUrl],
+    tokenAuth: {
+      config: {
+        url: N8N_MCP_URL,
+        headers: {Authorization: 'Bearer ${N8N_MCP_TOKEN}'},
+      },
+      secrets: [
+        instanceUrl,
+        {
+          name: 'N8N_MCP_TOKEN',
+          label: 'n8n MCP access token (Settings → MCP Access)',
+          help: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
+        },
+      ],
     },
-    auth: 'secret',
-    secrets: [
-      {
-        name: 'N8N_INSTANCE_URL',
-        label: 'n8n instance URL',
-        placeholder: 'https://you.app.n8n.cloud',
-        kind: 'url',
-      },
-      {
-        name: 'N8N_MCP_TOKEN',
-        label: 'n8n MCP access token (Settings → MCP Access)',
-        help: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
-      },
-    ],
   },
   {
     id: 'github',

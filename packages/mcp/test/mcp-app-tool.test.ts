@@ -362,6 +362,74 @@ test("the catalog is searched without asking, and adding from it proposes the en
   } satisfies PendingAction);
 });
 
+test('adding n8n proposes only OAuth and the instance URL even with a stored token', async () => {
+  const {session, service, events, changes} = setup(
+    [
+      call({action: 'search_catalog', query: 'n8n'}),
+      call({action: 'add', from_catalog: 'n8n'}, 'c2'),
+      done(),
+    ],
+    () => ({decision: 'reject'}),
+    'auto',
+  );
+
+  await service.handle({
+    type: 'mcp.setSecret',
+    name: 'N8N_MCP_TOKEN',
+    value: 'stored-token',
+  });
+
+  await session.handle({type: 'session.message', text: 'connect n8n'});
+
+  assert.match(
+    finished(events)[0]?.output ?? '',
+    /instance URL.*OAuth by default.*Advanced/,
+  );
+
+  const action = approvals(events)[0]?.action;
+  assert.ok(action?.kind === 'app' && action.proposal.domain === 'mcp');
+  const {request, catalog, missingSecrets} = action.proposal;
+  const config = {url: '${N8N_INSTANCE_URL}/mcp-server/http'};
+  assert.deepEqual(request, {type: 'mcp.save', name: 'n8n', config});
+  assert.equal(catalog?.auth, 'oauth');
+  assert.deepEqual(
+    catalog?.secrets.map(s => s.name),
+    ['N8N_INSTANCE_URL'],
+  );
+
+  assert.deepEqual(missingSecrets ?? [], service.missingSecrets(config));
+  assert.deepEqual(changes, []);
+  assert.equal(service.server('n8n'), undefined);
+  assert.doesNotMatch(JSON.stringify(events), /stored-token/);
+});
+
+test('the user can approve the advanced n8n token template as a revised save', async () => {
+  const {session, service, changes} = setup(
+    [call({action: 'add', from_catalog: 'n8n'}), done()],
+    (_, host) => {
+      const token = host.catalogEntry('n8n')?.tokenAuth;
+      assert.ok(token);
+      // Keep this test offline even if the credentials are set in the environment.
+      const request: McpRequest = {
+        type: 'mcp.save',
+        name: 'n8n',
+        config: {...token.config, disabled: true},
+      };
+
+      return {
+        decision: 'approve',
+        revised: {kind: 'app', proposal: {domain: 'mcp', request}},
+      };
+    },
+  );
+
+  await session.handle({type: 'session.message', text: 'connect n8n'});
+  assert.equal(changes.length, 1);
+  assert.deepEqual(service.server('n8n')?.config.headers, {
+    Authorization: 'Bearer ${N8N_MCP_TOKEN}',
+  });
+});
+
 test('a registry entry found by a search can be added, its secrets asked for on the card', async () => {
   const entry: McpCatalogEntry = {
     id: 'registry:com.acme/weather',
