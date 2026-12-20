@@ -29,6 +29,13 @@ test('n8n defaults only bare loopback instance URLs to HTTP', () => {
 
   for (const [input, base] of [
     ['localhost:5678', 'http://localhost:5678'],
+    ['localhost:5678/mcp-server/http', 'http://localhost:5678'],
+    ['demo.app.n8n.cloud', 'https://demo.app.n8n.cloud'],
+    [
+      'https://demo.app.n8n.cloud/mcp-server/http/',
+      'https://demo.app.n8n.cloud',
+    ],
+    ['https://example.org/n8n/mcp-server/http', 'https://example.org/n8n'],
     ['127.0.0.1:5678/', 'http://127.0.0.1:5678'],
     ['[::1]:5678/n8n/', 'http://[::1]:5678/n8n'],
     ['https://localhost:5678', 'https://localhost:5678'],

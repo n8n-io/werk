@@ -1,6 +1,9 @@
 import os from 'node:os';
 
-import {auth} from '@modelcontextprotocol/client';
+import {
+  auth,
+  discoverOAuthProtectedResourceMetadata,
+} from '@modelcontextprotocol/client';
 import type {
   RemoteSkillSource,
   ToolNamespace,
@@ -42,6 +45,7 @@ import {
   expandConfig,
   fileServers,
   globalMcpFile,
+  n8nInstanceUrl,
   hash,
   type McpFile,
   type ResolvedServer,
@@ -212,6 +216,39 @@ export class McpService {
       icons: this.icons,
       onChange: this.onChange,
     });
+  }
+
+  /** Read only local metadata. Never follow redirects or contact the suggested host. */
+  async discoverN8n(input: string): Promise<string | undefined> {
+    if (!this.allowLocal) return;
+    const local = cleanHttpUrl(n8nInstanceUrl(input));
+    if (!local || !['localhost', '127.0.0.1', '[::1]'].includes(local.hostname))
+      return;
+    const suffix = '/mcp-server/http';
+    const signal = AbortSignal.timeout(3000);
+
+    try {
+      const metadata = await discoverOAuthProtectedResourceMetadata(
+        n8nInstanceUrl(input) + suffix,
+        {},
+        (url, init) =>
+          fetch(url, {...init, redirect: 'error', credentials: 'omit', signal}),
+      );
+
+      const resource = cleanHttpUrl(metadata.resource);
+      if (
+        !resource ||
+        resource.protocol !== 'https:' ||
+        !resource.pathname.endsWith(suffix) ||
+        resource.origin === local.origin
+      )
+        return;
+
+      return resource.href.slice(0, -suffix.length);
+    } catch {
+      // Discovery is optional. Let normal OAuth handle an unavailable metadata endpoint.
+      return;
+    }
   }
 
   /** Known servers to add: matches for a query or one entry by id, without waiting for the registry. */
@@ -941,22 +978,13 @@ export class McpService {
       }
 
       if (server.config.url === N8N_MCP_URL) {
-        const url = URL.parse(config.url ?? '');
-
-        if (
-          !url ||
-          !['http:', 'https:'].includes(url.protocol) ||
-          url.username ||
-          url.password ||
-          url.search ||
-          url.hash
-        ) {
+        if (!cleanHttpUrl(config.url ?? '')) {
           return {
             server,
             key,
             blocked: {
               error:
-                'Enter an n8n instance URL such as https://you.app.n8n.cloud or localhost:5678.',
+                'Enter an n8n instance URL such as https://your-instance.app.n8n.cloud or localhost:5678.',
               missingSecrets: ['N8N_INSTANCE_URL'],
             },
           };
@@ -976,7 +1004,15 @@ export class McpService {
         ? signInClientFor(server.config.url)
         : undefined;
 
+    const instance =
+      server.config.url === N8N_MCP_URL
+        ? this.secrets.get('N8N_INSTANCE_URL')
+        : undefined;
+
     const base = {
+      ...(instance && cleanHttpUrl(n8nInstanceUrl(instance))
+        ? {n8nInstanceUrl: instance}
+        : {}),
       ...(client ? {client} : {}),
       name: server.name,
       config: server.config,
@@ -1052,6 +1088,21 @@ function signInKey(url: string): string {
   const client = signInClientFor(url);
 
   return client ? clientAuthKey(client) : authKey(url);
+}
+
+function cleanHttpUrl(value: string): URL | undefined {
+  const url = URL.parse(value);
+  if (
+    !url ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.href.includes('?') ||
+    url.href.includes('#')
+  )
+    return;
+
+  return url;
 }
 
 /** Curated servers that sign in with OAuth, by the URL their sign-in is saved under. */

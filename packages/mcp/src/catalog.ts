@@ -56,7 +56,7 @@ export const N8N_MCP_URL = '${N8N_INSTANCE_URL}/mcp-server/http';
 const instanceUrl = {
   name: 'N8N_INSTANCE_URL',
   label: 'n8n instance URL',
-  placeholder: 'https://you.app.n8n.cloud',
+  placeholder: 'https://your-instance.app.n8n.cloud',
   kind: 'url',
 } as const;
 

@@ -34,6 +34,7 @@ function secretSetup(allowLocal = true) {
 
   const service = new McpService({
     config: new DocumentMcpConfig(account, 'mcp/servers.json', {allowLocal}),
+    allowLocal,
     secrets: {
       names: () => [...values.keys()],
       get: name => values.get(name),
@@ -51,6 +52,71 @@ function secretSetup(allowLocal = true) {
 
   return {account, service, n8n, values};
 }
+
+test('Edit can show the saved n8n base URL without expanding tokens or arbitrary configs', () => {
+  const {service, account, values, n8n} = secretSetup();
+  account.text = JSON.stringify({
+    mcpServers: {n8n, other: {url: 'https://example.org/${OTHER}'}},
+  });
+
+  assert.equal(service.server('n8n')?.n8nInstanceUrl, 'localhost:5678');
+  assert.deepEqual(service.server('n8n')?.config, n8n);
+  assert.equal(service.server('other')?.n8nInstanceUrl, undefined);
+  values.set('N8N_INSTANCE_URL', 'https://user:pass@example.org');
+  assert.equal(service.server('n8n')?.n8nInstanceUrl, undefined);
+});
+
+test('local n8n discovery only suggests a clean HTTPS MCP resource and never follows redirects', async t => {
+  const {service, values} = secretSetup();
+  let resource = 'https://public.example.org/sub/mcp-server/http';
+  const probe = t.mock.method(
+    globalThis,
+    'fetch',
+    async (url: string | URL, init: RequestInit) => {
+      assert.equal(new URL(url).origin, 'http://localhost:5678');
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(new Headers(init.headers).has('Authorization'), false);
+
+      return Response.json({
+        resource,
+        authorization_servers: ['https://public.example.org'],
+      });
+    },
+  );
+
+  assert.equal(
+    await service.discoverN8n('localhost:5678'),
+    'https://public.example.org/sub',
+  );
+
+  assert.equal(probe.mock.callCount(), 1);
+  assert.equal(values.get('N8N_INSTANCE_URL'), 'localhost:5678');
+
+  for (const input of [
+    'https://example.org',
+    'localhost.example.org:5678',
+    'http://user:pass@localhost:5678',
+  ]) {
+    assert.equal(await service.discoverN8n(input), undefined);
+  }
+
+  assert.equal(
+    await secretSetup(false).service.discoverN8n('localhost:5678'),
+    undefined,
+  );
+
+  assert.equal(probe.mock.callCount(), 1);
+
+  for (resource of [
+    'http://external.example/mcp-server/http',
+    'https://example.org/wrong',
+    'https://example.org/mcp-server/http?x=1',
+    'https://user:pass@example.org/mcp-server/http',
+  ]) {
+    assert.equal(await service.discoverN8n('localhost:5678'), undefined);
+  }
+});
 
 test('removing n8n makes setup ask for the URL and token again', async () => {
   const {service, n8n} = secretSetup();

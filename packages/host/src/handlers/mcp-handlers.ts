@@ -13,6 +13,12 @@ export function mcpHandlers(
 
   return {
     async mcpCatalog(query) {
+      if (query.discoverN8n !== undefined) {
+        const detectedN8nUrl = await service().discoverN8n(query.discoverN8n);
+
+        return {entries: [], registry: 'off' as const, detectedN8nUrl};
+      }
+
       return service().catalog(query);
     },
     async mcp(req) {
