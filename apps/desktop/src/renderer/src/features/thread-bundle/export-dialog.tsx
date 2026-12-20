@@ -1,4 +1,4 @@
-import type {ThreadExportSummary} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {ThreadExportSummary} from '@n8n-werk/protocol/host-api/thread-bundle';
 import {
   CheckIcon,
   CircleAlertIcon,

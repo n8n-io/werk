@@ -1,6 +1,6 @@
-import type {McpCatalogEntry} from '@n8n-loop/protocol';
-import type {ImportScan} from '@n8n-loop/protocol/host-api/imports';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {McpCatalogEntry} from '@n8n-werk/protocol';
+import type {ImportScan} from '@n8n-werk/protocol/host-api/imports';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';

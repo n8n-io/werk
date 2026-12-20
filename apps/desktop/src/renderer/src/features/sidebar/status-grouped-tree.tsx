@@ -3,7 +3,7 @@ import type {
   Project,
   ProjectIssues,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, type ReactNode, useContext, useMemo} from 'react';
 
 import {groupByStatus} from '@/features/issues/group-by-status';

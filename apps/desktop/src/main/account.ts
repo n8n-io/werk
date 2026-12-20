@@ -4,16 +4,16 @@ import {
   measureStorage as measureLocalStorage,
   openStorage,
   optimizeStorage as optimizeLocalStorage,
-} from '@n8n-loop/host/desktop';
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
-import {callRemoteHost} from '@n8n-loop/protocol/host-api/http-transport';
+} from '@n8n-werk/host/desktop';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import {callRemoteHost} from '@n8n-werk/protocol/host-api/http-transport';
 import type {
   AccountStatus,
   AccountSyncProgress,
   GhTokenSyncResult,
   StorageOptimizeResult,
   StorageUsage,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {
   base64url,

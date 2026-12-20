@@ -9,8 +9,8 @@ import {
   subagentLimits,
   type SubagentModelRequest,
   type ToolProvider,
-} from '@n8n-loop/core';
-import {mcpAppTool} from '@n8n-loop/mcp';
+} from '@n8n-werk/core';
+import {mcpAppTool} from '@n8n-werk/mcp';
 
 import type {AppContext} from '../app-context';
 import {boardToolProvider} from '../board/board-tool';
@@ -400,7 +400,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         queued: id => ctx.queue.list(id).filter(m => !m.steering),
         send: (id, message) => ctx.bots.deliver(id, message),
       }),
-      // A bot gets loop_bots (and loop_board when the board flag is on) directly; regular threads get them deferred in the loop namespace via appTools below.
+      // A bot gets werk_bots (and werk_board when the board flag is on) directly; regular threads get them deferred in the werk namespace via appTools below.
       ...(isBot ? [botSettings, ...(boardTool ? [boardTool] : [])] : []),
       ctx.userEdits.guidance(threadId),
       scratchpadTools({
@@ -483,8 +483,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }),
             threads: threadStarterHost(ctx, threadId),
             ...(!isBot && {
-              bots: botSettings.tools.loop_bots,
-              ...(boardTool && {board: boardTool.tools.loop_board}),
+              bots: botSettings.tools.werk_bots,
+              ...(boardTool && {board: boardTool.tools.werk_board}),
               ...(settings.featureFlag('mods') && {mods: modAppTool(ctx.mods)}),
             }),
             // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may

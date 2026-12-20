@@ -1,7 +1,7 @@
 import type {
   LinearStatus,
   ProjectIssues,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** A section of the Threads list grouped by issue status. */
 export interface StatusGroup {

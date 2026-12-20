@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 
 import type {DirEntry, FileStat} from '../types.ts';
 import {isDaytonaBoxStoppedError} from './daytona.ts';

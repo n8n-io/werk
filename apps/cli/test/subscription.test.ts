@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {ModelSummary, SettingsView} from '@n8n-loop/protocol';
+import type {ModelSummary, SettingsView} from '@n8n-werk/protocol';
 
 import {parseCliArgs} from '../src/args.ts';
 import {findModel} from '../src/commands/info.ts';

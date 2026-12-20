@@ -2,13 +2,13 @@ import {chmodSync, rmSync} from 'node:fs';
 import {createConnection, createServer, type Socket} from 'node:net';
 import {join} from 'node:path';
 
-import {RpcPeer, type RpcPort} from '@n8n-loop/protocol/host-api/port-rpc';
+import {RpcPeer, type RpcPort} from '@n8n-werk/protocol/host-api/port-rpc';
 import {
   decodeWire,
   encodeWire,
   HOST_API_VERSION,
   MIN_CLIENT_API_VERSION,
-} from '@n8n-loop/protocol/host-api/wire';
+} from '@n8n-werk/protocol/host-api/wire';
 
 import type {Host} from './create-host.ts';
 import type {HostClient} from './memory/memory-transport.ts';

@@ -3,13 +3,13 @@ import {mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {readFile, stat, writeFile} from 'node:fs/promises';
 import {basename, extname, join} from 'node:path';
 
-import type {AttachmentReader} from '@n8n-loop/core';
-import type {Attachment} from '@n8n-loop/protocol';
+import type {AttachmentReader} from '@n8n-werk/core';
+import type {Attachment} from '@n8n-werk/protocol';
 import {
   type AttachmentInput,
   MAX_ATTACHMENT_BYTES,
-} from '@n8n-loop/protocol/host-api/inputs';
-import {fileView} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/inputs';
+import {fileView} from '@n8n-werk/protocol/host-api/preview';
 
 import type {DesktopShell, ImageCodec} from '../env';
 

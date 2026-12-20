@@ -1,6 +1,6 @@
-import {appTool, type ToolProvider} from '@n8n-loop/core';
-import type {AppProposal} from '@n8n-loop/protocol';
-import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
+import {appTool, type ToolProvider} from '@n8n-werk/core';
+import type {AppProposal} from '@n8n-werk/protocol';
+import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
@@ -137,7 +137,7 @@ export function boardToolProvider(
 
   return {
     tools: {
-      loop_board: appTool({
+      werk_board: appTool({
         domain: 'board',
         description:
           'Inspect and manage threads on a workspace board (Prepare -> Build -> Proof -> Prepare PR). Use action "status" to see stages and active board threads; "send" to place this thread (or a new worktree thread with title) onto the board; "move" to advance a thread to another stage (gated stages pause for user approval); "send_back" to return a thread to an earlier stage with a reason; "remove" to take a thread off the board.',

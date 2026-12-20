@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {ImportedFrom} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import type {ThreadMeta, ThreadRunOptions} from './types';
 import type {WorkspaceRecords} from './workspace-records';

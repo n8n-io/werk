@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import {INLINE_CHARS} from '../../src/execution/tool-output.ts';

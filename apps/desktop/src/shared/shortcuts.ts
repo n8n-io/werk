@@ -1,5 +1,5 @@
 /**
- * Every keyboard shortcut in Loop, defined once. Main and the page match key presses against this table, and Settings →
+ * Every keyboard shortcut in n8n Werk, defined once. Main and the page match key presses against this table, and Settings →
  * Keyboard shortcuts lists it, so the page can't miss or misdescribe a shortcut.
  *
  * To add a shortcut:
@@ -15,7 +15,7 @@
  * Keyboard shortcuts shows what's taken.
  */
 
-import type {TabKeyAction} from '@n8n-loop/protocol/host-api/ipc';
+import type {TabKeyAction} from '@n8n-werk/protocol/host-api/ipc';
 
 export type ShortcutCategory =
   | 'navigation'
@@ -94,7 +94,7 @@ export interface ShortcutKeys {
 /** Which key sends a message from the composer: plain Enter, or Cmd/Ctrl+Enter. */
 export type SendKey = 'enter' | 'mod-enter';
 
-/** Where Loop runs and how it's set up, which some shortcuts' keys depend on. */
+/** Where n8n Werk runs and how it's set up, which some shortcuts' keys depend on. */
 export interface ShortcutContext {
   /** The desktop app (true) or the web build (false). */
   readonly local: boolean;
@@ -650,7 +650,7 @@ const SHORTCUT_DEFS = {
     category: 'voice',
     label: 'Wake & toggle voice',
     description:
-      'System-wide shortcut to focus Loop and toggle realtime voice control.',
+      'System-wide shortcut to focus n8n Werk and toggle realtime voice control.',
     icon: 'mic',
     keys: cmd(at('Space'), ['shift']),
     flag: 'voiceControl',
@@ -658,7 +658,7 @@ const SHORTCUT_DEFS = {
   'voice-toggle': {
     category: 'voice',
     label: 'Toggle voice control',
-    description: 'Start or stop realtime voice control inside Loop.',
+    description: 'Start or stop realtime voice control inside n8n Werk.',
     icon: 'mic',
     keys: {
       mac: [{mods: ['meta', 'shift'], optional: ['ctrl'], ...letter('v')}],
@@ -684,7 +684,7 @@ export const SHORTCUTS: Readonly<Record<ShortcutId, ShortcutDef>> =
 
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 
-/** A shortcut's keys where Loop runs, or null where it has none. */
+/** A shortcut's keys where n8n Werk runs, or null where it has none. */
 export function shortcutKeys(
   id: ShortcutId,
   {local = true, sendKey = 'enter'}: Partial<ShortcutContext> = {},

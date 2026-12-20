@@ -2,7 +2,7 @@ import {
   parseMcpToolName,
   shortCommand,
   toolCallSubject,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {useContext, useEffect, useRef, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';

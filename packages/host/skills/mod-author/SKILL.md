@@ -1,19 +1,19 @@
 ---
 name: mod-author
-description: Build, edit, reload, and debug n8n Loop mods (custom sidebar panels, icon-rail pages, status pills, thread badges/menus, Cmd+K commands, bot integrations, and automations). Use whenever the user asks to create, customize, or fix a Loop mod or custom UI panel/sidebar.
+description: Build, edit, reload, and debug n8n Werk mods (custom sidebar panels, icon-rail pages, status pills, thread badges/menus, Cmd+K commands, bot integrations, and automations). Use whenever the user asks to create, customize, or fix an n8n Werk mod or custom UI panel/sidebar.
 ---
 
-A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoint (plus optional HTML files for custom UI). No build step or `package.json` is needed — Loop strips TypeScript types and loads `host.ts` directly on Node.
+A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoint (plus optional HTML files for custom UI). No build step or `package.json` is needed — n8n Werk strips TypeScript types and loads `host.ts` directly on Node.
 
 ## Workflow (on-demand reload, no file watcher)
 
-1. Call `loop_mods` (in the tool catalog's `loop` namespace) with `action: "list"` first. This gives you the exact `userDir` path on this machine and lists existing mods, their ids, folders, statuses, and errors.
+1. Call `werk_mods` (in the tool catalog's `werk` namespace) with `action: "list"` first. This gives you the exact `userDir` path on this machine and lists existing mods, their ids, folders, statuses, and errors.
 2. Create or edit files in:
    - **User mod** (personal, active across all workspaces): `<userDir>/<id>/`
-   - **Workspace mod** (shared in a repo): `<workspace>/.n8n-loop/mods/<id>/` (stays in `needs-review` until the user approves it in Settings → Mods).
-3. Call `loop_mods` with `action: "reload"` (and optional `id`) right after writing or editing files. Loop rescans disk, hot-reloads changed or previously errored mods, and returns the live status, registered UI slots, and any load/runtime error.
-4. If the mod is `disabled`, call `loop_mods` with `action: "enable"` and `id` (for user mods; workspace mods require user approval in Settings → Mods).
-5. Smoke-test any RPC handler with `loop_mods` `action: "rpc"` (`id`, `method`, `payload`). If reload or RPC reports an error, fix the file and reload again in the same turn.
+   - **Workspace mod** (shared in a repo): `<workspace>/.n8n-werk/mods/<id>/` (legacy `.n8n-loop/mods/<id>/` is also scanned; stays in `needs-review` until the user approves it in Settings → Mods).
+3. Call `werk_mods` with `action: "reload"` (and optional `id`) right after writing or editing files. n8n Werk rescans disk, hot-reloads changed or previously errored mods, and returns the live status, registered UI slots, and any load/runtime error.
+4. If the mod is `disabled`, call `werk_mods` with `action: "enable"` and `id` (for user mods; workspace mods require user approval in Settings → Mods).
+5. Smoke-test any RPC handler with `werk_mods` `action: "rpc"` (`id`, `method`, `payload`). If reload or RPC reports an error, fix the file and reload again in the same turn.
 
 ## Manifest (`mod.json`)
 
@@ -52,7 +52,7 @@ export default {
     const saved = ctx.storage.get('count') ?? 0;
     ctx.storage.set('count', saved);
 
-    // RPC methods callable from ViewSpec buttons, sandboxed HTML, or loop_mods
+    // RPC methods callable from ViewSpec buttons, sandboxed HTML, or werk_mods
     ctx.rpc.handle('ping', async payload => {
       ctx.emit('updated', {at: Date.now()});
       return {ok: true, payload};
@@ -120,7 +120,7 @@ export default {
 - `ctx.storage`: `get(key)`, `set(key, val)`, `delete(key)`, `all()`
 - `ctx.secrets`: `get(key)`, `has(key)`
 - `ctx.rpc.handle(method, fn)`: register an RPC handler
-- `ctx.emit(event, data?)`: push a live update to mounted UI slots (automatically re-renders declarative `render()` panels and delivers to `window.n8nLoopMod.onEvent` in HTML slots)
+- `ctx.emit(event, data?)`: push a live update to mounted UI slots (automatically re-renders declarative `render()` panels and delivers to `window.n8nWerkMod.onEvent` in HTML slots)
 - `ctx.ui`:
   - `registerPanel({id, title, icon?, badge?, order?, when?, render? | htmlFile? | renderHtml?})`
   - `registerRailPage({id, title, icon?, badge?, order?, render? | htmlFile? | renderHtml?})`
@@ -136,16 +136,16 @@ export default {
 
 ## Choosing between ViewSpec and sandboxed HTML
 
-- **Prefer declarative `render(context)` (ViewSpec)** for compact status panels, KPIs, lists, and action buttons — it matches Loop's native chrome automatically. Buttons invoke mod RPC via element-level `on: {press: {action: 'rpc', params: {method: '...', payload: ...}}}`.
+- **Prefer declarative `render(context)` (ViewSpec)** for compact status panels, KPIs, lists, and action buttons — it matches n8n Werk's native chrome automatically. Buttons invoke mod RPC via element-level `on: {press: {action: 'rpc', params: {method: '...', payload: ...}}}`.
 - **Use `htmlFile: 'panel.html'` or `renderHtml(context)`** when you need custom layouts, dense multi-pane dashboards (like a tmux-style sidebar or interactive controls), or live streaming updates without full re-renders.
-  - Loop injects `window.n8nLoopMod` with:
-    - `window.n8nLoopMod.context` (`{projectId, threadId, workspacePath, branch}`)
-    - `await window.n8nLoopMod.rpc(method, payload)`
-    - `window.n8nLoopMod.onEvent((event, data) => { ... })`
-  - Style using Loop's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-ink`, `--color-muted`, `--color-muted-ink`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-primary`, `--color-on-primary`, `--color-accent`, `--color-accent-ink`, `--color-success-ink`, `--color-success-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
+  - n8n Werk injects `window.n8nWerkMod` (with `window.n8nLoopMod` kept as a legacy alias) with:
+    - `window.n8nWerkMod.context` (`{projectId, threadId, workspacePath, branch}`)
+    - `await window.n8nWerkMod.rpc(method, payload)`
+    - `window.n8nWerkMod.onEvent((event, data) => { ... })`
+  - Style using n8n Werk's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-ink`, `--color-muted`, `--color-muted-ink`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-primary`, `--color-on-primary`, `--color-accent`, `--color-accent-ink`, `--color-success-ink`, `--color-success-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
 
 ## Good practices
 
 - Keep `host.ts` resilient: wrap shell/CLI calls in `try/catch` with timeouts so a missing binary shows a clear status message instead of throwing (mods auto-disable after 3 unhandled runtime errors).
 - When running local CLIs (e.g. `rig`, `git`, `docker`), prefer `execFile` over `exec` with shell interpolation.
-- After editing a mod, always call `loop_mods` `action: "reload"` and verify `status === "active"` before reporting back to the user.
+- After editing a mod, always call `werk_mods` `action: "reload"` and verify `status === "active"` before reporting back to the user.

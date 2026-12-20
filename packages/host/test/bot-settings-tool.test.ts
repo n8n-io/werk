@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {AppProposal, CoreEvent} from '@n8n-loop/protocol';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import type {AppProposal, CoreEvent} from '@n8n-werk/protocol';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import {
   botSettingsTools,
@@ -66,7 +66,7 @@ function world(self?: StoredBot, intent?: object, now?: () => number) {
     ...(now && {now}),
   };
 
-  const tool = botSettingsTools(deps).tools.loop_bots!;
+  const tool = botSettingsTools(deps).tools.werk_bots!;
   const ctx = {signal: new AbortController().signal} as never;
 
   const approval = async (input: object) => tool.policy.approval?.(input, ctx);
@@ -457,7 +457,7 @@ test('a bot can mute and unmute its own notifications', async () => {
   assert.equal(unmuted.action.proposal.input.muted, undefined);
 });
 
-test('loop_bots supports one-off routines by date/time or inMinutes and rejects past times', async () => {
+test('werk_bots supports one-off routines by date/time or inMinutes and rejects past times', async () => {
   const clock = new Date(2026, 2, 10, 14, 10, 30).getTime();
   const w = world(
     bot('a', 'Bro Bot', {policy: 'auto'}),

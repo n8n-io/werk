@@ -1,14 +1,14 @@
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import {
   BUNDLE_FORMAT,
   BundleManifest,
   BundleRuntime,
   type ImportedFrom,
   type ThreadImportPreview,
-} from '@n8n-loop/protocol/host-api/thread-bundle';
+} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import {ensurePagesIgnored, threadPagesRoot} from '../canvas/preview-files';
 import type {SettingsStore} from '../stores/settings-store';

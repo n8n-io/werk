@@ -1,4 +1,4 @@
-import type {CoreEventInput} from '@n8n-loop/protocol';
+import type {CoreEventInput} from '@n8n-werk/protocol';
 import type {LanguageModel, ModelMessage} from 'ai';
 
 import type {Sandbox} from '../../execution/sandbox.ts';

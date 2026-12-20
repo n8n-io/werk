@@ -1,13 +1,13 @@
 import {
   type BoardStage,
   projectBoardStages,
-} from '@n8n-loop/protocol/host-api/board';
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/board';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {
   Project,
   ThreadSummary,
   Worktree,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -1072,7 +1072,7 @@ function StageDrawer({
           </label>
           <p className="text-[11px] text-muted-soft">
             Sent to the thread when it enters {stage.name}. The agent decides
-            when it is done and calls loop_board.
+            when it is done and calls werk_board.
           </p>
           <textarea
             id="board-stage-prompt"

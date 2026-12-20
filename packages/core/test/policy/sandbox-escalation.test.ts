@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {ApprovalPolicy, PermissionRule} from '@n8n-loop/protocol';
-import {LocalSandbox, type Sandbox} from '@n8n-loop/sandbox';
+import type {ApprovalPolicy, PermissionRule} from '@n8n-werk/protocol';
+import {LocalSandbox, type Sandbox} from '@n8n-werk/sandbox';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import {ApprovalFlow} from '../../src/control/policy/approval-flow.ts';

@@ -2,7 +2,7 @@ import type {
   LinearIssue,
   LinearStatus,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** The issue a worktree shows: its oldest thread's that has one, or null when none of them is linked. */
 export function worktreeIssueId(

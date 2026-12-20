@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import type {Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   applyWorkspaceDelta,
   diffWorkspace,
@@ -8,7 +8,7 @@ import {
   type WorkspaceCursor,
   type WorkspaceDelta,
   type WorkspaceUpdate,
-} from '@n8n-loop/protocol/host-api/workspace-delta';
+} from '@n8n-werk/protocol/host-api/workspace-delta';
 
 /** How many changes are kept for windows that fell behind; one further back gets the whole workspace. */
 const KEPT = 200;

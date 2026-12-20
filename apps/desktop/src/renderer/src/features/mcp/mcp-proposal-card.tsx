@@ -6,7 +6,7 @@ import {
   type McpServerConfig,
   type McpView,
   mcpSecretRefs,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {CircleAlertIcon} from 'lucide-react';
 import {useContext, useEffect, useRef, useState} from 'react';
 
@@ -347,7 +347,7 @@ function PendingSave({
 
         {info?.source === 'registry' && (
           <p className="type-caption text-muted-ink">
-            From the public MCP registry; n8n Loop hasn't checked it. Add it
+            From the public MCP registry; n8n Werk hasn't checked it. Add it
             only if you trust who published it.
           </p>
         )}
@@ -383,7 +383,7 @@ function PendingSave({
               {asks.length === 1
                 ? 'an environment variable'
                 : 'environment variables'}{' '}
-              for n8n Loop first.
+              for n8n Werk first.
             </p>
           ))}
 
@@ -714,7 +714,7 @@ function PendingSignIn({
         {!view.canSaveSecrets && server?.missingSecrets?.length ? (
           <p className="type-caption text-muted-ink">
             Set {server.missingSecrets.join(', ')} as environment variables for
-            n8n Loop first.
+            n8n Werk first.
           </p>
         ) : null}
         {error && (

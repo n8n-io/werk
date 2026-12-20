@@ -1,4 +1,4 @@
-import {cpSync, existsSync, mkdirSync, renameSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
@@ -20,8 +20,8 @@ import {
   type TerminalHandlers,
   subscribeBatched,
   threadAttachmentsDir,
-} from '@n8n-loop/host/desktop';
-import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
+} from '@n8n-werk/host/desktop';
+import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
 import {app, BrowserWindow, dialog, ipcMain, powerMonitor} from 'electron';
 
 import {
@@ -62,41 +62,51 @@ import {readTerminalAppearanceCatalog} from './terminal-appearance';
 import {TerminalConfigStore} from './terminal-config';
 import {Terminals} from './terminals';
 import {Updater} from './updater';
+import {
+  needsWorktreeRepair,
+  repairMigratedWorktrees,
+  resolveAndMigrateUserData,
+} from './user-data-migration';
 import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, MainWindow} from './window';
 
 mark('main-loaded');
 
-// The data folder is "n8n Loop"; the one from when the app was called Rokura moves there once, so threads and
-// settings carry over. If the move fails (say the folder is in use), the old folder keeps being used.
-// An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins, so a test copy never touches real data.
+// The data folder is "n8n Werk"; an existing "n8n Loop" (or legacy "Rokura") folder moves there once, leaving a
+// backward symlink for "n8n Loop" and repairing git worktree back-pointers. If the move fails (say the folder is in
+// use), the old folder keeps being used. An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins.
 /** The old folder, when it's still there next to the new one: it was never moved, so the host takes in its memory. */
 let leftBehind: string | undefined;
 
-if (!app.commandLine.hasSwitch('user-data-dir')) {
-  const appData = app.getPath('appData');
-  const dataDir = join(appData, 'n8n Loop');
-  const legacyDir = join(appData, 'Rokura');
-  let dir = dataDir;
-
-  if (!existsSync(dataDir) && existsSync(legacyDir)) {
-    try {
-      renameSync(legacyDir, dataDir);
-    } catch {
-      dir = legacyDir;
-    }
-  }
-
-  app.setPath('userData', dir);
-  if (dir === dataDir && existsSync(legacyDir)) leftBehind = legacyDir;
+if (!DevData.enabled && !app.commandLine.hasSwitch('user-data-dir')) {
+  const resolved = resolveAndMigrateUserData(app.getPath('appData'));
+  app.setPath('userData', resolved.dir);
+  leftBehind = resolved.leftBehind;
 }
 
-// The dev build has its own data folder ("n8n Loop Dev"), or the saved or fresh one last picked from the DEV pill; the
-// stable app's folder only after a manual takeover from there. A test's --user-data-dir is used as given.
+// The dev build has its own data folder ("n8n Werk Dev", or existing "n8n Loop Dev" so its Postgres schema hash and
+// saved dev profiles stay reachable), or the saved or fresh one last picked from the DEV pill; the stable app's folder
+// only after a manual takeover from there. A test's --user-data-dir is used as given.
+const appDataDir = app.getPath('appData');
+const werkDevDir = `${app.getPath('userData')} Dev`;
+const legacyDevDir = join(appDataDir, 'n8n Loop Dev');
+const useLegacyDevDir = !existsSync(werkDevDir) && existsSync(legacyDevDir);
+const werkDevProfilesDir = `${app.getPath('userData')} Dev Profiles`;
+const legacyDevProfilesDir = join(appDataDir, 'n8n Loop Dev Profiles');
+const devProfilesDir =
+  useLegacyDevDir ||
+  (!existsSync(werkDevProfilesDir) && existsSync(legacyDevProfilesDir))
+    ? legacyDevProfilesDir
+    : werkDevProfilesDir;
+
 const devData = new DevData(
   app.commandLine.hasSwitch('user-data-dir')
     ? app.getPath('userData')
-    : `${app.getPath('userData')} Dev`,
+    : useLegacyDevDir
+      ? legacyDevDir
+      : werkDevDir,
+  app.getPath('userData'),
+  devProfilesDir,
 );
 
 if (DevData.enabled) devData.apply();
@@ -109,19 +119,32 @@ if (
 )
   app.exit(0);
 
-// The dev build keeps its own user-wide folder (`~/.n8n-loop-dev`: mcp.json, the sign-in file, themes), so adding or
-// changing MCP servers in dev never touches the stable app's `~/.n8n-loop/mcp.json`. It starts with no servers; the
-// first launch copies only the themes. An explicit N8N_LOOP_HOME (tests, loopctl) wins.
-if (DevData.enabled && !process.env.N8N_LOOP_HOME && !process.env.ROKURA_HOME) {
-  const devHome = join(homedir(), '.n8n-loop-dev');
+// The dev build keeps its own user-wide folder (`~/.n8n-werk-dev`: mcp.json, the sign-in file, themes), so adding or
+// changing MCP servers in dev never touches the stable app's `~/.n8n-werk/mcp.json`. It starts with no servers; the
+// first launch copies only the themes. An explicit N8N_WERK_HOME / N8N_LOOP_HOME (tests, werkctl) wins.
+if (
+  DevData.enabled &&
+  !process.env.N8N_WERK_HOME &&
+  !process.env.N8N_LOOP_HOME &&
+  !process.env.ROKURA_HOME
+) {
+  const werkDevHome = join(homedir(), '.n8n-werk-dev');
+  const loopDevHome = join(homedir(), '.n8n-loop-dev');
+  const devHome =
+    !existsSync(werkDevHome) && existsSync(loopDevHome)
+      ? loopDevHome
+      : werkDevHome;
 
   if (!existsSync(devHome)) {
     mkdirSync(devHome, {recursive: true});
-    const themes = join(homedir(), APP_DATA_DIR, 'themes');
+    const werkThemes = join(homedir(), APP_DATA_DIR, 'themes');
+    const loopThemes = join(homedir(), LEGACY_APP_DATA_DIR, 'themes');
+    const themes = existsSync(werkThemes) ? werkThemes : loopThemes;
     if (existsSync(themes))
       cpSync(themes, join(devHome, 'themes'), {recursive: true});
   }
 
+  process.env.N8N_WERK_HOME = devHome;
   process.env.N8N_LOOP_HOME = devHome;
 }
 
@@ -440,7 +463,7 @@ async function holdDataFolder(): Promise<boolean> {
 
   dialog.showMessageBoxSync({
     type: 'warning',
-    message: 'n8n Loop is already open.',
+    message: 'n8n Werk is already open.',
     detail: `Another copy of the app (process ${got.heldBy}) is using ${dir}. Quit it first, or use that one.`,
   });
 
@@ -457,6 +480,7 @@ function ensureInApplicationsFolder(): boolean {
   if (
     process.platform !== 'darwin' ||
     !app.isPackaged ||
+    process.env.WERK_UPDATE_FEED ||
     process.env.LOOP_UPDATE_FEED ||
     app.commandLine.hasSwitch('user-data-dir') ||
     app.isInApplicationsFolder()
@@ -469,9 +493,9 @@ function ensureInApplicationsFolder(): boolean {
     buttons: ['Move to Applications', 'Keep here'],
     defaultId: 0,
     cancelId: 1,
-    message: 'Move n8n Loop to Applications?',
+    message: 'Move n8n Werk to Applications?',
     detail:
-      'Running n8n Loop from Applications enables automatic updates and avoids macOS permission prompts.',
+      'Running n8n Werk from Applications enables automatic updates and avoids macOS permission prompts.',
   });
 
   if (choice === 0) {
@@ -490,9 +514,17 @@ app.whenReady().then(async () => {
   mark('electron-ready');
   if (!ensureInApplicationsFolder()) return;
   if (!(await holdDataFolder())) return;
+
+  if (needsWorktreeRepair(app.getPath('userData'))) {
+    void repairMigratedWorktrees(app.getPath('userData'));
+  }
+
   // electron-builder declares the scheme in the macOS bundle and Linux desktop entry. NSIS needs this at runtime.
-  if (app.isPackaged && process.platform === 'win32')
+  if (app.isPackaged && process.platform === 'win32') {
+    app.setAsDefaultProtocolClient('werk');
     app.setAsDefaultProtocolClient('loop');
+  }
+
   if (process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);
 

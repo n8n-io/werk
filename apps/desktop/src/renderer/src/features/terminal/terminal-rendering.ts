@@ -122,7 +122,15 @@ export function installTerminalRendering(
     dispose() {
       disposed = true;
       fonts?.removeEventListener('loadingdone', refresh);
-      // Terminal.dispose() also disposes the active add-ons.
+      // Dispose add-ons before Terminal.dispose(): xterm disposes _core before _addonManager,
+      // so LigaturesAddon.dispose() would otherwise call deregisterCharacterJoiner() -> refresh()
+      // after RenderService is already disposed and queue a rAF on an undefined renderer.
+      webgl?.dispose();
+      webgl = undefined;
+      ligatures?.dispose();
+      ligatures = undefined;
+      images?.dispose();
+      images = undefined;
     },
   };
 }

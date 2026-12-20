@@ -4,9 +4,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {Workspace} from '@n8n-loop/protocol/host-api/types';
-import type {WorkspaceUpdate} from '@n8n-loop/protocol/host-api/workspace-delta';
-import {WorkspaceMirror} from '@n8n-loop/protocol/host-api/workspace-delta';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {WorkspaceUpdate} from '@n8n-werk/protocol/host-api/workspace-delta';
+import {WorkspaceMirror} from '@n8n-werk/protocol/host-api/workspace-delta';
 
 import {connectInMemory, createHost} from '../src/index.ts';
 import {WorkspaceFeed} from '../src/workspace-feed.ts';

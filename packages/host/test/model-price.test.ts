@@ -12,7 +12,7 @@ import {
   type ModelConfig,
   setUsageMeter,
   snapshotCatalog,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {simulateReadableStream, streamText, wrapLanguageModel} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 

@@ -1,8 +1,8 @@
-import type {StepUsage} from '@n8n-loop/protocol';
+import type {StepUsage} from '@n8n-werk/protocol';
 import type {
   AgentTranscript,
   ModelPricing,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {BotIcon, ChevronRightIcon, SquareIcon} from 'lucide-react';
 import {type ReactNode, useContext, useEffect, useMemo, useState} from 'react';
 

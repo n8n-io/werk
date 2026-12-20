@@ -19,8 +19,8 @@ import {
   type SkillRevision,
   type SkillRun,
   type SkillWriteMeta,
-} from '@n8n-loop/core';
-import {type MemoryScope, memoryScopeKey} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import {type MemoryScope, memoryScopeKey} from '@n8n-werk/protocol';
 
 import {findSecrets} from '../secret-scan';
 import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';

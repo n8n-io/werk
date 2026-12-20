@@ -1,7 +1,7 @@
 import type {
   CredentialSummary,
   ModelSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {EffortIcon, KeyIcon, XIcon} from '@/components/icons';
 import {SettingsSelect} from '@/components/settings-select';

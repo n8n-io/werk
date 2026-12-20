@@ -1,5 +1,5 @@
-import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
-import type {Source, SourceKind} from '@n8n-loop/protocol/host-api/types';
+import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
+import type {Source, SourceKind} from '@n8n-werk/protocol/host-api/types';
 
 import {local} from '@/lib/host';
 

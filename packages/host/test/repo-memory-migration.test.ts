@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryScope} from '@n8n-werk/protocol';
 
 import {moveRepoMemoryToProjects} from '../src/memory/repo-memory-migration.ts';
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';

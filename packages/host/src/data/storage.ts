@@ -65,14 +65,14 @@ export interface Storage {
    */
   memories?(
     knownSecrets?: () => Iterable<string>,
-  ): import('@n8n-loop/protocol').MemoryStore & {
+  ): import('@n8n-werk/protocol').MemoryStore & {
     adopt?(
-      entries: readonly import('@n8n-loop/protocol').MemoryEntry[],
+      entries: readonly import('@n8n-werk/protocol').MemoryEntry[],
       reason: string,
-    ): Promise<import('@n8n-loop/protocol').MemoryEntry[]>;
+    ): Promise<import('@n8n-werk/protocol').MemoryEntry[]>;
     rescope?(
-      from: import('@n8n-loop/protocol').MemoryScope,
-      to: import('@n8n-loop/protocol').MemoryScope,
+      from: import('@n8n-werk/protocol').MemoryScope,
+      to: import('@n8n-werk/protocol').MemoryScope,
       reason: string,
     ): Promise<number>;
     ensureMigrated?(): Promise<void>;

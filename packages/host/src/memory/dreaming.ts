@@ -3,14 +3,14 @@ import {
   type LearnedSkills,
   type MemoryModel,
   skillPass,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   type MemoryEntry,
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
-} from '@n8n-loop/protocol';
-import type {StepUsage} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
+import type {StepUsage} from '@n8n-werk/protocol';
 
 import {documentStorage} from '../data/file-documents';
 import {JsonDoc} from '../data/json-doc';

@@ -1,7 +1,7 @@
 import type {
   KeepAwakeMode,
   KeepAwakeState,
-} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/protocol/host-api/ipc';
 import {ActivityIcon, MoonIcon, SunIcon} from 'lucide-react';
 import {createElement, type ReactElement, useSyncExternalStore} from 'react';
 

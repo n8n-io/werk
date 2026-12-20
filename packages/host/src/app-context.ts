@@ -10,7 +10,7 @@ import {
   snapshotCatalog,
   suggestNextPrompt,
   withUsage,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   DocumentMcpConfig,
   emptyMcpRuntime,
@@ -22,16 +22,16 @@ import {
   type McpRuntime,
   McpService,
   parseMcpFile,
-} from '@n8n-loop/mcp';
-import type {MemoryStore} from '@n8n-loop/protocol';
-import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
+} from '@n8n-werk/mcp';
+import type {MemoryStore} from '@n8n-werk/protocol';
+import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   ModelPricing,
   Placement,
   SessionInfo,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
-import {noopTelemetry, type TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/protocol/host-api/types';
+import {noopTelemetry, type TelemetryClient} from '@n8n-werk/telemetry';
 
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
@@ -215,7 +215,7 @@ export class AppContext {
     this.bots.onTrigger(event),
   );
 
-  /** n8n Loop's own happenings, fed as they happen, for bots' triggers. */
+  /** n8n Werk's own happenings, fed as they happen, for bots' triggers. */
   readonly loopEvents: LoopTriggerSource;
   /** Watches local project git repositories for new commits when any bot has a `git.committed` trigger. */
   readonly commitWatch: GitCommitWatcher;
@@ -463,7 +463,7 @@ export class AppContext {
           void this.scripts.runHooksForTrigger(
             effectivePlace,
             'thread:archive',
-            {LOOP_THREAD_ID: id},
+            {WERK_THREAD_ID: id, LOOP_THREAD_ID: id},
           );
         }
       }
@@ -537,10 +537,16 @@ export class AppContext {
             },
             'git:commit',
             {
+              WERK_COMMIT_HASH: info.hash,
+              WERK_COMMIT_BRANCH: info.branch,
+              WERK_COMMIT_SUBJECT: info.subject,
               LOOP_COMMIT_HASH: info.hash,
               LOOP_COMMIT_BRANCH: info.branch,
               LOOP_COMMIT_SUBJECT: info.subject,
-              ...(threadId && {LOOP_THREAD_ID: threadId}),
+              ...(threadId && {
+                WERK_THREAD_ID: threadId,
+                LOOP_THREAD_ID: threadId,
+              }),
             },
           );
         }
@@ -885,11 +891,13 @@ export class AppContext {
 
             if (turns <= 1) {
               void this.scripts.runHooksForTrigger(place, 'thread:create', {
+                WERK_THREAD_ID: threadId,
                 LOOP_THREAD_ID: threadId,
               });
             }
 
             void this.scripts.runHooksForTrigger(place, 'agent:start', {
+              WERK_THREAD_ID: threadId,
               LOOP_THREAD_ID: threadId,
             });
           }
@@ -941,7 +949,7 @@ export class AppContext {
               placement: 'local',
             },
             'agent:finished',
-            {LOOP_THREAD_ID: threadId},
+            {WERK_THREAD_ID: threadId, LOOP_THREAD_ID: threadId},
           );
         }
       },

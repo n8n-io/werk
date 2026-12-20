@@ -1,4 +1,4 @@
-import type {McpServerConfig, McpServerStatus} from '@n8n-loop/protocol';
+import type {McpServerConfig, McpServerStatus} from '@n8n-werk/protocol';
 import {
   EllipsisIcon,
   GlobeIcon,

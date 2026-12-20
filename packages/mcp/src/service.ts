@@ -5,7 +5,7 @@ import type {
   RemoteSkillSource,
   ToolNamespace,
   ToolProvider,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import type {
   McpCatalog,
   McpCatalogEntry,
@@ -14,8 +14,8 @@ import type {
   McpServerConfig,
   McpServerStatus,
   McpView,
-} from '@n8n-loop/protocol';
-import {APP_TOOLS, mcpToolName} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
+import {APP_TOOLS, mcpToolName} from '@n8n-werk/protocol';
 
 import {
   CURATED,
@@ -93,7 +93,7 @@ export interface McpServiceOptions {
   auth?: AuthStore;
   /** Where OAuth sign-in callbacks return; a local loopback server on 127.0.0.1 when absent. */
   oauthCallback?: OAuthCallback;
-  /** Server-side OAuth token-exchange broker URL; defaults to n8n Loop's cloud broker, or `null` to disable. */
+  /** Server-side OAuth token-exchange broker URL; defaults to n8n Werk's cloud broker, or `null` to disable. */
   oauthBrokerUrl?: string | null;
   /**
    * Whether to allow local stdio (`command`) MCP servers and fall back to `process.env` for `${NAME}` secrets.
@@ -564,17 +564,17 @@ export class McpService {
           return [];
         case 'error':
           return [
-            `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). When the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "status" and name "${s.name}" to show a card to fix it.`,
+            `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). When the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "status" and name "${s.name}" to show a card to fix it.`,
           ];
         case 'authorizing':
           return [
-            `- ${s.name}: the user is signing in in their browser; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to wait for it to connect`,
+            `- ${s.name}: the user is signing in in their browser; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${s.name}" to wait for it to connect`,
           ];
         case 'needs-auth':
           return [
             s.signedIn
-              ? `- ${s.name}: its sign-in expired; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`
-              : `- ${s.name}: needs sign-in; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`,
+              ? `- ${s.name}: its sign-in expired; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`
+              : `- ${s.name}: needs sign-in; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`,
           ];
         case 'idle':
           return [
@@ -619,7 +619,7 @@ export class McpService {
   }
 
   /**
-   * Signs in to a server with OAuth: registers n8n Loop with it if needed, opens the sign-in page, waits
+   * Signs in to a server with OAuth: registers n8n Werk with it if needed, opens the sign-in page, waits
    * for the browser to come back to a local callback, saves the tokens and reconnects.
    */
   async signIn(name: string): Promise<void> {
@@ -869,7 +869,7 @@ export class McpService {
           server,
           key,
           blocked: {
-            error: `The saved ${unreadable.map(m => `\${${m}}`).join(', ')} couldn't be decrypted on this computer, perhaps because another build of n8n Loop saved it. Save it again.`,
+            error: `The saved ${unreadable.map(m => `\${${m}}`).join(', ')} couldn't be decrypted on this computer, perhaps because another build of n8n Werk saved it. Save it again.`,
             missingSecrets: unreadable,
           },
         };

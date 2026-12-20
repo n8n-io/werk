@@ -16,7 +16,7 @@ import {
   isOutsideSource,
   memoryScopeKey,
   systemName,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {NoteSource} from '../../../intelligence/context/notes.ts';

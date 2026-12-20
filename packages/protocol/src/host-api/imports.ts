@@ -1,6 +1,6 @@
 import {z} from 'zod';
 
-/** The other coding agents n8n Loop can bring a setup over from. */
+/** The other coding agents n8n Werk can bring a setup over from. */
 export const ImportAppId = z.enum([
   'claude-code',
   'codex',
@@ -24,12 +24,12 @@ export interface ImportItem {
   from: ImportAppId[];
   /** A folder, for projects. */
   path?: string;
-  /** n8n Loop already has it: listed so the user sees it was found, never imported again. */
+  /** n8n Werk already has it: listed so the user sees it was found, never imported again. */
   existing?: true;
 }
 
 /**
- * What the other agents on this computer have. Anything already in n8n Loop (a server of the same name, a folder that
+ * What the other agents on this computer have. Anything already in n8n Werk (a server of the same name, a folder that
  * is already a project, a skill of the same name) is marked `existing`. Secrets are never part of it.
  */
 export interface ImportScan {

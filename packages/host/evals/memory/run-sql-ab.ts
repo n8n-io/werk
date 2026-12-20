@@ -4,7 +4,7 @@
  * Seeds the Core Experience Extreme corpus (4,617 threads, ~29.6k messages, ~9.23M tokens,
  * 80 topic-targeted flood distractors, 4-step reversal chains, 350-turn mega-thread, and
  * cross-ACL private/staff threads) into isolated embedded Postgres, then runs the real
- * `@n8n-loop/core` `Session` under two arms on the same cases:
+ * `@n8n-werk/core` `Session` under two arms on the same cases:
  *
  *   Arm A (`fixed`):  `memory(action: "search" | "open")` + `read_history(thread_id, turn)`
  *   Arm B (`sql`):    `query_memory` ONLY (no `memory`, no `read_history`)
@@ -13,10 +13,10 @@
  * (and optional LLM rubric judge).
  *
  * Usage:
- *   pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts
- *   pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts --arms sql,fixed --concurrency 4 --save /tmp/sql-ab.json
+ *   pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts
+ *   pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts --arms sql,fixed --concurrency 4 --save /tmp/sql-ab.json
  */
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
@@ -28,9 +28,9 @@ import {
   scriptModeProvider,
   Session,
   type ThreadHistoryReader,
-} from '@n8n-loop/core';
-import type {ApprovalPolicy, CoreEvent, MemoryScope} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/core';
+import type {ApprovalPolicy, CoreEvent, MemoryScope} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {openStorage} from '../../src/data/pg/open-storage';
 import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
@@ -281,12 +281,14 @@ function parseFlag(argv: string[], name: string): string | undefined {
 
 function defaultAppDataDir(): string {
   const home = homedir();
+  const base =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Application Support')
+      : join(home, '.config');
 
-  if (process.platform === 'darwin') {
-    return join(home, 'Library', 'Application Support', 'n8n Loop');
-  }
+  const werk = join(base, 'n8n Werk');
 
-  return join(home, '.config', 'n8n Loop');
+  return existsSync(werk) ? werk : join(base, 'n8n Loop');
 }
 
 function makeFakeStore(threads: readonly SeedThread[]): WorkspaceStore {

@@ -1,5 +1,5 @@
-import {latestObservation} from '@n8n-loop/core';
-import type {MemoryLearned} from '@n8n-loop/protocol';
+import {latestObservation} from '@n8n-werk/core';
+import type {MemoryLearned} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

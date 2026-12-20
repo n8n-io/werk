@@ -2,8 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {mkdir, rename, rm, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 
-import type {HostClient} from '@n8n-loop/host';
-import type {UsageRecord} from '@n8n-loop/protocol';
+import type {HostClient} from '@n8n-werk/host';
+import type {UsageRecord} from '@n8n-werk/protocol';
 
 import type {CliOptions} from './args.ts';
 import type {CliResult} from './output.ts';

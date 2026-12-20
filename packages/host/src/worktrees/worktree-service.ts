@@ -11,7 +11,7 @@ import type {
   WorktreeRepo,
   WorktreeResult,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {type Handlers, ProjectNotFoundError} from '../dispatcher';
@@ -504,7 +504,7 @@ export function worktreeService(ctx: AppContext) {
     if (w.adopted)
       ctx.scripts.stopPlace({projectId, worktreeId, placement: 'local'});
 
-    // One added from disk isn't n8n Loop's to delete: it only leaves the sidebar, its folder and branch stay.
+    // One added from disk isn't n8n Werk's to delete: it only leaves the sidebar, its folder and branch stay.
     const removed = w.adopted
       ? {warnings: [], conflicts: []}
       : await wt.removeWorktrees(
@@ -746,9 +746,22 @@ export function worktreeService(ctx: AppContext) {
         ]),
     );
 
+    const worktreesByPath = new Map<string, StoredWorktree>();
+
+    await Promise.all(
+      (p.worktrees ?? []).flatMap(w =>
+        w.repos.map(async r => {
+          if (!r.path) return;
+          worktreesByPath.set(r.path, w);
+          const real = await m.g.host.realpath(r.path).catch(() => r.path);
+          worktreesByPath.set(real, w);
+        }),
+      ),
+    );
+
     for (const c of checkouts.slice(1)) {
       if (!c.branch) continue;
-      const ours = p.worktrees?.find(w => w.repos.some(r => r.path === c.path));
+      const ours = worktreesByPath.get(c.path);
 
       held.set(c.branch, ours ? nameOf(ours) : basename(c.path));
     }
@@ -934,7 +947,7 @@ export function worktreeService(ctx: AppContext) {
   }
 
   /**
-   * A worktree made outside n8n Loop, as one to track: the checkout git lists at `path`, on the branch it has. Not the
+   * A worktree made outside n8n Werk, as one to track: the checkout git lists at `path`, on the branch it has. Not the
    * main checkout, which is Local, and not one the sidebar has already.
    */
   async function adoptCheckout(
@@ -1063,7 +1076,7 @@ export function worktreeService(ctx: AppContext) {
 
         ctx.activate(projectId, null, id, placement);
 
-        // Its setup is whoever made it's business: the hooks are for worktrees n8n Loop makes.
+        // Its setup is whoever made it's business: the hooks are for worktrees n8n Werk makes.
         if (placement === 'local' && !input.adopt) {
           void ctx.scripts.runHooksForTrigger(
             {projectId, worktreeId: id, placement: 'local'},
@@ -1155,7 +1168,7 @@ export function worktreeService(ctx: AppContext) {
     );
 
   /**
-   * Deletes worktrees made outside n8n Loop, folder and all, and their branches when merged. Only ones still outside
+   * Deletes worktrees made outside n8n Werk, folder and all, and their branches when merged. Only ones still outside
    * the sidebar qualify, so a path from the renderer can never reach the main checkout or one of ours; one with
    * uncommitted changes is kept and says so.
    */
@@ -1181,7 +1194,7 @@ export function worktreeService(ctx: AppContext) {
 
           if (!branch) {
             warnings.push(
-              `${basename(path)}: It isn't a worktree outside n8n Loop any more.`,
+              `${basename(path)}: It isn't a worktree outside n8n Werk any more.`,
             );
 
             continue;
@@ -1338,7 +1351,7 @@ export function worktreeService(ctx: AppContext) {
       ]),
     );
 
-    // Worktrees on this computer that n8n Loop didn't make (or no longer tracks) can be added as they are.
+    // Worktrees on this computer that n8n Werk didn't make (or no longer tracks) can be added as they are.
     const outside = new Map<string, string>();
 
     if (effective === 'local') {
@@ -1800,7 +1813,7 @@ export function worktreeService(ctx: AppContext) {
         const removed = await closeWorktree(projectId, worktreeId, input);
         const main = placement === 'cloud' ? 'Cloud' : 'Local';
         const done = w.adopted
-          ? 'Removed the worktree from n8n Loop'
+          ? 'Removed the worktree from n8n Werk'
           : 'Removed the worktree';
 
         return result(

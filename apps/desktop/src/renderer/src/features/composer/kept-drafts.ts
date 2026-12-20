@@ -199,7 +199,7 @@ export function useKeptDraftAt(key: string): number | undefined {
 }
 
 /** Fired when a new thread's page is archived; `detail` is its key. Its box and attachments start over. */
-const RESET_DRAFT_EVENT = 'n8n-loop:reset-draft';
+const RESET_DRAFT_EVENT = 'n8n-werk:reset-draft';
 
 /** Archives a new thread being shaped: its kept text goes, and its page (open or not) starts over empty. */
 export function resetNewThread(key: string): void {

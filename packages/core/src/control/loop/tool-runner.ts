@@ -1,7 +1,7 @@
 import {realpathSync} from 'node:fs';
 import path from 'node:path';
 
-import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
+import type {CoreEventInput, Usage} from '@n8n-werk/protocol';
 import type {ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
@@ -51,7 +51,7 @@ function overlapKey(resolved: string): string {
 /** A call the model made, waiting to run. */
 export interface PendingCall {
   toolCallId: string;
-  /** n8n Loop's name for the tool. */
+  /** n8n Werk's name for the tool. */
   toolName: string;
   /** The name the model called it by, when the model harness renamed it. */
   modelToolName?: string;

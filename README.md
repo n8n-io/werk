@@ -1,30 +1,30 @@
-<img src="apps/desktop/resources/icon.png" alt="n8n Loop logo" width="96">
+<img src="apps/desktop/resources/icon.png" alt="n8n Werk logo" width="96">
 
-# n8n Loop
+# n8n Werk
 
 An open-source agent workspace for engineering work.
 
-**[Download for Mac](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg)**
+**[Download for Mac](https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg)**
 
 <sub>Apple Silicon · macOS 12 or later · Research preview from n8n Labs</sub>
 
-![n8n Loop running agents side by side, with worktrees in the sidebar and design options in the thread](docs/assets/screenshot.jpg)
+![n8n Werk running agents side by side, with worktrees in the sidebar and design options in the thread](docs/assets/screenshot.jpg)
 
-> **Research preview.** Loop is an early release from n8n Labs. Expect rough edges, and tell us what breaks.
+> **Research preview.** n8n Werk is an early release from n8n Labs. Expect rough edges, and tell us what breaks.
 
 ## What is it?
 
-n8n Loop is an ADE with its own harness where you run agents, hand recurring work to bots and work in a visual way. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
+n8n Werk is an ADE with its own harness where you run agents, hand recurring work to bots and work in a visual way. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
 
 It does better than Claude Code, Codex and Antigravity on pass rate, more cost efficient and faster. It also puts it at top position in Harness bench by Hugging face on performance for open weight models (GLM-5.3-Flash , DeepSeek-V4.1-Flash, and Inkling-2-Mini).
 
-## Why n8n Loop?
+## Why n8n Werk?
 
-Honest answer is, we don't know yet. We are still experimenting with it and finding our way along the way. One thing we know is that this Loop is clicking for a lot of people within n8n and we built it because we didn't think existing ADEs were solving what we needed. We wanted an experience that helped us make decisions faster, reduce our cognitive load, package our work better and have more visual and collaborative ways of building products.
+Honest answer is, we don't know yet. We are still experimenting with it and finding our way along the way. One thing we know is that n8n Werk is clicking for a lot of people within n8n and we built it because we didn't think existing ADEs were solving what we needed. We wanted an experience that helped us make decisions faster, reduce our cognitive load, package our work better and have more visual and collaborative ways of building products.
 
 We want to build an enjoyable ADE experience with SOTA harness that encapsulates where we think product development is going - a collaborative surface where you and your team mates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, evolve with our needs, trusted by us and based on our workflows.
 
-Step one of that journey is building n8n Loop and thats where we are.
+Step one of that journey is building n8n Werk and thats where we are.
 
 https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 
@@ -35,7 +35,7 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 - **Visual way of building.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread, so you make product decisions by looking at the work, not reading walls of text.
 - **Work with the context.** Drop comments straight into prototype, diagram, files and the agent updates it in place.
 - **Code review guide.** Package and review changes as a structured walkthrough instead of raw git hunks, or have an agent check a branch before you commit.
-- **Worktree management.** Worktrees are first class citizen in Loop, you can create threads and subthreads under each and keep work organized.
+- **Worktree management.** Worktrees are first class citizen in n8n Werk, you can create threads and subthreads under each and keep work organized.
 - **Autonomous bots.** Bots can run on triggers or routines, communicate with other bots or communicate with your threads.
 - **Impeccable memory.** Near SOTA in memory benchmarks. Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions.
 - **Connected to your stack.** Plug in MCP servers (Linear, Slack, Notion, Google Workspace, and more), and turn repeatable multi-step workflows into reusable skills.
@@ -43,15 +43,15 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 
 ## Install
 
-1. Download the [latest Mac installer](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg).
-2. Open it and drag **n8n Loop** into Applications.
-3. Open it from Applications. Loop keeps itself up to date from then on.
+1. Download the [latest Mac installer](https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg).
+2. Open it and drag **n8n Werk** into Applications.
+3. Open it from Applications. n8n Werk keeps itself up to date from then on.
 
 ## Getting started
 
-Its very easy to get started with Loop:
+Its very easy to get started with n8n Werk:
 
-1. Install [Mac installer](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg)
+1. Install [Mac installer](https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg)
 2. Connect a model provider
 3. Import from existing ADEs
 4. You're good to go!
@@ -61,7 +61,7 @@ Its very easy to get started with Loop:
 - **macOS only** for now.
 - **Bring your own provider (chatgpt and claude subscriptions are available)**
 - **No hosted or team version** yet.
-- **Usage data.** Loop collects usage data to help us improve it. It never includes personal data, prompts, code, file paths or secrets. Turn it off in **Settings → Editor → Privacy**.
+- **Usage data.** n8n Werk collects usage data to help us improve it. It never includes personal data, prompts, code, file paths or secrets. Turn it off in **Settings → Editor → Privacy**.
 
 ## Feedback and contributing
 

@@ -2,8 +2,8 @@ import {closeSync, fsyncSync, openSync, readFileSync, writeSync} from 'node:fs';
 import {mkdir, open, rename, rm} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
-// Lives in core so @n8n-loop/mcp, which can't import host, writes its files the same way.
-export {writeFileAtomic} from '@n8n-loop/core/durable-file';
+// Lives in core so @n8n-werk/mcp, which can't import host, writes its files the same way.
+export {writeFileAtomic} from '@n8n-werk/core/durable-file';
 
 const pathQueues = new Map<string, Promise<unknown>>();
 let tmpSeq = 0;

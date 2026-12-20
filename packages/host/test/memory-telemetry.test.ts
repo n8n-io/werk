@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {memoryTools} from '@n8n-loop/core';
+import {memoryTools} from '@n8n-werk/core';
 import type {
   MemoryEntry,
   MemoryProposal,
   MemoryScope,
   MemoryStore,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {memoryHandlers} from '../src/handlers/memory-handlers.ts';
 import {buildMemorySnapshot} from '../src/memory/memory-stats.ts';

@@ -1,6 +1,6 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
-import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
-import type {SharedFile} from '@n8n-loop/protocol/host-api/types';
+import type {MessageIntent} from '@n8n-werk/protocol';
+import type {SharedChoice} from '@n8n-werk/protocol/host-api/inputs';
+import type {SharedFile} from '@n8n-werk/protocol/host-api/types';
 import {useState} from 'react';
 
 import {commitRequest} from '@/lib/commit-message';

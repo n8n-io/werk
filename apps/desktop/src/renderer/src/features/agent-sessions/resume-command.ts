@@ -1,7 +1,7 @@
 import {
   AGENT_SESSION_ID_PATTERN,
   type AgentSession,
-} from '@n8n-loop/protocol/host-api/agent-sessions';
+} from '@n8n-werk/protocol/host-api/agent-sessions';
 
 /**
  * The CLI command that resumes a session, as Claude Code's and Codex's own resume flags expect it. Null when the id

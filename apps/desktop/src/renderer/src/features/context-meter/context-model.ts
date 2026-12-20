@@ -1,8 +1,8 @@
-import {memoryMarks} from '@n8n-loop/protocol';
+import {memoryMarks} from '@n8n-werk/protocol';
 import type {
   ContextMessage,
   ThreadContext,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** How full the window was at a turn's last call, formatted, or null when the provider didn't report it. */
 export function windowAt(
@@ -44,12 +44,12 @@ export function observationsAt(
 
 const OPEN = /^<(context|system_reminder)>\n/;
 
-/** Whether a text part is a block n8n Loop added (the context the conversation starts with, or a reminder). */
+/** Whether a text part is a block n8n Werk added (the context the conversation starts with, or a reminder). */
 function isBlock(text: string): boolean {
   return OPEN.test(text);
 }
 
-/** What the user typed in a message, without the blocks n8n Loop added. */
+/** What the user typed in a message, without the blocks n8n Werk added. */
 export function typedText(message: ContextMessage): string {
   if (typeof message.content === 'string')
     return isBlock(message.content) ? '' : message.content;

@@ -13,7 +13,7 @@ import type {
   TurnRuntime,
   TurnStatus,
   Usage,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 /** Cap tool output stored in renderer state so massive command/read dumps don't pin megabytes per turn. */
 const MAX_TOOL_OUTPUT_CHARS = 128 * 1024;
@@ -1450,7 +1450,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           kind: 'notice',
           id: localId(),
           tone: 'info',
-          text: 'Interrupted: n8n Loop closed while the agent was working. Its work up to the last finished step was saved.',
+          text: 'Interrupted: n8n Werk closed while the agent was working. Its work up to the last finished step was saved.',
           resumable: true,
         });
       }

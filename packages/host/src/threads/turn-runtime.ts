@@ -2,7 +2,7 @@ import type {
   ApprovalPolicy,
   NetworkAccess,
   TurnRuntime,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {Runtime} from '../runtime';
 import type {SettingsStore} from '../stores/settings-store';
@@ -37,4 +37,4 @@ export function turnRuntime(
   };
 }
 
-export {changedTurnRuntime, lastTurnRuntime} from '@n8n-loop/core';
+export {changedTurnRuntime, lastTurnRuntime} from '@n8n-werk/core';

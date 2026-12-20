@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {mock, test} from 'node:test';
 
-import {listProviders, snapshotCatalog} from '@n8n-loop/core';
+import {listProviders, snapshotCatalog} from '@n8n-werk/core';
 
 import {testEnv} from './host-env.ts';
 

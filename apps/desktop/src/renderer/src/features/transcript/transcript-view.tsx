@@ -1,10 +1,10 @@
-import type {MemoryLearned, RecalledEntry} from '@n8n-loop/protocol';
-import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+import type {MemoryLearned, RecalledEntry} from '@n8n-werk/protocol';
+import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
   ModelPricing,
   ThreadTopic,
-} from '@n8n-loop/protocol/host-api/types';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
+} from '@n8n-werk/protocol/host-api/types';
+import {SHOW_VIEW} from '@n8n-werk/protocol/host-api/view-tool';
 import {
   ArrowDownIcon,
   BotIcon,
@@ -3074,8 +3074,8 @@ function ResumeNotice({resumed}: {resumed: boolean}) {
       action={onResume && {label: 'Continue', onClick: onResume}}
     >
       {resumed
-        ? 'n8n Loop closed mid-turn. The agent continued from the last finished step.'
-        : `n8n Loop closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
+        ? 'n8n Werk closed mid-turn. The agent continued from the last finished step.'
+        : `n8n Werk closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
     </TranscriptNotice>
   );
 }

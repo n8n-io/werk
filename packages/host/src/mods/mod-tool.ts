@@ -1,14 +1,14 @@
-import {fail, ok, toolFromDef, type Tool} from '@n8n-loop/core';
+import {fail, ok, toolFromDef, type Tool} from '@n8n-werk/core';
 import type {
   ModUiSnapshot,
   ModsView,
   ModView,
-} from '@n8n-loop/protocol/host-api/mods';
+} from '@n8n-werk/protocol/host-api/mods';
 import {z} from 'zod';
 
 import type {ModManager} from './mod-manager';
 
-export const MODS_TOOL = 'loop_mods';
+export const MODS_TOOL = 'werk_mods';
 const MAX_RPC_OUTPUT_CHARS = 8_000;
 
 const ModToolInput = z.object({
@@ -106,7 +106,7 @@ function formatList(
 export function modAppTool(mods: ModManager): Tool {
   return toolFromDef({
     description:
-      'Inspect, reload on demand, enable/disable, and test n8n Loop mods. Call list to find the user mods folder path; call reload right after creating or editing a mod to hot-reload it and check for errors.',
+      'Inspect, reload on demand, enable/disable, and test n8n Werk mods. Call list to find the user mods folder path; call reload right after creating or editing a mod to hot-reload it and check for errors.',
     schema: ModToolInput,
     run: async (input: Input) => {
       try {

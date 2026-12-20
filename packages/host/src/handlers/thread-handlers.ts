@@ -7,13 +7,13 @@ import {
   minimalReasoning,
   resolveModel,
   streamBtwAnswer,
-} from '@n8n-loop/core';
-import type {Attachment} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {Attachment} from '@n8n-werk/protocol';
 import type {
   AttachmentInput,
   Checkout,
-} from '@n8n-loop/protocol/host-api/inputs';
-import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/inputs';
+import type {ThreadContext} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';

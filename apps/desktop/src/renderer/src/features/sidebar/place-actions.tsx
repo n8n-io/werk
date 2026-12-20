@@ -4,7 +4,7 @@ import type {
   Placement,
   Project,
   Worktree,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowDownToLineIcon,
   ArrowUpFromLineIcon,

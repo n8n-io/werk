@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {CoreEvent} from '@n8n-loop/protocol';
+import {CoreEvent} from '@n8n-werk/protocol';
 
 import {
   emptyTranscript,

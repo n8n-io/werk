@@ -1,14 +1,14 @@
 import {existsSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {hostId} from '@n8n-loop/host/desktop';
+import {hostId} from '@n8n-werk/host/desktop';
 import {
   createTelemetryClient,
   NoopTelemetryAdapter,
   resolveNodeTelemetryConfig,
   type TelemetryClient,
-} from '@n8n-loop/telemetry';
-import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
+} from '@n8n-werk/telemetry';
+import {createPostHogNodeAdapter} from '@n8n-werk/telemetry/posthog-node';
 import {app} from 'electron';
 
 declare const __RELEASE_BUILD__: boolean | undefined;

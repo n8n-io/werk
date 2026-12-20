@@ -1,4 +1,4 @@
-import type {LocalApi} from '@n8n-loop/protocol/host-api/ipc';
+import type {LocalApi} from '@n8n-werk/protocol/host-api/ipc';
 import {useEffect, useRef, useState} from 'react';
 
 import {THREADS_PAGE} from '@/features/command-palette/app-commands';

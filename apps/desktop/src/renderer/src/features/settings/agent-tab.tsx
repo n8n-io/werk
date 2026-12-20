@@ -10,10 +10,10 @@ import {
   type NetworkAccess,
   type PermissionRule,
   type SubagentAccess,
-} from '@n8n-loop/protocol';
-import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
-import type {KeepAwakeMode} from '@n8n-loop/protocol/host-api/ipc';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol';
+import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
+import type {KeepAwakeMode} from '@n8n-werk/protocol/host-api/ipc';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   CornerDownRightIcon,
   GitBranchIcon,
@@ -278,7 +278,7 @@ export function AgentTab({
             title="Approval policy"
             description={
               current?.detail ??
-              'Decide how much n8n Loop can do without asking.'
+              'Decide how much n8n Werk can do without asking.'
             }
           >
             <SettingsSelect
@@ -440,7 +440,7 @@ export function AgentTab({
 
       <SettingsSection
         title="Git"
-        hint="How commits created from Loop are attributed."
+        hint="How commits created from n8n Werk are attributed."
       >
         <SettingsCard>
           <SettingsRow

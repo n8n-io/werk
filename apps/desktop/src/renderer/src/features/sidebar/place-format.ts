@@ -3,7 +3,7 @@ import type {
   BranchStatus,
   RepoBranchStatus,
   Worktree,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** A branch, as a caption on its own line under a place's name. */
 export const BRANCH_LINE =

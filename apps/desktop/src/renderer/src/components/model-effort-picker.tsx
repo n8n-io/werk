@@ -2,7 +2,7 @@ import type {
   CredentialSummary,
   FavoriteModel,
   ModelSummary,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {CheckIcon, ChevronDownIcon, StarIcon, ZapIcon} from 'lucide-react';
 import {
   type KeyboardEvent,

@@ -1,7 +1,7 @@
 import type {
   ContextMenuAction,
   ContextMenuRequest,
-} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/protocol/host-api/ipc';
 import {
   ClipboardPasteIcon,
   CodeIcon,

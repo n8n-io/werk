@@ -5,8 +5,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {MemoryKind, MemoryModel} from '@n8n-loop/core';
-import type {MemoryEntry, MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryKind, MemoryModel} from '@n8n-werk/core';
+import type {MemoryEntry, MemoryScope} from '@n8n-werk/protocol';
 
 import {strengthOf} from '../src/memory-watch/evidence.ts';
 import {

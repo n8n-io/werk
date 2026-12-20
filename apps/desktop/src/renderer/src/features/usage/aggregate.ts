@@ -2,7 +2,7 @@ import type {
   UsageEntry,
   UsageHourlyEntry,
   UsageReport,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {kindOf, type UsageKind} from './kinds';
 

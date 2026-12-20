@@ -1,6 +1,7 @@
 import {execFileSync} from 'node:child_process';
 
-export const releasesRepo = 'n8n-io/loop-releases';
+export const releasesRepo = 'n8n-io/werk-releases';
+export const legacyReleasesRepo = 'n8n-io/loop-releases';
 
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -58,6 +59,19 @@ export function checkReleaseAvailable(version) {
   // Only writers can see drafts. A failed API request must stop the release.
   if (api('', '.permissions.push') !== 'true') {
     throw new Error(`Write access to ${releasesRepo} is required to publish.`);
+  }
+
+  // Existing n8n Loop clients have repo: loop-releases baked into app-update.yml and rely on GitHub's 301 redirect.
+  const redirectedRepo = execFileSync(
+    'gh',
+    ['api', `repos/${legacyReleasesRepo}`, '--jq', '.full_name'],
+    {encoding: 'utf8'},
+  ).trim();
+
+  if (redirectedRepo !== releasesRepo) {
+    throw new Error(
+      `Expected ${legacyReleasesRepo} to redirect to ${releasesRepo} (got "${redirectedRepo}"). Existing n8n Loop clients would not receive updates.`,
+    );
   }
 
   // Drafts can exist without a tag, and tags without a GitHub release.

@@ -2,8 +2,8 @@ import type {
   PendingAction,
   PermissionRule,
   RuleMatch,
-} from '@n8n-loop/protocol';
-import {MAX_REMEMBERED_RULES} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
+import {MAX_REMEMBERED_RULES} from '@n8n-werk/protocol';
 
 import {
   chainParts,

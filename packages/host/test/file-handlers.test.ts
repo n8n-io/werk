@@ -11,7 +11,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, beforeEach, test} from 'node:test';
 
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 
 import type {AppContext} from '../src/app-context.ts';
 import {fileHandlers} from '../src/handlers/file-handlers.ts';

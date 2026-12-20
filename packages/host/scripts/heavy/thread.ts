@@ -3,7 +3,7 @@
  * reply with tool calls and their results, subagents, background jobs, observational memory's compactions, and the
  * marks it leaves on the history.
  */
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import type {History, ThreadData} from '../../src/stores/workspace/types';
 import {
@@ -534,7 +534,7 @@ class ThreadBuilder {
         input,
         ok: true,
         summary: `\`${c.command.slice(0, 120)}\` → running in the background`,
-        output: `Started as job ${jobId}. The user watches its output live. Wait for it once with command_output (job: "${jobId}"); stop it with command_stop when you're done with it. All of its output goes to /tmp/n8n-loop-tool-output/${jobId}.log.`,
+        output: `Started as job ${jobId}. The user watches its output live. Wait for it once with command_output (job: "${jobId}"); stop it with command_stop when you're done with it. All of its output goes to /tmp/n8n-werk-tool-output/${jobId}.log.`,
         ms: 200,
         run: () => {
           const job = {jobId, callId, command: c.command, startedAt: this.now};
@@ -542,7 +542,7 @@ class ThreadBuilder {
           this.emit('job.updated', {
             ...job,
             state: 'running',
-            logFile: `/tmp/n8n-loop-tool-output/${jobId}.log`,
+            logFile: `/tmp/n8n-werk-tool-output/${jobId}.log`,
           });
         },
       };
@@ -582,7 +582,7 @@ class ThreadBuilder {
           exitCode: stop ? null : 0,
           endedAt: this.now,
           output: output.slice(-2000),
-          logFile: `/tmp/n8n-loop-tool-output/${job.jobId}.log`,
+          logFile: `/tmp/n8n-werk-tool-output/${job.jobId}.log`,
         }),
     };
   }

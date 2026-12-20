@@ -4,7 +4,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import path from 'node:path';
 import {Script, createContext} from 'node:vm';
 
-import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
+import type {ScriptStep, ToolFileEdit} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {Job} from '../../../execution/jobs.ts';
@@ -474,7 +474,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           args: Record<string, unknown> = {},
         ): Promise<unknown> => {
           bumpCalls();
-          const ns = currentByName().get(namespace);
+          const byName = currentByName();
+          const ns =
+            byName.get(namespace) ??
+            [...byName.values()].find(n => n.aliases?.includes(namespace));
 
           if (!ns) {
             throw new Error(
@@ -483,7 +486,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }
 
           if (ns.ready) await ns.ready();
-          const tool = ns.tools[toolName];
+          const canonicalTool = ns.toolAliases?.[toolName] ?? toolName;
+          const tool = ns.tools[canonicalTool];
 
           if (!tool || typeof tool.run !== 'function') {
             throw new Error(
@@ -1135,7 +1139,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
           throw new Error(
             lost
-              ? `${id} (\`${lost.command}\`) ended when n8n Loop closed.${lost.logFile ? ` What it printed is in ${lost.logFile}.` : ''}`
+              ? `${id} (\`${lost.command}\`) ended when n8n Werk closed.${lost.logFile ? ` What it printed is in ${lost.logFile}.` : ''}`
               : `Unknown job "${id}"`,
           );
         };
@@ -1415,22 +1419,27 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           },
         );
 
-        for (const nsName of currentByName().keys()) {
-          if (
-            /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(nsName) &&
-            !(nsName in globals)
-          ) {
-            globals[nsName] = new Proxy(
+        const bindNamespaceGlobal = (name: string) => {
+          if (/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) && !(name in globals)) {
+            globals[name] = new Proxy(
               Object.create(null) as Record<string, unknown>,
               {
                 get(_target, prop) {
                   if (typeof prop !== 'string') return undefined;
 
                   return (args?: Record<string, unknown>) =>
-                    callNamespaceTool(nsName, prop, args ?? {});
+                    callNamespaceTool(name, prop, args ?? {});
                 },
               },
             );
+          }
+        };
+
+        for (const ns of currentByName().values()) {
+          bindNamespaceGlobal(ns.name);
+
+          for (const alias of ns.aliases ?? []) {
+            bindNamespaceGlobal(alias);
           }
         }
 

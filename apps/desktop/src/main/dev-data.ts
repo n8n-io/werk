@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import {join} from 'node:path';
 
-import type {DevDataState} from '@n8n-loop/protocol/host-api/types';
+import type {DevDataState} from '@n8n-werk/protocol/host-api/types';
 import {app} from 'electron';
 
 /** Another copy of the app holds the data folder a switch asked for. */
@@ -24,17 +24,23 @@ export class DataInUseError extends Error {
  * Whether a packaged copy of the app is running. Matched on its helper processes, named after the product; the dev
  * build's are "Electron Helper". (macOS's pgrep doesn't list the app's own main process.)
  */
-export function stableAppRunning(product = 'n8n Loop'): boolean {
+export function stableAppRunning(
+  product: string | readonly string[] = ['n8n Werk', 'n8n Loop'],
+): boolean {
   if (process.platform === 'win32') return false;
+  const products = typeof product === 'string' ? [product] : product;
 
-  try {
-    execFileSync('pgrep', ['-f', `${product} Helper`], {stdio: 'ignore'});
+  for (const name of products) {
+    try {
+      execFileSync('pgrep', ['-f', `${name} Helper`], {stdio: 'ignore'});
 
-    return true;
-  } catch {
-    // pgrep exits 1 when nothing matches.
-    return false;
+      return true;
+    } catch {
+      // pgrep exits 1 when nothing matches.
+    }
   }
+
+  return false;
 }
 
 /**
@@ -129,10 +135,14 @@ export class DevData {
   /** Whether this session took over the stable app's folder. */
   private onStable = false;
 
-  constructor(own: string, stable = app.getPath('userData')) {
+  constructor(
+    own: string,
+    stable = app.getPath('userData'),
+    root = `${stable} Dev Profiles`,
+  ) {
     this.own = own;
     this.stable = stable;
-    this.root = `${this.stable} Dev Profiles`;
+    this.root = root;
     this.pointer = join(this.root, 'active.json');
   }
 

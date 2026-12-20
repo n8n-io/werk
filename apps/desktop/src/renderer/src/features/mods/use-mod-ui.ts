@@ -1,7 +1,7 @@
 import type {
   ModEventPayload,
   ModUiSnapshot,
-} from '@n8n-loop/protocol/host-api/mods';
+} from '@n8n-werk/protocol/host-api/mods';
 import {
   ActivityIcon,
   BellIcon,

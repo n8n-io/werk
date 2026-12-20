@@ -1,4 +1,4 @@
-import type {ApprovalPolicy, NetworkAccess} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, NetworkAccess} from '@n8n-werk/protocol';
 
 import {ChipSelect} from '@/components/chip-select';
 import {NETWORK_OPTIONS, POLICIES} from '@/features/settings';
@@ -24,7 +24,7 @@ const networkOf = (v: NetworkAccess) =>
 export function ApprovalsPicker({
   value,
   onChange,
-  heading = "How should n8n Loop's actions be approved?",
+  heading = "How should n8n Werk's actions be approved?",
   inherit,
   iconOnly,
   align = 'start',

@@ -2,7 +2,7 @@ import type {
   ModGroup,
   ModPermission,
   ModView,
-} from '@n8n-loop/protocol/host-api/mods';
+} from '@n8n-werk/protocol/host-api/mods';
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -40,7 +40,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'bots.read': 'See your bots',
   'bots.events': 'React when bots change',
   'bots.prompt': 'Add instructions to bots',
-  'ui.slots': 'Add panels, pages, badges, and commands to Loop',
+  'ui.slots': 'Add panels, pages, badges, and commands to n8n Werk',
   'workspace.read': 'Read workspace and thread metadata',
   network: 'Connect to the internet',
 };
@@ -286,7 +286,7 @@ export function ModRightSidebar({
                         }
                       >
                         <SparklesIcon size={12} />
-                        Ask Loop to fix
+                        Ask n8n Werk to fix
                       </Button>
                       <Button
                         size="sm"
@@ -453,7 +453,7 @@ export function ModRightSidebar({
           }
         >
           <SparklesIcon size={12} />
-          Ask Loop to edit
+          Ask n8n Werk to edit
         </Button>
         <div className="flex items-center gap-1">
           <button

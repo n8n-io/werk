@@ -4,9 +4,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
-import {historyTool} from '@n8n-loop/core';
-import {scriptModeProvider} from '@n8n-loop/core';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {historyTool} from '@n8n-werk/core';
+import {scriptModeProvider} from '@n8n-werk/core';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {startEmbeddedPostgres} from '../../src/data/pg/local-pg';
 import {migrate} from '../../src/data/pg/migrations';

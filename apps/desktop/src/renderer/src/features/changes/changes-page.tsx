@@ -1,10 +1,10 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
-import type {PostPrReviewInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {MessageIntent} from '@n8n-werk/protocol';
+import type {PostPrReviewInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchPr,
   PostPrReviewResult,
   PrReviewEvent,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -1144,7 +1144,7 @@ export function ReviewMenu({
   );
 
   const [savedDest, setSavedDest] = useStoredState<'agent' | 'github'>(
-    'n8n-loop:review-destination',
+    'n8n-werk:review-destination',
     defaultDestination,
     isDestination,
   );

@@ -1,4 +1,4 @@
-import {shortCommand} from '@n8n-loop/protocol';
+import {shortCommand} from '@n8n-werk/protocol';
 import {EyeIcon, SquareIcon} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 

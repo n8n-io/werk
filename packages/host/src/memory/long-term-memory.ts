@@ -1,9 +1,9 @@
-import {renderMemory} from '@n8n-loop/core';
+import {renderMemory} from '@n8n-werk/core';
 import {
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {WorkspaceStore} from '../stores/workspace-store';
 

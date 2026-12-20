@@ -1,4 +1,4 @@
-import type {ReviewGuideStep} from '@n8n-loop/protocol/host-api/review';
+import type {ReviewGuideStep} from '@n8n-werk/protocol/host-api/review';
 import {CheckIcon, LoaderIcon, RefreshCwIcon, SparklesIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 

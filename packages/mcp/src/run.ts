@@ -16,8 +16,8 @@ import type {
   ToolProvider,
   ToolResult,
   Tools,
-} from '@n8n-loop/core';
-import {mcpToolName, type McpView} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import {mcpToolName, type McpView} from '@n8n-werk/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
 import {type BeforeCall, formatResult} from './manager.ts';
@@ -312,7 +312,7 @@ export async function connectRunMcp(
   ): Promise<ToolNamespace | undefined> => {
     const {name, required, requiredTools, timeoutMs} = server;
     const client = new Client(
-      {name: 'n8n-loop', version: '0.1.0'},
+      {name: 'n8n-werk', version: '0.1.0'},
       {
         versionNegotiation: server.config.url ? {mode: 'auto'} : undefined,
       },

@@ -5,11 +5,11 @@ import {
   describeProposal,
   type ModelSummary,
   type SettingsRequest,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   AppSettings,
   ProviderSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {CircleAlertIcon, PaletteIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 

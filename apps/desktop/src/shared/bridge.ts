@@ -1,4 +1,4 @@
-import type {FeatureFlagId} from '@n8n-loop/protocol';
+import type {FeatureFlagId} from '@n8n-werk/protocol';
 
 /**
  * What Electron main and the server process (`src/server`) say to each other over the utility process's own channel,

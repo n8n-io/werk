@@ -1,4 +1,4 @@
-import type {TabKeyAction} from '@n8n-loop/protocol/host-api/ipc';
+import type {TabKeyAction} from '@n8n-werk/protocol/host-api/ipc';
 
 import {type ShortcutId, matchesShortcut, tabSwitch} from '../shared/shortcuts';
 import {type KeyInput, fromElectronInput} from './find-keys';

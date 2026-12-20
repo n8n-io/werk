@@ -4,9 +4,9 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {Session} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {Session} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -46,10 +46,10 @@ test('non-bot threads defer show_code_guide, show_view and show_page into the di
     'show_view',
   ]);
 
-  // show_view keeps loop://thread/<id> guidance in its description, and system sections mention display.
+  // show_view keeps werk://thread/<id> guidance in its description, and system sections mention display.
   assert.match(
     provider.deferred?.[0]?.tools.show_view?.spec.description ?? '',
-    /loop:\/\/thread\/<id>/,
+    /werk:\/\/thread\/<id>/,
   );
 
   const viewsSection = provider.sections?.find(s => s.title === 'Views');
@@ -62,7 +62,7 @@ test('bot threads keep show_view direct while deferring show_code_guide and show
   assert.deepEqual(Object.keys(provider.tools), ['show_view']);
   assert.match(
     provider.tools.show_view?.spec.description ?? '',
-    /loop:\/\/thread\/<id>/,
+    /werk:\/\/thread\/<id>/,
   );
 
   assert.equal(provider.deferred?.length, 1);

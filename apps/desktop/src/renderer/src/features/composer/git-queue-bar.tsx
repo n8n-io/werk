@@ -1,4 +1,4 @@
-import type {GitJob, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {GitJob, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowDownToLineIcon,
   ArrowUpIcon,

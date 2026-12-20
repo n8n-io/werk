@@ -1,7 +1,7 @@
 import {join} from 'node:path';
 
-import type {BrowserControl, DesktopShell, ImageCodec} from '@n8n-loop/host';
-import {RpcPeer} from '@n8n-loop/protocol/host-api/port-rpc';
+import type {BrowserControl, DesktopShell, ImageCodec} from '@n8n-werk/host';
+import {RpcPeer} from '@n8n-werk/protocol/host-api/port-rpc';
 import {
   MessageChannelMain,
   utilityProcess,
@@ -78,7 +78,7 @@ export class ServerProcess {
     this.lastStartError = undefined;
 
     const child = utilityProcess.fork(SERVER_ENTRY, [], {
-      serviceName: 'n8n Loop Server',
+      serviceName: 'n8n Werk Server',
       stdio: 'inherit',
       env: process.env,
     });

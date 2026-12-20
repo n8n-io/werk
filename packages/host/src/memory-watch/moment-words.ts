@@ -1,5 +1,5 @@
-import {callsSubject, searchWords} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
+import {callsSubject, searchWords} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {documentStorage} from '../data/file-documents';

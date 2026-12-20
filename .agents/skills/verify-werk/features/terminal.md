@@ -5,31 +5,31 @@ Use `snapshot --interactive` to find the terminal button. Check that the termina
 input has focus before you enter a command.
 
 ```sh
-pnpm loopctl click button '/^Open a terminal/' --task my-change
-pnpm loopctl wait-settle --task my-change
-pnpm loopctl snapshot --interactive --task my-change
-pnpm loopctl insert 'git status -sb' --task my-change
-pnpm loopctl press Enter --task my-change
-pnpm loopctl screenshot shell --task my-change
-pnpm loopctl click button Settings --task my-change
-pnpm loopctl click button Terminal --task my-change
-pnpm loopctl screenshot automatic --task my-change
-pnpm loopctl click combobox 'Terminal theme' --task my-change
-pnpm loopctl insert Mocha --task my-change
-pnpm loopctl press Enter --task my-change
-pnpm loopctl reload --task my-change
+pnpm werkctl click button '/^Open a terminal/' --task my-change
+pnpm werkctl wait-settle --task my-change
+pnpm werkctl snapshot --interactive --task my-change
+pnpm werkctl insert 'git status -sb' --task my-change
+pnpm werkctl press Enter --task my-change
+pnpm werkctl screenshot shell --task my-change
+pnpm werkctl click button Settings --task my-change
+pnpm werkctl click button Terminal --task my-change
+pnpm werkctl screenshot automatic --task my-change
+pnpm werkctl click combobox 'Terminal theme' --task my-change
+pnpm werkctl insert Mocha --task my-change
+pnpm werkctl press Enter --task my-change
+pnpm werkctl reload --task my-change
 ```
 
 Check that the selected palette persists after reload. Use Reset in the test profile.
 Return to the project and select the terminal tab. Check that the output is still
 there and the prompt uses the original colors. Reset also clears shell settings.
 
-To check the Loop colors, set **Terminal theme** to **Automatic**. Then turn off sync.
+To check the n8n Werk colors, set **Terminal theme** to **Automatic**. Then turn off sync.
 
 ```sh
-pnpm loopctl click button '/^Sync with terminal /' --task my-change
-pnpm loopctl click menuitemradio '/^None /' --task my-change
-pnpm loopctl screenshot loop-colors --task my-change
+pnpm werkctl click button '/^Sync with terminal /' --task my-change
+pnpm werkctl click menuitemradio '/^None /' --task my-change
+pnpm werkctl screenshot loop-colors --task my-change
 ```
 
 Check that you can read the preview and the text in the open tab. The background,
@@ -38,7 +38,7 @@ the text, and the prompt must have different colors. Select **Automatic** in
 
 To test a custom Ghostty profile, set `XDG_CONFIG_HOME` to a temporary directory
 for launch. Put the test settings in `ghostty/config.ghostty` in that directory.
-Use `call terminalAppearance` to check which settings Loop read. On macOS,
+Use `call terminalAppearance` to check which settings n8n Werk read. On macOS,
 the Ghostty configuration in Application Support can override these values.
 
 To check that a manual choice persists, use a Ghostty profile with `cursor-style = bar`.

@@ -13,16 +13,16 @@
 Open a project (sidebar button "demo"), click "New thread", type into the composer ("Message"), press Enter. The
 reply streams in below. While it runs, the send button becomes "Stop".
 
-## Driving it with loopctl
+## Driving it with werkctl
 
 Send and a tool call (`scripts/write-file.json`):
 
 ```sh
-pnpm loopctl model .agents/skills/verify-loop/scripts/write-file.json --task t
-pnpm loopctl click button "New thread" --task t
-pnpm loopctl send "write a hello file" --task t
-pnpm loopctl wait-settle --timeout 60000 --task t
-pnpm loopctl snapshot --root main --task t
+pnpm werkctl model .agents/skills/verify-werk/scripts/write-file.json --task t
+pnpm werkctl click button "New thread" --task t
+pnpm werkctl send "write a hello file" --task t
+pnpm werkctl wait-settle --timeout 60000 --task t
+pnpm werkctl snapshot --root main --task t
 ```
 
 End state: `DisclosureTriangle "Worked for 1s"`, text "Created", `button "hello.txt"`; the file is in
@@ -32,29 +32,29 @@ Copy a fenced block on macOS (`scripts/markdown-copy.json`). This replaces the s
 Start in a new thread:
 
 ```sh
-pnpm loopctl model .agents/skills/verify-loop/scripts/markdown-copy.json --task t
-pnpm loopctl send 'Show a Markdown block' --task t
-pnpm loopctl wait-settle --task t
-pnpm loopctl snapshot --root main --task t
+pnpm werkctl model .agents/skills/verify-werk/scripts/markdown-copy.json --task t
+pnpm werkctl send 'Show a Markdown block' --task t
+pnpm werkctl wait-settle --task t
+pnpm werkctl snapshot --root main --task t
 printf 'clipboard check' | pbcopy
-pnpm loopctl click button Copy --task t
-pnpm loopctl wait-settle --task t
+pnpm werkctl click button Copy --task t
+pnpm werkctl wait-settle --task t
 printf '# Notes\n\n- Keep **bold** and `code`.' | cmp - <(LC_ALL=en_US.UTF-8 pbpaste)
 ```
 
-`cmp` exits 0 for an exact match. Check the system clipboard, not `navigator.clipboard.readText()`: Loop permits
+`cmp` exits 0 for an exact match. Check the system clipboard, not `navigator.clipboard.readText()`: n8n Werk permits
 writes but not reads.
 
 Right-click a link in a reply and copy its address (`scripts/markdown-link.json`). This replaces the system clipboard.
 Start in a new thread:
 
 ```sh
-pnpm loopctl model .agents/skills/verify-loop/scripts/markdown-link.json --task t
-pnpm loopctl send 'Show a link' --task t
-pnpm loopctl wait-settle --task t
+pnpm werkctl model .agents/skills/verify-werk/scripts/markdown-link.json --task t
+pnpm werkctl send 'Show a link' --task t
+pnpm werkctl wait-settle --task t
 printf 'clipboard check' | pbcopy
-pnpm loopctl click link "release notes" --right --task t
-pnpm loopctl click menuitem "Copy link" --task t
+pnpm werkctl click link "release notes" --right --task t
+pnpm werkctl click menuitem "Copy link" --task t
 printf 'https://example.com/releases/v2?ref=loop' | cmp - <(pbpaste)
 ```
 
@@ -63,16 +63,16 @@ and no Quote/Comment/Copy pill; then "Copied link" and the URL on the clipboard.
 right-click; without the link menu the pill's Copy copied that text.) `click link Ana --right` (a mailto link) shows
 only `Copy email address`.
 
-Open a web link in Loop's browser from its menu (same script):
+Open a web link in n8n Werk's browser from its menu (same script):
 
 ```sh
-pnpm loopctl click link "release notes" --right --task t
-pnpm loopctl click menuitem "Open in browser" --task t
-pnpm loopctl call browserTabs --task t                       # a tab of the thread at the URL
-pnpm loopctl click tab Chat --task t
-pnpm loopctl click link "release notes" --right --task t
-pnpm loopctl hover menuitem "Open in split" --task t          # opens the submenu; a click would close it
-pnpm loopctl click menuitem Right --task t
+pnpm werkctl click link "release notes" --right --task t
+pnpm werkctl click menuitem "Open in browser" --task t
+pnpm werkctl call browserTabs --task t                       # a tab of the thread at the URL
+pnpm werkctl click tab Chat --task t
+pnpm werkctl click link "release notes" --right --task t
+pnpm werkctl hover menuitem "Open in split" --task t          # opens the submenu; a click would close it
+pnpm werkctl click menuitem Right --task t
 ```
 
 End state: `browserTabs` lists a tab per open at `https://example.com/releases/v2?ref=loop`; after Right there are two
@@ -82,12 +82,12 @@ title "Example Domain" shows it loaded.
 ask_user (`scripts/ask-user.json`):
 
 ```sh
-pnpm loopctl model .agents/skills/verify-loop/scripts/ask-user.json --task t
-pnpm loopctl send "pick a database" --task t
-pnpm loopctl wait-for heading "Which database?" --task t
-pnpm loopctl click button "SQLite Recommended" --task t
-pnpm loopctl wait-settle --task t
-pnpm loopctl requests --last 1 --task t
+pnpm werkctl model .agents/skills/verify-werk/scripts/ask-user.json --task t
+pnpm werkctl send "pick a database" --task t
+pnpm werkctl wait-for heading "Which database?" --task t
+pnpm werkctl click button "SQLite Recommended" --task t
+pnpm werkctl wait-settle --task t
+pnpm werkctl requests --last 1 --task t
 ```
 
 End state: the card is replaced by "Answered … You answered: SQLite", then the reply "Going with SQLite."; the last
@@ -97,13 +97,13 @@ Keep typing when an agent card arrives (`scripts/delayed-proposal.json`). Start 
 existing thread. Run the commands together so the first keys arrive before the card:
 
 ```sh
-pnpm loopctl model .agents/skills/verify-loop/scripts/delayed-proposal.json --task t
-pnpm loopctl send "Propose a test bot" --task t
-pnpm loopctl press 'a c ArrowLeft' --task t
-pnpm loopctl wait-for button 'Make bot' --task t
-pnpm loopctl press b --task t
-pnpm loopctl eval 'document.activeElement.matches("[data-composer-input]") && document.activeElement.textContent === "abc"' --task t
-pnpm loopctl click button Reject --task t
+pnpm werkctl model .agents/skills/verify-werk/scripts/delayed-proposal.json --task t
+pnpm werkctl send "Propose a test bot" --task t
+pnpm werkctl press 'a c ArrowLeft' --task t
+pnpm werkctl wait-for button 'Make bot' --task t
+pnpm werkctl press b --task t
+pnpm werkctl eval 'document.activeElement.matches("[data-composer-input]") && document.activeElement.textContent === "abc"' --task t
+pnpm werkctl click button Reject --task t
 ```
 
 End state before Reject: `true`. Use `press`, not `insert` or `type`: inserting text can restore focus and hide a failure.
@@ -111,10 +111,10 @@ End state before Reject: `true`. Use `press`, not `insert` or `type`: inserting 
 Stop (`scripts/slow-stream.json`):
 
 ```sh
-pnpm loopctl model .agents/skills/verify-loop/scripts/slow-stream.json --task t
-pnpm loopctl send "stream slowly" --task t
-pnpm loopctl click button Stop --task t
-pnpm loopctl wait-settle --task t
+pnpm werkctl model .agents/skills/verify-werk/scripts/slow-stream.json --task t
+pnpm werkctl send "stream slowly" --task t
+pnpm werkctl click button Stop --task t
+pnpm werkctl wait-settle --task t
 ```
 
 End state: partial text of the reply, then "Stopped." and `button "Continue"`.
@@ -122,9 +122,9 @@ End state: partial text of the reply, then "Stopped." and `button "Continue"`.
 Error (`scripts/error-500.json`):
 
 ```sh
-pnpm loopctl model .agents/skills/verify-loop/scripts/error-500.json --task t
-pnpm loopctl send "hi" --task t
-pnpm loopctl wait-settle --task t
+pnpm werkctl model .agents/skills/verify-werk/scripts/error-500.json --task t
+pnpm werkctl send "hi" --task t
+pnpm werkctl wait-settle --task t
 ```
 
 End state: an `alert` with "Turn failed", "The provider had an error (500). Try again in a moment." and
@@ -137,9 +137,9 @@ server under the name the app looks for (`linear` answering `get_issue`, `github
 JSON-RPC script), script a reply with a `https://linear.app/<ws>/issue/KEY-1` link, then:
 
 ```sh
-pnpm loopctl hover link KEY-1 --task t        # the card opens after 400 ms
-pnpm loopctl eval 'document.querySelector("[data-slot=preview-card-content]")?.innerText' --task t
-pnpm loopctl hover button Overview --task t   # moves away; the card closes
+pnpm werkctl hover link KEY-1 --task t        # the card opens after 400 ms
+pnpm werkctl eval 'document.querySelector("[data-slot=preview-card-content]")?.innerText' --task t
+pnpm werkctl hover button Overview --task t   # moves away; the card closes
 ```
 
 End state: the card shows the key, status and title, then the item's details: for a Linear issue its assignee,

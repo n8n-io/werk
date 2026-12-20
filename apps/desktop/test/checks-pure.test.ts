@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CheckRun, ChecksView} from '@n8n-loop/protocol/host-api/checks';
+import type {CheckRun, ChecksView} from '@n8n-werk/protocol/host-api/checks';
 
 import {
   checksSummary,

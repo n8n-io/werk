@@ -1,4 +1,4 @@
-import type {MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryScope} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 /**

@@ -4,7 +4,7 @@ Follow-up to `remote-ready.md`. Finish the preparation it left half done so that
 
 ## Where we are
 
-- Done: `@n8n-loop/host` (HostEnv, dispatcher, memory transport, host id, snapshots), the `HostApi` contract with `portable` / `local-only` capabilities, pluggable sandboxes, portable worktree paths, `owner` and `lastSyncedSeq` on thread records.
+- Done: `@n8n-werk/host` (HostEnv, dispatcher, memory transport, host id, snapshots), the `HostApi` contract with `portable` / `local-only` capabilities, pluggable sandboxes, portable worktree paths, `owner` and `lastSyncedSeq` on thread records.
 - Broken: `pnpm boundaries` fails with 79 issues because desktop's `@shared/*` alias points into `packages/protocol/src/host-api` (`electron.vite.config.ts`, `tsconfig.web.json`). `pnpm check` is red.
 - Half done: runtime, registry, recovery, stores, memory watch and the portable IPC handlers still live in `apps/desktop/src/main`. They run on HostEnv but can't be reused by another app.
 - Missing: a guard against `electron` imports in shared packages.
@@ -17,7 +17,7 @@ Same as `remote-ready.md`, plus: each phase ends with `pnpm check` green and des
 
 ### 0. Fix the groundwork (small, do first)
 
-- Replace `@shared/*` imports with `@n8n-loop/protocol/host-api/*` and drop the alias from `electron.vite.config.ts` and `tsconfig.web.json`. Done when `pnpm boundaries` and `pnpm check` pass.
+- Replace `@shared/*` imports with `@n8n-werk/protocol/host-api/*` and drop the alias from `electron.vite.config.ts` and `tsconfig.web.json`. Done when `pnpm boundaries` and `pnpm check` pass.
 - Add a guard: a test (or oxlint `no-restricted-imports` override) failing if anything under `packages/` imports `electron`.
 
 ### 1. Finish extracting the host

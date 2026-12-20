@@ -1,4 +1,4 @@
-import {canOpenInBrowser} from '@n8n-loop/protocol/host-api/preview';
+import {canOpenInBrowser} from '@n8n-werk/protocol/host-api/preview';
 import {
   BanIcon,
   CopyIcon,

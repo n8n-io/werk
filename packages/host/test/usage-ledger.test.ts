@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {priceCall} from '@n8n-loop/core';
-import type {UsageRecord} from '@n8n-loop/protocol';
+import {priceCall} from '@n8n-werk/core';
+import type {UsageRecord} from '@n8n-werk/protocol';
 
 import {botOwner} from '../src/composition/usage.ts';
 import {

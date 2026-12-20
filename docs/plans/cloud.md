@@ -74,8 +74,8 @@ All six phases have code and tests; none has been tried against real Daytona or 
 - Pairing: the server prints a six-digit code at startup (`POST /api/pairings` makes more); each device gets its own
   token, stored hashed in `devices.json`, revocable with `DELETE /api/devices/:id`. Any paired device can pair or
   revoke others: one user per server.
-- Run it: `pnpm --filter @n8n-loop/desktop build:web`, then
-  `ROKURA_SECRET_KEY=$(openssl rand -base64 32) ROKURA_WEB_DIR=apps/desktop/out/web pnpm --filter @n8n-loop/server dev`.
+- Run it: `pnpm --filter @n8n-werk/desktop build:web`, then
+  `ROKURA_SECRET_KEY=$(openssl rand -base64 32) ROKURA_WEB_DIR=apps/desktop/out/web pnpm --filter @n8n-werk/server dev`.
 
 ## Later
 

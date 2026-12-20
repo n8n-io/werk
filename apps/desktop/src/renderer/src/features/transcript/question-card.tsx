@@ -2,7 +2,7 @@ import {
   describeAnswer,
   type Question,
   type QuestionAnswer,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {MessageCircleQuestionIcon, SearchIcon} from 'lucide-react';
 import {
   type KeyboardEvent,

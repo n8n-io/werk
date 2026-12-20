@@ -15,7 +15,7 @@
  * provider token usage, and latency per arm, split, and category.
  *
  * Usage:
- *   pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-beam.ts --splits 100K:1,1M:1 --max-per-cat 1 --arms fixed,sql --model anthropic/claude-opus-5-5
+ *   pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-beam.ts --splits 100K:1,1M:1 --max-per-cat 1 --arms fixed,sql --model anthropic/claude-opus-5-5
  */
 import {
   existsSync,
@@ -37,14 +37,14 @@ import {
   scriptModeProvider,
   Session,
   type ThreadHistoryReader,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import type {
   ApprovalPolicy,
   CoreEvent,
   MemoryScope,
   MemoryStore,
-} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {generateText, type LanguageModel, type ModelMessage} from 'ai';
 
 import {openStorage} from '../../src/data/pg/open-storage';
@@ -242,12 +242,14 @@ function parseFlag(argv: string[], name: string): string | undefined {
 
 function defaultAppDataDir(): string {
   const home = homedir();
+  const base =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Application Support')
+      : join(home, '.config');
 
-  if (process.platform === 'darwin') {
-    return join(home, 'Library', 'Application Support', 'n8n Loop');
-  }
+  const werk = join(base, 'n8n Werk');
 
-  return join(home, '.config', 'n8n Loop');
+  return existsSync(werk) ? werk : join(base, 'n8n Loop');
 }
 
 function parseSplitsSpec(

@@ -12,9 +12,9 @@ import {
   resolveMemoryModel as resolveHarnessMemoryModel,
   resolveModel,
   type UsageTags,
-} from '@n8n-loop/core';
-import {allowedFolders, type PermissionRule} from '@n8n-loop/protocol';
-import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
+} from '@n8n-werk/core';
+import {allowedFolders, type PermissionRule} from '@n8n-werk/protocol';
+import type {Sandbox, SandboxFactory} from '@n8n-werk/sandbox';
 
 import {CloudSetupError, type CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';

@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {BUNDLE_EXTENSION} from '@n8n-loop/protocol/host-api/thread-bundle';
+import {BUNDLE_EXTENSION} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -35,7 +35,7 @@ type BundleHandlers = Pick<
 /** How many prepared exports or opened imports are held at once; older ones are dropped. */
 const HELD = 4;
 
-const FILTER = {name: 'n8n Loop thread', extensions: [BUNDLE_EXTENSION]};
+const FILTER = {name: 'n8n Werk thread', extensions: [BUNDLE_EXTENSION]};
 
 async function pickBundle(desktop: DesktopShell): Promise<Uint8Array | null> {
   if (!desktop.pickOpenFile)

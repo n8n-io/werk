@@ -14,7 +14,7 @@ import {PassThrough, Writable} from 'node:stream';
 import {after, before, test} from 'node:test';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-import type {HostClient} from '@n8n-loop/host';
+import type {HostClient} from '@n8n-werk/host';
 
 import {parseCliArgs} from '../src/args.ts';
 import {chat} from '../src/commands/chat.ts';
@@ -27,10 +27,10 @@ const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-cli-home-')));
 process.env.HOME = home;
 process.env.N8N_LOOP_HOME = join(home, '.n8n-loop');
 
-/** The scripted OpenAI-compatible model the app's verify-loop skill uses. */
+/** The scripted OpenAI-compatible model the app's verify-werk skill uses. */
 const FAKE_SERVER = fileURLToPath(
   new URL(
-    '../../../.agents/skills/verify-loop/fake-model/server.mjs',
+    '../../../.agents/skills/verify-werk/fake-model/server.mjs',
     import.meta.url,
   ),
 );

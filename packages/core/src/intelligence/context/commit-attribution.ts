@@ -1,7 +1,7 @@
 import type {NoteSource} from './notes.ts';
 
 /** The address every attribution trailer is sent from: commits credited to a model, not a person. */
-export const COMMIT_ATTRIBUTION_EMAIL = 'noreply@n8n-loop.local';
+export const COMMIT_ATTRIBUTION_EMAIL = 'noreply@n8n-werk.local';
 
 /**
  * A model's name as it appears in a commit trailer: without a trailing "(Bifrost)" gateway suffix, and with its

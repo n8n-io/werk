@@ -12,7 +12,7 @@ import {
   STEERED,
   type TurnStatus,
   type Usage,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
@@ -171,7 +171,7 @@ export class Session {
   private readonly historyTool: Tool;
   /** Scoped image limits cache (shared per host when provided via `opts.learnedLimits`, never process-global). */
   private readonly learnedLimits: Map<string, Partial<ImageLimits>>;
-  /** n8n Loop's tool names by the names the model sees, for tools the model harness renamed. */
+  /** n8n Werk's tool names by the names the model sees, for tools the model harness renamed. */
   private modelNames: Record<string, string> = {};
   private readonly budget: ContextBudget;
   private readonly memory: MemoryScheduler;

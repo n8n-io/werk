@@ -1,4 +1,4 @@
-import type {ContextBreakdown} from '@n8n-loop/protocol';
+import type {ContextBreakdown} from '@n8n-werk/protocol';
 
 import {ComposerTab} from '@/components/composer-tab';
 import {ChevronRightIcon, ComposeIcon} from '@/components/icons';

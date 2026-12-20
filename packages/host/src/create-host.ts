@@ -1,4 +1,4 @@
-import {BIFROST_PROVIDER_ID} from '@n8n-loop/core';
+import {BIFROST_PROVIDER_ID} from '@n8n-werk/core';
 
 import {AppContext} from './app-context';
 import {fileStorage} from './data/file-storage';

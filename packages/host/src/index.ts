@@ -20,7 +20,7 @@ export {
   type HostEdge,
   hostTelemetry,
 } from './boot.ts';
-export {readRunSkills} from '@n8n-loop/core';
+export {readRunSkills} from '@n8n-werk/core';
 export {AppContext, type LocalPlaces, type Place} from './app-context.ts';
 export {
   abortConflicts,
@@ -63,7 +63,7 @@ export {
   type OAuthCallbackPageOptions,
   readRunConfig,
   type RunMcp,
-} from '@n8n-loop/mcp';
+} from '@n8n-werk/mcp';
 export {
   type BrowserControl,
   type BrowserFrame,

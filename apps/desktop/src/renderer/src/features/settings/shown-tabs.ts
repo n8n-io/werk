@@ -1,4 +1,4 @@
-import type {FeatureFlagId} from '@n8n-loop/protocol';
+import type {FeatureFlagId} from '@n8n-werk/protocol';
 
 /**
  * The Settings tabs to offer, in the sidebar, the palette and the page itself: one behind a feature flag (or any of

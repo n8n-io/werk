@@ -1,4 +1,4 @@
-import {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import {BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 /**
  * Which Bots page is open, or null for none: a bot's settings, or a new bot's when the id is null, filled in from

@@ -1,7 +1,7 @@
 import type {
   ContextMessage,
   ThreadContext,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useMemo, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
@@ -39,7 +39,7 @@ interface Item {
 
 const firstLine = (s: string) => s.trim().split('\n')[0] ?? '';
 
-/** A user message as text: what you typed, with the blocks n8n Loop put around it, in the order they were sent. */
+/** A user message as text: what you typed, with the blocks n8n Werk put around it, in the order they were sent. */
 const userBody = (m: ContextMessage) =>
   typeof m.content === 'string'
     ? m.content
@@ -93,7 +93,7 @@ function messageItems(
         body = userBody(lead.message);
         subject = `${subject} · with observations`;
       } else body = userBody(m);
-      // Sized as stored; what n8n Loop added for observations is counted under Observations.
+      // Sized as stored; what n8n Werk added for observations is counted under Observations.
     } else if (m.role === 'assistant') {
       const calls = callsOf(m);
       label = calls.length ? 'Called' : 'Replied';

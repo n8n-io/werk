@@ -4,15 +4,16 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, mock, test} from 'node:test';
 
-import {listProviders, snapshotCatalog} from '@n8n-loop/core';
+import {listProviders, snapshotCatalog} from '@n8n-werk/core';
 
 import type {AppContext} from '../src/app-context.ts';
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'loop-key-test-'));
-const env = testEnv(dir);
+const dirs: string[] = [];
 
-after(() => rmSync(dir, {recursive: true, force: true}));
+after(() => {
+  for (const d of dirs) rmSync(d, {recursive: true, force: true});
+});
 
 const catalog = snapshotCatalog();
 
@@ -21,7 +22,9 @@ async function setup(credential = true, custom = false) {
   const {settingsHandlers} =
     await import('../src/handlers/settings-handlers.ts');
 
-  rmSync(join(dir, 'settings.json'), {force: true});
+  const dir = mkdtempSync(join(tmpdir(), 'loop-key-test-'));
+  dirs.push(dir);
+  const env = testEnv(dir);
   const settings = await SettingsStore.open(env);
   const credentialId = credential
     ? settings.addCredential(
@@ -76,6 +79,7 @@ async function setup(credential = true, custom = false) {
   } as unknown as AppContext;
 
   return {
+    dir,
     settings,
     modelId: modelId!,
     credentialId,
@@ -150,7 +154,7 @@ test('Retry tests the candidate on the saved endpoint, then saves without reload
 
 test('a failed Retry leaves the saved credential and transcript untouched', async t => {
   const state = await setup();
-  const before = readFileSync(join(dir, 'settings.json'), 'utf8');
+  const before = readFileSync(join(state.dir, 'settings.json'), 'utf8');
   const fetch = t.mock.method(globalThis, 'fetch', async () =>
     Response.json(
       {
@@ -170,7 +174,7 @@ test('a failed Retry leaves the saved credential and transcript untouched', asyn
   );
 
   assert.equal(fetch.mock.callCount(), 1);
-  assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
+  assert.equal(readFileSync(join(state.dir, 'settings.json'), 'utf8'), before);
   assert.equal(state.invalidateAll.mock.callCount(), 0);
   assert.equal(state.broadcastSettings.mock.callCount(), 0);
   assert.equal(state.broadcastSession.mock.callCount(), 0);
@@ -281,8 +285,9 @@ test('getCatalog exposes each provider adapter', async () => {
   const {settingsHandlers} =
     await import('../src/handlers/settings-handlers.ts');
 
-  rmSync(join(dir, 'settings.json'), {force: true});
-  const settings = await SettingsStore.open(env);
+  const dir = mkdtempSync(join(tmpdir(), 'loop-key-test-'));
+  dirs.push(dir);
+  const settings = await SettingsStore.open(testEnv(dir));
   const ctx = {
     settings,
     catalog,

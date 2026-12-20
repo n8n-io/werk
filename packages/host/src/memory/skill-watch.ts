@@ -1,5 +1,5 @@
-import type {LearnedSkills} from '@n8n-loop/core';
-import {type CoreEvent, LOAD_SKILL, WRITE_SKILL} from '@n8n-loop/protocol';
+import type {LearnedSkills} from '@n8n-werk/core';
+import {type CoreEvent, LOAD_SKILL, WRITE_SKILL} from '@n8n-werk/protocol';
 
 /**
  * The skill's name as listed, from a call's summary (`Loaded skill n8n:create-pr`, `Noted on skill …`): the agent may

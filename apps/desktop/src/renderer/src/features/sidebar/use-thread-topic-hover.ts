@@ -1,4 +1,4 @@
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useRef, useState} from 'react';
 
 // At most one sidebar topic card is open at a time so moving down the sidebar never stacks popovers.

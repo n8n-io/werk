@@ -1,4 +1,4 @@
-import {APP_TOOLS, CALL_TOOL, FIND_TOOLS} from '@n8n-loop/protocol';
+import {APP_TOOLS, CALL_TOOL, FIND_TOOLS} from '@n8n-werk/protocol';
 
 /** A namespace of deferred tools as the model is told about it: its name and its tools' names. */
 export interface CatalogEntry {
@@ -9,7 +9,7 @@ export interface CatalogEntry {
 }
 
 /** The system prompt's account of the catalog. Fixed, so it's the same whatever is connected. */
-export const CATALOG_GUIDANCE = `Some tools aren't loaded up front: the tool catalog in the context lists them by namespace, with their names only; ${FIND_TOOLS} looks them up and ${CALL_TOOL} calls them. Each MCP server the user connected is a namespace: always use its tools instead of the browser when a task involves its service. If an MCP server listed under MCP servers needs sign-in or its sign-in expired, call \`${APP_TOOLS.mcp}\` (in the \`loop\` namespace) with \`action: "sign_in"\` and its \`name\` to give the user a Sign in card instead of stopping or using the browser; once they sign in, its tools are available right away. When asked about a server, answer from the catalog and the MCP servers list rather than looking for MCP config files in the workspace.`;
+export const CATALOG_GUIDANCE = `Some tools aren't loaded up front: the tool catalog in the context lists them by namespace, with their names only; ${FIND_TOOLS} looks them up and ${CALL_TOOL} calls them. Each MCP server the user connected is a namespace: always use its tools instead of the browser when a task involves its service. If an MCP server listed under MCP servers needs sign-in or its sign-in expired, call \`${APP_TOOLS.mcp}\` (in the \`werk\` namespace) with \`action: "sign_in"\` and its \`name\` to give the user a Sign in card instead of stopping or using the browser; once they sign in, its tools are available right away. When asked about a server, answer from the catalog and the MCP servers list rather than looking for MCP config files in the workspace.`;
 
 /** Most tool names listed inline per namespace in `# Tool catalog`; the rest are found via `find_tools`. */
 const MAX_CATALOG_TOOLS_PER_NAMESPACE = 25;

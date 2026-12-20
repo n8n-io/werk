@@ -1,5 +1,5 @@
-import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
-import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
+import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
+import type {FileDiff} from '@n8n-werk/protocol/host-api/types';
 
 /** How many diff tabs' diffs are kept across every thread, and how much of their text. */
 const MAX_TAB_DIFFS = 40;

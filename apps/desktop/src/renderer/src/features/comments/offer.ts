@@ -2,7 +2,7 @@
  * Selections the DOM doesn't see: a command's output is drawn by xterm and a file tab is Monaco, each with its own
  * selection. They offer theirs here when the mouse comes up, and the capture layer shows its pill for it as for text.
  */
-import type {SavedQuote} from '@n8n-loop/protocol/host-api/review';
+import type {SavedQuote} from '@n8n-werk/protocol/host-api/review';
 
 /** What a quote is before it has a comment, an id and a time. */
 export type QuoteSource = Omit<SavedQuote, 'id' | 'at' | 'comment'>;

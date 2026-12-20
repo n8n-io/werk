@@ -2,10 +2,10 @@ import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-import {SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
-import {SHOW_CODE_GUIDE} from '@n8n-loop/protocol/host-api/code-guide';
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
+import {SHOW_PAGE} from '@n8n-werk/protocol/host-api/canvas';
+import {SHOW_CODE_GUIDE} from '@n8n-werk/protocol/host-api/code-guide';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
+import {SHOW_VIEW} from '@n8n-werk/protocol/host-api/view-tool';
 
 /** The display tools whose result the terminal draws from the call's input, as the app draws them in the chat. */
 export const ARTIFACT_TOOLS: ReadonlySet<string> = new Set([

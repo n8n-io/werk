@@ -11,8 +11,8 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {type CoreEvent, isSteered} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {type CoreEvent, isSteered} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -843,7 +843,7 @@ test('a session resumes from saved history and tells the model a cut-off call wa
   assert.match(prompt, /Hi!/);
   assert.match(
     prompt,
-    /Interrupted: n8n Loop stopped while this call was running/,
+    /Interrupted: n8n Werk stopped while this call was running/,
   );
 
   assert.equal(

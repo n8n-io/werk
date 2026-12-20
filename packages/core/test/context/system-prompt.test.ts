@@ -6,7 +6,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -165,7 +165,7 @@ test("with nothing shared there's nothing to cache, and with nothing else the wh
 test('the system prompt holds fixed guidance in a fixed order, and nothing about the project', () => {
   const prompt = buildSystemPrompt(
     [
-      {slot: 'app', title: "n8n Loop's own setup", body: 'app'},
+      {slot: 'app', title: "n8n Werk's own setup", body: 'app'},
       {slot: 'mcp', title: 'MCP servers', context: '- fx: connected'},
       {slot: 'bot', title: 'Bots', body: 'bots'},
       {
@@ -189,7 +189,7 @@ test('the system prompt holds fixed guidance in a fixed order, and nothing about
     '# Tool catalog',
     '# Skills',
     '# Bots',
-    "# n8n Loop's own setup",
+    "# n8n Werk's own setup",
   ]);
 
   assert.doesNotMatch(
@@ -776,7 +776,7 @@ test('catalogContext shows an option count for enums too long to list in compact
       {
         name: 'loop',
         tools: {
-          loop_threads: {
+          werk_threads: {
             spec: {
               jsonSchema: {
                 type: 'object',
@@ -815,7 +815,7 @@ test('catalogContext shows an option count for enums too long to list in compact
 
   assert.ok(
     out.includes(
-      'loop_threads(action: string(6 options), mode?: string(7 options), level?: any(6 options), limit?: any(7 options), stage?: "todo"|"doing"|"review"|"done"|"archived")',
+      'werk_threads(action: string(6 options), mode?: string(7 options), level?: any(6 options), limit?: any(7 options), stage?: "todo"|"doing"|"review"|"done"|"archived")',
     ),
   );
 
@@ -826,7 +826,7 @@ test('catalogContext shows an option count for enums too long to list in compact
       {
         name: 'loop',
         tools: {
-          loop_threads: {spec: {jsonSchema: {type: 'object', properties: {}}}},
+          werk_threads: {spec: {jsonSchema: {type: 'object', properties: {}}}},
         },
       },
     ],

@@ -395,7 +395,7 @@ export const invokes = {
   ),
   pickFolders: returns<string[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
-  /** Opens the Personal project on ~/n8n Loop/Personal, creating the folder and the project when they don't exist. */
+  /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
   deleteProject: returns()(z.tuple([Id])),
@@ -805,12 +805,12 @@ export const invokes = {
   ),
   /** Worktrees on this computer git knows for the project's repository but the sidebar doesn't have. */
   listOutsideWorktrees: returns<OutsideWorktree[]>()(z.tuple([Id])),
-  /** Adds worktrees made outside n8n Loop to the sidebar as they are, by folder; nothing opens. */
+  /** Adds worktrees made outside n8n Werk to the sidebar as they are, by folder; nothing opens. */
   importWorktrees: returns<WorktreeResult>()(
     z.tuple([Id, z.array(z.string().min(1).max(4096)).min(1).max(500)]),
   ),
   /**
-   * Deletes worktrees made outside n8n Loop from disk, by folder; only ones `listOutsideWorktrees` has. One with
+   * Deletes worktrees made outside n8n Werk from disk, by folder; only ones `listOutsideWorktrees` has. One with
    * uncommitted changes is kept, and so is its branch unless it's merged.
    */
   deleteOutsideWorktrees: returns<WorktreeResult>()(
@@ -942,7 +942,7 @@ export const invokes = {
   /** Shows the themes folder in Finder, making it with an example theme the first time. */
   openThemes: returns()(none),
   /**
-   * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Loop doesn't
+   * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Werk doesn't
    * have yet: MCP servers, project folders and skills. Reads their files; changes nothing.
    */
   scanImports: returns<ImportScan>()(none),
@@ -1739,8 +1739,8 @@ export type InvokeArgs<K extends InvokeName> = z.output<Invokes[K]['args']>;
 export type InvokeResult<K extends InvokeName> =
   Invokes[K] extends InvokeDef<z.ZodTuple, infer R> ? R : never;
 
-/** The API the preload script exposes to the renderer as `window.n8nLoop`. */
-export type N8nLoopApi = {
+/** The API the preload script exposes to the renderer as `window.n8nWerk` (with `window.n8nLoop` as a legacy alias). */
+export type N8nWerkApi = {
   platform: string;
   /** What this host can do; a client hides features the host can't serve. */
   capabilities: HostCapabilities;
@@ -1765,14 +1765,17 @@ export type ViewPushes = Omit<Pushes, 'workspaceChanged'> & {
   workspaceChanged: Workspace;
 };
 
-/** The members of `N8nLoopApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
+/** @deprecated Use `N8nWerkApi`. */
+export type N8nLoopApi = N8nWerkApi;
+
+/** The members of `N8nWerkApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
 export type LocalApiKey =
   | LocalInvokeName
   | `on${Capitalize<LocalPushName>}`
   | 'pathForFile';
 
 /** What any host serves, local or remote. */
-export type PortableApi = Omit<N8nLoopApi, LocalApiKey>;
+export type PortableApi = Omit<N8nWerkApi, LocalApiKey>;
 
 /** What only a host on the user's machine serves. */
-export type LocalApi = Pick<N8nLoopApi, LocalApiKey>;
+export type LocalApi = Pick<N8nWerkApi, LocalApiKey>;

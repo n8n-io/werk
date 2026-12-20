@@ -1,7 +1,7 @@
 import {
   type CommentThread,
   isUnsent,
-} from '@n8n-loop/protocol/host-api/comments';
+} from '@n8n-werk/protocol/host-api/comments';
 import {cn} from 'cn';
 import {
   CheckIcon,
@@ -17,7 +17,7 @@ import {CommentEditor} from '@/features/comments';
 import {AGENT_NAME} from './comment-store';
 import type {Progress} from './use-page-comments';
 
-const MENTION = `@${AGENT_NAME.toLowerCase()}`;
+const MENTION = '@n8n-werk';
 
 type Tone = 'warn' | 'done' | 'agent' | 'plain';
 

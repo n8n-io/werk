@@ -4,7 +4,7 @@ import {dirname, join} from 'node:path';
 import type {
   TerminalShellConfig,
   TerminalShellEnvVar,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 export const DEFAULT_TERMINAL_SHELL_CONFIG: TerminalShellConfig = {
   shell: '',

@@ -11,9 +11,9 @@ import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 
-import {eventsFixture} from '@n8n-loop/mcp/test/events-fixture';
-import type {CoreEvent, McpFollow} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {eventsFixture} from '@n8n-werk/mcp/test/events-fixture';
+import type {CoreEvent, McpFollow} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {createHost, type Host} from '../src/index.ts';

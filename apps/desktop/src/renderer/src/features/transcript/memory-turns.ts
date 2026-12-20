@@ -1,4 +1,4 @@
-import type {MemoryLearned} from '@n8n-loop/protocol';
+import type {MemoryLearned} from '@n8n-werk/protocol';
 
 /**
  * Which turn each learned entry belongs to, by the turn's key. What the agent saved itself was saved during a turn,

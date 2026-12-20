@@ -8,8 +8,8 @@ import {
   CodeGuideInput,
   MAX_GUIDE_FILE_BYTES,
   SHOW_CODE_GUIDE,
-} from '@n8n-loop/protocol/host-api/code-guide';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol/host-api/code-guide';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {codeGuideTools, readCodeGuide} from '../src/canvas/code-guide.ts';
 import {connectInMemory, createHost} from '../src/index.ts';

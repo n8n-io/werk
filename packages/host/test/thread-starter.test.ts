@@ -5,13 +5,13 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import {
   describeSchedule,
   nextRunAt,
-} from '@n8n-loop/protocol/host-api/schedule';
-import {MAX_THREAD_ROUTINES} from '@n8n-loop/protocol/host-api/thread-routines';
+} from '@n8n-werk/protocol/host-api/schedule';
+import {MAX_THREAD_ROUTINES} from '@n8n-werk/protocol/host-api/thread-routines';
 
 import type {AppContext} from '../src/app-context.ts';
 import {MemoryDocuments} from '../src/data/memory-storage.ts';

@@ -2,8 +2,8 @@ import type {
   AgentSession,
   AgentSessionAgent,
   AgentSessionScope,
-} from '@n8n-loop/protocol/host-api/agent-sessions';
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol/host-api/agent-sessions';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import {
   CheckIcon,
   CopyIcon,
@@ -119,7 +119,7 @@ function SessionContextMenu({
         </DropdownMenuItem>
         {canImport && onImport && (
           <DropdownMenuItem onClick={() => onImport(session)}>
-            Continue in Loop
+            Continue in n8n Werk
           </DropdownMenuItem>
         )}
         {command && (
@@ -230,8 +230,8 @@ function SessionRow({
             <button
               type="button"
               disabled={importing}
-              title="Continue in Loop"
-              aria-label="Continue in Loop"
+              title="Continue in n8n Werk"
+              aria-label="Continue in n8n Werk"
               onClick={e => {
                 e.stopPropagation();
                 onImport(session);

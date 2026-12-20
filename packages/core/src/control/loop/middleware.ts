@@ -1,4 +1,4 @@
-import type {ApprovalPolicy, Usage} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, Usage} from '@n8n-werk/protocol';
 
 import type {Gate, ToolResult} from '../capabilities/tools/define-tool.ts';
 

@@ -1,4 +1,4 @@
-import type {McpCatalogEntry} from '@n8n-loop/protocol';
+import type {McpCatalogEntry} from '@n8n-werk/protocol';
 import {SearchIcon} from 'lucide-react';
 import {useState} from 'react';
 
@@ -10,7 +10,7 @@ import {cn} from '@/lib/utils';
 import {ServerTile} from './server-row';
 import {useMcpCatalog} from './use-mcp-catalog';
 
-/** A searchable list of known servers; n8n Loop's checked ones first, then the public MCP registry's. */
+/** A searchable list of known servers; n8n Werk's checked ones first, then the public MCP registry's. */
 export function CatalogPicker({
   onPick,
   onCustom,
@@ -59,7 +59,7 @@ export function CatalogPicker({
           ))}
           {registry.length > 0 && (
             <p className="mt-3 border-t border-hairline-soft px-2 pt-4 pb-2 type-caption text-muted-ink">
-              From the public MCP registry. n8n Loop hasn't checked these;
+              From the public MCP registry. n8n Werk hasn't checked these;
               review them before adding.
             </p>
           )}

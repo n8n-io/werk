@@ -1,4 +1,4 @@
-import type {Project, Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {Project, Workspace} from '@n8n-werk/protocol/host-api/types';
 import type {ReactNode} from 'react';
 import {useMemo} from 'react';
 

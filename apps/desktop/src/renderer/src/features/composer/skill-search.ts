@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {SkillInfo} from '@n8n-werk/protocol';
 
 /** Names starting with the query first, then names containing it, then descriptions mentioning it. */
 export function matchSkills(skills: SkillInfo[], query: string): SkillInfo[] {

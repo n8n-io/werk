@@ -1,5 +1,5 @@
-import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {AppProposal, ThreadPlace} from '@n8n-werk/protocol';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ClockIcon,
   CloudIcon,
@@ -300,7 +300,7 @@ function StartedRow({
     <span className="truncate text-ink">Needs approval</span>
   ) : state === 'stopped' ? (
     <span className="truncate text-warning-ink">
-      Interrupted when n8n Loop closed
+      Interrupted when n8n Werk closed
     </span>
   ) : null;
 

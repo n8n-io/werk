@@ -4,7 +4,7 @@ import {gunzipSync, gzip, gzipSync} from 'node:zlib';
 import {
   API_VERSION_HEADER,
   HOST_API_VERSION,
-} from '@n8n-loop/protocol/host-api/wire';
+} from '@n8n-werk/protocol/host-api/wire';
 
 /** Largest request body accepted: attachments travel inside calls. */
 const MAX_BODY = 25 * 1024 * 1024;

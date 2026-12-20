@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, realpathSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -14,9 +22,14 @@ import {
 import {MemoryBackend} from '../src/data/memory-backend.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {NotThreadOwner} from '../src/data/record.ts';
+import {localRepos} from '../src/git/git.ts';
 import {refreshRepoIdentities} from '../src/git/repo-identity.ts';
 import {hostId} from '../src/host-id.ts';
 import {connectInMemory, createHost, type Host} from '../src/index.ts';
+import {
+  normalizeLegacyDataPath,
+  resolveStoredDataPath,
+} from '../src/stores/portable-paths.ts';
 import {testEnv} from './host-env.ts';
 
 /** A checkout of `remote` in a fresh folder. */
@@ -207,4 +220,301 @@ test('mergeProjectRecord copies incoming local paths and worktree paths onto unb
   assert.equal(merged.sources[1]?.path, '/mac-a/docs');
   assert.equal(merged.worktrees?.[0]?.repos[0]?.repoRoot, '/mac-b/app');
   assert.equal(merged.worktrees?.[0]?.repos[0]?.path, '/mac-b/wt/feat');
+});
+
+test('normalizeLegacyDataPath rewrites n8n Loop and Rokura managed subdirs cross-platform and leaves user folders untouched', () => {
+  const macData = '/Users/me/Library/Application Support/n8n Werk';
+  assert.equal(
+    normalizeLegacyDataPath(
+      '/Users/me/Library/Application Support/n8n Loop/worktrees/p1/w1/api',
+      macData,
+    ),
+    '/Users/me/Library/Application Support/n8n Werk/worktrees/p1/w1/api',
+  );
+
+  assert.equal(
+    normalizeLegacyDataPath(
+      '/Users/me/Library/Application Support/n8n Loop/bots/bot-1',
+      macData,
+    ),
+    '/Users/me/Library/Application Support/n8n Werk/bots/bot-1',
+  );
+
+  assert.equal(
+    normalizeLegacyDataPath(
+      '/Users/me/Library/Application Support/Rokura/worktrees/p1/w1/api',
+      macData,
+    ),
+    '/Users/me/Library/Application Support/n8n Werk/worktrees/p1/w1/api',
+  );
+
+  // User folders and adopted worktrees outside managed subdirs stay untouched
+  assert.equal(
+    normalizeLegacyDataPath('/Users/me/code/n8n Loop/worktrees/foo', macData),
+    '/Users/me/code/n8n Loop/worktrees/foo',
+  );
+
+  assert.equal(
+    normalizeLegacyDataPath(
+      '/Users/me/Library/Application Support/n8n Loop/worktrees-custom/foo',
+      macData,
+    ),
+    '/Users/me/Library/Application Support/n8n Loop/worktrees-custom/foo',
+  );
+
+  // Fallback when dataDir is still n8n Loop is a no-op
+  const fallbackData = '/Users/me/Library/Application Support/n8n Loop';
+  assert.equal(
+    normalizeLegacyDataPath(
+      '/Users/me/Library/Application Support/n8n Loop/worktrees/p1/w1/api',
+      fallbackData,
+    ),
+    '/Users/me/Library/Application Support/n8n Loop/worktrees/p1/w1/api',
+  );
+
+  // Windows paths normalize cleanly even when run on macOS/Linux
+  const winData = 'C:\\Users\\me\\AppData\\Roaming\\n8n Werk';
+  assert.equal(
+    normalizeLegacyDataPath(
+      'C:\\Users\\me\\AppData\\Roaming\\n8n Loop\\worktrees\\p1\\w1\\api',
+      winData,
+    ),
+    'C:\\Users\\me\\AppData\\Roaming\\n8n Werk\\worktrees\\p1\\w1\\api',
+  );
+
+  assert.equal(
+    resolveStoredDataPath('$data/bots/b1', winData),
+    'C:\\Users\\me\\AppData\\Roaming\\n8n Werk\\bots\\b1',
+  );
+});
+
+test('BindingBackend normalizes legacy n8n Loop worktree and bot paths on load and persists them only for this host', async () => {
+  const rows = new MemoryBackend();
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'werk-bindings-')));
+  const werkData = join(base, 'n8n Werk');
+  const loopData = join(base, 'n8n Loop');
+  mkdirSync(werkData, {recursive: true});
+
+  try {
+    await rows.write({
+      projects: {
+        put: [
+          {
+            id: 'p1',
+            sources: [
+              {id: 's-repo', kind: 'folder'},
+              {id: 's-bot', kind: 'folder'},
+            ],
+            worktrees: [
+              {
+                id: 'w1',
+                placement: 'local',
+                repos: [{branch: 'feat'}],
+              },
+            ],
+          },
+        ],
+        delete: [],
+      },
+      [BINDINGS]: {
+        put: [
+          {
+            id: 'host-a:p1',
+            hostId: 'host-a',
+            projectId: 'p1',
+            sources: {
+              's-repo': '/Users/me/code/api',
+              's-bot': join(loopData, 'bots', 'b1'),
+            },
+            worktrees: {
+              w1: [
+                {
+                  repoRoot: '/Users/me/code/api',
+                  path: join(loopData, 'worktrees', 'p1', 'w1', 'api'),
+                },
+              ],
+            },
+          },
+          {
+            id: 'host-b:p1',
+            hostId: 'host-b',
+            projectId: 'p1',
+            sources: {
+              's-repo': '/Users/other/code/api',
+              's-bot': join(loopData, 'bots', 'b1'),
+            },
+            worktrees: {
+              w1: [
+                {
+                  repoRoot: '/Users/other/code/api',
+                  path: join(loopData, 'worktrees', 'p1', 'w1', 'api'),
+                },
+              ],
+            },
+          },
+        ],
+        delete: [],
+      },
+    });
+
+    const backend = new BindingBackend(
+      rows,
+      'host-a',
+      undefined,
+      undefined,
+      werkData,
+    );
+
+    const projects = (await backend.load('projects')) as {
+      id: string;
+      sources: {id: string; path: string}[];
+      worktrees: {id: string; repos: {repoRoot: string; path: string}[]}[];
+    }[];
+
+    assert.equal(projects.length, 1);
+    assert.equal(projects[0]!.sources[0]!.path, '/Users/me/code/api');
+    assert.equal(projects[0]!.sources[1]!.path, join(werkData, 'bots', 'b1'));
+    assert.equal(
+      projects[0]!.worktrees[0]!.repos[0]!.path,
+      join(werkData, 'worktrees', 'p1', 'w1', 'api'),
+    );
+
+    // Persisted rewrite updated only host-a; host-b remains untouched.
+    const stored = (await rows.load(BINDINGS)) as HostBinding[];
+    const hostA = stored.find(b => b.hostId === 'host-a')!;
+    const hostB = stored.find(b => b.hostId === 'host-b')!;
+    assert.equal(hostA.sources['s-bot'], join(werkData, 'bots', 'b1'));
+    assert.equal(
+      hostA.worktrees.w1![0]!.path,
+      join(werkData, 'worktrees', 'p1', 'w1', 'api'),
+    );
+
+    assert.equal(hostB.sources['s-bot'], join(loopData, 'bots', 'b1'));
+    assert.equal(
+      hostB.worktrees.w1![0]!.path,
+      join(loopData, 'worktrees', 'p1', 'w1', 'api'),
+    );
+  } finally {
+    rmSync(base, {recursive: true, force: true});
+  }
+});
+
+test('BindingBackend retries persisting normalized legacy bindings after a transient write failure', async () => {
+  const inner = new MemoryBackend();
+  const base = realpathSync(
+    mkdtempSync(join(tmpdir(), 'werk-bindings-retry-')),
+  );
+
+  const werkData = join(base, 'n8n Werk');
+  const loopData = join(base, 'n8n Loop');
+  mkdirSync(werkData, {recursive: true});
+
+  try {
+    await inner.write({
+      projects: {
+        put: [{id: 'p1', sources: [{id: 's-bot', kind: 'folder'}]}],
+        delete: [],
+      },
+      [BINDINGS]: {
+        put: [
+          {
+            id: 'host-a:p1',
+            hostId: 'host-a',
+            projectId: 'p1',
+            sources: {'s-bot': join(loopData, 'bots', 'b1')},
+            worktrees: {},
+          },
+        ],
+        delete: [],
+      },
+    });
+
+    let failNextWrite = true;
+    let writeCalls = 0;
+    const flaky: typeof inner = {
+      load: kind => inner.load(kind),
+      write: async batch => {
+        writeCalls++;
+
+        if (failNextWrite) {
+          failNextWrite = false;
+          throw new Error('transient pg error');
+        }
+
+        return inner.write(batch);
+      },
+    } as typeof inner;
+
+    const backend = new BindingBackend(
+      flaky,
+      'host-a',
+      undefined,
+      undefined,
+      werkData,
+    );
+
+    // First load normalizes in memory even though persist fails.
+    const first = (await backend.load('projects')) as {
+      sources: {path: string}[];
+    }[];
+
+    assert.equal(first[0]!.sources[0]!.path, join(werkData, 'bots', 'b1'));
+    assert.equal(writeCalls, 1);
+    assert.equal(
+      ((await inner.load(BINDINGS)) as HostBinding[])[0]!.sources['s-bot'],
+      join(loopData, 'bots', 'b1'),
+    );
+
+    // Second load retries and persists.
+    await backend.load('projects');
+    assert.equal(writeCalls, 2);
+    assert.equal(
+      ((await inner.load(BINDINGS)) as HostBinding[])[0]!.sources['s-bot'],
+      join(werkData, 'bots', 'b1'),
+    );
+
+    // Third load sees nothing left to rewrite.
+    await backend.load('projects');
+    assert.equal(writeCalls, 2);
+  } finally {
+    rmSync(base, {recursive: true, force: true});
+  }
+});
+
+test('git.removeWorktree removes a repaired worktree when given a symlinked legacy n8n Loop path', async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'werk-git-rm-')));
+  const repo = join(base, 'repo');
+  const werkData = join(base, 'n8n Werk');
+  const loopData = join(base, 'n8n Loop');
+
+  try {
+    mkdirSync(repo, {recursive: true});
+    mkdirSync(join(werkData, 'worktrees', 'p1', 'w1'), {recursive: true});
+    symlinkSync(werkData, loopData);
+
+    execFileSync('git', ['init', '-q', '-b', 'main'], {cwd: repo});
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], {
+      cwd: repo,
+    });
+
+    execFileSync('git', ['config', 'user.name', 'Test'], {cwd: repo});
+    writeFileSync(join(repo, 'README.md'), 'hi\n');
+    execFileSync('git', ['add', 'README.md'], {cwd: repo});
+    execFileSync('git', ['commit', '-q', '-m', 'init'], {cwd: repo});
+
+    const werkWtPath = join(werkData, 'worktrees', 'p1', 'w1', 'repo');
+    const loopWtPath = join(loopData, 'worktrees', 'p1', 'w1', 'repo');
+    execFileSync('git', ['worktree', 'add', '-q', '-b', 'feat', werkWtPath], {
+      cwd: repo,
+    });
+
+    assert.ok(existsSync(werkWtPath));
+    // Removing via the legacy symlinked path succeeds instead of failing or orphaning the checkout.
+    await localRepos.removeWorktree(repo, loopWtPath);
+    assert.equal(existsSync(werkWtPath), false);
+    const remaining = await localRepos.listWorktrees(repo);
+    assert.equal(remaining.length, 1);
+  } finally {
+    rmSync(base, {recursive: true, force: true});
+  }
 });

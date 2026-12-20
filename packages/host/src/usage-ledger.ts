@@ -1,10 +1,10 @@
-import {addCosts, type UsageMeter} from '@n8n-loop/core';
-import type {CallCost, ModelPrice, UsageRecord} from '@n8n-loop/protocol';
+import {addCosts, type UsageMeter} from '@n8n-werk/core';
+import type {CallCost, ModelPrice, UsageRecord} from '@n8n-werk/protocol';
 import type {
   ThreadSpend,
   UsageEntry,
   UsageHourlyEntry,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {FileDocuments, FileEntryLog} from './data/file-documents';
 import type {DocumentStore, EntryLog} from './data/storage';

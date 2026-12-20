@@ -16,7 +16,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'get_app_state',
     description:
-      'Get the latest live state of n8n Loop: active project, active thread, open tabs, running/waiting/failed threads, pending approvals or questions, bots, open view, model, policy, and capabilities.',
+      'Get the latest live state of n8n Werk: active project, active thread, open tabs, running/waiting/failed threads, pending approvals or questions, bots, open view, model, policy, and capabilities.',
     parameters: {type: 'object', properties: {}},
   },
   {
@@ -315,7 +315,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'navigate_view',
     description:
-      'Navigate to any Loop view or page: conversation (chat), changes (code review/diff), context, board, overview, bots, todos (tasks), memory, scratchpad, settings (with optional tab), usage, or new_artifact (new tab picker).',
+      'Navigate to any n8n Werk view or page: conversation (chat), changes (code review/diff), context, board, overview, bots, todos (tasks), memory, scratchpad, settings (with optional tab), usage, or new_artifact (new tab picker).',
     parameters: {
       type: 'object',
       properties: {
@@ -367,7 +367,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'control_ui',
     description:
-      'Control Loop UI layout, tabs, panes, files, terminal, and browser: toggle/open/close sidebar or side panel, switch panel tab, dock panel right or bottom, step next/previous tab, switch or close a tab by name, split pane right or down, toggle/open terminal, open browser URL, open/create/search files, or open command palette.',
+      'Control n8n Werk UI layout, tabs, panes, files, terminal, and browser: toggle/open/close sidebar or side panel, switch panel tab, dock panel right or bottom, step next/previous tab, switch or close a tab by name, split pane right or down, toggle/open terminal, open browser URL, open/create/search files, or open command palette.',
     parameters: {
       type: 'object',
       properties: {
@@ -435,7 +435,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'open_bot',
     description:
-      'Open a specific Loop bot conversation by name or ID, and optionally send it a message.',
+      'Open a specific n8n Werk bot conversation by name or ID, and optionally send it a message.',
     parameters: {
       type: 'object',
       properties: {
@@ -452,7 +452,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'set_model',
     description:
-      'Switch the active AI model, reasoning effort level, or subagent model/effort for Loop.',
+      'Switch the active AI model, reasoning effort level, or subagent model/effort for n8n Werk.',
     parameters: {
       type: 'object',
       properties: {
@@ -679,7 +679,7 @@ export function buildVoiceContextUpdate(snapshot: VoiceAppSnapshot): string {
     .join(', ');
 
   const parts = [
-    `[Active Loop context updated]`,
+    `[Active n8n Werk context updated]`,
     `view=${viewPart}`,
     `tab=${tabPart}`,
     `thread=${threadPart}`,
@@ -863,13 +863,13 @@ export function buildVoiceInstructions(
   }
 
   return [
-    'You are the fast voice controller built into n8n Loop (a macOS desktop app for AI coding and work agents).',
+    'You are the fast voice controller built into n8n Werk (a macOS desktop app for AI coding and work agents).',
     '',
     'Your job: execute commands immediately with minimal latency and ultra-concise feedback.',
     '',
     'Speed and style rules:',
     '- Act immediately with tool calls. Never speak or write preamble ("Sure", "Got it", "Alright", "Let me", "I\'ve") before or after calling a tool.',
-    '- Skip unnecessary tool calls: Live Loop state below is already up to date. Answer questions like "what is waiting?", "what model am I on?", or "what failed here?" directly from Live Loop state without calling get_app_state or read_thread unless you need older messages.',
+    '- Skip unnecessary tool calls: Live n8n Werk state below is already up to date. Answer questions like "what is waiting?", "what model am I on?", or "what failed here?" directly from Live n8n Werk state without calling get_app_state or read_thread unless you need older messages.',
     spokenReplies
       ? '- Spoken replies are ON: speak briskly and keep replies snappy. Use 2 to 6 words for routine actions ("Switched to Billing.", "Approved.", "Sent.", "Opened changes."), adding a short clause only for an immediate blocker ("Switched to Billing, approval waiting."). Use at most 1 short sentence for summaries or errors. Never repeat the user\'s request, narrate tool calls, use markdown, or ask filler follow-ups ("Anything else?").'
       : '- Spoken replies are OFF (silent HUD mode): do not speak aloud or emit conversational/spoken-style preambles ("Sure", "Got it", "On it", "Alright", "Let me check", "I\'ll do that"). Output only an ultra-brief status confirmation of 2 to 5 words for routine actions ("Switched to Billing.", "Approved.", "Sent."), or 1 short sentence max for summaries or errors. No filler, no markdown.',
@@ -887,7 +887,7 @@ export function buildVoiceInstructions(
       ? '- When the user says stop listening, close voice, or goodbye, call end_voice_session and say only "Bye."'
       : '- When the user says stop listening, close voice, or goodbye, call end_voice_session immediately.',
     '',
-    'Live Loop state (current active context):',
+    'Live n8n Werk state (current active context):',
     `- Active view/page: ${snapshot.activeView}${snapshot.activeViewDetail ? ` (${snapshot.activeViewDetail})` : ''} (sidebar: ${snapshot.sidebarOpen ? 'open' : 'closed'}, panel: ${snapshot.panelOpen ? `${snapshot.panelTab} (${snapshot.panelDock ?? 'right'})` : 'closed'})`,
     `- Active tab: ${snapshot.activeTab ? formatTabSummary(snapshot.activeTab) : `none (covered by ${snapshot.activeView})`}`,
     ...(snapshot.visibleTabs && snapshot.visibleTabs.length > 1

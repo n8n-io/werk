@@ -2,7 +2,7 @@ import type {
   TerminalKeyAction,
   TerminalKeyBinding,
   TerminalKeyModifier,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {
   comboSignature,
@@ -636,6 +636,7 @@ export function parseWindowsTerminalKeybinds(
   const lists = [json.actions, json.keybindings].filter(
     Array.isArray,
   ) as unknown[][];
+
   let idx = 0;
 
   for (const list of lists) {

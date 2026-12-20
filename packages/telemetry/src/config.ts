@@ -1,7 +1,7 @@
 import type {TelemetryEnvironment} from './events.ts';
 
 /**
- * Public write-only PostHog project ingestion key for n8n Loop (EU Cloud, project 393382).
+ * Public write-only PostHog project ingestion key for n8n Werk (EU Cloud, project 393382).
  * Override via POSTHOG_API_KEY / VITE_POSTHOG_KEY if pointing at a different project.
  */
 export const DEFAULT_POSTHOG_KEY =
@@ -42,12 +42,13 @@ export function resolveNodeTelemetryConfig(options: {
   const isTest =
     envVars.NODE_ENV === 'test' ||
     isTruthy(envVars.VITEST) ||
+    isTruthy(envVars.WERK_TEST) ||
     isTruthy(envVars.LOOP_TEST);
 
   const disabled =
     isTruthy(envVars.TELEMETRY_DISABLED) ||
     isTruthy(envVars.DO_NOT_TRACK) ||
-    isFalsy(envVars.N8N_LOOP_TELEMETRY);
+    isFalsy(envVars.N8N_WERK_TELEMETRY ?? envVars.N8N_LOOP_TELEMETRY);
 
   const enableInDev =
     isTruthy(envVars.POSTHOG_ENABLE_IN_DEV) ||

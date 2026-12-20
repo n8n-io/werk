@@ -2,8 +2,8 @@ import type {
   FindResult,
   InvokeName,
   Pushes,
-} from '@n8n-loop/protocol/host-api/ipc';
-import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
+} from '@n8n-werk/protocol/host-api/ipc';
+import {pushChannels} from '@n8n-werk/protocol/host-api/ipc-channels';
 import {
   type BrowserWindow,
   type IpcMainInvokeEvent,

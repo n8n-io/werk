@@ -1,8 +1,8 @@
-import type {StepUsage} from '@n8n-loop/protocol';
+import type {StepUsage} from '@n8n-werk/protocol';
 import type {
   ModelPricing,
   ThreadSpend,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 function cacheParts(u: StepUsage) {
   return {

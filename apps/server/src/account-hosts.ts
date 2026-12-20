@@ -44,7 +44,7 @@ import {
   transformModSecretsJson,
   unwrapPlain,
   writeSyncBlob,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 import {
   type BoxExecOptions,
   type BoxExecResult,
@@ -54,11 +54,11 @@ import {
   dispatchCloudProviderRpc,
   RemotePtyRegistry,
   SandboxError,
-} from '@n8n-loop/sandbox';
+} from '@n8n-werk/sandbox';
 import {
   createScopedTelemetryClient,
   type TelemetryClient,
-} from '@n8n-loop/telemetry';
+} from '@n8n-werk/telemetry';
 
 import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
 import {noAppHandlers} from './no-app';
@@ -284,7 +284,14 @@ export class AccountHosts {
 
     const storage = pgStorage(sql, {
       accountId,
-      workspace: records => new BindingBackend(records, hostId(dataDir)),
+      workspace: records =>
+        new BindingBackend(
+          records,
+          hostId(dataDir),
+          undefined,
+          undefined,
+          dataDir,
+        ),
       sharedWriter: true,
     });
 

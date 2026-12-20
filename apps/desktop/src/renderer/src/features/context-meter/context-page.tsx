@@ -1,4 +1,4 @@
-import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadContext} from '@n8n-werk/protocol/host-api/types';
 import {type ReactNode, useMemo, useState} from 'react';
 
 import {SubscriptionCostHint} from '@/components/cost-tag';

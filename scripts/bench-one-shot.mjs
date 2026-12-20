@@ -15,12 +15,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {createFakeModel} from '../.agents/skills/verify-loop/fake-model/server.mjs';
+import {createFakeModel} from '../.agents/skills/verify-werk/fake-model/server.mjs';
 import {readThreadBundle} from '../packages/host/src/thread-bundle/import.ts';
 
 const binary =
+  process.env.WERK_BENCH_BIN ??
   process.env.LOOP_BENCH_BIN ??
-  fileURLToPath(new URL('../apps/cli/dist/loop.mjs', import.meta.url));
+  fileURLToPath(new URL('../apps/cli/dist/werk.mjs', import.meta.url));
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const lines = Array.from({length: 10}, (_, i) => `fixture line ${i + 1}`);

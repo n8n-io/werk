@@ -29,6 +29,7 @@ export function OutlineMinimap({editor}: {editor: Editor}) {
   const [headings, setHeadings] = useState<HeadingItem[]>(() =>
     extractHeadings(editor),
   );
+
   const [open, setOpen] = useState(false);
   const [activePos, setActivePos] = useState<number | null>(null);
 
@@ -63,6 +64,7 @@ export function OutlineMinimap({editor}: {editor: Editor}) {
     const tr = editor.state.tr.setSelection(
       TextSelection.create(editor.state.doc, target),
     );
+
     editor.view.dispatch(tr.scrollIntoView());
     editor.commands.focus();
     const dom = editor.view.nodeDOM(pos);

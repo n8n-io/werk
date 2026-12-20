@@ -5,7 +5,7 @@ import {
   type McpCatalogEntry,
   McpServerConfig,
   mcpSecretRefs,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {
   CURATED,

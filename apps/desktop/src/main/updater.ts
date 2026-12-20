@@ -1,5 +1,5 @@
-import type {Handlers} from '@n8n-loop/host';
-import type {ReleaseInfo, UpdateState} from '@n8n-loop/protocol/host-api/ipc';
+import type {Handlers} from '@n8n-werk/host';
+import type {ReleaseInfo, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
 import {app, autoUpdater as nativeAutoUpdater, BrowserWindow} from 'electron';
 import type {AppUpdater} from 'electron-updater';
 
@@ -18,7 +18,7 @@ const FIRST_CHECK_MS = 15_000;
 const INSTALL_SHUTDOWN_MS = 8000;
 /** Where the release list and notes come from: the public repo updates are published to (electron-builder.yml). */
 const RELEASES_URL =
-  'https://api.github.com/repos/n8n-io/loop-releases/releases?per_page=10';
+  'https://api.github.com/repos/n8n-io/werk-releases/releases?per_page=10';
 
 /** How many releases Settings › Updates lists. */
 const RELEASES_SHOWN = 5;
@@ -80,7 +80,7 @@ export class Updater {
     // set LOOP_UPDATE_FEED to test against a temporary copy.
     if (
       process.platform === 'darwin' &&
-      !process.env.LOOP_UPDATE_FEED &&
+      !(process.env.WERK_UPDATE_FEED || process.env.LOOP_UPDATE_FEED) &&
       typeof app.isInApplicationsFolder === 'function' &&
       !app.isInApplicationsFolder()
     ) {
@@ -92,13 +92,16 @@ export class Updater {
 
   start(): void {
     // End-to-end tests (scripts/e2e-update.mjs) serve releases from a local folder instead of GitHub.
-    const feed = process.env.LOOP_UPDATE_FEED;
+    const feed = process.env.WERK_UPDATE_FEED || process.env.LOOP_UPDATE_FEED;
     // Disabled builds (dev or outside /Applications) don't update, but still list recent releases.
     if (!feed) void this.refreshReleases();
     if (this.state.status === 'disabled') return;
     setTimeout(
       () => void this.check(),
-      Number(process.env.LOOP_UPDATE_FIRST_CHECK_MS) || FIRST_CHECK_MS,
+      Number(
+        process.env.WERK_UPDATE_FIRST_CHECK_MS ||
+          process.env.LOOP_UPDATE_FIRST_CHECK_MS,
+      ) || FIRST_CHECK_MS,
     ).unref();
 
     setInterval(() => void this.check(), CHECK_EVERY_MS).unref();
@@ -107,7 +110,7 @@ export class Updater {
   private async loadUpdater(): Promise<AppUpdater> {
     if (this.updater) return this.updater;
     const {autoUpdater} = (await import('electron-updater')).default;
-    const feed = process.env.LOOP_UPDATE_FEED;
+    const feed = process.env.WERK_UPDATE_FEED || process.env.LOOP_UPDATE_FEED;
     if (feed) autoUpdater.setFeedURL({provider: 'generic', url: feed});
     // Check first, then download only when the release is newer than what's already staged.
     // Keep autoInstallOnAppQuit false so MacUpdater doesn't hand the first downloaded zip to Squirrel.Mac
@@ -182,7 +185,10 @@ export class Updater {
 
   private async check(): Promise<UpdateState> {
     // A release published since the last look shows up in the list even while an update downloads or waits.
-    if (this.state.status !== 'disabled' && !process.env.LOOP_UPDATE_FEED)
+    if (
+      this.state.status !== 'disabled' &&
+      !(process.env.WERK_UPDATE_FEED || process.env.LOOP_UPDATE_FEED)
+    )
       void this.refreshReleases();
 
     // Busy: nothing to look for. Keep checking when `ready` so a newer release replaces the staged one.

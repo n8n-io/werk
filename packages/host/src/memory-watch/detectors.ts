@@ -1,4 +1,4 @@
-import type {CoreEvent, PendingAction} from '@n8n-loop/protocol';
+import type {CoreEvent, PendingAction} from '@n8n-werk/protocol';
 
 import {WATCH_LIMITS} from './limits';
 import type {Detector} from './types';
@@ -92,7 +92,7 @@ const describe = (a: PendingAction): string | undefined =>
         ? `call ${a.server}/${a.tool}`
         : a.kind === 'external'
           ? `reach ${a.directory}`
-          : // Questions and changes to n8n Loop itself aren't the agent's work going wrong.
+          : // Questions and changes to n8n Werk itself aren't the agent's work going wrong.
             undefined;
 
 const review = (note: string) =>

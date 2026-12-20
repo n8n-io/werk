@@ -5,8 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 
-import {listProviders} from '@n8n-loop/core';
-import {CloudSandbox, localBoxes} from '@n8n-loop/sandbox';
+import {listProviders} from '@n8n-werk/core';
+import {CloudSandbox, localBoxes} from '@n8n-werk/sandbox';
 
 import {CloudGit} from '../src/cloud/cloud-git';
 import {createHost} from '../src/create-host';

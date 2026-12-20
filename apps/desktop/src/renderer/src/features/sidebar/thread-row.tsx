@@ -1,4 +1,4 @@
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import {SpinnerIcon} from '@/components/icons';
 import {cn} from '@/lib/utils';
@@ -37,7 +37,7 @@ export function ThreadStatusMark({
     return (
       <span
         className={cn('shrink-0', NEED_DOT.interrupted)}
-        title={title('Interrupted when n8n Loop closed. Open it to continue')}
+        title={title('Interrupted when n8n Werk closed. Open it to continue')}
       />
     );
   if (thread.unread)

@@ -1,4 +1,4 @@
-import {type CoreEvent, isSteered} from '@n8n-loop/protocol';
+import {type CoreEvent, isSteered} from '@n8n-werk/protocol';
 
 import type {History, ThreadData} from '../stores/workspace-store';
 

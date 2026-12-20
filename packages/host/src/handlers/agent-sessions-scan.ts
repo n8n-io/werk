@@ -11,7 +11,7 @@ import {
   type AgentSessionScope,
   type AgentSessionTranscript,
   type AgentSessionTranscriptEntry,
-} from '@n8n-loop/protocol/host-api/agent-sessions';
+} from '@n8n-werk/protocol/host-api/agent-sessions';
 
 /** Lines read per session file before giving up on finding a title: cheap even for very long transcripts. */
 const HEAD_LINE_CAP = 400;

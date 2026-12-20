@@ -1,4 +1,4 @@
-import type {McpService} from '@n8n-loop/mcp';
+import type {McpService} from '@n8n-werk/mcp';
 import type {
   BranchPr,
   IssueLinkSource,
@@ -6,7 +6,7 @@ import type {
   LinearStatus,
   Placement,
   ProjectIssues,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {ProjectNotFoundError} from '../dispatcher';

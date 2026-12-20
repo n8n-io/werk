@@ -67,7 +67,7 @@ function providerDetail(err: APICallError): {message?: string; code?: string} {
 }
 
 const ACTIONABLE_SUBSCRIPTION_ERROR =
-  /could not find claude code|claude update|claude auth login|reconnect your (?:claude|chatgpt) subscription|different (?:account|chatgpt account)|not signed in to a claude plan|did not report its sign-in status|allow n8n loop to use your chatgpt plan/i;
+  /could not find claude code|claude update|claude auth login|reconnect your (?:claude|chatgpt) subscription|different (?:account|chatgpt account)|not signed in to a claude plan|did not report its sign-in status|allow n8n werk to use your chatgpt plan/i;
 
 /** A bounded, standalone call: no conversation history, tools, automatic retries or transcript events. */
 export async function testModelConnection(opts: {

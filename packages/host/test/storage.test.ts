@@ -10,8 +10,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {BINDINGS, BindingBackend} from '../src/data/host-bindings.ts';
 import {MemoryBackend} from '../src/data/memory-backend.ts';

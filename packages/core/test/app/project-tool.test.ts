@@ -51,11 +51,11 @@ test('the note names the project and the call to offer the move', async () => {
 
   assert.ok(note);
   assert.match(note.text, /user's rokura workspace/);
-  assert.match(note.text, /loop_workspace/);
+  assert.match(note.text, /werk_workspace/);
   assert.match(note.text, /don't offer again/);
 });
 
-test('a worktree points at loop_worktree switch', async () => {
+test('a worktree points at werk_worktree switch', async () => {
   const source = otherPlaceNotes({
     placeOf: () => ({
       kind: 'worktree',
@@ -71,7 +71,7 @@ test('a worktree points at loop_worktree switch', async () => {
     calls: [{tool: 'write_file', input: {path: '/wt/a.ts'}}],
   });
 
-  assert.match(note!.text, /loop_worktree.*"switch".*"fix-login"/);
+  assert.match(note!.text, /werk_worktree.*"switch".*"fix-login"/);
 });
 
 test('told once in a thread, whichever place comes up next', async () => {

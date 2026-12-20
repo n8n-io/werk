@@ -47,7 +47,7 @@ export const NETWORK_ACCESS: Record<
   full: {label: 'Allowed', detail: 'Anything on the internet.'},
 };
 
-/** The AI SDK adapters n8n Loop can drive a model with. */
+/** The AI SDK adapters n8n Werk can drive a model with. */
 export const AdapterId = z.enum([
   'anthropic',
   'openai',
@@ -213,12 +213,12 @@ export const FEATURE_FLAGS: Record<
   todos: {
     label: 'Tasks',
     description:
-      'Track personal tasks and synced items from Todoist, Linear, Apple Reminders, GitHub, Notion, and Gmail, and hand them off to Loop threads.',
+      'Track personal tasks and synced items from Todoist, Linear, Apple Reminders, GitHub, Notion, and Gmail, and hand them off to n8n Werk threads.',
   },
   voiceControl: {
     label: 'Voice control',
     description:
-      'Control Loop hands-free with OpenAI Realtime voice commands (requires an OpenAI API key and microphone access).',
+      'Control n8n Werk hands-free with OpenAI Realtime voice commands (requires an OpenAI API key and microphone access).',
   },
   mods: {
     label: 'Mods',
@@ -257,7 +257,7 @@ export const DEFAULT_BOT_TEAM_MAX_DEPTH = 4;
 export const MIN_BOT_TEAM_MAX_DEPTH = 1;
 export const MAX_BOT_TEAM_MAX_DEPTH = 10;
 
-/** n8n Loop's settings as every client shows them. Keys never leave the host. */
+/** n8n Werk's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
   /** Saved allow and deny rules, for every project. */

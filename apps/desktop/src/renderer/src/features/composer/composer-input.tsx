@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {SkillInfo} from '@n8n-werk/protocol';
 import {
   forwardRef,
   useEffect,
@@ -46,7 +46,7 @@ import {SkillPicker} from './skill-picker';
 import {matchSkills} from './skill-search';
 
 /** Clipboard type holding the copied segments, so image chips paste back as chips in the composer. */
-const SEGMENTS_MIME = 'application/x-n8n-loop-segments';
+const SEGMENTS_MIME = 'application/x-n8n-werk-segments';
 
 /** A paste that is a single URL and nothing else becomes a chip; anything more stays plain text. */
 const LONE_URL_RE = /^https?:\/\/[^\s<>"'`]+$/;

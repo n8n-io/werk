@@ -27,19 +27,19 @@
 Open two things in a thread (click a file link in the chat and pick "Open as artifact"), right-click one of the
 tabs and pick Move tab to split, then Right. Or drag the tab to the right edge of the area under the strip.
 
-## Driving it with loopctl
+## Driving it with werkctl
 
 ```sh
-pnpm loopctl click tab greet.ts --right --task t
-pnpm loopctl hover menuitem "Move tab to split" --task t   # opens the submenu
-pnpm loopctl click menuitem Right --task t
-pnpm loopctl click tab greet.ts --right --task t
-pnpm loopctl click menuitem "Pin tab" --task t             # or a swatch: menuitem Blue, menuitem "No colour"
+pnpm werkctl click tab greet.ts --right --task t
+pnpm werkctl hover menuitem "Move tab to split" --task t   # opens the submenu
+pnpm werkctl click menuitem Right --task t
+pnpm werkctl click tab greet.ts --right --task t
+pnpm werkctl click menuitem "Pin tab" --task t             # or a swatch: menuitem Blue, menuitem "No colour"
 # Where the panes are, in CSS pixels, for a drag's target:
-pnpm loopctl eval "JSON.stringify([...document.querySelectorAll('[data-pane]')].map(p => [p.dataset.pane, p.dataset.focused, p.getBoundingClientRect()]))" --task t
-pnpm loopctl drag tab notes.md --to 1030,780 --shot held-over-bottom-edge --task t   # a point near a pane's bottom edge
-pnpm loopctl drag tab notes.md --to 1030,780 --shot outline --cancel --task t        # the outline only: let go, no drop
-pnpm loopctl drag e2237 --to 640,619 --task t                                        # a separator's ref: resizes
+pnpm werkctl eval "JSON.stringify([...document.querySelectorAll('[data-pane]')].map(p => [p.dataset.pane, p.dataset.focused, p.getBoundingClientRect()]))" --task t
+pnpm werkctl drag tab notes.md --to 1030,780 --shot held-over-bottom-edge --task t   # a point near a pane's bottom edge
+pnpm werkctl drag tab notes.md --to 1030,780 --shot outline --cancel --task t        # the outline only: let go, no drop
+pnpm werkctl drag e2237 --to 640,619 --task t                                        # a separator's ref: resizes
 ```
 
 End state: one `[data-pane]` per pane, each with its `role=tab` elements; `data-focused` on the one with the focus;

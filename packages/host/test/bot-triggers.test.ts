@@ -4,15 +4,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import {
   type TriggerEvent,
   describeTrigger,
   subjectActions,
   triggerAction,
   triggerMatches,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 
 import {Bots} from '../src/bots/bots.ts';
 import {MemoryDocuments} from '../src/data/memory-storage.ts';

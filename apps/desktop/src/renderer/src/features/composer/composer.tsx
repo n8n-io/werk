@@ -1,5 +1,5 @@
-import type {MessageWhileRunning, SkillInfo} from '@n8n-loop/protocol';
-import {fileView} from '@n8n-loop/protocol/host-api/preview';
+import type {MessageWhileRunning, SkillInfo} from '@n8n-werk/protocol';
+import {fileView} from '@n8n-werk/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {
   useCallback,

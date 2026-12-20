@@ -1,4 +1,4 @@
-import {listSkills, skillRoots} from '@n8n-loop/core';
+import {listSkills, skillRoots} from '@n8n-werk/core';
 
 import type {AppContext} from '../app-context';
 import {type Handlers, ProjectNotFoundError} from '../dispatcher';

@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
@@ -13,7 +19,9 @@ import {Session} from '../../src/control/loop/session.ts';
 import {REVIEW_PROFILE} from '../../src/control/review-profile.ts';
 import {
   INLINE_CHARS,
+  isLexicalToolOutput,
   isToolOutput,
+  LEGACY_TOOL_OUTPUT_DIR,
   PREVIEW_CHARS,
   spillLargeOutput,
 } from '../../src/execution/tool-output.ts';
@@ -334,4 +342,21 @@ test('maxChars overrides the inline spilling threshold', async () => {
   assert.ok(file);
   assert.equal(readFileSync(file, 'utf8'), text);
   rmSync(file, {force: true});
+});
+
+test('isToolOutput and isLexicalToolOutput recognize legacy n8n-loop-tool-output files', async () => {
+  mkdirSync(LEGACY_TOOL_OUTPUT_DIR, {recursive: true});
+  const legacyFile = path.join(
+    LEGACY_TOOL_OUTPUT_DIR,
+    `legacy-compat-${Date.now()}.txt`,
+  );
+
+  writeFileSync(legacyFile, 'hello');
+
+  try {
+    assert.equal(isLexicalToolOutput(legacyFile), true);
+    assert.equal(await isToolOutput(legacyFile), true);
+  } finally {
+    rmSync(legacyFile, {force: true});
+  }
 });

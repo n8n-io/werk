@@ -1,4 +1,4 @@
-import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
+import type {CoreEventInput, Usage} from '@n8n-werk/protocol';
 import {type ModelMessage, streamText} from 'ai';
 
 import {

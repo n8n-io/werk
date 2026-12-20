@@ -1,9 +1,9 @@
 import {
   type Schedule,
   onceScheduleAt,
-} from '@n8n-loop/protocol/host-api/schedule';
-import {MAX_THREAD_ROUTINES} from '@n8n-loop/protocol/host-api/thread-routines';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/schedule';
+import {MAX_THREAD_ROUTINES} from '@n8n-werk/protocol/host-api/thread-routines';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   BellIcon,
   PauseIcon,

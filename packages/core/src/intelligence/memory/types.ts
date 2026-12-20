@@ -1,4 +1,4 @@
-import type {Observation, StepUsage} from '@n8n-loop/protocol';
+import type {Observation, StepUsage} from '@n8n-werk/protocol';
 import type {LanguageModel} from 'ai';
 
 import type {MEMORY_EVENT} from '../../shared/constants.ts';
@@ -7,7 +7,7 @@ import {withUsage} from '../models/usage/meter.ts';
 import type {DurableCandidate} from './long-term.ts';
 
 /** The marks the memory leaves on the history; shared with the apps that show them. */
-export type {Observation, Resume} from '@n8n-loop/protocol';
+export type {Observation, Resume} from '@n8n-werk/protocol';
 
 /**
  * What the Observer and the Reflector write: the log, and their hints for continuing. The working set is the

@@ -1,6 +1,6 @@
 ---
 name: preview
-description: Build a static, offline preview of desktop renderer components (real components, Tailwind theme, Monaco) with a mocked window.n8nLoop, for show_page. This is n8n Loop's own recipe for the built-in prototype skill.
+description: Build a static, offline preview of desktop renderer components (real components, Tailwind theme, Monaco) with a mocked window.n8nWerk, for show_page. This is n8n Werk's own recipe for the built-in prototype skill.
 ---
 
 # Previewing desktop UI
@@ -14,12 +14,12 @@ Fidelity rules:
 1. Make a folder `.n8n-loop/pages/<thread>/<name>/` and copy `vite.config.mts` from this skill into it.
 2. Add `src/index.html` (a `#root` div, `html, body, #root { height: 100% }`, and `<script type="module" src="./main.tsx">`).
 3. Add `src/mock.ts` and `src/main.tsx`:
-   - In `mock.ts`, set `window.n8nLoop` to a mock with just the calls the components make (see `src/shared/ipc.ts`
+   - In `mock.ts`, set `window.n8nWerk` to a mock with just the calls the components make (see `src/shared/ipc.ts`
      for names and result types). Return promises, with a short `setTimeout` so loading states show. Include the
      plain values from `src/preload/index.ts` too, e.g. `platform: "darwin"` (a Proxy must return it as a string,
      not a function).
    - Make `import "./mock"` the **first** import in `main.tsx`. ES imports run before the file's body, so a mock
-     assigned in `main.tsx` itself is too late for any module that reads `window.n8nLoop` while loading, and every
+     assigned in `main.tsx` itself is too late for any module that reads `window.n8nWerk` while loading, and every
      page fails with "Cannot read properties of undefined".
    - `import "@/styles/index.css"`, call `applyTheme()` from `@/lib/theme`, and render the real components inside
      `<TooltipProvider>`. Wrap in `<div data-sidebar="open" className="group/app flex h-full flex-col">` when using
@@ -30,19 +30,19 @@ Fidelity rules:
 5. show_page loads the page out of sight and reports script errors, missing styles and the rendered text. For a
    closer look before showing it (which classes compute, the body font), from `apps/desktop`:
    `pnpm exec electron --no-sandbox --user-data-dir=$TMPDIR/preview-check ../../.agents/skills/preview/check.cjs <abs out dir> [page.html]`.
-   It loads the page the way n8n Loop does (custom scheme, same CSP, sandboxed frame) and prints the stylesheets,
+   It loads the page the way n8n Werk does (custom scheme, same CSP, sandboxed frame) and prints the stylesheets,
    whether `.flex` elements compute to `display: flex`, the body font, and errors. `flex count 0` or `display=block`
    means the Tailwind utilities are missing.
    Vite doesn't typecheck. To check the preview against the real components' props, give it a `tsconfig.json` that
    extends `apps/desktop/tsconfig.web.json` with `baseUrl` at `apps/desktop` and paths for `@/*`, `react`
-   (`./node_modules/@types/react`), `@n8n-loop/protocol` (`../../packages/protocol/src/index.ts`) and `*`
+   (`./node_modules/@types/react`), `@n8n-werk/protocol` (`../../packages/protocol/src/index.ts`) and `*`
    (`./node_modules/*`); see `.n8n-loop/pages/3be43510-5aa1-471c-a0af-f8d09c81af6f/automations/tsconfig.json`. Run
    `npx tsc -p <that tsconfig> | grep pages` from `apps/desktop`. Its `walk.cjs` clicks through views and prints
    each one's text and any errors.
 6. Call `show_page` (via `call_tool` in the `display` namespace) with `dir` set to `.n8n-loop/pages/<thread>/<name>/out`. A shown card is a snapshot: rebuilding
    afterwards doesn't change it, so show it again.
 
-Whole app: to preview the real `<App />` (window bar, rail, sidebar, transcript), mock `window.n8nLoop` as a `Proxy`:
+Whole app: to preview the real `<App />` (window bar, rail, sidebar, transcript), mock `window.n8nWerk` as a `Proxy`:
 known calls return fixtures, `on*` calls store the listener and return an unsubscribe, anything else rejects. Push
 `onSessionChanged`/`onWorkspaceChanged` from `openThread`/`newThread` so sidebar clicks navigate. See
 `.n8n-loop/pages/71f025d9-62b1-44c2-96cf-57bf45e8de31/structure/src/main.tsx`. For variants, give each page its own

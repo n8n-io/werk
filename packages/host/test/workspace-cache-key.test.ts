@@ -5,8 +5,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {modelHarnessFor} from '@n8n-loop/core';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {modelHarnessFor} from '@n8n-werk/core';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {connectInMemory, createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';

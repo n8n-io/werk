@@ -1,4 +1,4 @@
-import type {ModGroup} from '@n8n-loop/protocol/host-api/mods';
+import type {ModGroup} from '@n8n-werk/protocol/host-api/mods';
 
 import type {DocumentStore} from '../data/storage';
 import type {SecretCipher} from '../env';

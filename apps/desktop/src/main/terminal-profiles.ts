@@ -1,8 +1,8 @@
 import {readFile, realpath, stat} from 'node:fs/promises';
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 
-import {parseJsonc, parseToml} from '@n8n-loop/host/desktop';
-import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
+import {parseJsonc, parseToml} from '@n8n-werk/host/desktop';
+import type {TerminalAppearance} from '@n8n-werk/protocol/host-api/types';
 
 import {ANSI, namedTheme} from '../shared/terminal-themes';
 import {

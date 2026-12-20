@@ -9,8 +9,8 @@ import {
   type HostEnv,
   type ImageCodec,
   plainCipher,
-} from '@n8n-loop/host/desktop';
-import {localSandboxes} from '@n8n-loop/sandbox';
+} from '@n8n-werk/host/desktop';
+import {localSandboxes} from '@n8n-werk/sandbox';
 import {
   app,
   dialog,

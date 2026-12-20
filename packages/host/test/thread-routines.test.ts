@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 
-import {MAX_THREAD_ROUTINES} from '@n8n-loop/protocol/host-api/thread-routines';
+import {MAX_THREAD_ROUTINES} from '@n8n-werk/protocol/host-api/thread-routines';
 
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
 import {threadRoutineHandlers} from '../src/handlers/thread-routine-handlers.ts';

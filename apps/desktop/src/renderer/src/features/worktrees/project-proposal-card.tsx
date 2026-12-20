@@ -1,4 +1,4 @@
-import type {AppProposal} from '@n8n-loop/protocol';
+import type {AppProposal} from '@n8n-werk/protocol';
 import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
 
 import {AlertIcon, CheckIcon, SpinnerIcon, XIcon} from '@/components/icons';

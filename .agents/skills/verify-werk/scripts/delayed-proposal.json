@@ -6,8 +6,8 @@
         {
           "name": "call_tool",
           "args": {
-            "namespace": "loop",
-            "tool": "loop_bots",
+            "namespace": "werk",
+            "tool": "werk_bots",
             "arguments": {
               "action": "create",
               "name": "Local helper",

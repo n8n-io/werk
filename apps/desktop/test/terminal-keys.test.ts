@@ -162,6 +162,7 @@ test('matchTerminalKeyBinding matches events, handles macOS Option code fallback
     findWindowReservation({key: 'w', mods: ['meta']}, true),
     'Close tab',
   );
+
   assert.equal(
     findTerminalKeyConflict({key: 'd', mods: ['meta']}, [], null, true)?.scope,
     'app',

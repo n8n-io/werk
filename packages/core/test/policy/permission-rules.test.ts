@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {PermissionRule} from '@n8n-loop/protocol';
+import type {PermissionRule} from '@n8n-werk/protocol';
 
 import {suggestRules} from '../../src/control/policy/permission-rules.ts';
 import {checkRules} from '../../src/index.ts';

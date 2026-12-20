@@ -1,5 +1,5 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
 
 import {
   reduce,

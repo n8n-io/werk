@@ -233,7 +233,7 @@ export const localGit: GitHost = {
       return undefined;
     }
   },
-  tempPath: () => join(tmpdir(), `n8n-loop-${randomUUID()}`),
+  tempPath: () => join(tmpdir(), `n8n-werk-${randomUUID()}`),
   async writeFile(abs, data) {
     mkdirSync(dirname(abs), {recursive: true});
     writeFileSync(abs, data);
@@ -254,7 +254,7 @@ export const localGit: GitHost = {
 
 /*
  * The few git calls GitHost's string-in, string-out shape can't carry, all on this computer. With localGit they are
- * the only places n8n Loop starts git, so how it's run (environment, buffers, error wording) is decided here.
+ * the only places n8n Werk starts git, so how it's run (environment, buffers, error wording) is decided here.
  */
 
 /** git's stdout as bytes, for binary output such as bundles and binary diffs. Fails with git's stderr. */

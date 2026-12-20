@@ -11,9 +11,9 @@ import {
   type SyncBlobBatch,
   type SyncMeta,
   type SyncThreadBatch,
-} from '@n8n-loop/host';
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+} from '@n8n-werk/host';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 import {
   type BoxExecOptions,
   CLOUD_PROVIDER_EXEC_STREAM_PATH,
@@ -23,7 +23,7 @@ import {
   CLOUD_PROVIDER_PTY_WRITE_PATH,
   CLOUD_PROVIDER_RPC_PATH,
   serializeCloudProviderError,
-} from '@n8n-loop/sandbox';
+} from '@n8n-werk/sandbox';
 
 import type {AccountHosts} from './account-hosts';
 import type {AccountDirectory} from './accounts';

@@ -7,7 +7,7 @@ import {
   type PreviewPage,
   previewThumbUrl,
   previewUrl,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {cn} from 'cn';
 import {
   CheckIcon,

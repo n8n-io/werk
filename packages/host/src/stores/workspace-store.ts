@@ -2,9 +2,9 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, rmSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
-import type {AgentStore} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {AgentStore} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CreateHookInput,
   CreateScriptInput,
@@ -13,8 +13,8 @@ import type {
   ProjectScript,
   UpdateHookInput,
   UpdateScriptInput,
-} from '@n8n-loop/protocol/host-api/scripts';
-import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/scripts';
+import type {Project, RepoIdentity} from '@n8n-werk/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';

@@ -4,7 +4,8 @@ import {BROWSER_APP, BotInput, BotRoutineInput, type Bot} from './bots.ts';
 import {ProjectIconInput} from './inputs.ts';
 import {BotTriggerInput, TriggerWhen} from './triggers.ts';
 
-export const BOT_SHARE_FORMAT = 'n8n-loop-bot';
+export const BOT_SHARE_FORMAT = 'n8n-werk-bot';
+export const LEGACY_BOT_SHARE_FORMAT = 'n8n-loop-bot';
 export const BOT_SHARE_VERSION = 1;
 
 // An explicit allowlist in both directions. New host fields (including permissions,
@@ -86,7 +87,7 @@ export function botShareFilename(name: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
 
-  return `${slug || 'bot'}.loopbot.json`;
+  return `${slug || 'bot'}.werkbot.json`;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -111,8 +112,8 @@ export function parseBotShare(text: string): ParseResult {
   }
 
   if (!isObject(raw)) return {ok: false, error: 'Expected a JSON object.'};
-  if (raw.format !== BOT_SHARE_FORMAT)
-    return {ok: false, error: 'Not an n8n Loop bot file (invalid format).'};
+  if (raw.format !== BOT_SHARE_FORMAT && raw.format !== LEGACY_BOT_SHARE_FORMAT)
+    return {ok: false, error: 'Not an n8n Werk bot file (invalid format).'};
   if (raw.version !== BOT_SHARE_VERSION)
     return {
       ok: false,

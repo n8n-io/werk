@@ -1,4 +1,4 @@
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 
 import type {DeviceStore} from './devices';
 import type {Gate, Reached} from './http';

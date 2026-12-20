@@ -1,5 +1,5 @@
 {
-  "name": "@n8n-loop/sandbox",
+  "name": "@n8n-werk/sandbox",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,9 +11,9 @@
     "test": "node --import tsx --test 'test/**/*.test.ts'"
   },
   "dependencies": {
-    "@n8n-loop/protocol": "workspace:*"
+    "@n8n-werk/protocol": "workspace:*"
   },
   "devDependencies": {
-    "@n8n-loop/config": "workspace:*"
+    "@n8n-werk/config": "workspace:*"
   }
 }

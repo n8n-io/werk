@@ -1,4 +1,4 @@
-import type {ModsView} from '@n8n-loop/protocol/host-api/mods';
+import type {ModsView} from '@n8n-werk/protocol/host-api/mods';
 import {useCallback, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';

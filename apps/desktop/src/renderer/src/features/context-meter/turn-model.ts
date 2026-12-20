@@ -1,8 +1,8 @@
-import {memoryMarks, type StepUsage} from '@n8n-loop/protocol';
+import {memoryMarks, type StepUsage} from '@n8n-werk/protocol';
 import type {
   ContextMessage,
   ThreadContext,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {type Cost, stepCost} from '@/lib/cost';
 

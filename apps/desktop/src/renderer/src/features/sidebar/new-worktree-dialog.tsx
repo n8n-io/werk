@@ -1,9 +1,9 @@
-import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {CreateWorktreeInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchChoice,
   Placement,
   PullRequestChoice,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronRightIcon,
   CloudDownloadIcon,
@@ -175,7 +175,7 @@ interface Branch {
   /** Why it can't get a worktree, e.g. "in Local". */
   taken: string | null;
   isDefault: boolean;
-  /** Where it's checked out, when a worktree n8n Loop doesn't track has it: picking it adds that worktree as it is. */
+  /** Where it's checked out, when a worktree n8n Werk doesn't track has it: picking it adds that worktree as it is. */
   path: string | null;
 }
 
@@ -253,7 +253,7 @@ export function NewWorktreeDialog({
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [savedTab, setSavedTab] = useStoredState<PickerTab>(
-    'n8n-loop:worktree-picker-tab',
+    'n8n-werk:worktree-picker-tab',
     'all',
     isPickerTab,
   );

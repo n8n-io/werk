@@ -1,4 +1,4 @@
-import {displayText} from '@n8n-loop/protocol';
+import {displayText} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {clock, type Job} from '../../../execution/jobs.ts';

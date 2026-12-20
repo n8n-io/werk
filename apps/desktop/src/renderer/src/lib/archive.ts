@@ -1,4 +1,4 @@
-import type {ThreadSummary, Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadSummary, Workspace} from '@n8n-werk/protocol/host-api/types';
 import {useEffect} from 'react';
 
 import {reducedMotion} from '@/lib/accessibility';

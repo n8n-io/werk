@@ -1,12 +1,12 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
-import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
-import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
-import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
+import type {MessageIntent} from '@n8n-werk/protocol';
+import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
+import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   ChangeStage,
   Project,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -550,14 +550,14 @@ export function App() {
 
   const [savedChangesScope, setSavedChangesScope] =
     useStoredState<ChangesScopeMode>(
-      'n8n-loop:changes-scope',
+      'n8n-werk:changes-scope',
       'uncommitted',
       (v): v is ChangesScopeMode => v === 'uncommitted' || v === 'branch',
     );
 
   const [changesCompareBase, setChangesCompareBase] = useStoredState<
     string | null
-  >('n8n-loop:changes-compare-base', null, isNullableString);
+  >('n8n-werk:changes-compare-base', null, isNullableString);
 
   const openChanges = () => {
     openPage({kind: 'changes'});
@@ -3799,6 +3799,7 @@ export function App() {
     const draftSegments = hasComposerDraft
       ? keptDrafts.get(draftKey)
       : undefined;
+
     const draftText = draftSegments ? segmentsToText(draftSegments).trim() : '';
     const composerState: VoiceAppSnapshot['composerState'] =
       draftText || attachments.items.length > 0 || pendingComments > 0
@@ -5652,7 +5653,7 @@ export function App() {
                       Local thread · Read-only on web
                     </p>
                     <p className="type-micro text-muted-soft">
-                      Open n8n Loop on your Mac to continue this conversation.
+                      Open n8n Werk on your Mac to continue this conversation.
                     </p>
                   </div>
                 </div>

@@ -2,8 +2,8 @@ import type {
   ChecksView,
   PrComment,
   PrThread,
-} from '@n8n-loop/protocol/host-api/checks';
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol/host-api/checks';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import {CheckIcon, ChevronRightIcon, ExternalLinkIcon} from 'lucide-react';
 import {useState} from 'react';
 

@@ -4,7 +4,7 @@ import {parseArgs} from 'node:util';
 export type OutputFormat = 'text' | 'json' | 'stream-json';
 type CliPolicy = 'yolo' | 'auto' | 'ask' | 'read-only';
 
-/** What `loop` was asked to do: `run` is `-p`, `chat` the interactive prompt, the rest subcommands. */
+/** What `werk` was asked to do: `run` is `-p`, `chat` the interactive prompt, the rest subcommands. */
 type CliCommand =
   | 'run'
   | 'chat'
@@ -44,7 +44,7 @@ function positiveInt(
 export interface CliOptions {
   help: boolean;
   command: CliCommand;
-  /** What follows the subcommand, e.g. `set model x` for `loop settings set model x`. */
+  /** What follows the subcommand, e.g. `set model x` for `werk settings set model x`. */
   args: string[];
   prompt?: string;
   cwd: string;
@@ -65,13 +65,13 @@ export interface CliOptions {
   exportSession?: string;
   usageFile?: string;
   output: OutputFormat;
-  /** The data folder; else `LOOP_DATA_DIR`, else the app's. */
+  /** The data folder; else `WERK_DATA_DIR` / `LOOP_DATA_DIR`, else the app's. */
   dataDir?: string;
   /** Keep this run's data in the data folder even when signed in. */
   local: boolean;
-  /** `loop threads --all`: every project's threads. */
+  /** `werk threads --all`: every project's threads. */
   all: boolean;
-  /** `loop login --server`: the account server; the app's when absent. */
+  /** `werk login --server`: the account server; the app's when absent. */
   server?: string;
   /** `-p`: the endpoint `--model <provider>/<model>` is reached at, e.g. a proxy (Terminal-Bench). */
   baseUrl?: string;
@@ -87,11 +87,11 @@ const VALID_EFFORTS = new Set<string>([
   'max',
 ]);
 
-export const HELP_TEXT = `Usage: loop [options]                 Chat in this folder's project
-       loop -p "<prompt>" [options]    One run, then exit with its result
-       loop <command> [options]
+export const HELP_TEXT = `Usage: werk [options]                 Chat in this folder's project
+       werk -p "<prompt>" [options]    One run, then exit with its result
+       werk <command> [options]
 
-n8n Loop in the terminal: the app's host, threads, settings and account.
+n8n Werk in the terminal: the app's host, threads, settings and account.
 
 Commands:
   threads [--all]             Recent threads in this folder's project (every project with --all)
@@ -104,14 +104,14 @@ Commands:
   settings                    Show settings
   settings set <key> <value>  Change one: model, effort, policy, context-limit, or
                               any other setting by its name (value as JSON)
-  login [--server <url>]      Sign in to your n8n Loop account
+  login [--server <url>]      Sign in to your n8n Werk account
   login <claude|chatgpt>      Connect a Claude or ChatGPT subscription
   logout                      Sign out
 
 Options:
   -p, --prompt <text>         Prompt to run (reads stdin when omitted and piped)
   --cwd <dir>                 Project folder (default: current directory)
-  --model <name>              The thread's model, by name or id (default: LOOP_MODEL, else the app's);
+  --model <name>              The thread's model, by name or id (default: WERK_MODEL, else the app's);
                               -p adds a <provider>/<model> it doesn't have, keyed by the
                               provider's env var (e.g. ANTHROPIC_API_KEY)
   --enable-model <provider/model>
@@ -132,7 +132,7 @@ Options:
   --output <format>           -p output: text | json | stream-json (default: text)
   --base-url <url>            -p: reach --model <provider>/<model> at this endpoint (a proxy);
                               use --ephemeral or a fresh --data-dir to avoid saving it in the app
-  --data-dir <dir>            Data folder (default: LOOP_DATA_DIR, else the app's)
+  --data-dir <dir>            Data folder (default: WERK_DATA_DIR, else the app's)
   --local                     Keep data in the data folder even when signed in
   -h, --help                  Show this help
 `;
@@ -227,11 +227,11 @@ export function parseCliArgs(
   if (enableModels) {
     if (!values.ephemeral)
       throw new Error('--enable-model requires --ephemeral.');
-    const parent = values.model || env.LOOP_MODEL;
+    const parent = values.model || env.WERK_MODEL || env.LOOP_MODEL;
     const qualified = /^[\w.-]+(?:\/[^/\s]+)+$/;
     if (!parent || !qualified.test(parent))
       throw new Error(
-        '--enable-model needs --model or LOOP_MODEL in provider/model form.',
+        '--enable-model needs --model or WERK_MODEL in provider/model form.',
       );
 
     for (const model of enableModels) {
@@ -264,7 +264,7 @@ export function parseCliArgs(
 
   const dataDir = values.ephemeral
     ? undefined
-    : (values['data-dir'] ?? env.LOOP_DATA_DIR);
+    : (values['data-dir'] ?? env.WERK_DATA_DIR ?? env.LOOP_DATA_DIR);
 
   const maxSteps = positiveInt('--max-steps', values['max-steps']);
   if (maxSteps && maxSteps > 10_000)

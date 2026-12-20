@@ -1,5 +1,5 @@
-import type {LinearIssuePreview} from '@n8n-loop/protocol/host-api/link-preview';
-import type {WorkflowStatusType} from '@n8n-loop/protocol/host-api/workflow-status';
+import type {LinearIssuePreview} from '@n8n-werk/protocol/host-api/link-preview';
+import type {WorkflowStatusType} from '@n8n-werk/protocol/host-api/workflow-status';
 
 import {asRecord, asString} from '../mcp-results';
 import {type LinkPreviewResolver, outcome} from './resolvers';

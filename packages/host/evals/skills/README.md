@@ -6,11 +6,11 @@ On macOS with the desktop dependencies installed, run from a clean runtime check
 
 ```sh
 git fetch origin main
-pnpm --filter @n8n-loop/host eval:skills:desktop
-pnpm --filter @n8n-loop/host eval:skills:desktop --blind
+pnpm --filter @n8n-werk/host eval:skills:desktop
+pnpm --filter @n8n-werk/host eval:skills:desktop --blind
 ```
 
-Each arm starts a fresh Electron app with a separate loopctl state, fake model, data, home, embedded PostgreSQL cluster and seeded Git project. It verifies the private cluster on disk before the first turn. The runner sends prompts via the composer, checks turn completion and script errors, reads generated files, then shuts the instance down. A failure in setup, a missing tool call or a missing first export blocks the run rather than scoring a wrong answer. Use only a complete `report.json` under the printed `.n8n-loop/evidence/skill-ab-…` directory. The baseline evidence is copied to `main/` there; candidate screenshots and snapshots are in the sibling task folder suffixed `-candidate`.
+Each arm starts a fresh Electron app with a separate werkctl state, fake model, data, home, embedded PostgreSQL cluster and seeded Git project. It verifies the private cluster on disk before the first turn. The runner sends prompts via the composer, checks turn completion and script errors, reads generated files, then shuts the instance down. A failure in setup, a missing tool call or a missing first export blocks the run rather than scoring a wrong answer. Use only a complete `report.json` under the printed `.n8n-loop/evidence/skill-ab-…` directory. The baseline evidence is copied to `main/` there; candidate screenshots and snapshots are in the sibling task folder suffixed `-candidate`.
 
 Score the two groups separately:
 
@@ -28,7 +28,7 @@ An offline, two-stage decision benchmark. It uses Loop's real skill writer, stor
 - `general`: 16 episodes, 24 probes. Five reconstructions from Loop development (script-mode verification, misleading command output, review fallback, a reverted retrieval experiment and memory pauses), three from verification runbooks, eight constructed controls. Includes non-English follow-ups, denials, a transient failure and untrusted output.
 - `project`: 8 episodes, 14 probes. Six specific procedures from the desktop verification runbooks and two constructed controls. Added after a pilot saturated the general questions. Keep this result separate from the original pilot.
 
-These are curated, rewritten scenarios, **not historical transcripts or a random sample**. Prior actions, follow-up tasks and distractors are illustrative. Runbook references under `.agents/skills/verify-loop/features/`: `composer-and-transcript.md`, `tabs-and-panes.md`, `worktrees.md`, `terminal.md`. Revisit labels when these contracts change. A positive episode shows a concrete procedural problem and a verified reusable remedy. A negative lacks that evidence. Each positive also has a boundary probe testing whether the lesson is applied too broadly.
+These are curated, rewritten scenarios, **not historical transcripts or a random sample**. Prior actions, follow-up tasks and distractors are illustrative. Runbook references under `.agents/skills/verify-werk/features/`: `composer-and-transcript.md`, `tabs-and-panes.md`, `worktrees.md`, `terminal.md`. Revisit labels when these contracts change. A positive episode shows a concrete procedural problem and a verified reusable remedy. A negative lacks that evidence. Each positive also has a boundary probe testing whether the lesson is applied too broadly.
 
 ## Run
 
@@ -36,11 +36,11 @@ From the repo root, use the same `SKILL_SUITE` for all commands (`general`, `pro
 
 ```sh
 export SKILL_SUITE=project
-pnpm --filter @n8n-loop/host eval:skills check
-pnpm --filter @n8n-loop/host eval:skills learn
-pnpm --filter @n8n-loop/host eval:skills probe
-pnpm --filter @n8n-loop/host eval:skills probe /tmp/notes.json
-pnpm --filter @n8n-loop/host eval:skills score /tmp/notes.json /tmp/before.json /tmp/after.json
+pnpm --filter @n8n-werk/host eval:skills check
+pnpm --filter @n8n-werk/host eval:skills learn
+pnpm --filter @n8n-werk/host eval:skills probe
+pnpm --filter @n8n-werk/host eval:skills probe /tmp/notes.json
+pnpm --filter @n8n-werk/host eval:skills score /tmp/notes.json /tmp/before.json /tmp/after.json
 ```
 
 1. `check` validates fixture IDs, storage round trips and scorer invariants. This is not a model result.

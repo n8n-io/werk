@@ -1,8 +1,8 @@
 import {
   type ClaudeCliProblem,
   claudeCliProblemOf,
-} from '@n8n-loop/protocol/host-api/claude-cli-problems';
-import type {HostErrorInfo} from '@n8n-loop/protocol/host-api/errors';
+} from '@n8n-werk/protocol/host-api/claude-cli-problems';
+import type {HostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 
 export type {ClaudeCliProblem};
 

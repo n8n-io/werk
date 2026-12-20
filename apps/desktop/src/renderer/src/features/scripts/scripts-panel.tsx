@@ -1,9 +1,9 @@
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import {
   HOOK_TRIGGERS,
   type HookTrigger,
   type ScriptRunState,
-} from '@n8n-loop/protocol/host-api/scripts';
+} from '@n8n-werk/protocol/host-api/scripts';
 import {
   ExternalLinkIcon,
   PencilIcon,

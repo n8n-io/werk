@@ -7,8 +7,8 @@
         {
           "name": "call_tool",
           "args": {
-            "namespace": "loop",
-            "tool": "loop_threads",
+            "namespace": "werk",
+            "tool": "werk_threads",
             "arguments": {
               "action": "start",
               "title": "Explore sidebar designs",

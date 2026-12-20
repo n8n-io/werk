@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {MemorySecretError, type MemoryScope} from '@n8n-loop/protocol';
+import {MemorySecretError, type MemoryScope} from '@n8n-werk/protocol';
 
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';
 import {testEnv} from './host-env.ts';

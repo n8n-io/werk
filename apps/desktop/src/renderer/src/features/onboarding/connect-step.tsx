@@ -1,4 +1,4 @@
-import type {HostErrorInfo} from '@n8n-loop/protocol/host-api/errors';
+import type {HostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import {
   CheckCircle2Icon,
   CheckIcon,

@@ -15,8 +15,8 @@ import {
   type HostClient,
   type HostEdge,
   plainCipher,
-} from '@n8n-loop/host';
-import {localSandboxes, nodeShell, sharpImages} from '@n8n-loop/host/node';
+} from '@n8n-werk/host';
+import {localSandboxes, nodeShell, sharpImages} from '@n8n-werk/host/node';
 
 import {parseCliArgs} from '../src/args.ts';
 import {runPrint} from '../src/commands/print.ts';
@@ -51,7 +51,7 @@ process.env.N8N_LOOP_HOME = join(home, '.n8n-loop');
 
 const FAKE_SERVER = fileURLToPath(
   new URL(
-    '../../../.agents/skills/verify-loop/fake-model/server.mjs',
+    '../../../.agents/skills/verify-werk/fake-model/server.mjs',
     import.meta.url,
   ),
 );
@@ -61,7 +61,7 @@ const work = join(dataDir, 'work');
 mkdirSync(work);
 const env = {LOOP_BROWSER_HEADLESS: '1'} as NodeJS.ProcessEnv;
 const APP_SKILLS_DIR = fileURLToPath(
-  new URL('../skills', import.meta.resolve('@n8n-loop/host')),
+  new URL('../skills', import.meta.resolve('@n8n-werk/host')),
 );
 
 let fake: Server;

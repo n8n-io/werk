@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {tmpdir} from 'node:os';
 import {test} from 'node:test';
 
-import type {Tool, ToolNamespace} from '@n8n-loop/core';
+import type {Tool, ToolNamespace} from '@n8n-werk/core';
 
 import {browserTools, diffPageText} from '../src/browser.ts';
 import type {BrowserControl, BrowserPage} from '../src/env.ts';

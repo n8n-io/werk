@@ -3,15 +3,15 @@ import type {
   ClientMsg,
   CoreEvent,
   ExternalOrigin,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   ModManifest,
   ModPanelWhen,
   ModRenderContext,
   ModStatusPillSlot,
   ModUiTone,
-} from '@n8n-loop/protocol/host-api/mods';
-import type {ShowViewInput} from '@n8n-loop/protocol/host-api/views';
+} from '@n8n-werk/protocol/host-api/mods';
+import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 /** Minimal bot metadata exposed to host mods. */
 export interface ModBotInfo {

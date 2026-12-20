@@ -1,6 +1,6 @@
 // Releases a new version of the macOS app: bumps the version, builds a signed, notarized and stapled DMG and update
-// zip, checks them with Gatekeeper, and publishes them to github.com/n8n-io/loop-releases with the CLI's tarball
-// (`npm install -g loop-cli-<version>.tgz`). Installed apps pick the release up from there by themselves
+// zip, checks them with Gatekeeper, and publishes them to github.com/n8n-io/werk-releases with the CLI's tarball
+// (`npm uninstall -g @n8n-loop/cli && npm install -g werk-cli-<version>.tgz`). Installed apps pick the release up from there by themselves
 // (src/main/updater.ts).
 //
 // Run with `pnpm release:mac` (patch bump), `pnpm release:mac minor`, `pnpm release:mac major` or `pnpm release:mac 1.2.3`.
@@ -106,7 +106,7 @@ checkReleaseAvailable(version);
  * package.json to its version; there are no tags to go by.
  */
 const releaseNotes = previous => {
-  const file = process.env.LOOP_RELEASE_NOTES;
+  const file = process.env.WERK_RELEASE_NOTES || process.env.LOOP_RELEASE_NOTES;
   if (file) return readFileSync(file, 'utf8').trim();
   const git = args =>
     execFileSync('git', args, {cwd: root, encoding: 'utf8'}).trim();
@@ -126,15 +126,26 @@ const releaseNotes = previous => {
       ? git(['log', `${since}..HEAD`, '--no-merges', '--format=- %s'])
       : '';
 
-    if (changes) return `### What’s new\n\n${changes}`;
+    const cliUpgradeNote =
+      '\n\n### CLI upgrade\n\nIf you previously installed `@n8n-loop/cli` globally, uninstall it before installing `werk-cli-' +
+      version +
+      '.tgz` so npm can replace the `loop` bin:\n\n```sh\nnpm uninstall -g @n8n-loop/cli\nnpm install -g werk-cli-' +
+      version +
+      '.tgz\n```';
+
+    if (changes) return `### What’s new\n\n${changes}${cliUpgradeNote}`;
   } catch {
     // Not a git checkout: fall back to the plain line below.
   }
 
-  return `Loop ${version} for Apple Silicon Macs.`;
+  return `n8n Werk ${version} for Apple Silicon Macs.`;
 };
 
-const previousVersion = process.env.LOOP_PREVIOUS_VERSION || pkg.version;
+const previousVersion =
+  process.env.WERK_PREVIOUS_VERSION ||
+  process.env.LOOP_PREVIOUS_VERSION ||
+  pkg.version;
+
 const notes = releaseNotes(previousVersion);
 console.log(`Releasing ${previousVersion} -> ${version}\n\n${notes}`);
 
@@ -145,17 +156,18 @@ if (pkg.version !== version) {
 
 // The CLI, at the same version (apps/cli/scripts/package.mjs reads it from this package.json): one tarball for every
 // platform, as npm installs its native dependencies where it lands.
-run('pnpm', ['--filter', '@n8n-loop/cli', 'package']);
-const cli = join(repoRoot, 'apps/cli/out', `loop-cli-${version}.tgz`);
+run('pnpm', ['--filter', '@n8n-werk/cli', 'package']);
+const cli = join(repoRoot, 'apps/cli/out', `werk-cli-${version}.tgz`);
 
 const dist = join(root, 'dist');
-const dmg = join(dist, `Loop-${version}-mac.dmg`);
-const zip = join(dist, `Loop-${version}-mac.zip`);
-const app = join(dist, 'mac-arm64', 'n8n Loop.app');
+const dmg = join(dist, `n8n-Werk-${version}-mac.dmg`);
+const zip = join(dist, `n8n-Werk-${version}-mac.zip`);
+const app = join(dist, 'mac-arm64', 'n8n Werk.app');
 
 // Builds, signs and notarizes the app, then signs the DMG (dmg.sign in electron-builder.yml) and writes the zip and
 // latest-mac.yml that installed apps update from. Uploading is done below, once the DMG is notarized too.
 run('pnpm', ['exec', 'electron-vite', 'build'], {
+  N8N_WERK_RELEASE_BUILD: '1',
   N8N_LOOP_RELEASE_BUILD: '1',
 });
 
@@ -194,7 +206,7 @@ if (posthogCliKey) {
           '-d',
           dir,
           '--release-name',
-          'n8n-loop',
+          'n8n-werk',
           '--release-version',
           version,
         ]);
@@ -207,7 +219,7 @@ if (posthogCliKey) {
           '-d',
           dir,
           '--release-name',
-          'n8n-loop',
+          'n8n-werk',
           '--release-version',
           version,
           '--delete-after',
@@ -235,12 +247,26 @@ run('xcrun', ['stapler', 'staple', dmg]);
 run('spctl', ['-a', '-vv', '-t', 'exec', app]);
 run('spctl', ['-a', '-vv', '-t', 'install', dmg]);
 
-// A copy under a fixed name, so /releases/latest/download/Loop-mac.dmg always points at the newest one.
-const latestDmg = join(dist, 'Loop-mac.dmg');
+// Copies under fixed names so /releases/latest/download/n8n-Werk-mac.dmg (and legacy Loop-mac.dmg links) always point at the newest one.
+const latestDmg = join(dist, 'n8n-Werk-mac.dmg');
+const legacyLatestDmg = join(dist, 'Loop-mac.dmg');
 copyFileSync(dmg, latestDmg);
+copyFileSync(dmg, legacyLatestDmg);
+
+const legacyCli = join(repoRoot, 'apps/cli/out', `loop-cli-${version}.tgz`);
+copyFileSync(cli, legacyCli);
 
 const manifest = join(dist, 'latest-mac.yml');
-const files = [dmg, latestDmg, zip, `${zip}.blockmap`, manifest, cli];
+const files = [
+  dmg,
+  latestDmg,
+  legacyLatestDmg,
+  zip,
+  `${zip}.blockmap`,
+  manifest,
+  cli,
+  legacyCli,
+];
 
 for (const f of files) {
   if (!existsSync(f)) {
@@ -259,13 +285,13 @@ run('gh', [
   '--repo',
   releasesRepo,
   '--title',
-  `Loop ${version}`,
+  `n8n Werk ${version}`,
   '--notes',
   notes,
   '--latest',
 ]);
 
-const link = `https://github.com/${releasesRepo}/releases/latest/download/Loop-mac.dmg`;
+const link = `https://github.com/${releasesRepo}/releases/latest/download/n8n-Werk-mac.dmg`;
 console.log(
   `\nReleased ${version}. Installed apps update within 30 minutes.\n` +
     `Download link for new users: ${link}\n` +

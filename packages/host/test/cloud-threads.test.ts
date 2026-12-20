@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {CloudSandbox, localBoxes} from '@n8n-loop/sandbox';
+import {CloudSandbox, localBoxes} from '@n8n-werk/sandbox';
 
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {createHost} from '../src/index.ts';

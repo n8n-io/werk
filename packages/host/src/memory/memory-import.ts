@@ -7,7 +7,7 @@ import {
   MemoryScope,
   type MemoryStore,
   memoryScopeKey,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {documentStorage} from '../data/file-documents';
 import {JsonDoc} from '../data/json-doc';

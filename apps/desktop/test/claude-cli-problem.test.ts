@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {it} from 'node:test';
 
-import {encodeHostError} from '@n8n-loop/protocol/host-api/errors';
+import {encodeHostError} from '@n8n-werk/protocol/host-api/errors';
 
 import {claudeCliIssue} from '../src/renderer/src/features/onboarding/claude-cli-problem';
 import {ipcError, ipcErrorMessage} from '../src/renderer/src/lib/ipc-error';

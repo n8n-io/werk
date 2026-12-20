@@ -1,18 +1,18 @@
-import {hostTerminalCall} from '@n8n-loop/protocol/host-api/capabilities';
+import {hostTerminalCall} from '@n8n-werk/protocol/host-api/capabilities';
 import {
   encodeHostError,
   hostErrorInfo,
-} from '@n8n-loop/protocol/host-api/errors';
-import type {N8nLoopApi} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/protocol/host-api/errors';
+import type {N8nWerkApi} from '@n8n-werk/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
-} from '@n8n-loop/protocol/host-api/ipc-channels';
-import {RpcPeer} from '@n8n-loop/protocol/host-api/port-rpc';
+} from '@n8n-werk/protocol/host-api/ipc-channels';
+import {RpcPeer} from '@n8n-werk/protocol/host-api/port-rpc';
 import {
   type WorkspaceUpdate,
   workspaceClient,
-} from '@n8n-loop/protocol/host-api/workspace-delta';
+} from '@n8n-werk/protocol/host-api/workspace-delta';
 import {
   contextBridge,
   type IpcRendererEvent,
@@ -218,4 +218,6 @@ for (const [name, channel] of Object.entries(pushChannels)) {
   };
 }
 
-contextBridge.exposeInMainWorld('n8nLoop', api as N8nLoopApi);
+contextBridge.exposeInMainWorld('n8nWerk', api as N8nWerkApi);
+// Legacy alias for older previews, scripts, and tests.
+contextBridge.exposeInMainWorld('n8nLoop', api as N8nWerkApi);

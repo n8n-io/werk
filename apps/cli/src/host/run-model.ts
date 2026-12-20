@@ -1,5 +1,5 @@
-import type {HostClient} from '@n8n-loop/host';
-import type {SettingsView} from '@n8n-loop/protocol';
+import type {HostClient} from '@n8n-werk/host';
+import type {SettingsView} from '@n8n-werk/protocol';
 
 import type {CliOptions} from '../args.ts';
 
@@ -22,7 +22,7 @@ export async function modelForRun(
     env: NodeJS.ProcessEnv;
   },
 ): Promise<string | undefined> {
-  const wanted = model ?? env.LOOP_MODEL;
+  const wanted = model ?? env.WERK_MODEL ?? env.LOOP_MODEL;
 
   if (!wanted) {
     if (baseUrl)

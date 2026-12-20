@@ -1,5 +1,5 @@
-import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
-import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
+import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
+import {randomProjectIcon} from '@n8n-werk/protocol/host-api/project-icons';
 import {
   DEFAULT_WORKTREE_COPY,
   type Project,
@@ -7,7 +7,7 @@ import {
   type WorktreeCopy,
   type WorktreeLocation,
   worktreeCopyPatterns,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FolderGit2Icon,
@@ -114,7 +114,7 @@ function worktreePlaces(at: WorktreeLocation | null, repo: string) {
       value: 'appdata',
       label: 'App data',
       icon: <HardDriveIcon size={12} />,
-      hint: '~/Library/Application Support/n8n Loop/worktrees/…',
+      hint: '~/Library/Application Support/n8n Werk/worktrees/…',
     },
     {
       value: 'repo',
@@ -315,7 +315,7 @@ export function ProjectPage({
             title="New workspace"
             description={
               onLaptop
-                ? 'n8n Loop reads and changes files only inside the folders you add.'
+                ? 'n8n Werk reads and changes files only inside the folders you add.'
                 : 'Each thread clones these repositories into its own cloud sandbox.'
             }
           />
@@ -444,7 +444,7 @@ export function ProjectPage({
                 </SettingsGroupTitle>
                 <SettingsGroupHint>
                   {onLaptop
-                    ? 'n8n Loop reads and changes files only inside these. Commands run in the first one.'
+                    ? 'n8n Werk reads and changes files only inside these. Commands run in the first one.'
                     : 'Each thread clones these into its own cloud sandbox.'}
                 </SettingsGroupHint>
               </div>
@@ -518,7 +518,7 @@ export function ProjectPage({
                         . Existing worktrees don't move.
                       </>
                     ) : (
-                      "Where n8n Loop makes new worktrees. Existing ones don't move."
+                      "Where n8n Werk makes new worktrees. Existing ones don't move."
                     )
                   }
                 >

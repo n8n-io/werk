@@ -29,8 +29,8 @@ import {
   parseChatGptOAuth,
   snapshotCatalog,
   validEffort,
-} from '@n8n-loop/core';
-import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
+} from '@n8n-werk/core';
+import type {AuthStore, SecretStore} from '@n8n-werk/mcp';
 import {
   type AdapterId,
   type VoiceInputMode,
@@ -45,14 +45,14 @@ import {
   PermissionRule,
   sameRule,
   type SubagentAccess,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   AddModelInput,
   CredentialInput,
   CredentialUpdate,
   ModelUpdate,
   SettingsUpdate,
-} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol/host-api/inputs';
 import {
   type AppSettings,
   type CredentialSummary,
@@ -60,7 +60,7 @@ import {
   type FavoriteModel,
   type ModelSummary,
   type ProviderSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
@@ -1166,7 +1166,7 @@ export class SettingsStore {
 
     if (input.providerId === 'anthropic' && apiKey?.startsWith('sk-ant-oat')) {
       throw new Error(
-        'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+        'n8n Werk does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
       );
     }
 
@@ -1637,7 +1637,7 @@ export class SettingsStore {
       trimmedApiKey.startsWith('sk-ant-oat')
     ) {
       throw new Error(
-        'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+        'n8n Werk does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
       );
     }
 

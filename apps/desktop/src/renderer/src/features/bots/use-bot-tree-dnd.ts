@@ -1,4 +1,4 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import {
   type PointerEvent as ReactPointerEvent,
   useEffect,

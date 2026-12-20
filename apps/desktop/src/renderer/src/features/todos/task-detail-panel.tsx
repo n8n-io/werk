@@ -3,8 +3,8 @@ import type {
   TodoItem,
   TodoSourceId,
   TodoUpdateInput,
-} from '@n8n-loop/protocol/host-api/todos';
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/todos';
+import type {Project} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -29,7 +29,7 @@ import {cn} from '@/lib/utils';
 import {formatRelativeUpdated} from './date-filters';
 
 const SOURCE_LABELS: Record<TodoSourceId, string> = {
-  local: 'Loop',
+  local: 'n8n Werk',
   linear: 'Linear',
   notion: 'Notion',
   todoist: 'Todoist',
@@ -46,7 +46,7 @@ const THREAD_STATE_LABEL: Record<
   'needs-input': 'Needs your input',
   review: 'Ready for review',
   failed: 'Needs attention',
-  running: 'Running in Loop',
+  running: 'Running in n8n Werk',
   done: 'Finished',
 };
 
@@ -313,14 +313,14 @@ function TodoRightSidebarBody({
       showNotice({
         id: 'todo-run',
         tone: 'done',
-        title: 'Started in Loop',
+        title: 'Started in n8n Werk',
         duration: 2500,
       });
     } catch (err) {
       showNotice({
         id: 'todo-run-err',
         tone: 'error',
-        title: 'Could not start in Loop',
+        title: 'Could not start in n8n Werk',
         lines: [err instanceof Error ? err.message : String(err)],
       });
     } finally {
@@ -360,7 +360,9 @@ function TodoRightSidebarBody({
       showNotice({
         id: 'todo-dismiss',
         tone: 'done',
-        title: nextDismissed ? 'Dismissed from Loop' : 'Restored to Loop',
+        title: nextDismissed
+          ? 'Dismissed from n8n Werk'
+          : 'Restored to n8n Werk',
         duration: 4000,
         actions: [
           {
@@ -527,7 +529,7 @@ function TodoRightSidebarBody({
         </SidebarSection>
 
         {/* 3. Planning (Loop only) */}
-        <SidebarSection title="Planning" hint="Loop only">
+        <SidebarSection title="Planning" hint="n8n Werk only">
           <div className="flex flex-col gap-1.5">
             <DetailRow label="When">
               <div className="inline-flex rounded-[6px] border border-line bg-surface-1 p-0.5">
@@ -679,7 +681,7 @@ function TodoRightSidebarBody({
         </SidebarSection>
 
         {/* 4. Loop Thread */}
-        <SidebarSection title="Loop thread">
+        <SidebarSection title="n8n Werk thread">
           {task.thread ? (
             <div className="flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -744,7 +746,7 @@ function TodoRightSidebarBody({
                 className="h-7 shrink-0 gap-1.5 px-2.5 text-[11.5px]"
               >
                 {running ? <SpinnerIcon size={11} /> : <PlayIcon size={11} />}
-                {running ? 'Starting…' : 'Run in Loop'}
+                {running ? 'Starting…' : 'Run in n8n Werk'}
               </Button>
             </div>
           )}
@@ -773,10 +775,10 @@ function TodoRightSidebarBody({
             {task.dismissed ? (
               <>
                 <RotateCcwIcon size={12} />
-                Restore to Loop
+                Restore to n8n Werk
               </>
             ) : (
-              'Dismiss from Loop'
+              'Dismiss from n8n Werk'
             )}
           </button>
         )}

@@ -12,8 +12,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, test} from 'node:test';
 
-import {parseSkill} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
+import {parseSkill} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {botContext} from '../src/bots/bot-guidance.ts';
 import type {StoredBot} from '../src/bots/bots.ts';
@@ -505,7 +505,7 @@ test('refresh hot-reloads edited mods, recovers fixed errored mods, and prunes .
 
   // Temp stripped .mjs file is cleaned up immediately after import (no leftover cache files).
   const leftovers = readdirSync(modDir).filter(f =>
-    f.startsWith('.n8n-loop-mod-cache-'),
+    f.startsWith('.n8n-werk-mod-cache-'),
   );
 
   assert.equal(leftovers.length, 0);
@@ -648,7 +648,7 @@ test('workspace mod does not inherit user mod approval and cache pruning avoids 
 
   // Neither mod leaves temp stripped cache files behind in its folder.
   assert.equal(
-    readdirSync(userFooBar).some(f => f.startsWith('.n8n-loop-mod-cache-')),
+    readdirSync(userFooBar).some(f => f.startsWith('.n8n-werk-mod-cache-')),
     false,
   );
 
@@ -905,7 +905,7 @@ test('registers UI slots (panel, rail, command, thread badge/menu, status pills)
   await manager.stop();
 });
 
-test('loop_mods tool lists, reloads on demand, guards workspace enable, and calls rpc', async () => {
+test('werk_mods tool lists, reloads on demand, guards workspace enable, and calls rpc', async () => {
   const workspaceDir = makeTempDir();
   const h = await createHarness([
     {workspaceId: 'ws-1', workspaceName: 'Demo', dir: workspaceDir},
@@ -930,7 +930,7 @@ test('loop_mods tool lists, reloads on demand, guards workspace enable, and call
     JSON.stringify({
       id: 'on-demand-mod',
       name: 'On-Demand Mod',
-      description: 'Created by agent and reloaded via loop_mods.',
+      description: 'Created by agent and reloaded via werk_mods.',
       host: 'host.ts',
       permissions: ['ui.slots'],
     }),

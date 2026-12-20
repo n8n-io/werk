@@ -1,4 +1,4 @@
-import {APP_TOOLS} from '@n8n-loop/protocol';
+import {APP_TOOLS} from '@n8n-werk/protocol';
 
 import type {ToolProvider} from '../providers.ts';
 import type {Tool} from '../tools/define-tool.ts';
@@ -13,12 +13,24 @@ import {type SettingsAppToolOptions, settingsAppTool} from './settings-tool.ts';
 import {type ThreadStarterHost, threadAppTool} from './thread-tool.ts';
 import {type WorktreeHost, worktreeAppTool} from './worktree-tool.ts';
 
-/** The namespace of the tool catalog holding n8n Loop's own deferred tools. */
-const LOOP_NAMESPACE = 'loop';
+/** The namespace of the tool catalog holding n8n Werk's own deferred tools. */
+const WERK_NAMESPACE = 'werk';
 
-/** The domains of n8n Loop's setup a host lets the agent manage, each with what its tool needs. */
+/** Legacy `loop_*` tool names mapped silently to their `werk_*` counterparts for resumed threads and saved prompts. */
+const LEGACY_APP_TOOL_ALIASES: Record<string, string> = {
+  loop_mcp: APP_TOOLS.mcp,
+  loop_settings: APP_TOOLS.settings,
+  loop_worktree: APP_TOOLS.worktree,
+  loop_workspace: APP_TOOLS.project,
+  loop_threads: APP_TOOLS.thread,
+  loop_bots: APP_TOOLS.bot,
+  loop_board: APP_TOOLS.board,
+  loop_mods: 'werk_mods',
+};
+
+/** The domains of n8n Werk's setup a host lets the agent manage, each with what its tool needs. */
 export interface AppToolsOptions {
-  /** The tool that manages MCP servers, e.g. `mcpAppTool` from @n8n-loop/mcp. Core doesn't know MCP itself. */
+  /** The tool that manages MCP servers, e.g. `mcpAppTool` from @n8n-werk/mcp. Core doesn't know MCP itself. */
   mcp?: Tool;
   /** Only for hosts that keep settings, such as the desktop app. */
   settings?: SettingsAppToolOptions;
@@ -35,7 +47,7 @@ export interface AppToolsOptions {
   bots?: Tool;
   /** Sending threads to and moving threads along a workspace's board; provided by the host. */
   board?: Tool;
-  /** Inspecting, reloading on demand, toggling, and testing n8n Loop mods; provided by the host. */
+  /** Inspecting, reloading on demand, toggling, and testing n8n Werk mods; provided by the host. */
   mods?: Tool;
   /** A bot's conversation: the threads it starts are its tasks, which report back to it. */
   threadsReportBack?: boolean;
@@ -44,7 +56,7 @@ export interface AppToolsOptions {
 }
 
 /**
- * The tools that let the agent manage n8n Loop itself, and what the system prompt says about them. All of them live in
+ * The tools that let the agent manage n8n Werk itself, and what the system prompt says about them. All of them live in
  * the tool catalog's `loop` namespace so their schemas are only loaded when the agent needs to change app setup.
  */
 export function appTools(opts: AppToolsOptions): ToolProvider {
@@ -71,7 +83,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     });
   if (opts.bots) deferred[APP_TOOLS.bot] = opts.bots;
   if (opts.board) deferred[APP_TOOLS.board] = opts.board;
-  if (opts.mods) deferred.loop_mods = opts.mods;
+  if (opts.mods) deferred.werk_mods = opts.mods;
   if (Object.keys(deferred).length === 0) return {tools: {}};
   const setupTools = [
     ...(opts.mcp ? [APP_TOOLS.mcp] : []),
@@ -79,40 +91,40 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   ];
 
   const where = setupTools.length
-    ? `${setupTools.join(' and ')} (in the tool catalog's ${LOOP_NAMESPACE} namespace)`
+    ? `${setupTools.join(' and ')} (in the tool catalog's ${WERK_NAMESPACE} namespace)`
     : '';
 
   const worktree = opts.worktree
-    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${LOOP_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card, unless they chose to allow moves without asking.`
+    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${WERK_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card, unless they chose to allow moves without asking.`
     : '';
 
   const threads = opts.threadsReportBack
-    ? `\n\nTo hand off work that would take more than a minute or so, or any change to code, start a thread for it with ${APP_TOOLS.thread} (in the ${LOOP_NAMESPACE} namespace). It starts at once and its answer comes back here as a new message.`
+    ? `\n\nTo hand off work that would take more than a minute or so, or any change to code, start a thread for it with ${APP_TOOLS.thread} (in the ${WERK_NAMESPACE} namespace). It starts at once and its answer comes back here as a new message.`
     : opts.threads
-      ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, or to message an existing thread, use ${APP_TOOLS.thread} (in the ${LOOP_NAMESPACE} namespace). When new work needs its own branch, pass branch (and existing: true if the branch already exists) so the thread starts in a new worktree, rather than telling it to move itself, unless the user's current request or a saved preference calls for working directly in the existing checkout; then leave branch out. The user approves each new thread on a card (unless they chose to start threads without asking), and always approves messaging an existing thread. A message starting "[From the thread "<title>" (id <id>)]" was sent by that thread, with the user's approval, not typed by the user: do what it asks, and when it wants an answer, message that thread back by its id. When the user asks to be reminded, to come back to this later, or for something to happen here on a schedule, put it on this thread with ${APP_TOOLS.thread} action schedule (e.g. {kind:"once", inMinutes:60}); don't make a bot for it.`
+      ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, or to message an existing thread, use ${APP_TOOLS.thread} (in the ${WERK_NAMESPACE} namespace). When new work needs its own branch, pass branch (and existing: true if the branch already exists) so the thread starts in a new worktree, rather than telling it to move itself, unless the user's current request or a saved preference calls for working directly in the existing checkout; then leave branch out. The user approves each new thread on a card (unless they chose to start threads without asking), and always approves messaging an existing thread. A message starting "[From the thread "<title>" (id <id>)]" was sent by that thread, with the user's approval, not typed by the user: do what it asks, and when it wants an answer, message that thread back by its id. When the user asks to be reminded, to come back to this later, or for something to happen here on a schedule, put it on this thread with ${APP_TOOLS.thread} action schedule (e.g. {kind:"once", inMinutes:60}); don't make a bot for it.`
       : '';
 
   // The renderer opens these in place (components/markdown.tsx), hidden threads included.
   const threadLinks = threads
-    ? ` To point the user to a thread, link it by its id as a markdown link, [its title](loop://thread/<id>): clicking it opens the thread, even one that isn't in the sidebar.`
+    ? ` To point the user to a thread, link it by its id as a markdown link, [its title](werk://thread/<id>): clicking it opens the thread, even one that isn't in the sidebar.`
     : '';
 
   const bots = opts.bots
-    ? `\n\nTo inspect, create, or update n8n Loop bots (including their job, schedules, and triggers), use ${APP_TOOLS.bot} (in the ${LOOP_NAMESPACE} namespace): changes are shown to the user on a card they approve. Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or schedule for this thread's work goes on the thread${opts.threads ? ` with ${APP_TOOLS.thread}` : ''}.`
+    ? `\n\nTo inspect, create, or update n8n Werk bots (including their job, schedules, and triggers), use ${APP_TOOLS.bot} (in the ${WERK_NAMESPACE} namespace): changes are shown to the user on a card they approve. Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or schedule for this thread's work goes on the thread${opts.threads ? ` with ${APP_TOOLS.thread}` : ''}.`
     : '';
 
   const board = opts.board
-    ? `\n\nTo send this thread (or a new worktree thread) to the workspace's board, move a board thread to another stage, or send it back with a reason, use ${APP_TOOLS.board} (in the ${LOOP_NAMESPACE} namespace). Gated stages pause for the user's approval before advancing.`
+    ? `\n\nTo send this thread (or a new worktree thread) to the workspace's board, move a board thread to another stage, or send it back with a reason, use ${APP_TOOLS.board} (in the ${WERK_NAMESPACE} namespace). Gated stages pause for the user's approval before advancing.`
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
+  const body = `You run inside n8n Werk. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
 
   const summaryParts = [
     ...(opts.mcp ? ['connecting and managing MCP servers'] : []),
     ...(opts.settings
       ? [
-          "n8n Loop's settings: this thread's model, reasoning effort, approval policy, internet access, context limit, subagent model/effort, enabled models and API keys",
+          "n8n Werk's settings: this thread's model, reasoning effort, approval policy, internet access, context limit, subagent model/effort, enabled models and API keys",
         ]
       : []),
     ...(opts.worktree ? ['moving this thread into a git worktree'] : []),
@@ -134,7 +146,9 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   ];
 
   const namespace: ToolNamespace = {
-    name: LOOP_NAMESPACE,
+    name: WERK_NAMESPACE,
+    aliases: ['loop'],
+    toolAliases: LEGACY_APP_TOOL_ALIASES,
     summary: summaryParts.join('; '),
     tools: deferred,
   };
@@ -142,7 +156,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   return {
     tools: {},
     deferred: [namespace],
-    sections: [{slot: 'app', title: "n8n Loop's own setup", body}],
+    sections: [{slot: 'app', title: "n8n Werk's own setup", body}],
     ...(opts.project && {notes: [otherPlaceNotes(opts.project)]}),
   };
 }

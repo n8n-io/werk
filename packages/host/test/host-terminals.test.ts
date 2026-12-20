@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 
-import {localBoxes} from '@n8n-loop/sandbox';
+import {localBoxes} from '@n8n-werk/sandbox';
 
 import {CredentialRequests, newNonce} from '../src/terminals/git-credential';
 import {HostTerminals, type ShellTarget} from '../src/terminals/host-terminals';

@@ -1,4 +1,4 @@
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 
@@ -20,8 +20,8 @@ import './styles/index.css';
 /** The web client's entry: the desktop renderer, talking to the cloud host that serves this page. */
 
 const LEGACY_TOKEN_KEY = 'rokura.deviceToken';
-const RELOADED_KEY = 'n8n-loop.reloadedForHost';
-const PRELOAD_RELOAD_KEY = 'n8n-loop.reloadedForAssets';
+const RELOADED_KEY = 'n8n-werk.reloadedForHost';
+const PRELOAD_RELOAD_KEY = 'n8n-werk.reloadedForAssets';
 // The cloud host serves this page, so its API is on the same origin.
 const BASE = '';
 

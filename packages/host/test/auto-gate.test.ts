@@ -5,7 +5,7 @@ import type {
   AutoApprovalDecision,
   Middleware,
   ModelConfig,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 
 import {createAutoGate} from '../src/auto-gate.ts';
 import {decisionThreadModel} from '../src/thread-model.ts';

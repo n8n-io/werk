@@ -118,7 +118,7 @@ const ThreadPlace = z.object({
 });
 
 /**
- * A change to n8n Loop's own setup that the agent proposes, one kind per domain. Clients show it as a card,
+ * A change to n8n Werk's own setup that the agent proposes, one kind per domain. Clients show it as a card,
  * the user may adjust it, and approving it applies it on the host with the same request the client's own UI sends.
  */
 export const AppProposal = z.discriminatedUnion('domain', [
@@ -296,16 +296,16 @@ export type AppProposal = z.infer<typeof AppProposal>;
 export type ThreadPlace = z.infer<typeof ThreadPlace>;
 export type AppDomain = AppProposal['domain'];
 
-/** The names of the tools that change n8n Loop's own setup, by domain. */
+/** The names of the tools that change n8n Werk's own setup, by domain. */
 export const APP_TOOLS = {
-  mcp: 'loop_mcp',
-  settings: 'loop_settings',
+  mcp: 'werk_mcp',
+  settings: 'werk_settings',
   memory: 'memory',
-  worktree: 'loop_worktree',
-  project: 'loop_workspace',
-  thread: 'loop_threads',
-  bot: 'loop_bots',
-  board: 'loop_board',
+  worktree: 'werk_worktree',
+  project: 'werk_workspace',
+  thread: 'werk_threads',
+  bot: 'werk_bots',
+  board: 'werk_board',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */

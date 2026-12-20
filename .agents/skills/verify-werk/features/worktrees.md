@@ -12,16 +12,16 @@ Click the branch row ("main") under the project; a "Switch or create branch" fie
 The dialog asks "Find a branch, or name a new one…"; typing a new name offers "Create <name> from main"; Enter
 creates it.
 
-## Driving it with loopctl
+## Driving it with werkctl
 
 ```sh
-pnpm loopctl click button main --task t
-pnpm loopctl click button "New worktree…" --task t
-pnpm loopctl snapshot --root dialog --task t
-pnpm loopctl insert feature-x --task t
-pnpm loopctl wait-for button "Create feature-x from main" --task t
-pnpm loopctl press Enter --task t
-pnpm loopctl wait-for button feature-x --task t
+pnpm werkctl click button main --task t
+pnpm werkctl click button "New worktree…" --task t
+pnpm werkctl snapshot --root dialog --task t
+pnpm werkctl insert feature-x --task t
+pnpm werkctl wait-for button "Create feature-x from main" --task t
+pnpm werkctl press Enter --task t
+pnpm werkctl wait-for button feature-x --task t
 git -C "$TMPDIR"/loop-verify/*/repos/demo worktree list
 ```
 
@@ -34,17 +34,17 @@ End state: sidebar `button "feature-x"` with `button "Fold feature-x" (expanded)
 - With a fresh repo the dialog says "No branches yet" until you type.
 - Worktrees land in the instance's data folder, so `cleanup` removes them with the rest.
 
-## Moving a thread into a worktree (agent tool `loop_worktree`)
+## Moving a thread into a worktree (agent tool `werk_worktree`)
 
 Script: `.n8n-loop/verify/worktree-move.json` (write_file, then create `riqwan/move-test`; then "go back" switches to
 main) and `.n8n-loop/verify/worktree-stay.json` (create, user picks Stay here).
 
 ```sh
-pnpm loopctl model .n8n-loop/verify/worktree-move.json --task t
-pnpm loopctl send "make a note and move it" --task t
-pnpm loopctl wait-for button "/^Move and bring my/" --task t
-pnpm loopctl click button "Move and bring my 1 uncommitted file" --task t   # or press Enter for plain Move
-pnpm loopctl wait-settle --task t
+pnpm werkctl model .n8n-loop/verify/worktree-move.json --task t
+pnpm werkctl send "make a note and move it" --task t
+pnpm werkctl wait-for button "/^Move and bring my/" --task t
+pnpm werkctl click button "Move and bring my 1 uncommitted file" --task t   # or press Enter for plain Move
+pnpm werkctl wait-settle --task t
 git -C "$TMPDIR"/loop-verify/*/repos/demo worktree list
 ```
 
@@ -59,11 +59,11 @@ note, folded into "Worked for Ns" once the turn ends, and the model gets "The us
 
 Workspace settings (Actions for <project> → Workspace settings) has "New worktrees go in": App data (default),
 Inside the repo (`<repo>/.worktrees/<branch>`, added to `.git/info/exclude`), or a picked folder
-(`<folder>/<repo>/<branch>`). Worktrees git knows about that n8n Loop doesn't track show in the New worktree dialog
-under "Worktrees on disk"; Enter adds them. Their menu says "Remove from n8n Loop…", which keeps folder and branch.
+(`<folder>/<repo>/<branch>`). Worktrees git knows about that n8n Werk doesn't track show in the New worktree dialog
+under "Worktrees on disk"; Enter adds them. Their menu says "Remove from n8n Werk…", which keeps folder and branch.
 
 - Menu items carry their hint in the accessible name: use `click menuitemradio "/^Inside the repo/"`.
-- The folder picker is native and `window.n8nLoop` is read-only, so set a custom folder with
+- The folder picker is native and `window.n8nWerk` is read-only, so set a custom folder with
   `call updateProject '[<id>, {"name":…, "sources":[{"kind":"folder","path":…}], "worktreeLocation":{"kind":"folder","path":…}}]'`.
 - Remove asks with `window.confirm`: stub it first with `eval "window.confirm=()=>true"`.
 - Make outside worktrees with `git -C repos/demo worktree add <path> -b <branch>`.

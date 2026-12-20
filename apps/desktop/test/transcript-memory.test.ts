@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent, MemoryLearned} from '@n8n-loop/protocol';
+import type {CoreEvent, MemoryLearned} from '@n8n-werk/protocol';
 
 import {groupItems} from '../src/renderer/src/features/transcript/group-items.ts';
 import {learnedByTurn} from '../src/renderer/src/features/transcript/memory-turns.ts';

@@ -8,7 +8,11 @@ import {
   writeFileAtomicAsync,
 } from '../durable-file';
 import {fileVersion} from '../file-version';
-import {fromPortable, mapWorktreePaths, toPortable} from '../portable-paths';
+import {
+  mapWorktreePaths,
+  resolveStoredDataPath,
+  toPortable,
+} from '../portable-paths';
 import {
   migrateWorkspace,
   type StoredWorkspace,
@@ -141,7 +145,7 @@ export class WorkspaceFile implements DataBackend {
     try {
       parsed = mapWorktreePaths(
         JSON.parse(readFileSync(this.path, 'utf8')) as Partial<StoredWorkspace>,
-        p => fromPortable(p, this.dataDir),
+        p => resolveStoredDataPath(p, this.dataDir),
       );
     } catch {
       return false;

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {beforeEach, mock, test} from 'node:test';
 
-import type {KeepAwakeState} from '@n8n-loop/protocol/host-api/ipc';
+import type {KeepAwakeState} from '@n8n-werk/protocol/host-api/ipc';
 
 /** The blockers held now, and every one ever started, as Electron's `powerSaveBlocker` would hand them out. */
 const held = new Set<number>();

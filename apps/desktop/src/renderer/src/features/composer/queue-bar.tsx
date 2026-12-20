@@ -1,10 +1,10 @@
-import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
   BotQueuePauseReason,
   Project,
   QueuedMessage,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowUpIcon,
   BotIcon,

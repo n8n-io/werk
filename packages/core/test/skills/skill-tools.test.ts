@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {LOAD_SKILL} from '@n8n-loop/protocol';
+import {LOAD_SKILL} from '@n8n-werk/protocol';
 
 import {skillsForSession} from '../../src/control/capabilities/skills/skill-tools.ts';
 import type {RunContext} from '../../src/control/capabilities/tools/define-tool.ts';

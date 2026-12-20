@@ -1,4 +1,4 @@
-import type {WorktreeStatus} from '@n8n-loop/protocol/host-api/types';
+import type {WorktreeStatus} from '@n8n-werk/protocol/host-api/types';
 
 export const HOUR_MS = 60 * 60_000;
 export const DAY_MS = 24 * HOUR_MS;

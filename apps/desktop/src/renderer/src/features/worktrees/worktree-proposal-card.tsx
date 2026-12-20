@@ -1,4 +1,4 @@
-import type {AppProposal} from '@n8n-loop/protocol';
+import type {AppProposal} from '@n8n-werk/protocol';
 import {GitBranchIcon, GitForkIcon} from 'lucide-react';
 import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
 

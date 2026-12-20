@@ -1,6 +1,6 @@
-import type {FileArtifact} from '@n8n-loop/protocol/host-api/artifacts';
-import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
-import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
+import type {FileArtifact} from '@n8n-werk/protocol/host-api/artifacts';
+import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
+import type {FileDiff} from '@n8n-werk/protocol/host-api/types';
 import {cn} from 'cn';
 import {
   Code2Icon,

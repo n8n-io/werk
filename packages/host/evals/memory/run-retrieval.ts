@@ -3,8 +3,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 
-import {historyTool} from '@n8n-loop/core';
-import type {MemoryScope} from '@n8n-loop/protocol';
+import {historyTool} from '@n8n-werk/core';
+import type {MemoryScope} from '@n8n-werk/protocol';
 
 import {openStorage} from '../../src/data/pg/open-storage';
 import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';

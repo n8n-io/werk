@@ -4,7 +4,7 @@ import {
   type MemoryMoment,
   systemName,
   topicName,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {generateText, Output} from 'ai';
 import {z} from 'zod';
 

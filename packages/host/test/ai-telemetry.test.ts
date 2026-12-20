@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import type {AiCallObservation} from '@n8n-loop/core';
+import type {AiCallObservation} from '@n8n-werk/core';
 import {
   createTelemetryClient,
   type TelemetryAdapter,
-} from '@n8n-loop/telemetry';
+} from '@n8n-werk/telemetry';
 
 import {createTelemetryAiObserver} from '../src/composition/usage';
 
@@ -16,6 +16,7 @@ function makeRecorder(): {
 } {
   const events: Array<{event: string; properties: Record<string, unknown>}> =
     [];
+
   const errors: Array<{error: Error; properties: Record<string, unknown>}> = [];
 
   const adapter: TelemetryAdapter = {

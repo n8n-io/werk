@@ -1,4 +1,4 @@
-import type {McpRequest, McpServerStatus} from '@n8n-loop/protocol';
+import type {McpRequest, McpServerStatus} from '@n8n-werk/protocol';
 
 import type {StatusTone} from '@/components/status-dot';
 
@@ -77,7 +77,7 @@ export function describe(s: McpServerStatus): {
           : s.signedIn
             ? 'Sign-in expired'
             : 'Needs sign-in',
-        hint: s.error ?? `n8n Loop needs your permission to use ${s.name}`,
+        hint: s.error ?? `n8n Werk needs your permission to use ${s.name}`,
       };
     case 'authorizing':
       return {

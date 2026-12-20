@@ -1,5 +1,5 @@
-import type {ThreadImportPreview} from '@n8n-loop/protocol/host-api/thread-bundle';
-import type {AppSettings, Project} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadImportPreview} from '@n8n-werk/protocol/host-api/thread-bundle';
+import type {AppSettings, Project} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   CircleAlertIcon,
@@ -127,7 +127,7 @@ function ImportContent({
             {ago === 'now' ? 'just now' : `${ago} ago`}
             {!conveyor && ` from ${exporterApp(preview.app)}`}.{' '}
             {conveyor
-              ? 'It opens as a new thread in Loop. Nothing runs automatically.'
+              ? 'It opens as a new thread in n8n Werk. Nothing runs automatically.'
               : 'It opens as a thread of yours that you can read, fork and continue.'}
           </DialogDescription>
         </DialogHeader>

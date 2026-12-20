@@ -1,16 +1,16 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import type {FeatureFlagId} from '@n8n-loop/protocol';
-import {remoteCloudProvider} from '@n8n-loop/sandbox';
+import type {FeatureFlagId} from '@n8n-werk/protocol';
+import {remoteCloudProvider} from '@n8n-werk/sandbox';
 import {
   createTelemetryClient,
   NoopTelemetryAdapter,
   resolveNodeTelemetryConfig,
   type TelemetryClient,
   type TelemetryRuntime,
-} from '@n8n-loop/telemetry';
-import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
+} from '@n8n-werk/telemetry';
+import {createPostHogNodeAdapter} from '@n8n-werk/telemetry/posthog-node';
 
 import type {Host, HostOptions} from './create-host';
 import {BindingBackend} from './data/host-bindings';
@@ -81,7 +81,13 @@ export async function bootHost({
     remote
       ? {
           ...remote,
-          workspace: new BindingBackend(remote.workspace, hostId(env.dataDir)),
+          workspace: new BindingBackend(
+            remote.workspace,
+            hostId(env.dataDir),
+            undefined,
+            undefined,
+            env.dataDir,
+          ),
         }
       : openKept(env.dataDir, storage),
     import('./create-host'),

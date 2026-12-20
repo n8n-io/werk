@@ -1,7 +1,7 @@
 import type {
   FindingSeverity,
   ReviewFinding,
-} from '@n8n-loop/protocol/host-api/review';
+} from '@n8n-werk/protocol/host-api/review';
 import {SparklesIcon, Undo2Icon} from 'lucide-react';
 
 import {Button} from '@/components/ui/button';

@@ -1,18 +1,18 @@
 import {randomUUID} from 'node:crypto';
 
-import type {ScheduleCall, ThreadPlan, ThreadStarterHost} from '@n8n-loop/core';
+import type {ScheduleCall, ThreadPlan, ThreadStarterHost} from '@n8n-werk/core';
 import type {
   AppProposal,
   ProposalChange,
   ThreadPlace,
-} from '@n8n-loop/protocol';
-import {threadMessageText} from '@n8n-loop/protocol/host-api/bots';
-import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
+} from '@n8n-werk/protocol';
+import {threadMessageText} from '@n8n-werk/protocol/host-api/bots';
+import {answerSummary, runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 import {
   describeSchedule,
   resolveSchedule,
-} from '@n8n-loop/protocol/host-api/schedule';
-import type {ThreadRoutine} from '@n8n-loop/protocol/host-api/thread-routines';
+} from '@n8n-werk/protocol/host-api/schedule';
+import type {ThreadRoutine} from '@n8n-werk/protocol/host-api/thread-routines';
 
 import type {AppContext} from '../app-context';
 import {formatQueuedBotItem} from '../bots/bot-guidance';
@@ -224,7 +224,7 @@ export function threadStarterHost(
     return `${head}\n\nWhat it last wrote:\n${answer}`;
   };
 
-  /** The thread a schedule call is about: this one by default. A bot's conversation keeps its routines in loop_bots. */
+  /** The thread a schedule call is about: this one by default. A bot's conversation keeps its routines in werk_bots. */
   const scheduleTarget = (threadId?: string) => {
     const id = threadId?.trim() || parentId;
     const t = store.thread(id);
@@ -237,8 +237,8 @@ export function threadStarterHost(
     if (ctx.bots.ofThread(id))
       throw new Error(
         id === parentId
-          ? "This is a bot's conversation: its schedules are its routines. Add or change one with loop_bots (action update, routines)."
-          : "That is a bot's conversation: its schedules are its routines, which loop_bots changes.",
+          ? "This is a bot's conversation: its schedules are its routines. Add or change one with werk_bots (action update, routines)."
+          : "That is a bot's conversation: its schedules are its routines, which werk_bots changes.",
       );
 
     return t;
@@ -693,7 +693,7 @@ export function threadStarterHost(
                     : ' The queue is paused while the user is working on the thread and will resume when activity stalls.'
                 : '';
 
-          return `Queued it for "${t.title}" (id ${threadId}, message_id ${queuedId}).${why} You can update or remove it with loop_threads (queue_update / queue_remove) before it sends. Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;
+          return `Queued it for "${t.title}" (id ${threadId}, message_id ${queuedId}).${why} You can update or remove it with werk_threads (queue_update / queue_remove) before it sends. Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;
         }
 
         return `Sent it to "${t.title}" (id ${threadId}). Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;

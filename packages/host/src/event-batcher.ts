@@ -1,5 +1,5 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {Pushes} from '@n8n-loop/protocol/host-api/ipc';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {Pushes} from '@n8n-werk/protocol/host-api/ipc';
 
 import type {HostEvents, PushName} from './events';
 

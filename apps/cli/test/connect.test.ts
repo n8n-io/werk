@@ -46,17 +46,55 @@ test('the data folder: flag, then LOOP_DATA_DIR, then the app’s', () => {
 
   assert.equal(
     resolveDataDir({env: {}, platform: 'darwin', home}),
-    '/home/me/Library/Application Support/n8n Loop',
+    '/home/me/Library/Application Support/n8n Werk',
   );
 
   assert.equal(
     resolveDataDir({env: {}, platform: 'linux', home}),
-    '/home/me/.local/share/n8n-loop',
+    '/home/me/.local/share/n8n-werk',
   );
 
   assert.equal(
     resolveDataDir({env: {XDG_DATA_HOME: '/xdg'}, platform: 'linux', home}),
-    '/xdg/n8n-loop',
+    '/xdg/n8n-werk',
+  );
+
+  // Existing n8n Loop installs stay in place when n8n Werk does not exist yet.
+  const existingHome = tempDir();
+  mkdirSync(join(existingHome, 'Library', 'Application Support', 'n8n Loop'), {
+    recursive: true,
+  });
+
+  assert.equal(
+    resolveDataDir({env: {}, platform: 'darwin', home: existingHome}),
+    join(existingHome, 'Library', 'Application Support', 'n8n Loop'),
+  );
+
+  // An empty/stub n8n Werk dir does not shadow a populated n8n Loop dir.
+  const stubHome = tempDir();
+  mkdirSync(
+    join(stubHome, 'Library', 'Application Support', 'n8n Werk', 'Cache'),
+    {recursive: true},
+  );
+
+  mkdirSync(join(stubHome, 'Library', 'Application Support', 'n8n Loop'), {
+    recursive: true,
+  });
+
+  writeFileSync(
+    join(
+      stubHome,
+      'Library',
+      'Application Support',
+      'n8n Loop',
+      'workspace.json',
+    ),
+    '{}',
+  );
+
+  assert.equal(
+    resolveDataDir({env: {}, platform: 'darwin', home: stubHome}),
+    join(stubHome, 'Library', 'Application Support', 'n8n Loop'),
   );
 });
 

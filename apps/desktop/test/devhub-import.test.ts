@@ -30,7 +30,12 @@ test('cold argv, macOS open-url and warm second-instance each let the page claim
   assert.deepEqual(await takeDevHubImport(), Buffer.from('bytes'));
   assert.equal(await takeDevHubImport(), null);
   const preventDefault = t.mock.fn();
-  electron.emit('open-url', {preventDefault}, link());
+  electron.emit(
+    'open-url',
+    {preventDefault},
+    `werk://import?url=${encodeURIComponent(url)}`,
+  );
+
   assert.equal(preventDefault.mock.callCount(), 1);
   assert.deepEqual(await takeDevHubImport(), Buffer.from('bytes'));
   electron.emit('second-instance', {}, ['Loop', link(), '--flag']);

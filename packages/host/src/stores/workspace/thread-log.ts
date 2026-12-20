@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import {join} from 'node:path';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import type {
   ThreadSearchHit,

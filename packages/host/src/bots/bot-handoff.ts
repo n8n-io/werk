@@ -1,10 +1,10 @@
-import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
+import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-werk/core';
 import type {
   CoreEvent,
   MessageIntent,
   PendingAction,
   TurnStatus,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   type BotRequest,
   type BotRequestState,
@@ -13,8 +13,8 @@ import {
   replyText,
   stripHandoff,
   taskReplyText,
-} from '@n8n-loop/protocol/host-api/bots';
-import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
+} from '@n8n-werk/protocol/host-api/bots';
+import {runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 import {z} from 'zod';
 
 import type {OutgoingMessage} from '../threads/message-queue';
@@ -216,7 +216,7 @@ function findBot(
  * passes through at most `MAX_CHAIN` bots, and comes back at most `MAX_ROUNDS` times.
  *
  * Every bot's conversation has the tool, even with no other bot yet: the bots are looked up when it's called and listed
- * in a note refreshed each step, so a bot made mid-turn (with loop_bots) can be handed work in the same turn.
+ * in a note refreshed each step, so a bot made mid-turn (with werk_bots) can be handed work in the same turn.
  */
 export function botHandoffTools(deps: HandoffDeps): ExtraTools {
   if (!deps.self()) return {tools: {}};
@@ -310,7 +310,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
     ],
     tools: {
       [MESSAGE_BOT]: toolFromDef({
-        description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". Write the message as the request itself: the other bot sees who it's from, so don't introduce yourself. After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. To pass on results of work another bot asked you for in an earlier turn, set answering: true, so it gets them as your answer rather than a new request. A note in the conversation lists the other bots; a bot you just made with loop_bots can be asked straight away.`,
+        description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". Write the message as the request itself: the other bot sees who it's from, so don't introduce yourself. After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. To pass on results of work another bot asked you for in an earlier turn, set answering: true, so it gets them as your answer rather than a new request. A note in the conversation lists the other bots; a bot you just made with werk_bots can be asked straight away.`,
         schema: Input,
         async run(input) {
           const me = deps.self();
@@ -318,7 +318,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
           const others = deps.bots().filter(b => b.id !== me.id);
           if (others.length === 0)
             return fail(
-              `There are no other bots yet, so there's no one to hand this to. Do the work yourself, or, if it needs a bot of its own, make one with loop_bots first and then ask it.`,
+              `There are no other bots yet, so there's no one to hand this to. Do the work yourself, or, if it needs a bot of its own, make one with werk_bots first and then ask it.`,
             );
           const target = findBot(others, input.bot);
 
@@ -434,7 +434,7 @@ export function cardAsks(action: PendingAction): string {
     case 'question':
       return `answer "${action.questions[0]!.prompt.slice(0, 200)}"`;
     case 'app':
-      return 'change n8n Loop’s setup';
+      return 'change n8n Werk’s setup';
   }
 }
 

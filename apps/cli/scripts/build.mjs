@@ -12,7 +12,7 @@ import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const outfile = resolve(root, 'dist/loop.mjs');
+const outfile = resolve(root, 'dist/werk.mjs');
 
 mkdirSync(dirname(outfile), {recursive: true});
 
@@ -35,7 +35,7 @@ const raw = {
 };
 
 /** The host package, whose files the bundle copies beside itself. */
-const hostPackage = createRequire(import.meta.url).resolve('@n8n-loop/host');
+const hostPackage = createRequire(import.meta.url).resolve('@n8n-werk/host');
 
 /**
  * Packages that find files next to themselves (ripgrep's binary, Postgres', sharp's native module,

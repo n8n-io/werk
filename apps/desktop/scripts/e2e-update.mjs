@@ -11,6 +11,8 @@ import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+const fromLoop = process.argv.includes('--from-loop');
+const oldProductName = fromLoop ? 'n8n Loop' : 'n8n Werk';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const work = join(tmpdir(), 'loop-e2e');
 const [OLD, NEW] = ['0.1.0', '0.1.1'];
@@ -31,7 +33,11 @@ step('Building the app');
 run('pnpm', ['exec', 'electron-vite', 'build']);
 
 for (const v of [OLD, NEW]) {
-  step(`Packaging ${v} (signed, not notarized)`);
+  const isOldLoop = fromLoop && v === OLD;
+  step(
+    `Packaging ${v} as ${isOldLoop ? 'n8n Loop' : 'n8n Werk'} (signed, not notarized)`,
+  );
+
   run('pnpm', [
     'exec',
     'electron-builder',
@@ -43,22 +49,30 @@ for (const v of [OLD, NEW]) {
     `-c.extraMetadata.version=${v}`,
     `-c.directories.output=${join(work, v)}`,
     '-c.mac.notarize=false',
+    ...(isOldLoop
+      ? [
+          '-c.productName=n8n Loop',
+          '-c.mac.artifactName=Loop-${version}-mac.${ext}',
+        ]
+      : []),
   ]);
 }
 
 const runDir = join(work, 'run');
 rmSync(runDir, {recursive: true, force: true});
-mkdirSync(join(runDir, 'home'), {recursive: true});
-const app = join(runDir, 'n8n Loop.app');
-execFileSync('ditto', [join(work, OLD, 'mac-arm64', 'n8n Loop.app'), app]);
-const version = () =>
-  execFileSync('defaults', [
-    'read',
-    join(app, 'Contents/Info.plist'),
-    'CFBundleShortVersionString',
-  ])
+mkdirSync(join(runDir, 'home', '.n8n-loop'), {recursive: true});
+const app = join(runDir, `${oldProductName}.app`);
+execFileSync('ditto', [
+  join(work, OLD, 'mac-arm64', `${oldProductName}.app`),
+  app,
+]);
+
+const readPlist = key =>
+  execFileSync('defaults', ['read', join(app, 'Contents/Info.plist'), key])
     .toString()
     .trim();
+
+const version = () => readPlist('CFBundleShortVersionString');
 
 step(`Serving ${NEW} on http://127.0.0.1:${PORT}`);
 const server = createServer((req, res) => {
@@ -72,9 +86,9 @@ const server = createServer((req, res) => {
   }
 }).listen(PORT);
 
-step(`Launching test copy of ${version()}`);
+step(`Launching test copy of ${oldProductName} ${version()}`);
 const child = spawn(
-  join(app, 'Contents/MacOS/n8n Loop'),
+  join(app, `Contents/MacOS/${oldProductName}`),
   [
     `--user-data-dir=${join(runDir, 'data')}`,
     `--remote-debugging-port=${DEBUG_PORT}`,
@@ -124,7 +138,7 @@ let state;
 
 for (let i = 0; i < 60 && state?.status !== 'ready'; i++) {
   await sleep(2000);
-  state = await evaluate('window.n8nLoop.updateState()').catch(() => undefined);
+  state = await evaluate('window.n8nWerk.updateState()').catch(() => undefined);
   if (state?.status === 'error') fail(`Updater error: ${state.error}`);
 }
 
@@ -141,7 +155,7 @@ if (!toast?.[0]?.text.includes(`${NEW} is ready`) || !toast[0].close)
 console.log(`  notification: ${toast[0].text.replace(/\n/g, ' | ')}`);
 
 step('Clicking Restart');
-await evaluate('window.n8nLoop.updateInstall()').catch(() => undefined);
+await evaluate('window.n8nWerk.updateInstall()').catch(() => undefined);
 await new Promise(r => (child.exitCode !== null ? r() : child.once('exit', r)));
 for (let i = 0; i < 30 && version() !== NEW; i++) await sleep(1000);
 server.close();
@@ -156,6 +170,8 @@ try {
 }
 
 if (after !== NEW) fail(`App on disk is still ${after} after restarting`);
+const afterName = readPlist('CFBundleName');
+const afterExec = readPlist('CFBundleExecutable');
 console.log(
-  `\n✓ Updated ${OLD} → ${after}: check, download, notification and restart-to-install all work.`,
+  `\n✓ Updated ${oldProductName} ${OLD} → ${afterName} ${after} (exec: ${afterExec}): check, download, notification and restart-to-install all work.`,
 );

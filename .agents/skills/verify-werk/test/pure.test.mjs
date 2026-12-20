@@ -1,4 +1,4 @@
-// Unit tests for loopctl's pure helpers: argument parsing, accessibility lookups, key parsing, script format.
+// Unit tests for werkctl's pure helpers: argument parsing, accessibility lookups, key parsing, script format.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
@@ -107,7 +107,7 @@ const node = (nodeId, parentId, role, name, extra = {}) => ({
 
 function tree() {
   const nodes = [
-    node(1, null, 'RootWebArea', 'n8n Loop'),
+    node(1, null, 'RootWebArea', 'n8n Werk'),
     node(2, 1, 'button', 'Inbox 1'),
     node(3, 1, 'button', 'Settings'),
     node(4, 1, 'DisclosureTriangle', 'Worked for 1s', {

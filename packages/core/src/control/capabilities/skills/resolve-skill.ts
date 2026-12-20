@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {SkillInfo} from '@n8n-werk/protocol';
 
 /** A skill name without its namespace: `create-pr` for `n8n:create-pr`. */
 function bareName(name: string): string {

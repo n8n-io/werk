@@ -1,4 +1,4 @@
-import type {LocalApi, UpdateState} from '@n8n-loop/protocol/host-api/ipc';
+import type {LocalApi, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
 import {useEffect} from 'react';
 
 import {useLatest} from '@/lib/hooks';
@@ -27,7 +27,7 @@ export function useUpdateNotice(
         id: 'update-ready',
         sticky: true,
         tone: 'info',
-        title: `n8n Loop ${s.next} is ready`,
+        title: `n8n Werk ${s.next} is ready`,
         lines: ['Restart to install the update.'],
         actions: [
           {

@@ -1,7 +1,7 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 
-import type {InstalledFont} from '@n8n-loop/protocol/host-api/types';
+import type {InstalledFont} from '@n8n-werk/protocol/host-api/types';
 
 const execFileAsync = promisify(execFile);
 

@@ -64,7 +64,7 @@ export const PendingAction = z.discriminatedUnion('kind', [
     path: z.string(),
     directory: z.string(),
   }),
-  /** A change to n8n Loop itself; always asked about, whatever the approval policy. */
+  /** A change to n8n Werk itself; always asked about, whatever the approval policy. */
   z.object({kind: z.literal('app'), proposal: AppProposal}),
   /**
    * Questions the agent asks the user; always asked, whatever the approval policy. Clients approve with the action
@@ -332,7 +332,7 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromName: z.string().max(200),
   }),
   /**
-   * Another of the user's threads sent it with loop_threads, once the user approved; nobody typed it here. The text
+   * Another of the user's threads sent it with werk_threads, once the user approved; nobody typed it here. The text
    * starts "[From the thread …]" so the model knows where it came from; clients show a line instead.
    */
   z.object({
@@ -708,7 +708,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     expired: z.literal(true).optional(),
   }),
   /**
-   * A change to n8n Loop's own setup ran without a card, because the user lets it (an auto-approve setting or a saved
+   * A change to n8n Werk's own setup ran without a card, because the user lets it (an auto-approve setting or a saved
    * rule). Clients can still show what it did, as they show one the user approved.
    */
   z.object({

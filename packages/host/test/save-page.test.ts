@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 
 import type {AppContext} from '../src/app-context.ts';
 import {canvasDocument} from '../src/canvas/canvas-kit.ts';

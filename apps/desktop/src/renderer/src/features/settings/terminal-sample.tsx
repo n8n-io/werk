@@ -9,7 +9,7 @@ import {terminalOptions} from '@/features/terminal/xterm-style';
 import {subscribeTerminalSettings} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 
-const PROMPT = '\x1b[34m~/Projects/loop \x1b[32m\ue0a0 main \x1b[35m❯\x1b[0m ';
+const PROMPT = '\x1b[34m~/Projects/werk \x1b[32m\ue0a0 main \x1b[35m❯\x1b[0m ';
 const SAMPLE_ROWS = 3;
 
 /** Show the live terminal font, padding, cursor, and colors without starting a shell. */
@@ -38,8 +38,19 @@ export function TerminalSample(): ReactElement {
 
     const rendering = installTerminalRendering(sample, frame, true);
 
+    let disposed = false;
+
     const fitCols = () => {
-      const dims = fit.proposeDimensions();
+      if (disposed || !host.isConnected || host.clientWidth === 0) return;
+
+      let dims;
+
+      try {
+        dims = fit.proposeDimensions();
+      } catch {
+        // xterm's renderService.dimensions throws if the renderer isn't ready or was disposed.
+        return;
+      }
 
       if (dims && Number.isFinite(dims.cols) && dims.cols >= 20) {
         if (dims.cols !== sample.cols || sample.rows !== SAMPLE_ROWS) {
@@ -59,6 +70,7 @@ export function TerminalSample(): ReactElement {
     writeSample();
 
     const apply = () => {
+      if (disposed) return;
       const next = terminalOptions();
       const metricsChanged =
         sample.options.fontFamily !== next.fontFamily ||
@@ -87,6 +99,7 @@ export function TerminalSample(): ReactElement {
     const offTheme = subscribeTheme(apply);
 
     return () => {
+      disposed = true;
       observer.disconnect();
       offTheme();
       offSettings();

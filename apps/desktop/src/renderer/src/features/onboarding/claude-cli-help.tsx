@@ -38,7 +38,7 @@ function copy(problem: ClaudeCliProblem): {
       return {
         title: 'Claude Code needs an update',
         description:
-          'This version of Claude Code is too old for n8n Loop. Update it in a terminal, then try again.',
+          'This version of Claude Code is too old for n8n Werk. Update it in a terminal, then try again.',
         steps: [{label: 'Update Claude Code', command: 'claude update'}],
       };
     case 'api-key':
@@ -59,7 +59,7 @@ function copy(problem: ClaudeCliProblem): {
       return {
         title: 'Sign-in timed out',
         description:
-          'n8n Loop stopped waiting for the browser. Try again and finish signing in there, or sign in from a terminal.',
+          'n8n Werk stopped waiting for the browser. Try again and finish signing in there, or sign in from a terminal.',
         steps: [SIGN_IN],
       };
     case 'login-failed':
@@ -74,7 +74,7 @@ function copy(problem: ClaudeCliProblem): {
       return {
         title: 'Claude Code couldn’t start',
         description:
-          'n8n Loop found Claude Code but couldn’t run it. Check that it runs in a terminal, then try again.',
+          'n8n Werk found Claude Code but couldn’t run it. Check that it runs in a terminal, then try again.',
         steps: [{label: 'Check Claude Code', command: 'claude --version'}],
       };
     case 'wrong-account':

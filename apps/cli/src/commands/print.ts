@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
 
-import type {HostClient} from '@n8n-loop/host';
-import type {UsageRecord} from '@n8n-loop/protocol';
-import type {ThreadSpend} from '@n8n-loop/protocol/host-api/types';
+import type {HostClient} from '@n8n-werk/host';
+import type {UsageRecord} from '@n8n-werk/protocol';
+import type {ThreadSpend} from '@n8n-werk/protocol/host-api/types';
 
 import type {CliOptions} from '../args.ts';
 import {unattendedAnswer} from '../host/cards.ts';

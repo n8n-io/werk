@@ -11,8 +11,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import {botActivity} from '../src/bots/bot-activity.ts';
 import {botGate} from '../src/bots/bot-gate.ts';

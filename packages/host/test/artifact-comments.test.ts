@@ -11,7 +11,7 @@ import {
   isUnsent,
   LIST_COMMENTS,
   REPLY_TO_COMMENT,
-} from '@n8n-loop/protocol/host-api/comments';
+} from '@n8n-werk/protocol/host-api/comments';
 
 import {COMMENT_BRIDGE} from '../src/canvas/comment-bridge';
 import {commentTools} from '../src/canvas/comment-tools';

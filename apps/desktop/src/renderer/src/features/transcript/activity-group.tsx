@@ -1,4 +1,4 @@
-import {describeProposal, describeQuestions} from '@n8n-loop/protocol';
+import {describeProposal, describeQuestions} from '@n8n-werk/protocol';
 import {useContext, useState} from 'react';
 
 import {

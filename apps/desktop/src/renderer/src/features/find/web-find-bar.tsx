@@ -1,4 +1,4 @@
-import type {FindResult} from '@n8n-loop/protocol/host-api/ipc';
+import type {FindResult} from '@n8n-werk/protocol/host-api/ipc';
 import {
   CaseSensitiveIcon,
   ChevronDownIcon,

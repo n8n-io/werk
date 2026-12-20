@@ -6,7 +6,7 @@ import {
   type MemoryScope,
   memoryDetailsText,
   memoryScopeKey,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {localGitProbe} from '../git/git-host';
 import {sandboxMounts} from '../sources';

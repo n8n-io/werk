@@ -5,7 +5,7 @@ import type {AddressInfo} from 'node:net';
 import path from 'node:path';
 import {mock, test} from 'node:test';
 
-import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, CoreEvent} from '@n8n-werk/protocol';
 import {simulateReadableStream, wrapLanguageModel} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
@@ -137,7 +137,7 @@ test('a subagent works in its own context and only its report reaches the parent
 
   // The child got the brief, its own prompt, and only read-only tools.
   const childCall = model.doStreamCalls[1]!;
-  assert.match(JSON.stringify(childCall.prompt), /n8n Loop subagent/);
+  assert.match(JSON.stringify(childCall.prompt), /n8n Werk subagent/);
   assert.match(JSON.stringify(childCall.prompt), /Where is login defined\?/);
   assert.deepEqual(childCall.tools?.map(t => t.name).sort(), [
     'list_files',
@@ -593,7 +593,7 @@ test('an interrupted subagent resumes from its saved history', async () => {
   const childPrompt = JSON.stringify(model.doStreamCalls[1]!.prompt);
   assert.match(
     childPrompt,
-    /Interrupted: n8n Loop stopped while this call was running/,
+    /Interrupted: n8n Werk stopped while this call was running/,
   );
 
   assert.match(childPrompt, /You were interrupted before you finished/);

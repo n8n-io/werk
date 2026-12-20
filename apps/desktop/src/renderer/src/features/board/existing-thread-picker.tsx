@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {FileInputIcon} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 

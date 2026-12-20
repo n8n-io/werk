@@ -4,7 +4,7 @@ import type {
   BranchStatus,
   RepoBranchStatus,
   WorktreeRepo,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {type Git, localRepos, type Strategy} from '../git/git';
 import {logger} from '../log';
@@ -533,7 +533,7 @@ export async function syncWorktrees(
       dirty && !options.commit
         ? await g.stash(
             r.path,
-            `n8n-loop: updating ${r.branch} from ${r.baseBranch}`,
+            `n8n-werk: updating ${r.branch} from ${r.baseBranch}`,
           )
         : null;
 
@@ -698,7 +698,7 @@ export async function mergeWorktrees(
     const sha = mainDirty
       ? await g.stash(
           r.repoRoot,
-          `n8n-loop: merging ${r.branch} into ${target}`,
+          `n8n-werk: merging ${r.branch} into ${target}`,
         )
       : null;
 
@@ -1218,11 +1218,11 @@ async function swapRepo(
 ): Promise<void> {
   const none: Report = {warnings: [], conflicts: []};
   const mainStash = (await g.changedFiles(r.repoRoot)).length
-    ? await g.stash(r.repoRoot, `n8n-loop: swapping ${outgoing}`)
+    ? await g.stash(r.repoRoot, `n8n-werk: swapping ${outgoing}`)
     : null;
 
   const wtStash = (await g.changedFiles(r.path)).length
-    ? await g.stash(r.path, `n8n-loop: swapping ${incoming}`)
+    ? await g.stash(r.path, `n8n-werk: swapping ${incoming}`)
     : null;
 
   try {

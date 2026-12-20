@@ -2,14 +2,14 @@ import type {
   CoreEvent,
   MessageIntent,
   MessageWhileRunning,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   AppSettings,
   BotQueuePauseReason,
   QueuedMessage,
   SessionInfo,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
@@ -797,8 +797,11 @@ export function useAppState(callbacks: Callbacks) {
       // When deltas are applied inside the renderer, applyWorkspaceDelta already preserves object identity
       // for untouched projects and threads; only run shareStructure when a full clone came across the bridge.
       const rendererDeltas = Boolean(
-        (window.n8nLoop as {onWorkspaceUpdate?: unknown} | undefined)
-          ?.onWorkspaceUpdate,
+        (
+          (window.n8nWerk ?? window.n8nLoop) as
+            | {onWorkspaceUpdate?: unknown}
+            | undefined
+        )?.onWorkspaceUpdate,
       );
 
       const next =

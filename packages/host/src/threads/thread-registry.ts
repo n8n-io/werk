@@ -13,7 +13,7 @@ import {
   Session,
   type SessionOptions,
   type ThreadHistoryReader,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   type Attachment,
   type CoreEvent,
@@ -22,11 +22,11 @@ import {
   type PermissionRule,
   rulesForProject,
   type TurnStatus,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   ThreadContext,
   ThreadStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {type ImageCodec, passthroughImages} from '../env';
 import {editsIn, type PathEdits} from '../git/thread-commit';
@@ -716,7 +716,7 @@ export class ThreadRegistry {
     const ownRules = () => this.deps.ownRules?.(meta.projectId, threadId);
     const middleware = this.deps.middleware?.(meta.projectId, threadId);
 
-    // The model, policy, limits, memory and tools every n8n Loop agent runs with, the same as the CLI's.
+    // The model, policy, limits, memory and tools every n8n Werk agent runs with, the same as the CLI's.
     const harness = harnessSessionOptions({
       model: {
         model,

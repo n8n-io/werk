@@ -1,4 +1,4 @@
-import type {PrComment} from '@n8n-loop/protocol/host-api/checks';
+import type {PrComment} from '@n8n-werk/protocol/host-api/checks';
 import {useState} from 'react';
 
 import {Markdown} from '@/components/markdown';

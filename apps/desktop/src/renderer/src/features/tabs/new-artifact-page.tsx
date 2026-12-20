@@ -1,7 +1,7 @@
 import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
-} from '@n8n-loop/protocol/host-api/artifacts';
+} from '@n8n-werk/protocol/host-api/artifacts';
 import {SearchIcon} from 'lucide-react';
 import {type KeyboardEvent, type ReactNode, useState} from 'react';
 

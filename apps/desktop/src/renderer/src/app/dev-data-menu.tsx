@@ -1,4 +1,4 @@
-import type {DevDataState} from '@n8n-loop/protocol/host-api/types';
+import type {DevDataState} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   CopyIcon,
@@ -22,7 +22,7 @@ const APPEARANCES: {id: Appearance; label: string}[] = [
 ];
 
 const BRANDINGS: {id: Branding; label: string}[] = [
-  {id: 'default', label: 'Default (n8n Loop)'},
+  {id: 'default', label: 'Default (n8n Werk)'},
   {id: 'share', label: 'Share (Roku)'},
 ];
 

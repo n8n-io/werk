@@ -1,4 +1,43 @@
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, lstatSync, readFileSync} from 'node:fs';
+
+const APP_STATE_MARKERS = [
+  'workspace.json',
+  'database',
+  'database.sqlite',
+  'settings.json',
+  'auth.json',
+  'account-session.json',
+  'cli-session.json',
+  'threads',
+  'worktrees',
+] as const;
+
+function hasAppState(dir: string): boolean {
+  try {
+    if (!lstatSync(dir).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+
+  return APP_STATE_MARKERS.some(m => existsSync(join(dir, m)));
+}
+
+function pickDataDir(werk: string, ...fallbacks: string[]): string {
+  if (hasAppState(werk)) return werk;
+
+  for (const legacy of fallbacks) {
+    if (hasAppState(legacy)) return legacy;
+  }
+
+  if (existsSync(werk)) return werk;
+
+  for (const legacy of fallbacks) {
+    if (existsSync(legacy)) return legacy;
+  }
+
+  return werk;
+}
+
 import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 
@@ -21,20 +60,31 @@ export function resolveDataDir({
   platform?: NodeJS.Platform;
   home?: string;
 } = {}): string {
-  const given = flag ?? env.LOOP_DATA_DIR;
+  const given = flag ?? env.WERK_DATA_DIR ?? env.LOOP_DATA_DIR;
   if (given) return resolve(cwd, given);
 
-  if (platform === 'linux')
-    return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'n8n-loop');
+  if (platform === 'linux') {
+    const base = env.XDG_DATA_HOME || join(home, '.local', 'share');
+    const werk = join(base, 'n8n-werk');
+    const loop = join(base, 'n8n-loop');
 
-  if (platform === 'win32')
-    return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'n8n Loop');
+    return pickDataDir(werk, loop);
+  }
+
+  if (platform === 'win32') {
+    const base = env.APPDATA || join(home, 'AppData', 'Roaming');
+    const werk = join(base, 'n8n Werk');
+    const loop = join(base, 'n8n Loop');
+
+    return pickDataDir(werk, loop);
+  }
 
   const appData = join(home, 'Library', 'Application Support');
-  const dir = join(appData, 'n8n Loop');
+  const werk = join(appData, 'n8n Werk');
+  const loop = join(appData, 'n8n Loop');
   const legacy = join(appData, 'Rokura');
 
-  return !existsSync(dir) && existsSync(legacy) ? legacy : dir;
+  return pickDataDir(werk, loop, legacy);
 }
 
 interface Session {

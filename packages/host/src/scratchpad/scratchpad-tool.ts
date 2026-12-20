@@ -1,4 +1,4 @@
-import {type ToolProvider, fail, ok, toolFromDef} from '@n8n-loop/core';
+import {type ToolProvider, fail, ok, toolFromDef} from '@n8n-werk/core';
 import {
   DEFAULT_SCRATCHPAD_LIST_KEYS_LIMIT,
   DEFAULT_SCRATCHPAD_READ_LIMIT,
@@ -12,7 +12,7 @@ import {
   WELL_KNOWN_PADS,
   type ScratchpadEntry,
   type ScratchpadPad,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {ScratchpadConflictError} from '../data/scratchpad-storage';

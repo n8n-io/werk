@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import type {
   TerminalAppearance,
   TerminalAppearanceCatalog,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {readGhosttyProfile, withGhosttyDefaults} from './ghostty-appearance';
 import {macTerminalProfile} from './mac-terminal-appearance';

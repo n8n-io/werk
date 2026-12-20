@@ -12,9 +12,9 @@ import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
-import type {LineCount, SharedFile} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {SharedChoice} from '@n8n-werk/protocol/host-api/inputs';
+import type {LineCount, SharedFile} from '@n8n-werk/protocol/host-api/types';
 
 import {locateFile} from '../locate-file';
 import {mapLimit} from '../map-limit';
@@ -273,8 +273,8 @@ export async function textNumstat(
   modified: string,
 ): Promise<{additions: number; deletions: number; binary?: true}> {
   const dir = tmpdir();
-  const a = join(dir, `n8n-loop-${randomUUID()}-a`);
-  const b = join(dir, `n8n-loop-${randomUUID()}-b`);
+  const a = join(dir, `n8n-werk-${randomUUID()}-a`);
+  const b = join(dir, `n8n-werk-${randomUUID()}-b`);
   writeFileSync(a, original);
   writeFileSync(b, modified);
 
@@ -502,7 +502,7 @@ export async function stage(
 
   for (const f of files) {
     if (f.content === null) continue;
-    const blob = join(tmpdir(), `n8n-loop-blob-${randomUUID()}`);
+    const blob = join(tmpdir(), `n8n-werk-blob-${randomUUID()}`);
     writeFileSync(blob, f.content);
 
     try {
@@ -560,7 +560,7 @@ export async function commitFiles(
   files: Planned[],
   message: string,
 ): Promise<boolean> {
-  const index = join(tmpdir(), `n8n-loop-index-${randomUUID()}`);
+  const index = join(tmpdir(), `n8n-werk-index-${randomUUID()}`);
   const env = {GIT_INDEX_FILE: index};
 
   try {
@@ -688,7 +688,7 @@ export async function commitStagedIn(
     ])
   ).trim();
 
-  const index = join(tmpdir(), `n8n-loop-index-${randomUUID()}`);
+  const index = join(tmpdir(), `n8n-werk-index-${randomUUID()}`);
   const env = {GIT_INDEX_FILE: index};
   const outside = [':(top)', ':(exclude).'];
   copyFileSync(real, index);

@@ -10,9 +10,9 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {Tool} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {Tool} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {z} from 'zod';
 
 import {testEnv} from './host-env.ts';
@@ -239,7 +239,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 
   assert.match(
     results,
-    /Interrupted: n8n Loop stopped while this call was running/,
+    /Interrupted: n8n Werk stopped while this call was running/,
   );
 
   const last = after.events.at(-1);
@@ -270,7 +270,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 
 test('a thread stays waiting while its card is open, whatever else the turn emits', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
-  const {askUserTools} = await import('@n8n-loop/core');
+  const {askUserTools} = await import('@n8n-werk/core');
   const store = await WorkspaceStore.open(null, dir);
   const project =
     store.projects[0] ??
@@ -410,7 +410,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
   assert.equal(data.history.length, 3);
   assert.match(
     JSON.stringify(data.history[2]),
-    /Not run: n8n Loop stopped before this call ran/,
+    /Not run: n8n Werk stopped before this call ran/,
   );
 
   assert.deepEqual(

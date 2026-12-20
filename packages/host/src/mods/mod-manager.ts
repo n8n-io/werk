@@ -15,7 +15,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import {dirname, extname, isAbsolute, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-import type {Attachment, ClientMsg, CoreEvent} from '@n8n-loop/protocol';
+import type {Attachment, ClientMsg, CoreEvent} from '@n8n-werk/protocol';
 import {
   type ModCommandContribution,
   type ModEventPayload,
@@ -36,8 +36,8 @@ import {
   type ModUiSnapshot,
   type ModsView,
   type ModView,
-} from '@n8n-loop/protocol/host-api/mods';
-import type {ShowViewInput} from '@n8n-loop/protocol/host-api/views';
+} from '@n8n-werk/protocol/host-api/mods';
+import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 import {DEFAULT_GROUP_ID, ModStore} from './mod-store';
 import type {
@@ -194,7 +194,8 @@ function readModFiles(folderPath: string): ModFile[] {
   return files;
 }
 
-const MOD_CACHE_PREFIX = '.n8n-loop-mod-cache-';
+const MOD_CACHE_PREFIX = '.n8n-werk-mod-cache-';
+const LEGACY_MOD_CACHE_PREFIX = '.n8n-loop-mod-cache-';
 const MOD_START_TIMEOUT_MS = 15_000;
 
 function isInsideDir(root: string, target: string): boolean {
@@ -256,7 +257,7 @@ function safeResolveEntry(folderPath: string, rel: string): string {
  */
 function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
   const safeCtx = JSON.stringify(context).replace(/</g, '\\u003c');
-  const injected = `<style id="n8n-loop-mod-theme">html,body{margin:0;padding:0;background:var(--color-canvas,transparent);color:var(--color-ink,inherit);font-family:var(--font-sans,system-ui,sans-serif);font-size:13px;line-height:1.45;}*{box-sizing:border-box;}</style>
+  const injected = `<style id="n8n-werk-mod-theme">html,body{margin:0;padding:0;background:var(--color-canvas,transparent);color:var(--color-ink,inherit);font-family:var(--font-sans,system-ui,sans-serif);font-size:13px;line-height:1.45;}*{box-sizing:border-box;}</style>
 <script>
 (function(){
   var params = new URLSearchParams(location.search);
@@ -295,7 +296,7 @@ function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
       });
     }
   });
-  window.n8nLoopMod = {
+  window.n8nWerkMod = {
     context: ${safeCtx},
     rpc: function(method, payload) {
       return new Promise(function(resolve, reject) {
@@ -309,6 +310,8 @@ function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
       return function() { listeners.delete(fn); };
     }
   };
+  // Legacy alias for mods written before the n8n Loop -> n8n Werk rename.
+  window.n8nLoopMod = window.n8nWerkMod;
   window.parent.postMessage({ __loopModNonce: NONCE, type: 'ready' }, '*');
 })();
 </script>`;
@@ -1106,6 +1109,11 @@ export class ModManager {
     scanRoot(this.deps.userDir, 'user');
 
     for (const ws of this.deps.workspaceRoots()) {
+      scanRoot(join(ws.dir, '.n8n-werk', 'mods'), 'workspace', {
+        id: ws.workspaceId,
+        name: ws.workspaceName,
+      });
+
       scanRoot(join(ws.dir, '.n8n-loop', 'mods'), 'workspace', {
         id: ws.workspaceId,
         name: ws.workspaceName,
@@ -1140,7 +1148,8 @@ export class ModManager {
         if (
           name === 'node_modules' ||
           name === '.cache' ||
-          name.startsWith(MOD_CACHE_PREFIX)
+          name.startsWith(MOD_CACHE_PREFIX) ||
+          name.startsWith(LEGACY_MOD_CACHE_PREFIX)
         ) {
           continue;
         }
@@ -1214,13 +1223,14 @@ export class ModManager {
 
   private pruneCacheForMod(modId: string, keepFile?: string): void {
     const escaped = modId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const escapedPrefix = MOD_CACHE_PREFIX.replace(
-      /[.*+?^${}()|[\]\\]/g,
-      '\\$&',
-    );
+    const escapedPrefixes = [MOD_CACHE_PREFIX, LEGACY_MOD_CACHE_PREFIX]
+      .map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('|');
 
     const legacyPattern = new RegExp(`^${escaped}-\\d+\\.mjs$`);
-    const localPattern = new RegExp(`^${escapedPrefix}${escaped}-\\d+\\.mjs$`);
+    const localPattern = new RegExp(
+      `^(?:${escapedPrefixes})${escaped}-\\d+\\.mjs$`,
+    );
 
     const targets: Array<{dir: string; pattern: RegExp}> = [
       {dir: join(this.deps.userDir, '.cache'), pattern: legacyPattern},

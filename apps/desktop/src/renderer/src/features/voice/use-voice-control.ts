@@ -1,4 +1,4 @@
-import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
+import type {CredentialSummary} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {local} from '@/lib/host';
@@ -415,7 +415,7 @@ export function useVoiceControl(
           const activeBridge = bridgeRef.current;
 
           if (!activeBridge) {
-            return {ok: false, summary: 'Loop is not ready'};
+            return {ok: false, summary: 'n8n Werk is not ready'};
           }
 
           const result = await executeVoiceTool(name, args, {

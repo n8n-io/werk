@@ -1,4 +1,4 @@
-import type {AppDomain, AppProposal} from '@n8n-loop/protocol';
+import type {AppDomain, AppProposal} from '@n8n-werk/protocol';
 import type {z} from 'zod';
 
 import {decideApp} from '../../policy/approval-policy.ts';
@@ -12,7 +12,7 @@ import {
 export type ProposalOf<D extends AppDomain> = Extract<AppProposal, {domain: D}>;
 
 /**
- * A tool that manages one domain of n8n Loop's own setup. Reads run right away; a change becomes a proposal the
+ * A tool that manages one domain of n8n Werk's own setup. Reads run right away; a change becomes a proposal the
  * client shows as a card, and runs once the user approves it, as they may have adjusted it.
  */
 export interface AppToolDef<D extends AppDomain, S extends z.ZodType> {

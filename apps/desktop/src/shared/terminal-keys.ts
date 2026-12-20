@@ -2,7 +2,7 @@ import type {
   TerminalKeyAction,
   TerminalKeyBinding,
   TerminalKeyModifier,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 export type {TerminalKeyAction, TerminalKeyBinding, TerminalKeyModifier};
 
