@@ -1,16 +1,18 @@
 import type {App} from 'electron';
 
 const MAX_BYTES = 32 * 1024 * 1024;
-const PREFIX = 'loop://import?url=';
+const IMPORT_PREFIXES = ['werk://import?url=', 'loop://import?url='] as const;
 // Match the decoded string before any URL normalization (credentials, dot segments, extra parameters, etc.).
 const DOWNLOAD =
   /^https:\/\/devhub\.services\.n8n\.cloud\/api\/loop\/sessions\/[1-9]\d*\/[1-9]\d*\/download\?expires=([1-9]\d*)&signature=[a-f0-9]{64}$/;
 
 function downloadUrl(link: string): string {
-  const encoded = link.slice(PREFIX.length);
+  const prefix = IMPORT_PREFIXES.find(p => link.startsWith(p));
+  if (!prefix) throw new Error('Invalid DevHub link.');
+  const encoded = link.slice(prefix.length);
   const url = decodeURIComponent(encoded);
   const match = DOWNLOAD.exec(url);
-  if (!link.startsWith(PREFIX) || !match || encodeURIComponent(url) !== encoded)
+  if (!match || encodeURIComponent(url) !== encoded)
     throw new Error('Invalid DevHub link.');
   const expires = Number(match[1]);
   if (!Number.isSafeInteger(expires) || expires <= Date.now() / 1000)
@@ -94,7 +96,10 @@ export function registerDevHubImports(
   wake: (hasImport: boolean) => void,
 ): void {
   const receive = (args: string[], relaunch = false) => {
-    const link = args.find(arg => /^loop:\/\/import(?:[/?#]|$)/.test(arg));
+    const link = args.find(arg =>
+      /^(?:werk|loop):\/\/import(?:[/?#]|$)/.test(arg),
+    );
+
     if (link) pending = link;
     if (link || relaunch) wake(!!link);
   };

@@ -49,8 +49,8 @@ for (const v of [OLD, NEW]) {
 const runDir = join(work, 'run');
 rmSync(runDir, {recursive: true, force: true});
 mkdirSync(join(runDir, 'home'), {recursive: true});
-const app = join(runDir, 'n8n Loop.app');
-execFileSync('ditto', [join(work, OLD, 'mac-arm64', 'n8n Loop.app'), app]);
+const app = join(runDir, 'n8n Werk.app');
+execFileSync('ditto', [join(work, OLD, 'mac-arm64', 'n8n Werk.app'), app]);
 const version = () =>
   execFileSync('defaults', [
     'read',
@@ -74,7 +74,7 @@ const server = createServer((req, res) => {
 
 step(`Launching test copy of ${version()}`);
 const child = spawn(
-  join(app, 'Contents/MacOS/n8n Loop'),
+  join(app, 'Contents/MacOS/n8n Werk'),
   [
     `--user-data-dir=${join(runDir, 'data')}`,
     `--remote-debugging-port=${DEBUG_PORT}`,
