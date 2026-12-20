@@ -1,6 +1,6 @@
 THIRD-PARTY NOTICES
 
-n8n Loop is licensed under the Apache License, Version 2.0 (see LICENSE).
+n8n Werk is licensed under the Apache License, Version 2.0 (see LICENSE).
 It bundles the following third-party fonts, libraries, data, and assets, each
 under its own license:
 
@@ -181,7 +181,7 @@ DEALINGS IN THE SOFTWARE.
 ================================================================================
 
 ELKJS is licensed under the Eclipse Public License 2.0 (EPL-2.0), with
-Secondary License GNU General Public License v3.0 or later. n8n Loop
+Secondary License GNU General Public License v3.0 or later. n8n Werk
 distributes elk.bundled.js unmodified under the Eclipse Public License 2.0.
 
 Source code availability:
@@ -508,14 +508,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Third-party product names, provider logos, and service icons bundled in n8n Loop
+Third-party product names, provider logos, and service icons bundled in n8n Werk
 are trademarks or registered trademarks of their respective owners.
 
 ================================================================================
 7. Bundled Open-Source Packages
 ================================================================================
 
-n8n Loop's desktop, web, CLI, and server builds bundle the following open-source
+n8n Werk's desktop, web, CLI, and server builds bundle the following open-source
 packages.
 
 --- MIT License (see full MIT license text above) ---

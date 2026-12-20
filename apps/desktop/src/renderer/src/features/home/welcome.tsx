@@ -166,7 +166,7 @@ function WorkspacePanel({
       </div>
       <p className="mt-1 max-w-[330px] text-[13px] text-muted-soft">
         {isLocal
-          ? 'n8n Loop reads and edits only inside the folders you add. Pick a folder to start your first thread right away.'
+          ? 'n8n Werk reads and edits only inside the folders you add. Pick a folder to start your first thread right away.'
           : 'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.'}
       </p>
       <button

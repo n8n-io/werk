@@ -440,7 +440,7 @@ export function useModelConnect({
 
         if (!credential) {
           throw new Error(
-            "The subscription connected, but n8n Loop couldn't find it again. Check Settings → Models.",
+            "The subscription connected, but n8n Werk couldn't find it again. Check Settings → Models.",
           );
         }
 
@@ -541,7 +541,7 @@ export function useModelConnect({
 
       if (!credential) {
         throw new Error(
-          "The key was saved, but n8n Loop couldn't find it again. Check Settings → Models.",
+          "The key was saved, but n8n Werk couldn't find it again. Check Settings → Models.",
         );
       }
 

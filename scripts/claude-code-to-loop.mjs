@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Convert Claude Code session files (`~/.claude/projects/<bucket>/<id>.jsonl`)
- * into `.loopthread` bundles that can be imported directly into n8n Loop via
+ * into `.loopthread` bundles that can be imported directly into n8n Werk via
  * "Import thread…" (Command Palette or Sidebar project menu).
  *
  * Zero external dependencies - runs with Node.js >= 18.
@@ -709,7 +709,7 @@ function slugify(text, fallback) {
 // ---------------------------------------------------------------------------
 
 function printUsage() {
-  console.log(`Convert Claude Code sessions into n8n Loop .loopthread bundles.
+  console.log(`Convert Claude Code sessions into n8n Werk .loopthread bundles.
 
 Usage:
   node scripts/claude-code-to-loop.mjs --list [--project <dir>]
@@ -727,7 +727,7 @@ Options:
   --claude-dir <dir>         Override ~/.claude/projects directory
   -h, --help                 Show this help
 
-Then open n8n Loop and run "Import thread…" (Command Palette or Sidebar project menu).`);
+Then open n8n Werk and run "Import thread…" (Command Palette or Sidebar project menu).`);
 }
 
 function parseArgs(argv) {

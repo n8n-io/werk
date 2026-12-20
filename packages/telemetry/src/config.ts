@@ -1,7 +1,7 @@
 import type {TelemetryEnvironment} from './events.ts';
 
 /**
- * Public write-only PostHog project ingestion key for n8n Loop (EU Cloud, project 393382).
+ * Public write-only PostHog project ingestion key for n8n Werk (EU Cloud, project 393382).
  * Override via POSTHOG_API_KEY / VITE_POSTHOG_KEY if pointing at a different project.
  */
 export const DEFAULT_POSTHOG_KEY =

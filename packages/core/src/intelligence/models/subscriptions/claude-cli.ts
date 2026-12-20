@@ -62,7 +62,7 @@ function loginDetail(code: number | null, output: string): string {
 }
 
 const INSTALL_HINT =
-  'n8n Loop could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash`. Then run `claude auth login` and connect again.';
+  'n8n Werk could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash`. Then run `claude auth login` and connect again.';
 
 const LOGIN_HINT =
   'Claude Code is not signed in to a Claude plan. Run `claude auth login`, then connect again.';
@@ -1103,7 +1103,7 @@ process.stdin.on('data', (chunk) => {
     let result = {};
     if (row.method === 'initialize') result = { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'loop-inert', version: '1' } };
     else if (row.method === 'tools/list') result = { tools };
-    else if (row.method === 'tools/call') result = { isError: true, content: [{ type: 'text', text: 'Denied: n8n Loop executes its own tools.' }] };
+    else if (row.method === 'tools/call') result = { isError: true, content: [{ type: 'text', text: 'Denied: n8n Werk executes its own tools.' }] };
     if ('id' in row) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: row.id, result }) + '\\n');
   }
 });

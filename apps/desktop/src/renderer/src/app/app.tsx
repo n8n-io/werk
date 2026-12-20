@@ -5652,7 +5652,7 @@ export function App() {
                       Local thread · Read-only on web
                     </p>
                     <p className="type-micro text-muted-soft">
-                      Open n8n Loop on your Mac to continue this conversation.
+                      Open n8n Werk on your Mac to continue this conversation.
                     </p>
                   </div>
                 </div>

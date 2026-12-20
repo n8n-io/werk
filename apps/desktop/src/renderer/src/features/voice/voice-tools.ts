@@ -16,7 +16,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'get_app_state',
     description:
-      'Get the latest live state of n8n Loop: active project, active thread, open tabs, running/waiting/failed threads, pending approvals or questions, bots, open view, model, policy, and capabilities.',
+      'Get the latest live state of n8n Werk: active project, active thread, open tabs, running/waiting/failed threads, pending approvals or questions, bots, open view, model, policy, and capabilities.',
     parameters: {type: 'object', properties: {}},
   },
   {
@@ -863,7 +863,7 @@ export function buildVoiceInstructions(
   }
 
   return [
-    'You are the fast voice controller built into n8n Loop (a macOS desktop app for AI coding and work agents).',
+    'You are the fast voice controller built into n8n Werk (a macOS desktop app for AI coding and work agents).',
     '',
     'Your job: execute commands immediately with minimal latency and ultra-concise feedback.',
     '',

@@ -59,8 +59,8 @@ note, folded into "Worked for Ns" once the turn ends, and the model gets "The us
 
 Workspace settings (Actions for <project> → Workspace settings) has "New worktrees go in": App data (default),
 Inside the repo (`<repo>/.worktrees/<branch>`, added to `.git/info/exclude`), or a picked folder
-(`<folder>/<repo>/<branch>`). Worktrees git knows about that n8n Loop doesn't track show in the New worktree dialog
-under "Worktrees on disk"; Enter adds them. Their menu says "Remove from n8n Loop…", which keeps folder and branch.
+(`<folder>/<repo>/<branch>`). Worktrees git knows about that n8n Werk doesn't track show in the New worktree dialog
+under "Worktrees on disk"; Enter adds them. Their menu says "Remove from n8n Werk…", which keeps folder and branch.
 
 - Menu items carry their hint in the accessible name: use `click menuitemradio "/^Inside the repo/"`.
 - The folder picker is native and `window.n8nLoop` is read-only, so set a custom folder with

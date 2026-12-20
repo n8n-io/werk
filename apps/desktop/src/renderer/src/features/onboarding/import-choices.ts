@@ -48,7 +48,7 @@ export function allChosen(scan: ImportScan): ImportChoices {
   };
 }
 
-/** A kind's items found in at least one of the chosen apps: the new ones, then the ones n8n Loop already has. */
+/** A kind's items found in at least one of the chosen apps: the new ones, then the ones n8n Werk already has. */
 export function shownItems(
   scan: ImportScan,
   kind: ImportKind,
@@ -59,12 +59,12 @@ export function shownItems(
   return [...newItems(items), ...items.filter(item => item.existing)];
 }
 
-/** The items that can be imported: what n8n Loop already has is shown, never brought over again. */
+/** The items that can be imported: what n8n Werk already has is shown, never brought over again. */
 export function newItems(items: readonly ImportItem[]): ImportItem[] {
   return items.filter(item => !item.existing);
 }
 
-/** Whether a scan found anything n8n Loop doesn't have yet. */
+/** Whether a scan found anything n8n Werk doesn't have yet. */
 export function hasNewItems(scan: ImportScan): boolean {
   return IMPORT_KINDS.some(k => newItems(scan[k.id]).length > 0);
 }
@@ -122,13 +122,13 @@ export function namesPreview(names: readonly string[], show = 3): string {
     : shown;
 }
 
-/** A kind's line under its title: the chosen names, and how many more n8n Loop already has. */
+/** A kind's line under its title: the chosen names, and how many more n8n Werk already has. */
 export function kindPreview(
   chosen: readonly string[],
   fresh: number,
   existing: number,
 ): string {
-  if (fresh === 0) return 'Already in n8n Loop';
+  if (fresh === 0) return 'Already in n8n Werk';
   const names = namesPreview(chosen);
 
   return existing > 0 ? `${names} · ${existing} already added` : names;

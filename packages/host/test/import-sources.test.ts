@@ -167,7 +167,7 @@ test('findSetups lists what each agent has, once, without what is not a project'
     ['claude-code', 'codex', 'cursor', 'opencode'],
   );
 
-  // One entry per name, from the first agent that has it; names n8n Loop can't use are rewritten. A server n8n Loop
+  // One entry per name, from the first agent that has it; names n8n Werk can't use are rewritten. A server n8n Werk
   // has under the same name, whatever its case, is listed as existing.
   assert.deepEqual(
     found.servers.map(s => [s.name, s.from, s.existing]),

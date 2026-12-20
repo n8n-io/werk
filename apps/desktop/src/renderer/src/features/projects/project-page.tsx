@@ -315,7 +315,7 @@ export function ProjectPage({
             title="New workspace"
             description={
               onLaptop
-                ? 'n8n Loop reads and changes files only inside the folders you add.'
+                ? 'n8n Werk reads and changes files only inside the folders you add.'
                 : 'Each thread clones these repositories into its own cloud sandbox.'
             }
           />
@@ -444,7 +444,7 @@ export function ProjectPage({
                 </SettingsGroupTitle>
                 <SettingsGroupHint>
                   {onLaptop
-                    ? 'n8n Loop reads and changes files only inside these. Commands run in the first one.'
+                    ? 'n8n Werk reads and changes files only inside these. Commands run in the first one.'
                     : 'Each thread clones these into its own cloud sandbox.'}
                 </SettingsGroupHint>
               </div>
@@ -518,7 +518,7 @@ export function ProjectPage({
                         . Existing worktrees don't move.
                       </>
                     ) : (
-                      "Where n8n Loop makes new worktrees. Existing ones don't move."
+                      "Where n8n Werk makes new worktrees. Existing ones don't move."
                     )
                   }
                 >

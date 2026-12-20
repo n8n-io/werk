@@ -55,9 +55,9 @@ export type SnapshotResult =
   | {status: 'skipped'; reason: string};
 
 const IDENTITY = {
-  GIT_AUTHOR_NAME: 'n8n Loop',
+  GIT_AUTHOR_NAME: 'n8n Werk',
   GIT_AUTHOR_EMAIL: 'snapshots@n8n-loop.invalid',
-  GIT_COMMITTER_NAME: 'n8n Loop',
+  GIT_COMMITTER_NAME: 'n8n Werk',
   GIT_COMMITTER_EMAIL: 'snapshots@n8n-loop.invalid',
 };
 
@@ -155,7 +155,7 @@ export async function snapshotThread({
         '-p',
         base,
         '-m',
-        `n8n Loop snapshot of thread ${threadId}`,
+        `n8n Werk snapshot of thread ${threadId}`,
       ],
       IDENTITY,
     );

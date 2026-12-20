@@ -279,7 +279,7 @@ export function ModsTab({
     setNewModOpen(false);
     setNewModPrompt('');
     onAskLoop(
-      `Create a new n8n Loop mod in ${dir}/<mod-id>/ with a mod.json manifest and host.ts entrypoint, then tell me to refresh Settings → Mods. What I want it to do: ${clean}`,
+      `Create a new n8n Werk mod in ${dir}/<mod-id>/ with a mod.json manifest and host.ts entrypoint, then tell me to refresh Settings → Mods. What I want it to do: ${clean}`,
     );
   }
 
@@ -371,7 +371,7 @@ export function ModsTab({
                 variant="secondary"
                 onClick={() =>
                   onAskLoop(
-                    `My n8n Loop mod "${mod.name}" (${mod.id}) stopped working with this error: ${mod.error ?? 'unknown error'}. Please inspect it and fix it.`,
+                    `My n8n Werk mod "${mod.name}" (${mod.id}) stopped working with this error: ${mod.error ?? 'unknown error'}. Please inspect it and fix it.`,
                   )
                 }
               >

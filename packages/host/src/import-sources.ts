@@ -16,12 +16,12 @@ import {parse as parseToml} from 'smol-toml';
 import {parseJsonc} from './jsonc';
 import {findSecrets} from './secret-scan';
 
-/** An MCP server another agent has, in n8n Loop's own config shape. Secrets are still inline. */
+/** An MCP server another agent has, in n8n Werk's own config shape. Secrets are still inline. */
 export interface FoundServer {
   name: string;
   config: McpServerConfig;
   from: ImportAppId[];
-  /** n8n Loop has a server of this name already. */
+  /** n8n Werk has a server of this name already. */
   existing: boolean;
 }
 
@@ -49,7 +49,7 @@ export interface FoundSetup {
   skills: FoundSkill[];
 }
 
-/** What n8n Loop already has, so a scan can tell what is new. */
+/** What n8n Werk already has, so a scan can tell what is new. */
 export interface Existing {
   /** MCP server names. */
   servers: readonly string[];
@@ -126,7 +126,7 @@ const list = (v: unknown): string[] | undefined =>
 const text = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v : undefined;
 
-/** One server entry in n8n Loop's shape, or undefined when it isn't a usable server. */
+/** One server entry in n8n Werk's shape, or undefined when it isn't a usable server. */
 function toConfig(
   entry: unknown,
   dialect: Dialect,
@@ -180,7 +180,7 @@ function toConfig(
     };
   }
 
-  // The other agents' ways of reading the environment and the home folder, in n8n Loop's `${NAME}` form.
+  // The other agents' ways of reading the environment and the home folder, in n8n Werk's `${NAME}` form.
   const translated = JSON.parse(
     JSON.stringify(draft, (_, v) =>
       typeof v === 'string'
@@ -197,7 +197,7 @@ function toConfig(
   return parsed.success ? parsed.data : undefined;
 }
 
-/** A name n8n Loop accepts for a server, as close to the original as it allows; undefined when nothing is left. */
+/** A name n8n Werk accepts for a server, as close to the original as it allows; undefined when nothing is left. */
 function serverName(name: string): string | undefined {
   const clean = name
     .trim()
@@ -539,7 +539,7 @@ const byName = (a: {name: string}, b: {name: string}) =>
   a.name.localeCompare(b.name, undefined, {sensitivity: 'base'});
 
 /**
- * What Claude Code, Codex, Cursor and opencode have set up under `home`, with what n8n Loop already has marked
+ * What Claude Code, Codex, Cursor and opencode have set up under `home`, with what n8n Werk already has marked
  * `existing`. It only reads. Something several agents have is listed once, with the config of the first that has it.
  */
 export function findSetups(

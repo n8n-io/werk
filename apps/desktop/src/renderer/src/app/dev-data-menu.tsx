@@ -22,7 +22,7 @@ const APPEARANCES: {id: Appearance; label: string}[] = [
 ];
 
 const BRANDINGS: {id: Branding; label: string}[] = [
-  {id: 'default', label: 'Default (n8n Loop)'},
+  {id: 'default', label: 'Default (n8n Werk)'},
   {id: 'share', label: 'Share (Roku)'},
 ];
 

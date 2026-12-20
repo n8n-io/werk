@@ -843,7 +843,7 @@ test('a session resumes from saved history and tells the model a cut-off call wa
   assert.match(prompt, /Hi!/);
   assert.match(
     prompt,
-    /Interrupted: n8n Loop stopped while this call was running/,
+    /Interrupted: n8n Werk stopped while this call was running/,
   );
 
   assert.equal(

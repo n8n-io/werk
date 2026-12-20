@@ -1,6 +1,6 @@
 ---
 name: mod-author
-description: Build, edit, reload, and debug n8n Loop mods (custom sidebar panels, icon-rail pages, status pills, thread badges/menus, Cmd+K commands, bot integrations, and automations). Use whenever the user asks to create, customize, or fix a Loop mod or custom UI panel/sidebar.
+description: Build, edit, reload, and debug n8n Werk mods (custom sidebar panels, icon-rail pages, status pills, thread badges/menus, Cmd+K commands, bot integrations, and automations). Use whenever the user asks to create, customize, or fix a Loop mod or custom UI panel/sidebar.
 ---
 
 A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoint (plus optional HTML files for custom UI). No build step or `package.json` is needed — Loop strips TypeScript types and loads `host.ts` directly on Node.

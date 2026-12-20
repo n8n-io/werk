@@ -215,7 +215,7 @@ export class AppContext {
     this.bots.onTrigger(event),
   );
 
-  /** n8n Loop's own happenings, fed as they happen, for bots' triggers. */
+  /** n8n Werk's own happenings, fed as they happen, for bots' triggers. */
   readonly loopEvents: LoopTriggerSource;
   /** Watches local project git repositories for new commits when any bot has a `git.committed` trigger. */
   readonly commitWatch: GitCommitWatcher;

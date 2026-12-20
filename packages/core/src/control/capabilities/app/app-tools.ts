@@ -13,10 +13,10 @@ import {type SettingsAppToolOptions, settingsAppTool} from './settings-tool.ts';
 import {type ThreadStarterHost, threadAppTool} from './thread-tool.ts';
 import {type WorktreeHost, worktreeAppTool} from './worktree-tool.ts';
 
-/** The namespace of the tool catalog holding n8n Loop's own deferred tools. */
+/** The namespace of the tool catalog holding n8n Werk's own deferred tools. */
 const LOOP_NAMESPACE = 'loop';
 
-/** The domains of n8n Loop's setup a host lets the agent manage, each with what its tool needs. */
+/** The domains of n8n Werk's setup a host lets the agent manage, each with what its tool needs. */
 export interface AppToolsOptions {
   /** The tool that manages MCP servers, e.g. `mcpAppTool` from @n8n-loop/mcp. Core doesn't know MCP itself. */
   mcp?: Tool;
@@ -35,7 +35,7 @@ export interface AppToolsOptions {
   bots?: Tool;
   /** Sending threads to and moving threads along a workspace's board; provided by the host. */
   board?: Tool;
-  /** Inspecting, reloading on demand, toggling, and testing n8n Loop mods; provided by the host. */
+  /** Inspecting, reloading on demand, toggling, and testing n8n Werk mods; provided by the host. */
   mods?: Tool;
   /** A bot's conversation: the threads it starts are its tasks, which report back to it. */
   threadsReportBack?: boolean;
@@ -44,7 +44,7 @@ export interface AppToolsOptions {
 }
 
 /**
- * The tools that let the agent manage n8n Loop itself, and what the system prompt says about them. All of them live in
+ * The tools that let the agent manage n8n Werk itself, and what the system prompt says about them. All of them live in
  * the tool catalog's `loop` namespace so their schemas are only loaded when the agent needs to change app setup.
  */
 export function appTools(opts: AppToolsOptions): ToolProvider {
@@ -98,7 +98,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     : '';
 
   const bots = opts.bots
-    ? `\n\nTo inspect, create, or update n8n Loop bots (including their job, schedules, and triggers), use ${APP_TOOLS.bot} (in the ${LOOP_NAMESPACE} namespace): changes are shown to the user on a card they approve. Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or schedule for this thread's work goes on the thread${opts.threads ? ` with ${APP_TOOLS.thread}` : ''}.`
+    ? `\n\nTo inspect, create, or update n8n Werk bots (including their job, schedules, and triggers), use ${APP_TOOLS.bot} (in the ${LOOP_NAMESPACE} namespace): changes are shown to the user on a card they approve. Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or schedule for this thread's work goes on the thread${opts.threads ? ` with ${APP_TOOLS.thread}` : ''}.`
     : '';
 
   const board = opts.board
@@ -106,13 +106,13 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
+  const body = `You run inside n8n Werk. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
 
   const summaryParts = [
     ...(opts.mcp ? ['connecting and managing MCP servers'] : []),
     ...(opts.settings
       ? [
-          "n8n Loop's settings: this thread's model, reasoning effort, approval policy, internet access, context limit, subagent model/effort, enabled models and API keys",
+          "n8n Werk's settings: this thread's model, reasoning effort, approval policy, internet access, context limit, subagent model/effort, enabled models and API keys",
         ]
       : []),
     ...(opts.worktree ? ['moving this thread into a git worktree'] : []),
@@ -142,7 +142,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   return {
     tools: {},
     deferred: [namespace],
-    sections: [{slot: 'app', title: "n8n Loop's own setup", body}],
+    sections: [{slot: 'app', title: "n8n Werk's own setup", body}],
     ...(opts.project && {notes: [otherPlaceNotes(opts.project)]}),
   };
 }

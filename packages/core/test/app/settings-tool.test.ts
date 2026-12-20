@@ -382,12 +382,12 @@ test("reads run without asking and show the thread's model, the policy and the k
   const [system, first] = model.doStreamCalls[0]?.prompt ?? [];
   assert.match(
     JSON.stringify(system),
-    /n8n Loop's own setup.*loop_settings \(in the tool catalog's loop namespace\)/,
+    /n8n Werk's own setup.*loop_settings \(in the tool catalog's loop namespace\)/,
   );
 
   assert.match(
     JSON.stringify(first),
-    /# Tool catalog\\n- loop \(n8n Loop's settings: .*\): loop_settings/,
+    /# Tool catalog\\n- loop \(n8n Werk's settings: .*\): loop_settings/,
   );
 
   assert.ok(

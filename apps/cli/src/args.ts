@@ -91,7 +91,7 @@ export const HELP_TEXT = `Usage: loop [options]                 Chat in this fol
        loop -p "<prompt>" [options]    One run, then exit with its result
        loop <command> [options]
 
-n8n Loop in the terminal: the app's host, threads, settings and account.
+n8n Werk in the terminal: the app's host, threads, settings and account.
 
 Commands:
   threads [--all]             Recent threads in this folder's project (every project with --all)
@@ -104,7 +104,7 @@ Commands:
   settings                    Show settings
   settings set <key> <value>  Change one: model, effort, policy, context-limit, or
                               any other setting by its name (value as JSON)
-  login [--server <url>]      Sign in to your n8n Loop account
+  login [--server <url>]      Sign in to your n8n Werk account
   login <claude|chatgpt>      Connect a Claude or ChatGPT subscription
   logout                      Sign out
 

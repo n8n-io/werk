@@ -178,7 +178,7 @@ test('approved unfollow without a match reports an error, not a success summary'
   assert.match(result.summary, /No matching follow/);
 });
 
-test('reads run without asking, and the prompt tells the agent to manage n8n Loop through the tool', async () => {
+test('reads run without asking, and the prompt tells the agent to manage n8n Werk through the tool', async () => {
   const {session, events, model} = setup(
     [call({action: 'list'}), done()],
     () => ({decision: 'reject'}),
@@ -189,7 +189,7 @@ test('reads run without asking, and the prompt tells the agent to manage n8n Loo
   assert.match(finished(events)[0]?.output ?? '', /No MCP servers/);
   assert.match(
     JSON.stringify(model.doStreamCalls[0]?.prompt),
-    /n8n Loop's own setup.*loop_mcp.*loop namespace/,
+    /n8n Werk's own setup.*loop_mcp.*loop namespace/,
   );
 
   // `loop_mcp` lives in the deferred `loop` namespace, not in the direct tool set.

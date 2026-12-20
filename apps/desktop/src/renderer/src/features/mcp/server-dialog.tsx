@@ -383,7 +383,7 @@ export function ServerDialog({
                 <Alert>
                   <CircleAlertIcon />
                   <AlertDescription>
-                    This comes from the public MCP registry and n8n Loop hasn't
+                    This comes from the public MCP registry and n8n Werk hasn't
                     checked it. Add it only if you trust who published it.
                   </AlertDescription>
                 </Alert>
@@ -417,7 +417,7 @@ export function ServerDialog({
                   {unsaved.length === 1
                     ? 'an environment variable'
                     : 'environment variables'}{' '}
-                  for n8n Loop first.
+                  for n8n Werk first.
                 </p>
               )}
               {nameUpFront && nameField}

@@ -72,7 +72,7 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
               <Logo size={22} animated />
             </div>
             <h1 className="mt-4 text-[21px] font-semibold tracking-[-0.025em] text-ink">
-              n8n Loop
+              n8n Werk
             </h1>
             <p className="mt-1 text-[13px] leading-relaxed text-muted-soft">
               Your daily workspace for agentic work

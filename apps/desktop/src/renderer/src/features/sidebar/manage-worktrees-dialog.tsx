@@ -116,7 +116,7 @@ function StatusBadges({item}: {item: InLoopItem}): ReactNode {
 }
 
 /**
- * Manages worktrees both outside n8n Loop (found on disk) and tracked in n8n Loop, in the command palette's look:
+ * Manages worktrees both outside n8n Werk (found on disk) and tracked in n8n Werk, in the command palette's look:
  * Space selects rows in the search field. ⌘A selects all results. Enter adds
  * selected outside worktrees or opens the highlighted in-Loop worktree.
  */
@@ -333,7 +333,7 @@ export function ManageWorktreesDialog({
           ? adoptedItems[0]!.label
           : `${adoptedItems.length} worktrees`;
 
-      message = `Remove ${what} from n8n Loop?\n${threadNote}Folders and branches stay on disk.`;
+      message = `Remove ${what} from n8n Werk?\n${threadNote}Folders and branches stay on disk.`;
     } else if (adoptedItems.length === 0) {
       const what =
         ownedItems.length === 1
@@ -342,7 +342,7 @@ export function ManageWorktreesDialog({
 
       message = `Delete ${what}${placement === 'cloud' ? ' from Cloud' : ''}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`;
     } else {
-      message = `Remove ${adoptedItems.length} external ${adoptedItems.length === 1 ? 'worktree' : 'worktrees'} from n8n Loop and delete ${ownedItems.length} Loop ${ownedItems.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}External folders stay on disk; Loop folders and merged branches are deleted.`;
+      message = `Remove ${adoptedItems.length} external ${adoptedItems.length === 1 ? 'worktree' : 'worktrees'} from n8n Werk and delete ${ownedItems.length} Loop ${ownedItems.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}External folders stay on disk; Loop folders and merged branches are deleted.`;
     }
 
     if (!confirm(message)) return;
@@ -456,7 +456,7 @@ export function ManageWorktreesDialog({
         <div className="flex items-center justify-between px-3.5 pt-2 text-[11.5px] text-muted-soft">
           <span>
             {tab === 'outside'
-              ? 'Worktrees of this repo created outside n8n Loop'
+              ? 'Worktrees of this repo created outside n8n Werk'
               : placement === 'cloud'
                 ? 'Cloud worktrees in this workspace'
                 : 'Worktrees in this workspace'}
@@ -498,10 +498,10 @@ export function ManageWorktreesDialog({
               {tab === 'outside'
                 ? outside.length
                   ? 'No matching external worktrees'
-                  : 'No worktrees found outside n8n Loop'
+                  : 'No worktrees found outside n8n Werk'
                 : inLoop.length
                   ? 'No matching worktrees in Loop'
-                  : 'No worktrees tracked in n8n Loop yet'}
+                  : 'No worktrees tracked in n8n Werk yet'}
             </CommandNote>
           )}
           {rows.map((item, i) => {

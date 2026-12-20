@@ -2,7 +2,7 @@
   "name": "@n8n-loop/desktop",
   "version": "0.1.89",
   "private": true,
-  "description": "n8n Loop, a coding agent for your repositories",
+  "description": "n8n Werk, a coding agent for your repositories",
   "author": "Riqwan",
   "main": "./out/main/index.js",
   "scripts": {

@@ -27,7 +27,7 @@ export function useSettings(): AppSettings | null {
   return settings;
 }
 
-/** The providers n8n Loop can save a key for. */
+/** The providers n8n Werk can save a key for. */
 export function useProviders(): ProviderSummary[] {
   const [providers, setProviders] =
     useState<ProviderSummary[]>(cachedProviders);

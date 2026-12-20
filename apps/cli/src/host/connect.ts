@@ -183,7 +183,7 @@ export async function connectHost({
 
       if (Date.now() >= until)
         throw new Error(
-          `n8n Loop (process ${lock.heldBy}) is using ${dataDir} but doesn't answer on host.sock. Update the app, or quit it and run loop again.`,
+          `n8n Werk (process ${lock.heldBy}) is using ${dataDir} but doesn't answer on host.sock. Update the app, or quit it and run loop again.`,
         );
     }
 

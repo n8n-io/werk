@@ -1004,7 +1004,7 @@ export function BotEditPage({
 
         <SettingsSection
           title="On its own"
-          hint="Routines message the bot on a schedule, and it answers in its conversation. Runs need n8n Loop open."
+          hint="Routines message the bot on a schedule, and it answers in its conversation. Runs need n8n Werk open."
         >
           <SettingsCard>
             {d.routines.length === 0 && (
@@ -1058,7 +1058,7 @@ export function BotEditPage({
 
         <SettingsSection
           title="When something happens"
-          hint="Triggers message the bot when something happens in n8n Loop, with what happened, and it answers in its conversation. Its own conversation never triggers it."
+          hint="Triggers message the bot when something happens in n8n Werk, with what happened, and it answers in its conversation. Its own conversation never triggers it."
         >
           <SettingsCard>
             {d.triggers.length === 0 && (

@@ -343,7 +343,7 @@ test('hasConflicts is false when the pull request can merge', () => {
   assert.equal(hasConflicts({mergeable: null}), false);
 });
 
-test('appendPrFooter appends the n8n Loop footer once and omits the rule on empty bodies', () => {
+test('appendPrFooter appends the n8n Werk footer once and omits the rule on empty bodies', () => {
   assert.equal(appendPrFooter('Summary'), `Summary\n\n---\n${PR_FOOTER}`);
   assert.equal(appendPrFooter('Summary\n\n'), `Summary\n\n---\n${PR_FOOTER}`);
   assert.equal(appendPrFooter(''), PR_FOOTER);

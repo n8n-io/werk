@@ -395,7 +395,7 @@ export const invokes = {
   ),
   pickFolders: returns<string[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
-  /** Opens the Personal project on ~/n8n Loop/Personal, creating the folder and the project when they don't exist. */
+  /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
   deleteProject: returns()(z.tuple([Id])),
@@ -805,12 +805,12 @@ export const invokes = {
   ),
   /** Worktrees on this computer git knows for the project's repository but the sidebar doesn't have. */
   listOutsideWorktrees: returns<OutsideWorktree[]>()(z.tuple([Id])),
-  /** Adds worktrees made outside n8n Loop to the sidebar as they are, by folder; nothing opens. */
+  /** Adds worktrees made outside n8n Werk to the sidebar as they are, by folder; nothing opens. */
   importWorktrees: returns<WorktreeResult>()(
     z.tuple([Id, z.array(z.string().min(1).max(4096)).min(1).max(500)]),
   ),
   /**
-   * Deletes worktrees made outside n8n Loop from disk, by folder; only ones `listOutsideWorktrees` has. One with
+   * Deletes worktrees made outside n8n Werk from disk, by folder; only ones `listOutsideWorktrees` has. One with
    * uncommitted changes is kept, and so is its branch unless it's merged.
    */
   deleteOutsideWorktrees: returns<WorktreeResult>()(
@@ -942,7 +942,7 @@ export const invokes = {
   /** Shows the themes folder in Finder, making it with an example theme the first time. */
   openThemes: returns()(none),
   /**
-   * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Loop doesn't
+   * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Werk doesn't
    * have yet: MCP servers, project folders and skills. Reads their files; changes nothing.
    */
   scanImports: returns<ImportScan>()(none),

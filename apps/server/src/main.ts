@@ -39,7 +39,7 @@ const config = readConfig();
 const server = await createCloudServer(config, {telemetry});
 
 server.http.listen(config.port, config.host, () => {
-  console.log(`n8n Loop cloud host on http://${config.host}:${config.port}`);
+  console.log(`n8n Werk cloud host on http://${config.host}:${config.port}`);
   console.log(`Data in ${config.dataDir}`);
 
   if (server.accounts) {

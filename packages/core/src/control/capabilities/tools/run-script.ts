@@ -1135,7 +1135,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
           throw new Error(
             lost
-              ? `${id} (\`${lost.command}\`) ended when n8n Loop closed.${lost.logFile ? ` What it printed is in ${lost.logFile}.` : ''}`
+              ? `${id} (\`${lost.command}\`) ended when n8n Werk closed.${lost.logFile ? ` What it printed is in ${lost.logFile}.` : ''}`
               : `Unknown job "${id}"`,
           );
         };

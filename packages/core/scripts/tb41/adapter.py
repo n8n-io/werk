@@ -184,7 +184,7 @@ class LoopAgent(BaseAgent):
 
 
 class LoopCliAgent(BaseAgent):
-    """In-container n8n Loop CLI agent talking to a host-side metered Vertex proxy."""
+    """In-container n8n Werk CLI agent talking to a host-side metered Vertex proxy."""
 
     @staticmethod
     def name() -> str:

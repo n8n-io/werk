@@ -67,7 +67,7 @@ import {APP_ICON, MainWindow} from './window';
 
 mark('main-loaded');
 
-// The data folder is "n8n Loop"; the one from when the app was called Rokura moves there once, so threads and
+// The data folder is "n8n Werk"; the one from when the app was called Rokura moves there once, so threads and
 // settings carry over. If the move fails (say the folder is in use), the old folder keeps being used.
 // An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins, so a test copy never touches real data.
 /** The old folder, when it's still there next to the new one: it was never moved, so the host takes in its memory. */
@@ -440,7 +440,7 @@ async function holdDataFolder(): Promise<boolean> {
 
   dialog.showMessageBoxSync({
     type: 'warning',
-    message: 'n8n Loop is already open.',
+    message: 'n8n Werk is already open.',
     detail: `Another copy of the app (process ${got.heldBy}) is using ${dir}. Quit it first, or use that one.`,
   });
 
@@ -469,9 +469,9 @@ function ensureInApplicationsFolder(): boolean {
     buttons: ['Move to Applications', 'Keep here'],
     defaultId: 0,
     cancelId: 1,
-    message: 'Move n8n Loop to Applications?',
+    message: 'Move n8n Werk to Applications?',
     detail:
-      'Running n8n Loop from Applications enables automatic updates and avoids macOS permission prompts.',
+      'Running n8n Werk from Applications enables automatic updates and avoids macOS permission prompts.',
   });
 
   if (choice === 0) {

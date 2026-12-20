@@ -197,7 +197,7 @@ const Input = z.object({
     .max(20)
     .optional()
     .describe(
-      'update: the full list, replacing the current one (keep the ids of triggers that stay). create: what it does when something happens in n8n Loop, e.g. a thread failing',
+      'update: the full list, replacing the current one (keep the ids of triggers that stay). create: what it does when something happens in n8n Werk, e.g. a thread failing',
     ),
   canCreateBots: z
     .boolean()
@@ -795,8 +795,8 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       loop_bots: appTool({
         domain: 'bot',
         description: isBot
-          ? 'See and change your own settings as a bot (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Loop, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9" or once at a specific time / in N minutes) or a trigger ("whenever a thread fails"), or to set up a bot for an ongoing job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.'
-          : 'Inspect, create, or update n8n Loop bots (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Loop, apps and how far they may go in them, policy, folders, model, face). Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or a schedule for the work in this thread ("remind me to come back to this", "check this again tomorrow") goes on the thread with loop_threads action schedule, not on a new bot. Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
+          ? 'See and change your own settings as a bot (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Werk, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9" or once at a specific time / in N minutes) or a trigger ("whenever a thread fails"), or to set up a bot for an ongoing job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.'
+          : 'Inspect, create, or update n8n Werk bots (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Werk, apps and how far they may go in them, policy, folders, model, face). Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or a schedule for the work in this thread ("remind me to come back to this", "check this again tomorrow") goes on the thread with loop_threads action schedule, not on a new bot. Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
         schema: deps.boardEnabled
           ? Input.extend({
               triggers: z
@@ -804,7 +804,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
                 .max(20)
                 .optional()
                 .describe(
-                  'update: the full list, replacing the current one (keep the ids of triggers that stay). create: what it does when something happens in n8n Loop, e.g. a thread failing',
+                  'update: the full list, replacing the current one (keep the ids of triggers that stay). create: what it does when something happens in n8n Werk, e.g. a thread failing',
                 ),
             })
           : Input,

@@ -277,8 +277,8 @@ export function ProviderPage({
         title="Connection"
         hint={
           isSubscriptionCredential(c)
-            ? `The subscription connection n8n Loop uses to reach ${c.name}.`
-            : `The key and endpoint n8n Loop uses to reach ${c.name}.`
+            ? `The subscription connection n8n Werk uses to reach ${c.name}.`
+            : `The key and endpoint n8n Werk uses to reach ${c.name}.`
         }
       >
         <SettingsCard>

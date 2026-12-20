@@ -716,7 +716,7 @@ export class ThreadRegistry {
     const ownRules = () => this.deps.ownRules?.(meta.projectId, threadId);
     const middleware = this.deps.middleware?.(meta.projectId, threadId);
 
-    // The model, policy, limits, memory and tools every n8n Loop agent runs with, the same as the CLI's.
+    // The model, policy, limits, memory and tools every n8n Werk agent runs with, the same as the CLI's.
     const harness = harnessSessionOptions({
       model: {
         model,

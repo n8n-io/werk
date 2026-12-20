@@ -226,13 +226,13 @@ export function parsePrComments(json: string): PrComment[] {
   }));
 }
 
-/** Subtle footer appended to GitHub pull request descriptions created from n8n Loop. */
+/** Subtle footer appended to GitHub pull request descriptions created from n8n Werk. */
 export const PR_FOOTER =
-  '<sub><img src="https://guidelines.n8n.design/downloads/logo/symbol/n8n-symbol-accent.svg" height="10" alt="n8n Loop" />&nbsp; Made with **n8n Loop**</sub>';
+  '<sub><img src="https://guidelines.n8n.design/downloads/logo/symbol/n8n-symbol-accent.svg" height="10" alt="n8n Werk" />&nbsp; Made with **n8n Werk**</sub>';
 
-/** Appends the n8n Loop footer to a PR description unless it is already present. */
+/** Appends the n8n Werk footer to a PR description unless it is already present. */
 export function appendPrFooter(body: string): string {
-  if (body.includes('Made with **n8n Loop**')) return body;
+  if (body.includes('Made with **n8n Werk**')) return body;
   const trimmed = body.trimEnd();
 
   return trimmed ? `${trimmed}\n\n---\n${PR_FOOTER}` : PR_FOOTER;

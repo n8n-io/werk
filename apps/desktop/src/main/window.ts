@@ -134,7 +134,7 @@ export class MainWindow {
       height: 820,
       minWidth: 800,
       minHeight: 480,
-      title: 'n8n Loop',
+      title: 'n8n Werk',
       // macOS gets a glass shell: native vibrancy behind a transparent page, with the floor tinted in CSS (base.css).
       // EXPERIMENT: glass shell off, to test whether the transparent window costs text its font smoothing.
       ...(process.platform === 'darwin' && process.env.LOOP_GLASS === '1'

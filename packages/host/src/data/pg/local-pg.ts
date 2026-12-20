@@ -381,7 +381,7 @@ export function assertSupportedCluster(pgDir: string): void {
   if (!version || version === EMBEDDED_PG_MAJOR) return;
 
   throw new Error(
-    `Your data at ${pgDir} is from an older n8n Loop (database version ${version}) that this version can't open. Install any n8n Loop from 0.1.56 to 0.1.78, open it once to upgrade your data, then update again.`,
+    `Your data at ${pgDir} is from an older n8n Werk (database version ${version}) that this version can't open. Install any n8n Werk from 0.1.56 to 0.1.78, open it once to upgrade your data, then update again.`,
   );
 }
 

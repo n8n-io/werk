@@ -74,7 +74,7 @@ export async function chat(
   } else {
     const project = await ensureProject(client, options.cwd);
     projectId = project.id;
-    write(`n8n Loop in ${project.name}. /help for help.\n`);
+    write(`n8n Werk in ${project.name}. /help for help.\n`);
   }
 
   let closed = false;

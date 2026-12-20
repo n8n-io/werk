@@ -90,7 +90,7 @@ function AppLogo({app}: {app: ImportAppId}) {
 
 /**
  * The last step of setup when other coding agents are on this computer: bring over their MCP servers, projects and
- * skills. Choose the apps, switch a kind off, or edit a kind's list item by item. What n8n Loop already has is listed
+ * skills. Choose the apps, switch a kind off, or edit a kind's list item by item. What n8n Werk already has is listed
  * as added and can't be chosen. Nothing in the other apps changes.
  */
 export function ImportStep({

@@ -172,7 +172,7 @@ const NEEDS: ActionNeeds<Input> = {
 
 const BUILT_IN_THEME = {id: 'n8n', name: 'n8n'};
 
-const DESCRIPTION = `Manages n8n Loop's settings, the app you run in, the way the user would on its settings page: the model this thread runs on, reasoning effort, the approval policy, internet access, context limit, subagent model/effort, enabled models, API keys and the app's theme. Use it whenever the user wants to check or change any of these; never edit n8n Loop's settings files yourself.
+const DESCRIPTION = `Manages n8n Werk's settings, the app you run in, the way the user would on its settings page: the model this thread runs on, reasoning effort, the approval policy, internet access, context limit, subagent model/effort, enabled models, API keys and the app's theme. Use it whenever the user wants to check or change any of these; never edit n8n Werk's settings files yourself.
 - show: the approval policy, this thread's model, internet access, context limit, subagent settings, the enabled models, the saved credentials (API keys and subscriptions) and the themes. catalog: models a provider offers. These run right away.
 - set_model, set_effort, set_approval_policy, set_network, set_context_limit, set_subagent_model, set_subagent_effort, add_model, remove_model, set_key, remove_key, set_theme: shown to the user as a card they approve or decline. You get the outcome once they answer.
 set_model switches this thread, and new threads, to an enabled model; a model from the catalog needs add_model first. add_model with model_id adds a custom model for an endpoint saved with set_key.

@@ -278,7 +278,7 @@ export function AgentTab({
             title="Approval policy"
             description={
               current?.detail ??
-              'Decide how much n8n Loop can do without asking.'
+              'Decide how much n8n Werk can do without asking.'
             }
           >
             <SettingsSelect

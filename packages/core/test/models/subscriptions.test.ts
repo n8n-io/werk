@@ -715,7 +715,7 @@ test('chatgptSignIn retries once with issued client_id on 400 invalid_grant and 
           'dynamic_agent_client',
         );
 
-        assert.equal(firstAuth.searchParams.get('agent_name_hint'), 'n8n Loop');
+        assert.equal(firstAuth.searchParams.get('agent_name_hint'), 'n8n Werk');
 
         const firstState = firstAuth.searchParams.get('state')!;
         const firstNonce = firstAuth.searchParams.get('nonce')!;

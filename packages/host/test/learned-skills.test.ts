@@ -100,8 +100,8 @@ test('learned skills are listed between global and project ones, and a repo skil
     .map(s => [s.name, s.location]);
 
   assert.deepEqual(learned, [
-    ['deploy', 'Learned by n8n Loop'],
-    ['release', 'Learned by n8n Loop'],
+    ['deploy', 'Learned by n8n Werk'],
+    ['release', 'Learned by n8n Werk'],
   ]);
 
   assert.deepEqual(view.problems, []);

@@ -24,7 +24,7 @@ export class DataInUseError extends Error {
  * Whether a packaged copy of the app is running. Matched on its helper processes, named after the product; the dev
  * build's are "Electron Helper". (macOS's pgrep doesn't list the app's own main process.)
  */
-export function stableAppRunning(product = 'n8n Loop'): boolean {
+export function stableAppRunning(product = 'n8n Werk'): boolean {
   if (process.platform === 'win32') return false;
 
   try {

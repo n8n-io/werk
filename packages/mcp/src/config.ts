@@ -20,7 +20,7 @@ import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
 let migrated = false;
 
 /**
- * Where n8n Loop keeps user-wide files, `~/.n8n-loop`. `N8N_LOOP_HOME` (or the older `ROKURA_HOME`) moves it, e.g.
+ * Where n8n Werk keeps user-wide files, `~/.n8n-loop`. `N8N_LOOP_HOME` (or the older `ROKURA_HOME`) moves it, e.g.
  * for tests. The folder from when the app was called Rokura, `~/.rokura`, moves there once.
  */
 export function loopHome(): string {

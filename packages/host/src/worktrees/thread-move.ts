@@ -276,7 +276,7 @@ export function threadWorktreeHost(
             if (!dest) continue;
             const sha = await m.g.stash(
               c.path,
-              `n8n Loop: brought to ${where}`,
+              `n8n Werk: brought to ${where}`,
             );
 
             if (!sha) continue;

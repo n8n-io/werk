@@ -106,7 +106,7 @@ function formatList(
 export function modAppTool(mods: ModManager): Tool {
   return toolFromDef({
     description:
-      'Inspect, reload on demand, enable/disable, and test n8n Loop mods. Call list to find the user mods folder path; call reload right after creating or editing a mod to hot-reload it and check for errors.',
+      'Inspect, reload on demand, enable/disable, and test n8n Werk mods. Call list to find the user mods folder path; call reload right after creating or editing a mod to hot-reload it and check for errors.',
     schema: ModToolInput,
     run: async (input: Input) => {
       try {

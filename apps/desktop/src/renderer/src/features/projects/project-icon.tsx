@@ -77,7 +77,7 @@ const COLOR_HEX: Record<ProjectColor, string> = {
   navy: '#34489a',
   purple: '#9b6ddb',
   pink: '#d6559b',
-  /** The soft pink of the n8n Loop icon tile. */
+  /** The soft pink of the n8n Werk icon tile. */
   blush: '#f2a0b4',
   brown: '#9a6a45',
   gray: '#8a8f98',

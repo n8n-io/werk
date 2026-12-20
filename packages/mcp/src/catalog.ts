@@ -57,10 +57,10 @@ const none = {auth: 'none' as const, secrets: []};
 
 /**
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
- * offers dynamic client registration (n8n Loop signs in as its own client), or that it signs in with a client from the
+ * offers dynamic client registration (n8n Werk signs in as its own client), or that it signs in with a client from the
  * n8n sign-in file (`client`). Vercel is left out: its server only accepts clients it approved. Checked October
  * 2026. GitHub's, Slack's and Google's servers have no dynamic client registration. Figma's remote server refuses to
- * register n8n Loop (403), so it's listed as the Figma desktop app's local server. Checked November 2026.
+ * register n8n Werk (403), so it's listed as the Figma desktop app's local server. Checked November 2026.
  */
 export const CURATED: readonly Curated[] = [
   {
@@ -113,7 +113,7 @@ export const CURATED: readonly Curated[] = [
     homepage: 'https://docs.slack.dev/ai/mcp-server/',
     site: 'slack.com',
     tags: ['chat', 'messages', 'channels'],
-    // Only Marketplace and internal Slack apps may use it, and it can't register n8n Loop as a client, so it signs
+    // Only Marketplace and internal Slack apps may use it, and it can't register n8n Werk as a client, so it signs
     // in with n8n's internal Slack app, from the n8n sign-in file.
     config: {url: 'https://mcp.slack.com/mcp'},
     ...oauth,

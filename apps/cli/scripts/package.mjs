@@ -41,7 +41,7 @@ writeFileSync(
       name: '@n8n-loop/cli',
       version,
       private: true,
-      description: 'n8n Loop in the terminal',
+      description: 'n8n Werk in the terminal',
       type: 'module',
       bin: {loop: 'dist/loop.mjs'},
       engines: {node: '>=24'},

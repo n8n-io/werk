@@ -300,7 +300,7 @@ function StartedRow({
     <span className="truncate text-ink">Needs approval</span>
   ) : state === 'stopped' ? (
     <span className="truncate text-warning-ink">
-      Interrupted when n8n Loop closed
+      Interrupted when n8n Werk closed
     </span>
   ) : null;
 
