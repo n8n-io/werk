@@ -221,3 +221,25 @@ test(
     assert.doesNotMatch(result.output, /unexpected-execution/);
   },
 );
+
+test(
+  'unavailable AppImage sandbox never falls back to the system or host',
+  linux,
+  async t => {
+    const {root, sandbox} = fixture(t);
+    const previous = process.env.LOOP_BWRAP;
+    process.env.LOOP_BWRAP = 'unavailable';
+
+    try {
+      await assert.rejects(
+        sandbox.exec('touch unexpected'),
+        /Linux sandbox could not start/,
+      );
+
+      assert.equal(existsSync(join(root, 'unexpected')), false);
+    } finally {
+      if (previous === undefined) delete process.env.LOOP_BWRAP;
+      else process.env.LOOP_BWRAP = previous;
+    }
+  },
+);

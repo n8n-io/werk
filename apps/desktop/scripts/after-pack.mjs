@@ -228,6 +228,33 @@ export default async function afterPack(context) {
       )
     : join(context.appOutDir, 'resources');
 
+  if (!mac) {
+    if (nodeArch !== 'x64') throw new Error('Bubblewrap requires Linux x64');
+    const dest = join(resources, 'bubblewrap');
+    // Pass only the recipe, never the working tree, to the build container.
+    const recipe = readFileSync(
+      new URL('./bubblewrap.Dockerfile', import.meta.url),
+    );
+
+    execFileSync(
+      'docker',
+      [
+        'build',
+        '--platform',
+        'linux/amd64',
+        '--output',
+        'type=local,dest=' + dest,
+        '-',
+      ],
+      {
+        input: recipe,
+        stdio: ['pipe', 'inherit', 'inherit'],
+      },
+    );
+
+    writeFileSync(join(dest, 'Dockerfile'), recipe);
+  }
+
   const unpackedModules = join(resources, 'app.asar.unpacked', 'node_modules');
 
   let chmodCount = preparePostgres(unpackedModules, mac, targetArch);

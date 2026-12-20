@@ -58,6 +58,37 @@ try {
   const script = readFileSync(launcher, 'utf8');
   assert.equal(script, readFileSync(join(desktop, 'scripts/AppRun'), 'utf8'));
   assert.doesNotMatch(script, /--no-sandbox/);
+  const bundle = join(root, 'resources/bubblewrap');
+  const bwrap = join(bundle, 'bwrap');
+  assert.equal(statSync(bwrap).mode & 0o7777, 0o755);
+  assert.equal(
+    execFileSync(bwrap, ['--version'], {encoding: 'utf8'}).trim(),
+    'bubblewrap 0.13.1',
+  );
+
+  assert.match(
+    readFileSync(join(bundle, 'COPYING'), 'utf8'),
+    /GNU LESSER GENERAL PUBLIC LICENSE/,
+  );
+
+  const recipe = readFileSync(
+    join(desktop, 'scripts/bubblewrap.Dockerfile'),
+    'utf8',
+  );
+
+  assert.equal(readFileSync(join(bundle, 'Dockerfile'), 'utf8'), recipe);
+  const archive = readFileSync(join(bundle, 'bubblewrap-0.13.1.tar.xz'));
+  assert.ok(
+    recipe.includes(createHash('sha256').update(archive).digest('hex')),
+  );
+
+  assert.deepEqual(
+    readFileSync(bwrap),
+    readFileSync(
+      join(desktop, 'dist/linux-unpacked/resources/bubblewrap/bwrap'),
+    ),
+  );
+
   const stub = (name, body) =>
     writeFileSync(join(cwd, name), '#!/bin/sh\n' + body + '\n', {mode: 0o755});
 
@@ -65,9 +96,11 @@ try {
   stub('unshare', 'exit "$PROBE_STATUS"');
   stub('n8n-loop', 'printf "%s\\n" "$@"');
   const args = ['loop://open/test', 'path with spaces'];
-  const env = {APPDIR: cwd, PATH: cwd};
+  const env = {APPDIR: '/stale/mount', PATH: cwd + ':/usr/bin:/bin'};
+  const launchCopy = join(cwd, 'AppRun');
+  writeFileSync(launchCopy, script, {mode: 0o755});
   const launch = status =>
-    spawnSync(launcher, args, {
+    spawnSync(launchCopy, args, {
       encoding: 'utf8',
       env: {...env, PROBE_STATUS: status},
     });
@@ -79,6 +112,39 @@ try {
   assert.equal(denied.status, 1);
   assert.match(denied.stderr, /unprivileged user namespaces/);
   assert.equal(denied.stdout, '');
+
+  // Exercise all launcher decisions without requiring namespaces on the builder.
+  const testLauncher = join(cwd, 'test-launcher');
+  writeFileSync(
+    testLauncher,
+    script
+      .replace('probe /usr/bin/bwrap;', 'probe "$SYSTEM_STUB";')
+      .replace('$APPDIR/resources/bubblewrap/bwrap', '$APPDIR/bundled'),
+    {mode: 0o755},
+  );
+
+  stub('system', 'exit "$SYSTEM_STATUS"');
+  stub('bundled', 'exit "$BUNDLE_STATUS"');
+  stub('n8n-loop', 'echo "$LOOP_BWRAP"');
+
+  for (const [system, bundled, expected] of [
+    ['0', '0', 'system'],
+    ['1', '0', 'bundled'],
+    ['1', '1', 'unavailable'],
+  ]) {
+    const result = spawnSync(testLauncher, [], {
+      encoding: 'utf8',
+      env: {
+        ...env,
+        PROBE_STATUS: '0',
+        SYSTEM_STUB: join(cwd, 'system'),
+        SYSTEM_STATUS: system,
+        BUNDLE_STATUS: bundled,
+      },
+    });
+
+    assert.equal(result.stdout.trim(), expected, result.stderr);
+  }
 
   // Both the AppImage thumbnail and the desktop launcher use the Mac app artwork.
   const icon = readFileSync(join(desktop, 'resources/icon.png'));

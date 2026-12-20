@@ -19,7 +19,24 @@ command -v unshare >/dev/null || fail 'Install util-linux (unshare) to check Chr
 unshare -Ur true 2>/dev/null || fail 'The Chromium sandbox requires unprivileged user namespaces. Ask your administrator to check kernel and AppArmor restrictions for this AppImage.'
 
 # Support both mounted and extracted AppImages.
-APPDIR=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+APPDIR=$(dirname "$(readlink -f "$0")")
+export APPDIR
+# Only probe with a fixed, inert command. Never retry a user's command.
+# A distro copy may have an AppArmor profile that a mounted AppImage lacks.
+probe() {
+  [ -x "$1" ] && "$1" --unshare-all --unshare-user --disable-userns --cap-drop ALL \
+    --ro-bind-fd 3 /usr --ro-bind /bin /bin --ro-bind /lib /lib \
+    --ro-bind-try /lib64 /lib64 -- /bin/true 3</usr 2>/dev/null
+}
+if probe /usr/bin/bwrap; then
+  LOOP_BWRAP=system
+elif probe "$APPDIR/resources/bubblewrap/bwrap"; then
+  LOOP_BWRAP=bundled
+else
+  # Leave the app usable for non-shell work; sandboxed commands fail closed.
+  LOOP_BWRAP=unavailable
+fi
+export LOOP_BWRAP
 export PATH="$APPDIR:$APPDIR/usr/sbin:$PATH"
 export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

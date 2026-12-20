@@ -15,9 +15,21 @@ import path from 'node:path';
 import {machineEnv} from './env.ts';
 import type {NetworkMode} from './seatbelt.ts';
 
-const BWRAP = '/usr/bin/bwrap';
+// AppRun probes both candidates before Electron starts. Never accept a path
+// from the environment or search PATH (which can include workspace tools).
+function bubblewrapPath() {
+  if (process.env.LOOP_BWRAP === 'unavailable') throw new Error(LINUX_HELP);
+  if (process.env.LOOP_BWRAP === 'bundled')
+    return path.join(
+      path.dirname(process.execPath),
+      'resources/bubblewrap/bwrap',
+    );
+
+  return '/usr/bin/bwrap';
+}
+
 export const LINUX_HELP =
-  'Linux sandbox could not start. Install Bubblewrap (0.9+) and Bash, and check that your system permits unprivileged user namespaces. The command was not retried outside the sandbox.';
+  'Linux sandbox could not start. Check Bash and libcap, or install system Bubblewrap (0.9+). Check that your system permits unprivileged user namespaces. The command was not retried outside the sandbox.';
 
 // Electron can leave non-CLOEXEC files and sockets on descriptors above stderr.
 // Close them before executing any user code. The command itself is a positional
@@ -142,7 +154,8 @@ export function spawnBubblewrap(
   cwd: string,
   network: NetworkMode,
 ): ChildProcess {
-  if (!existsSync(BWRAP) || !existsSync('/bin/bash'))
+  const binary = bubblewrapPath();
+  if (!existsSync(binary) || !existsSync('/bin/bash'))
     throw new Error(LINUX_HELP);
   const args = [
     '--die-with-parent',
@@ -207,7 +220,7 @@ export function spawnBubblewrap(
       command,
     );
 
-    return spawn(BWRAP, args, {
+    return spawn(binary, args, {
       cwd: '/',
       detached: true,
       env: machineEnv(process.env, {TMPDIR: '/tmp', HOME: homedir()}),

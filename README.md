@@ -57,7 +57,7 @@ chmod +x Loop-linux-x86_64.AppImage
 
 If you see a missing `libfuse.so.2` error, install FUSE 2 compatibility libraries (`libfuse2t64` on Ubuntu 24.04). Run Loop as your normal user, not with sudo.
 
-Loop needs **unprivileged user namespaces** for Chromium. For sandboxed commands, install **Bubblewrap 0.9+** (`/usr/bin/bwrap`) and Bash. On Ubuntu 24.04: `sudo apt install bubblewrap bash util-linux`. If kernel or AppArmor policy blocks namespaces, ask your administrator about a scoped policy for Loop. Don't disable the Chromium sandbox or system-wide protections.
+Loop needs **unprivileged user namespaces** for Chromium. The AppImage includes **Bubblewrap**; no separate installation is normally needed. At launch, Loop tries a sandbox probe with the system copy first (for distribution security profiles), then the bundled copy. Both need user namespaces. On Ubuntu, if neither works, check Bash, libcap and util-linux, or install the distribution copy with `sudo apt install bubblewrap`. If kernel or AppArmor policy blocks namespaces, ask your administrator about a scoped policy for Loop. Don't disable the Chromium sandbox or system-wide protections.
 
 With **Sandbox commands** enabled, Linux uses Bubblewrap instead of macOS Seatbelt. If setup fails, Loop does not retry the command unrestricted.
 
