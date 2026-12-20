@@ -33,6 +33,7 @@ import {signInFileOf, signInNote} from './sign-in-clients';
 import {SignInFileField} from './sign-in-file';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
+import {useN8nDiscovery} from './use-n8n-discovery';
 
 type McpProposal = Extract<AppProposal, {domain: 'mcp'}>;
 type SaveRequest = Extract<McpRequest, {type: 'mcp.save'}>;
@@ -231,6 +232,7 @@ function PendingSave({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const discovery = useN8nDiscovery();
   const info = proposal.catalog;
   const entry = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0];
 
@@ -291,7 +293,13 @@ function PendingSave({
     setError(null);
 
     try {
-      if (view.canSaveSecrets) await saveSecrets(fields, secrets);
+      const values = await discovery.setupValues(
+        oauthSetup && !manual ? info : undefined,
+        secrets,
+      );
+
+      if (!values) return;
+      if (view.canSaveSecrets) await saveSecrets(fields, values);
       setSecrets({});
       await send(selected);
       setSaved({
@@ -369,12 +377,14 @@ function PendingSave({
               {info.description}
             </p>
           )}
-          <p
-            className="truncate font-mono text-[11.5px] text-muted-ink"
-            title={endpoint}
-          >
-            {endpoint}
-          </p>
+          {!(oauthSetup && info.id === 'n8n') && (
+            <p
+              className="truncate font-mono text-[11.5px] text-muted-ink"
+              title={endpoint}
+            >
+              {endpoint}
+            </p>
+          )}
         </div>
 
         {info?.source === 'registry' && (
@@ -451,6 +461,7 @@ function PendingSave({
                   : 'Add server'}
           </Button>
         </div>
+        {discovery.prompt}
         {choice && view.canSaveSecrets && (
           <AdvancedToken
             entry={choice}
@@ -601,7 +612,9 @@ function PendingSignIn({
       Boolean(server?.error)) ||
     (broken && !needsSecrets);
 
-  const endpoint = server ? commandLine(server.config) : undefined;
+  const endpoint =
+    server?.n8nInstanceUrl ?? (server ? commandLine(server.config) : undefined);
+
   const waiting = server?.state === 'starting' || connected;
 
   const where = 'check the server in Settings';

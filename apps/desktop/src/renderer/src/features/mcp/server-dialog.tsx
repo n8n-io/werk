@@ -31,8 +31,10 @@ import {saveSecrets} from './secrets';
 import {ServerTile} from './server-row';
 import {type SignInFile, signInNote} from './sign-in-clients';
 import {SignInFileField} from './sign-in-file';
+import {useN8nDiscovery} from './use-n8n-discovery';
 
 export interface ServerEntry {
+  n8nInstanceUrl?: string;
   name: string;
   config: McpServerConfig;
 }
@@ -88,7 +90,9 @@ export function ServerDialog({
   );
 
   const [env, setEnv] = useState(() => toRows(config?.env));
-  const [url, setUrl] = useState(config?.url ?? '');
+  const instance = server?.n8nInstanceUrl;
+  const discovery = useN8nDiscovery();
+  const [url, setUrl] = useState(instance ?? config?.url ?? '');
   const [headers, setHeaders] = useState(() => toRows(config?.headers));
   const [json, setJson] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +138,12 @@ export function ServerDialog({
         env: fromRows(env, 'environment variable'),
       };
     } else {
-      draft = {...keep, url: url.trim(), headers: fromRows(headers, 'header')};
+      if (!url.trim()) throw new Error('Enter a server URL.');
+      draft = {
+        ...keep,
+        url: instance ? config?.url : url.trim(),
+        headers: fromRows(headers, 'header'),
+      };
     }
 
     return unique([{name: checkName(name), config: checkConfig(draft)}]);
@@ -156,6 +165,26 @@ export function ServerDialog({
 
     try {
       const list = direct ?? entries();
+
+      if (instance && mode === 'url' && url.trim() !== instance) {
+        const headers = list[0]?.config.headers ?? {};
+        const manual = Object.keys(headers).some(
+          h => h.toLowerCase() === 'authorization',
+        );
+
+        const value = manual ? url.trim() : await discovery.resolve(url.trim());
+
+        if (!value) {
+          setBusy(false);
+
+          return;
+        }
+
+        await saveSecrets([{name: 'N8N_INSTANCE_URL'}], {
+          N8N_INSTANCE_URL: value,
+        });
+      }
+
       if (!direct) await saveSecrets(asks, secretValues);
       await onSave(list);
       onClose();
@@ -262,15 +291,19 @@ export function ServerDialog({
       {mode === 'url' && (
         <>
           <Field>
-            <FieldLabel htmlFor="mcp-url">URL</FieldLabel>
+            <FieldLabel htmlFor="mcp-url">
+              {instance ? 'n8n instance URL' : 'URL'}
+            </FieldLabel>
             <Input
               id="mcp-url"
               value={url}
+              disabled={busy}
               onChange={e => setUrl(e.target.value)}
               placeholder="https://mcp.example.com/mcp"
               spellCheck={false}
             />
           </Field>
+          {discovery.prompt}
           <Field>
             <HintedLabel
               hint={`Optional. Leave empty for servers you sign in to; you'll get a Sign in button. For a token, add Authorization with Bearer \${NAME} to use a saved secret.`}

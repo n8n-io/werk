@@ -20,6 +20,7 @@ export function SecretFields({
   saved?: string[];
 }) {
   if (asks.length === 0) return null;
+  const passwords = asks.filter(s => s.kind !== 'url').length;
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -29,7 +30,9 @@ export function SecretFields({
           className="flex items-center gap-3 max-md:flex-col max-md:items-stretch max-md:gap-2"
         >
           <div className="flex min-w-0 flex-1 items-start gap-1.5">
-            <KeyIcon size={13} className="mt-0.75 shrink-0 text-muted-ink" />
+            {s.kind !== 'url' && (
+              <KeyIcon size={13} className="mt-0.75 shrink-0 text-muted-ink" />
+            )}
             <span className="flex min-w-0 flex-col gap-px">
               <label
                 htmlFor={`secret-${s.name}`}
@@ -40,7 +43,7 @@ export function SecretFields({
               >
                 {s.label ?? s.name}
               </label>
-              {(s.label || s.help) && (
+              {s.kind !== 'url' && (s.label || s.help) && (
                 <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
                   {s.label && (
                     <span className="truncate font-mono">{s.name}</span>
@@ -64,7 +67,11 @@ export function SecretFields({
             id={`secret-${s.name}`}
             type={s.kind === 'url' ? 'text' : 'password'}
             inputMode={s.kind === 'url' ? 'url' : undefined}
-            className="w-64 max-md:w-full"
+            className={
+              s.kind === 'url'
+                ? 'w-80 max-w-full max-md:w-full'
+                : 'w-64 max-md:w-full'
+            }
             value={values[s.name] ?? ''}
             onChange={e => onChange({...values, [s.name]: e.target.value})}
             placeholder={
@@ -77,10 +84,12 @@ export function SecretFields({
           />
         </div>
       ))}
-      <p className="type-caption text-muted-ink">
-        {asks.length === 1 ? 'It stays' : 'They stay'} on this computer,
-        encrypted; the agent never sees {asks.length === 1 ? 'it' : 'them'}.
-      </p>
+      {passwords > 0 && (
+        <p className="type-caption text-muted-ink">
+          {passwords === 1 ? 'It stays' : 'They stay'} on this computer,
+          encrypted; the agent never sees {passwords === 1 ? 'it' : 'them'}.
+        </p>
+      )}
     </div>
   );
 }

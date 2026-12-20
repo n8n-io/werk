@@ -29,6 +29,7 @@ import {ServerTile} from '@/features/mcp/server-row';
 import type {SignInFile} from '@/features/mcp/sign-in-clients';
 import {SignInFileField} from '@/features/mcp/sign-in-file';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
+import {useN8nDiscovery} from '@/features/mcp/use-n8n-discovery';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
@@ -332,6 +333,7 @@ export function ToolsStep({
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
+  const discovery = useN8nDiscovery();
   const [expandedId, expand] = useState<string | null>(null);
 
   const importedClients = useMemo(
@@ -445,7 +447,9 @@ export function ToolsStep({
 
     try {
       if (missingSecrets.length > 0) {
-        await saveSecrets(missingSecrets, secretValues);
+        const values = await discovery.setupValues(entry, secretValues);
+        if (!values) return;
+        await saveSecrets(missingSecrets, values);
       }
 
       await onSaveServer(entry);
@@ -647,6 +651,7 @@ export function ToolsStep({
                 </button>
               </div>
             </form>
+            {entry.id === 'n8n' && discovery.prompt}
             <AdvancedToken
               entry={entry}
               saved={view?.secrets ?? []}

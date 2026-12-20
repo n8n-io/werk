@@ -30,6 +30,7 @@ import {signInFileOf} from './sign-in-clients';
 import {SignInFileField} from './sign-in-file';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
+import {useN8nDiscovery} from './use-n8n-discovery';
 
 /** How many catalog apps to show before "Show all", matching Settings → Models. */
 const PREVIEW_COUNT = 6;
@@ -48,6 +49,7 @@ export function McpPanel() {
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
 
+  const discovery = useN8nDiscovery();
   const [expandedId, expand] = useState<string | null>(null);
 
   const trimmed = query.trim();
@@ -174,7 +176,9 @@ export function McpPanel() {
 
     try {
       if (missingSecrets.length > 0 && view.canSaveSecrets) {
-        await saveSecrets(missingSecrets, secretValues);
+        const values = await discovery.setupValues(entry, secretValues);
+        if (!values) return;
+        await saveSecrets(missingSecrets, values);
         setSecretValues({});
       }
 
@@ -359,6 +363,7 @@ export function McpPanel() {
                             </Button>
                           </div>
                         </form>
+                        {entry.id === 'n8n' && discovery.prompt}
                         <AdvancedToken
                           entry={entry}
                           saved={view.secrets}
