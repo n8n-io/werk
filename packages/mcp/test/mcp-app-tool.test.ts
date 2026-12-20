@@ -383,7 +383,7 @@ test('adding n8n proposes only OAuth and the instance URL even with a stored tok
 
   assert.match(
     finished(events)[0]?.output ?? '',
-    /instance URL.*OAuth by default.*Advanced/,
+    /instance URL.*OAuth by default.*MCP token tab/,
   );
 
   const action = approvals(events)[0]?.action;

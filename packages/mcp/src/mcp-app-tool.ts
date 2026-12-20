@@ -690,7 +690,7 @@ function formatCatalog(
       ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : e.client === 'github' ? 'GitHub app' : 'Slack app'}; ${view.clients.includes(e.client) ? 'ready to sign in' : `the card first asks for the n8n sign-in file (${MCP_SIGN_IN_FILE_CONTACT.label.toLowerCase()} for it)`}`
       : e.auth === 'oauth'
         ? e.tokenAuth
-          ? `the card asks for ${e.secrets.map(s => s.label).join(', ')} and signs in with OAuth by default; a token is optional under Advanced`
+          ? `the card asks for ${e.secrets.map(s => s.label).join(', ')} and signs in with OAuth by default; choose the MCP token tab to use an access token instead`
           : 'the user signs in from the card'
         : e.auth === 'secret'
           ? `needs ${e.secrets.map(s => `\${${s.name}} (${s.label})`).join(', ')}; the card asks for ${e.secrets.length === 1 ? 'it' : 'them'}`
