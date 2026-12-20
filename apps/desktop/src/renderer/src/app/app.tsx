@@ -4026,7 +4026,20 @@ export function App() {
           return matched?.label;
         };
 
-        const list = Array.isArray(val) ? val.map(String) : [String(val)];
+        const rawList = Array.isArray(val) ? val.map(String) : [String(val)];
+        const list = q.multiple
+          ? rawList.flatMap(entry =>
+              opts.some(
+                o => o.label.toLowerCase() === entry.trim().toLowerCase(),
+              )
+                ? [entry]
+                : entry
+                    .split(',')
+                    .map(part => part.trim())
+                    .filter(Boolean),
+            )
+          : rawList;
+
         const matchedChoices: string[] = [];
         const freeText: string[] = [];
 

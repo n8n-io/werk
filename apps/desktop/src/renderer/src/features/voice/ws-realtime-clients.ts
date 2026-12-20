@@ -90,12 +90,14 @@ class PcmAudioBridge {
   private enabled = true;
   private playbackEnabled = true;
   private stopped = false;
+  private startGen = 0;
 
   async start(opts: {
     targetSampleRate: number;
     onChunk: (pcm16Bytes: Uint8Array) => void;
     onLevel: (level: number) => void;
   }): Promise<void> {
+    const gen = ++this.startGen;
     this.stopped = false;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -105,7 +107,7 @@ class PcmAudioBridge {
       },
     });
 
-    if (this.stopped) {
+    if (this.stopped || this.startGen !== gen) {
       for (const track of stream.getTracks()) track.stop();
 
       return;
@@ -120,8 +122,12 @@ class PcmAudioBridge {
       await captureCtx.resume().catch(() => {});
     }
 
-    if (this.stopped) {
-      this.stop();
+    if (this.stopped || this.startGen !== gen) {
+      for (const track of stream.getTracks()) track.stop();
+      void captureCtx.close().catch(() => {});
+
+      if (this.stream === stream) this.stream = null;
+      if (this.captureCtx === captureCtx) this.captureCtx = null;
 
       return;
     }
@@ -246,6 +252,7 @@ class PcmAudioBridge {
   }
 
   stop(): void {
+    this.startGen += 1;
     this.stopped = true;
     this.stopMeter?.();
     this.stopMeter = null;
@@ -439,16 +446,29 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
   private cancelledToolIds = new Set<string>();
   private lastSnapshotSummary = '';
   private lastConnectOpts: VoiceRealtimeConnectOpts | null = null;
-  private reconnecting = false;
+  private connectGen = 0;
+
+  override disconnect(keepError = false): void {
+    this.connectGen += 1;
+    super.disconnect(keepError);
+  }
 
   async connect(opts: VoiceRealtimeConnectOpts): Promise<void> {
+    await this.connectInternal(opts, false);
+  }
+
+  private async connectInternal(
+    opts: VoiceRealtimeConnectOpts,
+    preserveMuted: boolean,
+  ): Promise<void> {
+    const gen = ++this.connectGen;
     this.lastConnectOpts = opts;
     this.closed = false;
     this.setupComplete = false;
     this.cancelledToolIds.clear();
     this.mode = opts.mode;
     this.spokenReplies = opts.spokenReplies;
-    this.muted = false;
+    if (!preserveMuted) this.muted = false;
     this.pttHeld = false;
     this.cb.onStatus('connecting');
 
@@ -458,16 +478,21 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
         model: opts.model,
       });
 
-      if (this.closed) return;
+      if (this.closed || this.connectGen !== gen) return;
 
       this.cb.onModel(session.model);
       this.audio.setPlaybackEnabled(this.spokenReplies);
+      this.syncCaptureEnabled();
 
       await this.audio.start({
         targetSampleRate: 16000,
         onLevel: level => this.cb.onLevel(level),
         onChunk: pcm => {
-          if (!this.setupComplete || this.ws?.readyState !== WebSocket.OPEN)
+          if (
+            this.connectGen !== gen ||
+            !this.setupComplete ||
+            this.ws?.readyState !== WebSocket.OPEN
+          )
             return;
           this.sendJson({
             realtimeInput: {
@@ -482,7 +507,7 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
         },
       });
 
-      if (this.closed) {
+      if (this.closed || this.connectGen !== gen) {
         this.audio.stop();
 
         return;
@@ -494,7 +519,7 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
       this.ws = ws;
 
       ws.onopen = () => {
-        if (this.closed) return;
+        if (this.closed || this.connectGen !== gen || this.ws !== ws) return;
         const instructions = buildVoiceInstructions(opts.snapshot);
         this.lastSnapshotSummary = instructions;
         const functionDeclarations = VOICE_TOOLS.map(t => {
@@ -550,7 +575,7 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
       };
 
       ws.onmessage = async ev => {
-        if (this.closed) return;
+        if (this.closed || this.connectGen !== gen || this.ws !== ws) return;
 
         try {
           const text =
@@ -560,7 +585,8 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
                 ? await ev.data.text()
                 : '';
 
-          if (!text) return;
+          if (!text || this.closed || this.connectGen !== gen || this.ws !== ws)
+            return;
           const msg = JSON.parse(text) as Record<string, unknown>;
           this.handleServerMessage(msg);
         } catch {
@@ -569,13 +595,13 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
       };
 
       ws.onerror = () => {
-        if (this.closed) return;
+        if (this.closed || this.connectGen !== gen || this.ws !== ws) return;
         this.cb.onError('Gemini Live WebSocket connection failed.');
         this.disconnect(true);
       };
 
       ws.onclose = ev => {
-        if (this.closed) return;
+        if (this.closed || this.connectGen !== gen || this.ws !== ws) return;
         const hadError = !this.setupComplete && Boolean(ev.reason);
 
         if (hadError) {
@@ -585,7 +611,7 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
         this.disconnect(hadError);
       };
     } catch (err) {
-      if (this.closed) return;
+      if (this.closed || this.connectGen !== gen) return;
       const message =
         err instanceof Error ? err.message : 'Could not start Gemini Live.';
 
@@ -628,8 +654,6 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
 
     // Gemini Live fixes automaticActivityDetection in the initial setup frame,
     // so switching between Live and Push-to-Talk reconnects with the new setting.
-    if (this.reconnecting) return;
-    this.reconnecting = true;
     const prevWs = this.ws;
     this.ws = null;
 
@@ -655,9 +679,7 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
       snapshot: snapshot ?? this.lastConnectOpts.snapshot,
     };
 
-    void this.connect(nextOpts).finally(() => {
-      this.reconnecting = false;
-    });
+    void this.connectInternal(nextOpts, true);
   }
 
   setSpokenReplies(enabled: boolean): void {

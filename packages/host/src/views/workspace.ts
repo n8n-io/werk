@@ -297,18 +297,21 @@ export function searchThreadsView(
     if (t.reviewOf && t.id !== activeThreadId) continue;
 
     if (q) {
-      const titleHit = t.title.toLowerCase().includes(q);
+      const idHit = t.id.toLowerCase() === q;
+      const titleHit = !idHit && t.title.toLowerCase().includes(q);
       const wtHit =
+        !idHit &&
         !titleHit &&
         t.worktreeId !== null &&
         (worktreeNames.get(t.worktreeId)?.includes(q) ?? false);
 
       const projHit =
+        !idHit &&
         !titleHit &&
         !wtHit &&
         (projectNames.get(t.projectId)?.includes(q) ?? false);
 
-      if (!titleHit && !wtHit && !projHit) continue;
+      if (!idHit && !titleHit && !wtHit && !projHit) continue;
     }
 
     matched.push(t);
