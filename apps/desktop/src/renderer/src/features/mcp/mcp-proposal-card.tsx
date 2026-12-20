@@ -2,6 +2,7 @@ import {
   type AppProposal,
   describeProposal,
   isMcpServerRequest,
+  type McpCatalogEntry,
   type McpRequest,
   type McpServerConfig,
   type McpView,
@@ -20,7 +21,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
-import {useCatalogAuth} from './catalog-auth';
+import {AdvancedToken} from './catalog-auth';
 import {FollowCard} from './follow-card';
 import {OpenMcpSettingsContext} from './open-mcp-settings';
 import {SecretFields} from './secret-fields';
@@ -232,7 +233,6 @@ function PendingSave({
 
   const info = proposal.catalog;
   const entry = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0];
-  const {selectedEntry, advanced, submitLabel} = useCatalogAuth(busy, info?.id);
 
   const current = view.servers.find(s => s.name === request.name);
   const existing = Boolean(current);
@@ -246,14 +246,11 @@ function PendingSave({
     entry?.tokenAuth &&
     entry.id === info.id &&
     JSON.stringify(entry.config) === JSON.stringify(request.config)
-      ? selectedEntry(entry)
+      ? entry
       : undefined;
 
-  const draft =
-    edited ??
-    (choice?.auth === 'secret' ? {...request, config: choice.config} : request);
-
-  const secretInfo = choice?.secrets ?? info?.secrets;
+  const draft = edited ?? request;
+  const secretInfo = info?.secrets;
 
   // A server added by hand has neither, so the host looks up the logo of the site behind its url.
   const url = !info && !current?.icon ? draft.config.url : undefined;
@@ -275,22 +272,36 @@ function PendingSave({
   const client = info?.client;
   const needsFile = Boolean(client && !view.clients.includes(client));
 
-  const signIn = Boolean(client) || (oauthSetup && choice?.auth !== 'secret');
   const ready =
     !needsFile &&
     (!view.canSaveSecrets || asks.every(s => secrets[s.name]?.trim()));
 
-  const approve = async () => {
+  const approve = async (manual?: McpCatalogEntry) => {
+    const selected = manual ? {...draft, config: manual.config} : draft;
+    const fields = manual
+      ? manual.secrets.filter(
+          s =>
+            !view.secrets.includes(s.name) &&
+            (!proposedRefs.includes(s.name) ||
+              proposal.missingSecrets?.includes(s.name)),
+        )
+      : asks;
+
     setBusy(true);
     setError(null);
 
     try {
-      if (view.canSaveSecrets) await saveSecrets(asks, secrets);
+      if (view.canSaveSecrets) await saveSecrets(fields, secrets);
       setSecrets({});
-      await send(draft);
-      setSaved({request: draft, existed: existing, secretInfo});
+      await send(selected);
+      setSaved({
+        request: selected,
+        existed: existing,
+        secretInfo: manual?.secrets ?? secretInfo,
+      });
+
       // The card now waits on the sign-in, with its own Sign in button should this one not get far.
-      if (signIn)
+      if (!manual && (client || oauthSetup))
         await send({type: 'mcp.signIn', name: draft.name}).catch(() => {});
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -390,10 +401,9 @@ function PendingSave({
           </p>
         )}
 
-        {(asks.length > 0 || choice) &&
+        {asks.length > 0 &&
           (view.canSaveSecrets ? (
             <SecretFields
-              advanced={choice && advanced}
               asks={asks}
               values={secrets}
               onChange={setSecrets}
@@ -433,7 +443,7 @@ function PendingSave({
           >
             {busy && <SpinnerIcon size={13} />}
             {oauthSetup
-              ? submitLabel
+              ? 'Sign in with OAuth'
               : existing
                 ? 'Save changes'
                 : client
@@ -441,6 +451,17 @@ function PendingSave({
                   : 'Add server'}
           </Button>
         </div>
+        {choice && view.canSaveSecrets && (
+          <AdvancedToken
+            entry={choice}
+            saved={view.secrets}
+            values={secrets}
+            onChange={setSecrets}
+            disabled={busy}
+            ready={ready}
+            onConnect={manual => void approve(manual)}
+          />
+        )}
       </div>
 
       {editing && (

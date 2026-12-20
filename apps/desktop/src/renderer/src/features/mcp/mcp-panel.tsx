@@ -20,7 +20,7 @@ import {Input} from '@/components/ui/input';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-import {useCatalogAuth} from './catalog-auth';
+import {AdvancedToken} from './catalog-auth';
 import {SecretFields} from './secret-fields';
 import {saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
@@ -48,8 +48,7 @@ export function McpPanel() {
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
 
-  const {expandedId, expand, selectedEntry, advanced, submitLabel} =
-    useCatalogAuth(Boolean(pendingId));
+  const [expandedId, expand] = useState<string | null>(null);
 
   const trimmed = query.trim();
   const curated = useMcpCatalog({});
@@ -267,8 +266,7 @@ export function McpPanel() {
               );
             })}
 
-            {shown.map(item => {
-              const entry = selectedEntry(item);
+            {shown.map(entry => {
               const isExpanded = expandedId === entry.id;
               const isPending = pendingId === entry.id;
               const missingClient = Boolean(
@@ -330,35 +328,49 @@ export function McpPanel() {
                     !missingClient &&
                     (missingSecrets.length > 0 || entry.tokenAuth) &&
                     view.canSaveSecrets && (
-                      <form
-                        className="ml-11 flex flex-col gap-2.5"
-                        onSubmit={e => {
-                          e.preventDefault();
-                          void connect(entry);
-                        }}
-                      >
-                        <SecretFields
-                          advanced={entry.tokenAuth && advanced}
-                          asks={missingSecrets}
+                      <div className="ml-11 flex flex-col gap-2.5">
+                        <form
+                          className="flex flex-col gap-2.5"
+                          onSubmit={e => {
+                            e.preventDefault();
+                            void connect(entry);
+                          }}
+                        >
+                          <SecretFields
+                            asks={missingSecrets}
+                            values={secretValues}
+                            onChange={setSecretValues}
+                            disabled={isPending}
+                          />
+                          <div>
+                            <Button
+                              type="submit"
+                              size="xs"
+                              disabled={
+                                isPending ||
+                                !missingSecrets.every(s =>
+                                  secretValues[s.name]?.trim(),
+                                )
+                              }
+                            >
+                              {entry.tokenAuth
+                                ? 'Sign in with OAuth'
+                                : 'Save and connect'}
+                            </Button>
+                          </div>
+                        </form>
+                        <AdvancedToken
+                          entry={entry}
+                          saved={view.secrets}
                           values={secretValues}
                           onChange={setSecretValues}
                           disabled={isPending}
+                          ready={missingSecrets.every(s =>
+                            Boolean(secretValues[s.name]?.trim()),
+                          )}
+                          onConnect={manual => void connect(manual)}
                         />
-                        <div>
-                          <Button
-                            type="submit"
-                            size="xs"
-                            disabled={
-                              isPending ||
-                              !missingSecrets.every(s =>
-                                secretValues[s.name]?.trim(),
-                              )
-                            }
-                          >
-                            {entry.tokenAuth ? submitLabel : 'Save and connect'}
-                          </Button>
-                        </div>
-                      </form>
+                      </div>
                     )}
                 </div>
               );
