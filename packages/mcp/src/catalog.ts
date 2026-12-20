@@ -92,7 +92,7 @@ export const CURATED: readonly Curated[] = [
         instanceUrl,
         {
           name: 'N8N_MCP_TOKEN',
-          label: 'n8n MCP access token (Settings → MCP Access)',
+          label: 'n8n MCP access token',
           help: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
         },
       ],
