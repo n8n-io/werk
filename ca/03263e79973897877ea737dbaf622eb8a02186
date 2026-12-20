@@ -1,0 +1,28 @@
+packages/mcp/src/catalog.ts
+  h_23d60aac2fe72e 55-62,83-89,91-99
+packages/mcp/src/mcp-app-tool.ts
+  h_23d60aac2fe72e 692-694
+packages/mcp/src/service.ts
+  h_23d60aac2fe72e 26,314-325,329-330,341,346,350,355-359,453,841,858,875,878-879,883,885,943-965,1004-1008,1022,1060-1062,1082-1084,1090-1094
+packages/mcp/test/catalog.test.ts
+  h_23d60aac2fe72e 23-28,44-50,67-72
+packages/mcp/test/mcp-app-tool.test.ts
+  h_23d60aac2fe72e 365-432
+packages/mcp/test/mcp.test.ts
+  h_23d60aac2fe72e 1490-1491,1505-1513,1534-1581
+packages/mcp/test/oauth-server.ts
+  h_23d60aac2fe72e 23,109,210,255
+packages/protocol/src/mcp.ts
+  h_23d60aac2fe72e 315,344-350
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ca03263e79973897877ea737dbaf622eb8a02186",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}
