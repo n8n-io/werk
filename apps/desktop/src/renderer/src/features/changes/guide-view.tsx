@@ -26,7 +26,7 @@ const stepAnchor = (id: string) => `guide-${id}`;
 
 /** The toolbar's left end: which view of the same changes. */
 const MODE_TAB =
-  'h-full cursor-pointer rounded-[calc(var(--radius-control)-2px)] border-0 px-2.5 py-0 text-[12px] text-muted-ink hover:bg-floor-hover hover:text-ink data-active:bg-surface data-active:text-ink data-active:shadow-(--shadow-card-edge) dark:text-muted-ink dark:hover:bg-floor-hover dark:hover:text-ink dark:data-active:border-transparent dark:data-active:bg-surface-strong dark:data-active:text-ink';
+  'h-full cursor-pointer rounded-[calc(var(--radius-control)-2px)] border-0 px-2.5 py-0 text-[12px] text-muted-ink hover:bg-floor-hover hover:text-ink data-active:bg-selected data-active:text-ink data-active:shadow-(--shadow-card-edge) dark:text-muted-ink dark:hover:text-ink dark:data-active:border-transparent dark:data-active:bg-selected dark:data-active:text-ink';
 
 export function ModeTabs({
   mode,

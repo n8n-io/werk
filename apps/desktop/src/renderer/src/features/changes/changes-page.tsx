@@ -93,7 +93,7 @@ const ACTIONS =
   'flex h-[30px] shrink-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px]';
 
 const IN_GROUP =
-  'h-full rounded-[calc(var(--radius-control)-2px)] border-0 bg-transparent px-2 text-[12px] text-ink hover:bg-floor-hover hover:text-ink aria-expanded:bg-surface aria-expanded:shadow-(--shadow-card-edge) dark:aria-expanded:bg-surface-strong';
+  'h-full rounded-[calc(var(--radius-control)-2px)] border-0 bg-transparent px-2 text-[12px] text-ink hover:bg-floor-hover hover:text-ink aria-expanded:bg-selected aria-expanded:shadow-(--shadow-card-edge)';
 
 // Shared by the commit and review popovers.
 const POPOVER =
