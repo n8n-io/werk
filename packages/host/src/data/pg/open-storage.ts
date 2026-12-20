@@ -81,7 +81,14 @@ export async function openDatabase(dataDir: string): Promise<PgStorage> {
   }
 
   return pgStorage(sql, {
-    workspace: records => new BindingBackend(records, hostId(dataDir)),
+    workspace: records =>
+      new BindingBackend(
+        records,
+        hostId(dataDir),
+        undefined,
+        undefined,
+        dataDir,
+      ),
     mirror: {names: MIRRORED, to: new FileDocuments(dataDir)},
     canFullVacuum: !sharedLocalPg,
   });
@@ -137,7 +144,14 @@ export async function openStorage(
     const count = await db.sql.transaction(async tx => {
       await clearDatabase(db, tx);
       const txDb = pgStorage(tx, {
-        workspace: records => new BindingBackend(records, hostId(dataDir)),
+        workspace: records =>
+          new BindingBackend(
+            records,
+            hostId(dataDir),
+            undefined,
+            undefined,
+            dataDir,
+          ),
         mirror: {names: MIRRORED, to: new FileDocuments(dataDir)},
       });
 
@@ -234,7 +248,14 @@ async function openClusterStorage(
   return {
     sql,
     db: pgStorage(sql, {
-      workspace: records => new BindingBackend(records, hostId(dataDir)),
+      workspace: records =>
+        new BindingBackend(
+          records,
+          hostId(dataDir),
+          undefined,
+          undefined,
+          dataDir,
+        ),
     }),
   };
 }
@@ -328,7 +349,14 @@ async function inspectAndMergeSetAside(
 
     await sql.transaction(async tx => {
       const txDb = pgStorage(tx, {
-        workspace: records => new BindingBackend(records, hostId(dataDir)),
+        workspace: records =>
+          new BindingBackend(
+            records,
+            hostId(dataDir),
+            undefined,
+            undefined,
+            dataDir,
+          ),
       });
 
       const asideProjects = (await txDb.workspace.load(

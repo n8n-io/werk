@@ -102,7 +102,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     );
 
   const webDir = get('WEB_DIR');
-  // Cloud Run sets PORT directly; accept it as a fallback after N8N_LOOP_PORT.
+  // Cloud Run sets PORT directly; accept it as a fallback after N8N_WERK_PORT / N8N_LOOP_PORT.
   const port = Number(get('PORT') ?? env.PORT ?? 4317);
   const clientId = env.GOOGLE_CLIENT_ID || get('GOOGLE_CLIENT_ID');
   const clientSecret = env.GOOGLE_CLIENT_SECRET || get('GOOGLE_CLIENT_SECRET');

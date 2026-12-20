@@ -61,3 +61,55 @@ test('defaultDataDir falls back to legacy ~/.n8n-loop-server when ~/.n8n-werk-se
     rmSync(fakeHome, {recursive: true, force: true});
   }
 });
+
+test('Dockerfile ENV defaults allow Cloud Run PORT, N8N_LOOP_*, and N8N_WERK_* overrides', () => {
+  // Mirrors apps/server/Dockerfile baked ENV (N8N_LOOP_PORT intentionally omitted).
+  const imageDefaults = {
+    N8N_LOOP_DATA_DIR: '/data',
+    N8N_LOOP_WEB_DIR: '/app/apps/desktop/out/web',
+    N8N_LOOP_HOST: '0.0.0.0',
+  };
+
+  // 1. Cloud Run with default PORT=8080 and legacy N8N_LOOP_DATA_DIR override
+  const cloudRunDefault = readConfig({
+    ...imageDefaults,
+    PORT: '8080',
+    N8N_LOOP_DATA_DIR: '/tmp/n8n-loop-data',
+    N8N_LOOP_SECRET_KEY: 'loop-secret',
+  });
+
+  assert.equal(cloudRunDefault.port, 8080);
+  assert.equal(cloudRunDefault.dataDir, '/tmp/n8n-loop-data');
+  assert.equal(cloudRunDefault.host, '0.0.0.0');
+
+  // 2. Cloud Run / self-hosted with N8N_WERK_* overrides
+  const werkOverride = readConfig({
+    ...imageDefaults,
+    PORT: '8080',
+    N8N_WERK_DATA_DIR: '/tmp/n8n-werk-data',
+    N8N_WERK_PORT: '6000',
+    N8N_WERK_SECRET_KEY: 'werk-secret',
+  });
+
+  assert.equal(werkOverride.port, 6000);
+  assert.equal(werkOverride.dataDir, '/tmp/n8n-werk-data');
+
+  // 3. Self-hosted Docker with no port env defaults to 4317 and /data
+  const selfHostedDefault = readConfig({
+    ...imageDefaults,
+    N8N_LOOP_SECRET_KEY: 'loop-secret',
+  });
+
+  assert.equal(selfHostedDefault.port, 4317);
+  assert.equal(selfHostedDefault.dataDir, '/data');
+
+  // 4. Explicit N8N_LOOP_PORT overrides PORT
+  const explicitLoopPort = readConfig({
+    ...imageDefaults,
+    PORT: '8080',
+    N8N_LOOP_PORT: '5000',
+    N8N_LOOP_SECRET_KEY: 'loop-secret',
+  });
+
+  assert.equal(explicitLoopPort.port, 5000);
+});

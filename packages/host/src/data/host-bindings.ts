@@ -1,3 +1,4 @@
+import {resolveStoredDataPath} from '../stores/portable-paths';
 import type {Batch, CollectionWrite, DataBackend} from './backend';
 
 /** Where one project's folders are on one host: the paths its account record leaves out. */
@@ -248,17 +249,52 @@ function joinProject(
   return {...project, sources, ...(worktrees && {worktrees})};
 }
 
+/** Normalizes any legacy `n8n Loop` / `Rokura` or `$data/` managed paths inside a host binding. */
+function normalizeBinding(
+  binding: HostBinding,
+  dataDir: string,
+): {binding: HostBinding; changed: boolean} {
+  let changed = false;
+
+  const sources: Record<string, string> = {};
+
+  for (const [id, rawPath] of Object.entries(binding.sources)) {
+    const next = resolveStoredDataPath(rawPath, dataDir);
+    if (next !== rawPath) changed = true;
+    sources[id] = next;
+  }
+
+  const worktrees: Record<string, {repoRoot: string; path: string}[]> = {};
+
+  for (const [wtId, repos] of Object.entries(binding.worktrees)) {
+    worktrees[wtId] = repos.map(r => {
+      const repoRoot = resolveStoredDataPath(r.repoRoot, dataDir);
+      const path = resolveStoredDataPath(r.path, dataDir);
+      if (repoRoot !== r.repoRoot || path !== r.path) changed = true;
+
+      return {repoRoot, path};
+    });
+  }
+
+  if (!changed) return {binding, changed: false};
+
+  return {binding: {...binding, sources, worktrees}, changed: true};
+}
+
 /**
  * Saves projects as account records without paths, and the paths as this host's bindings, the way the database keeps
  * them; loads them joined again. Host kinds (what's open) are kept per host the same way: each host sees only its own.
  * The file backend doesn't need it: workspace.json is this host's own file.
  */
 export class BindingBackend implements DataBackend {
+  private migratedLegacyBindings = false;
+
   constructor(
     private readonly inner: DataBackend,
     private readonly hostId: string,
     private readonly projectsKind = 'projects',
     private readonly hostKinds: readonly string[] = ['selection'],
+    private readonly dataDir?: string,
   ) {}
 
   async load(kind: string): Promise<unknown[]> {
@@ -274,11 +310,29 @@ export class BindingBackend implements DataBackend {
 
     if (kind !== this.projectsKind) return rows;
 
-    const bindings = new Map(
-      ((await this.inner.load(BINDINGS)) as HostBinding[])
-        .filter(b => b.hostId === this.hostId)
-        .map(b => [b.projectId, b]),
-    );
+    const ownBindings = (
+      (await this.inner.load(BINDINGS)) as HostBinding[]
+    ).filter(b => b.hostId === this.hostId);
+
+    const rewritten: HostBinding[] = [];
+    const bindings = new Map<string, HostBinding>();
+
+    for (const raw of ownBindings) {
+      if (this.dataDir) {
+        const {binding, changed} = normalizeBinding(raw, this.dataDir);
+        bindings.set(binding.projectId, binding);
+        if (changed) rewritten.push(binding);
+      } else {
+        bindings.set(raw.projectId, raw);
+      }
+    }
+
+    if (rewritten.length > 0 && !this.migratedLegacyBindings) {
+      this.migratedLegacyBindings = true;
+      await this.inner
+        .write({[BINDINGS]: {put: rewritten, delete: []}})
+        .catch(() => {});
+    }
 
     return (rows as PathedProject[]).map(p =>
       joinProject(p, bindings.get(p.id)),

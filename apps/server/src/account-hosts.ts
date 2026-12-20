@@ -284,7 +284,14 @@ export class AccountHosts {
 
     const storage = pgStorage(sql, {
       accountId,
-      workspace: records => new BindingBackend(records, hostId(dataDir)),
+      workspace: records =>
+        new BindingBackend(
+          records,
+          hostId(dataDir),
+          undefined,
+          undefined,
+          dataDir,
+        ),
       sharedWriter: true,
     });
 

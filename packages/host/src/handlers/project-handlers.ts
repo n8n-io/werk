@@ -2,6 +2,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  realpathSync,
   renameSync,
   symlinkSync,
 } from 'node:fs';
@@ -49,7 +50,11 @@ const personalFolder = (homeDir: string) => {
       renameSync(legacy, werk);
 
       try {
-        symlinkSync(werk, legacy);
+        symlinkSync(
+          werk,
+          legacy,
+          process.platform === 'win32' ? 'junction' : 'dir',
+        );
       } catch {
         // Best-effort backward symlink.
       }
@@ -167,9 +172,31 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         );
       const folder = personalFolder(ctx.env.homeDir);
       mkdirSync(folder, {recursive: true});
+      const legacyFolder = path.join(ctx.env.homeDir, 'n8n Loop', 'Personal');
       const existing = store.projects.find(p =>
-        p.sources.some(a => a.kind === 'folder' && a.path === folder),
+        p.sources.some(
+          a =>
+            a.kind === 'folder' &&
+            (a.path === folder || a.path === legacyFolder),
+        ),
       );
+
+      if (
+        existing &&
+        folder !== legacyFolder &&
+        existing.sources.some(
+          a => a.kind === 'folder' && a.path === legacyFolder,
+        )
+      ) {
+        store.updateProject(existing.id, {
+          name: existing.name,
+          sources: existing.sources.map(a =>
+            a.kind === 'folder' && a.path === legacyFolder
+              ? {...a, path: folder}
+              : a,
+          ),
+        });
+      }
 
       const project =
         existing ??
@@ -281,7 +308,15 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       }
 
       if (project?.worktrees?.length) {
-        const worktreesRoot = path.resolve(
+        const resolveReal = (p: string) => {
+          try {
+            return realpathSync(p);
+          } catch {
+            return path.resolve(p);
+          }
+        };
+
+        const worktreesRoot = resolveReal(
           path.join(ctx.env.dataDir, 'worktrees'),
         );
 
@@ -289,7 +324,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
           if ((wt.placement ?? 'local') !== 'local') continue;
 
           for (const repo of wt.repos) {
-            const target = path.resolve(repo.path);
+            const target = resolveReal(repo.path);
 
             if (target.startsWith(worktreesRoot + path.sep)) {
               void rm(target, {recursive: true, force: true}).catch(() => {});

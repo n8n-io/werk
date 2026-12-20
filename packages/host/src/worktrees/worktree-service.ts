@@ -746,9 +746,22 @@ export function worktreeService(ctx: AppContext) {
         ]),
     );
 
+    const worktreesByPath = new Map<string, StoredWorktree>();
+
+    await Promise.all(
+      (p.worktrees ?? []).flatMap(w =>
+        w.repos.map(async r => {
+          if (!r.path) return;
+          worktreesByPath.set(r.path, w);
+          const real = await m.g.host.realpath(r.path).catch(() => r.path);
+          worktreesByPath.set(real, w);
+        }),
+      ),
+    );
+
     for (const c of checkouts.slice(1)) {
       if (!c.branch) continue;
-      const ours = p.worktrees?.find(w => w.repos.some(r => r.path === c.path));
+      const ours = worktreesByPath.get(c.path);
 
       held.set(c.branch, ours ? nameOf(ours) : basename(c.path));
     }

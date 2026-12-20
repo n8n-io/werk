@@ -81,7 +81,13 @@ export async function bootHost({
     remote
       ? {
           ...remote,
-          workspace: new BindingBackend(remote.workspace, hostId(env.dataDir)),
+          workspace: new BindingBackend(
+            remote.workspace,
+            hostId(env.dataDir),
+            undefined,
+            undefined,
+            env.dataDir,
+          ),
         }
       : openKept(env.dataDir, storage),
     import('./create-host'),
