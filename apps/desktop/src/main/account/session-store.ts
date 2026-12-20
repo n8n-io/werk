@@ -55,7 +55,7 @@ export interface LoadedAccountState {
 export const DEFAULT_SERVER_URL =
   process.env.N8N_WERK_ACCOUNT_SERVER ??
   process.env.N8N_LOOP_ACCOUNT_SERVER ??
-  'https://n8n-werk-804240560056.europe-west1.run.app';
+  'https://n8n-loop-804240560056.europe-west1.run.app';
 
 const ACCOUNT_FILE = 'account-session.json';
 const PENDING_SYNC_FILE = 'pending-cloud-sync.json';

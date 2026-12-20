@@ -15,7 +15,7 @@ import {oauthCallbackPage} from '@n8n-werk/host';
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
 
 /** The account server the app signs in to by default (its `DEFAULT_SERVER_URL`). */
-const DEFAULT_SERVER_URL = 'https://n8n-werk-804240560056.europe-west1.run.app';
+const DEFAULT_SERVER_URL = 'https://n8n-loop-804240560056.europe-west1.run.app';
 
 /** How long the browser has to finish signing in. */
 const SIGN_IN_TIMEOUT_MS = 3 * 60 * 1000;

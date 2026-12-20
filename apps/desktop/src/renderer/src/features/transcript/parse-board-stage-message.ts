@@ -130,7 +130,9 @@ function parseLegacyBoardTaskMessage(
   const candidates = [
     ...DEFAULT_BOARD_STAGES.flatMap(s => {
       const prompt = s.prompt.trim();
-      const legacy = prompt.replace(/\bwerk_board\b/g, 'loop_board');
+      const legacy = prompt
+        .replace(/\bwerk_board\b/g, 'loop_board')
+        .replace(/\boutside n8n Werk\b/g, 'outside Loop');
 
       return legacy !== prompt
         ? [

@@ -1,6 +1,6 @@
 // Releases a new version of the macOS app: bumps the version, builds a signed, notarized and stapled DMG and update
 // zip, checks them with Gatekeeper, and publishes them to github.com/n8n-io/werk-releases with the CLI's tarball
-// (`npm install -g loop-cli-<version>.tgz`). Installed apps pick the release up from there by themselves
+// (`npm uninstall -g @n8n-loop/cli && npm install -g werk-cli-<version>.tgz`). Installed apps pick the release up from there by themselves
 // (src/main/updater.ts).
 //
 // Run with `pnpm release:mac` (patch bump), `pnpm release:mac minor`, `pnpm release:mac major` or `pnpm release:mac 1.2.3`.
@@ -126,7 +126,14 @@ const releaseNotes = previous => {
       ? git(['log', `${since}..HEAD`, '--no-merges', '--format=- %s'])
       : '';
 
-    if (changes) return `### What’s new\n\n${changes}`;
+    const cliUpgradeNote =
+      '\n\n### CLI upgrade\n\nIf you previously installed `@n8n-loop/cli` globally, uninstall it before installing `werk-cli-' +
+      version +
+      '.tgz` so npm can replace the `loop` bin:\n\n```sh\nnpm uninstall -g @n8n-loop/cli\nnpm install -g werk-cli-' +
+      version +
+      '.tgz\n```';
+
+    if (changes) return `### What’s new\n\n${changes}${cliUpgradeNote}`;
   } catch {
     // Not a git checkout: fall back to the plain line below.
   }

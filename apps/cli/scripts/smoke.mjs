@@ -117,8 +117,8 @@ await seeding.client.invoke('updateSettings', {
 await seeding.close();
 
 try {
-  step('loop --help', await loop(['--help']), out =>
-    assert.match(out, /^Usage: loop/),
+  step('werk --help', await loop(['--help']), out =>
+    assert.match(out, /^Usage: werk/),
   );
 
   await script([{expect: 'say hi', say: 'Hello from the fake model.'}]);

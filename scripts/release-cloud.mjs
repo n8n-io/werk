@@ -81,7 +81,7 @@ const IMAGE_NAME = `${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/${AR_REPO}/serve
 const CLOUD_RUN_SERVICE =
   process.env.N8N_WERK_CLOUD_RUN_SERVICE ||
   process.env.N8N_LOOP_CLOUD_RUN_SERVICE ||
-  'n8n-werk';
+  'n8n-loop';
 
 const GKE_CLUSTER =
   process.env.N8N_WERK_GKE_CLUSTER ||
@@ -109,7 +109,7 @@ const K8S_CONTAINER =
   'server';
 
 const DEFAULT_HEALTH_URL = isCloudRun
-  ? 'https://n8n-werk-804240560056.europe-west1.run.app/api/health'
+  ? 'https://n8n-loop-804240560056.europe-west1.run.app/api/health'
   : 'https://loop-34-49-224-49.sslip.io/healthz';
 
 const HEALTH_URL =
