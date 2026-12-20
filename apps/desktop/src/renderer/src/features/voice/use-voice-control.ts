@@ -270,7 +270,7 @@ export function useVoiceControl(
               setMicDenied(true);
               statusRef.current = 'error';
               setStatus('error');
-              setError('Microphone permission is required for Voice Control.');
+              setError('Microphone permission is required for voice control.');
 
               return;
             }
@@ -279,7 +279,7 @@ export function useVoiceControl(
             statusRef.current = 'error';
             setStatus('error');
             setError(
-              'Microphone access is blocked in System Settings -> Privacy & Security -> Microphone.',
+              'Microphone access is blocked in System Settings → Privacy & Security → Microphone.',
             );
 
             return;
@@ -501,7 +501,7 @@ export function useVoiceControl(
   const toggle = useCallback(() => {
     if (!enabledRef.current) return;
 
-    if (statusRef.current === 'idle' || statusRef.current === 'error') {
+    if (statusRef.current === 'idle') {
       void start();
     } else {
       stop();
@@ -703,6 +703,7 @@ export function useVoiceControl(
   const resolvedModel = resolveVoiceModel(
     prefs?.modelId,
     prefs?.credentials ?? [],
+    prefs?.availableProviders,
   );
 
   return {

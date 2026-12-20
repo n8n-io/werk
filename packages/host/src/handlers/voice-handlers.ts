@@ -17,6 +17,7 @@ const DEFAULT_REALTIME_MODELS = [
 
 const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-live-1';
 const DEFAULT_XAI_VOICE_MODEL = 'grok-voice-2.0';
+const UPSTREAM_FETCH_TIMEOUT_MS = 15_000;
 
 // Cache the last working realtime model per endpoint so reconnects don't waste a 404/400 round-trip.
 const resolvedRealtimeModels = new Map<string, string>();
@@ -60,14 +61,19 @@ function toWebSocketBase(httpUrl: string): string {
   return httpUrl.replace(/\/+$/, '').replace(/^http/i, 'ws');
 }
 
-export function voiceHandlers(ctx: AppContext) {
+export function voiceHandlers(
+  ctx: AppContext,
+  opts?: {fetchTimeoutMs?: number},
+) {
+  const fetchTimeoutMs = opts?.fetchTimeoutMs ?? UPSTREAM_FETCH_TIMEOUT_MS;
+
   return {
     voiceRealtimeConnect: async (
       input: VoiceRealtimeConnectInput,
     ): Promise<VoiceRealtimeConnectResult> => {
       if (!ctx.settings.featureFlag('voiceControl')) {
         throw new Error(
-          'Voice control is disabled. Turn on the Voice control feature flag in Settings -> Feature flags.',
+          'Voice control is disabled. Turn on the Voice control feature flag in Settings → Feature flags.',
         );
       }
 
@@ -81,8 +87,8 @@ export function voiceHandlers(ctx: AppContext) {
 
         throw new Error(
           hasChatGptSub
-            ? 'Voice control requires an OpenAI API key - ChatGPT subscriptions do not support OpenAI Realtime. Add an OpenAI API key in Settings -> Models or set OPENAI_API_KEY.'
-            : 'No OpenAI API key found. Add an OpenAI key in Settings -> Models or set OPENAI_API_KEY.',
+            ? 'Voice control requires an OpenAI API key — ChatGPT subscriptions do not support OpenAI Realtime. Add an OpenAI API key in Settings → Models or set OPENAI_API_KEY.'
+            : 'No OpenAI API key found. Add an OpenAI key in Settings → Models or set OPENAI_API_KEY.',
         );
       }
 
@@ -123,6 +129,7 @@ export function voiceHandlers(ctx: AppContext) {
             Authorization: `Bearer ${conn.apiKey}`,
           },
           body: form,
+          signal: AbortSignal.timeout(fetchTimeoutMs),
         });
 
         const text = await res.text();
@@ -152,7 +159,7 @@ export function voiceHandlers(ctx: AppContext) {
     ): Promise<VoiceRealtimeSessionResult> => {
       if (!ctx.settings.featureFlag('voiceControl')) {
         throw new Error(
-          'Voice control is disabled. Turn on the Voice control feature flag in Settings -> Feature flags.',
+          'Voice control is disabled. Turn on the Voice control feature flag in Settings → Feature flags.',
         );
       }
 
@@ -161,7 +168,7 @@ export function voiceHandlers(ctx: AppContext) {
 
         if (!conn) {
           throw new Error(
-            'No Google API key found. Add a Google API key in Settings -> Models or set GEMINI_API_KEY.',
+            'No Google API key found. Add a Google API key in Settings → Models or set GEMINI_API_KEY.',
           );
         }
 
@@ -184,6 +191,7 @@ export function voiceHandlers(ctx: AppContext) {
             expireTime: new Date(now + 30 * 60_000).toISOString(),
             newSessionExpireTime: new Date(now + 2 * 60_000).toISOString(),
           }),
+          signal: AbortSignal.timeout(fetchTimeoutMs),
         });
 
         const text = await res.text();
@@ -217,7 +225,7 @@ export function voiceHandlers(ctx: AppContext) {
 
       if (!conn) {
         throw new Error(
-          'No xAI API key found. Add an xAI API key in Settings -> Models or set XAI_API_KEY.',
+          'No xAI API key found. Add an xAI API key in Settings → Models or set XAI_API_KEY.',
         );
       }
 
@@ -231,6 +239,7 @@ export function voiceHandlers(ctx: AppContext) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({expires_after: {seconds: 300}}),
+        signal: AbortSignal.timeout(fetchTimeoutMs),
       });
 
       const text = await res.text();

@@ -168,3 +168,59 @@ test('voiceRealtimeSession mints ephemeral secret for xAI Grok Voice', async t =
 
   assert.deepEqual(res.protocols, ['xai-client-secret.ephemeral-secret-123']);
 });
+
+test('voiceHandlers aborts stalled upstream requests when timeout expires', async t => {
+  const sockets = new Set<import('node:net').Socket>();
+  const server = createServer(() => {
+    // Intentionally never respond so the fetch timeout triggers.
+  });
+
+  server.on('connection', socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const s of sockets) s.destroy();
+    server.close();
+  });
+
+  const {port} = server.address() as AddressInfo;
+  const handlers = voiceHandlers(
+    fakeCtx(
+      {apiKey: 'sk-test-key', baseURL: `http://127.0.0.1:${port}/v1`},
+      true,
+      {
+        google: {
+          apiKey: 'AIza-test-key',
+          baseURL: `http://127.0.0.1:${port}/v1beta`,
+        },
+        xai: {
+          apiKey: 'xai-test-key',
+          baseURL: `http://127.0.0.1:${port}/v1`,
+        },
+      },
+    ),
+    {fetchTimeoutMs: 50},
+  );
+
+  await assert.rejects(
+    () =>
+      handlers.voiceRealtimeConnect({
+        sdp: 'v=0\r\n',
+        model: 'gpt-realtime-2.1',
+      }),
+    (err: unknown) => err instanceof Error && err.name === 'TimeoutError',
+  );
+
+  await assert.rejects(
+    () => handlers.voiceRealtimeSession({provider: 'google'}),
+    (err: unknown) => err instanceof Error && err.name === 'TimeoutError',
+  );
+
+  await assert.rejects(
+    () => handlers.voiceRealtimeSession({provider: 'xai'}),
+    (err: unknown) => err instanceof Error && err.name === 'TimeoutError',
+  );
+});

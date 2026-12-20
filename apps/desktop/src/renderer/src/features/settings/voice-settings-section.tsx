@@ -21,6 +21,7 @@ import {
   VOICES_BY_PROVIDER,
   type VoiceProviderId,
 } from '@/features/voice/voice-models';
+import {local} from '@/lib/host';
 
 import type {Save} from './agent-tab';
 import {ProviderAvatar} from './provider-avatar';
@@ -29,7 +30,8 @@ const INPUT_MODES = [
   {
     value: 'live',
     label: 'Hands-free (Live)',
-    description: 'Listens continuously while voice mode is open. Just speak.',
+    description:
+      'Listens continuously while voice control is open. Just speak.',
   },
   {
     value: 'ptt',
@@ -76,12 +78,20 @@ export function VoiceSettingsSection({
   const isMac =
     typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 
-  const globalShortcut = isMac ? 'Cmd+Shift+Space' : 'Ctrl+Shift+Space';
+  const isDesktop = Boolean(local());
+  const shortcutHintText = isDesktop
+    ? `Press ${isMac ? 'Cmd+Shift+Space' : 'Ctrl+Shift+Space'} anywhere to start talking.`
+    : `Press ${isMac ? 'Cmd+Shift+V' : 'Ctrl+Shift+V'} to start talking.`;
+
+  const hasChatGptSubscription =
+    activeModel.providerId === 'openai' &&
+    !providerConnected &&
+    settings.credentials.some(c => c.authKind === 'chatgpt-subscription');
 
   return (
     <SettingsSection
-      title="Voice mode"
-      hint={`Reuses your provider API keys. Press ${globalShortcut} anywhere to start talking.`}
+      title="Voice control"
+      hint={`Reuses your provider API keys. ${shortcutHintText}`}
     >
       <SettingsCard>
         <SettingsRow title="Voice model" description={activeModel.description}>
@@ -165,34 +175,39 @@ export function VoiceSettingsSection({
               </span>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5 type-small text-muted-ink">
-                <StatusDot tone="warn" />
-                <span>
-                  Add{' '}
-                  {/^[aeiou]|^xai\b/i.test(activeModel.providerName)
-                    ? 'an'
-                    : 'a'}{' '}
-                  <span className="font-medium text-ink">
-                    {activeModel.providerName}
-                  </span>{' '}
-                  API key to use {activeModel.name}
-                </span>
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5 type-small text-muted-ink">
+                  <StatusDot tone="warn" />
+                  <span>
+                    Add your{' '}
+                    <span className="font-medium text-ink">
+                      {activeModel.providerName}
+                    </span>{' '}
+                    API key to use {activeModel.name}
+                  </span>
+                </div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => onConnectProvider(activeModel.providerId)}
+                >
+                  Add {activeModel.providerName} key
+                </Button>
               </div>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => onConnectProvider(activeModel.providerId)}
-              >
-                Add {activeModel.providerName} key
-              </Button>
+              {hasChatGptSubscription ? (
+                <p className="pl-[18px] type-caption text-muted-ink">
+                  ChatGPT subscriptions do not include OpenAI Realtime — add an
+                  OpenAI API key to use voice control.
+                </p>
+              ) : null}
             </div>
           )}
         </div>
 
         <SettingsRow
           title="Spoken replies"
-          description="Speak confirmations and answers aloud. Off by default — voice mode acts silently and shows status in the HUD."
+          description="Speak confirmations and answers aloud. Off by default — voice control acts silently and shows status in the HUD."
         >
           <Switch
             checked={spokenReplies}
@@ -222,7 +237,7 @@ export function VoiceSettingsSection({
 
         <SettingsRow
           title="Input mode"
-          description="How voice mode listens when active. You can also toggle this right from the HUD."
+          description="How voice control listens when active. You can also toggle this right from the HUD."
         >
           <SettingsSelect
             title="Input mode"

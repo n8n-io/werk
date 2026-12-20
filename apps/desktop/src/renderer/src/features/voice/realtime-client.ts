@@ -1,5 +1,4 @@
-import {host} from '@/lib/host';
-
+import {host} from '../../lib/host';
 import {buildVoiceInstructions, VOICE_TOOLS} from './voice-tools';
 import type {
   VoiceAppSnapshot,
@@ -211,6 +210,7 @@ export class OpenAIRealtimeClient {
       this.cb.onModel(result.model);
       await pc.setRemoteDescription({type: 'answer', sdp: result.sdp});
     } catch (err) {
+      if (this.closed) return;
       const msg =
         err instanceof Error ? err.message : 'Failed to start voice control.';
 

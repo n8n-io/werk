@@ -193,9 +193,10 @@ export function VoiceHud({
         ? 'Microphone access required'
         : 'Voice control error';
 
-    const article = /^[aeiou]|^xai\b/i.test(providerLabel) ? 'an' : 'a';
     const errorDetail = missingKey
-      ? `Add ${article} ${providerLabel} API key under Settings → Models to use voice control.`
+      ? voice.providerName
+        ? `Add your ${voice.providerName} API key under Settings → Models to use voice control.`
+        : 'Add a provider API key under Settings → Models to use voice control.'
       : (voice.error ?? 'Could not connect to voice control.');
 
     const errorActions: NoticeAction[] = [];
@@ -227,7 +228,7 @@ export function VoiceHud({
       <div
         className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col items-end"
         role="region"
-        aria-label="Voice Control"
+        aria-label="Voice control"
       >
         <div className="pointer-events-auto animate-in fade-in-0 slide-in-from-bottom-1 duration-150">
           <Notice
@@ -326,7 +327,7 @@ export function VoiceHud({
     <div
       className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col items-end"
       role="region"
-      aria-label="Voice Control"
+      aria-label="Voice control"
     >
       <style>{VOICE_KEYFRAMES}</style>
       <div
@@ -375,11 +376,7 @@ export function VoiceHud({
                 onClick={() =>
                   voice.setMode(voice.mode === 'vad' ? 'ptt' : 'vad')
                 }
-                aria-label={
-                  voice.mode === 'vad'
-                    ? 'Switch to push-to-talk mode'
-                    : 'Switch to hands-free live mode'
-                }
+                aria-label="Push-to-talk mode"
                 aria-pressed={voice.mode === 'ptt'}
                 title={
                   voice.mode === 'vad'
@@ -399,11 +396,7 @@ export function VoiceHud({
               <button
                 type="button"
                 onClick={voice.toggleSpokenReplies}
-                aria-label={
-                  voice.spokenReplies
-                    ? 'Mute spoken replies'
-                    : 'Enable spoken replies'
-                }
+                aria-label="Spoken replies"
                 aria-pressed={voice.spokenReplies}
                 title={
                   voice.spokenReplies
@@ -423,7 +416,7 @@ export function VoiceHud({
             <button
               type="button"
               onClick={voice.toggleMute}
-              aria-label={voice.muted ? 'Unmute microphone' : 'Mute microphone'}
+              aria-label="Mute microphone"
               aria-pressed={voice.muted}
               title={voice.muted ? 'Unmute microphone' : 'Mute microphone'}
               className={cn(
@@ -443,8 +436,8 @@ export function VoiceHud({
             <button
               type="button"
               onClick={voice.stop}
-              aria-label="Close Voice Control"
-              title="Close Voice Control (Esc)"
+              aria-label="Close voice control"
+              title="Close voice control (Esc)"
               className="flex size-6 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-surface-strong/70 hover:text-ink"
             >
               <XIcon className="size-3.5" />
@@ -454,9 +447,9 @@ export function VoiceHud({
 
         {/* Single clean conversational flow — no boxes or divider walls */}
         {hasBody ? (
-          <div className="mt-2 flex flex-col gap-2 pl-8" aria-live="polite">
+          <div className="mt-2 flex flex-col gap-2 pl-8">
             {transcript ? (
-              <p className="animate-in fade-in-0 slide-in-from-bottom-1 duration-150 text-[12px] leading-snug text-muted-ink">
+              <p className="max-h-24 overflow-y-auto break-words animate-in fade-in-0 slide-in-from-bottom-1 duration-150 text-[12px] leading-snug text-muted-ink">
                 “{transcript}”
               </p>
             ) : null}
@@ -464,7 +457,7 @@ export function VoiceHud({
             {voice.activeTool ? (
               <p
                 data-voice-anim=""
-                className="bg-gradient-to-r from-sky-600 via-cyan-400 to-sky-600 bg-clip-text text-[12.5px] font-medium text-transparent dark:from-sky-300 dark:via-cyan-100 dark:to-sky-300 animate-in fade-in-0 duration-150"
+                className="break-words bg-gradient-to-r from-sky-600 via-cyan-400 to-sky-600 bg-clip-text text-[12.5px] font-medium text-transparent dark:from-sky-300 dark:via-cyan-100 dark:to-sky-300 animate-in fade-in-0 duration-150"
                 style={{
                   backgroundSize: '200% 100%',
                   animation: 'voice-text-shimmer 2.2s linear infinite',
@@ -475,16 +468,21 @@ export function VoiceHud({
             ) : null}
 
             {assistantReply ? (
-              <p className="max-h-40 overflow-y-auto animate-in fade-in-0 slide-in-from-bottom-1 duration-200 text-[13px] leading-relaxed text-ink">
+              <p className="max-h-40 overflow-y-auto break-words animate-in fade-in-0 slide-in-from-bottom-1 duration-200 text-[13px] leading-relaxed text-ink">
                 {assistantReply}
               </p>
             ) : null}
 
             {/* Only surface a single inline note when something failed, or a whisper-quiet check when done */}
             {latestFailure ? (
-              <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-rose-500 dark:text-rose-300 animate-in fade-in-0 duration-150">
-                <AlertCircleIcon className="size-3.5 shrink-0" />
-                <span>{latestFailure.summary}</span>
+              <div
+                role="alert"
+                className="flex items-start gap-1.5 text-[11.5px] font-medium text-rose-500 dark:text-rose-300 animate-in fade-in-0 duration-150"
+              >
+                <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0 break-words">
+                  {latestFailure.summary}
+                </span>
               </div>
             ) : !voice.activeTool && latestAction?.ok ? (
               <div className="flex items-center gap-1.5 text-[11.5px] text-muted-ink/80 animate-in fade-in-0 duration-200">

@@ -1,5 +1,4 @@
-import {host} from '@/lib/host';
-
+import {host} from '../../lib/host';
 import {
   startAnalyserLevelMeter,
   type RealtimeClientCallbacks,
@@ -1206,6 +1205,12 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
           this.flushFollowupIfReady();
         } else {
           this.cb.onTurnEnd?.();
+
+          if (this.pendingSnapshot && !this.closed) {
+            const next = this.pendingSnapshot;
+            this.pendingSnapshot = null;
+            this.sendInstructionsUpdate(next);
+          }
           this.finishTurn();
         }
 

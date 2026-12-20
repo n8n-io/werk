@@ -511,6 +511,34 @@ test('navigate_view validates capabilities and resolves settings aliases', async
     fn: 'navigateView',
     args: {view: 'settings', settingsTab: 'editor', projectId: undefined},
   });
+
+  const modsRes = await executeVoiceTool(
+    'navigate_view',
+    {view: 'settings', settings_tab: 'mods'},
+    noChanges.bridge,
+  );
+
+  assert.equal(modsRes.ok, true);
+  assert.deepEqual(noChanges.calls[1], {
+    fn: 'navigateView',
+    args: {view: 'settings', settingsTab: 'mods', projectId: undefined},
+  });
+
+  const voiceRes = await executeVoiceTool(
+    'navigate_view',
+    {view: 'settings', settings_tab: 'voice'},
+    noChanges.bridge,
+  );
+
+  assert.equal(voiceRes.ok, true);
+  assert.deepEqual(noChanges.calls[2], {
+    fn: 'navigateView',
+    args: {view: 'settings', settingsTab: 'models', projectId: undefined},
+  });
+
+  assert.equal(resolveSettingsTab('microphone'), 'models');
+  assert.equal(resolveSettingsTab('speech'), 'models');
+  assert.equal(resolveSettingsTab('mods'), 'mods');
 });
 
 test('navigate_view, control_ui, open_bot, set_model, and update_settings invoke bridge cleanly', async () => {
@@ -614,6 +642,29 @@ test('describeVoiceToolCall returns friendly in-flight status messages', () => {
   assert.equal(
     describeVoiceToolCall('read_thread', {}),
     'Reading this thread...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('navigate_view', {view: 'new_artifact'}),
+    'Opening a new artifact...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('control_ui', {
+      action: 'set_panel_tab',
+      panel_tab: 'changes',
+    }),
+    'Opening changes panel...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('control_ui', {action: 'set_panel_tab'}),
+    'Switching side panel tab...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('control_ui', {action: 'toggle_sidebar'}),
+    'Toggling sidebar...',
   );
 });
 

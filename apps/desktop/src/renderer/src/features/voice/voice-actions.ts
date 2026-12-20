@@ -107,6 +107,10 @@ const SETTINGS_TAB_ALIASES: Record<string, VoiceSettingsTab> = {
   models: 'models',
   model: 'models',
   providers: 'models',
+  voice: 'models',
+  microphone: 'models',
+  mic: 'models',
+  speech: 'models',
   agent: 'agent',
   permissions: 'agent',
   approvals: 'agent',
@@ -117,6 +121,10 @@ const SETTINGS_TAB_ALIASES: Record<string, VoiceSettingsTab> = {
   servers: 'mcp',
   skills: 'skills',
   plugins: 'skills',
+  mods: 'mods',
+  mod: 'mods',
+  addons: 'mods',
+  extensions: 'mods',
   cloud: 'cloud',
   account: 'cloud',
   sync: 'cloud',
@@ -1113,7 +1121,7 @@ export async function executeVoiceTool(
           ok: false,
           summary: `Unknown settings tab: ${rawSettingsTab}`,
           detail:
-            'Available tabs: editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, cloud, updates, flags.',
+            'Available tabs: editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, mods, cloud, updates, flags.',
         };
       }
 

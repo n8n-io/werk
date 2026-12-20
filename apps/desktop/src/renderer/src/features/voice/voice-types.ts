@@ -16,6 +16,7 @@ export type VoiceSettingsTab =
   | 'agent'
   | 'mcp'
   | 'skills'
+  | 'mods'
   | 'cloud'
   | 'updates'
   | 'flags';

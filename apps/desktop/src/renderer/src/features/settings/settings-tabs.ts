@@ -62,7 +62,7 @@ export const SETTINGS_TABS = [
     icon: SparkIcon,
     blurb: 'Manage your providers and model settings.',
     keywords:
-      'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama reasoning effort context window',
+      'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama reasoning effort context window voice mic microphone realtime speech',
   },
   {
     id: 'agent',

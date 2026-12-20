@@ -347,12 +347,13 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
             'agent',
             'mcp',
             'skills',
+            'mods',
             'cloud',
             'updates',
             'flags',
           ],
           description:
-            'Settings tab when view is settings (editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, cloud, updates, flags).',
+            'Settings tab when view is settings (editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, mods, cloud, updates, flags).',
         },
         project: {
           type: 'string',
@@ -585,10 +586,26 @@ export function describeVoiceToolCall(
 
     case 'navigate_view': {
       const v = typeof args.view === 'string' ? args.view : 'view';
+      const viewLabels: Record<string, string> = {
+        conversation: 'conversation',
+        changes: 'changes',
+        context: 'context',
+        board: 'board',
+        overview: 'overview',
+        bots: 'bots',
+        todos: 'tasks',
+        memory: 'memory',
+        scratchpad: 'scratchpad',
+        settings: 'settings',
+        usage: 'usage',
+        new_artifact: 'a new artifact',
+      };
+
+      const label = viewLabels[v] ?? v.replace(/_/g, ' ');
       const tab =
         typeof args.settings_tab === 'string' ? ` (${args.settings_tab})` : '';
 
-      return `Opening ${v.replace('_', ' ')}${tab}...`;
+      return `Opening ${label}${tab}...`;
     }
 
     case 'control_ui': {
@@ -602,7 +619,40 @@ export function describeVoiceToolCall(
         return `Switching to ${args.tab}...`;
       }
 
-      return act ? `Running ${act.replace(/_/g, ' ')}...` : 'Updating UI...';
+      if (
+        act === 'set_panel_tab' &&
+        typeof args.panel_tab === 'string' &&
+        args.panel_tab.trim()
+      ) {
+        return `Opening ${args.panel_tab.trim()} panel...`;
+      }
+
+      const uiActionLabels: Record<string, string> = {
+        toggle_sidebar: 'Toggling sidebar...',
+        open_sidebar: 'Opening sidebar...',
+        close_sidebar: 'Closing sidebar...',
+        toggle_terminal: 'Toggling terminal...',
+        open_terminal: 'Opening terminal...',
+        open_browser: 'Opening browser...',
+        next_tab: 'Switching to next tab...',
+        previous_tab: 'Switching to previous tab...',
+        switch_tab: 'Switching tab...',
+        close_tab: 'Closing tab...',
+        split_right: 'Splitting pane right...',
+        split_down: 'Splitting pane down...',
+        toggle_panel: 'Toggling side panel...',
+        open_panel: 'Opening side panel...',
+        close_panel: 'Closing side panel...',
+        set_panel_tab: 'Switching side panel tab...',
+        dock_panel_right: 'Docking panel right...',
+        dock_panel_bottom: 'Docking panel to bottom...',
+        open_file: 'Opening file...',
+        create_file: 'Creating file...',
+        search_files: 'Searching files...',
+        open_command_palette: 'Opening command palette...',
+      };
+
+      return uiActionLabels[act] ?? 'Updating UI...';
     }
 
     case 'open_bot':

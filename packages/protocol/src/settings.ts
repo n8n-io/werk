@@ -218,7 +218,7 @@ export const FEATURE_FLAGS: Record<
   voiceControl: {
     label: 'Voice control',
     description:
-      'Control n8n Werk hands-free with OpenAI Realtime voice commands (requires an OpenAI API key and microphone access).',
+      'Control n8n Werk hands-free with realtime voice commands (requires an OpenAI, Google, or xAI API key and microphone access).',
   },
   mods: {
     label: 'Mods',
