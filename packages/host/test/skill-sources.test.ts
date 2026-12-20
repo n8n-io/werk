@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {describe, it} from 'node:test';
@@ -142,6 +149,44 @@ describe('discoverSourceContents', () => {
 });
 
 describe('SkillSourcesService', () => {
+  it('binds only canonical skill folders, not broad sources, manifest targets or unrelated siblings', async () => {
+    const tmp = makeTempDir();
+    const home = path.join(tmp, 'home');
+    const root = path.join(home, '.agents', 'skills');
+    const imported = path.join(tmp, 'imported');
+
+    try {
+      mkdirSync(path.join(tmp, 'data'));
+      mkdirSync(root, {recursive: true});
+      writeSkill(tmp, 'actual', 'Linked global skill');
+      symlinkSync(path.join(tmp, 'actual'), path.join(root, 'alias'), 'dir');
+      writeSkill(tmp, 'home', 'Home is never a skill mount');
+      symlinkSync(home, path.join(root, 'unsafe'), 'dir');
+      writeSkill(imported, 'helper', 'Imported skill');
+      mkdirSync(path.join(imported, 'unrelated'));
+      mkdirSync(path.join(imported, 'linked'));
+      symlinkSync(
+        path.join(home, 'SKILL.md'),
+        path.join(imported, 'linked', 'SKILL.md'),
+      );
+
+      const svc = new SkillSourcesService(path.join(tmp, 'data'), home);
+      const view = await svc.addSource({kind: 'folder', path: imported});
+      const actual = realpathSync(path.join(tmp, 'actual'));
+      assert.deepEqual(await svc.globalSkillDirs(), [
+        actual,
+        realpathSync(path.join(imported, 'helper')),
+      ]);
+
+      const source = view.sources[1];
+      assert.ok(source);
+      await svc.updateSource({id: source.id, enabled: false});
+      assert.deepEqual(await svc.globalSkillDirs(), [actual]);
+    } finally {
+      rmSync(tmp, {recursive: true, force: true});
+    }
+  });
+
   it('auto-detects local agent skills, connects them, toggles, and feeds extraRoots into listSkills', async () => {
     const tmp = makeTempDir();
     const dataDir = path.join(tmp, 'data');
@@ -278,6 +323,17 @@ describe('SkillSourcesService', () => {
         gitSource.skills.map(s => s.name),
         ['code-review'],
       );
+
+      assert.deepEqual(await svc.globalSkillDirs(), [
+        realpathSync(
+          path.join(
+            dataDir,
+            'skill-sources',
+            gitSource.id,
+            'plugins/eng/skills/code-review',
+          ),
+        ),
+      ]);
 
       // Add a new skill to remote and sync
       writeSkill(

@@ -88,7 +88,12 @@ export interface ThreadRegistryDeps {
   ephemeral?: boolean;
   reviewProfile?: boolean;
   store: WorkspaceStore;
-  runtime(projectId: string, threadId: string | null): Runtime;
+  runtime(
+    projectId: string,
+    threadId: string | null,
+    skillDirs?: readonly string[],
+  ): Runtime;
+  globalSkillDirs?(threadId: string): Promise<string[]> | undefined;
   /** Downscales images tools return before they're stored with the thread; none by default. */
   images?: ImageCodec;
   /** Tools beyond the built-in ones: the project's skills, its MCP tools once its servers have started, and those that manage Rokura. */
@@ -694,6 +699,10 @@ export class ThreadRegistry {
   /** The thread's session, created with current settings if it has none. */
   async session(threadId: string): Promise<Session> {
     const t = await this.get(threadId);
+    if (t.session && !t.updating) return t.session;
+    const discovery = this.deps.globalSkillDirs?.(threadId);
+    const skillDirs = discovery && (await discovery);
+    // Another caller may have created the session while discovery was reading the filesystem.
     while (t.updating) await t.updating;
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
@@ -709,7 +718,7 @@ export class ThreadRegistry {
       memoryModel,
       placement,
       effort,
-    } = this.deps.runtime(meta.projectId, threadId);
+    } = this.deps.runtime(meta.projectId, threadId, skillDirs);
 
     t.sandbox = sandbox;
     // A user can claim a bot's thread while an approval is pending.

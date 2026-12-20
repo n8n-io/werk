@@ -93,9 +93,12 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const learned =
       reviewer || headless ? undefined : ctx.learnedFor(projectId);
 
+    // Use the same home as the Linux sandbox's global skill discovery.
+    const home = process.platform === 'linux' ? env.homeDir : undefined;
+
     const skillOptions = {
       projectDirs: project.dirs,
-      home: env.globalSkills === false ? null : undefined,
+      home: env.globalSkills === false ? null : home,
       appDir: headless ? undefined : env.appSkillsDir,
       extraSkills: env.extraSkills,
       // A reviewer may read skills but not write learned ones.
