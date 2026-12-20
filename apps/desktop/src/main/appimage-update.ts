@@ -46,7 +46,17 @@ export async function installAppImage(
 
     await chmod(staged, 0o755);
     await access(staged, constants.X_OK);
-    await link(image, backup);
+
+    // Portable drives may support atomic rename but not hard links.
+    try {
+      await link(image, backup);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'ENOSYS')
+        throw error;
+      await copyFile(image, backup, constants.COPYFILE_EXCL);
+    }
+
     await rename(staged, image);
 
     try {
