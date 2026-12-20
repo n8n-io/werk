@@ -97,7 +97,8 @@ test('git in a host terminal gets the GitHub token from the host, which the shel
     assert.match(s.output(), new RegExp(`PW:${token}`));
     assert.match(s.output(), /username=x-access-token/);
     // The request itself never reaches the screen, and the token is printed only where git printed it.
-    assert.doesNotMatch(s.output(), /7799/);
+    // The prompt can contain 7799 in its hostname (e.g. Mac-1797799355063).
+    assert.doesNotMatch(s.output(), /7799;loop-git-credential=/);
     assert.equal(s.output().split(token).length - 1, 1);
 
     // Nothing in the shell's environment holds it.
