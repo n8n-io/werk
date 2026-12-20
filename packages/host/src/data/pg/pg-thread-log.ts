@@ -237,7 +237,12 @@ export class PgThreadLog implements ThreadLog {
 
     if (cached?.events !== undefined) {
       const all = JSON.parse(cached.events) as CoreEvent[];
-      const start = Math.max(0, all.length - limit);
+      let start = Math.max(0, all.length - limit);
+
+      while (start > 0 && all[start]!.type !== 'turn.started') {
+        start--;
+      }
+
       let omittedFinishedTurns = 0;
 
       for (let i = 0; i < start; i++) {
@@ -288,7 +293,39 @@ export class PgThreadLog implements ThreadLog {
       const row = tailRows[0];
       const hasJournal = journalRows[0]?.has_journal ?? false;
       if (!hasJournal && !this.sharedWriter) this.emptyJournals.add(id);
-      const firstIdx = row?.first_idx ?? 0;
+      let events = JSON.parse(row?.body ?? '[]') as CoreEvent[];
+      let firstIdx = row?.first_idx ?? 0;
+
+      // Never cut a turn in half: if the window starts mid-turn, extend backward to its turn.started.
+      if (
+        firstIdx > 0 &&
+        events.length > 0 &&
+        events[0]!.type !== 'turn.started'
+      ) {
+        const turnRows = await q.query<{start_idx: number | null}>(
+          `select max(idx)::int as start_idx
+           from thread_events
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.started'`,
+          [this.accountId, id, firstIdx],
+        );
+
+        const alignedIdx = turnRows[0]?.start_idx ?? 0;
+
+        if (alignedIdx < firstIdx) {
+          const prefixRows = await q.query<{body: string}>(
+            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
+            [this.accountId, id, alignedIdx, firstIdx],
+          );
+
+          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
+          if (prefix.length > 0) events = [...prefix, ...events];
+          firstIdx = alignedIdx;
+        }
+      }
+
       let omittedFinishedTurns = 0;
 
       if (firstIdx > 0) {
@@ -304,7 +341,7 @@ export class PgThreadLog implements ThreadLog {
       }
 
       return {
-        events: JSON.parse(row?.body ?? '[]') as CoreEvent[],
+        events,
         total: row?.total ?? 0,
         omittedFinishedTurns,
         hasJournal,
@@ -346,7 +383,12 @@ export class PgThreadLog implements ThreadLog {
         if (i === 0) end = 0;
       }
 
-      const start = Math.max(0, end - limit);
+      let start = Math.max(0, end - limit);
+
+      while (start > 0 && all[start]!.type !== 'turn.started') {
+        start--;
+      }
+
       let omittedFinishedTurns = 0;
 
       for (let i = 0; i < start; i++) {
@@ -390,10 +432,42 @@ export class PgThreadLog implements ThreadLog {
       ]);
 
       const parsed = JSON.parse(pageRows[0]?.body ?? '[]') as CoreEvent[];
-      const hasMore = parsed.length > limit;
-      const events = hasMore ? parsed.slice(parsed.length - limit) : parsed;
+      let hasMore = parsed.length > limit;
+      let events = hasMore ? parsed.slice(parsed.length - limit) : parsed;
       const rawFirstIdx = pageRows[0]?.first_idx ?? 0;
-      const firstIdx = hasMore ? rawFirstIdx + 1 : rawFirstIdx;
+      let firstIdx = hasMore ? rawFirstIdx + 1 : rawFirstIdx;
+
+      // Never cut a turn in half: if the page starts mid-turn, extend backward to its turn.started.
+      if (
+        firstIdx > 0 &&
+        events.length > 0 &&
+        events[0]!.type !== 'turn.started'
+      ) {
+        const turnRows = await q.query<{start_idx: number | null}>(
+          `select max(idx)::int as start_idx
+           from thread_events
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.started'`,
+          [this.accountId, id, firstIdx],
+        );
+
+        const alignedIdx = turnRows[0]?.start_idx ?? 0;
+
+        if (alignedIdx < firstIdx) {
+          const prefixRows = await q.query<{body: string}>(
+            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
+            [this.accountId, id, alignedIdx, firstIdx],
+          );
+
+          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
+          if (prefix.length > 0) events = [...prefix, ...events];
+          firstIdx = alignedIdx;
+          hasMore = firstIdx > 0;
+        }
+      }
+
       let omittedFinishedTurns = 0;
 
       if (firstIdx > 0) {

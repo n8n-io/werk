@@ -224,46 +224,12 @@ export class ThreadRegistry {
         this.revalidateInBackground(id, existing.version);
       }
 
-      const all = existing.events;
-
-      if (all.length <= limit) {
-        return {events: all, total: all.length, omittedFinishedTurns: 0};
-      }
-
-      const start = all.length - limit;
-      let omittedFinishedTurns = 0;
-
-      for (let i = 0; i < start; i++) {
-        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
-      }
-
-      return {
-        events: all.slice(start),
-        total: all.length,
-        omittedFinishedTurns,
-      };
+      return this.sliceEventTail(existing.events, limit);
     }
 
     // If a full load is already in flight, reuse it.
     if (this.loading.has(id)) {
-      const all = (await this.get(id)).events;
-
-      if (all.length <= limit) {
-        return {events: all, total: all.length, omittedFinishedTurns: 0};
-      }
-
-      const start = all.length - limit;
-      let omittedFinishedTurns = 0;
-
-      for (let i = 0; i < start; i++) {
-        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
-      }
-
-      return {
-        events: all.slice(start),
-        total: all.length,
-        omittedFinishedTurns,
-      };
+      return this.sliceEventTail((await this.get(id)).events, limit);
     }
 
     // Fast path 2: bounded tailCache hit — return immediately and revalidate version in background.
@@ -290,40 +256,54 @@ export class ThreadRegistry {
         : null;
 
       if (tail) {
-        // Small thread: we got every event, so populate `live` directly for instant warm hits & sends.
-        if (tail.total <= limit && tail.version !== undefined) {
-          const t: LiveThread = {
-            session: null,
-            history: null,
-            events: tail.events,
-            status: 'idle',
-            asking: new Set(),
-            stale: false,
-            version: tail.version,
-            saved: tail.events.length,
-            bytes: tail.size ?? 0,
-            writeQueue: Promise.resolve(),
-            writing: false,
-          };
+        // Re-check live/loading after the storage await so a late prefetch never overwrites a running session or repopulates tailCache after get().
+        const nowLive = this.live.get(id);
 
-          this.live.set(id, t);
-          if (this.endLostJobs(id, t.events)) this.persist(id);
-          void this.backfillContextBreakdown(id, t);
-          this.evict(id);
-        } else if (tail.version !== undefined) {
-          this.tailCache.delete(id);
-          this.tailCache.set(id, {
-            events: tail.events,
-            total: tail.total,
-            omittedFinishedTurns: tail.omittedFinishedTurns,
-            version: tail.version,
-            limit,
-          });
+        if (nowLive) {
+          return this.sliceEventTail(nowLive.events, limit);
+        }
 
-          while (this.tailCache.size > 32) {
-            const oldest = this.tailCache.keys().next().value;
-            if (oldest === undefined) break;
-            this.tailCache.delete(oldest);
+        if (!this.loading.has(id)) {
+          // Small thread: we got every event, so populate `live` directly for instant warm hits & sends.
+          if (tail.total <= limit && tail.version !== undefined) {
+            const t: LiveThread = {
+              session: null,
+              history: null,
+              events: tail.events,
+              status: 'idle',
+              asking: new Set(),
+              stale: false,
+              version: tail.version,
+              saved: tail.events.length,
+              bytes: tail.size ?? 0,
+              writeQueue: Promise.resolve(),
+              writing: false,
+            };
+
+            this.live.set(id, t);
+            if (this.endLostJobs(id, t.events)) this.persist(id);
+            void this.backfillContextBreakdown(id, t);
+            this.evict(id);
+          } else if (tail.version !== undefined) {
+            // Reconcile any background jobs still marked running after a restart by promoting through get() so the fix persists.
+            if (this.endLostJobs(id, tail.events)) {
+              return this.sliceEventTail((await this.get(id)).events, limit);
+            }
+
+            this.tailCache.delete(id);
+            this.tailCache.set(id, {
+              events: tail.events,
+              total: tail.total,
+              omittedFinishedTurns: tail.omittedFinishedTurns,
+              version: tail.version,
+              limit,
+            });
+
+            while (this.tailCache.size > 32) {
+              const oldest = this.tailCache.keys().next().value;
+              if (oldest === undefined) break;
+              this.tailCache.delete(oldest);
+            }
           }
         }
 
@@ -334,24 +314,7 @@ export class ThreadRegistry {
         };
       }
 
-      const all = (await this.get(id)).events;
-
-      if (all.length <= limit) {
-        return {events: all, total: all.length, omittedFinishedTurns: 0};
-      }
-
-      const start = all.length - limit;
-      let omittedFinishedTurns = 0;
-
-      for (let i = 0; i < start; i++) {
-        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
-      }
-
-      return {
-        events: all.slice(start),
-        total: all.length,
-        omittedFinishedTurns,
-      };
+      return this.sliceEventTail((await this.get(id)).events, limit);
     })().finally(() => {
       this.tailLoading.delete(id);
     });
@@ -359,6 +322,33 @@ export class ThreadRegistry {
     this.tailLoading.set(id, load);
 
     return load;
+  }
+
+  private sliceEventTail(
+    all: CoreEvent[],
+    limit: number,
+  ): {events: CoreEvent[]; total: number; omittedFinishedTurns: number} {
+    if (all.length <= limit) {
+      return {events: all, total: all.length, omittedFinishedTurns: 0};
+    }
+
+    let start = all.length - limit;
+
+    while (start > 0 && all[start]!.type !== 'turn.started') {
+      start--;
+    }
+
+    let omittedFinishedTurns = 0;
+
+    for (let i = 0; i < start; i++) {
+      if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+    }
+
+    return {
+      events: start > 0 ? all.slice(start) : all,
+      total: all.length,
+      omittedFinishedTurns,
+    };
   }
 
   /**
@@ -386,27 +376,14 @@ export class ThreadRegistry {
 
     if (!page) return null;
 
-    let events = page.events;
-    let omittedFinishedTurns = page.omittedFinishedTurns;
-
-    if (page.hasMore && events.length > 0) {
-      const firstTurn = events.findIndex(e => e.type === 'turn.started');
-
-      if (firstTurn > 0) {
-        for (let i = 0; i < firstTurn; i++) {
-          if (events[i]!.type === 'turn.finished') omittedFinishedTurns++;
-        }
-
-        events = events.slice(firstTurn);
-      }
-    }
+    const events = page.events;
 
     return {
       events,
       hasMore: page.hasMore,
       earliestSeq: events.length > 0 ? events[0]!.seq : null,
       totalCount: page.total,
-      omittedFinishedTurns,
+      omittedFinishedTurns: page.omittedFinishedTurns,
     };
   }
 

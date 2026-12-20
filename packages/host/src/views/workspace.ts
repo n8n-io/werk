@@ -473,26 +473,11 @@ export async function sessionView(
         const tail = await ctx.threads.eventTail(threadId, INITIAL_EVENT_TAIL);
 
         if (tail.total > tail.events.length && tail.events.length > 0) {
-          const firstTurn = tail.events.findIndex(
-            e => e.type === 'turn.started',
-          );
-
-          let trimStart = 0;
-          let extraOmitted = 0;
-
-          if (firstTurn > 0) {
-            trimStart = firstTurn;
-
-            for (let i = 0; i < firstTurn; i++) {
-              if (tail.events[i]!.type === 'turn.finished') extraOmitted++;
-            }
-          }
-
-          events = trimStart > 0 ? tail.events.slice(trimStart) : tail.events;
+          events = tail.events;
           hasEarlierEvents = true;
           earliestSeq = events[0]!.seq;
           totalEventCount = tail.total;
-          omittedFinishedTurns = tail.omittedFinishedTurns + extraOmitted;
+          omittedFinishedTurns = tail.omittedFinishedTurns;
         } else {
           events = tail.events;
         }
