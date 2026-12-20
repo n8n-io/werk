@@ -3895,6 +3895,7 @@ export function App() {
         canManageWorktrees: Boolean(project && canManageWorktrees(project.id)),
         canOpenChanges: Boolean(session.threadId && changesTotal > 0),
         canOpenTodos: Boolean(todosOn),
+        canOpenMods: Boolean(modsOn),
         canOpenTerminal: Boolean(project && shells && explorerKey),
         canExport: Boolean(thread && canExport()),
         canFork: Boolean(

@@ -1181,6 +1181,18 @@ export async function executeVoiceTool(
         };
       }
 
+      if (
+        view === 'settings' &&
+        settingsTab === 'mods' &&
+        snap.capabilities?.canOpenMods === false
+      ) {
+        return {
+          ok: false,
+          summary: 'Mods is disabled',
+          detail: 'Enable Mods under Settings → Feature flags to use it.',
+        };
+      }
+
       await bridge.navigateView({
         view,
         settingsTab,

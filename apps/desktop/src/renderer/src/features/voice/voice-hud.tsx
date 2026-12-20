@@ -468,7 +468,10 @@ export function VoiceHud({
             ) : null}
 
             {assistantReply ? (
-              <p className="max-h-40 overflow-y-auto break-words animate-in fade-in-0 slide-in-from-bottom-1 duration-200 text-[13px] leading-relaxed text-ink">
+              <p
+                aria-live="polite"
+                className="max-h-40 overflow-y-auto break-words animate-in fade-in-0 slide-in-from-bottom-1 duration-200 text-[13px] leading-relaxed text-ink"
+              >
                 {assistantReply}
               </p>
             ) : null}
@@ -485,7 +488,11 @@ export function VoiceHud({
                 </span>
               </div>
             ) : !voice.activeTool && latestAction?.ok ? (
-              <div className="flex items-center gap-1.5 text-[11.5px] text-muted-ink/80 animate-in fade-in-0 duration-200">
+              <div
+                aria-live="polite"
+                aria-atomic="true"
+                className="flex items-center gap-1.5 text-[11.5px] text-muted-ink/80 animate-in fade-in-0 duration-200"
+              >
                 <CheckIcon className="size-3 shrink-0 text-teal-500 dark:text-teal-300" />
                 <span className="truncate">{latestAction.summary}</span>
               </div>

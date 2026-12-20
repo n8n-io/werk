@@ -524,6 +524,37 @@ test('navigate_view validates capabilities and resolves settings aliases', async
     args: {view: 'settings', settingsTab: 'mods', projectId: undefined},
   });
 
+  const modsDisabled = makeBridge(
+    makeSnapshot({
+      capabilities: {
+        canNewWorktree: false,
+        canManageWorktrees: false,
+        canOpenChanges: false,
+        canOpenTodos: false,
+        canOpenMods: false,
+        canOpenTerminal: false,
+        canExport: false,
+        canFork: false,
+        hasActiveThread: true,
+        isArchived: false,
+      },
+    }),
+  );
+
+  const modsBlocked = await executeVoiceTool(
+    'navigate_view',
+    {view: 'settings', settings_tab: 'mods'},
+    modsDisabled.bridge,
+  );
+
+  assert.equal(modsBlocked.ok, false);
+  assert.match(
+    modsBlocked.detail ?? '',
+    /Enable Mods under Settings → Feature flags/,
+  );
+
+  assert.equal(modsDisabled.calls.length, 0);
+
   const voiceRes = await executeVoiceTool(
     'navigate_view',
     {view: 'settings', settings_tab: 'voice'},
@@ -665,6 +696,21 @@ test('describeVoiceToolCall returns friendly in-flight status messages', () => {
   assert.equal(
     describeVoiceToolCall('control_ui', {action: 'toggle_sidebar'}),
     'Toggling sidebar...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('control_ui', {action: 'go_back'}),
+    'Going back...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('control_ui', {action: 'go_forward'}),
+    'Going forward...',
+  );
+
+  assert.equal(
+    describeVoiceToolCall('control_ui', {action: 'focus_other_pane'}),
+    'Switching pane...',
   );
 });
 
@@ -871,6 +917,7 @@ test('split panes, editor selection, and composer tray surface in instructions, 
       'Active selection: apps/desktop/src/renderer/src/app/app.tsx lines 40-52 (diff)',
     ),
   );
+
   assert.ok(instructions.includes('2 pending review comment(s)/quote(s)'));
   assert.ok(instructions.includes('unsent draft ("Please simplify this")'));
 
@@ -881,6 +928,7 @@ test('split panes, editor selection, and composer tray surface in instructions, 
       'selection=apps/desktop/src/renderer/src/app/app.tsx:40-52',
     ),
   );
+
   assert.ok(
     update.includes('composer=draft, 1 attachments, 2 pending comments'),
   );
@@ -925,6 +973,7 @@ test('read_active_tab, background read_thread, composer flags on send_message, a
     {tab: 'app.tsx'},
     bridge,
   );
+
   assert.equal(tabRes.ok, true);
   assert.deepEqual(readTabArg, {tab: 'app.tsx'});
   assert.equal(
@@ -978,6 +1027,7 @@ test('read_active_tab, background read_thread, composer flags on send_message, a
     {action: 'focus_other_pane'},
     bridge,
   );
+
   assert.equal(paneRes.ok, true);
   assert.equal(paneRes.summary, 'Focused other pane');
 
@@ -986,6 +1036,7 @@ test('read_active_tab, background read_thread, composer flags on send_message, a
     {action: 'go_back'},
     bridge,
   );
+
   assert.equal(backRes.ok, true);
   assert.equal(backRes.summary, 'Went back');
 
@@ -994,6 +1045,7 @@ test('read_active_tab, background read_thread, composer flags on send_message, a
     {action: 'go_forward'},
     bridge,
   );
+
   assert.equal(fwdRes.ok, true);
   assert.equal(fwdRes.summary, 'Went forward');
 });
@@ -1066,6 +1118,7 @@ test('utterance turn anchor routes implicit voice actions to the thread/project 
     {text: 'Ship it'},
     bridge,
   );
+
   assert.equal(sendRes.ok, true);
   assert.match(sendRes.summary, /to Voice memo/);
   assert.deepEqual(calls.find(c => c.fn === 'sendMessage')?.args, {
