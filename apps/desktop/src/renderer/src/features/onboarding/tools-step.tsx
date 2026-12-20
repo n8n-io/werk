@@ -421,6 +421,15 @@ export function ToolsStep({
     [view?.servers],
   );
 
+  const missingSecretsFor = (entry: McpCatalogEntry) => {
+    // A saved value can still be invalid, e.g. an unusable n8n instance URL.
+    const missing = serverByName.get(entry.server)?.missingSecrets;
+
+    return entry.secrets.filter(
+      s => !savedSecrets.has(s.name) || missing?.includes(s.name),
+    );
+  };
+
   const connectEntry = async (
     entry: McpCatalogEntry,
     {skipClientCheck = false}: {skipClientCheck?: boolean} = {},
@@ -430,7 +439,7 @@ export function ToolsStep({
       !skipClientCheck &&
       Boolean(entry.client && !importedClients.has(entry.client));
 
-    const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
+    const missingSecrets = missingSecretsFor(entry);
 
     if (
       missingClient ||
@@ -505,9 +514,7 @@ export function ToolsStep({
       }
 
       // Once imported, if no extra secrets are needed, proceed directly to sign-in.
-      const missingSecrets = entry.secrets.filter(
-        s => !savedSecrets.has(s.name),
-      );
+      const missingSecrets = missingSecretsFor(entry);
 
       if (missingSecrets.length === 0) {
         void connectEntry(entry, {skipClientCheck: true});
@@ -528,7 +535,7 @@ export function ToolsStep({
       entry.client && !importedClients.has(entry.client),
     );
 
-    const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
+    const missingSecrets = missingSecretsFor(entry);
     const needsForm = missingSecrets.length > 0 || Boolean(entry.tokenAuth);
     const secretsReady = missingSecrets.every(s =>
       secretValues[s.name]?.trim(),
