@@ -106,8 +106,7 @@ async function turn(
 
   await client.invoke('sendMessage', {text, attachments: []});
   await finished;
-  const threadId = ((await client.invoke('getSession')) as SessionInfo)
-    .threadId!;
+  const threadId = host.context.store.activeThreadId!;
 
   change?.(host);
   client.close();
