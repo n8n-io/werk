@@ -11,12 +11,15 @@ const label = process.env.BENCH_LABEL || 'run';
 const count = Number(process.env.BENCH_THREADS || 20);
 const settle = Number(process.env.BENCH_SETTLE_MS || 2000);
 const root = path.resolve(__dirname, '..');
-const realData = path.join(app.getPath('appData'), 'n8n Loop');
+const werkData = path.join(app.getPath('appData'), 'n8n Werk');
+const realData = fs.existsSync(werkData)
+  ? werkData
+  : path.join(app.getPath('appData'), 'n8n Loop');
 
 // Copy only what the app reads, so the benchmark never touches real data. Caches the app builds for itself
 // (usage-cache.json, models-catalog.json) are kept between runs, so the first run measures a cold launch and later ones a normal launch;
 // BENCH_COLD=1 always starts cold.
-const tmp = path.join(os.tmpdir(), 'n8n-loop-bench');
+const tmp = path.join(os.tmpdir(), 'n8n-werk-bench');
 const caches = ['usage-cache.json', 'models-catalog.json'];
 if (process.env.BENCH_COLD === '1')
   fs.rmSync(tmp, {recursive: true, force: true});

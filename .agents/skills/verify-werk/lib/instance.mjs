@@ -111,7 +111,7 @@ function checkoutInfo() {
   };
 }
 
-export class LoopctlError extends Error {
+export class WerkctlError extends Error {
   constructor(message, extra = {}) {
     super(message);
     this.extra = extra;
@@ -121,7 +121,7 @@ export class LoopctlError extends Error {
 function requireState() {
   const state = readState();
   if (!state?.app?.pid)
-    throw new LoopctlError('not launched: run werkctl launch');
+    throw new WerkctlError('not launched: run werkctl launch');
 
   return state;
 }
@@ -130,12 +130,12 @@ function requireState() {
 export async function page(state = requireState()) {
   const list = await targets(state.app.debugPort);
   if (!list.length)
-    throw new LoopctlError(
+    throw new WerkctlError(
       `nothing answers on debugging port ${state.app.debugPort}: run werkctl doctor`,
     );
   const t = appTarget(list, state.app.rendererUrl);
   if (!t)
-    throw new LoopctlError('the app window is not open', {
+    throw new WerkctlError('the app window is not open', {
       targets: list.map(x => `${x.type} ${x.url}`),
     });
   const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
@@ -153,7 +153,7 @@ export async function waitReady(state, timeoutMs = LAUNCH_TIMEOUT, since = 0) {
 
   while (Date.now() < end) {
     if (state.app.pid && !alive(state.app.pid))
-      throw new LoopctlError('the dev build exited', {log: logTail()});
+      throw new WerkctlError('the dev build exited', {log: logTail()});
     state.app.rendererUrl ??= rendererUrl();
 
     try {
@@ -176,7 +176,7 @@ export async function waitReady(state, timeoutMs = LAUNCH_TIMEOUT, since = 0) {
     await sleep(500);
   }
 
-  throw new LoopctlError(`the app wasn't ready in ${timeoutMs} ms: ${last}`, {
+  throw new WerkctlError(`the app wasn't ready in ${timeoutMs} ms: ${last}`, {
     log: logTail(),
   });
 }
@@ -335,7 +335,7 @@ export async function launch({fresh = false} = {}) {
 
   if (!guard.ok) {
     await stopProcesses(state);
-    throw new LoopctlError(
+    throw new WerkctlError(
       `blocked: the instance isn't on our data folder (${guard.detail}); stopped it`,
     );
   }

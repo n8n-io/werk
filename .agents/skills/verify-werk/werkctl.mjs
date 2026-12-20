@@ -28,7 +28,7 @@ import {
   doctor,
   launch,
   logs,
-  LoopctlError,
+  WerkctlError,
   page,
   reload,
   status,
@@ -88,7 +88,7 @@ const ok = body => ({ok: true, ...body});
 
 function need(value, what) {
   if (value === undefined || value === true || value === '')
-    throw new LoopctlError(`missing ${what}`);
+    throw new WerkctlError(`missing ${what}`);
 
   return value;
 }
@@ -106,7 +106,7 @@ async function target(cdp, positionals, flags) {
     );
 
     if (!node)
-      throw new LoopctlError(
+      throw new WerkctlError(
         `no element ${a} on the page now: take a new snapshot`,
       );
 
@@ -133,19 +133,19 @@ async function withPage(fn) {
 async function fake(path, init) {
   const state = readState();
   if (!state?.fake?.port)
-    throw new LoopctlError('not launched: run werkctl launch');
+    throw new WerkctlError('not launched: run werkctl launch');
   const res = await fetch(`http://127.0.0.1:${state.fake.port}${path}`, {
     ...init,
     signal: AbortSignal.timeout(5000),
   }).catch(() => {
-    throw new LoopctlError(
+    throw new WerkctlError(
       `the fake model doesn't answer on port ${state.fake.port}: run werkctl doctor`,
     );
   });
 
   const body = await res.json();
   if (!res.ok)
-    throw new LoopctlError(body.error ?? `fake model said ${res.status}`, body);
+    throw new WerkctlError(body.error ?? `fake model said ${res.status}`, body);
 
   return body;
 }
@@ -174,7 +174,7 @@ async function composer(cdp) {
   });
 
   if (!nodeId)
-    throw new LoopctlError(
+    throw new WerkctlError(
       'no composer on screen: open a thread or the new-thread screen',
     );
   const {node} = await cdp.send('DOM.describeNode', {nodeId});
@@ -209,7 +209,7 @@ const commands = {
     (await reload(result.state)).close();
     const report = await doctor();
     if (!report.ok)
-      throw new LoopctlError('blocked: launched, but doctor fails', {
+      throw new WerkctlError('blocked: launched, but doctor fails', {
         checks: report.checks,
       });
 
@@ -228,7 +228,7 @@ const commands = {
   async doctor() {
     const report = await doctor();
     if (!report.ok)
-      throw new LoopctlError(
+      throw new WerkctlError(
         `blocked: ${report.checks
           .filter(c => !c.pass && c.required)
           .map(c => c.name)
@@ -264,7 +264,7 @@ const commands = {
 
         const found = findNodes(nodes, r, n);
         if (found.length !== 1)
-          throw new LoopctlError(
+          throw new WerkctlError(
             `--root ${flags.root}: ${found.length} matches`,
             {
               matches: found.slice(0, 10).map(describe),
@@ -309,7 +309,7 @@ const commands = {
       };
 
       if (flags.check && report.violations.length)
-        throw new LoopctlError('Accessibility violations found', summary);
+        throw new WerkctlError('Accessibility violations found', summary);
 
       return ok(summary);
     }),
@@ -348,7 +348,7 @@ const commands = {
         try {
           args = JSON.parse(json);
         } catch {
-          throw new LoopctlError(
+          throw new WerkctlError(
             'call args must be a JSON array, e.g. \'["id"]\'',
           );
         }
@@ -365,7 +365,7 @@ const commands = {
       const at = flags.at === undefined ? null : parsePoint(flags.at);
 
       if (flags.at !== undefined && !at)
-        throw new LoopctlError('--at takes a point (x,y)');
+        throw new WerkctlError('--at takes a point (x,y)');
 
       const node = at ? null : (await target(cdp, positionals, flags)).node;
       const box = at
@@ -403,12 +403,12 @@ const commands = {
       try {
         label = shotLabel(flags);
       } catch (err) {
-        throw new LoopctlError(err.message);
+        throw new WerkctlError(err.message);
       }
 
       const targetBox = scroll =>
         boxOf(cdp, ref, {scroll}).catch(() => {
-          throw new LoopctlError(
+          throw new WerkctlError(
             `no element ${where} on the page now: take a new snapshot`,
           );
         });
@@ -423,14 +423,14 @@ const commands = {
         to = parsePoint(where);
 
         if (!to)
-          throw new LoopctlError('--to takes a ref (e123) or a point (x,y)');
+          throw new WerkctlError('--to takes a ref (e123) or a point (x,y)');
       } else {
         const box = await targetBox(false);
 
         try {
           to = pointIn(box, flags.edge);
         } catch (err) {
-          throw new LoopctlError(err.message);
+          throw new WerkctlError(err.message);
         }
       }
 
@@ -536,7 +536,7 @@ const commands = {
       }
 
       const nodes = await getTree(cdp);
-      throw new LoopctlError(
+      throw new WerkctlError(
         `${r}${n ? ` "${n}"` : ''} ${gone ? 'still there' : 'never showed up'} after ${timeout} ms`,
         gone ? {} : {near: suggestions(nodes, r, n)},
       );
@@ -576,7 +576,7 @@ const commands = {
         await sleep(250);
       }
 
-      throw new LoopctlError(`not settled after ${timeout} ms`, {busy});
+      throw new WerkctlError(`not settled after ${timeout} ms`, {busy});
     }),
 
   async reload() {
@@ -606,7 +606,7 @@ const commands = {
       });
 
       if (!file)
-        throw new LoopctlError(`no script ${src}`, {tried: candidates});
+        throw new WerkctlError(`no script ${src}`, {tried: candidates});
       raw = readFileSync(file, 'utf8');
     }
 
@@ -615,7 +615,7 @@ const commands = {
     try {
       script = JSON.parse(raw);
     } catch (err) {
-      throw new LoopctlError(`script isn't JSON: ${err.message}`);
+      throw new WerkctlError(`script isn't JSON: ${err.message}`);
     }
 
     const body = await fake('/__fake/script', {
@@ -665,7 +665,7 @@ const commands = {
         return ok(await seedScale(cdp, sizes));
       }
 
-      throw new LoopctlError(
+      throw new WerkctlError(
         'seed takes project <name>, settings <json> or scale',
       );
     }),
@@ -685,7 +685,7 @@ const commands = {
     }),
 
   evidence({flags, task}) {
-    if (!task) throw new LoopctlError('evidence needs --task <name>');
+    if (!task) throw new WerkctlError('evidence needs --task <name>');
     const index = writeIndex(task, {
       verdict: typeof flags.verdict === 'string' ? flags.verdict : undefined,
       note: typeof flags.note === 'string' ? flags.note : undefined,
@@ -711,7 +711,7 @@ async function main() {
   try {
     task = taskName(flags);
     if (!run)
-      throw new LoopctlError(`unknown command "${name}": run werkctl help`);
+      throw new WerkctlError(`unknown command "${name}": run werkctl help`);
     if (flags.help && name !== 'help')
       result = ok({usage: `werkctl ${name} ${HELP[name] ?? ''}`});
     else result = await run({positionals, flags, task});
@@ -720,7 +720,7 @@ async function main() {
       ok: false,
       error: err.message,
       ...(err instanceof LookupError ? {near: err.near} : {}),
-      ...(err instanceof LoopctlError ? err.extra : {}),
+      ...(err instanceof WerkctlError ? err.extra : {}),
     };
 
     // A failed lookup or wait gets a screenshot, so the evidence shows what was on screen instead.

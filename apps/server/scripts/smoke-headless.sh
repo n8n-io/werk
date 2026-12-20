@@ -10,8 +10,8 @@ docker cp "$container:/opt/loop/." - | docker run --rm -i --platform linux/amd64
     mkdir /tmp/runtime
     cd /tmp/runtime
     tar xf -
-    export N8N_LOOP_DATA_DIR=/tmp/data
-    export N8N_LOOP_SECRET_KEY=$(openssl rand -base64 32)
+    export N8N_WERK_DATA_DIR=/tmp/data
+    export N8N_WERK_SECRET_KEY=$(openssl rand -base64 32)
     node --import tsx --import ./packages/host/raw-loader.mjs apps/server/src/main.ts >/dev/null &
     pid=$!
     for i in $(seq 1 60); do

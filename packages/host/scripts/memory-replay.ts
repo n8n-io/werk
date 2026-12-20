@@ -42,9 +42,12 @@ const option = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
+const werkDir = join(homedir(), 'Library', 'Application Support', 'n8n Werk');
 const dataDir =
   option('data') ??
-  join(homedir(), 'Library', 'Application Support', 'n8n Loop');
+  (existsSync(werkDir)
+    ? werkDir
+    : join(homedir(), 'Library', 'Application Support', 'n8n Loop'));
 
 const sampleSize = Number(option('sample') ?? 25);
 const appText = flag('app-text');

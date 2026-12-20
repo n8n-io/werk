@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import {join} from 'node:path';
 
-import {LoopctlError} from './instance.mjs';
+import {WerkctlError} from './instance.mjs';
 import {CHECKOUT, mainCheckout, paths} from './state.mjs';
 
 export const FAKE_CREDENTIAL = 'Fake model (werkctl)';
@@ -121,7 +121,7 @@ export async function seedProfile(cdp, name, fakePort) {
   const profile = profiles.find(p => p.name === name);
 
   if (!profile)
-    throw new LoopctlError(
+    throw new WerkctlError(
       `no profile "${name}" in ${file ?? 'models.json (none found)'}`,
       {profiles: profiles.map(p => p.name)},
     );
@@ -132,7 +132,7 @@ export async function seedProfile(cdp, name, fakePort) {
   const key = profile.key || (profile.keyEnv && process.env[profile.keyEnv]);
 
   if (!key)
-    throw new LoopctlError(
+    throw new WerkctlError(
       `blocked: profile "${name}" has no key: set ${profile.keyEnv ?? 'a key env var'} or "key" in ${file}`,
       {profile: name, keyEnv: profile.keyEnv},
     );
@@ -159,7 +159,7 @@ export async function seedProfile(cdp, name, fakePort) {
   const wanted = (profile.models ?? []).filter(m => m.model);
 
   if (!wanted.length)
-    throw new LoopctlError(`profile "${name}" lists no model ids`);
+    throw new WerkctlError(`profile "${name}" lists no model ids`);
 
   const toAdd = wanted.filter(m => !modelOf(s, m.model, cred.id));
 
@@ -190,7 +190,7 @@ export async function seedProfile(cdp, name, fakePort) {
     const model = modelOf(s, m.model, cred.id);
 
     if (!model)
-      throw new LoopctlError(
+      throw new WerkctlError(
         `profile "${name}": model "${m.model}" wasn't added (unknown to ${profile.provider}?)`,
       );
 
@@ -218,13 +218,13 @@ function git(cwd, args) {
 /** Makes repos/<name> a git repo with one commit (optionally with files copied in) and adds it as a project. */
 export async function seedProject(cdp, name, {files} = {}) {
   if (!/^[\w.-]+$/.test(name))
-    throw new LoopctlError('a project name is letters, digits, . _ - only');
+    throw new WerkctlError('a project name is letters, digits, . _ - only');
 
   const dir = join(paths.repos, name);
   const ws0 = await call(cdp, 'getWorkspace');
 
   if (ws0.projects.some(p => p.name === name))
-    throw new LoopctlError(`project "${name}" exists already`, {path: dir});
+    throw new WerkctlError(`project "${name}" exists already`, {path: dir});
 
   mkdirSync(dir, {recursive: true});
   if (files) cpSync(files, dir, {recursive: true});
@@ -258,7 +258,7 @@ export async function seedSettings(cdp, json) {
   try {
     update = JSON.parse(json);
   } catch {
-    throw new LoopctlError('seed settings takes a JSON object');
+    throw new WerkctlError('seed settings takes a JSON object');
   }
 
   const s = await call(cdp, 'updateSettings', [update]);
@@ -321,7 +321,7 @@ export async function seedScale(cdp, sizes = {}) {
     const source = (await call(cdp, 'getWorkspace')).threads.at(0);
 
     if (!source)
-      throw new LoopctlError(
+      throw new WerkctlError(
         'seed scale threads forks an existing thread: `werkctl send "hello"` once first',
       );
 

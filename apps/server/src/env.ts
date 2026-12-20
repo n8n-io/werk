@@ -69,12 +69,19 @@ export interface ServerConfig {
   mcpOAuthClients?: McpOAuthClients;
 }
 
-/** The default data folder: `~/.n8n-loop-server`, or the one from when the app was called Rokura if only that exists. */
+/** The default data folder: `~/.n8n-werk-server`, falling back to legacy `~/.n8n-loop-server` or `~/.rokura-server` if only one of those exists. */
 function defaultDataDir(): string {
-  const dir = `${homedir()}/.n8n-loop-server`;
-  const legacy = `${homedir()}/.rokura-server`;
+  const dir = `${homedir()}/.n8n-werk-server`;
+  if (existsSync(dir)) return dir;
 
-  return !existsSync(dir) && existsSync(legacy) ? legacy : dir;
+  for (const legacy of [
+    `${homedir()}/.n8n-loop-server`,
+    `${homedir()}/.rokura-server`,
+  ]) {
+    if (existsSync(legacy)) return legacy;
+  }
+
+  return dir;
 }
 
 /**

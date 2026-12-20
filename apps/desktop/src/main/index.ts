@@ -87,7 +87,7 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
   }
 }
 
-// The dev build has its own data folder ("n8n Loop Dev"), or the saved or fresh one last picked from the DEV pill; the
+// The dev build has its own data folder ("n8n Werk Dev"), or the saved or fresh one last picked from the DEV pill; the
 // stable app's folder only after a manual takeover from there. A test's --user-data-dir is used as given.
 const devData = new DevData(
   app.commandLine.hasSwitch('user-data-dir')
@@ -105,9 +105,9 @@ if (
 )
   app.exit(0);
 
-// The dev build keeps its own user-wide folder (`~/.n8n-loop-dev`: mcp.json, the sign-in file, themes), so adding or
-// changing MCP servers in dev never touches the stable app's `~/.n8n-loop/mcp.json`. It starts with no servers; the
-// first launch copies only the themes. An explicit N8N_LOOP_HOME (tests, loopctl) wins.
+// The dev build keeps its own user-wide folder (`~/.n8n-werk-dev`: mcp.json, the sign-in file, themes), so adding or
+// changing MCP servers in dev never touches the stable app's `~/.n8n-werk/mcp.json`. It starts with no servers; the
+// first launch copies only the themes. An explicit N8N_WERK_HOME / N8N_LOOP_HOME (tests, werkctl) wins.
 if (
   DevData.enabled &&
   !process.env.N8N_WERK_HOME &&

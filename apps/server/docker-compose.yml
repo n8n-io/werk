@@ -6,7 +6,7 @@
 # Sign-in is a local stand-in that takes any email. For Google, set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (a
 # "Web application" OAuth client with http://localhost:4317/auth/google/callback as a redirect URI) in apps/server/.env.
 # Postgres is also on localhost:55432 (loop/loop) for tests: LOOP_TEST_PG_URL=postgres://loop:loop@127.0.0.1:55432/loop
-name: n8n-loop-cloud
+name: n8n-werk-cloud
 
 services:
   postgres:
@@ -33,13 +33,13 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      N8N_LOOP_DATABASE_URL: postgres://loop:loop@postgres:5432/loop
-      N8N_LOOP_PUBLIC_URL: http://localhost:4317
+      N8N_WERK_DATABASE_URL: postgres://loop:loop@postgres:5432/loop
+      N8N_WERK_PUBLIC_URL: http://localhost:4317
       # Threads run in folders inside the container instead of Daytona machines. Set to daytona (and add a Daytona key in
       # Settings) for real cloud machines.
-      N8N_LOOP_SANDBOX: ${N8N_LOOP_SANDBOX:-local}
+      N8N_WERK_SANDBOX: ${N8N_WERK_SANDBOX:-${N8N_LOOP_SANDBOX:-local}}
       # Local only: a fixed key so data stays readable across restarts. Use a real secret anywhere else.
-      N8N_LOOP_SECRET_KEY: ${N8N_LOOP_SECRET_KEY:-bG9jYWwtZGV2LW9ubHktbm90LWEtcmVhbC1zZWNyZXQ=}
+      N8N_WERK_SECRET_KEY: ${N8N_WERK_SECRET_KEY:-${N8N_LOOP_SECRET_KEY:-bG9jYWwtZGV2LW9ubHktbm90LWEtcmVhbC1zZWNyZXQ=}}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     ports:

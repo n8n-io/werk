@@ -16,8 +16,12 @@ const label = process.env.BENCH_LABEL || 'scale';
 const scale = Number(process.env.BENCH_SCALE || 1);
 const only = (process.env.BENCH_ONLY || '').split(',').filter(Boolean);
 const root = path.resolve(__dirname, '..');
-const realData = path.join(app.getPath('appData'), 'n8n Loop');
-const tmp = path.join(os.tmpdir(), `n8n-loop-bench-scale-${scale}`);
+const werkData = path.join(app.getPath('appData'), 'n8n Werk');
+const realData = fs.existsSync(werkData)
+  ? werkData
+  : path.join(app.getPath('appData'), 'n8n Loop');
+
+const tmp = path.join(os.tmpdir(), `n8n-werk-bench-scale-${scale}`);
 // BENCH_COLD_USAGE=1 leaves the usage cache and ledger behind, so launch rereads every thread file and imports their
 // usage into a new ledger, as the first launch after the ledger shipped did.
 const coldUsage = process.env.BENCH_COLD_USAGE === '1';

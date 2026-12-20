@@ -242,12 +242,14 @@ function parseFlag(argv: string[], name: string): string | undefined {
 
 function defaultAppDataDir(): string {
   const home = homedir();
+  const base =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Application Support')
+      : join(home, '.config');
 
-  if (process.platform === 'darwin') {
-    return join(home, 'Library', 'Application Support', 'n8n Loop');
-  }
+  const werk = join(base, 'n8n Werk');
 
-  return join(home, '.config', 'n8n Loop');
+  return existsSync(werk) ? werk : join(base, 'n8n Loop');
 }
 
 function parseSplitsSpec(

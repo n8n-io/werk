@@ -16,7 +16,7 @@
  *   pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts
  *   pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts --arms sql,fixed --concurrency 4 --save /tmp/sql-ab.json
  */
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
@@ -281,12 +281,14 @@ function parseFlag(argv: string[], name: string): string | undefined {
 
 function defaultAppDataDir(): string {
   const home = homedir();
+  const base =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Application Support')
+      : join(home, '.config');
 
-  if (process.platform === 'darwin') {
-    return join(home, 'Library', 'Application Support', 'n8n Loop');
-  }
+  const werk = join(base, 'n8n Werk');
 
-  return join(home, '.config', 'n8n Loop');
+  return existsSync(werk) ? werk : join(base, 'n8n Loop');
 }
 
 function makeFakeStore(threads: readonly SeedThread[]): WorkspaceStore {

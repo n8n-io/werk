@@ -1,6 +1,6 @@
 # Cloud host plus its web client. Build from the repo root:
-#   docker build -f apps/server/Dockerfile -t n8n-loop-server .
-#   docker run -p 4317:4317 -e N8N_LOOP_SECRET_KEY=... -v n8n-loop-data:/data n8n-loop-server
+#   docker build -f apps/server/Dockerfile -t n8n-werk-server .
+#   docker run -p 4317:4317 -e N8N_WERK_SECRET_KEY=... -v n8n-werk-data:/data n8n-werk-server
 # Plain HTTP: put it behind Tailscale, or a proxy/platform that adds TLS.
 
 # Stage 1: build the static web bundle on the build machine's native architecture (avoids QEMU emulation).
@@ -60,10 +60,10 @@ COPY apps/server ./apps/server
 COPY --from=web-builder /app/apps/desktop/out/web /app/apps/desktop/out/web
 RUN mkdir -p /data && chown node:node /data
 
-ENV N8N_LOOP_DATA_DIR=/data \
-    N8N_LOOP_WEB_DIR=/app/apps/desktop/out/web \
-    N8N_LOOP_HOST=0.0.0.0 \
-    N8N_LOOP_PORT=4317
+ENV N8N_WERK_DATA_DIR=/data \
+    N8N_WERK_WEB_DIR=/app/apps/desktop/out/web \
+    N8N_WERK_HOST=0.0.0.0 \
+    N8N_WERK_PORT=4317
 VOLUME /data
 EXPOSE 4317
 USER node

@@ -4,7 +4,7 @@
  * (a file's path, or a `loop://` address naming a thread, bot, app or project by id) and the transcript draws as a chip
  * again.
  */
-import {LOOP_SCHEME_PREFIX} from '@n8n-werk/protocol/constants';
+import {WERK_SCHEME_PREFIX} from '@n8n-werk/protocol/constants';
 
 export type MentionKind =
   | 'file'
@@ -28,9 +28,9 @@ type LoopKind = (typeof LOOP_KINDS)[number];
 
 const LOOP_RE = /^(?:werk|loop):\/\/(thread|bot|app|project)\/(.+)$/;
 
-/** The `loop://` address of a thread, bot, app (by name) or project. */
+/** The `werk://` address of a thread, bot, app (by name) or project. */
 export const loopTarget = (kind: LoopKind, id: string) =>
-  `${LOOP_SCHEME_PREFIX}${kind}/${encodeURIComponent(id)}`;
+  `${WERK_SCHEME_PREFIX}${kind}/${encodeURIComponent(id)}`;
 
 /** The id a `loop://` target names, or undefined for a file's path. */
 export function targetId(target: string): string | undefined {

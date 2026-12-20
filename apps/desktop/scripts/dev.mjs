@@ -10,7 +10,7 @@ import {dirname, join} from 'node:path';
 import EmbeddedPostgres from 'embedded-postgres';
 
 // macOS labels the Dock icon with the bundle name of the running binary, which in dev is
-// node_modules' Electron.app ("Electron"). Rename that bundle so dev shows "n8n Loop" too.
+// node_modules' Electron.app ("Electron"). Rename that bundle so dev shows "n8n Werk" too.
 if (process.platform === 'darwin') {
   try {
     const binary = createRequire(import.meta.url)('electron');
@@ -44,13 +44,13 @@ function findFreePort() {
   });
 }
 
-function defaultDevPgDir() {
+function devPgDirFor(product) {
   if (process.platform === 'darwin') {
     return join(
       homedir(),
       'Library',
       'Application Support',
-      'n8n Loop Dev',
+      product,
       'embedded-pg',
     );
   }
@@ -58,16 +58,23 @@ function defaultDevPgDir() {
   if (process.platform === 'win32') {
     return join(
       process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'),
-      'n8n Loop Dev',
+      product,
       'embedded-pg',
     );
   }
 
   return join(
     process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
-    'n8n Loop Dev',
+    product,
     'embedded-pg',
   );
+}
+
+function defaultDevPgDir() {
+  const werkDir = devPgDirFor('n8n Werk Dev');
+  const legacyDir = devPgDirFor('n8n Loop Dev');
+
+  return !existsSync(werkDir) && existsSync(legacyDir) ? legacyDir : werkDir;
 }
 
 function clearStalePid(pgDir) {
