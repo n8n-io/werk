@@ -6,7 +6,8 @@
 # Sign-in is a local stand-in that takes any email. For Google, set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (a
 # "Web application" OAuth client with http://localhost:4317/auth/google/callback as a redirect URI) in apps/server/.env.
 # Postgres is also on localhost:55432 (loop/loop) for tests: LOOP_TEST_PG_URL=postgres://loop:loop@127.0.0.1:55432/loop
-name: n8n-werk-cloud
+# Keep existing compose project name so local n8n-loop-cloud_* volumes stay attached.
+name: n8n-loop-cloud
 
 services:
   postgres:

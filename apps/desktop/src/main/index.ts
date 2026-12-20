@@ -87,12 +87,29 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
   }
 }
 
-// The dev build has its own data folder ("n8n Werk Dev"), or the saved or fresh one last picked from the DEV pill; the
-// stable app's folder only after a manual takeover from there. A test's --user-data-dir is used as given.
+// The dev build has its own data folder ("n8n Werk Dev", or existing "n8n Loop Dev" so its Postgres schema hash and
+// saved dev profiles stay reachable), or the saved or fresh one last picked from the DEV pill; the stable app's folder
+// only after a manual takeover from there. A test's --user-data-dir is used as given.
+const appDataDir = app.getPath('appData');
+const werkDevDir = `${app.getPath('userData')} Dev`;
+const legacyDevDir = join(appDataDir, 'n8n Loop Dev');
+const useLegacyDevDir = !existsSync(werkDevDir) && existsSync(legacyDevDir);
+const werkDevProfilesDir = `${app.getPath('userData')} Dev Profiles`;
+const legacyDevProfilesDir = join(appDataDir, 'n8n Loop Dev Profiles');
+const devProfilesDir =
+  useLegacyDevDir ||
+  (!existsSync(werkDevProfilesDir) && existsSync(legacyDevProfilesDir))
+    ? legacyDevProfilesDir
+    : werkDevProfilesDir;
+
 const devData = new DevData(
   app.commandLine.hasSwitch('user-data-dir')
     ? app.getPath('userData')
-    : `${app.getPath('userData')} Dev`,
+    : useLegacyDevDir
+      ? legacyDevDir
+      : werkDevDir,
+  app.getPath('userData'),
+  devProfilesDir,
 );
 
 if (DevData.enabled) devData.apply();

@@ -60,10 +60,11 @@ COPY apps/server ./apps/server
 COPY --from=web-builder /app/apps/desktop/out/web /app/apps/desktop/out/web
 RUN mkdir -p /data && chown node:node /data
 
-ENV N8N_WERK_DATA_DIR=/data \
-    N8N_WERK_WEB_DIR=/app/apps/desktop/out/web \
-    N8N_WERK_HOST=0.0.0.0 \
-    N8N_WERK_PORT=4317
+# Keep image defaults under legacy N8N_LOOP_* names so runtime overrides work with either N8N_WERK_* or N8N_LOOP_*.
+ENV N8N_LOOP_DATA_DIR=/data \
+    N8N_LOOP_WEB_DIR=/app/apps/desktop/out/web \
+    N8N_LOOP_HOST=0.0.0.0 \
+    N8N_LOOP_PORT=4317
 VOLUME /data
 EXPOSE 4317
 USER node

@@ -135,10 +135,14 @@ export class DevData {
   /** Whether this session took over the stable app's folder. */
   private onStable = false;
 
-  constructor(own: string, stable = app.getPath('userData')) {
+  constructor(
+    own: string,
+    stable = app.getPath('userData'),
+    root = `${stable} Dev Profiles`,
+  ) {
     this.own = own;
     this.stable = stable;
-    this.root = `${this.stable} Dev Profiles`;
+    this.root = root;
     this.pointer = join(this.root, 'active.json');
   }
 

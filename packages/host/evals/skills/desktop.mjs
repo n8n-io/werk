@@ -196,7 +196,13 @@ function setup(app) {
         app.home,
         'Library/Application Support/n8n Werk Dev/embedded-pg/PG_VERSION',
       ),
-    ),
+    ) ||
+      existsSync(
+        join(
+          app.home,
+          'Library/Application Support/n8n Loop Dev/embedded-pg/PG_VERSION',
+        ),
+      ),
     'Expected a private PostgreSQL cluster',
   );
 
