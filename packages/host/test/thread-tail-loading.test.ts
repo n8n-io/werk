@@ -3,8 +3,8 @@ import {createServer, type Server} from 'node:http';
 import {afterEach, describe, it} from 'node:test';
 import {gzip, gzipSync} from 'node:zlib';
 
-import {CoreEvent} from '@n8n-loop/protocol';
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+import {CoreEvent} from '@n8n-werk/protocol';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 
 import {openLocalPostgres} from '../src/data/pg/local-pg.ts';
 import {migrate} from '../src/data/pg/migrations.ts';
