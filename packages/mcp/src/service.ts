@@ -11,11 +11,15 @@ import type {
   McpCatalogEntry,
   McpCatalogQuery,
   McpRequest,
-  McpServerConfig,
   McpServerStatus,
   McpView,
 } from '@n8n-werk/protocol';
-import {APP_TOOLS, mcpToolName} from '@n8n-werk/protocol';
+import {
+  APP_TOOLS,
+  mcpSecretRefs,
+  McpServerConfig,
+  mcpToolName,
+} from '@n8n-werk/protocol';
 
 import {
   CURATED,
@@ -305,9 +309,34 @@ export class McpService {
       }
 
       case 'mcp.remove': {
-        await this.config.update(servers => {
+        const forget = new Set<string>();
+        await this.config.update((servers, usedByHiddenServer) => {
+          const removed = McpServerConfig.safeParse(servers[req.name]);
           delete servers[req.name];
+          if (!removed.success || !this.secrets.set) return;
+
+          const saved = new Set(this.secrets.names());
+
+          for (const name of mcpSecretRefs(removed.data)) {
+            if (saved.has(name) && !usedByHiddenServer?.(name))
+              forget.add(name);
+          }
+
+          // Count disabled servers too. If a config is unreadable, keep the values.
+          for (const other of Object.values(servers)) {
+            if (!forget.size) break;
+            const parsed = McpServerConfig.safeParse(other);
+
+            if (!parsed.success) {
+              forget.clear();
+              break;
+            }
+
+            for (const name of mcpSecretRefs(parsed.data)) forget.delete(name);
+          }
         });
+
+        for (const name of forget) this.secrets.set?.(name, null);
 
         break;
       }
