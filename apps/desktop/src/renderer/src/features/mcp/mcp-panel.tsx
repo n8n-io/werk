@@ -20,8 +20,7 @@ import {Input} from '@/components/ui/input';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-import {AdvancedToken} from './catalog-auth';
-import {SecretFields} from './secret-fields';
+import {CatalogAuth} from './catalog-auth';
 import {saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
@@ -332,49 +331,17 @@ export function McpPanel() {
                     !missingClient &&
                     (missingSecrets.length > 0 || entry.tokenAuth) &&
                     view.canSaveSecrets && (
-                      <div className="ml-11 flex flex-col gap-2.5">
-                        <form
-                          className="flex flex-col gap-2.5"
-                          onSubmit={e => {
-                            e.preventDefault();
-                            void connect(entry);
-                          }}
-                        >
-                          <SecretFields
-                            asks={missingSecrets}
-                            values={secretValues}
-                            onChange={setSecretValues}
-                            disabled={isPending}
-                          />
-                          <div className="flex justify-end">
-                            <Button
-                              type="submit"
-                              size="xs"
-                              disabled={
-                                isPending ||
-                                !missingSecrets.every(s =>
-                                  secretValues[s.name]?.trim(),
-                                )
-                              }
-                            >
-                              {entry.tokenAuth
-                                ? 'Sign in with OAuth'
-                                : 'Save and connect'}
-                            </Button>
-                          </div>
-                        </form>
-                        {entry.id === 'n8n' && discovery.prompt}
-                        <AdvancedToken
+                      <div className="ml-11 flex flex-col gap-3 rounded-lg border border-hairline-soft bg-surface-card/60 p-3.5">
+                        <CatalogAuth
                           entry={entry}
+                          asks={missingSecrets}
                           saved={view.secrets}
                           values={secretValues}
                           onChange={setSecretValues}
                           disabled={isPending}
-                          ready={missingSecrets.every(s =>
-                            Boolean(secretValues[s.name]?.trim()),
-                          )}
-                          onConnect={manual => void connect(manual)}
+                          onConnect={selected => void connect(selected)}
                         />
+                        {entry.id === 'n8n' && discovery.prompt}
                       </div>
                     )}
                 </div>

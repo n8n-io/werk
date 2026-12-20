@@ -21,7 +21,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
-import {AdvancedToken} from './catalog-auth';
+import {CatalogAuth} from './catalog-auth';
 import {FollowCard} from './follow-card';
 import {OpenMcpSettingsContext} from './open-mcp-settings';
 import {SecretFields} from './secret-fields';
@@ -245,6 +245,7 @@ function PendingSave({
 
   const choice =
     oauthSetup &&
+    view.canSaveSecrets &&
     entry?.tokenAuth &&
     entry.id === info.id &&
     JSON.stringify(entry.config) === JSON.stringify(request.config)
@@ -411,7 +412,8 @@ function PendingSave({
           </p>
         )}
 
-        {asks.length > 0 &&
+        {!choice &&
+          asks.length > 0 &&
           (view.canSaveSecrets ? (
             <SecretFields
               asks={asks}
@@ -436,43 +438,47 @@ function PendingSave({
           </Alert>
         )}
 
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted-ink"
-            onClick={() => void onAnswer(false)}
-            disabled={busy}
-          >
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => void approve()}
-            disabled={busy || !ready}
-          >
-            {busy && <SpinnerIcon size={13} />}
-            {oauthSetup
-              ? 'Sign in with OAuth'
-              : existing
-                ? 'Save changes'
-                : client
-                  ? 'Add and sign in'
-                  : 'Add server'}
-          </Button>
-        </div>
-        {discovery.prompt}
-        {choice && view.canSaveSecrets && (
-          <AdvancedToken
+        {choice ? (
+          <CatalogAuth
             entry={choice}
+            asks={asks}
             saved={view.secrets}
             values={secrets}
             onChange={setSecrets}
-            disabled={busy}
-            ready={ready}
-            onConnect={manual => void approve(manual)}
+            disabled={busy || needsFile}
+            onConnect={selected =>
+              void approve(selected.auth === 'secret' ? selected : undefined)
+            }
+            onCancel={() => void onAnswer(false)}
           />
+        ) : (
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-ink"
+              onClick={() => void onAnswer(false)}
+              disabled={busy}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void approve()}
+              disabled={busy || !ready}
+            >
+              {busy && <SpinnerIcon size={13} />}
+              {oauthSetup
+                ? 'Sign in with OAuth'
+                : existing
+                  ? 'Save changes'
+                  : client
+                    ? 'Add and sign in'
+                    : 'Add server'}
+            </Button>
+          </div>
         )}
+        {discovery.prompt}
       </div>
 
       {editing && (
@@ -627,7 +633,7 @@ function PendingSignIn({
         : authorizing
           ? 'Finish signing in in your browser…'
           : needsSecrets
-            ? 'Paste the value below. It is saved encrypted on this computer.'
+            ? 'Paste the value below.'
             : broken && asks.length > 0
               ? `Couldn't connect. Paste a new ${asks.length === 1 ? 'value' : 'value for any that changed'} and try again, or skip to go on without it.`
               : server.state === 'error'

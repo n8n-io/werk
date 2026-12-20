@@ -25,7 +25,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {local} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {SecretFields} from './secret-fields';
@@ -182,9 +181,7 @@ export function ServerRow({
     : described.label;
 
   const hint = needsSecrets
-    ? local()
-      ? 'Paste the value below. It is saved encrypted on this computer.'
-      : 'Paste the value below. It is saved encrypted in your account.'
+    ? 'Paste the value below.'
     : s.state === 'idle' && idleHint
       ? idleHint
       : described.hint;
