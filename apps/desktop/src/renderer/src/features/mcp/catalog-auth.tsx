@@ -8,8 +8,7 @@ import type {SecretAsk} from './secrets';
 
 export function CatalogAuth({
   entry,
-  asks,
-  saved,
+  fieldsFor,
   values,
   onChange,
   disabled,
@@ -18,8 +17,7 @@ export function CatalogAuth({
   autoFocus,
 }: {
   entry: McpCatalogEntry;
-  asks: SecretAsk[];
-  saved: string[];
+  fieldsFor: (selected: McpCatalogEntry) => SecretAsk[];
   values: Record<string, string>;
   onChange: (values: Record<string, string>) => void;
   disabled: boolean;
@@ -29,7 +27,8 @@ export function CatalogAuth({
 }) {
   const token = entry.tokenAuth;
 
-  function form(selected: McpCatalogEntry, fields: SecretAsk[], label: string) {
+  function form(selected: McpCatalogEntry, label: string) {
+    const fields = fieldsFor(selected);
     const ready = !disabled && fields.every(s => values[s.name]?.trim());
 
     return (
@@ -67,13 +66,7 @@ export function CatalogAuth({
     );
   }
 
-  if (!token) return form(entry, asks, 'Save and connect');
-
-  const extra = token.secrets.filter(
-    s =>
-      !saved.includes(s.name) &&
-      !entry.secrets.some(common => common.name === s.name),
-  );
+  if (!token) return form(entry, 'Save and connect');
 
   const animation =
     'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 duration-150';
@@ -92,14 +85,10 @@ export function CatalogAuth({
         </TabsTrigger>
       </TabsList>
       <TabsContent value="oauth" className={animation}>
-        {form(entry, asks, 'Sign in with OAuth')}
+        {form(entry, 'Sign in with OAuth')}
       </TabsContent>
       <TabsContent value="token" className={animation}>
-        {form(
-          {...entry, ...token, auth: 'secret'},
-          [...asks, ...extra],
-          'Connect with token',
-        )}
+        {form({...entry, ...token, auth: 'secret'}, 'Connect with token')}
       </TabsContent>
     </Tabs>
   );

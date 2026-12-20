@@ -279,16 +279,19 @@ function PendingSave({
     !needsFile &&
     (!view.canSaveSecrets || asks.every(s => secrets[s.name]?.trim()));
 
-  const approve = async (manual?: McpCatalogEntry) => {
-    const selected = manual ? {...draft, config: manual.config} : draft;
-    const fields = manual
-      ? manual.secrets.filter(
+  const fieldsFor = (entry: McpCatalogEntry) =>
+    entry.auth === 'secret'
+      ? entry.secrets.filter(
           s =>
             !view.secrets.includes(s.name) &&
             (!proposedRefs.includes(s.name) ||
               proposal.missingSecrets?.includes(s.name)),
         )
       : asks;
+
+  const approve = async (manual?: McpCatalogEntry) => {
+    const selected = manual ? {...draft, config: manual.config} : draft;
+    const fields = manual ? fieldsFor(manual) : asks;
 
     setBusy(true);
     setError(null);
@@ -441,8 +444,7 @@ function PendingSave({
         {choice ? (
           <CatalogAuth
             entry={choice}
-            asks={asks}
-            saved={view.secrets}
+            fieldsFor={fieldsFor}
             values={secrets}
             onChange={setSecrets}
             disabled={busy || needsFile}

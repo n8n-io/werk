@@ -561,7 +561,11 @@ export function ToolsStep({
             isExpanded={isExpanded}
             busy={busy}
             hasPending={Boolean(pendingId)}
-            canRestart={missingSecrets.length === 0 && !missingClient}
+            canRestart={
+              !status?.missingSecrets?.length &&
+              missingSecrets.length === 0 &&
+              !missingClient
+            }
             onConnect={() => void connectEntry(entry)}
             onSignIn={() => void signInEntry(entry)}
             onCancel={() => expand(null)}
@@ -592,8 +596,7 @@ export function ToolsStep({
           <div className="mt-2.5 space-y-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3 sm:ml-10">
             <CatalogAuth
               entry={entry}
-              asks={missingSecrets}
-              saved={view?.secrets ?? []}
+              fieldsFor={missingSecretsFor}
               values={secretValues}
               onChange={setSecretValues}
               disabled={isPending || Boolean(pendingId)}

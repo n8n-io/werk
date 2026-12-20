@@ -88,6 +88,9 @@ export function McpPanel() {
     [view?.secrets],
   );
 
+  const missingSecretsFor = (entry: McpCatalogEntry) =>
+    entry.secrets.filter(s => !savedSecrets.has(s.name));
+
   const filteredServers = useMemo(() => {
     if (!trimmed) return servers;
     const needle = trimmed.toLowerCase();
@@ -152,7 +155,7 @@ export function McpPanel() {
       return;
     }
 
-    const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
+    const missingSecrets = missingSecretsFor(entry);
 
     if (entry.tokenAuth && expandedId !== entry.id && view.canSaveSecrets) {
       expand(entry.id);
@@ -276,9 +279,7 @@ export function McpPanel() {
                 entry.client && !signInFile.imported.includes(entry.client),
               );
 
-              const missingSecrets = entry.secrets.filter(
-                s => !savedSecrets.has(s.name),
-              );
+              const missingSecrets = missingSecretsFor(entry);
 
               let buttonLabel = 'Connect';
               if (isPending) buttonLabel = 'Connecting…';
@@ -334,8 +335,7 @@ export function McpPanel() {
                       <div className="ml-11 flex flex-col gap-3 rounded-lg border border-hairline-soft bg-surface-card/60 p-3.5">
                         <CatalogAuth
                           entry={entry}
-                          asks={missingSecrets}
-                          saved={view.secrets}
+                          fieldsFor={missingSecretsFor}
                           values={secretValues}
                           onChange={setSecretValues}
                           disabled={isPending}
