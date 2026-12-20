@@ -70,6 +70,10 @@ import {
 import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, MainWindow} from './window';
 
+// Keep all packaged Linux renderers sandboxed, even when a third-party launcher
+// supplies a Chromium sandbox override. Development and other platforms are unchanged.
+if (app.isPackaged && process.platform === 'linux') app.enableSandbox();
+
 mark('main-loaded');
 
 // The data folder is "n8n Werk"; an existing "n8n Loop" (or legacy "Rokura") folder moves there once, leaving a

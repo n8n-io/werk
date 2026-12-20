@@ -155,7 +155,7 @@ interface StoredSettings {
   policy: ApprovalPolicy;
   /** Saved "always allow" and "always deny" answers to approvals, for every project. */
   rules?: PermissionRule[];
-  /** Run local shell commands inside the OS sandbox (macOS Seatbelt); on when absent. */
+  /** Run local shell commands inside the OS sandbox (macOS Seatbelt or Linux Bubblewrap); on when absent. */
   sandbox?: boolean;
   network?: NetworkAccess;
   credentials: StoredCredential[];

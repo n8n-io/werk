@@ -1329,15 +1329,19 @@ export class AppContext {
   runtime(projectId: string, threadId: string | null) {
     const learned = this.learnedFor(projectId);
     let writable: string[] = [];
+    let readOnly: string[] = [];
 
     // Opened when the sandbox is made, not when a skill is loaded: a sandbox made again later must still reach it.
-    if (learned)
+    if (learned) {
+      readOnly = [learned.dir];
+
       try {
         mkdirSync(learned.stateRoot, {recursive: true});
         writable = [learned.stateRoot];
       } catch {
         // Scripts can't keep state; skills still load.
       }
+    }
 
     const bot = this.bots.ofProject(projectId);
     const botRules = bot?.rules ?? [];
@@ -1359,6 +1363,7 @@ export class AppContext {
       writable,
       botRules,
       botDir,
+      readOnly,
     );
 
     return {

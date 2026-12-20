@@ -1,26 +1,32 @@
-// Releases a new version of the macOS app: bumps the version, builds a signed, notarized and stapled DMG and update
-// zip, checks them with Gatekeeper, and publishes them to github.com/n8n-io/werk-releases with the CLI's tarball
-// (`npm uninstall -g @n8n-loop/cli && npm install -g werk-cli-<version>.tgz`). Installed apps pick the release up from there by themselves
-// (src/main/updater.ts).
-//
-// Run with `pnpm release:mac` (patch bump), `pnpm release:mac minor`, `pnpm release:mac major` or `pnpm release:mac 1.2.3`.
-// One-time setup: xcrun notarytool store-credentials rokura-notary --apple-id <id> --team-id GRHFXT3RL9, and `gh auth login`.
-// Override the notary profile with APPLE_KEYCHAIN_PROFILE. Release notes list the commits since the last release (shown in
-// Settings › Updates); pass LOOP_RELEASE_NOTES=<file> to write them yourself.
+// Build, sign and verify the macOS app, then stage it and the CLI for the shared release.
 import {execFile, execFileSync} from 'node:child_process';
-import {copyFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import {basename, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseEnv, promisify} from 'node:util';
 
 import {finalizeMacMetadata} from './release-mac-metadata.mjs';
-import {
-  checkReleaseAvailable,
-  releasesRepo,
-  resolveVersion,
-} from './release-version.mjs';
+import {checkReleaseAvailable, resolveVersion} from './release-version.mjs';
 
 const execFileAsync = promisify(execFile);
+
+const stage = process.env.WERK_STAGE_DIR;
+
+if (!stage) {
+  console.error(
+    'Refusing to publish a macOS-only release: WERK_STAGE_DIR is not set.\n' +
+      'Desktop releases must publish macOS and Linux together via the Release workflow:\n' +
+      '  gh workflow run release.yml --ref main -f target=desktop',
+  );
+
+  process.exit(1);
+}
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const root = join(repoRoot, 'apps/desktop');
@@ -138,7 +144,7 @@ const releaseNotes = previous => {
     // Not a git checkout: fall back to the plain line below.
   }
 
-  return `n8n Werk ${version} for Apple Silicon Macs.`;
+  return `n8n Werk ${version} for Apple Silicon Macs and x86_64 Linux.`;
 };
 
 const previousVersion =
@@ -277,23 +283,8 @@ for (const f of files) {
 
 await finalizeMacMetadata({manifest, version, dmg, zip});
 
-run('gh', [
-  'release',
-  'create',
-  `v${version}`,
-  ...files,
-  '--repo',
-  releasesRepo,
-  '--title',
-  `n8n Werk ${version}`,
-  '--notes',
-  notes,
-  '--latest',
-]);
-
-const link = `https://github.com/${releasesRepo}/releases/latest/download/n8n-Werk-mac.dmg`;
-console.log(
-  `\nReleased ${version}. Installed apps update within 30 minutes.\n` +
-    `Download link for new users: ${link}\n` +
-    `Commit the version bump in apps/desktop/package.json.`,
-);
+// Stage assets for the Release workflow publish job so macOS and Linux publish together.
+mkdirSync(stage, {recursive: true});
+for (const file of files) copyFileSync(file, join(stage, basename(file)));
+writeFileSync(join(stage, 'notes.md'), notes);
+console.log(`\nStaged macOS release ${version} to ${stage}.`);

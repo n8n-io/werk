@@ -35,6 +35,29 @@ test('per-request isolation: none disables OS isolation even on an auto factory'
   assert.match(sandbox.description ?? '', /no OS isolation/);
 });
 
+test('bubblewrap factory keeps bubblewrap on auto requests and allows none', () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-fac-')));
+  const factory = localSandboxes('bubblewrap');
+
+  const isolated = factory({
+    mounts: [{name: 'p', path: root}],
+    allowNetwork: false,
+    isolation: 'auto',
+  });
+
+  assert.equal(isolated.canEscalate, true);
+  assert.match(isolated.description ?? '', /Bubblewrap/);
+
+  const unisolated = factory({
+    mounts: [{name: 'p', path: root}],
+    allowNetwork: false,
+    isolation: 'none',
+  });
+
+  assert.equal(unisolated.canEscalate, false);
+  assert.match(unisolated.description ?? '', /no OS isolation/);
+});
+
 test('isSandboxDenied detects write denials and nested-sandbox crashes', () => {
   assert.equal(
     isSandboxDenied(1, null, 'EPERM: operation not permitted'),

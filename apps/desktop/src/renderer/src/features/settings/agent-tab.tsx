@@ -300,7 +300,11 @@ export function AgentTab({
           </SettingsRow>
           <SettingsRow
             title="Sandbox commands"
-            description="Limit local shell commands to the workspace and temp folders with the OS sandbox. Full access threads always run unsandboxed."
+            description={
+              host.platform === 'linux' && localApi()
+                ? 'Requires Bubblewrap and user namespaces. Commands use workspace and approved folders, with private home and temp folders. Full access bypasses isolation.'
+                : 'Limit local shell commands to the workspace and temp folders with the OS sandbox. Full access threads always run unsandboxed.'
+            }
           >
             <Switch
               checked={settings.sandbox}

@@ -42,7 +42,7 @@ export const NETWORK_ACCESS: Record<
   off: {label: 'Blocked', detail: 'No internet.'},
   git: {
     label: 'Git and web only',
-    detail: 'Git, websites, package installs.',
+    detail: 'Git and web ports on macOS. Blocked in the Linux sandbox.',
   },
   full: {label: 'Allowed', detail: 'Anything on the internet.'},
 };
@@ -262,7 +262,7 @@ export const SettingsView = z.object({
   policy: ApprovalPolicy,
   /** Saved allow and deny rules, for every project. */
   rules: z.array(PermissionRule),
-  /** Run local shell commands inside the OS sandbox (macOS Seatbelt). Off gives commands the user's full permissions. */
+  /** Run local shell commands inside the OS sandbox (macOS Seatbelt or Linux Bubblewrap). Off gives commands the user's full permissions. */
   sandbox: z.boolean(),
   network: NetworkAccess,
   credentials: z.array(CredentialSummary),

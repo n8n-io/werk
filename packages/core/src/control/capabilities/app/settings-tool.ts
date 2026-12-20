@@ -103,7 +103,7 @@ const Input = z.object({
     "set_approval_policy: 'read-only' (never changes files), 'ask' (asks before every edit and command) 'auto' (only asks for risky commands) or 'yolo' (never asks, risky commands included).",
   ),
   network: NetworkAccess.optional().describe(
-    "set_network: this thread's internet access: 'off' (Blocked), 'git' (Git and web only), or 'full' (Allowed).",
+    "set_network: this thread's internet access: 'off' (Blocked), 'git' (Git and web only; blocked in the Linux sandbox), or 'full' (Allowed).",
   ),
   context_limit: ContextLimit.nullable()
     .optional()

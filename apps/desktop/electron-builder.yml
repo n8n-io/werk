@@ -76,13 +76,21 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
 linux:
+  executableName: n8n-werk
+  syncDesktopName: true
   icon: resources/icon.png
   category: Development
   target: AppImage
+  # Override both defaults: the desktop argument and the fallback in generated AppRun.
+  executableArgs: []
+  # electron-builder copies linux-unpacked over the generated launcher before compression.
+  extraFiles:
+    - from: scripts/AppRun
+      to: AppRun
 appImage:
-  artifactName: n8n-Werk-${version}.AppImage
+  artifactName: n8n-Werk-${version}-linux-${arch}.AppImage
 # Installed apps check this repo's latest release for updates (src/main/updater.ts). It's public and holds only
-# release files; `pnpm release:mac` uploads them.
+# release files; the Release workflow uploads them.
 publish:
   provider: github
   owner: n8n-io

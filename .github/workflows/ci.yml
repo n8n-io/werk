@@ -30,6 +30,28 @@ jobs:
       - run: pnpm boundaries
       - run: pnpm turbo run typecheck test build
 
+  linux-appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/appimage
+
+  linux-sandbox:
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/sandbox'
+      - name: Install Bubblewrap
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Verify Linux command isolation
+        working-directory: packages/sandbox
+        run: node --import tsx --test test/bubblewrap.test.ts
+
   workflow-lint:
     runs-on: blacksmith-2vcpu-bmi-node
     steps:

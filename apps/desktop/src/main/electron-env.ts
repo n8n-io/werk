@@ -212,7 +212,9 @@ export function electronEnv(
     // Secrets live in auth.json, readable only by the user; the OS keychain is never used.
     cipher: plainCipher,
     images: electronImages,
-    sandboxes: localSandboxes('auto'),
+    sandboxes: localSandboxes(
+      process.platform === 'linux' ? 'bubblewrap' : 'auto',
+    ),
     desktop: desktopShell(
       window,
       browser,

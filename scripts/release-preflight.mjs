@@ -11,13 +11,13 @@ const mac = [
 const cloud = ['GCP_WORKLOAD_IDENTITY_PROVIDER', 'GCP_RELEASE_SERVICE_ACCOUNT'];
 const {TARGET} = process.env;
 
-if (!['all', 'mac', 'cloud'].includes(TARGET)) {
-  throw new Error('Expected a release target of all, mac or cloud.');
+if (!['all', 'desktop', 'cloud'].includes(TARGET)) {
+  throw new Error('Expected a release target of all, desktop or cloud.');
 }
 
 const required = [
   ...(TARGET !== 'cloud' ? mac : []),
-  ...(TARGET !== 'mac' ? cloud : []),
+  ...(TARGET !== 'desktop' ? cloud : []),
 ];
 
 const missing = required.filter(name => process.env[`HAS_${name}`] !== 'true');

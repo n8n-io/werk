@@ -45,6 +45,8 @@ export function resolveRuntime(
   extraRules: readonly PermissionRule[] = [],
   /** A bot's own scratch folder on this host; bots run locally here rather than in a project cloud machine. */
   botDir?: string,
+  /** Extra folders mounted read-only in a local Linux sandbox, e.g. learned skills. */
+  readOnly: readonly string[] = [],
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
@@ -81,6 +83,7 @@ export function resolveRuntime(
       extraRules,
       botDir,
       Boolean(cloud?.only),
+      readOnly,
     );
 
   const thread = threadId ? store.thread(threadId) : undefined;
@@ -159,6 +162,7 @@ function localSandbox(
   extraRules: readonly PermissionRule[] = [],
   botDir?: string,
   cloudOnly = false,
+  readOnly: readonly string[] = [],
 ): Sandbox {
   let mounts: {name: string; path: string}[];
 
@@ -222,6 +226,7 @@ function localSandbox(
     mounts,
     allowNetwork: network,
     isolation: settings.sandbox ? 'auto' : 'none',
+    readOnly,
   });
 
   // Folders outside the project the user always allows are open from the start, so shell commands can write there too.

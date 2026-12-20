@@ -180,7 +180,9 @@ async function start(config: ServerStart): Promise<void> {
       ...(config.legacyDataDirs && {legacyDataDirs: config.legacyDataDirs}),
       cipher: plainCipher,
       images,
-      sandboxes: localSandboxes('auto'),
+      sandboxes: localSandboxes(
+        process.platform === 'linux' ? 'bubblewrap' : 'auto',
+      ),
       telemetry,
       desktop,
       app: config.app,
