@@ -508,7 +508,7 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
       });
 
       if (this.closed || this.connectGen !== gen) {
-        this.audio.stop();
+        if (this.closed) this.audio.stop();
 
         return;
       }
