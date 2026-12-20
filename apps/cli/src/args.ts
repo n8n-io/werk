@@ -227,7 +227,7 @@ export function parseCliArgs(
   if (enableModels) {
     if (!values.ephemeral)
       throw new Error('--enable-model requires --ephemeral.');
-    const parent = values.model || env.LOOP_MODEL;
+    const parent = values.model || env.WERK_MODEL || env.LOOP_MODEL;
     const qualified = /^[\w.-]+(?:\/[^/\s]+)+$/;
     if (!parent || !qualified.test(parent))
       throw new Error(
@@ -264,7 +264,7 @@ export function parseCliArgs(
 
   const dataDir = values.ephemeral
     ? undefined
-    : (values['data-dir'] ?? env.LOOP_DATA_DIR);
+    : (values['data-dir'] ?? env.WERK_DATA_DIR ?? env.LOOP_DATA_DIR);
 
   const maxSteps = positiveInt('--max-steps', values['max-steps']);
   if (maxSteps && maxSteps > 10_000)

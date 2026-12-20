@@ -13,8 +13,8 @@ import {
   toolFromDef,
   type ToolImage,
   type ToolNamespace,
-} from '@n8n-loop/core';
-import {BROWSER_APP} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/core';
+import {BROWSER_APP} from '@n8n-werk/protocol/host-api/bots';
 import {z} from 'zod';
 
 import type {BrowserControl, BrowserPage} from './env';
@@ -777,7 +777,7 @@ export function browserTools({
 - Prefer \`browser_run\` to batch multi-step flows into as few calls as possible. Combine \`page.open(url)\`, form fills, clicks, pagination loops, modal confirmations, waits, and DOM extraction in one script instead of splitting them across turns. Always pass a short \`title\`.
 - Wait on real DOM signals with \`page.waitFor\`, \`page.waitForText\`, or \`page.waitForFunction\` instead of \`page.sleep()\`; avoid fixed sleeps.
 - Use \`browser_open\` when you need to inspect an unknown page first before deciding what to do, and \`browser_read\` (returns only changes on the same URL unless \`full: true\`, with optional \`selector\`) to re-read without re-opening. Go straight to a direct URL when you know it.
-- Never use the browser for a service that has a connected MCP server (even if its sign-in expired - call \`loop_mcp\` with \`action: "sign_in"\` so the user can sign in here), unless the task specifically needs the page itself (e.g. visual inspection, or a step the MCP tools don't support). Use the browser for web apps you're working on, pages to read, sites with no connected MCP or API, or UI-only steps.`,
+- Never use the browser for a service that has a connected MCP server (even if its sign-in expired - call \`werk_mcp\` with \`action: "sign_in"\` so the user can sign in here), unless the task specifically needs the page itself (e.g. visual inspection, or a step the MCP tools don't support). Use the browser for web apps you're working on, pages to read, sites with no connected MCP or API, or UI-only steps.`,
       },
     ],
   };

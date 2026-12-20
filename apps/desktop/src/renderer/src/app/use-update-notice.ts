@@ -1,4 +1,4 @@
-import type {LocalApi, UpdateState} from '@n8n-loop/protocol/host-api/ipc';
+import type {LocalApi, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
 import {useEffect} from 'react';
 
 import {useLatest} from '@/lib/hooks';

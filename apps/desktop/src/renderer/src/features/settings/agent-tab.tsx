@@ -10,10 +10,10 @@ import {
   type NetworkAccess,
   type PermissionRule,
   type SubagentAccess,
-} from '@n8n-loop/protocol';
-import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
-import type {KeepAwakeMode} from '@n8n-loop/protocol/host-api/ipc';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol';
+import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
+import type {KeepAwakeMode} from '@n8n-werk/protocol/host-api/ipc';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   CornerDownRightIcon,
   GitBranchIcon,
@@ -440,7 +440,7 @@ export function AgentTab({
 
       <SettingsSection
         title="Git"
-        hint="How commits created from Loop are attributed."
+        hint="How commits created from Werk are attributed."
       >
         <SettingsCard>
           <SettingsRow

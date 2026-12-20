@@ -1,9 +1,9 @@
-import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {CreateWorktreeInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchChoice,
   Placement,
   PullRequestChoice,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronRightIcon,
   CloudDownloadIcon,

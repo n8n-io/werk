@@ -22,13 +22,13 @@ import {
   type SecretCipher,
   serveHostSocket,
   tryLockDataDir,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 import {
   localSandboxes,
   memoryStorage,
   nodeShell,
   sharpImages,
-} from '@n8n-loop/host/node';
+} from '@n8n-werk/host/node';
 
 import type {CliOptions} from '../args.ts';
 import {resolveDataDir, signedInAccount} from './data-dir.ts';
@@ -71,7 +71,7 @@ const SKILLS_BESIDE = new URL('skills', import.meta.url);
 const APP_SKILLS_DIR = fileURLToPath(
   existsSync(SKILLS_BESIDE)
     ? SKILLS_BESIDE
-    : new URL('../skills', import.meta.resolve('@n8n-loop/host')),
+    : new URL('../skills', import.meta.resolve('@n8n-werk/host')),
 );
 
 /** The canvas kit's files, copied beside the built `loop` (scripts/build.mjs); absent from source, which reads them from the packages. */
@@ -120,7 +120,8 @@ export async function connectHost({
     const secrets: NodeJS.ProcessEnv = {};
 
     for (const key of Object.keys(env)) {
-      if (!key.startsWith('LOOP_MCP_')) continue;
+      if (!key.startsWith('WERK_MCP_') && !key.startsWith('LOOP_MCP_'))
+        continue;
       secrets[key] = env[key];
       delete env[key];
     }
@@ -193,8 +194,9 @@ export async function connectHost({
 
 /** `plainCipher` as the app on a laptop; with `LOOP_SECRET_KEY`, new secrets keyed and the app's still read. */
 function cipherFrom(env: NodeJS.ProcessEnv): SecretCipher {
-  if (!env.LOOP_SECRET_KEY) return plainCipher;
-  const keyed = new KeyCipher(env.LOOP_SECRET_KEY);
+  const secretKey = env.WERK_SECRET_KEY || env.LOOP_SECRET_KEY;
+  if (!secretKey) return plainCipher;
+  const keyed = new KeyCipher(secretKey);
 
   return {
     encrypt: value => keyed.encrypt(value),

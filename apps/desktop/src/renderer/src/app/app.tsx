@@ -1,12 +1,12 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
-import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
-import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
-import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
+import type {MessageIntent} from '@n8n-werk/protocol';
+import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
+import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   ChangeStage,
   Project,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,

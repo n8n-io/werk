@@ -1,7 +1,7 @@
 import {mkdir, readFile, stat, utimes, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
-import type {AdapterId, ModelPrice} from '@n8n-loop/protocol';
+import type {AdapterId, ModelPrice} from '@n8n-werk/protocol';
 
 import snapshot from './catalog-snapshot.json' with {type: 'json'};
 

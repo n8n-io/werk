@@ -13,7 +13,7 @@ import type {
   TurnRuntime,
   TurnStatus,
   Usage,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 /** Cap tool output stored in renderer state so massive command/read dumps don't pin megabytes per turn. */
 const MAX_TOOL_OUTPUT_CHARS = 128 * 1024;

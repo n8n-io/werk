@@ -1,8 +1,8 @@
-import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
-import {LOOP_THREAD_PREFIX} from '@n8n-loop/protocol/constants';
-import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
-import type {TriggerEvent} from '@n8n-loop/protocol/host-api/triggers';
-import type {GitJobOutcome} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent, TurnStatus} from '@n8n-werk/protocol';
+import {LOOP_THREAD_PREFIX} from '@n8n-werk/protocol/constants';
+import {answerSummary, runDigest} from '@n8n-werk/protocol/host-api/run-digest';
+import type {TriggerEvent} from '@n8n-werk/protocol/host-api/triggers';
+import type {GitJobOutcome} from '@n8n-werk/protocol/host-api/types';
 
 import {cardAsks} from '../bots/bot-handoff';
 import type {TriggerSource} from './trigger-hub';

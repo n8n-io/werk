@@ -1,4 +1,4 @@
-import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {CreateWorktreeInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchPr,
   GitJob,
@@ -8,7 +8,7 @@ import type {
   ThreadSummary,
   Worktree,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronRightIcon,
   CloudIcon,
@@ -1009,7 +1009,7 @@ export function PlaceTree({
           </span>
           <span className="min-w-0 truncate">
             {shared.outsideCount}{' '}
-            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside Loop
+            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside Werk
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-soft/75 transition-colors duration-(--duration-fast) group-hover:text-ink">
             Manage

@@ -82,13 +82,13 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
           <div className="my-3.5 border-t border-hairline-soft" />
 
           <p className="mb-2 px-3 text-[12px] text-muted-soft">
-            Here is what you can do with Loop
+            Here is what you can do with Werk
           </p>
 
           <div
             role="tablist"
             aria-orientation="vertical"
-            aria-label="Loop features"
+            aria-label="Werk features"
             className="flex flex-col gap-1"
           >
             {SHOWCASE_FEATURES.map(f => {

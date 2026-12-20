@@ -1,4 +1,4 @@
-import type {CoreEvent, TurnRuntime} from '@n8n-loop/protocol';
+import type {CoreEvent, TurnRuntime} from '@n8n-werk/protocol';
 
 import type {ToolProvider} from '../control/capabilities/providers.ts';
 import type {SessionOptions} from '../control/loop/session-options.ts';

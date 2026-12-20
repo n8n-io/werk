@@ -1,5 +1,5 @@
-import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {AppProposal, ThreadPlace} from '@n8n-werk/protocol';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ClockIcon,
   CloudIcon,

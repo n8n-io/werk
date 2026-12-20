@@ -56,9 +56,9 @@ export type SnapshotResult =
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'n8n Werk',
-  GIT_AUTHOR_EMAIL: 'snapshots@n8n-loop.invalid',
+  GIT_AUTHOR_EMAIL: 'snapshots@n8n-werk.invalid',
   GIT_COMMITTER_NAME: 'n8n Werk',
-  GIT_COMMITTER_EMAIL: 'snapshots@n8n-loop.invalid',
+  GIT_COMMITTER_EMAIL: 'snapshots@n8n-werk.invalid',
 };
 
 export const pathspecs = (exclude: string[]) =>

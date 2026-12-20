@@ -10,7 +10,7 @@ import {
   type TurnStatus,
   toolCallSubject,
   type Usage,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 import {z} from 'zod';
 

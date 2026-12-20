@@ -1,4 +1,4 @@
-import type {ReleaseInfo, UpdateState} from '@n8n-loop/protocol/host-api/ipc';
+import type {ReleaseInfo, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
 import {ChevronRightIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 

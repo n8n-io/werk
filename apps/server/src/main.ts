@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {hostTelemetry} from '@n8n-loop/host';
+import {hostTelemetry} from '@n8n-werk/host';
 
 import {readConfig} from './env';
 import {createCloudServer} from './server';

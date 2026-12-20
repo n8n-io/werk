@@ -34,7 +34,19 @@ const EmbeddedPostgres = (
  * `electron-vite --watch` restarts reuse a warm cluster). When set, `openLocalPostgres()` connects to it directly
  * with one schema per `dir` instead of spawning its own cluster.
  */
-export const LOCAL_PG_URL_ENV = 'N8N_LOOP_LOCAL_PG_URL';
+export const LOCAL_PG_URL_ENV = 'N8N_WERK_LOCAL_PG_URL';
+const LEGACY_LOCAL_PG_URL_ENV = 'N8N_LOOP_LOCAL_PG_URL';
+
+/** Shared local Postgres URL from either `N8N_WERK_LOCAL_PG_URL` or legacy `N8N_LOOP_LOCAL_PG_URL`. */
+export function localPgUrl(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  return (
+    env[LOCAL_PG_URL_ENV]?.trim() ||
+    env[LEGACY_LOCAL_PG_URL_ENV]?.trim() ||
+    undefined
+  );
+}
 
 const PG_USER = 'postgres';
 const PG_PASSWORD = 'loop-local-pg';
@@ -396,7 +408,8 @@ export function assertSupportedCluster(pgDir: string): void {
  *   folder (removed on `close()`) when `dir` is omitted (e.g. unit tests).
  */
 export async function openLocalPostgres(dir?: string): Promise<Sql> {
-  const sharedUrl = process.env[LOCAL_PG_URL_ENV]?.trim();
+  const sharedUrl = localPgUrl();
+
   const hasOwnCluster = Boolean(dir && existsSync(join(dir, 'PG_VERSION')));
 
   if (sharedUrl && !hasOwnCluster) {

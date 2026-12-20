@@ -1,14 +1,14 @@
-import {fail, ok, toolFromDef, type Tool} from '@n8n-loop/core';
+import {fail, ok, toolFromDef, type Tool} from '@n8n-werk/core';
 import type {
   ModUiSnapshot,
   ModsView,
   ModView,
-} from '@n8n-loop/protocol/host-api/mods';
+} from '@n8n-werk/protocol/host-api/mods';
 import {z} from 'zod';
 
 import type {ModManager} from './mod-manager';
 
-export const MODS_TOOL = 'loop_mods';
+export const MODS_TOOL = 'werk_mods';
 const MAX_RPC_OUTPUT_CHARS = 8_000;
 
 const ModToolInput = z.object({

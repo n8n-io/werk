@@ -10,7 +10,7 @@ import {
   NetworkAccess,
   SettingsRequest,
   type SettingsView,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {

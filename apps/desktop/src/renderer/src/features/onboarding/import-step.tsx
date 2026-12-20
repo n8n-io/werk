@@ -1,7 +1,7 @@
 import type {
   ImportAppId,
   ImportScan,
-} from '@n8n-loop/protocol/host-api/imports';
+} from '@n8n-werk/protocol/host-api/imports';
 import {
   CheckIcon,
   FolderIcon,

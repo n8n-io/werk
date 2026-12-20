@@ -9,41 +9,50 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 
-import {writeFileAtomic} from '@n8n-loop/core';
+import {writeFileAtomic} from '@n8n-werk/core';
 import {
   McpConfigFile,
   McpServerConfig,
   McpServerName,
-} from '@n8n-loop/protocol';
-import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
+} from '@n8n-werk/protocol';
+import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
 
 let migrated = false;
 
 /**
- * Where n8n Werk keeps user-wide files, `~/.n8n-loop`. `N8N_LOOP_HOME` (or the older `ROKURA_HOME`) moves it, e.g.
- * for tests. The folder from when the app was called Rokura, `~/.rokura`, moves there once.
+ * Where n8n Werk keeps user-wide files: `~/.n8n-werk` for new users, or an existing `~/.n8n-loop` kept in place so
+ * upgraded installations and external scripts never break. `N8N_WERK_HOME` / `N8N_LOOP_HOME` / `ROKURA_HOME` moves it,
+ * e.g. for tests. A legacy `~/.rokura` folder moves to `~/.n8n-werk` once when neither newer folder exists.
  */
 export function loopHome(): string {
-  const set = process.env.N8N_LOOP_HOME || process.env.ROKURA_HOME;
+  const set =
+    process.env.N8N_WERK_HOME ||
+    process.env.N8N_LOOP_HOME ||
+    process.env.ROKURA_HOME;
+
   if (set) return set;
-  const dir = path.join(os.homedir(), APP_DATA_DIR);
+  const home = os.homedir();
+  const werkDir = path.join(home, APP_DATA_DIR);
+  if (existsSync(werkDir)) return werkDir;
+
+  const loopDir = path.join(home, LEGACY_APP_DATA_DIR);
+  if (existsSync(loopDir)) return loopDir;
+
+  const rokuraDir = path.join(home, '.rokura');
 
   if (!migrated) {
     migrated = true;
-    const legacy = path.join(os.homedir(), '.rokura');
 
-    if (!existsSync(dir) && existsSync(legacy)) {
+    if (existsSync(rokuraDir)) {
       try {
-        renameSync(legacy, dir);
+        renameSync(rokuraDir, werkDir);
       } catch {
-        return legacy;
+        return rokuraDir;
       }
     }
   }
 
-  return !existsSync(dir) && existsSync(path.join(os.homedir(), '.rokura'))
-    ? path.join(os.homedir(), '.rokura')
-    : dir;
+  return !existsSync(werkDir) && existsSync(rokuraDir) ? rokuraDir : werkDir;
 }
 
 export function globalMcpFile(): string {

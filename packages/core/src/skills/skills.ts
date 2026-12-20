@@ -7,7 +7,7 @@ import type {
   SkillInfo,
   SkillScope,
   SkillsView,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 /** The folder, inside a project folder or the home folder, holding one folder per skill. */
 const SKILL_FOLDER = path.join('.agents', 'skills');

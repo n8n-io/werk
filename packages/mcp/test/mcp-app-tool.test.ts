@@ -7,7 +7,7 @@ import path from 'node:path';
 import {after, test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {appTools, mergeProviders, Session} from '@n8n-loop/core';
+import {appTools, mergeProviders, Session} from '@n8n-werk/core';
 import type {
   ApprovalPolicy,
   ClientMsg,
@@ -15,8 +15,8 @@ import type {
   McpCatalogEntry,
   McpRequest,
   PendingAction,
-} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -50,8 +50,8 @@ const call = (input: object, id = 'c1') =>
       toolCallId: id,
       toolName: 'call_tool',
       input: JSON.stringify({
-        namespace: 'loop',
-        tool: 'loop_mcp',
+        namespace: 'werk',
+        tool: 'werk_mcp',
         arguments: input,
       }),
     },
@@ -68,7 +68,7 @@ const lookup = (id = 'lookup1') =>
       type: 'tool-call',
       toolCallId: id,
       toolName: 'find_tools',
-      input: JSON.stringify({namespace: 'loop', tools: ['loop_mcp']}),
+      input: JSON.stringify({namespace: 'werk', tools: ['werk_mcp']}),
     },
     {
       type: 'finish',
@@ -189,14 +189,14 @@ test('reads run without asking, and the prompt tells the agent to manage n8n Wer
   assert.match(finished(events)[0]?.output ?? '', /No MCP servers/);
   assert.match(
     JSON.stringify(model.doStreamCalls[0]?.prompt),
-    /n8n Werk's own setup.*loop_mcp.*loop namespace/,
+    /n8n Werk's own setup.*werk_mcp.*werk namespace/,
   );
 
-  // `loop_mcp` lives in the deferred `loop` namespace, not in the direct tool set.
-  assert.ok(!model.doStreamCalls[0]?.tools?.some(t => t.name === 'loop_mcp'));
+  // `werk_mcp` lives in the deferred `werk` namespace, not in the direct tool set.
+  assert.ok(!model.doStreamCalls[0]?.tools?.some(t => t.name === 'werk_mcp'));
   assert.match(
     JSON.stringify(model.doStreamCalls[0]?.prompt),
-    /- loop \([^)]*\): .*loop_mcp/,
+    /- werk \([^)]*\): .*werk_mcp/,
   );
 });
 

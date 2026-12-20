@@ -8,7 +8,7 @@ import {
   type Sandbox,
   type SkillInfo,
   WRITE_SKILL,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {LearnedSkills} from '../../../skills/learned.ts';

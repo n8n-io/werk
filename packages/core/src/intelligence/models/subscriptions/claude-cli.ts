@@ -33,8 +33,8 @@ import {PassThrough, Readable} from 'node:stream';
 import {
   type ClaudeCliProblem,
   claudeCliCode,
-} from '@n8n-loop/protocol/host-api/claude-cli-problems';
-import {HostError} from '@n8n-loop/protocol/host-api/errors';
+} from '@n8n-werk/protocol/host-api/claude-cli-problems';
+import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import {z} from 'zod';
 
 import type {Catalog, CatalogModel} from '../catalog.ts';
@@ -418,7 +418,7 @@ export function resolveClaudeCli(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
-  const override = env.LOOP_CLAUDE_PATH?.trim();
+  const override = (env.WERK_CLAUDE_PATH ?? env.LOOP_CLAUDE_PATH)?.trim();
   if (override) return executable(override) ? override : undefined;
 
   let fallback: string | undefined;
@@ -437,7 +437,7 @@ async function resolveClaudeCliAsync(
   platform: NodeJS.Platform = process.platform,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const override = env.LOOP_CLAUDE_PATH?.trim();
+  const override = (env.WERK_CLAUDE_PATH ?? env.LOOP_CLAUDE_PATH)?.trim();
   if (override) return executable(override) ? override : undefined;
 
   const useCache = env === process.env && platform === process.platform;

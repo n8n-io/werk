@@ -332,7 +332,7 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromName: z.string().max(200),
   }),
   /**
-   * Another of the user's threads sent it with loop_threads, once the user approved; nobody typed it here. The text
+   * Another of the user's threads sent it with werk_threads, once the user approved; nobody typed it here. The text
    * starts "[From the thread …]" so the model knows where it came from; clients show a line instead.
    */
   z.object({

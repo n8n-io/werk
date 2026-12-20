@@ -11,17 +11,34 @@ import {
 import {copyFile} from 'node:fs/promises';
 import {dirname, isAbsolute, join, relative} from 'node:path';
 
-import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
-import type {Sandbox} from '@n8n-loop/sandbox';
+import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
+import type {Sandbox} from '@n8n-werk/sandbox';
 
-/** Where threads build pages in a project folder; ignored by git through the .gitignore the app puts there. */
+/** Where threads build pages in a new project folder; ignored by git through the .gitignore the app puts there. */
 export const PAGES_DIR = join(APP_DATA_DIR, 'pages');
 
-/** The project's folder from when the app was called Rokura; it moves to `.n8n-loop` the first time it's used. */
+/** The project's folder from when the app was called Rokura; it moves to `.n8n-werk` the first time it's used. */
 const LEGACY_DIR = '.rokura';
 
-/** Where pages were built before show_page replaced show_preview; it moves to `PAGES_DIR` the first time it's used. */
-const LEGACY_PAGES_DIR = join(APP_DATA_DIR, 'previews');
+/**
+ * Picks the per-project data folder: `.n8n-werk` for new projects, or an existing `.n8n-loop` kept in place so
+ * existing repos and in-flight threads don't split pages across two folders.
+ */
+export function projectAppDataDir(projectDir: string): string {
+  if (
+    !existsSync(join(projectDir, APP_DATA_DIR)) &&
+    existsSync(join(projectDir, LEGACY_APP_DATA_DIR))
+  ) {
+    return LEGACY_APP_DATA_DIR;
+  }
+
+  return APP_DATA_DIR;
+}
+
+/** Relative pages folder for `projectDir` (`.n8n-werk/pages` or legacy `.n8n-loop/pages`). */
+export function projectPagesDir(projectDir: string): string {
+  return join(projectAppDataDir(projectDir), 'pages');
+}
 
 function moveIfFree(from: string, to: string): void {
   if (existsSync(to) || !existsSync(from)) return;
@@ -33,9 +50,17 @@ function moveIfFree(from: string, to: string): void {
   }
 }
 
-function migrateProjectFolder(projectDir: string): void {
-  moveIfFree(join(projectDir, LEGACY_DIR), join(projectDir, APP_DATA_DIR));
-  moveIfFree(join(projectDir, LEGACY_PAGES_DIR), join(projectDir, PAGES_DIR));
+function migrateProjectFolder(projectDir: string): string {
+  const dataDir = projectAppDataDir(projectDir);
+
+  if (dataDir === APP_DATA_DIR) {
+    moveIfFree(join(projectDir, LEGACY_DIR), join(projectDir, APP_DATA_DIR));
+  }
+
+  const pagesDir = join(dataDir, 'pages');
+  moveIfFree(join(projectDir, dataDir, 'previews'), join(projectDir, pagesDir));
+
+  return pagesDir;
 }
 
 /** The folder one thread's pages are built in, inside a project folder. */
@@ -43,9 +68,9 @@ export const threadPagesRoot = (
   projectDir: string,
   threadId: string,
 ): string => {
-  migrateProjectFolder(projectDir);
+  const pagesDir = migrateProjectFolder(projectDir);
 
-  return join(projectDir, PAGES_DIR, threadId);
+  return join(projectDir, pagesDir, threadId);
 };
 
 /** What the pages folder's .gitignore says. */
@@ -54,8 +79,8 @@ export const PAGES_GITIGNORE =
 
 /** Keeps the pages folder out of git: its .gitignore ignores everything in it, itself included. */
 export function ensurePagesIgnored(projectDir: string): void {
-  migrateProjectFolder(projectDir);
-  const file = join(projectDir, PAGES_DIR, '.gitignore');
+  const pagesDir = migrateProjectFolder(projectDir);
+  const file = join(projectDir, pagesDir, '.gitignore');
   if (existsSync(file)) return;
   mkdirSync(dirname(file), {recursive: true});
   writeFileSync(file, PAGES_GITIGNORE);

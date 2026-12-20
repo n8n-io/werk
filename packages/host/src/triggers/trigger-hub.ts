@@ -1,7 +1,7 @@
 import type {
   TriggerEvent,
   TriggerSource as SourceId,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 
 /**
  * Somewhere events come from. Each source turns what happens in its world (n8n Werk's threads today; a webhook or a

@@ -20,8 +20,8 @@ import {
   type TerminalHandlers,
   subscribeBatched,
   threadAttachmentsDir,
-} from '@n8n-loop/host/desktop';
-import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
+} from '@n8n-werk/host/desktop';
+import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
 import {app, BrowserWindow, dialog, ipcMain, powerMonitor} from 'electron';
 
 import {
@@ -75,20 +75,27 @@ let leftBehind: string | undefined;
 
 if (!app.commandLine.hasSwitch('user-data-dir')) {
   const appData = app.getPath('appData');
-  const dataDir = join(appData, 'n8n Loop');
-  const legacyDir = join(appData, 'Rokura');
-  let dir = dataDir;
+  const werkDir = join(appData, 'n8n Werk');
+  const loopDir = join(appData, 'n8n Loop');
+  const rokuraDir = join(appData, 'Rokura');
+  // New users get "n8n Werk"; existing "n8n Loop" installs stay in place so live worktrees' .git paths never break.
+  let dir = existsSync(werkDir)
+    ? werkDir
+    : existsSync(loopDir)
+      ? loopDir
+      : werkDir;
 
-  if (!existsSync(dataDir) && existsSync(legacyDir)) {
+  if (!existsSync(werkDir) && !existsSync(loopDir) && existsSync(rokuraDir)) {
     try {
-      renameSync(legacyDir, dataDir);
+      renameSync(rokuraDir, werkDir);
+      dir = werkDir;
     } catch {
-      dir = legacyDir;
+      dir = rokuraDir;
     }
   }
 
   app.setPath('userData', dir);
-  if (dir === dataDir && existsSync(legacyDir)) leftBehind = legacyDir;
+  if (dir !== rokuraDir && existsSync(rokuraDir)) leftBehind = rokuraDir;
 }
 
 // The dev build has its own data folder ("n8n Loop Dev"), or the saved or fresh one last picked from the DEV pill; the
@@ -112,16 +119,29 @@ if (
 // The dev build keeps its own user-wide folder (`~/.n8n-loop-dev`: mcp.json, the sign-in file, themes), so adding or
 // changing MCP servers in dev never touches the stable app's `~/.n8n-loop/mcp.json`. It starts with no servers; the
 // first launch copies only the themes. An explicit N8N_LOOP_HOME (tests, loopctl) wins.
-if (DevData.enabled && !process.env.N8N_LOOP_HOME && !process.env.ROKURA_HOME) {
-  const devHome = join(homedir(), '.n8n-loop-dev');
+if (
+  DevData.enabled &&
+  !process.env.N8N_WERK_HOME &&
+  !process.env.N8N_LOOP_HOME &&
+  !process.env.ROKURA_HOME
+) {
+  const werkDevHome = join(homedir(), '.n8n-werk-dev');
+  const loopDevHome = join(homedir(), '.n8n-loop-dev');
+  const devHome =
+    !existsSync(werkDevHome) && existsSync(loopDevHome)
+      ? loopDevHome
+      : werkDevHome;
 
   if (!existsSync(devHome)) {
     mkdirSync(devHome, {recursive: true});
-    const themes = join(homedir(), APP_DATA_DIR, 'themes');
+    const werkThemes = join(homedir(), APP_DATA_DIR, 'themes');
+    const loopThemes = join(homedir(), LEGACY_APP_DATA_DIR, 'themes');
+    const themes = existsSync(werkThemes) ? werkThemes : loopThemes;
     if (existsSync(themes))
       cpSync(themes, join(devHome, 'themes'), {recursive: true});
   }
 
+  process.env.N8N_WERK_HOME = devHome;
   process.env.N8N_LOOP_HOME = devHome;
 }
 
@@ -457,6 +477,7 @@ function ensureInApplicationsFolder(): boolean {
   if (
     process.platform !== 'darwin' ||
     !app.isPackaged ||
+    process.env.WERK_UPDATE_FEED ||
     process.env.LOOP_UPDATE_FEED ||
     app.commandLine.hasSwitch('user-data-dir') ||
     app.isInApplicationsFolder()
@@ -490,9 +511,13 @@ app.whenReady().then(async () => {
   mark('electron-ready');
   if (!ensureInApplicationsFolder()) return;
   if (!(await holdDataFolder())) return;
+
   // electron-builder declares the scheme in the macOS bundle and Linux desktop entry. NSIS needs this at runtime.
-  if (app.isPackaged && process.platform === 'win32')
+  if (app.isPackaged && process.platform === 'win32') {
+    app.setAsDefaultProtocolClient('werk');
     app.setAsDefaultProtocolClient('loop');
+  }
+
   if (process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);
 

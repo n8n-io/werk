@@ -42,12 +42,13 @@ export function resolveNodeTelemetryConfig(options: {
   const isTest =
     envVars.NODE_ENV === 'test' ||
     isTruthy(envVars.VITEST) ||
+    isTruthy(envVars.WERK_TEST) ||
     isTruthy(envVars.LOOP_TEST);
 
   const disabled =
     isTruthy(envVars.TELEMETRY_DISABLED) ||
     isTruthy(envVars.DO_NOT_TRACK) ||
-    isFalsy(envVars.N8N_LOOP_TELEMETRY);
+    isFalsy(envVars.N8N_WERK_TELEMETRY ?? envVars.N8N_LOOP_TELEMETRY);
 
   const enableInDev =
     isTruthy(envVars.POSTHOG_ENABLE_IN_DEV) ||

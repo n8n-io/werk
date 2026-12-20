@@ -6,7 +6,7 @@ import {
   type McpServerConfig,
   type McpView,
   mcpSecretRefs,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {CircleAlertIcon} from 'lucide-react';
 import {useContext, useEffect, useRef, useState} from 'react';
 

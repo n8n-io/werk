@@ -2,7 +2,7 @@ import {
   type McpCatalogEntry,
   McpServerConfig,
   McpServerName,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {CircleAlertIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 

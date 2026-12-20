@@ -2,7 +2,7 @@ import {
   type ApprovalPolicy,
   describeRule,
   type PermissionRule,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   BROWSER_APP,
   type Bot,
@@ -14,12 +14,12 @@ import {
   accessIn,
   randomBotFace,
   randomBotShape,
-} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bots';
 import {
   type Schedule,
   nextRunAt,
   onceScheduleAt,
-} from '@n8n-loop/protocol/host-api/schedule';
+} from '@n8n-werk/protocol/host-api/schedule';
 import {
   type BotTriggerInput,
   GATHER_CHOICES,
@@ -35,7 +35,7 @@ import {
   type TriggerFieldSpec,
   leadField,
   triggerEventSpec,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 import {
   GlobeIcon,
   PlayIcon,

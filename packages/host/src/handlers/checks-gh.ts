@@ -4,7 +4,7 @@ import {
   type PrStack,
   type PrThread,
   PullRequestInfo,
-} from '@n8n-loop/protocol/host-api/checks';
+} from '@n8n-werk/protocol/host-api/checks';
 import {z} from 'zod';
 
 /** What went wrong running `gh`, from its exit code and stderr. */

@@ -213,12 +213,12 @@ export const FEATURE_FLAGS: Record<
   todos: {
     label: 'Tasks',
     description:
-      'Track personal tasks and synced items from Todoist, Linear, Apple Reminders, GitHub, Notion, and Gmail, and hand them off to Loop threads.',
+      'Track personal tasks and synced items from Todoist, Linear, Apple Reminders, GitHub, Notion, and Gmail, and hand them off to n8n Werk threads.',
   },
   voiceControl: {
     label: 'Voice control',
     description:
-      'Control Loop hands-free with OpenAI Realtime voice commands (requires an OpenAI API key and microphone access).',
+      'Control n8n Werk hands-free with OpenAI Realtime voice commands (requires an OpenAI API key and microphone access).',
   },
   mods: {
     label: 'Mods',

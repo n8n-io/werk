@@ -1,8 +1,8 @@
 import type {
   CloudMachineSize,
   ThreadPlacementDefault,
-} from '@n8n-loop/protocol';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   DownloadIcon,
   HardDriveIcon,

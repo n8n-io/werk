@@ -5,7 +5,7 @@ import type {
   CoreEventInput,
   PendingAction,
   PermissionRule,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {Sandbox} from '../../execution/sandbox.ts';
 import {

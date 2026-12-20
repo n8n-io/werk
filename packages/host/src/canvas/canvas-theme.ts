@@ -2,7 +2,7 @@ import {readdirSync, readFileSync, statSync} from 'node:fs';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {dirname, join, relative} from 'node:path';
 
-import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
+import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
 
 import {readJsonFileAsync} from '../stores/json-file';
 
@@ -210,6 +210,7 @@ const SKIP = new Set([
   'out',
   'build',
   APP_DATA_DIR,
+  LEGACY_APP_DATA_DIR,
   '.rokura',
   '.turbo',
   '.next',

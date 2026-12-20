@@ -1,4 +1,4 @@
-import type {AppDomain, AppProposal} from '@n8n-loop/protocol';
+import type {AppDomain, AppProposal} from '@n8n-werk/protocol';
 import {type ComponentType, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';

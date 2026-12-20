@@ -3,7 +3,7 @@ import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';

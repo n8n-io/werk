@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {createInterface} from 'node:readline/promises';
 
-import type {HostClient} from '@n8n-loop/host';
-import {describeProposal} from '@n8n-loop/protocol';
+import type {HostClient} from '@n8n-werk/host';
+import {describeProposal} from '@n8n-werk/protocol';
 
 import type {CliOptions} from '../args.ts';
 import {askCard} from '../host/cards.ts';

@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import type {ApprovalPolicy} from '@n8n-loop/protocol';
+import type {ApprovalPolicy} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {describeJobs, type Job} from '../../execution/jobs.ts';

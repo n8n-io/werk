@@ -5,7 +5,7 @@ import {
   ok,
   type ProposalOf,
   type ToolResult,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   CALL_TOOL,
   FIND_TOOLS,
@@ -22,7 +22,7 @@ import {
   MCP_SIGN_IN_FILE_CONTACT,
   mcpCatalogInfo,
   mcpSecretRefs,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {McpService} from './service.ts';

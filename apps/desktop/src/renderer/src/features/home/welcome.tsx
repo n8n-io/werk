@@ -1,9 +1,9 @@
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {
   ImportAppId,
   ImportItem,
   ImportScan,
-} from '@n8n-loop/protocol/host-api/imports';
+} from '@n8n-werk/protocol/host-api/imports';
 import {
   BotIcon,
   BugIcon,
@@ -508,7 +508,7 @@ export function Welcome({
           <div
             role="tablist"
             tabIndex={-1}
-            aria-label="Loop features"
+            aria-label="Werk features"
             aria-orientation="vertical"
             onKeyDown={moveTabFocus}
             className="flex flex-col gap-1"

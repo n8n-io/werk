@@ -1,11 +1,11 @@
-import type {ProjectGlyphId} from '@n8n-loop/protocol/host-api/project-icons';
+import type {ProjectGlyphId} from '@n8n-werk/protocol/host-api/project-icons';
 import {
   MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
   PROJECT_ICON_RASTER_SIZE,
   type ProjectColor,
   type ProjectIcon,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   Anchor,
   BookOpen,

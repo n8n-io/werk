@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {BUNDLE_EXTENSION} from '@n8n-loop/protocol/host-api/thread-bundle';
+import {BUNDLE_EXTENSION} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

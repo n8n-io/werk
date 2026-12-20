@@ -1,8 +1,8 @@
-import {memoryMarks} from '@n8n-loop/protocol';
+import {memoryMarks} from '@n8n-werk/protocol';
 import type {
   ContextMessage,
   ThreadContext,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** How full the window was at a turn's last call, formatted, or null when the provider didn't report it. */
 export function windowAt(

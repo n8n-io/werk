@@ -1,5 +1,5 @@
-import {HttpHostTransport} from '@n8n-loop/protocol/host-api/http-transport';
-import {RpcPeer} from '@n8n-loop/protocol/host-api/port-rpc';
+import {HttpHostTransport} from '@n8n-werk/protocol/host-api/http-transport';
+import {RpcPeer} from '@n8n-werk/protocol/host-api/port-rpc';
 import type {WebContents} from 'electron';
 import {MessageChannelMain} from 'electron';
 

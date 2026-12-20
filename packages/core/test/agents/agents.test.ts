@@ -5,7 +5,7 @@ import type {AddressInfo} from 'node:net';
 import path from 'node:path';
 import {mock, test} from 'node:test';
 
-import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, CoreEvent} from '@n8n-werk/protocol';
 import {simulateReadableStream, wrapLanguageModel} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';

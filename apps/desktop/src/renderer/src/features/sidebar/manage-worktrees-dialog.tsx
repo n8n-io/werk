@@ -6,7 +6,7 @@ import type {
   ThreadSummary,
   Worktree,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   FolderGit2Icon,
   GitBranchIcon,
@@ -342,7 +342,7 @@ export function ManageWorktreesDialog({
 
       message = `Delete ${what}${placement === 'cloud' ? ' from Cloud' : ''}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`;
     } else {
-      message = `Remove ${adoptedItems.length} external ${adoptedItems.length === 1 ? 'worktree' : 'worktrees'} from n8n Werk and delete ${ownedItems.length} Loop ${ownedItems.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}External folders stay on disk; Loop folders and merged branches are deleted.`;
+      message = `Remove ${adoptedItems.length} external ${adoptedItems.length === 1 ? 'worktree' : 'worktrees'} from n8n Werk and delete ${ownedItems.length} Werk ${ownedItems.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}External folders stay on disk; Werk folders and merged branches are deleted.`;
     }
 
     if (!confirm(message)) return;
@@ -394,7 +394,7 @@ export function ManageWorktreesDialog({
     if (!pickedInLoop.length) return null;
     const allAdopted = pickedInLoop.every(i => i.adopted);
     const noneAdopted = pickedInLoop.every(i => !i.adopted);
-    if (allAdopted) return `Remove ${pickedInLoop.length} from Loop`;
+    if (allAdopted) return `Remove ${pickedInLoop.length} from Werk`;
     if (noneAdopted) return `Delete ${pickedInLoop.length}`;
 
     return `Remove / Delete ${pickedInLoop.length}`;
@@ -500,7 +500,7 @@ export function ManageWorktreesDialog({
                   ? 'No matching external worktrees'
                   : 'No worktrees found outside n8n Werk'
                 : inLoop.length
-                  ? 'No matching worktrees in Loop'
+                  ? 'No matching worktrees in Werk'
                   : 'No worktrees tracked in n8n Werk yet'}
             </CommandNote>
           )}
@@ -571,7 +571,7 @@ export function ManageWorktreesDialog({
                 disabled={!count && !row}
                 onClick={handlePrimary}
               >
-                {count ? `Add ${count} to Loop` : 'Add to Loop'}
+                {count ? `Add ${count} to Werk` : 'Add to Werk'}
                 <span className="opacity-60">↵</span>
               </Button>
             ) : count === 0 && row ? (

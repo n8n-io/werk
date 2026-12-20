@@ -3,7 +3,7 @@ import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
@@ -2191,6 +2191,46 @@ test('history.search includes mid-turn compacted messages of the current turn an
     assert.deepEqual(out.result.step2Tail, ['p1', 'p2']);
     assert.deepEqual(out.result.lastStepTools, ['assistant']);
     assert.equal(out.result.lastReadHasTail, true);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script binds namespace aliases as shorthand globals (e.g. loop.loop_mcp -> werk.werk_mcp)', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const ns: ToolNamespace = {
+    ...makeNamespace(() => {}),
+    name: 'werk',
+    aliases: ['loop'],
+    toolAliases: {loop_read_item: 'read_item'},
+  };
+
+  try {
+    const res = await runScriptTool({namespaces: [ns]}).run(
+      {
+        title: 'alias shorthand',
+        code: [
+          "const a = await loop.loop_read_item({id: 'legacy'});",
+          "const b = await werk.read_item({id: 'canonical'});",
+          'return {a, b};',
+        ].join('\n'),
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const out = JSON.parse(res.output) as {
+      result: {a: {id: string; ok: boolean}; b: {id: string; ok: boolean}};
+    };
+
+    assert.deepEqual(out.result, {
+      a: {id: 'legacy', ok: true},
+      b: {id: 'canonical', ok: true},
+    });
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

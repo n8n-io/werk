@@ -1,8 +1,8 @@
-import {mkdirSync} from 'node:fs';
+import {existsSync, mkdirSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import path from 'node:path';
 
-import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
 import {CloudSetupError} from '../cloud/cloud';
@@ -26,9 +26,15 @@ type ProjectHandlers = Pick<
   | 'moveProject'
 >;
 
-/** Where the Personal project lives: a folder Rokura makes for users who don't want to pick one. */
-const personalFolder = (homeDir: string) =>
-  path.join(homeDir, 'n8n Loop', 'Personal');
+/** Where the Personal project lives: `~/n8n Werk/Personal` for new users, or existing `~/n8n Loop/Personal`. */
+const personalFolder = (homeDir: string) => {
+  const werk = path.join(homeDir, 'n8n Werk', 'Personal');
+  if (existsSync(werk)) return werk;
+  const legacy = path.join(homeDir, 'n8n Loop', 'Personal');
+  if (existsSync(legacy)) return legacy;
+
+  return werk;
+};
 
 /**
  * Projects need a folder or a repository: it is where shell commands run. A cloud-only host has no folders of its own

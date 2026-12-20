@@ -12,8 +12,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {mock, test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {SHOW_PAGE} from '@n8n-werk/protocol/host-api/canvas';
 import {
   canOpenInBrowser,
   pageFrameUrl,
@@ -22,7 +22,7 @@ import {
   previewThumbUrl,
   previewUrl,
   SHOW_PREVIEW,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 
 import {revealLabel} from '../src/renderer/src/components/file-paths.ts';
 
@@ -41,7 +41,7 @@ mock.module('electron', {
 
 // Loaded after the mock, so they get it.
 const load = async () => ({
-  ...(await import('@n8n-loop/host')),
+  ...(await import('@n8n-werk/host')),
   ...(await import('../src/main/preview-scheme.ts')),
   ...(await import('../src/renderer/src/features/transcript/group-items.ts')),
   ...(await import('../src/renderer/src/features/transcript/transcript-reducer.ts')),
@@ -142,7 +142,7 @@ test('previewPages groups iterations by their group, or else their title', () =>
 test('loading the tool keeps the pages folder out of git', async () => {
   const {project, sections} = await setup();
   assert.equal(
-    readFileSync(path.join(project, '.n8n-loop/pages/.gitignore'), 'utf8')
+    readFileSync(path.join(project, '.n8n-werk/pages/.gitignore'), 'utf8')
       .split('\n')
       .at(-2),
     '*',
@@ -150,7 +150,7 @@ test('loading the tool keeps the pages folder out of git', async () => {
 
   assert.match(
     sections?.[0]?.context ?? '',
-    /pages folder: `\.n8n-loop\/pages\/0d84a5f2-[^`]+\/`/,
+    /pages folder: `\.n8n-werk\/pages\/0d84a5f2-[^`]+\/`/,
   );
 });
 
@@ -307,7 +307,7 @@ test('an app mockup sent as a canvas is turned away to the prototype skill', asy
   const result = await run({title: 'Settings', html});
   assert.equal(result.ok, false);
   assert.match(result.output, /prototype skill/);
-  assert.match(result.output, /\.n8n-loop\/pages\//);
+  assert.match(result.output, /\.n8n-werk\/pages\//);
 });
 
 test('a built page is loaded out of sight, and what broke comes back with its text', async () => {
@@ -476,12 +476,12 @@ test("previews only come from the thread's own folder", async () => {
   assert.equal(outside.ok, false);
   assert.match(
     outside.output,
-    /this thread's pages folder, \.n8n-loop\/pages\/0d84a5f2/,
+    /this thread's pages folder, \.n8n-werk\/pages\/0d84a5f2/,
   );
 
   const other = path.join(
     project,
-    '.n8n-loop/pages/11111111-1111-1111-1111-111111111111/x',
+    '.n8n-werk/pages/11111111-1111-1111-1111-111111111111/x',
   );
 
   mkdirSync(other, {recursive: true});
@@ -704,7 +704,7 @@ test('handlePreviews with localFirst serves local previews from disk and falls b
 
 test('pageTools stores local-sandbox previews locally only, and uploads cloud-sandbox previews to blobs', async () => {
   const {pageTools} = await load();
-  const {CloudSandbox} = await import('@n8n-loop/sandbox');
+  const {CloudSandbox} = await import('@n8n-werk/sandbox');
   const base = realpathSync(
     mkdtempSync(path.join(tmpdir(), 'rokura-preview-blobs-')),
   );

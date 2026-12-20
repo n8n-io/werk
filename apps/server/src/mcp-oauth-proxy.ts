@@ -1,6 +1,6 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
 
-import type {McpSignInClient} from '@n8n-loop/protocol';
+import type {McpSignInClient} from '@n8n-werk/protocol';
 
 interface McpOAuthClientSecret {
   client_id: string;

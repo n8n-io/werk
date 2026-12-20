@@ -1,4 +1,4 @@
-import type {CodeGuideSnapshot} from '@n8n-loop/protocol/host-api/code-guide';
+import type {CodeGuideSnapshot} from '@n8n-werk/protocol/host-api/code-guide';
 import {cn} from 'cn';
 import {ChevronLeftIcon, FileCode2Icon, ListIcon, XIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';

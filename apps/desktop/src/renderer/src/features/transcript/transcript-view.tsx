@@ -1,10 +1,10 @@
-import type {MemoryLearned, RecalledEntry} from '@n8n-loop/protocol';
-import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+import type {MemoryLearned, RecalledEntry} from '@n8n-werk/protocol';
+import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
   ModelPricing,
   ThreadTopic,
-} from '@n8n-loop/protocol/host-api/types';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
+} from '@n8n-werk/protocol/host-api/types';
+import {SHOW_VIEW} from '@n8n-werk/protocol/host-api/view-tool';
 import {
   ArrowDownIcon,
   BotIcon,

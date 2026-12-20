@@ -2,9 +2,9 @@ import {existsSync, statSync} from 'node:fs';
 import {extname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-import type {ContextMenuAction, Pushes} from '@n8n-loop/protocol/host-api/ipc';
-import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
-import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
+import type {ContextMenuAction, Pushes} from '@n8n-werk/protocol/host-api/ipc';
+import {pushChannels} from '@n8n-werk/protocol/host-api/ipc-channels';
+import {PREVIEW_SCHEME} from '@n8n-werk/protocol/host-api/preview';
 import {
   BrowserWindow,
   clipboard,
@@ -137,7 +137,8 @@ export class MainWindow {
       title: 'n8n Werk',
       // macOS gets a glass shell: native vibrancy behind a transparent page, with the floor tinted in CSS (base.css).
       // EXPERIMENT: glass shell off, to test whether the transparent window costs text its font smoothing.
-      ...(process.platform === 'darwin' && process.env.LOOP_GLASS === '1'
+      ...(process.platform === 'darwin' &&
+      (process.env.WERK_GLASS === '1' || process.env.LOOP_GLASS === '1')
         ? {
             vibrancy: 'under-window' as const,
             visualEffectState: 'followWindow' as const,

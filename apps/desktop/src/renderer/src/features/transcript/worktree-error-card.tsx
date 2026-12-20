@@ -1,4 +1,4 @@
-import type {Worktree} from '@n8n-loop/protocol/host-api/types';
+import type {Worktree} from '@n8n-werk/protocol/host-api/types';
 import {cn} from 'cn';
 import {ArrowRightIcon} from 'lucide-react';
 import {useState} from 'react';

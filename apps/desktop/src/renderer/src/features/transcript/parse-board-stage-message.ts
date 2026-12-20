@@ -1,5 +1,5 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
-import {DEFAULT_BOARD_STAGES} from '@n8n-loop/protocol/host-api/board';
+import type {MessageIntent} from '@n8n-werk/protocol';
+import {DEFAULT_BOARD_STAGES} from '@n8n-werk/protocol/host-api/board';
 
 interface BoardStageStateSnapshot {
   currentStageId: string;
@@ -36,10 +36,10 @@ const BOARD_STATE_BLOCK_RE =
 const REASON_LABEL_RE = /^Reason:\s*/;
 const REASON_BLOCK_RE = /^Reason:\s*([\s\S]*?)(?:\r?\n\r?\n|$)/;
 const STAGE_BOTS_FOOTER_RE =
-  /^(?:\r?\n\r?\n)When you finish your work for (.+?), end your turn without calling loop_board move yet so the stage bots can review it\. After (?:they|all stage bots) check in, [\s\S]+$/;
+  /^(?:\r?\n\r?\n)When you finish your work for (.+?), end your turn without calling (?:werk_board|loop_board) move yet so the stage bots can review it\. After (?:they|all stage bots) check in, [\s\S]+$/;
 
 const TRAILING_STAGE_BOTS_FOOTER_RE =
-  /(?:\r?\n\r?\n)(When you finish your work for (.+?), end your turn without calling loop_board move yet so the stage bots can review it\. After (?:they|all stage bots) check in, [\s\S]+)$/;
+  /(?:\r?\n\r?\n)(When you finish your work for (.+?), end your turn without calling (?:werk_board|loop_board) move yet so the stage bots can review it\. After (?:they|all stage bots) check in, [\s\S]+)$/;
 
 function stripBoardStateBlock(text: string): {
   rest: string;
@@ -128,7 +128,17 @@ function parseLegacyBoardTaskMessage(
   trimmed: string,
 ): BoardStageMessageInfo | null {
   const candidates = [
-    ...DEFAULT_BOARD_STAGES.map(s => ({name: s.name, prompt: s.prompt.trim()})),
+    ...DEFAULT_BOARD_STAGES.flatMap(s => {
+      const prompt = s.prompt.trim();
+      const legacy = prompt.replace(/\bwerk_board\b/g, 'loop_board');
+
+      return legacy !== prompt
+        ? [
+            {name: s.name, prompt},
+            {name: s.name, prompt: legacy},
+          ]
+        : [{name: s.name, prompt}];
+    }),
     {name: 'Prepare', prompt: LEGACY_PREPARE_PROMPT},
     {name: 'Proof', prompt: LEGACY_PROOF_PROMPT},
   ];

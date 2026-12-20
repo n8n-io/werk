@@ -1,8 +1,8 @@
-import {isSteered} from '@n8n-loop/protocol';
+import {isSteered} from '@n8n-werk/protocol';
 import type {
   ContextMessage,
   ThreadContext,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';

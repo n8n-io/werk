@@ -12,7 +12,7 @@ import {
   STEERED,
   type TurnStatus,
   type Usage,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';

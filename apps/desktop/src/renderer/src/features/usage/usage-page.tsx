@@ -1,9 +1,9 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {
   AppSettings,
   UsageHourlyEntry,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronDownIcon,
   ChevronRightIcon,

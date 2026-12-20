@@ -1,7 +1,7 @@
 // Packs `loop` into one installable tarball, out/loop-cli-<version>.tgz: the bundle and the files beside it, with the
 // packages it can't bundle as real dependencies, so npm installs their platform binaries on the machine it lands on.
 //
-//   pnpm --filter @n8n-loop/cli package
+//   pnpm --filter @n8n-werk/cli package
 //   npm install -g apps/cli/out/loop-cli-<version>.tgz
 import {execFileSync} from 'node:child_process';
 import {
@@ -38,12 +38,12 @@ writeFileSync(
   resolve(stage, 'package.json'),
   `${JSON.stringify(
     {
-      name: '@n8n-loop/cli',
+      name: '@n8n-werk/cli',
       version,
       private: true,
       description: 'n8n Werk in the terminal',
       type: 'module',
-      bin: {loop: 'dist/loop.mjs'},
+      bin: {werk: 'dist/werk.mjs', loop: 'dist/werk.mjs'},
       engines: {node: '>=24'},
       // The versions this checkout built and tested with.
       dependencies: Object.fromEntries(
@@ -65,7 +65,7 @@ const [{filename}] = JSON.parse(
   }),
 );
 
-const tarball = resolve(out, `loop-cli-${version}.tgz`);
+const tarball = resolve(out, `werk-cli-${version}.tgz`);
 renameSync(resolve(out, filename), tarball);
 rmSync(stage, {recursive: true, force: true});
 console.log(tarball);

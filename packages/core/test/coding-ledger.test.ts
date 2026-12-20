@@ -97,12 +97,12 @@ describe('coding-ledger deterministic reducer', () => {
         {
           toolCallId: 'c5',
           toolName: 'run_command',
-          input: {command: 'pnpm --filter @n8n-loop/core typecheck'},
+          input: {command: 'pnpm --filter @n8n-werk/core typecheck'},
         },
         {
           toolCallId: 'c6',
           toolName: 'run_command',
-          input: {command: 'pnpm --filter @n8n-loop/core test'},
+          input: {command: 'pnpm --filter @n8n-werk/core test'},
         },
       ]),
       toolResultMsg([

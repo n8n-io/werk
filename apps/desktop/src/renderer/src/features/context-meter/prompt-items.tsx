@@ -1,7 +1,7 @@
 import type {
   ContextMessage,
   ThreadContext,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useMemo, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';

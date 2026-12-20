@@ -1739,8 +1739,8 @@ export type InvokeArgs<K extends InvokeName> = z.output<Invokes[K]['args']>;
 export type InvokeResult<K extends InvokeName> =
   Invokes[K] extends InvokeDef<z.ZodTuple, infer R> ? R : never;
 
-/** The API the preload script exposes to the renderer as `window.n8nLoop`. */
-export type N8nLoopApi = {
+/** The API the preload script exposes to the renderer as `window.n8nWerk` (with `window.n8nLoop` as a legacy alias). */
+export type N8nWerkApi = {
   platform: string;
   /** What this host can do; a client hides features the host can't serve. */
   capabilities: HostCapabilities;
@@ -1765,14 +1765,17 @@ export type ViewPushes = Omit<Pushes, 'workspaceChanged'> & {
   workspaceChanged: Workspace;
 };
 
-/** The members of `N8nLoopApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
+/** @deprecated Use `N8nWerkApi`. */
+export type N8nLoopApi = N8nWerkApi;
+
+/** The members of `N8nWerkApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
 export type LocalApiKey =
   | LocalInvokeName
   | `on${Capitalize<LocalPushName>}`
   | 'pathForFile';
 
 /** What any host serves, local or remote. */
-export type PortableApi = Omit<N8nLoopApi, LocalApiKey>;
+export type PortableApi = Omit<N8nWerkApi, LocalApiKey>;
 
 /** What only a host on the user's machine serves. */
-export type LocalApi = Pick<N8nLoopApi, LocalApiKey>;
+export type LocalApi = Pick<N8nWerkApi, LocalApiKey>;

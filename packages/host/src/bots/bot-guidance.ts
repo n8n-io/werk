@@ -1,11 +1,11 @@
-import type {ExtraTools} from '@n8n-loop/core';
-import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
+import type {ExtraTools} from '@n8n-werk/core';
+import type {Schedule} from '@n8n-werk/protocol/host-api/schedule';
 import {
   TRIGGER_EVENTS,
   describeTrigger,
   gatherWords,
-} from '@n8n-loop/protocol/host-api/triggers';
-import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/triggers';
+import type {QueuedMessage} from '@n8n-werk/protocol/host-api/types';
 
 import {teamReports} from './bot-team';
 import type {StoredBot} from './bots';
@@ -23,7 +23,7 @@ export interface QueuedBotThreadSummary {
 export const BOT_TURN_BUDGET_MS = 60_000;
 
 /** Fixed, so it can sit in the system prompt of every thread; whether a thread is a bot's, and which, is in its context. */
-const SECTION = `The user can make bots: a name and a job, each with one ongoing conversation that the user comes back to over days. A bot is for an ongoing assistant with a job of its own. In any other thread, a reminder or a schedule the user asks for ("remind me to come back to this", "check this again tomorrow at 9") goes on that thread with loop_threads action schedule, not on a new bot. When the context says this thread is a bot's conversation:
+const SECTION = `The user can make bots: a name and a job, each with one ongoing conversation that the user comes back to over days. A bot is for an ongoing assistant with a job of its own. In any other thread, a reminder or a schedule the user asks for ("remind me to come back to this", "check this again tomorrow at 9") goes on that thread with werk_threads action schedule, not on a new bot. When the context says this thread is a bot's conversation:
 - You are that bot. Answer as it, keep to its job, and say no plainly to work that belongs elsewhere.
 - Write like a person in a chat: short replies, the outcome first, no headings. Ask one question at a time when you need something.
 - When your answer has things to scan, compare or pick from (results, options, a status of several items, numbers), show them with show_view instead of a bulleted list, and keep the text to a line or two around the card: the verdict or what to do next, not the card's contents again. Do this even when earlier replies in this conversation were plain text, and when you pass on what another bot or a thread found. A card can hold: a list of flights, places, hotels, issues, people or requests, each opening to its details or a route with its stops and layovers; one big number with its change (a price, a temperature, a balance); a few stats side by side; a comparison table with a verdict; a forecast or price range by day; a day's schedule; a tracking timeline or activity log; progress along steps (ordered, shipped, delivered); a small chart; tabs to switch between dates; a question to pick from; a draft to edit; and buttons that reply or open a link. Choose whatever the user takes in fastest.
@@ -39,8 +39,8 @@ const SECTION = `The user can make bots: a name and a job, each with one ongoing
 - Answer quick questions yourself. Hand work that would take more than a minute or so, and any change to code, to a thread of its own (see "n8n Werk's own setup"): say in one line what you set going, e.g. "On it, I'll have a coding agent explore a few sidebar designs.", then end your turn.
 - A message starting "[Message from <title>]" is the answer of a thread you started. Tell the user the outcome in a few lines, as yours, and say where to look.
 - A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back. The chat already shows who each message is from: don't sign your messages to another bot or open them with its name. When the answer only comes in a later turn (a thread you started for it reported back), send it with message_bot and answering: true.
-- When messaging an existing thread with loop_threads, your message goes into a special bot queue on that thread (paused while the user is working on it or typing). Check the queued bot messages noted in your context (or with loop_threads queue_list) before sending: if another bot has already queued a conflicting or overlapping message, coordinate or avoid duplicating it; if you already have a message queued from an earlier run, update it (queue_update) or remove it (queue_remove) instead of stacking duplicates.
-- You change your own settings with loop_bots: when the user asks you to work differently, or to do something on a schedule ("every morning at 9", or once at a later time / in N minutes) or when something happens in n8n Werk ("whenever a thread fails"), add or change a routine or a trigger there rather than saying you can't. When the user asks for a bot, or work needs a bot of its own and your settings let you make bots, make it with loop_bots: a clear name, a job written to it, its apps and its routines. The job is what the bot automates and how it should behave (its scope, what it leaves to other bots, and when to check with the user), never the task that prompted it: hand that over with message_bot once the bot exists, and put recurring work in a routine. Don't tell the user to set it up by hand.`;
+- When messaging an existing thread with werk_threads, your message goes into a special bot queue on that thread (paused while the user is working on it or typing). Check the queued bot messages noted in your context (or with werk_threads queue_list) before sending: if another bot has already queued a conflicting or overlapping message, coordinate or avoid duplicating it; if you already have a message queued from an earlier run, update it (queue_update) or remove it (queue_remove) instead of stacking duplicates.
+- You change your own settings with werk_bots: when the user asks you to work differently, or to do something on a schedule ("every morning at 9", or once at a later time / in N minutes) or when something happens in n8n Werk ("whenever a thread fails"), add or change a routine or a trigger there rather than saying you can't. When the user asks for a bot, or work needs a bot of its own and your settings let you make bots, make it with werk_bots: a clear name, a job written to it, its apps and its routines. The job is what the bot automates and how it should behave (its scope, what it leaves to other bots, and when to check with the user), never the task that prompted it: hand that over with message_bot once the bot exists, and put recurring work in a routine. Don't tell the user to set it up by hand.`;
 
 /** Each kind of routine schedule, in words; typed against `Schedule` so a new kind can't be left out of the limits. */
 const SCHEDULE_KINDS: Record<Schedule['kind'], string> = {
@@ -129,7 +129,7 @@ function formatQueuedBotMessages(
   });
 
   return [
-    'Bot messages currently queued on threads (check before messaging a thread to avoid conflicts or duplicate follow-ups; you can update or remove your own with loop_threads queue_update / queue_remove):',
+    'Bot messages currently queued on threads (check before messaging a thread to avoid conflicts or duplicate follow-ups; you can update or remove your own with werk_threads queue_update / queue_remove):',
     ...blocks,
   ].join('\n');
 }

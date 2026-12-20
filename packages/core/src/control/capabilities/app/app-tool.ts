@@ -1,4 +1,4 @@
-import type {AppDomain, AppProposal} from '@n8n-loop/protocol';
+import type {AppDomain, AppProposal} from '@n8n-werk/protocol';
 import type {z} from 'zod';
 
 import {decideApp} from '../../policy/approval-policy.ts';

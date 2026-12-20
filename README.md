@@ -4,7 +4,7 @@
 
 An open-source agent workspace for engineering work.
 
-**[Download for Mac](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg)**
+**[Download for Mac](https://github.com/n8n-io/werk-releases/releases/latest/download/Werk-mac.dmg)**
 
 <sub>Apple Silicon · macOS 12 or later · Research preview from n8n Labs</sub>
 
@@ -43,7 +43,7 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 
 ## Install
 
-1. Download the [latest Mac installer](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg).
+1. Download the [latest Mac installer](https://github.com/n8n-io/werk-releases/releases/latest/download/Werk-mac.dmg).
 2. Open it and drag **n8n Werk** into Applications.
 3. Open it from Applications. Loop keeps itself up to date from then on.
 
@@ -51,7 +51,7 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 
 Its very easy to get started with Loop:
 
-1. Install [Mac installer](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg)
+1. Install [Mac installer](https://github.com/n8n-io/werk-releases/releases/latest/download/Werk-mac.dmg)
 2. Connect a model provider
 3. Import from existing ADEs
 4. You're good to go!

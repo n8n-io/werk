@@ -1,10 +1,10 @@
-import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
+import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-werk/core';
 import {
   SHOW_VIEW,
   ShowViewInput,
   checkView,
   viewComponentsPrompt,
-} from '@n8n-loop/protocol/host-api/views';
+} from '@n8n-werk/protocol/host-api/views';
 
 /**
  * show_view: a card drawn by the app from a json-render spec. Nothing is saved or rendered out of sight: the spec is

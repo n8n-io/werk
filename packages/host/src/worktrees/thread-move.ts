@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {basename} from 'node:path';
 
-import type {WorktreeHost} from '@n8n-loop/core';
-import type {Mount} from '@n8n-loop/sandbox';
+import type {WorktreeHost} from '@n8n-werk/core';
+import type {Mount} from '@n8n-werk/sandbox';
 
 import type {AppContext} from '../app-context';
 import {type Git} from '../git/git';

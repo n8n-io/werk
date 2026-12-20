@@ -7,16 +7,16 @@ import {
   toolFromDef,
   tools as builtinTools,
   type Tools,
-} from '@n8n-loop/core';
-import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {CoreEvent, TurnStatus} from '@n8n-werk/protocol';
 import {
   type AgentReviewRun,
   FindingSeverity,
   type ReviewFinding,
   type ReviewState,
-} from '@n8n-loop/protocol/host-api/review';
-import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
-import type {DiffScope} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/review';
+import {runDigest} from '@n8n-werk/protocol/host-api/run-digest';
+import type {DiffScope} from '@n8n-werk/protocol/host-api/types';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';

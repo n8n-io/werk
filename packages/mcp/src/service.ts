@@ -5,7 +5,7 @@ import type {
   RemoteSkillSource,
   ToolNamespace,
   ToolProvider,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import type {
   McpCatalog,
   McpCatalogEntry,
@@ -14,8 +14,8 @@ import type {
   McpServerConfig,
   McpServerStatus,
   McpView,
-} from '@n8n-loop/protocol';
-import {APP_TOOLS, mcpToolName} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
+import {APP_TOOLS, mcpToolName} from '@n8n-werk/protocol';
 
 import {
   CURATED,
@@ -564,17 +564,17 @@ export class McpService {
           return [];
         case 'error':
           return [
-            `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). When the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "status" and name "${s.name}" to show a card to fix it.`,
+            `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). When the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "status" and name "${s.name}" to show a card to fix it.`,
           ];
         case 'authorizing':
           return [
-            `- ${s.name}: the user is signing in in their browser; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to wait for it to connect`,
+            `- ${s.name}: the user is signing in in their browser; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${s.name}" to wait for it to connect`,
           ];
         case 'needs-auth':
           return [
             s.signedIn
-              ? `- ${s.name}: its sign-in expired; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`
-              : `- ${s.name}: needs sign-in; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`,
+              ? `- ${s.name}: its sign-in expired; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`
+              : `- ${s.name}: needs sign-in; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`,
           ];
         case 'idle':
           return [

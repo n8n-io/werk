@@ -1,4 +1,4 @@
-import {SPAWN_AGENT} from '@n8n-loop/protocol';
+import {SPAWN_AGENT} from '@n8n-werk/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import {OUTPUT, PART, ROLE} from '../../shared/constants.ts';

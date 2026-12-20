@@ -1,4 +1,4 @@
-import {shortCommand} from '@n8n-loop/protocol';
+import {shortCommand} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {

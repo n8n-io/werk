@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {ImportScan} from '@n8n-loop/protocol/host-api/imports';
+import type {ImportScan} from '@n8n-werk/protocol/host-api/imports';
 
 import {
   allChosen,

@@ -1,10 +1,10 @@
-import type {SubscriptionProvider} from '@n8n-loop/protocol';
-import type {HostErrorInfo} from '@n8n-loop/protocol/host-api/errors';
+import type {SubscriptionProvider} from '@n8n-werk/protocol';
+import type {HostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import type {
   AppSettings,
   CatalogModelSummary,
   ProviderSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {host, local} from '@/lib/host';

@@ -1,4 +1,4 @@
-import type {McpRequest, McpServerStatus} from '@n8n-loop/protocol';
+import type {McpRequest, McpServerStatus} from '@n8n-werk/protocol';
 
 import type {StatusTone} from '@/components/status-dot';
 

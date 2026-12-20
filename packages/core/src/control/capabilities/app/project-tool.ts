@@ -3,7 +3,7 @@ import {
   type AppProposal,
   type HookTrigger,
   HookTriggerSchema,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {
@@ -26,7 +26,7 @@ type Proposal = Extract<AppProposal, {domain: 'project'}>;
 /** What a move or project creation would be, worked out by the host before the user is asked. */
 export type ProjectPlan = Omit<Proposal, 'domain' | 'reason'>;
 
-/** What the agent asks `loop_workspace` to plan. */
+/** What the agent asks `werk_workspace` to plan. */
 export type ProjectPlanInput =
   | {action: 'move'; to: string}
   | {
@@ -76,7 +76,7 @@ export type OtherPlace =
       path: string;
       /** The place as the user knows it, e.g. a worktree's name or "your main checkout". */
       name: string;
-      /** What loop_worktree's switch takes to go there. */
+      /** What werk_worktree's switch takes to go there. */
       to: string;
       here: string;
     };
@@ -479,8 +479,8 @@ export function otherPlaceNotes(
       if (!place) return undefined;
       const how =
         place.kind === 'project'
-          ? `call ${APP_TOOLS.project} through call_tool (namespace loop) with action "move" and to "${place.name}"`
-          : `call ${APP_TOOLS.worktree} through call_tool (namespace loop) with action "switch" and to "${place.to}"`;
+          ? `call ${APP_TOOLS.project} through call_tool (namespace werk) with action "move" and to "${place.name}"`
+          : `call ${APP_TOOLS.worktree} through call_tool (namespace werk) with action "switch" and to "${place.to}"`;
 
       return {
         key: place.kind,

@@ -1,7 +1,7 @@
 import {realpathSync} from 'node:fs';
 import path from 'node:path';
 
-import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
+import type {CoreEventInput, Usage} from '@n8n-werk/protocol';
 import type {ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';

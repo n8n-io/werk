@@ -1,5 +1,5 @@
-import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
-import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
+import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
+import {randomProjectIcon} from '@n8n-werk/protocol/host-api/project-icons';
 import {
   DEFAULT_WORKTREE_COPY,
   type Project,
@@ -7,7 +7,7 @@ import {
   type WorktreeCopy,
   type WorktreeLocation,
   worktreeCopyPatterns,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FolderGit2Icon,

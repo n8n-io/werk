@@ -1,4 +1,4 @@
-import type {ApprovalPolicy} from '@n8n-loop/protocol';
+import type {ApprovalPolicy} from '@n8n-werk/protocol';
 
 import {scanCommand, shellWords} from './shell-scan.ts';
 

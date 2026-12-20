@@ -1,10 +1,10 @@
-import {type ExtraTools, appTool, fail, ok} from '@n8n-loop/core';
+import {type ExtraTools, appTool, fail, ok} from '@n8n-werk/core';
 import {
   type AppProposal,
   ApprovalPolicy,
   type CoreEvent,
-} from '@n8n-loop/protocol';
-import {LOOP_THREAD_PREFIX} from '@n8n-loop/protocol/constants';
+} from '@n8n-werk/protocol';
+import {LOOP_THREAD_PREFIX} from '@n8n-werk/protocol/constants';
 import {
   BOT_FACES,
   BOT_SHAPES,
@@ -15,20 +15,20 @@ import {
   type BotRoutineInput,
   randomBotFace,
   randomBotShape,
-} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bots';
 import {
   ScheduleInput,
   describeSchedule,
   nextRunAt,
   resolveSchedule,
-} from '@n8n-loop/protocol/host-api/schedule';
+} from '@n8n-werk/protocol/host-api/schedule';
 import {
   type BotTriggerInput,
   TRIGGER_EVENTS,
   TriggerWhen,
   describeTrigger,
   gatherWords,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 import {z} from 'zod';
 
 import {type StoredBot, validateBotParent} from './bots';
@@ -792,11 +792,11 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
 
   return {
     tools: {
-      loop_bots: appTool({
+      werk_bots: appTool({
         domain: 'bot',
         description: isBot
           ? 'See and change your own settings as a bot (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Werk, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9" or once at a specific time / in N minutes) or a trigger ("whenever a thread fails"), or to set up a bot for an ongoing job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.'
-          : 'Inspect, create, or update n8n Werk bots (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Werk, apps and how far they may go in them, policy, folders, model, face). Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or a schedule for the work in this thread ("remind me to come back to this", "check this again tomorrow") goes on the thread with loop_threads action schedule, not on a new bot. Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
+          : 'Inspect, create, or update n8n Werk bots (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Werk, apps and how far they may go in them, policy, folders, model, face). Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or a schedule for the work in this thread ("remind me to come back to this", "check this again tomorrow") goes on the thread with werk_threads action schedule, not on a new bot. Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
         schema: deps.boardEnabled
           ? Input.extend({
               triggers: z

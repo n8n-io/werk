@@ -4,13 +4,13 @@ import path from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {fileURLToPath} from 'node:url';
 
-import {parseSkill} from '@n8n-loop/core';
+import {parseSkill} from '@n8n-werk/core';
 import {
   McpSecretName,
   McpServerConfig,
   McpServerName,
-} from '@n8n-loop/protocol';
-import type {ImportApp, ImportAppId} from '@n8n-loop/protocol/host-api/imports';
+} from '@n8n-werk/protocol';
+import type {ImportApp, ImportAppId} from '@n8n-werk/protocol/host-api/imports';
 import {parse as parseToml} from 'smol-toml';
 
 import {parseJsonc} from './jsonc';

@@ -7,7 +7,7 @@ import {
   checksStatus,
   hasConflicts,
   isOwnComment,
-} from '@n8n-loop/protocol/host-api/checks';
+} from '@n8n-werk/protocol/host-api/checks';
 
 import {
   appendPrFooter,

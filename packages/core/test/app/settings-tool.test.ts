@@ -10,8 +10,8 @@ import type {
   PendingAction,
   SettingsRequest,
   SettingsView,
-} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -31,7 +31,7 @@ const step = (chunks: LanguageModelV4StreamPart[]) => ({
   stream: simulateReadableStream({chunks}),
 });
 
-/** loop_settings is deferred, so the model reaches it through the tool catalog. */
+/** werk_settings is deferred, so the model reaches it through the tool catalog. */
 const call = (input: object, id = 'c1') =>
   step([
     {
@@ -39,8 +39,8 @@ const call = (input: object, id = 'c1') =>
       toolCallId: id,
       toolName: 'call_tool',
       input: JSON.stringify({
-        namespace: 'loop',
-        tool: 'loop_settings',
+        namespace: 'werk',
+        tool: 'werk_settings',
         arguments: input,
       }),
     },
@@ -376,22 +376,22 @@ test("reads run without asking and show the thread's model, the policy and the k
   assert.match(output, /Claude Opus 4\.5 · Anthropic .* no API key/);
   // Deferred: not in the tool list, but in the catalog, and the call shows as the tool it ran.
   assert.ok(
-    !model.doStreamCalls[0]?.tools?.some(t => t.name === 'loop_settings'),
+    !model.doStreamCalls[0]?.tools?.some(t => t.name === 'werk_settings'),
   );
 
   const [system, first] = model.doStreamCalls[0]?.prompt ?? [];
   assert.match(
     JSON.stringify(system),
-    /n8n Werk's own setup.*loop_settings \(in the tool catalog's loop namespace\)/,
+    /n8n Werk's own setup.*werk_settings \(in the tool catalog's werk namespace\)/,
   );
 
   assert.match(
     JSON.stringify(first),
-    /# Tool catalog\\n- loop \(n8n Werk's settings: .*\): loop_settings/,
+    /# Tool catalog\\n- werk \(n8n Werk's settings: .*\): werk_settings/,
   );
 
   assert.ok(
-    events.some(e => e.type === 'tool.started' && e.tool === 'loop_settings'),
+    events.some(e => e.type === 'tool.started' && e.tool === 'werk_settings'),
   );
 });
 
@@ -721,4 +721,40 @@ test('subscription credentials are labeled clearly in show and excluded from set
   assert.ok(approval);
   const prop = settingsProposal(approval.action);
   assert.equal(prop.request.type, 'settings.addCredential');
+});
+
+test('legacy loop namespace and loop_settings tool aliases resolve silently to werk/werk_settings', async () => {
+  const {session, events} = setup(
+    [
+      step([
+        {
+          type: 'tool-call',
+          toolCallId: 'c1',
+          toolName: 'call_tool',
+          input: JSON.stringify({
+            namespace: 'loop',
+            tool: 'loop_settings',
+            arguments: {action: 'show'},
+          }),
+        },
+        {
+          type: 'finish',
+          usage,
+          finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+        },
+      ]),
+      done(),
+    ],
+    () => ({decision: 'approve'}),
+  );
+
+  await session.handle({type: 'session.message', text: 'show settings'});
+
+  const [result] = finished(events);
+  assert.ok(result, 'expected tool result');
+  assert.match(result.output ?? '', /Settings/);
+  assert.ok(
+    events.some(e => e.type === 'tool.started' && e.tool === 'werk_settings'),
+    'expected canonical werk_settings tool event',
+  );
 });

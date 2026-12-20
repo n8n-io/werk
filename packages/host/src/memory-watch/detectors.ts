@@ -1,4 +1,4 @@
-import type {CoreEvent, PendingAction} from '@n8n-loop/protocol';
+import type {CoreEvent, PendingAction} from '@n8n-werk/protocol';
 
 import {WATCH_LIMITS} from './limits';
 import type {Detector} from './types';

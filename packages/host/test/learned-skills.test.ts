@@ -16,8 +16,8 @@ import {
   skillPass,
   skillRoots,
   skillsForSession,
-} from '@n8n-loop/core';
-import {LOAD_SKILL, type CoreEvent, WRITE_SKILL} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import {LOAD_SKILL, type CoreEvent, WRITE_SKILL} from '@n8n-werk/protocol';
 
 import {SkillWatch} from '../src/memory/skill-watch';
 import {SkillStores, scopeFolder} from '../src/stores/skill-store';

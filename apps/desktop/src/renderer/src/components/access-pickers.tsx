@@ -1,4 +1,4 @@
-import type {ApprovalPolicy, NetworkAccess} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, NetworkAccess} from '@n8n-werk/protocol';
 
 import {ChipSelect} from '@/components/chip-select';
 import {NETWORK_OPTIONS, POLICIES} from '@/features/settings';

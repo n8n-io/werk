@@ -4,7 +4,7 @@ import type {
   ImportResult,
   ImportScan,
   ImportSelection,
-} from '@n8n-loop/protocol/host-api/imports';
+} from '@n8n-werk/protocol/host-api/imports';
 
 export type ImportKind = 'connections' | 'projects' | 'skills';
 

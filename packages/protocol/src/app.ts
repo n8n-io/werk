@@ -298,14 +298,14 @@ export type AppDomain = AppProposal['domain'];
 
 /** The names of the tools that change n8n Werk's own setup, by domain. */
 export const APP_TOOLS = {
-  mcp: 'loop_mcp',
-  settings: 'loop_settings',
+  mcp: 'werk_mcp',
+  settings: 'werk_settings',
   memory: 'memory',
-  worktree: 'loop_worktree',
-  project: 'loop_workspace',
-  thread: 'loop_threads',
-  bot: 'loop_bots',
-  board: 'loop_board',
+  worktree: 'werk_worktree',
+  project: 'werk_workspace',
+  thread: 'werk_threads',
+  bot: 'werk_bots',
+  board: 'werk_board',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */

@@ -1,4 +1,4 @@
-import type {DevDataState} from '@n8n-loop/protocol/host-api/types';
+import type {DevDataState} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   CopyIcon,

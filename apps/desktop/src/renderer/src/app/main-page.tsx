@@ -1,10 +1,10 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
+import type {MessageIntent} from '@n8n-werk/protocol';
 import type {
   Bot,
   BotInput,
   BotRoutine,
   BotsView,
-} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bots';
 import type {
   AppSettings,
   Project,
@@ -12,7 +12,7 @@ import type {
   SessionInfo,
   ThreadSummary,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   type ComponentProps,
   type ReactNode,
