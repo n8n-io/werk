@@ -111,14 +111,21 @@ async function launch(restart) {
 
     const place = {projectId, worktreeId: null};
     const tab = await call(cdp, 'openTerminalTab', [place, 'new:' + projectId]);
+    // As in the renderer, the first size report starts the PTY.
+    await call(cdp, 'terminalResize', [tab.terminalId, 100, 30]);
     await call(cdp, 'terminalWrite', [
       tab.terminalId,
       'echo pty-ok > terminal-proof\r',
     ]);
 
-    await until('terminal output', () =>
-      existsSync(join(folder, 'terminal-proof')),
-    );
+    try {
+      await until('terminal output', () =>
+        existsSync(join(folder, 'terminal-proof')),
+      );
+    } catch (error) {
+      console.error(await call(cdp, 'terminalSnapshot', [tab.terminalId]));
+      throw error;
+    }
 
     assert.equal(
       readFileSync(join(folder, 'terminal-proof'), 'utf8').trim(),
