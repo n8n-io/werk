@@ -1,4 +1,4 @@
-import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
+import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 
 const STATE_WORD: Record<BranchPr['state'], string> = {
   draft: 'Draft',

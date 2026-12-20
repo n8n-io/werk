@@ -1,4 +1,4 @@
-import type {AppProposal} from '@n8n-loop/protocol';
+import type {AppProposal} from '@n8n-werk/protocol';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {cn} from '@/lib/utils';

@@ -4,11 +4,11 @@ import {
   type CommentFrameMessage,
   type CommentThread,
   isUnsent,
-} from '@n8n-loop/protocol/host-api/comments';
+} from '@n8n-werk/protocol/host-api/comments';
 import {
   PREVIEW_SCHEME,
   type PreviewMessage,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {cn} from 'cn';
 import {
   type CSSProperties,
@@ -66,6 +66,7 @@ function placePopover(
     Math.max(pad, box.width - width - pad),
     Math.max(pad, rawLeft),
   );
+
   const up = pin.top > box.height / 2;
   const style: CSSProperties = {
     left,

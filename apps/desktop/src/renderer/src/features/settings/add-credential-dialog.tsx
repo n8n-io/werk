@@ -1,9 +1,9 @@
-import type {AdapterId, SubscriptionProvider} from '@n8n-loop/protocol';
-import type {CredentialInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {AdapterId, SubscriptionProvider} from '@n8n-werk/protocol';
+import type {CredentialInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CredentialSummary,
   ProviderSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckCircle2Icon,
   CheckIcon,

@@ -1,6 +1,6 @@
-import {type Catalog, effectiveContextWindow} from '@n8n-loop/core';
-import type {McpView} from '@n8n-loop/protocol';
-import type {BundleRuntime} from '@n8n-loop/protocol/host-api/thread-bundle';
+import {type Catalog, effectiveContextWindow} from '@n8n-werk/core';
+import type {McpView} from '@n8n-werk/protocol';
+import type {BundleRuntime} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import type {SettingsStore} from '../stores/settings-store';
 import type {ThreadMeta} from '../stores/workspace-store';

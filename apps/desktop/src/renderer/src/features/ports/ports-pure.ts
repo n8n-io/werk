@@ -1,4 +1,4 @@
-import type {ListeningPort} from '@n8n-loop/protocol/host-api/ports';
+import type {ListeningPort} from '@n8n-werk/protocol/host-api/ports';
 
 type PortCategory = 'dev' | 'app' | 'system';
 

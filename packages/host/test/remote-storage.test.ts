@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {afterEach, describe, it} from 'node:test';
 import {gunzipSync} from 'node:zlib';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 
 import {MemoryBlobStore} from '../src/data/blob-store.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';

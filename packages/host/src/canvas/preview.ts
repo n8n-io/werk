@@ -22,7 +22,7 @@ import {
   PREVIEW_SCHEME,
   splitPreviewTicket,
   THUMB_PATH,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 
 import {kitAsset} from './canvas-assets';
 import {COMMENT_BRIDGE} from './comment-bridge';

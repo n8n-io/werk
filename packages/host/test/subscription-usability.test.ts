@@ -9,7 +9,7 @@ import {
   DEFAULT_SMALL_MODELS,
   listProviders,
   snapshotCatalog,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 
 import {mergeAuthJson} from '../src/data/sync.ts';
 import {voiceHandlers} from '../src/handlers/voice-handlers.ts';

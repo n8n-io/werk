@@ -1,4 +1,4 @@
-import {Schedule} from '@n8n-loop/protocol/host-api/schedule';
+import {Schedule} from '@n8n-werk/protocol/host-api/schedule';
 import {generateText, Output, type LanguageModel} from 'ai';
 import {z} from 'zod';
 

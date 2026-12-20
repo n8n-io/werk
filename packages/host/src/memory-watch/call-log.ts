@@ -1,4 +1,4 @@
-import type {MemoryCall, MemoryModel} from '@n8n-loop/core';
+import type {MemoryCall, MemoryModel} from '@n8n-werk/core';
 
 import {documentStorage} from '../data/file-documents';
 import type {DocumentStorage, EntryLog} from '../data/storage';

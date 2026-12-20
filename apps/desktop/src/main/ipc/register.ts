@@ -1,10 +1,10 @@
-import type {Dispatcher} from '@n8n-loop/host';
+import type {Dispatcher} from '@n8n-werk/host';
 import {
   encodeHostError,
   hostErrorInfo,
-} from '@n8n-loop/protocol/host-api/errors';
-import {invokes, type InvokeName} from '@n8n-loop/protocol/host-api/ipc';
-import {invokeChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
+} from '@n8n-werk/protocol/host-api/errors';
+import {invokes, type InvokeName} from '@n8n-werk/protocol/host-api/ipc';
+import {invokeChannels} from '@n8n-werk/protocol/host-api/ipc-channels';
 import {type IpcMainInvokeEvent, ipcMain} from 'electron';
 
 /**

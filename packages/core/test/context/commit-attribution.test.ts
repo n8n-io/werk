@@ -39,15 +39,15 @@ test('formatAttributionLabel strips a trailing (Bifrost), trims, and brackets ef
 });
 
 test('the trailer helpers address the attribution inbox', () => {
-  assert.equal(COMMIT_ATTRIBUTION_EMAIL, 'noreply@n8n-loop.local');
+  assert.equal(COMMIT_ATTRIBUTION_EMAIL, 'noreply@n8n-werk.local');
   assert.equal(
     coAuthoredByTrailer('Self Model'),
-    'Co-Authored-By: Self Model <noreply@n8n-loop.local>',
+    'Co-Authored-By: Self Model <noreply@n8n-werk.local>',
   );
 
   assert.equal(
     assistedByTrailer('Helper (low)'),
-    'Assisted-By: Helper (low) <noreply@n8n-loop.local>',
+    'Assisted-By: Helper (low) <noreply@n8n-werk.local>',
   );
 });
 
@@ -57,28 +57,28 @@ test('appendCommitTrailers puts the trailers after a blank line, deduped and wit
 
   assert.equal(
     appendCommitTrailers('fix it', 'Self', []),
-    'fix it\n\nCo-Authored-By: Self <noreply@n8n-loop.local>',
+    'fix it\n\nCo-Authored-By: Self <noreply@n8n-werk.local>',
   );
 
   assert.equal(
     appendCommitTrailers('fix it\n', 'Self', ['Helper', 'Helper', 'Self', '']),
-    'fix it\n\nCo-Authored-By: Self <noreply@n8n-loop.local>\nAssisted-By: Helper <noreply@n8n-loop.local>',
+    'fix it\n\nCo-Authored-By: Self <noreply@n8n-werk.local>\nAssisted-By: Helper <noreply@n8n-werk.local>',
   );
 });
 
 test('appendCommitTrailers joins an existing trailer block and skips lines already there', () => {
-  const message = 'fix it\n\nCo-Authored-By: Self <noreply@n8n-loop.local>';
+  const message = 'fix it\n\nCo-Authored-By: Self <noreply@n8n-werk.local>';
   assert.equal(
     appendCommitTrailers(message, 'Self', ['Helper']),
-    message + '\nAssisted-By: Helper <noreply@n8n-loop.local>',
+    message + '\nAssisted-By: Helper <noreply@n8n-werk.local>',
   );
 
   assert.equal(appendCommitTrailers(message, 'Self', []), message);
 
-  const lower = 'fix it\n\nassisted-by: helper <noreply@n8n-loop.local>';
+  const lower = 'fix it\n\nassisted-by: helper <noreply@n8n-werk.local>';
   assert.equal(
     appendCommitTrailers(lower, 'Self', ['Helper']),
-    lower + '\nCo-Authored-By: Self <noreply@n8n-loop.local>',
+    lower + '\nCo-Authored-By: Self <noreply@n8n-werk.local>',
   );
 });
 
@@ -126,7 +126,7 @@ test('the turn note carries the trailers and is not repeated while nothing chang
 
   assert.match(
     first?.text ?? '',
-    /Co-Authored-By: Self Model <noreply@n8n-loop\.local>/,
+    /Co-Authored-By: Self Model <noreply@n8n-werk\.local>/,
   );
 
   assert.match(first?.text ?? '', /amending/);
@@ -143,7 +143,7 @@ test('the turn note carries the trailers and is not repeated while nothing chang
   assert.equal(second?.key, 'Self Model|Helper (high)');
   assert.match(
     second?.text ?? '',
-    /Assisted-By: Helper \(high\) <noreply@n8n-loop\.local>/,
+    /Assisted-By: Helper \(high\) <noreply@n8n-werk\.local>/,
   );
 
   assert.equal(
@@ -174,7 +174,7 @@ test('a spawn_agent step reminds the agent of the Assisted-By lines its subagent
   assert.match(note?.text ?? '', /subagent assisted/);
   assert.match(
     note?.text ?? '',
-    /Assisted-By: Helper \(low\) <noreply@n8n-loop\.local>/,
+    /Assisted-By: Helper \(low\) <noreply@n8n-werk\.local>/,
   );
 
   // Other tools in the step don't trigger it.
@@ -250,13 +250,13 @@ test('a git commit step spends the assisted credit, via run_command and run_scri
 test('appendCommitTrailers joins any existing git trailer block without a blank line', () => {
   assert.equal(
     appendCommitTrailers('fix bug\n\nSigned-off-by: Alice <a@x>', 'Self', []),
-    'fix bug\n\nSigned-off-by: Alice <a@x>\nCo-Authored-By: Self <noreply@n8n-loop.local>',
+    'fix bug\n\nSigned-off-by: Alice <a@x>\nCo-Authored-By: Self <noreply@n8n-werk.local>',
   );
 
   // A conventional subject-only message has no blank line, so trailers get their own paragraph.
   assert.equal(
     appendCommitTrailers('feat: add search', 'Self', []),
-    'feat: add search\n\nCo-Authored-By: Self <noreply@n8n-loop.local>',
+    'feat: add search\n\nCo-Authored-By: Self <noreply@n8n-werk.local>',
   );
 
   // A body paragraph ending in a colon-prefixed line that is not a standalone trailer block still gets a blank line.
@@ -266,7 +266,7 @@ test('appendCommitTrailers joins any existing git trailer block without a blank 
       'Self',
       [],
     ),
-    'feat: add search\n\nBody line\nNote: see docs\n\nCo-Authored-By: Self <noreply@n8n-loop.local>',
+    'feat: add search\n\nBody line\nNote: see docs\n\nCo-Authored-By: Self <noreply@n8n-werk.local>',
   );
 });
 

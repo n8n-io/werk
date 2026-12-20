@@ -133,6 +133,7 @@ export function computeMessageOccurredAt(
     const rokura = (
       m.providerOptions as Record<string, Record<string, unknown>> | undefined
     )?.rokura;
+
     const at = rokura?.at;
 
     if (typeof at === 'number' && Number.isFinite(at) && at > 0) {

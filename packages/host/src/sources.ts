@@ -2,8 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, realpathSync} from 'node:fs';
 import {basename, isAbsolute, join, relative, resolve} from 'node:path';
 
-import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
-import type {Source, Worktree} from '@n8n-loop/protocol/host-api/types';
+import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
+import type {Source, Worktree} from '@n8n-werk/protocol/host-api/types';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>

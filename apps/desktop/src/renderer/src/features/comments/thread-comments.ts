@@ -3,7 +3,7 @@
  * tray, sent as one message. Both live in the thread's review (useReview), which app.tsx owns and hands down through
  * ThreadCommentsContext; nothing here keeps a copy, so saves can't clobber each other.
  */
-import type {SavedQuote} from '@n8n-loop/protocol/host-api/review';
+import type {SavedQuote} from '@n8n-werk/protocol/host-api/review';
 import {createContext, useContext, useSyncExternalStore} from 'react';
 
 import {lineLabel, type ReviewComment} from '@/features/changes/review';

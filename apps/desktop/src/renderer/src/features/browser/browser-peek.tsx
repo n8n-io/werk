@@ -1,4 +1,4 @@
-import type {BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
+import type {BrowserTab} from '@n8n-werk/protocol/host-api/ipc';
 import {GlobeIcon, Maximize2Icon, Minimize2Icon, XIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 

@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 
-import {parseSkill, type SkillRoot} from '@n8n-loop/core';
+import {parseSkill, type SkillRoot} from '@n8n-werk/core';
 import type {
   AddSkillSourceInput,
   DetectedSkillSource,
@@ -24,7 +24,7 @@ import type {
   SkillSourceSkill,
   SkillSourcesView,
   UpdateSkillSourceInput,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {JsonFile} from '../stores/json-file';

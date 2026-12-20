@@ -1,5 +1,5 @@
-import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {memo} from 'react';
 
 import {useFeatureFlag} from '@/features/feature-flags';

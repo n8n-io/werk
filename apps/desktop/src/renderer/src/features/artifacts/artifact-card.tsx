@@ -4,7 +4,7 @@ import {
   pageFrameUrl,
   previewThumbUrl,
   previewUrl,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {cn} from 'cn';
 import {Maximize2Icon} from 'lucide-react';
 import {useRef, useState} from 'react';

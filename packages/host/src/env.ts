@@ -1,9 +1,9 @@
 import {readFile} from 'node:fs/promises';
 import {extname} from 'node:path';
 
-import type {FeatureFlagId} from '@n8n-loop/protocol';
-import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
-import type {TelemetryClient} from '@n8n-loop/telemetry';
+import type {FeatureFlagId} from '@n8n-werk/protocol';
+import type {CloudProvider, SandboxFactory} from '@n8n-werk/sandbox';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import type {PageInspector} from './canvas/canvas-check';
 
@@ -198,11 +198,11 @@ export interface HostEnv {
   /** Multi-tenant account id, used to tag server-managed cloud sandboxes so billing and cleanup can group them. */
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
-  mcpOAuthCallback?: import('@n8n-loop/mcp').OAuthCallback;
+  mcpOAuthCallback?: import('@n8n-werk/mcp').OAuthCallback;
   /** Desktop only: allow threads to follow push events on managed MCP servers. */
   mcpEvents?: boolean;
   /** Override the host's MCP runtime: `'disabled'` for none, or a prebuilt runtime; absent opens the managed McpService. */
-  mcp?: import('@n8n-loop/mcp').McpRuntime | 'disabled';
+  mcp?: import('@n8n-werk/mcp').McpRuntime | 'disabled';
   /** Whether sessions receive Loop's own app-management tools (`loop_*`); defaults to true. */
   appTools?: boolean;
   /** Private in-memory headless CLI host (omits desktop UI surfaces and shares prompt caches by prefix hash). */
@@ -230,7 +230,7 @@ export interface HostEnv {
   /** Whether sessions load skills from the user's home folder (`~/.agents/skills`); defaults to true. */
   globalSkills?: boolean;
   /** Additional pre-resolved skills injected into every session (e.g. staged runner skills). */
-  extraSkills?: readonly import('@n8n-loop/core').ExtraSkill[];
+  extraSkills?: readonly import('@n8n-werk/core').ExtraSkill[];
   /** The app running the host, named in thread exports; absent where there's no versioned app (tests). */
   app?: {version: string; electron?: string};
   /** Provider-agnostic telemetry client; defaults to a no-op client when absent (tests). */

@@ -4,7 +4,7 @@ import type {
   BranchStatus,
   RepoBranchStatus,
   WorktreeRepo,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {type Git, localRepos, type Strategy} from '../git/git';
 import {logger} from '../log';

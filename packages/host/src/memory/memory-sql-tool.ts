@@ -6,7 +6,7 @@ import {
   type ThreadHistoryReader,
   type Tool,
   type ToolNamespace,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {z} from 'zod';
 
 import type {Sql} from '../data/pg/sql';

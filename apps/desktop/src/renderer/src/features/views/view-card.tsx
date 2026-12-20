@@ -4,7 +4,7 @@ import {
   type ViewElement,
   type ViewSpec,
   checkView,
-} from '@n8n-loop/protocol/host-api/views';
+} from '@n8n-werk/protocol/host-api/views';
 import {Fragment, useMemo, useRef, useState} from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';

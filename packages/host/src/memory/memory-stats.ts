@@ -4,9 +4,9 @@ import type {
   MemoryRevision,
   MemoryScope,
   MemoryStore,
-} from '@n8n-loop/protocol';
-import {memoryScopeKey} from '@n8n-loop/protocol';
-import type {TelemetryEventMap} from '@n8n-loop/telemetry';
+} from '@n8n-werk/protocol';
+import {memoryScopeKey} from '@n8n-werk/protocol';
+import type {TelemetryEventMap} from '@n8n-werk/telemetry';
 
 /**
  * How memory is doing, from its own history: what got saved, what dreaming checked or corrected, and what the user

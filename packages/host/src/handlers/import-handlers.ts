@@ -4,7 +4,7 @@ import path from 'node:path';
 import type {
   ImportItem,
   ImportResult,
-} from '@n8n-loop/protocol/host-api/imports';
+} from '@n8n-werk/protocol/host-api/imports';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

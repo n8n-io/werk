@@ -1,4 +1,4 @@
-import type {Placement, Project} from '@n8n-loop/protocol/host-api/types';
+import type {Placement, Project} from '@n8n-werk/protocol/host-api/types';
 import {GitBranchIcon, GitForkIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 

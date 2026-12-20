@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join, posix, resolve} from 'node:path';
 
-import type {CloudProgressEvent} from '@n8n-loop/protocol/host-api/types';
+import type {CloudProgressEvent} from '@n8n-werk/protocol/host-api/types';
 import {
   type CloudOrigin,
   type CloudProgress,
@@ -13,7 +13,7 @@ import {
   type CloudWorktree,
   daytonaProvider,
   type MachineFile,
-} from '@n8n-loop/sandbox';
+} from '@n8n-werk/sandbox';
 
 import {ProjectNotFoundError} from '../dispatcher';
 import type {HostEnv} from '../env';

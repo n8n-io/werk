@@ -1,4 +1,4 @@
-import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {CreateWorktreeInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   OutsideWorktree,
   Placement,
@@ -6,7 +6,7 @@ import type {
   ThreadSummary,
   Workspace,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {shareStructure} from '@/app/share-structure';

@@ -5,7 +5,7 @@ import type {
   LinkPreviewOf,
   LinkPreviewResult,
   LinkPreviewSource,
-} from '@n8n-loop/protocol/host-api/link-preview';
+} from '@n8n-werk/protocol/host-api/link-preview';
 import {
   type ComponentProps,
   Fragment,

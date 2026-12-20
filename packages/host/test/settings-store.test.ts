@@ -28,7 +28,7 @@ async function load() {
   const {SettingsStore: RawSettingsStore} =
     await import('../src/stores/settings-store.ts');
 
-  const {snapshotCatalog, listProviders} = await import('@n8n-loop/core');
+  const {snapshotCatalog, listProviders} = await import('@n8n-werk/core');
   const open = RawSettingsStore.open.bind(RawSettingsStore);
   const SettingsStore = Object.assign(
     Object.create(RawSettingsStore) as typeof RawSettingsStore,
@@ -2757,7 +2757,7 @@ test('chatgpt-subscription filters unsupported OpenAI catalog models while API k
   const {SettingsStore, isChatGptSubscriptionModel} =
     await import('../src/stores/settings-store.ts');
 
-  const {snapshotCatalog, listProviders} = await import('@n8n-loop/core');
+  const {snapshotCatalog, listProviders} = await import('@n8n-werk/core');
 
   // Direct predicate checks for supported vs unsupported Codex models.
   assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra'), true);

@@ -10,7 +10,7 @@
  *   - Wall-clock latency (ms)
  *
  * Usage:
- *   pnpm --filter @n8n-loop/core exec node --import tsx scripts/read-history-eval.ts --arm baseline --save /tmp/rh-baseline.json
+ *   pnpm --filter @n8n-werk/core exec node --import tsx scripts/read-history-eval.ts --arm baseline --save /tmp/rh-baseline.json
  */
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -19,8 +19,8 @@ import {performance} from 'node:perf_hooks';
 
 import {createAnthropic} from '@ai-sdk/anthropic';
 import {createOpenAI} from '@ai-sdk/openai';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import type {LanguageModel, ModelMessage} from 'ai';
 
 import {
@@ -568,6 +568,7 @@ function buildCases(): EvalCase[] {
         const region = regions[i % regions.length]!;
         const status =
           i % 17 === 0 && region !== 'eu-central-1' ? 'corrupted' : 'healthy';
+
         records.push(
           JSON.stringify({
             record_id: `rec_${String(i).padStart(4, '0')}`,

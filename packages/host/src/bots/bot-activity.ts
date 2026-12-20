@@ -1,9 +1,9 @@
-import {type CoreEvent, parseMcpToolName} from '@n8n-loop/protocol';
+import {type CoreEvent, parseMcpToolName} from '@n8n-werk/protocol';
 import {
   type BotActivity,
   type BotPace,
   MESSAGE_BOT,
-} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bots';
 
 /** Looking around rather than doing: left out of what a bot did. */
 const QUIET = new Set([

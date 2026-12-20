@@ -1,4 +1,4 @@
-import type {CatalogModelSummary} from '@n8n-loop/protocol/host-api/types';
+import type {CatalogModelSummary} from '@n8n-werk/protocol/host-api/types';
 
 /** Providers whose catalog is small and well known, so onboarding picks their model instead of asking. */
 export const MAJOR_PROVIDERS = ['anthropic', 'openai', 'google'] as const;

@@ -1,4 +1,4 @@
-import {McpServerConfig} from '@n8n-loop/protocol';
+import {McpServerConfig} from '@n8n-werk/protocol';
 
 import {
   type McpFile,

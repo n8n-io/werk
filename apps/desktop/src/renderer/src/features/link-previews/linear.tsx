@@ -1,5 +1,5 @@
-import type {LinearIssuePreview} from '@n8n-loop/protocol/host-api/link-preview';
-import type {WorkflowStatusType} from '@n8n-loop/protocol/host-api/workflow-status';
+import type {LinearIssuePreview} from '@n8n-werk/protocol/host-api/link-preview';
+import type {WorkflowStatusType} from '@n8n-werk/protocol/host-api/workflow-status';
 import type {ReactElement} from 'react';
 
 import type {LinkPreviewPresenter} from './preview-link';

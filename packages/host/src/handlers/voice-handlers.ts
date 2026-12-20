@@ -3,7 +3,7 @@ import type {
   VoiceRealtimeConnectResult,
   VoiceRealtimeSessionInput,
   VoiceRealtimeSessionResult,
-} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/protocol/host-api/ipc';
 
 import type {AppContext} from '../app-context';
 

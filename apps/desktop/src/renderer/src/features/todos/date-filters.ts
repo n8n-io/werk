@@ -1,4 +1,4 @@
-import type {TodoItem} from '@n8n-loop/protocol/host-api/todos';
+import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 
 export type TodoDateView =
   | 'today'

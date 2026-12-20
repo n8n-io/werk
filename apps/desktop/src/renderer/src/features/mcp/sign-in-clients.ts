@@ -1,4 +1,4 @@
-import type {McpRequest, McpSignInClient, McpView} from '@n8n-loop/protocol';
+import type {McpRequest, McpSignInClient, McpView} from '@n8n-werk/protocol';
 
 /** The clients from the n8n sign-in file the host has, and how to import the file. */
 export interface SignInFile {

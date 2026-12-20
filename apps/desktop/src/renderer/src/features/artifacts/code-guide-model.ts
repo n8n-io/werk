@@ -1,4 +1,4 @@
-import type {CodeGuideSnapshot} from '@n8n-loop/protocol/host-api/code-guide';
+import type {CodeGuideSnapshot} from '@n8n-werk/protocol/host-api/code-guide';
 
 /** Keep a little source context without changing the saved line numbers. */
 export function guideExcerpt(guide: CodeGuideSnapshot, index: number) {

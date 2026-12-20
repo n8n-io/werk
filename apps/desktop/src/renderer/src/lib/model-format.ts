@@ -1,5 +1,5 @@
-import type {ModelSummary} from '@n8n-loop/protocol';
-import type {ModelReasoning} from '@n8n-loop/protocol/host-api/types';
+import type {ModelSummary} from '@n8n-werk/protocol';
+import type {ModelReasoning} from '@n8n-werk/protocol/host-api/types';
 
 /** The level a model runs at: its own pick when the model offers it, else the model's setting. */
 export function effectiveEffort(

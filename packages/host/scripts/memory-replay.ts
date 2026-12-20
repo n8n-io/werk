@@ -27,9 +27,9 @@ import {
   RECALL_PER_STEP,
   recallMemory,
   searchWords,
-} from '@n8n-loop/core';
-import type {MemoryCall} from '@n8n-loop/core';
-import type {CoreEvent, MemoryEntry} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {MemoryCall} from '@n8n-werk/core';
+import type {CoreEvent, MemoryEntry} from '@n8n-werk/protocol';
 
 import {strengthOf} from '../src/memory-watch/evidence';
 

@@ -13,7 +13,7 @@
 // The reference brings `?raw`'s type into apps that compile this file without the host's tsconfig (apps/server).
 // oxlint-disable-next-line typescript/triple-slash-reference
 /// <reference path="./raw.d.ts" />
-import {kitUrl} from '@n8n-loop/protocol/host-api/preview';
+import {kitUrl} from '@n8n-werk/protocol/host-api/preview';
 
 import kitJs from './kit.js?raw';
 

@@ -1,11 +1,11 @@
-import type {Checkout, Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Checkout, Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchLog,
   ChangeStage,
   Project,
   StagedChange,
   UnstagedChange,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -630,13 +630,13 @@ export const SourceControl = memo(function SourceControl({
   /** Runs a branch-level git action (merge/rebase) and refreshes both the panel and place status. */
   const runPlaceAction = async (
     fn: () => Promise<
-      import('@n8n-loop/protocol/host-api/types').WorktreeResult
+      import('@n8n-werk/protocol/host-api/types').WorktreeResult
     >,
     options: {
       worktreeId?: string | null;
       inLocal?: boolean;
       again?: Notice['again'];
-      placement?: import('@n8n-loop/protocol/host-api/types').Placement;
+      placement?: import('@n8n-werk/protocol/host-api/types').Placement;
     },
   ) => {
     setActionBusy(true);

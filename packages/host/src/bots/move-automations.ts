@@ -1,9 +1,9 @@
 import {copyFileSync, existsSync, mkdirSync, renameSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
-import type {ApprovalPolicy} from '@n8n-loop/protocol';
-import type {Bot, BotAccess, BotInput} from '@n8n-loop/protocol/host-api/bots';
-import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
+import type {ApprovalPolicy} from '@n8n-werk/protocol';
+import type {Bot, BotAccess, BotInput} from '@n8n-werk/protocol/host-api/bots';
+import type {Schedule} from '@n8n-werk/protocol/host-api/schedule';
 
 import {writeFileAtomic} from '../stores/durable-file';
 import {readJsonFile} from '../stores/json-file';

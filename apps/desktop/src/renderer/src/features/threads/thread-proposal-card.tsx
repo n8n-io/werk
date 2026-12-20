@@ -1,4 +1,4 @@
-import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
+import type {AppProposal, ThreadPlace} from '@n8n-werk/protocol';
 import {
   type KeyboardEvent,
   useContext,

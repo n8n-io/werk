@@ -1,4 +1,4 @@
-import type {McpCatalogSecret} from '@n8n-loop/protocol';
+import type {McpCatalogSecret} from '@n8n-werk/protocol';
 
 import {host} from '@/lib/host';
 

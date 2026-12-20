@@ -16,9 +16,9 @@ import type {
   CodeMatch,
   DirEntry,
   FileArtifact,
-} from '@n8n-loop/protocol/host-api/artifacts';
-import type {ListDirOptions} from '@n8n-loop/protocol/host-api/inputs';
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/artifacts';
+import type {ListDirOptions} from '@n8n-werk/protocol/host-api/inputs';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
 import {editComments, readComments} from '../canvas/comments';

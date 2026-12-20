@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {describe, it} from 'node:test';
 
-import {listSkills, skillRoots} from '@n8n-loop/core';
+import {listSkills, skillRoots} from '@n8n-werk/core';
 
 import {
   discoverSourceContents,

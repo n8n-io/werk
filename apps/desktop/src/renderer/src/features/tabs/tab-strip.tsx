@@ -1,7 +1,7 @@
 import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
-} from '@n8n-loop/protocol/host-api/artifacts';
+} from '@n8n-werk/protocol/host-api/artifacts';
 import {MessageSquareIcon, PinIcon} from 'lucide-react';
 import {
   type CSSProperties,

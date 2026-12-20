@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import type {
   GitJobOutcome,
   WorktreeResult,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {GitQueue, type GitPlace} from '../src/git/git-queue.ts';
 

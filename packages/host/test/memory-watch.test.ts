@@ -9,8 +9,8 @@ import type {
   MemoryKind,
   MemoryLabel,
   MemoryModel,
-} from '@n8n-loop/core';
-import type {CoreEvent, MemoryScope, PermissionRule} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {CoreEvent, MemoryScope, PermissionRule} from '@n8n-werk/protocol';
 
 import {
   type ClassifyFn,

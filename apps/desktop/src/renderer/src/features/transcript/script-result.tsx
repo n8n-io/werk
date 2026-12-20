@@ -1,4 +1,4 @@
-import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
+import type {ScriptStep, ToolFileEdit} from '@n8n-werk/protocol';
 import {
   Code2Icon,
   CornerDownRightIcon,

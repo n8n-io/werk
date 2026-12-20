@@ -4,7 +4,7 @@ import {describe, it} from 'node:test';
 import {
   commentsMessage,
   type CommentThread,
-} from '@n8n-loop/protocol/host-api/comments';
+} from '@n8n-werk/protocol/host-api/comments';
 
 import {parsePageCommentsMessage} from '../src/renderer/src/lib/page-comments-message';
 

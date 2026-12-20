@@ -1,4 +1,4 @@
-import type {BtwEvent} from '@n8n-loop/protocol/host-api/types';
+import type {BtwEvent} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';

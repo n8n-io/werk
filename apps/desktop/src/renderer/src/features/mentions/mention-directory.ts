@@ -1,5 +1,5 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {createContext, useContext, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';

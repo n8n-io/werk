@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
 import {useHasDraft} from '@/features/composer/kept-drafts';

@@ -1,4 +1,4 @@
-import type {SkillsView} from '@n8n-loop/protocol';
+import type {SkillsView} from '@n8n-werk/protocol';
 import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';

@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {CloudIcon, GitBranchIcon, GitForkIcon, LaptopIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 

@@ -1,7 +1,7 @@
 import {
   MCP_SIGN_IN_FILE_CONTACT,
   type McpSignInClient,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {useRef, useState} from 'react';
 
 import {CheckIcon, KeyIcon, SpinnerIcon} from '@/components/icons';

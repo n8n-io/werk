@@ -1,9 +1,9 @@
-import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
 import type {
   Project,
   ThreadSummary,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   AlertTriangleIcon,
   BotIcon,

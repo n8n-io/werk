@@ -5,7 +5,7 @@ import type {
   LinearIssue,
   LinearStatus,
   ProjectIssues,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {groupByStatus} from '../src/renderer/src/features/issues/group-by-status';
 

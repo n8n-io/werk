@@ -1,10 +1,10 @@
-import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
+import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-werk/core';
 import {
   anchorLabel,
   LIST_COMMENTS,
   MAX_COMMENT_TEXT,
   REPLY_TO_COMMENT,
-} from '@n8n-loop/protocol/host-api/comments';
+} from '@n8n-werk/protocol/host-api/comments';
 import {z} from 'zod';
 
 import {readComments, replyAsAgent} from './comments';

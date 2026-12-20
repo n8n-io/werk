@@ -1,4 +1,4 @@
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+import type {Project} from '@n8n-werk/protocol/host-api/types';
 import {
   BotIcon,
   ChartColumnIcon,

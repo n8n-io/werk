@@ -8,7 +8,7 @@ import {
   DEFAULT_SMALL_MODELS,
   type Catalog,
   snapshotCatalog,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 
 import {SettingsStore} from '../src/stores/settings-store.ts';
 import {autoSmallModelConfig} from '../src/thread-model.ts';

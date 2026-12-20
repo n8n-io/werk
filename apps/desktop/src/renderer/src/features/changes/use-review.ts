@@ -8,8 +8,8 @@ import {
   type ReviewQuestion,
   type ReviewState,
   type SavedQuote,
-} from '@n8n-loop/protocol/host-api/review';
-import type {DiffScope} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/review';
+import type {DiffScope} from '@n8n-werk/protocol/host-api/types';
 import {
   useCallback,
   useEffect,

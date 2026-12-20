@@ -3,7 +3,7 @@
  * reply with tool calls and their results, subagents, background jobs, observational memory's compactions, and the
  * marks it leaves on the history.
  */
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import type {History, ThreadData} from '../../src/stores/workspace/types';
 import {

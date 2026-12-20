@@ -1,4 +1,4 @@
-import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
 import {useEffect, useMemo, useState} from 'react';
 
 import {host} from '@/lib/host';

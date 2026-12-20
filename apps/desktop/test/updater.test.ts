@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {after, beforeEach, mock, test} from 'node:test';
 
-import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
+import type {UpdateState} from '@n8n-werk/protocol/host-api/ipc';
 
 class FakeAutoUpdater extends EventEmitter {
   autoDownload = true;

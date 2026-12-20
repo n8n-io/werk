@@ -6,7 +6,7 @@ import {
   type ScratchpadData,
   type ScratchpadEntry,
   type ScratchpadPadKind,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   ActivityIcon,
   ClockIcon,

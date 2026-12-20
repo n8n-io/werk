@@ -1,4 +1,4 @@
-import type {AdapterId} from '@n8n-loop/protocol';
+import type {AdapterId} from '@n8n-werk/protocol';
 
 import type {Adapter} from './adapter.ts';
 import {anthropic} from './anthropic.ts';

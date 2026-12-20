@@ -1,13 +1,13 @@
 import {execFile} from 'node:child_process';
 
-import type {RawToolResult} from '@n8n-loop/mcp';
+import type {RawToolResult} from '@n8n-werk/mcp';
 import {
   type GitHubIssuePreview,
   type GitHubIssueState,
   type GitHubPullPreview,
   type GitHubPullState,
   matchLinkPreview,
-} from '@n8n-loop/protocol/host-api/link-preview';
+} from '@n8n-werk/protocol/host-api/link-preview';
 
 import {asRecord, asString, parseJsonLoose} from '../mcp-results';
 import {

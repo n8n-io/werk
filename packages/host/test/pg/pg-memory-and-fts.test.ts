@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 
-import type {MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryScope} from '@n8n-werk/protocol';
 
 import {openStorage} from '../../src/data/pg/open-storage';
 import {PgMemoryStore} from '../../src/data/pg/pg-memory-store';

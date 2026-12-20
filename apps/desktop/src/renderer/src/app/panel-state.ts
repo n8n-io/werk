@@ -1,4 +1,4 @@
-import type {ModPanelContribution} from '@n8n-loop/protocol/host-api/mods';
+import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
 
 import {useSidebarWidth} from '../features/sidebar/use-sidebar-width';
 

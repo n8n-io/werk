@@ -1,4 +1,4 @@
-import {DEFAULT_BOARD_STAGES} from '@n8n-loop/protocol/host-api/board';
+import {DEFAULT_BOARD_STAGES} from '@n8n-werk/protocol/host-api/board';
 
 import {migrateLegacySources, type StoredWorktree} from '../../sources';
 import type {

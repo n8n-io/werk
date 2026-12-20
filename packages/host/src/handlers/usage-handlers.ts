@@ -1,7 +1,7 @@
 import type {
   UsageHourlyReport,
   UsageReport,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

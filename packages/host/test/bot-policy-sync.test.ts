@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, mock, test} from 'node:test';
 
-import {listProviders, snapshotCatalog} from '@n8n-loop/core';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import {listProviders, snapshotCatalog} from '@n8n-werk/core';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import type {AppContext} from '../src/app-context.ts';
 import {botGate} from '../src/bots/bot-gate.ts';

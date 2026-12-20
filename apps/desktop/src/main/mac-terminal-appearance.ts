@@ -3,7 +3,7 @@ import {stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 
-import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
+import type {TerminalAppearance} from '@n8n-werk/protocol/host-api/types';
 
 import {ANSI, APPLE_TERMINAL_BASIC} from '../shared/terminal-themes';
 import {

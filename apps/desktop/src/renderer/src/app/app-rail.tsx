@@ -1,8 +1,8 @@
 import type {
   KeepAwakeMode,
   KeepAwakeState,
-} from '@n8n-loop/protocol/host-api/ipc';
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/ipc';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   BotIcon,

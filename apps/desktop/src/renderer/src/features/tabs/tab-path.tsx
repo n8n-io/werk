@@ -1,5 +1,5 @@
-import type {BoardStage} from '@n8n-loop/protocol/host-api/board';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {BoardStage} from '@n8n-werk/protocol/host-api/board';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,

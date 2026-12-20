@@ -1,7 +1,7 @@
 import {readdir, rm, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 
-import {DEFAULT_ARCHIVE_RETENTION_DAYS} from '@n8n-loop/protocol';
+import {DEFAULT_ARCHIVE_RETENTION_DAYS} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import {stagedDir} from '../canvas/preview';

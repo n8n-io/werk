@@ -1,5 +1,5 @@
 import {defineRegistry} from '@json-render/react';
-import {type ViewSpec, viewCatalog} from '@n8n-loop/protocol/host-api/views';
+import {type ViewSpec, viewCatalog} from '@n8n-werk/protocol/host-api/views';
 import {Children, useContext} from 'react';
 
 import {cn} from '@/lib/utils';

@@ -1,7 +1,7 @@
 import type {
   CredentialSummary,
   ModelSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {StatusTone as Tone} from '@/components/status-dot';
 

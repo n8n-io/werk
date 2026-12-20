@@ -10,8 +10,8 @@ import type {
   MemoryEntry,
   MemoryScope,
   MemoryStore,
-} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 

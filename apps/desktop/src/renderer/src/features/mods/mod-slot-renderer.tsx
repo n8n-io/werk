@@ -1,8 +1,8 @@
 import type {
   ModRenderContext,
   ModUiRenderResult,
-} from '@n8n-loop/protocol/host-api/mods';
-import {checkView} from '@n8n-loop/protocol/host-api/views';
+} from '@n8n-werk/protocol/host-api/mods';
+import {checkView} from '@n8n-werk/protocol/host-api/views';
 import {AlertCircleIcon, Loader2Icon, RefreshCwIcon} from 'lucide-react';
 import {
   Component,

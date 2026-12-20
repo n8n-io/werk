@@ -104,11 +104,7 @@ export function TerminalSample(): ReactElement {
       offTheme();
       offSettings();
       rendering.dispose();
-      // xterm's Viewport.queueSync schedules a refresh callback that isn't canceled on dispose;
-      // deferring dispose by one frame lets any pending sync finish before the renderer is cleared.
-      requestAnimationFrame(() => {
-        sample.dispose();
-      });
+      sample.dispose();
     };
   }, []);
 

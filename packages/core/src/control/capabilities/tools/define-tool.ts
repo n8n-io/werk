@@ -2,7 +2,7 @@ import type {
   AgentEventInput,
   ApprovalPolicy,
   PendingAction,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {FlexibleSchema} from 'ai';
 import {toJSONSchema, type z} from 'zod';
 

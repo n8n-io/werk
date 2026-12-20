@@ -3,8 +3,8 @@ import {
   bifrostModelLookup,
   type Catalog,
   type ModelConfig,
-} from '@n8n-loop/core';
-import {CustomModelPrice, type ModelPrice} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import {CustomModelPrice, type ModelPrice} from '@n8n-werk/protocol';
 
 /**
  * A model's rates now: what the user entered for a custom model, or what the models.dev catalog lists for the rest.

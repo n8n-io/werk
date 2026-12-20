@@ -1,4 +1,4 @@
-import type {DirEntry} from '@n8n-loop/protocol/host-api/artifacts';
+import type {DirEntry} from '@n8n-werk/protocol/host-api/artifacts';
 import {cn} from 'cn';
 import {
   ChevronRightIcon,

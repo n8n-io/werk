@@ -9,7 +9,7 @@ import type {
   CoreEvent,
   PendingAction,
   Question,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {askUserTools, Session} from '../../src/index.ts';

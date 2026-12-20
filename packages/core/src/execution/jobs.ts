@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto';
 import {createWriteStream, mkdirSync, type WriteStream} from 'node:fs';
 import path from 'node:path';
 
-import type {CoreEventInput, ExecResult} from '@n8n-loop/protocol';
+import type {CoreEventInput, ExecResult} from '@n8n-werk/protocol';
 
 import {errorMessage} from '../shared/errors.ts';
 import {safeSlice} from '../shared/text.ts';

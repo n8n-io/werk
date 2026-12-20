@@ -1,4 +1,4 @@
-import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Placement, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import {host} from './host';
 import {viewState} from './view-state';
@@ -255,7 +255,7 @@ export const RESOLVE_CONFLICTS_PROMPT =
 export function resolveConflictsRequest(
   paths: string[] = [],
   operation?: 'merge' | 'rebase',
-): {text: string; intent: import('@n8n-loop/protocol').MessageIntent} {
+): {text: string; intent: import('@n8n-werk/protocol').MessageIntent} {
   return {
     text: RESOLVE_CONFLICTS_PROMPT,
     intent: operation

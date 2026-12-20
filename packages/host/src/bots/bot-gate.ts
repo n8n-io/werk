@@ -4,12 +4,12 @@ import {
   resolveModel,
   summarizeAction,
   withUsage,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   BROWSER_APP,
   type BotAccess,
   accessIn,
-} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bots';
 
 import type {AppContext} from '../app-context';
 import {autoSmallModelConfig} from '../thread-model';

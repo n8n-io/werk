@@ -1,4 +1,4 @@
-import type {SessionInfo, Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {SessionInfo, Workspace} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useMemo} from 'react';
 
 import {useConflicts} from '@/features/conflicts';

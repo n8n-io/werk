@@ -1,11 +1,11 @@
 import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
-} from '@n8n-loop/protocol/host-api/artifacts';
+} from '@n8n-werk/protocol/host-api/artifacts';
 import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {cn} from 'cn';
 import {
   AppWindowIcon,

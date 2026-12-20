@@ -5,9 +5,9 @@ import {
   setAiObserver,
   setUsageMeter,
   type UsageMeter,
-} from '@n8n-loop/core';
-import type {UsageRecord} from '@n8n-loop/protocol';
-import type {TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/core';
+import type {UsageRecord} from '@n8n-werk/protocol';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import type {AppContext} from '../app-context';
 import type {Bots} from '../bots/bots';

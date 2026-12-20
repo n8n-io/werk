@@ -1,4 +1,4 @@
-import type {ThreadTopic} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadTopic} from '@n8n-werk/protocol/host-api/types';
 import {SearchIcon, XIcon} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';

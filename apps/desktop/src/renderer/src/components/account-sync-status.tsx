@@ -1,4 +1,4 @@
-import type {AccountSyncProgress} from '@n8n-loop/protocol/host-api/types';
+import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
 import {AlertCircleIcon} from 'lucide-react';
 
 import {

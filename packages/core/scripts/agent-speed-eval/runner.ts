@@ -4,8 +4,8 @@ import path from 'node:path';
 import {createVertex} from '@ai-sdk/google-vertex';
 import {createVertexAnthropic} from '@ai-sdk/google-vertex/anthropic';
 import {createOpenAI} from '@ai-sdk/openai';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {runScriptTool} from '../../src/control/capabilities/tools/run-script.ts';
 import {type ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';

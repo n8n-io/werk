@@ -1,4 +1,4 @@
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 

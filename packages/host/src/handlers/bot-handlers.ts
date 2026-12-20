@@ -1,5 +1,5 @@
-import {generateBotDraft} from '@n8n-loop/core';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import {generateBotDraft} from '@n8n-werk/core';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import type {AppContext} from '../app-context';
 import {botActivity, botPace} from '../bots/bot-activity';

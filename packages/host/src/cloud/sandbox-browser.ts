@@ -1,4 +1,4 @@
-import type {Sandbox} from '@n8n-loop/protocol';
+import type {Sandbox} from '@n8n-werk/protocol';
 
 import type {BrowserControl, BrowserPage} from '../env';
 

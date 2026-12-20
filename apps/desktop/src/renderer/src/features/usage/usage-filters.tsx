@@ -1,5 +1,5 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
-import type {Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {CpuIcon, FolderIcon, LayersIcon, XIcon} from 'lucide-react';
 import {type ReactNode, useMemo} from 'react';
 

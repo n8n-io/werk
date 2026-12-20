@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, mock, test} from 'node:test';
 
-import {listProviders, snapshotCatalog} from '@n8n-loop/core';
+import {listProviders, snapshotCatalog} from '@n8n-werk/core';
 
 import type {AppContext} from '../src/app-context.ts';
 import {testEnv} from './host-env.ts';

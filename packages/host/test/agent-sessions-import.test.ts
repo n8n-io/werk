@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {CoreEvent} from '@n8n-loop/protocol';
+import {CoreEvent} from '@n8n-werk/protocol';
 
 import {importAgentSession} from '../src/handlers/agent-sessions-import';
 import {WorkspaceStore} from '../src/stores/workspace-store';

@@ -9,9 +9,9 @@ import {
   ScratchpadReadQuery,
   ScratchpadUpsertEntryInput,
   ScratchpadUpsertPadInput,
-} from '@n8n-loop/protocol';
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+} from '@n8n-werk/protocol';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 
 import {packHistory} from '../stores/thread-packing';
 import {

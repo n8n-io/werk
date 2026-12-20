@@ -1,4 +1,4 @@
-import type {DiffScope, FileDiff} from '@n8n-loop/protocol/host-api/types';
+import type {DiffScope, FileDiff} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';

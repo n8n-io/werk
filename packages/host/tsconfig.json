@@ -1,4 +1,4 @@
 {
-  "extends": "@n8n-loop/config/tsconfig.bundler.json",
+  "extends": "@n8n-werk/config/tsconfig.bundler.json",
   "include": ["src", "test", "scripts"]
 }

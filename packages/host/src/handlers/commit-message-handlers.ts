@@ -1,4 +1,4 @@
-import {appendCommitTrailers, generateCommitMessage} from '@n8n-loop/core';
+import {appendCommitTrailers, generateCommitMessage} from '@n8n-werk/core';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

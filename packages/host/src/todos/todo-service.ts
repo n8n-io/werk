@@ -14,7 +14,7 @@ import type {
   TodosSnapshot,
   TodoThreadState,
   TodoUpdateInput,
-} from '@n8n-loop/protocol/host-api/todos';
+} from '@n8n-werk/protocol/host-api/todos';
 
 import type {AppContext} from '../app-context';
 import {JsonDoc} from '../data/json-doc';

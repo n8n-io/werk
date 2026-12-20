@@ -3,7 +3,7 @@ import type {
   McpRequest,
   McpServerStatus,
   McpView,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {ChevronRightIcon, CircleAlertIcon, SearchIcon} from 'lucide-react';
 import {useMemo, useState} from 'react';
 

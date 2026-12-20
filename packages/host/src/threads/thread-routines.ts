@@ -1,10 +1,10 @@
 import {randomUUID} from 'node:crypto';
 
-import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
+import type {Schedule} from '@n8n-werk/protocol/host-api/schedule';
 import {
   MAX_THREAD_ROUTINES,
   type ThreadRoutine,
-} from '@n8n-loop/protocol/host-api/thread-routines';
+} from '@n8n-werk/protocol/host-api/thread-routines';
 
 import {advanceAfterRun, isDue, plannedRun} from '../bots/routine-runs';
 import {JsonDoc} from '../data/json-doc';

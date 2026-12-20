@@ -1,4 +1,4 @@
-import type {LocalBranch, Placement} from '@n8n-loop/protocol/host-api/types';
+import type {LocalBranch, Placement} from '@n8n-werk/protocol/host-api/types';
 import {ChevronDownIcon, GitBranchIcon, GitForkIcon} from 'lucide-react';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 

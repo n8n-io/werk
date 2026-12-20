@@ -10,8 +10,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 
 import {openLocalPostgres} from '../src/data/pg/local-pg';
 import {migrate} from '../src/data/pg/migrations';

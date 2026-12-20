@@ -4,7 +4,7 @@ import type {
   ThreadSummary,
   Workspace,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /**
  * The threads a project's sidebar rows count: runs of the old automations are listed with the bot that took each over,

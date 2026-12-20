@@ -7,12 +7,12 @@ import type {
   CodeMatch,
   DirEntry,
   FileArtifact,
-} from '@n8n-loop/protocol/host-api/artifacts';
+} from '@n8n-werk/protocol/host-api/artifacts';
 import type {
   ListDirOptions,
   SearchOptions,
-} from '@n8n-loop/protocol/host-api/inputs';
-import {fileView} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/inputs';
+import {fileView} from '@n8n-werk/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
 import {locateFile} from '../locate-file';

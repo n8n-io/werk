@@ -1,8 +1,8 @@
-import type {AddModelInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {AddModelInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CredentialSummary,
   ModelSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {type ReactNode, useState} from 'react';
 
 import {Field, FieldDescription, FieldLabel} from '@/components/field';

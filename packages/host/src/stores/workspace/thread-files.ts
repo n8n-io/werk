@@ -3,8 +3,8 @@ import {cp} from 'node:fs/promises';
 import {dirname, join, relative, sep} from 'node:path';
 import {gunzipSync, gzipSync} from 'node:zlib';
 
-import type {AgentRecord, AgentStore} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {AgentRecord, AgentStore} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {
   isStaleJournal,

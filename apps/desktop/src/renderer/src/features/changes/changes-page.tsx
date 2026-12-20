@@ -1,10 +1,10 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
-import type {PostPrReviewInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {MessageIntent} from '@n8n-werk/protocol';
+import type {PostPrReviewInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchPr,
   PostPrReviewResult,
   PrReviewEvent,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowUpIcon,
   CheckIcon,

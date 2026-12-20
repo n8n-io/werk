@@ -1,17 +1,17 @@
-import type {SubscriptionProvider} from '@n8n-loop/protocol';
+import type {SubscriptionProvider} from '@n8n-werk/protocol';
 import type {
   AddModelInput,
   CredentialInput,
   CredentialUpdate,
   ModelUpdate,
-} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AppSettings,
   CredentialSummary,
   FavoriteModel,
   ModelSummary,
   ProviderSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronRightIcon,

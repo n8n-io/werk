@@ -1,4 +1,4 @@
-import type {Question} from '@n8n-loop/protocol';
+import type {Question} from '@n8n-werk/protocol';
 
 /** What the user has filled in for one question so far. */
 export interface Draft {

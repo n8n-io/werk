@@ -7,9 +7,9 @@ import {
   summarizeWork,
   withUsage,
   writeQuickReply,
-} from '@n8n-loop/core';
-import type {ApprovalPolicy} from '@n8n-loop/protocol';
-import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/core';
+import type {ApprovalPolicy} from '@n8n-werk/protocol';
+import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 
 import type {AppContext} from '../app-context';
 import {smallModel} from '../bots/bot-gate';

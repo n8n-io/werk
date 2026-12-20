@@ -1,5 +1,5 @@
-import type {BotFace as BotFaceId} from '@n8n-loop/protocol/host-api/bots';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {BotFace as BotFaceId} from '@n8n-werk/protocol/host-api/bots';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 /**
  * Each face's colours: the lit side, the body and the shaded side of the orb, and `eyes` where the dark eyes drawn from

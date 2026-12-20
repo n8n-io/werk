@@ -1,4 +1,4 @@
-import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Placement, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {CheckIcon, ChevronDownIcon, CloudIcon, LaptopIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {ReviewGuideStep} from '@n8n-loop/protocol/host-api/review';
+import type {ReviewGuideStep} from '@n8n-werk/protocol/host-api/review';
 
 import {guideSteps} from '../src/renderer/src/features/changes/guide-steps.ts';
 

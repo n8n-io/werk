@@ -1,4 +1,4 @@
-import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
+import type {CredentialSummary} from '@n8n-werk/protocol/host-api/types';
 
 export type VoiceProviderId = 'openai' | 'google' | 'xai';
 

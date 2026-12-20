@@ -1,4 +1,4 @@
-import type {Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useState} from 'react';
 
 import {type Place, returnToProject} from '@/lib/places';

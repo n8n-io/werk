@@ -1,4 +1,4 @@
-import type {LineCount} from '@n8n-loop/protocol/host-api/types';
+import type {LineCount} from '@n8n-werk/protocol/host-api/types';
 import type {ReactNode} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';

@@ -1,7 +1,7 @@
 import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 
-import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
+import type {TerminalAppearance} from '@n8n-werk/protocol/host-api/types';
 
 import {ANSI, GHOSTTY_DARK, namedTheme} from '../shared/terminal-themes';
 import {parseGhosttyKeybinds} from './terminal-key-parsers';

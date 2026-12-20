@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type {MemoryEntry, MemoryScope, MemoryStore} from '@n8n-loop/protocol';
+import type {MemoryEntry, MemoryScope, MemoryStore} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {memoryTools} from '../../src/control/capabilities/app/memory-tool.ts';

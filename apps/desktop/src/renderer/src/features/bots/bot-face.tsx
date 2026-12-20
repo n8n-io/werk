@@ -2,7 +2,7 @@ import {
   BOT_SHAPES,
   type BotFace as BotFaceId,
   type BotShape,
-} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bots';
 import {type CSSProperties, type ReactNode, useId, useState} from 'react';
 
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';

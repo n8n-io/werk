@@ -1,4 +1,4 @@
-import {isSteered} from '@n8n-loop/protocol';
+import {isSteered} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {ROLE} from '../../../shared/constants.ts';

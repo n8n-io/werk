@@ -1,4 +1,4 @@
-import type {ReviewGuideStep} from '@n8n-loop/protocol/host-api/review';
+import type {ReviewGuideStep} from '@n8n-werk/protocol/host-api/review';
 
 /** The same reading order in the guide and its sidebar, including files changed since generation. */
 export function guideSteps(

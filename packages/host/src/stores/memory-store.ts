@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import {rankBM25, searchWords} from '@n8n-loop/core';
+import {rankBM25, searchWords} from '@n8n-werk/core';
 import {
   type MemoryActor,
   type MemoryChange,
@@ -19,7 +19,7 @@ import {
   type MemoryStore,
   memoryWriter,
   PROPOSAL_TTL_MS,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {FileDocuments, FileEntryLog} from '../data/file-documents';
 import type {DocumentStore, EntryLog} from '../data/storage';

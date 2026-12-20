@@ -1,4 +1,4 @@
-import {isFollowUrl, type McpUpdateCard} from '@n8n-loop/protocol';
+import {isFollowUrl, type McpUpdateCard} from '@n8n-werk/protocol';
 import {BellIcon, ExternalLinkIcon} from 'lucide-react';
 import {type ReactNode, useRef} from 'react';
 

@@ -1,4 +1,4 @@
-import {isFollowUrl} from '@n8n-loop/protocol';
+import {isFollowUrl} from '@n8n-werk/protocol';
 import {ChevronDownIcon} from 'lucide-react';
 import {
   Fragment,

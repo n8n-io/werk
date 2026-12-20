@@ -17,7 +17,7 @@ import type {
   ModelPrice,
   UsageFeature,
   UsageRecord,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {ModelConfig} from '../model-config.ts';
 import {addCallUsage, addCosts, callUsage, priceCall} from './price.ts';

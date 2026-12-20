@@ -1,9 +1,9 @@
-import type {Checkout, Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Checkout, Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   ModPanelContribution,
   ModRenderContext,
-} from '@n8n-loop/protocol/host-api/mods';
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/mods';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, useMemo} from 'react';
 
 import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';

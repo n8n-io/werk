@@ -1,4 +1,4 @@
-import {type MemoryScope, type MemoryStore} from '@n8n-loop/protocol';
+import {type MemoryScope, type MemoryStore} from '@n8n-werk/protocol';
 
 import type {SkillStores} from '../stores/skill-store';
 import type {WorkspaceStore} from '../stores/workspace-store';

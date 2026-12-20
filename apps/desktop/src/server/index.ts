@@ -21,14 +21,14 @@ import {
   type PortClient,
   serveHostSocket,
   servePort,
-} from '@n8n-loop/host/desktop';
+} from '@n8n-werk/host/desktop';
 import {
   isRpcMessage,
   RpcPeer,
   type RpcPort,
-} from '@n8n-loop/protocol/host-api/port-rpc';
-import {localSandboxes} from '@n8n-loop/sandbox';
-import type {TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/protocol/host-api/port-rpc';
+import {localSandboxes} from '@n8n-werk/sandbox';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import {
   CLIENT_MESSAGE,

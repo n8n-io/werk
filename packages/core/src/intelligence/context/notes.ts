@@ -1,4 +1,4 @@
-import type {Observation, RecalledEntry} from '@n8n-loop/protocol';
+import type {Observation, RecalledEntry} from '@n8n-werk/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import {OUTPUT, PART} from '../../shared/constants.ts';

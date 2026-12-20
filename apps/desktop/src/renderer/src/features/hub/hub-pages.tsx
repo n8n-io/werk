@@ -1,5 +1,5 @@
-import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import {BotPages} from '@/features/bots/bot-pages';
 

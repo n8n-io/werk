@@ -1,4 +1,4 @@
-import type {FindingSeverity} from '@n8n-loop/protocol/host-api/review';
+import type {FindingSeverity} from '@n8n-werk/protocol/host-api/review';
 
 /** How an agent review's finding looks, by how much it matters. */
 export const SEVERITY: Record<

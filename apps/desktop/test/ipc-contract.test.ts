@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {invokes} from '@n8n-loop/protocol/host-api/ipc';
+import {invokes} from '@n8n-werk/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
-} from '@n8n-loop/protocol/host-api/ipc-channels';
+} from '@n8n-werk/protocol/host-api/ipc-channels';
 
 const parse = (name: keyof typeof invokes, ...args: unknown[]) =>
   invokes[name].args.parse(args);

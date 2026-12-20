@@ -4,8 +4,8 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-import {skillsForSession} from '@n8n-loop/core';
-import {LOAD_SKILL, WRITE_SKILL} from '@n8n-loop/protocol';
+import {skillsForSession} from '@n8n-werk/core';
+import {LOAD_SKILL, WRITE_SKILL} from '@n8n-werk/protocol';
 
 import {SkillStore} from '../../src/stores/skill-store';
 import {episodes, type Probe} from './cases';

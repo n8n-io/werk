@@ -1,4 +1,4 @@
-import {type ModelConfig, norm, pick} from '@n8n-loop/core';
+import {type ModelConfig, norm, pick} from '@n8n-werk/core';
 
 import type {SettingsStore} from '../stores/settings-store';
 import type {ThreadMeta} from '../stores/workspace/types';

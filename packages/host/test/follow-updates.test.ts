@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {McpFollow} from '@n8n-loop/protocol';
+import {McpFollow} from '@n8n-werk/protocol';
 
 import {
   checkLookups,

@@ -1,4 +1,4 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import type {
   EarlierEventsPage,
   ModelPricing,
@@ -6,7 +6,7 @@ import type {
   SessionInfo,
   ThreadSummary,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {modelPrice} from '../model-price';

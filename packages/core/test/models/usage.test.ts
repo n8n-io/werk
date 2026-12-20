@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {LanguageModelV4Usage} from '@ai-sdk/provider';
-import type {UsageRecord} from '@n8n-loop/protocol';
+import type {UsageRecord} from '@n8n-werk/protocol';
 import {
   generateText,
   simulateReadableStream,

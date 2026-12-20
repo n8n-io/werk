@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {AGENT_SESSION_ID_PATTERN} from '@n8n-loop/protocol/host-api/agent-sessions';
+import {AGENT_SESSION_ID_PATTERN} from '@n8n-werk/protocol/host-api/agent-sessions';
 
 import {
   parseClaudeSessionFile,

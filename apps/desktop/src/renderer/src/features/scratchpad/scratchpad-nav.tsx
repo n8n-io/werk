@@ -1,4 +1,4 @@
-import type {ScratchpadPad} from '@n8n-loop/protocol';
+import type {ScratchpadPad} from '@n8n-werk/protocol';
 import {
   ActivityIcon,
   FileTextIcon,

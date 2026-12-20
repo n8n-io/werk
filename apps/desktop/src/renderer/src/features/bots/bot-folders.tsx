@@ -1,5 +1,5 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
-import type {Source} from '@n8n-loop/protocol/host-api/types';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
+import type {Source} from '@n8n-werk/protocol/host-api/types';
 import type {ReactElement} from 'react';
 
 import {FolderIcon} from '@/components/icons';

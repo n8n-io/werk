@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {listProviders, snapshotCatalog} from '@n8n-loop/core';
+import {listProviders, snapshotCatalog} from '@n8n-werk/core';
 
 import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
@@ -130,10 +130,10 @@ test('UI commitStaged appends attribution trailers and spends the assisted credi
     assert.match(body, /feat: change a/);
     assert.match(
       body,
-      /Co-Authored-By: Self Model \(high\) <noreply@n8n-loop\.local>/,
+      /Co-Authored-By: Self Model \(high\) <noreply@n8n-werk\.local>/,
     );
 
-    assert.match(body, /Assisted-By: Helper \(low\) <noreply@n8n-loop\.local>/);
+    assert.match(body, /Assisted-By: Helper \(low\) <noreply@n8n-werk\.local>/);
 
     // The credit is spent: a follow-up commit carries only the self trailer.
     assert.deepEqual(tracker.trailers(), {
@@ -179,7 +179,7 @@ test('trailers the suggestCommitMessage handler appends carry self + assisted la
     tracker.recordSubagent('Helper', 'low');
     const trailers = tracker.trailers();
     assert.ok(trailers);
-    const {appendCommitTrailers} = await import('@n8n-loop/core');
+    const {appendCommitTrailers} = await import('@n8n-werk/core');
     const out = appendCommitTrailers(
       'feat: x',
       trailers.selfLabel,

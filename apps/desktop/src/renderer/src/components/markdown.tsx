@@ -1,4 +1,4 @@
-import {matchLinkPreview} from '@n8n-loop/protocol/host-api/link-preview';
+import {matchLinkPreview} from '@n8n-werk/protocol/host-api/link-preview';
 import {
   Children,
   createContext,

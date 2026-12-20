@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {

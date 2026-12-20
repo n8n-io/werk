@@ -1,4 +1,4 @@
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {MicIcon} from 'lucide-react';
 
 import {

@@ -1,4 +1,4 @@
-import {isFollowUrl, type McpFollow, McpUpdateCard} from '@n8n-loop/protocol';
+import {isFollowUrl, type McpFollow, McpUpdateCard} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 type Fields = Record<string, unknown>;

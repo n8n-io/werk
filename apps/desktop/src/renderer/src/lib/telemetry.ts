@@ -1,11 +1,11 @@
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import {
   createTelemetryClient,
   NoopTelemetryAdapter,
   resolveBrowserTelemetryConfig,
   type TelemetryClient,
-} from '@n8n-loop/telemetry';
-import {createPostHogBrowserAdapter} from '@n8n-loop/telemetry/posthog-browser';
+} from '@n8n-werk/telemetry';
+import {createPostHogBrowserAdapter} from '@n8n-werk/telemetry/posthog-browser';
 import {useEffect, useRef, useState} from 'react';
 
 import {useAccountStatus} from '@/lib/account';

@@ -1,7 +1,7 @@
 import {
   type CommentThread,
   isUnsent,
-} from '@n8n-loop/protocol/host-api/comments';
+} from '@n8n-werk/protocol/host-api/comments';
 import {cn} from 'cn';
 import {
   CheckIcon,

@@ -3,11 +3,11 @@ import type {
   ModPanelContribution,
   ModRailContribution,
   ModRenderContext,
-} from '@n8n-loop/protocol/host-api/mods';
+} from '@n8n-werk/protocol/host-api/mods';
 import type {
   AppSettings,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,

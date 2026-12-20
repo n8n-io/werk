@@ -2,12 +2,12 @@ import type {
   McpRequest,
   McpServerStatus,
   McpSignInClient,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   Placement,
   Project,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowRightIcon,
   ChevronDownIcon,

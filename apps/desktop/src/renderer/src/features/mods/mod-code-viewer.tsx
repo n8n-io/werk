@@ -1,4 +1,4 @@
-import type {ModFile} from '@n8n-loop/protocol/host-api/mods';
+import type {ModFile} from '@n8n-werk/protocol/host-api/mods';
 import {CheckIcon, CopyIcon} from 'lucide-react';
 import {useRef, useState} from 'react';
 

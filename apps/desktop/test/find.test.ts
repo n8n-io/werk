@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {invokes} from '@n8n-loop/protocol/host-api/ipc';
+import {invokes} from '@n8n-werk/protocol/host-api/ipc';
 
 import {FIND_VIEW, findBarBounds, findKey} from '../src/main/find-keys.ts';
 import {

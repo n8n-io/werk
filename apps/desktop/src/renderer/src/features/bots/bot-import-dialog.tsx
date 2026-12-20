@@ -1,5 +1,5 @@
-import {parseBotShare} from '@n8n-loop/protocol/host-api/bot-share';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import {parseBotShare} from '@n8n-werk/protocol/host-api/bot-share';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import {AlertCircleIcon, UploadIcon} from 'lucide-react';
 import {type ChangeEvent, useRef, useState} from 'react';
 

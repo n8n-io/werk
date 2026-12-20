@@ -17,7 +17,7 @@ import {
   conflictState,
   finishConflicts,
   resolveConflict,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 
 import {
   choose,

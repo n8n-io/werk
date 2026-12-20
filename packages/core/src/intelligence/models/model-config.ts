@@ -1,4 +1,4 @@
-import type {CustomModelPrice} from '@n8n-loop/protocol';
+import type {CustomModelPrice} from '@n8n-werk/protocol';
 import type {LanguageModel, streamText} from 'ai';
 
 import {DEFAULT_MODEL_INPUTS} from '../../shared/constants.ts';

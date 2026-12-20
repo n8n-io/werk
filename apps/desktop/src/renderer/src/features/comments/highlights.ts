@@ -3,7 +3,7 @@
  * without touching its DOM. Ranges live only here: the saved quote keeps an anchor, and a range that went stale (the
  * row re-rendered, the thread was left and opened again, the app reloaded) is found again from it when its row shows.
  */
-import type {SavedQuote} from '@n8n-loop/protocol/host-api/review';
+import type {SavedQuote} from '@n8n-werk/protocol/host-api/review';
 
 import {reducedMotion} from '../../lib/accessibility';
 import {scrollBehavior} from '../../lib/motion';
