@@ -54,6 +54,7 @@ function prepare(t, target, env = {}) {
     `#!/bin/sh
 case "$2" in
   repos/n8n-io/werk-releases) echo "$PUSH" ;;
+  repos/n8n-io/loop-releases) echo "$REDIRECT" ;;
   */releases?*) echo "$RELEASES"; exit "$STATUS" ;;
   */tags?*) echo "$TAGS" ;;
   *) exit 2 ;;
@@ -72,6 +73,7 @@ esac
       TARGET: target,
       GITHUB_OUTPUT: output,
       PUSH: 'true',
+      REDIRECT: 'n8n-io/werk-releases',
       STATUS: '0',
       ...env,
     },
@@ -109,11 +111,19 @@ test('drafts, existing tags and newer versions block the release before writing 
   }
 });
 
-test('access and API errors cannot be mistaken for an unused version', t => {
-  for (const env of [{PUSH: 'false'}, {STATUS: '1'}]) {
+test('access, redirect and API errors cannot be mistaken for an unused version', t => {
+  for (const env of [
+    {PUSH: 'false'},
+    {REDIRECT: 'n8n-io/loop-releases'},
+    {STATUS: '1'},
+  ]) {
     const result = prepare(t, 'mac', env);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /Write access|Command failed: gh api/);
+    assert.match(
+      result.stderr,
+      /Write access|Expected n8n-io\/loop-releases to redirect|Command failed: gh api/,
+    );
+
     assert.equal(result.output, '');
   }
 });
