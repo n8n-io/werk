@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {findSecrets} from '../src/secret-scan.ts';
+import {findSecrets, redactSecrets} from '../src/secret-scan.ts';
 
 test('finds credentials with a known shape', () => {
   assert.deepEqual(findSecrets('ghp_' + 'a'.repeat(36)), ['GitHub token']);
@@ -27,4 +27,63 @@ test('finds values the host already keeps secret', () => {
   ]);
 
   assert.deepEqual(findSecrets('short', ['abc']), []);
+});
+
+test('redacts entire PEM private key blocks, including truncated keys, without eating text between keys', () => {
+  const key1 = [
+    '-----BEGIN RSA PRIVATE KEY-----',
+    'MIIEowIBAAKCAQEA7V5k9zEXAMPLEPRIVATEKEYBODYLINE1234567890abcdef',
+    'SECONDLINEOFPRIVATEKEYMATERIAL0987654321zyxwvutsrqponmlkjihgfe==',
+    '-----END RSA PRIVATE KEY-----',
+  ].join('\n');
+
+  const key2 = [
+    '-----BEGIN OPENSSH PRIVATE KEY-----',
+    'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW',
+    '-----END OPENSSH PRIVATE KEY-----',
+  ].join('\n');
+
+  const combined = `before\n${key1}\nbetween\n${key2}\nafter`;
+  const res = redactSecrets(combined, [], '[REDACTED]');
+  assert.equal(res.count, 2);
+  assert.equal(res.text, 'before\n[REDACTED]\nbetween\n[REDACTED]\nafter');
+
+  const truncated = [
+    '-----BEGIN ENCRYPTED PRIVATE KEY-----',
+    'MIIFJDBWBgkqhkiG9w0BBQ0wSTAxBgkqhkiG9w0BBQwwJAQQexamplebody12345',
+    'next plain prose line',
+  ].join('\n');
+
+  const truncRes = redactSecrets(truncated, [], '[REDACTED]');
+  assert.equal(truncRes.count, 1);
+  assert.equal(truncRes.text, '[REDACTED]\nnext plain prose line');
+});
+
+test('finds and redacts underscore-prefixed and JSON assigned secrets while leaving unrelated names alone', () => {
+  const cases: [string, string][] = [
+    [
+      'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      'AWS_SECRET_ACCESS_KEY=[REDACTED]',
+    ],
+    ['DB_PASSWORD=supersecretpassword123', 'DB_PASSWORD=[REDACTED]'],
+    ['AUTH_TOKEN="my_very_secret_token_value"', 'AUTH_TOKEN="[REDACTED]"'],
+    ['N8N_API_KEY=n8n_live_secret_key_12345678', 'N8N_API_KEY=[REDACTED]'],
+    [
+      '{"client_secret": "client_secret_value_987654"}',
+      '{"client_secret": "[REDACTED]"}',
+    ],
+  ];
+
+  for (const [input, expected] of cases) {
+    assert.ok(findSecrets(input).includes('assigned secret'), input);
+    assert.equal(redactSecrets(input, [], '[REDACTED]').text, expected, input);
+  }
+
+  for (const benign of [
+    'tokenizer=some_long_model_name_here',
+    'max_tokens=1000000000000',
+    'DB_PASSWORD=short',
+  ]) {
+    assert.deepEqual(findSecrets(benign), [], benign);
+  }
 });

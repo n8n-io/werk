@@ -511,3 +511,53 @@ test('re-exporting an import keeps where it came from first', async () => {
   assert.equal(manifest.importedFrom?.importedFrom, undefined);
   void readFileSync;
 });
+
+test('restorePaths leaves identifiers like $projectName and $threadId untouched while restoring path placeholders', async () => {
+  const {restorePaths} = await import('../src/thread-bundle/scrub.ts');
+  const input =
+    'const $projectName = "app"; const $project_id = 1; const $threadId = 42; ' +
+    'paths: $project/src, $project2/api, $thread/img.png, ~/notes.md';
+
+  const restored = restorePaths(input, {
+    home: '/Users/bob',
+    projects: ['/Users/bob/work/shop', '/Users/bob/work/api'],
+    thread: '/Users/bob/data/attachments/t1',
+  });
+
+  assert.equal(
+    restored,
+    'const $projectName = "app"; const $project_id = 1; const $threadId = 42; ' +
+      'paths: /Users/bob/work/shop/src, /Users/bob/work/api/api, /Users/bob/data/attachments/t1/img.png, /Users/bob/notes.md',
+  );
+});
+
+test('export scrubs secrets from attachment filenames and disambiguates collisions', async () => {
+  const sam = await samsThread();
+  const keyA = 'AKIAIOSFODNN7EXAMPLE';
+  const keyB = 'AKIAI44QH8DHBEXAMPLE';
+  writeFileSync(
+    path.join(sam.store.attachmentsDir(sam.thread.id), `${keyA}.txt`),
+    'first\n',
+  );
+
+  writeFileSync(
+    path.join(sam.store.attachmentsDir(sam.thread.id), `${keyB}.txt`),
+    'second\n',
+  );
+
+  const {bytes} = await exportIt(sam);
+  const {readThreadBundle} = await import('../src/thread-bundle/import.ts');
+  const bundle = readThreadBundle(bytes);
+  const names = [...bundle.files.keys()];
+
+  assert.equal(
+    names.some(n => n.includes(keyA) || n.includes(keyB)),
+    false,
+  );
+
+  const {REDACTED_SECRET} =
+    await import('@n8n-werk/protocol/host-api/thread-bundle');
+
+  assert.ok(names.includes(`attachments/${REDACTED_SECRET}.txt`));
+  assert.ok(names.includes(`attachments/${REDACTED_SECRET}-2.txt`));
+});

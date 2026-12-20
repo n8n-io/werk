@@ -254,7 +254,15 @@ export async function buildThreadExport(
     const gunzipText = prefix === 'agents' || prefix === 'turns';
 
     for (const file of walk(dir)) {
-      let name = `${prefix}/${relative(dir, file).split(sep).join('/')}`;
+      const rawRel = relative(dir, file).split(sep);
+      const safeRel =
+        prefix === 'attachments' || prefix === 'pages'
+          ? rawRel.map(seg =>
+              scrub.text(seg, `${prefix} filename`).replace(/[/\\]/g, '_'),
+            )
+          : rawRel;
+
+      let name = uniqueEntryName(`${prefix}/${safeRel.join('/')}`, files);
 
       try {
         let raw = await readFile(file);
@@ -339,6 +347,21 @@ function walk(dir: string): string[] {
   }
 
   return out;
+}
+
+/** Ensures a scrubbed archive entry name doesn't collide with an earlier file in the same zip. */
+function uniqueEntryName(name: string, existing: BundleFiles): string {
+  if (!existing.has(name)) return name;
+  const slash = name.lastIndexOf('/');
+  const dot = name.lastIndexOf('.');
+  const hasExt = dot > slash + 1;
+  const stem = hasExt ? name.slice(0, dot) : name;
+  const ext = hasExt ? name.slice(dot) : '';
+
+  for (let n = 2; ; n++) {
+    const candidate = `${stem}-${n}${ext}`;
+    if (!existing.has(candidate)) return candidate;
+  }
 }
 
 /** The file as text, or null when it's binary (not valid UTF-8, or has NUL bytes). */

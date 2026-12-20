@@ -1,6 +1,9 @@
 /** Patterns for credentials with a recognisable shape. Kept specific, so ordinary notes about code don't trip them. */
 const PATTERNS: [kind: string, pattern: RegExp][] = [
-  ['private key', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
+  [
+    'private key',
+    /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:[ \t]*\r?\n(?:[A-Za-z0-9+/=]{16,}|(?:Proc-Type|DEK-Info):[^\r\n]*)[ \t]*)+)?/,
+  ],
   ['Anthropic key', /\bsk-ant-[\w-]{20,}/],
   ['OpenAI key', /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}/],
   ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,})/],
@@ -12,7 +15,7 @@ const PATTERNS: [kind: string, pattern: RegExp][] = [
   ['credentials in a URL', /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{3,}@/i],
   [
     'assigned secret',
-    /\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]\s*["']?[^\s"']{12,}/i,
+    /\b(?:[A-Za-z0-9_-]*[_-])?(?:api[_-]?key|secret|token|password|passwd)(?:[_-][A-Za-z0-9_-]*)?\b["']?\s*[:=]\s*["']?[^\s"',}]{12,}/i,
   ],
 ];
 
