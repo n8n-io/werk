@@ -1,6 +1,6 @@
 // Verify the deliverable, not just linux-unpacked. Extraction works on CI without FUSE.
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {
   createReadStream,
@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -48,6 +49,36 @@ try {
   const root = join(cwd, 'squashfs-root');
   const entry = readFileSync(join(root, 'n8n-loop.desktop'), 'utf8');
   assert.match(entry, /^Icon=n8n-loop$/m);
+  assert.match(entry, /^Exec=AppRun %U$/m);
+  assert.doesNotMatch(entry, /--no-sandbox/);
+
+  // Verify the final AppRun overrides electron-builder's fallback. Stub the namespace
+  // probe and Electron so this runs without a display or user namespaces in CI.
+  const launcher = join(root, 'AppRun');
+  const script = readFileSync(launcher, 'utf8');
+  assert.equal(script, readFileSync(join(desktop, 'scripts/AppRun'), 'utf8'));
+  assert.doesNotMatch(script, /--no-sandbox/);
+  const stub = (name, body) =>
+    writeFileSync(join(cwd, name), '#!/bin/sh\n' + body + '\n', {mode: 0o755});
+
+  stub('id', 'echo 1000');
+  stub('unshare', 'exit "$PROBE_STATUS"');
+  stub('n8n-loop', 'printf "%s\\n" "$@"');
+  const args = ['loop://open/test', 'path with spaces'];
+  const env = {APPDIR: cwd, PATH: cwd};
+  const launch = status =>
+    spawnSync(launcher, args, {
+      encoding: 'utf8',
+      env: {...env, PROBE_STATUS: status},
+    });
+
+  const allowed = launch('0');
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.equal(allowed.stdout, args.join('\n') + '\n');
+  const denied = launch('1');
+  assert.equal(denied.status, 1);
+  assert.match(denied.stderr, /unprivileged user namespaces/);
+  assert.equal(denied.stdout, '');
 
   // Both the AppImage thumbnail and the desktop launcher use the Mac app artwork.
   const icon = readFileSync(join(desktop, 'resources/icon.png'));

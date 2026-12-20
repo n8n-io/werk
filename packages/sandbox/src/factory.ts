@@ -14,12 +14,11 @@ export interface SandboxRequest {
 }
 
 /**
- * Makes the sandbox a thread runs in. The host only knows this seam: the desktop app uses seatbelt where it can, tests
- * and non-macOS CI run without OS isolation, and a cloud host would plug in its own (a Linux backend, a container).
+ * A host chooses its sandbox factory; cloud hosts can supply a separate machine.
  */
 export type SandboxFactory = (req: SandboxRequest) => Sandbox;
 
-/** Sandboxes on this machine. `auto` uses seatbelt when it's available; `none` runs commands unisolated. */
+/** Sandboxes on this machine. `auto` selects Seatbelt on macOS or requires Bubblewrap on Linux; `none` runs commands unisolated. */
 export function localSandboxes(
   defaultIsolation: IsolationMode = 'auto',
 ): SandboxFactory {

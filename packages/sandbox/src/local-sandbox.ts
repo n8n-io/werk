@@ -4,6 +4,7 @@ import {mkdir, readdir, readFile, stat, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import {LINUX_HELP, spawnBubblewrap} from './bubblewrap.ts';
 import {CappedBuffer} from './capped-buffer.ts';
 import {commandEnv} from './env.ts';
 import {
@@ -41,7 +42,7 @@ export class LocalSandbox implements Sandbox {
         ? 'cmd.exe'
         : (process.env.SHELL ?? '/bin/sh'),
   };
-  private readonly useSeatbelt: boolean;
+  private readonly backend: 'seatbelt' | 'bubblewrap' | 'none';
   readonly canEscalate: boolean;
   readonly longRunning = true;
   private readonly network: NetworkMode;
@@ -61,7 +62,7 @@ export class LocalSandbox implements Sandbox {
     this.mounts = checkMounts(mounts);
 
     const net = opts.allowNetwork ?? 'off';
-    this.network = net === true ? 'full' : net === false ? 'off' : net;
+    this.network = typeof net === 'boolean' ? (net ? 'full' : 'off') : net;
     this.maxOutputBytes = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
 
     const isolation = opts.isolation ?? 'auto';
@@ -72,11 +73,25 @@ export class LocalSandbox implements Sandbox {
       );
     }
 
-    this.useSeatbelt = isolation !== 'none' && seatbeltAvailable();
-    this.canEscalate = this.useSeatbelt;
-    this.description = this.useSeatbelt
-      ? `macOS seatbelt: writes limited to workspace and temp dirs, network ${{off: 'blocked', git: 'limited to SSH, HTTP(S) and git ports', full: 'allowed'}[this.network]}`
-      : "no OS isolation: commands run with your user's full permissions";
+    if (isolation === 'none') this.backend = 'none';
+    else if (process.platform === 'linux') this.backend = 'bubblewrap';
+    else this.backend = seatbeltAvailable() ? 'seatbelt' : 'none';
+    this.canEscalate = this.backend !== 'none';
+
+    if (this.backend === 'bubblewrap') {
+      const network = {
+        full: 'allowed',
+        git: 'blocked (Git-only filtering unavailable)',
+        off: 'blocked',
+      }[this.network];
+
+      this.description = `Linux Bubblewrap required: workspace and approved folders writable, private home and temp dirs, network ${network}`;
+    } else {
+      this.description =
+        this.backend === 'seatbelt'
+          ? `macOS seatbelt: writes limited to workspace and temp dirs, network ${{off: 'blocked', git: 'limited to SSH, HTTP(S) and git ports', full: 'allowed'}[this.network]}`
+          : "no OS isolation: commands run with your user's full permissions";
+    }
   }
 
   /**
@@ -285,16 +300,32 @@ export class LocalSandbox implements Sandbox {
     return this.mounts.map(m => `${m.name}/`).join(', ');
   }
 
-  exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const sandboxed = this.useSeatbelt && !opts.unsandboxed;
-    const [file, args] = this.buildCommand(command, sandboxed);
-    const child = spawn(file, args, {
-      cwd:
-        opts.cwd === undefined ? this.mounts[0]!.path : this.resolve(opts.cwd),
-      env: commandEnv(process.env),
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: process.platform !== 'win32',
-    });
+  async exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
+    if (opts.signal?.aborted) throw abortError(opts.signal);
+    const sandboxed = this.canEscalate && !opts.unsandboxed;
+    const cwd =
+      opts.cwd === undefined ? this.mounts[0]!.path : this.resolve(opts.cwd);
+
+    const [file, args] = this.buildCommand(
+      command,
+      sandboxed && this.backend === 'seatbelt',
+    );
+
+    const linux = sandboxed && this.backend === 'bubblewrap';
+    const child = linux
+      ? spawnBubblewrap(
+          file,
+          command,
+          [...this.mounts.map(m => m.path), ...this.allowed],
+          cwd,
+          this.network,
+        )
+      : spawn(file, args, {
+          cwd,
+          env: commandEnv(process.env),
+          stdio: ['ignore', 'pipe', 'pipe'],
+          detached: process.platform !== 'win32',
+        });
 
     const output = new CappedBuffer(this.maxOutputBytes);
     let timedOut = false;
@@ -330,8 +361,8 @@ export class LocalSandbox implements Sandbox {
       opts.onChunk?.(text);
     };
 
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onData);
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onData);
 
     return new Promise((resolve, reject) => {
       child.on('error', err => {
@@ -342,7 +373,12 @@ export class LocalSandbox implements Sandbox {
       child.on('close', (code, signal) => {
         clearTimeout(timer);
         opts.signal?.removeEventListener('abort', kill);
-        const text = output.toString();
+        const raw = output.toString();
+        const text =
+          linux && code !== 0 && raw.startsWith('bwrap:')
+            ? LINUX_HELP + '\n' + raw
+            : raw;
+
         resolve({
           exitCode: code,
           output: text,
@@ -350,7 +386,12 @@ export class LocalSandbox implements Sandbox {
           truncated: output.truncated,
           ...(sandboxed &&
             !timedOut &&
-            isSandboxDenied(code, signal, text) && {sandboxDenied: true}),
+            (isSandboxDenied(code, signal, text) ||
+              (linux &&
+                code !== 0 &&
+                /Permission denied|EACCES|Network is unreachable/i.test(
+                  text,
+                ))) && {sandboxDenied: true}),
         });
       });
     });

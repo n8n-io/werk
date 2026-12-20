@@ -19,7 +19,7 @@ export interface LocalSandboxOptions {
   root?: string;
   mounts?: {name: string; path: string}[];
   isolation?: IsolationMode;
-  /** `true` is `"full"`, `false` is `"off"`. `"git"` allows only SSH, HTTP(S) and git ports (and DNS). */
+  /** `true` is `"full"`, `false` is `"off"`. `"git"` limits ports on macOS and blocks networking on Linux. */
   allowNetwork?: boolean | 'off' | 'git' | 'full';
   maxOutputBytes?: number;
 }

@@ -1,0 +1,219 @@
+import {type ChildProcess, spawn} from 'node:child_process';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  openSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  fstatSync,
+} from 'node:fs';
+import {homedir} from 'node:os';
+import path from 'node:path';
+
+import {machineEnv} from './env.ts';
+import type {NetworkMode} from './seatbelt.ts';
+
+const BWRAP = '/usr/bin/bwrap';
+export const LINUX_HELP =
+  'Linux sandbox could not start. Install Bubblewrap (0.9+) and Bash, and check that your system permits unprivileged user namespaces. The command was not retried outside the sandbox.';
+
+// Electron can leave non-CLOEXEC files and sockets on descriptors above stderr.
+// Close them before executing any user code. The command itself is a positional
+// argument, never interpolated into this fixed, privileged-mode Bash script.
+const CLOSE_INHERITED = [
+  'for file in /proc/self/fd/*; do',
+  '  fd=${file##*/}',
+  '  if ((fd > 2)); then exec {fd}>&-; fi',
+  'done',
+  'exec "$@"',
+].join('\n');
+
+function marker(file: string): string {
+  const fd = openSync(
+    file,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size === 0 || stat.size > 8192) return '';
+
+    return readFileSync(fd, 'utf8').trim();
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// A repository-controlled gitdir must never grant write access. Only expose
+// linked worktree metadata with a reciprocal pointer, and only read-only.
+function worktreeMetadata(root: string): string | undefined {
+  try {
+    const file = path.join(root, '.git');
+    const ref = /^gitdir: (.+)$/.exec(marker(file));
+    if (!ref?.[1]) return;
+    const dir = realpathSync(path.resolve(root, ref[1]));
+    const common = path.dirname(path.dirname(dir));
+    if (
+      path.basename(common) !== '.git' ||
+      path.basename(path.dirname(dir)) !== 'worktrees'
+    )
+      return;
+    const back = marker(path.join(dir, 'gitdir'));
+    if (back && path.resolve(dir, back) === file) return common;
+  } catch {
+    // Ordinary folders and unrecognized Git layouts get no additional mounts.
+  }
+
+  return;
+}
+
+// Bind the opened directory rather than resolving a potentially swapped symlink
+// a second time in the child. Bubblewrap consumes these descriptors at setup.
+function bindDir(
+  args: string[],
+  fds: number[],
+  dir: string,
+  readOnly: boolean,
+) {
+  const fd = openSync(
+    dir,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  );
+
+  fds.push(fd);
+  if (readlinkSync('/proc/self/fd/' + fd) !== dir)
+    throw new Error('Sandbox folder changed: ' + dir);
+  args.push(
+    readOnly ? '--ro-bind-fd' : '--bind-fd',
+    String(2 + fds.length),
+    dir,
+  );
+}
+
+function mountFolders(
+  args: string[],
+  fds: number[],
+  folders: readonly string[],
+) {
+  const writable = new Set(folders);
+  const readOnly = new Set<string>();
+
+  for (const root of writable) {
+    if (root === '/')
+      throw new Error(
+        'Cannot expose the filesystem root as a sandbox workspace',
+      );
+    const git = worktreeMetadata(root);
+    if (git && !writable.has(git)) readOnly.add(git);
+  }
+
+  // Keep common toolchains available without sharing the entire home directory,
+  // host credentials, desktop session sockets or the host's temporary files.
+  for (const name of [
+    '.nvm/versions/node',
+    '.local/bin',
+    '.cargo/bin',
+    '.rustup/toolchains',
+    '.bun/bin',
+    '.local/share/pnpm',
+  ]) {
+    const dir = path.join(homedir(), name);
+    if (existsSync(dir) && realpathSync(dir) === dir && !writable.has(dir))
+      readOnly.add(dir);
+  }
+
+  const appDir = process.env.APPDIR;
+  if (appDir && path.isAbsolute(appDir) && existsSync(appDir))
+    readOnly.add(realpathSync(appDir));
+
+  for (const dir of [...readOnly, ...writable].sort(
+    (a, b) => a.length - b.length,
+  )) {
+    bindDir(args, fds, dir, !writable.has(dir));
+  }
+}
+
+export function spawnBubblewrap(
+  shell: string,
+  command: string,
+  folders: readonly string[],
+  cwd: string,
+  network: NetworkMode,
+): ChildProcess {
+  if (!existsSync(BWRAP) || !existsSync('/bin/bash'))
+    throw new Error(LINUX_HELP);
+  const args = [
+    '--die-with-parent',
+    '--new-session',
+    '--unshare-all',
+    '--unshare-user',
+    '--disable-userns',
+    '--cap-drop',
+    'ALL',
+  ];
+
+  // A network namespace is all-or-nothing. Never widen Git-only to full access.
+  if (network === 'full') args.push('--share-net');
+
+  for (const dir of [
+    '/usr',
+    '/bin',
+    '/sbin',
+    '/lib',
+    '/lib64',
+    '/opt',
+    '/etc',
+    '/nix',
+  ]) {
+    args.push('--ro-bind-try', dir, dir);
+  }
+
+  args.push(
+    '--proc',
+    '/proc',
+    '--dev',
+    '/dev',
+    '--tmpfs',
+    '/tmp',
+    '--dir',
+    '/run',
+    '--dir',
+    homedir(),
+  );
+
+  if (network === 'full' && existsSync('/etc/resolv.conf')) {
+    const dns = realpathSync('/etc/resolv.conf');
+    if (dns.startsWith('/run/')) args.push('--ro-bind', dns, dns);
+  }
+
+  const fds: number[] = [];
+
+  try {
+    mountFolders(args, fds, folders);
+    args.push(
+      '--chdir',
+      cwd,
+      '--',
+      '/bin/bash',
+      '--noprofile',
+      '--norc',
+      '-epc',
+      CLOSE_INHERITED,
+      'loop',
+      shell,
+      '-c',
+      command,
+    );
+
+    return spawn(BWRAP, args, {
+      cwd: '/',
+      detached: true,
+      env: machineEnv(process.env, {TMPDIR: '/tmp', HOME: homedir()}),
+      stdio: ['ignore', 'pipe', 'pipe', ...fds],
+    });
+  } finally {
+    for (const fd of fds) closeSync(fd);
+  }
+}

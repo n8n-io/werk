@@ -36,7 +36,7 @@ Building a product is easy today with AI, building a good one is still hard.
 - **Bots that fit your workflow.** Give a bot a job, a schedule, or a trigger. They triage issues, run recurring checks, hand off coding work to threads, and coordinate with other bots.
 - **Memory that carries over.** Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions, all inspectable and yours to edit.
 - **Connected to your stack.** Plug in MCP servers (Linear, Slack, Notion, Google Workspace, and more), and turn repeatable multi-step workflows into reusable skills.
-- **Open, sandboxed, and yours.** Inspect or change the open-source agent loop, bring your own keys (Anthropic, OpenAI, Google, or local models), see the cost of every message, and control what runs with a macOS sandbox and approval policies.
+- **Open, sandboxed, and yours.** Inspect or change the open-source agent loop, bring your own keys (Anthropic, OpenAI, Google, or local models), see the cost of every message, and control what runs with approval policies and local shell sandboxing on macOS and Linux.
 
 ## Install
 
@@ -57,7 +57,13 @@ chmod +x Loop-linux-x86_64.AppImage
 
 If you see a missing `libfuse.so.2` error, install FUSE 2 compatibility libraries (`libfuse2t64` on Ubuntu 24.04). Run Loop as your normal user, not with sudo.
 
-**Linux does not isolate agent commands at the OS level.** Approved commands run with your user account's full permissions. Use trusted projects and review commands before approving them.
+Loop needs **unprivileged user namespaces** for Chromium. For sandboxed commands, install **Bubblewrap 0.9+** (`/usr/bin/bwrap`) and Bash. On Ubuntu 24.04: `sudo apt install bubblewrap bash util-linux`. If kernel or AppArmor policy blocks namespaces, ask your administrator about a scoped policy for Loop. Don't disable the Chromium sandbox or system-wide protections.
+
+With **Sandbox commands** enabled, Linux uses Bubblewrap instead of macOS Seatbelt. If setup fails, Loop does not retry the command unrestricted.
+
+- Commands can write to workspace and approved folders. Each command gets a fresh home and temporary directory. System tools and selected developer tools are mounted read-only. Linked Git worktree metadata is read-only unless approved separately.
+- **Blocked** and **Git and web only** both isolate networking on Linux. Bubblewrap alone cannot filter ports. **Allowed** shares host networking, including local services.
+- This applies to agent shell commands, not interactive terminals, integrations or Loop's own file and Git operations. **Full access**, approved outside-sandbox commands and disabling sandboxing run with your normal permissions. Don't expose your home directory, sensitive files or privileged sockets as workspace folders.
 
 ## Getting started
 
