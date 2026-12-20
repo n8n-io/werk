@@ -19,13 +19,17 @@ import {cn} from '@/lib/utils';
 
 import {COMMENT_BOX} from './comment-box';
 import {CommentEditor} from './comment-editor';
+import {CommentPin, CommentPinStack} from './comment-pin';
 import {
   anyAnchored,
   keepRange,
   quoteAt,
+  type QuoteMarker,
   refresh,
+  setActiveHighlight,
   setDraftRange,
   syncHighlights,
+  visibleQuoteMarkers,
 } from './highlights';
 import {
   OFFERS_SELECTION,
@@ -45,7 +49,12 @@ import {
   visibleBounds,
 } from './position';
 import {sourceOf} from './sources';
-import {trayUi, useThreadComments} from './thread-comments';
+import {
+  trayItems,
+  trayUi,
+  useThreadComments,
+  useTrayUi,
+} from './thread-comments';
 
 /** A selection the pill or box is for: text in the page (with its range) or one a terminal or editor offered. */
 interface Picked {
@@ -123,6 +132,8 @@ export function QuoteCapture() {
   const [state, setState] = useState<State>(null);
   const [, setTick] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [markers, setMarkers] = useState<QuoteMarker[]>([]);
+  const {hover, flash} = useTrayUi();
   const quotes = review?.quotes;
   const threadId = review?.threadId ?? null;
   // Switching threads leaves any previous selection detached from the DOM.
@@ -141,26 +152,57 @@ export function QuoteCapture() {
     lastContextPickedRef.current = null;
   }, [threadId]);
 
-  // The highlights follow the thread's quotes, and the transcript: a row re-rendering or scrolling into what's loaded
-  // has its quotes found again.
+  // Keep the active CSS highlight synced with whichever quote is hovered in either the transcript or the tray.
+  useEffect(() => {
+    setActiveHighlight(hover);
+  }, [hover]);
+
+  // The highlights and left-margin pins follow the thread's quotes, and the transcript: a row re-rendering or scrolling
+  // into what's loaded has its quotes found again.
   useEffect(() => {
     syncHighlights(quotes ?? []);
-    if (!anyAnchored()) return;
-    let frame = 0;
-    const observer = new MutationObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(refresh);
-    });
 
+    if (!anyAnchored()) {
+      trayUi.setHover(null);
+
+      return;
+    }
+
+    let frame = 0;
+
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        refresh();
+        setMarkers(visibleQuoteMarkers());
+      });
+    };
+
+    schedule();
+
+    const observer = new MutationObserver(schedule);
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       characterData: true,
     });
 
+    const onMove = (e: MouseEvent) => {
+      if (isOurs(e.target)) return;
+      trayUi.setHover(quoteAt(e.clientX, e.clientY));
+    };
+
+    document.addEventListener('scroll', schedule, true);
+    window.addEventListener('resize', schedule);
+    document.addEventListener('mousemove', onMove, {passive: true});
+
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
+      document.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
+      document.removeEventListener('mousemove', onMove);
+      setActiveHighlight(null);
     };
   }, [quotes]);
 
@@ -379,36 +421,246 @@ export function QuoteCapture() {
   }, [quote, comment, flashCopied]);
 
   // Nowhere to put a quote without a thread (a new thread's page).
-  if (!active || !review) return null;
-  const live = visibleSelection(active);
-  if (active.mode === 'pill' && !live) return null;
+  if (!review) return null;
 
-  const rect = live?.rect ?? active.fallbackRect;
-  if (!rect) return null;
+  const items = trayItems(review);
+  const indexById = new Map(items.map((item, i) => [item.id, i + 1]));
+  const quoteById = new Map(review.quotes.map(q => [q.id, q]));
+
+  const activeMarkers = quotes?.length ? markers : [];
+  const clusters = groupMarkers(activeMarkers, indexById, quoteById);
+  const marginPins =
+    clusters.length > 0 &&
+    clusters.map(cluster =>
+      cluster.items.length === 1 ? (
+        <SingleMarginPin
+          key={cluster.items[0]!.id}
+          item={cluster.items[0]!}
+          top={cluster.top}
+          left={cluster.left}
+          linked={
+            hover === cluster.items[0]!.id || flash === cluster.items[0]!.id
+          }
+        />
+      ) : (
+        <MarginPinCluster
+          key={cluster.items.map(i => i.id).join('-')}
+          items={cluster.items}
+          top={cluster.top}
+          left={cluster.left}
+          hover={hover}
+          flash={flash}
+        />
+      ),
+    );
+
+  let overlay: React.ReactNode = null;
+
+  if (active) {
+    const live = visibleSelection(active);
+    const rect =
+      active.mode === 'pill' && !live
+        ? null
+        : (live?.rect ?? active.fallbackRect);
+
+    if (rect) {
+      overlay =
+        active.mode === 'pill' ? (
+          <Pill
+            rect={rect}
+            bounds={live?.bounds}
+            copied={copied}
+            onQuote={quote}
+            onComment={comment}
+            onCopy={copy}
+          />
+        ) : (
+          <CommentBox
+            rect={rect}
+            bounds={live?.bounds}
+            source={active.source}
+            onCancel={close}
+            onSave={text => {
+              add(active, text);
+              close();
+            }}
+          />
+        );
+    }
+  }
+
+  if (!marginPins && !overlay) return null;
 
   return createPortal(
-    active.mode === 'pill' ? (
-      <Pill
-        rect={rect}
-        bounds={live?.bounds}
-        copied={copied}
-        onQuote={quote}
-        onComment={comment}
-        onCopy={copy}
-      />
-    ) : (
-      <CommentBox
-        rect={rect}
-        bounds={live?.bounds}
-        source={active.source}
-        onCancel={close}
-        onSave={text => {
-          add(active, text);
-          close();
-        }}
-      />
-    ),
+    <>
+      {marginPins}
+      {overlay}
+    </>,
     document.body,
+  );
+}
+
+interface PinItem {
+  id: string;
+  n: number;
+  title: string;
+}
+
+interface PinCluster {
+  top: number;
+  left: number;
+  items: PinItem[];
+}
+
+function groupMarkers(
+  markers: QuoteMarker[],
+  indexById: Map<string, number>,
+  quoteById: Map<string, {comment: string; quote: string}>,
+): PinCluster[] {
+  const resolved = markers
+    .map(m => {
+      const n = indexById.get(m.id);
+      const q = quoteById.get(m.id);
+      if (!n || !q) return null;
+
+      return {
+        id: m.id,
+        n,
+        title: q.comment || q.quote,
+        top: m.top,
+        left: m.left,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => a.top - b.top || a.n - b.n);
+
+  const clusters: PinCluster[] = [];
+
+  for (const m of resolved) {
+    const existing = clusters.find(
+      c => Math.abs(c.top - m.top) <= 16 && Math.abs(c.left - m.left) <= 6,
+    );
+
+    if (existing) {
+      existing.items.push({id: m.id, n: m.n, title: m.title});
+    } else {
+      clusters.push({
+        top: m.top,
+        left: m.left,
+        items: [{id: m.id, n: m.n, title: m.title}],
+      });
+    }
+  }
+
+  for (const c of clusters) c.items.sort((a, b) => a.n - b.n);
+
+  return clusters;
+}
+
+function SingleMarginPin({
+  item,
+  top,
+  left,
+  linked,
+}: {
+  item: PinItem;
+  top: number;
+  left: number;
+  linked: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      data-quote-ui
+      aria-label={`Comment #${item.n}`}
+      title={item.title}
+      style={{top, left}}
+      className="fixed z-20 -translate-y-1/2 cursor-pointer"
+      onMouseEnter={() => trayUi.setHover(item.id)}
+      onMouseLeave={() => trayUi.setHover(null)}
+      onClick={() => trayUi.point(item.id)}
+    >
+      <CommentPin n={item.n} active={linked} size="xs" />
+    </button>
+  );
+}
+
+function MarginPinCluster({
+  items,
+  top,
+  left,
+  hover,
+  flash,
+}: {
+  items: PinItem[];
+  top: number;
+  left: number;
+  hover: string | null;
+  flash: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const linkedItem = items.find(i => i.id === hover || i.id === flash);
+  const front = linkedItem ?? items[0]!;
+
+  return (
+    <div
+      data-quote-ui
+      data-quote-cluster
+      style={{top, left}}
+      className={cn('fixed -translate-y-1/2', open ? 'z-30' : 'z-20')}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => {
+        setOpen(false);
+        trayUi.setHover(null);
+      }}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`${items.length} comments on this line`}
+        title={`${items.length} comments (#${items.map(i => i.n).join(', #')})`}
+        className="block cursor-pointer"
+        onClick={() => setOpen(o => !o)}
+      >
+        <CommentPinStack
+          n={front.n}
+          count={items.length}
+          active={Boolean(linkedItem)}
+        />
+      </button>
+      {open && (
+        <div className="absolute top-full left-0 pt-1.5">
+          <div className="w-[248px] max-w-[calc(100vw-24px)] animate-in overflow-hidden rounded-[10px] border border-hairline bg-surface p-1 shadow-(--shadow-md) duration-100 fade-in-0 zoom-in-95">
+            {items.map(item => {
+              const linked = hover === item.id || flash === item.id;
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={`Comment #${item.n}`}
+                  className={cn(
+                    'flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-1.5 py-1 text-left transition-colors duration-100',
+                    linked ? 'bg-floor-hover' : 'hover:bg-floor-hover/70',
+                  )}
+                  onMouseEnter={() => trayUi.setHover(item.id)}
+                  onMouseLeave={() => trayUi.setHover(null)}
+                  onClick={() => {
+                    trayUi.point(item.id);
+                    setOpen(false);
+                  }}
+                >
+                  <CommentPin n={item.n} active={linked} size="xs" />
+                  <span className="min-w-0 flex-1 truncate type-caption text-ink">
+                    {item.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

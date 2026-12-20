@@ -98,14 +98,42 @@ h3 {
   color: var(--color-ink);
 }
 
-/* Quoted ranges in a thread (features/comments/highlights.ts), painted with the CSS Custom Highlight API: a soft wash,
-   stronger while one is pointed out. */
+/* Quoted ranges in a thread (features/comments/highlights.ts), painted with the CSS Custom Highlight API: a quiet
+   neutral wash with a dotted underline at rest so it reads apart from native selection, warming softly when linked or
+   pointed out. */
 ::highlight(quote) {
-  background-color: color-mix(in oklab, var(--color-accent-3) 20%, transparent);
+  background-color: color-mix(in srgb, var(--color-ink) 7%, transparent);
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: color-mix(in srgb, var(--color-ink) 36%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+::highlight(quote-active) {
+  background-color: color-mix(in srgb, var(--color-ink) 14%, transparent);
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: color-mix(
+    in oklab,
+    var(--color-success-ink) 65%,
+    var(--color-ink)
+  );
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
 }
 
 ::highlight(quote-flash) {
-  background-color: color-mix(in oklab, var(--color-accent-3) 48%, transparent);
+  background-color: color-mix(
+    in oklab,
+    var(--color-success-ink) 18%,
+    transparent
+  );
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: var(--color-success-ink);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 /* Web in-page find matches (features/find/web-find-bar.tsx). */
