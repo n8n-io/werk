@@ -100,7 +100,6 @@ function bindDir(
   fds: number[],
   dir: string,
   readOnly: boolean,
-  optional = false,
 ) {
   let fd: number;
 
@@ -110,8 +109,16 @@ function bindDir(
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
     );
   } catch (err) {
-    if (optional && isMissingDirError(err)) return;
-    throw err;
+    if (!isMissingDirError(err)) throw err;
+    if (readOnly) return;
+    // A skipped writable bind could make mkdir -p succeed in private tmpfs
+    // instead of persisting the command's output on the host.
+    throw new Error(
+      'Sandbox folder missing or changed: ' +
+        dir +
+        '. Restore the folder on the host or remove the stale folder approval before retrying.',
+      {cause: err},
+    );
   }
 
   fds.push(fd);
@@ -129,7 +136,6 @@ function mountFolders(
   fds: number[],
   folders: BubblewrapFolders,
 ) {
-  const required = new Set(folders.mounts);
   const writable = new Set([...folders.mounts, ...(folders.allowed ?? [])]);
   const readOnly = new Set<string>();
 
@@ -175,7 +181,7 @@ function mountFolders(
   for (const dir of [...readOnly, ...writable].sort(
     (a, b) => a.length - b.length,
   )) {
-    bindDir(args, fds, dir, !writable.has(dir), !required.has(dir));
+    bindDir(args, fds, dir, !writable.has(dir));
   }
 }
 
@@ -254,7 +260,17 @@ export function spawnBubblewrap(
     return spawn(binary, args, {
       cwd: '/',
       detached: true,
-      env: machineEnv(process.env, {TMPDIR: '/tmp', HOME: homedir()}),
+      env: machineEnv(process.env, {
+        TMPDIR: '/tmp',
+        HOME: homedir(),
+        SHELL: '/bin/bash',
+        // The default store lives inside the read-only pnpm toolchain.
+        // pnpm 11+ reads PNPM_CONFIG_*; older releases use npm_config_*.
+        PNPM_CONFIG_STORE_DIR: '/tmp/pnpm-store',
+        PNPM_CONFIG_CACHE_DIR: '/tmp/pnpm-cache',
+        npm_config_store_dir: '/tmp/pnpm-store',
+        npm_config_cache_dir: '/tmp/pnpm-cache',
+      }),
       stdio: ['ignore', 'pipe', 'pipe', ...fds],
     });
   } finally {

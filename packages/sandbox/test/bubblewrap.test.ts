@@ -109,7 +109,7 @@ test(
     symlinkSync(other, root);
     await assert.rejects(
       sandbox.exec('touch marker'),
-      /ENOTDIR|ELOOP|folder changed/,
+      /folder missing or changed|ELOOP|folder changed/,
     );
 
     assert.equal(existsSync(join(other, 'marker')), false);
@@ -264,19 +264,37 @@ test(
 );
 
 test(
-  'missing allowed folders are skipped while missing project mounts still fail',
+  'missing writable folders block commands until host persistence is restored',
   linux,
   async t => {
     const {root, other, sandbox} = fixture(t);
     sandbox.allowFolder(other);
     rmSync(other, {recursive: true, force: true});
 
-    const ok = await sandbox.exec('pwd');
+    const command =
+      'touch started && mkdir -p "' +
+      other +
+      '" && echo saved > "' +
+      other +
+      '/out"';
+
+    await assert.rejects(sandbox.exec(command), (err: Error) => {
+      assert.ok(err.message.includes(other));
+      assert.match(err.message, /Restore.*remove the stale folder approval/);
+
+      return true;
+    });
+
+    assert.equal(existsSync(join(root, 'started')), false);
+    assert.equal(existsSync(other), false);
+
+    mkdirSync(other);
+    const ok = await sandbox.exec(command);
     assert.equal(ok.exitCode, 0, ok.output);
-    assert.equal(ok.output.trim(), root);
+    assert.equal(readFileSync(join(other, 'out'), 'utf8'), 'saved\n');
 
     rmSync(root, {recursive: true, force: true});
-    await assert.rejects(sandbox.exec('pwd'), /ENOENT|ENOTDIR/);
+    await assert.rejects(sandbox.exec('pwd'), /folder missing or changed/);
   },
 );
 
@@ -320,6 +338,45 @@ test(
 );
 
 test(
+  'pnpm store and cache are private and writable without exposing home or modifying the toolchain',
+  linux,
+  async t => {
+    const {other, sandbox} = fixture(t);
+    const toolchain = join(other, '.local/share/pnpm');
+    mkdirSync(toolchain, {recursive: true});
+    writeFileSync(join(toolchain, 'pnpm'), 'original');
+    const previous = process.env.HOME;
+    process.env.HOME = other;
+    t.after(() => {
+      if (previous === undefined) delete process.env.HOME;
+      else process.env.HOME = previous;
+    });
+
+    const result = await sandbox.exec(
+      [
+        'set -eu',
+        'test ! -e "$HOME/private"',
+        'tool="$HOME/.local/share/pnpm/pnpm"',
+        'test "$(cat "$tool")" = original',
+        'if echo modified > "$tool"; then exit 1; fi',
+        'test "$npm_config_store_dir" = "$PNPM_CONFIG_STORE_DIR"',
+        'test "$npm_config_cache_dir" = "$PNPM_CONFIG_CACHE_DIR"',
+        'mkdir -p "$PNPM_CONFIG_STORE_DIR" "$PNPM_CONFIG_CACHE_DIR"',
+        'touch "$PNPM_CONFIG_STORE_DIR/pkg" "$PNPM_CONFIG_CACHE_DIR/meta"',
+      ].join('\n'),
+    );
+
+    assert.equal(result.exitCode, 0, result.output);
+    assert.equal(readFileSync(join(toolchain, 'pnpm'), 'utf8'), 'original');
+    const fresh = await sandbox.exec(
+      'test ! -e "$PNPM_CONFIG_STORE_DIR/pkg" && test ! -e "$PNPM_CONFIG_CACHE_DIR/meta"',
+    );
+
+    assert.equal(fresh.exitCode, 0, fresh.output);
+  },
+);
+
+test(
   'an unmounted login SHELL does not stop sandboxed commands from starting',
   linux,
   async t => {
@@ -331,7 +388,10 @@ test(
     process.env.SHELL = customShell;
 
     try {
-      const result = await sandbox.exec('echo hello-from-bwrap');
+      const result = await sandbox.exec(
+        'test "$SHELL" = /bin/bash && "$SHELL" -c "echo hello-from-bwrap"',
+      );
+
       assert.equal(result.exitCode, 0, result.output);
       assert.equal(result.output.trim(), 'hello-from-bwrap');
     } finally {
