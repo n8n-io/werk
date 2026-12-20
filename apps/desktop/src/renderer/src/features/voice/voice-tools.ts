@@ -142,6 +142,11 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
           type: 'string',
           description: 'New title when action is rename.',
         },
+        confirmed: {
+          type: 'boolean',
+          description:
+            'Must be true when action is delete, after the user explicitly confirmed deleting that exact thread.',
+        },
       },
       required: ['action'],
     },
@@ -260,8 +265,8 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
         answers: {
           type: 'array',
           description:
-            'Answers corresponding to each question on the card in order (string, array of strings for multi-select, or boolean for confirm).',
-          items: {},
+            'Answers corresponding to each question on the card in order (string, comma-separated for multi-select, or yes/no for confirm).',
+          items: {type: 'string'},
         },
         skip: {
           type: 'boolean',

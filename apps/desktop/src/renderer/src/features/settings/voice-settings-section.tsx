@@ -56,11 +56,13 @@ export function VoiceSettingsSection({
   const activeModel = resolveVoiceModel(
     settings.voiceModelId,
     settings.credentials,
+    settings.voiceAvailableProviders,
   );
 
   const providerConnected = hasVoiceProviderCredential(
     activeModel.providerId,
     settings.credentials,
+    settings.voiceAvailableProviders,
   );
 
   const voices = VOICES_BY_PROVIDER[activeModel.providerId];
@@ -113,6 +115,7 @@ export function VoiceSettingsSection({
               const isConnected = hasVoiceProviderCredential(
                 provider.id,
                 settings.credentials,
+                settings.voiceAvailableProviders,
               );
 
               return {

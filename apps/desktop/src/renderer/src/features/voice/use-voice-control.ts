@@ -9,7 +9,11 @@ import {
   type RealtimeClientCallbacks,
 } from './realtime-client';
 import {executeVoiceTool} from './voice-actions';
-import {resolveVoiceModel, resolveVoiceName} from './voice-models';
+import {
+  resolveVoiceModel,
+  resolveVoiceName,
+  type VoiceProviderId,
+} from './voice-models';
 import {describeVoiceToolCall} from './voice-tools';
 import type {
   VoiceActionLog,
@@ -78,6 +82,7 @@ export interface VoiceControlPrefs {
   spokenReplies?: boolean;
   inputMode?: 'live' | 'ptt';
   credentials?: readonly CredentialSummary[];
+  availableProviders?: readonly VoiceProviderId[];
 }
 
 export function useVoiceControl(
@@ -264,6 +269,7 @@ export function useVoiceControl(
       const resolvedModel = resolveVoiceModel(
         prefsRef.current?.modelId,
         prefsRef.current?.credentials ?? [],
+        prefsRef.current?.availableProviders,
       );
 
       const resolvedVoice = resolveVoiceName(
@@ -325,6 +331,10 @@ export function useVoiceControl(
           setActiveTool(null);
         },
         onToolCall: async (name, args) => {
+          if (!isCurrent()) {
+            return {ok: false, summary: 'Voice session ended'};
+          }
+
           const activeBridge = bridgeRef.current;
 
           if (!activeBridge) {
@@ -334,12 +344,14 @@ export function useVoiceControl(
           const result = await executeVoiceTool(name, args, {
             ...activeBridge,
             endVoiceSession: () => {
-              if (clientRef.current) {
-                clientRef.current.disconnectAfterResponse(
-                  spokenRef.current ? 2400 : 400,
-                );
+              if (!isCurrent()) return;
+
+              if (clientRef.current === client) {
+                client.disconnectAfterResponse(spokenRef.current ? 2400 : 400);
               } else {
-                setTimeout(() => stop(), 150);
+                setTimeout(() => {
+                  if (isCurrent()) stop();
+                }, 150);
               }
             },
           });
@@ -372,11 +384,18 @@ export function useVoiceControl(
       clientRef.current = client;
 
       try {
+        // For OpenAI, only pin a model when the user explicitly saved one so the host
+        // can fall back across available realtime models and reuse its working-model cache.
+        const connectModel =
+          resolvedModel.providerId === 'openai' && !prefsRef.current?.modelId
+            ? undefined
+            : resolvedModel.apiModel;
+
         await client.connect({
           snapshot: snapshotRef.current,
           mode: modeRef.current,
           spokenReplies: spokenRef.current,
-          model: resolvedModel.apiModel,
+          model: connectModel,
           voice: resolvedVoice.value,
         });
       } catch {

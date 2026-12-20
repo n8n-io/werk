@@ -108,7 +108,10 @@ export const VOICES_BY_PROVIDER: Record<
 export function hasVoiceProviderCredential(
   providerId: VoiceProviderId,
   credentials: readonly CredentialSummary[],
+  availableProviders?: readonly VoiceProviderId[],
 ): boolean {
+  if (availableProviders?.includes(providerId)) return true;
+
   if (providerId === 'openai') {
     return credentials.some(
       c =>
@@ -130,6 +133,7 @@ export function hasVoiceProviderCredential(
 export function resolveVoiceModel(
   savedModelId: string | null | undefined,
   credentials: readonly CredentialSummary[] = [],
+  availableProviders?: readonly VoiceProviderId[],
 ): VoiceModelOption {
   if (savedModelId) {
     const exact = VOICE_MODELS.find(m => m.id === savedModelId);
@@ -137,7 +141,9 @@ export function resolveVoiceModel(
   }
 
   for (const provider of VOICE_PROVIDERS) {
-    if (hasVoiceProviderCredential(provider.id, credentials)) {
+    if (
+      hasVoiceProviderCredential(provider.id, credentials, availableProviders)
+    ) {
       const first = VOICE_MODELS.find(m => m.providerId === provider.id);
       if (first) return first;
     }

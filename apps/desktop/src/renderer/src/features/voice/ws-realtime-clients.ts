@@ -420,7 +420,11 @@ function toGeminiSchema(
 
       out.properties = props;
     } else if (k === 'items' && v && typeof v === 'object') {
-      out.items = toGeminiSchema(v as Record<string, unknown>);
+      const converted = toGeminiSchema(v as Record<string, unknown>);
+      out.items =
+        typeof converted.type === 'string'
+          ? converted
+          : {...converted, type: 'STRING'};
     } else {
       out[k] = v;
     }
@@ -434,8 +438,11 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
   private setupComplete = false;
   private cancelledToolIds = new Set<string>();
   private lastSnapshotSummary = '';
+  private lastConnectOpts: VoiceRealtimeConnectOpts | null = null;
+  private reconnecting = false;
 
   async connect(opts: VoiceRealtimeConnectOpts): Promise<void> {
+    this.lastConnectOpts = opts;
     this.closed = false;
     this.setupComplete = false;
     this.cancelledToolIds.clear();
@@ -490,11 +497,25 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
         if (this.closed) return;
         const instructions = buildVoiceInstructions(opts.snapshot);
         this.lastSnapshotSummary = instructions;
-        const functionDeclarations = VOICE_TOOLS.map(t => ({
-          name: t.name,
-          description: t.description,
-          parameters: toGeminiSchema(t.parameters as Record<string, unknown>),
-        }));
+        const functionDeclarations = VOICE_TOOLS.map(t => {
+          const rawParams = t.parameters as Record<string, unknown>;
+          const rawProps = rawParams.properties as
+            | Record<string, unknown>
+            | undefined;
+
+          const hasProps = Boolean(rawProps && Object.keys(rawProps).length);
+
+          return hasProps
+            ? {
+                name: t.name,
+                description: t.description,
+                parameters: toGeminiSchema(rawParams),
+              }
+            : {
+                name: t.name,
+                description: t.description,
+              };
+        });
 
         // Always request AUDIO modality + transcription so toggling spokenReplies mid-session
         // can mute/unmute local playback without reconnecting.
@@ -574,6 +595,10 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
   }
 
   updateSnapshot(snapshot: VoiceAppSnapshot): void {
+    if (this.lastConnectOpts) {
+      this.lastConnectOpts = {...this.lastConnectOpts, snapshot};
+    }
+
     if (!this.setupComplete || this.closed) return;
     const summary = `[App state updated] view=${snapshot.activeView}, thread=${snapshot.activeThreadTitle ?? 'none'}, threads=${snapshot.threads.length}, pendingApproval=${snapshot.pendingApproval?.kind ?? 'none'}`;
     if (summary === this.lastSnapshotSummary) return;
@@ -586,10 +611,53 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
     });
   }
 
-  setMode(mode: VoiceMode): void {
+  setMode(mode: VoiceMode, snapshot?: VoiceAppSnapshot): void {
+    const prevMode = this.mode;
     this.mode = mode;
     this.pttHeld = false;
-    this.syncCaptureEnabled();
+
+    if (snapshot && this.lastConnectOpts) {
+      this.lastConnectOpts = {...this.lastConnectOpts, snapshot};
+    }
+
+    if (prevMode === mode || !this.lastConnectOpts || this.closed) {
+      this.syncCaptureEnabled();
+
+      return;
+    }
+
+    // Gemini Live fixes automaticActivityDetection in the initial setup frame,
+    // so switching between Live and Push-to-Talk reconnects with the new setting.
+    if (this.reconnecting) return;
+    this.reconnecting = true;
+    const prevWs = this.ws;
+    this.ws = null;
+
+    if (prevWs) {
+      prevWs.onopen = null;
+      prevWs.onmessage = null;
+      prevWs.onerror = null;
+      prevWs.onclose = null;
+
+      try {
+        prevWs.close();
+      } catch {
+        // Ignore close errors during mode reconnect.
+      }
+    }
+
+    this.clearDrainTimer();
+    this.audio.stop();
+    const nextOpts: VoiceRealtimeConnectOpts = {
+      ...this.lastConnectOpts,
+      mode,
+      spokenReplies: this.spokenReplies,
+      snapshot: snapshot ?? this.lastConnectOpts.snapshot,
+    };
+
+    void this.connect(nextOpts).finally(() => {
+      this.reconnecting = false;
+    });
   }
 
   setSpokenReplies(enabled: boolean): void {
@@ -722,6 +790,8 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
     }> = [];
 
     for (const call of calls) {
+      if (this.closed) return;
+
       if (call.id && this.cancelledToolIds.has(call.id)) {
         this.cancelledToolIds.delete(call.id);
         continue;
@@ -733,6 +803,7 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
 
       try {
         const result = await this.cb.onToolCall(name, args);
+        if (this.closed) return;
 
         if (call.id && this.cancelledToolIds.has(call.id)) {
           this.cancelledToolIds.delete(call.id);
@@ -915,6 +986,11 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
     this.pttHeld = true;
     this.clearDrainTimer();
     this.audio.clearPlayback();
+
+    if (this.responseInFlight) {
+      this.sendJson({type: 'response.cancel'});
+    }
+
     this.sendJson({type: 'input_audio_buffer.clear'});
     this.syncCaptureEnabled();
     this.cb.onStatus('listening');
@@ -1014,7 +1090,18 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
 
       case 'error': {
         const err = event.error as {message?: string} | undefined;
-        if (err?.message) this.cb.onError(err.message);
+        const msg = err?.message;
+
+        if (msg && /buffer.*small|empty/i.test(msg)) {
+          this.cb.onStatus('listening');
+          break;
+        }
+
+        if (msg) {
+          this.cb.onError(msg);
+          this.disconnect(true);
+        }
+
         break;
       }
     }
@@ -1079,6 +1166,7 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
     }
 
     this.needsFollowupResponse = false;
+    this.responseInFlight = true;
     this.sendJson({type: 'response.create'});
   }
 }

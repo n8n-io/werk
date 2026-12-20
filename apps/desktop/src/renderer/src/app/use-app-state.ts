@@ -1067,14 +1067,18 @@ export function useAppState(callbacks: Callbacks) {
 
   /** Branches the open thread after its first `turns` turns; main opens the new thread. */
   const fork = useCallback(
-    async (turns: number) => {
+    async (turns: number): Promise<boolean> => {
       const threadId = openThread.current;
-      if (!threadId) return;
+      if (!threadId) return false;
 
       try {
         await host.forkThread(threadId, turns);
+
+        return true;
       } catch (err) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
+
+        return false;
       }
     },
     [dispatch],

@@ -406,7 +406,7 @@ test('get_app_state returns capabilities and manage_thread unarchive forwards ar
 
   const unarchiveRes = await executeVoiceTool(
     'manage_thread',
-    {action: 'unarchive', thread: 'Old archived thread'},
+    {action: 'unarchive', thread: 'Billing'},
     bridge,
   );
 
@@ -415,9 +415,43 @@ test('get_app_state returns capabilities and manage_thread unarchive forwards ar
     fn: 'manageThread',
     args: {
       action: 'unarchive',
-      threadId: 'Old archived thread',
+      threadId: 'Billing',
       title: undefined,
     },
+  });
+});
+
+test('manage_thread delete requires exact match and explicit confirmation', async () => {
+  const {bridge, calls} = makeBridge(makeSnapshot());
+
+  const fuzzyRes = await executeVoiceTool(
+    'manage_thread',
+    {action: 'delete', thread: 'Fix auth', confirmed: true},
+    bridge,
+  );
+
+  assert.equal(fuzzyRes.ok, false);
+  assert.equal(calls.length, 0);
+
+  const unconfirmedRes = await executeVoiceTool(
+    'manage_thread',
+    {action: 'delete', thread: 'Fix auth middleware'},
+    bridge,
+  );
+
+  assert.equal(unconfirmedRes.ok, false);
+  assert.equal(calls.length, 0);
+
+  const confirmedRes = await executeVoiceTool(
+    'manage_thread',
+    {action: 'delete', thread: 'Fix auth middleware', confirmed: true},
+    bridge,
+  );
+
+  assert.equal(confirmedRes.ok, true);
+  assert.deepEqual(calls[0], {
+    fn: 'manageThread',
+    args: {action: 'delete', threadId: 't2', title: undefined},
   });
 });
 

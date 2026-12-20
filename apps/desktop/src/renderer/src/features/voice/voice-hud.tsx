@@ -244,7 +244,9 @@ export function VoiceHud({
   const transcript = voice.transcript.trim();
   const assistantReply = voice.assistantText.trim();
   const latestAction = voice.actions[0];
-  const latestFailure = voice.actions.find(a => !a.ok);
+  const latestFailure =
+    latestAction && !latestAction.ok ? latestAction : undefined;
+
   const isWorking = isConnecting || isThinking || Boolean(voice.activeTool);
   const hasFailure = Boolean(latestFailure);
 

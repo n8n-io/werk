@@ -562,6 +562,7 @@ export class OpenAIRealtimeClient {
     )
       return;
     this.needsFollowupResponse = false;
+    this.responseInFlight = true;
     this.send({type: 'response.create'});
   }
 

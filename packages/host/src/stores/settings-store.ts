@@ -2153,6 +2153,13 @@ export class SettingsStore {
       voiceName: this.data.voiceName ?? null,
       voiceSpokenReplies: this.data.voiceSpokenReplies ?? true,
       voiceInputMode: this.data.voiceInputMode ?? 'live',
+      voiceAvailableProviders: (
+        [
+          this.openaiConnection() ? 'openai' : null,
+          this.googleConnection() ? 'google' : null,
+          this.xaiConnection() ? 'xai' : null,
+        ] as const
+      ).filter((p): p is 'openai' | 'google' | 'xai' => p !== null),
       pushSnapshots: this.pushSnapshots,
       messageWhileRunning: this.messageWhileRunning,
       memoryAskFirst: this.memoryAskFirst,

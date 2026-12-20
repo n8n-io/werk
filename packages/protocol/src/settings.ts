@@ -295,6 +295,10 @@ export const SettingsView = z.object({
   voiceSpokenReplies: z.boolean(),
   /** How voice mode listens by default: hands-free ('live') or push-to-talk ('ptt'). */
   voiceInputMode: VoiceInputMode,
+  /** Voice providers that currently have an API key available (from saved credentials or host env vars). */
+  voiceAvailableProviders: z
+    .array(z.enum(['openai', 'google', 'xai']))
+    .optional(),
   /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */
   pushSnapshots: z.boolean(),
   /** What a message sent while the agent is working does. */

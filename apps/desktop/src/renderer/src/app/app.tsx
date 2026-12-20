@@ -1956,6 +1956,7 @@ export function App() {
     spokenReplies: settings?.voiceSpokenReplies,
     inputMode: settings?.voiceInputMode,
     credentials: settings?.credentials,
+    availableProviders: settings?.voiceAvailableProviders,
   });
 
   if (!settings || !workspace || !session)
@@ -3821,7 +3822,15 @@ export function App() {
             };
           }
 
-          await fork(turns);
+          const forked = await fork(turns);
+
+          if (!forked) {
+            return {
+              ok: false,
+              summary: `Could not fork "${thread.title}"`,
+              detail: 'The host failed to fork this thread.',
+            };
+          }
 
           return {ok: true, summary: `Forked "${thread.title}"`};
         }
@@ -4204,13 +4213,28 @@ export function App() {
         }
 
         case 'close_tab': {
+          const isDirtyFileTab = (tabId: string) => {
+            const file = fileTabs.tabs.find(t => t.id === tabId);
+
+            return Boolean(file && !file.pick && unsavedPaths.has(file.path));
+          };
+
           if (tab) {
-            const matched = findBestByName(
-              openItems,
-              tab,
-              i => i.id,
-              i => `${i.title} ${i.kind}`,
-            );
+            const lower = tab.trim().toLowerCase();
+            const matched =
+              openItems.find(i => i.title.trim().toLowerCase() === lower) ??
+              findBestByName(
+                openItems,
+                tab,
+                i => i.id,
+                i => i.title,
+              ) ??
+              findBestByName(
+                openItems,
+                tab,
+                i => i.id,
+                i => `${i.title} ${i.kind}`,
+              );
 
             if (!matched) {
               return {
@@ -4220,13 +4244,35 @@ export function App() {
               };
             }
 
+            const dirty = isDirtyFileTab(matched.id);
             closeStripTab(matched.id);
 
-            return {ok: true, summary: `Closed ${matched.title}`};
+            return dirty
+              ? {
+                  ok: true,
+                  summary: `Opened save prompt for ${matched.title}`,
+                  detail:
+                    'That file has unsaved changes. Choose Save or Discard in the prompt.',
+                }
+              : {ok: true, summary: `Closed ${matched.title}`};
           }
 
           if (view.tab) {
+            const dirty = isDirtyFileTab(view.tab);
+            const activeTitle =
+              openItems.find(i => i.id === view.tab)?.title ?? 'tab';
+
             closeStripTab(view.tab);
+
+            if (dirty) {
+              return {
+                ok: true,
+                summary: `Opened save prompt for ${activeTitle}`,
+                detail:
+                  'That file has unsaved changes. Choose Save or Discard in the prompt.',
+              };
+            }
+
             break;
           }
 
@@ -4372,6 +4418,15 @@ export function App() {
       subagentModelId,
       subagentEffort,
     }) => {
+      if (
+        (subagentModelId !== undefined || subagentEffort !== undefined) &&
+        !openThreadId
+      ) {
+        throw new Error(
+          'Open a thread first to change its subagent model or reasoning effort.',
+        );
+      }
+
       const resolvedModelId = nextModelId ?? session.modelId;
 
       if (nextModelId) {
@@ -4389,15 +4444,6 @@ export function App() {
           : await host.updateModel(resolvedModelId, {effort});
 
         setSettings(updated);
-      }
-
-      if (
-        (subagentModelId !== undefined || subagentEffort !== undefined) &&
-        !openThreadId
-      ) {
-        throw new Error(
-          'Open a thread first to change its subagent model or reasoning effort.',
-        );
       }
 
       if (subagentModelId !== undefined && openThreadId) {
@@ -4421,6 +4467,10 @@ export function App() {
       }
     },
     updateSettings: async ({policy, network, theme}) => {
+      if (network && !openThreadId) {
+        throw new Error('Open a thread to change its network access.');
+      }
+
       if (policy) {
         const updated = openThreadId
           ? await host.settings({
@@ -4433,11 +4483,7 @@ export function App() {
         setSettings(updated);
       }
 
-      if (network) {
-        if (!openThreadId) {
-          throw new Error('Open a thread to change its network access.');
-        }
-
+      if (network && openThreadId) {
         const updated = await host.settings({
           type: 'settings.setThreadAccess',
           threadId: openThreadId,

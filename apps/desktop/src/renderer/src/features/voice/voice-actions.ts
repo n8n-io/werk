@@ -379,9 +379,11 @@ export async function executeVoiceTool(
         target = findThread(snap.threads, threadId, query);
 
         // Fallback to host-wide search if not found in the recent snapshot.
-        if (!target && query && bridge.searchThreads) {
+        const searchTerm = query ?? threadId;
+
+        if (!target && searchTerm && bridge.searchThreads) {
           try {
-            const remote = await bridge.searchThreads(query);
+            const remote = await bridge.searchThreads(searchTerm);
             target = findThread(remote, threadId, query) ?? remote[0];
           } catch {
             // Fall through to helpful error below.
@@ -546,34 +548,69 @@ export async function executeVoiceTool(
       let targetThreadId = snap.activeThreadId ?? undefined;
       let targetTitle = snap.activeThreadTitle ?? 'current thread';
 
-      if (threadRef) {
+      if (action === 'unarchive' && threadRef) {
+        // Always resolve unarchive against archived threads in the host bridge,
+        // never against an active thread that happens to share a similar name.
+        targetThreadId = threadRef;
+        targetTitle = threadRef;
+      } else if (action === 'delete' && threadRef) {
+        const lower = threadRef.toLowerCase();
+        const exactById = snap.threads.find(t => t.id === threadRef);
+        const exactByTitle = snap.threads.filter(
+          t => t.title.trim().toLowerCase() === lower,
+        );
+
+        if (exactById) {
+          targetThreadId = exactById.id;
+          targetTitle = exactById.title;
+        } else if (exactByTitle.length === 1) {
+          targetThreadId = exactByTitle[0]!.id;
+          targetTitle = exactByTitle[0]!.title;
+        } else if (exactByTitle.length > 1) {
+          return {
+            ok: false,
+            summary: `Multiple threads named "${threadRef}"`,
+            detail:
+              'Switch to the exact thread you want to delete first so I do not delete the wrong one.',
+          };
+        } else {
+          const suggestions = suggestNames(
+            snap.threads,
+            threadRef,
+            t => t.title,
+          );
+
+          return {
+            ok: false,
+            summary: `Exact thread not found: ${threadRef}`,
+            detail: suggestions.length
+              ? `To delete a thread, name it exactly or switch to it first. Closest: ${suggestions.join(', ')}`
+              : 'To delete a thread, name it exactly or switch to it first.',
+            data: {suggestions},
+          };
+        }
+      } else if (threadRef) {
         const found = findThread(snap.threads, threadRef, threadRef);
 
         if (!found) {
-          if (action === 'unarchive') {
-            // Archived threads are excluded from the active snapshot; let the host bridge resolve them.
-            targetThreadId = threadRef;
-            targetTitle = threadRef;
-          } else {
-            const suggestions = suggestNames(
-              snap.threads,
-              threadRef,
-              t => t.title,
-            );
+          const suggestions = suggestNames(
+            snap.threads,
+            threadRef,
+            t => t.title,
+          );
 
-            return {
-              ok: false,
-              summary: `Thread not found: ${threadRef}`,
-              detail: suggestions.length
-                ? `Did you mean: ${suggestions.join(', ')}?`
-                : undefined,
-              data: {suggestions},
-            };
-          }
-        } else {
-          targetThreadId = found.id;
-          targetTitle = found.title;
+          return {
+            ok: false,
+            summary: `Thread not found: ${threadRef}`,
+            detail: suggestions.length
+              ? `Did you mean: ${suggestions.join(', ')}?`
+              : undefined,
+            data: {suggestions},
+          };
         }
+
+        targetThreadId = found.id;
+        targetTitle = found.title;
       }
 
       if (action !== 'import' && !targetThreadId) {
@@ -589,6 +626,14 @@ export async function executeVoiceTool(
           ok: false,
           summary: 'Missing new title',
           detail: 'Tell me what you want to rename this thread to.',
+        };
+      }
+
+      if (action === 'delete' && parseBoolArg(rawArgs.confirmed) !== true) {
+        return {
+          ok: false,
+          summary: `Confirm deleting "${targetTitle}"`,
+          detail: `Permanent deletion requires confirmation. Ask the user to confirm deleting "${targetTitle}", then call manage_thread again with confirmed: true.`,
         };
       }
 
