@@ -22,6 +22,27 @@ export function isFollowUrl(value: string): boolean {
   }
 }
 
+/** Keep connection URLs and links into the instance on the same base path. */
+export function n8nInstanceUrl(value: string): string {
+  const base = value
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/mcp-server\/http$/, '');
+
+  if (/^[a-z0-9-]+\.app\.n8n\.cloud(?:\/|$)/i.test(base))
+    return 'https://' + base;
+  const local = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i;
+
+  return local.test(base) ? 'http://' + base : base;
+}
+
+export function n8nMcpSettingsUrl(input: string): string | undefined {
+  const base = n8nInstanceUrl(input);
+  if (!isFollowUrl(base) || /[?#]/.test(base)) return undefined;
+
+  return base + '/settings/mcp';
+}
+
 const webUrl = z
   .string()
   .max(2048)

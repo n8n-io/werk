@@ -16,6 +16,7 @@ import {
   McpConfigFile,
   McpServerConfig,
   McpServerName,
+  n8nInstanceUrl,
 } from '@n8n-werk/protocol';
 import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
 
@@ -190,20 +191,6 @@ export function fileServers(file: McpFile): ResolvedServer[] {
 }
 
 const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
-
-// Normalize at connection time so previously saved instance URLs work too.
-export function n8nInstanceUrl(value: string): string {
-  const base = value
-    .trim()
-    .replace(/\/+$/, '')
-    .replace(/\/mcp-server\/http$/, '');
-
-  if (/^[a-z0-9-]+\.app\.n8n\.cloud(?:\/|$)/i.test(base))
-    return 'https://' + base;
-  const local = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i;
-
-  return local.test(base) ? 'http://' + base : base;
-}
 
 /** Fills `${NAME}` in every value of a config, or lists the names nothing provides. */
 export function expandConfig(

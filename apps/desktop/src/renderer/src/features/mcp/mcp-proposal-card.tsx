@@ -766,6 +766,7 @@ function PendingSignIn({
             values={secrets}
             onChange={setSecrets}
             disabled={busy || starting}
+            instanceUrl={server?.n8nInstanceUrl}
             saved={asks.map(a => a.name).filter(n => !missing.includes(n))}
           />
         )}

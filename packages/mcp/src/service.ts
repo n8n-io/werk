@@ -22,6 +22,7 @@ import {
   mcpSecretRefs,
   McpServerConfig,
   mcpToolName,
+  n8nInstanceUrl,
 } from '@n8n-werk/protocol';
 
 import {
@@ -45,7 +46,6 @@ import {
   expandConfig,
   fileServers,
   globalMcpFile,
-  n8nInstanceUrl,
   hash,
   type McpFile,
   type ResolvedServer,

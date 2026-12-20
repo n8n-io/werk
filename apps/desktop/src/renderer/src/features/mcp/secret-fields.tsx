@@ -1,3 +1,5 @@
+import {n8nMcpSettingsUrl} from '@n8n-werk/protocol';
+
 import {KeyIcon} from '@/components/icons';
 import {Input} from '@/components/ui/input';
 import {cn} from '@/lib/utils';
@@ -11,6 +13,7 @@ export function SecretFields({
   onChange,
   disabled,
   saved = [],
+  instanceUrl,
 }: {
   asks: SecretAsk[];
   values: Record<string, string>;
@@ -18,8 +21,13 @@ export function SecretFields({
   disabled?: boolean;
   /** Secrets already stored: their fields replace the value, and may stay empty to keep it. */
   saved?: string[];
+  instanceUrl?: string;
 }) {
   if (asks.length === 0) return null;
+  const n8nSettings = n8nMcpSettingsUrl(
+    values.N8N_INSTANCE_URL?.trim() || instanceUrl || '',
+  );
+
   const passwords = asks.filter(s => s.kind !== 'url').length;
 
   return (
@@ -51,7 +59,11 @@ export function SecretFields({
                   {s.label && s.help && <span aria-hidden>·</span>}
                   {s.help && (
                     <a
-                      href={s.help}
+                      href={
+                        s.name === 'N8N_MCP_TOKEN'
+                          ? (n8nSettings ?? s.help)
+                          : s.help
+                      }
                       target="_blank"
                       rel="noreferrer"
                       className="shrink-0 underline decoration-dotted underline-offset-2 hover:text-ink"

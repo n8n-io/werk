@@ -5,6 +5,7 @@ import {
   type McpCatalogEntry,
   McpServerConfig,
   mcpSecretRefs,
+  n8nMcpSettingsUrl,
 } from '@n8n-werk/protocol';
 
 import {
@@ -17,6 +18,33 @@ import {
 } from '../src/catalog.ts';
 import {expandConfig} from '../src/config.ts';
 import type {IconFinder} from '../src/icons.ts';
+
+test('n8n token help opens the instance settings only for usable web URLs', () => {
+  assert.equal(
+    n8nMcpSettingsUrl(' localhost:5678/ '),
+    'http://localhost:5678/settings/mcp',
+  );
+
+  assert.equal(
+    n8nMcpSettingsUrl('team.app.n8n.cloud'),
+    'https://team.app.n8n.cloud/settings/mcp',
+  );
+
+  assert.equal(
+    n8nMcpSettingsUrl('https://example.org/n8n/mcp-server/http/'),
+    'https://example.org/n8n/settings/mcp',
+  );
+
+  for (const input of [
+    '',
+    'not a URL',
+    'javascript:alert(1)',
+    'https://user:pass@example.org',
+    'https://example.org/?q=x',
+  ]) {
+    assert.equal(n8nMcpSettingsUrl(input), undefined);
+  }
+});
 
 test('n8n defaults only bare loopback instance URLs to HTTP', () => {
   const entry = new McpCatalogSource().entry('n8n');
