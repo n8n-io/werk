@@ -36,6 +36,43 @@ describe('telemetry scrubbing', () => {
       scrubString('Token ghp_1234567890abcdef1234567890 failed'),
       'Token <redacted> failed',
     );
+
+    assert.equal(
+      scrubString('AWS AKIAIOSFODNN7EXAMPLE failed'),
+      'AWS <redacted> failed',
+    );
+
+    assert.equal(
+      scrubString('Stripe rk_live_1234567890abcdefghijklmn failed'),
+      'Stripe <redacted> failed',
+    );
+
+    assert.equal(
+      scrubString(
+        'JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U expired',
+      ),
+      'JWT <redacted> expired',
+    );
+
+    assert.equal(
+      scrubString('Connect postgres://admin:SuperSecret99@db.corp.local/prod'),
+      'Connect postgres://<redacted>@db.corp.local/prod',
+    );
+
+    assert.equal(
+      scrubString(
+        'Env AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      ),
+      'Env AWS_SECRET_ACCESS_KEY=<redacted>',
+    );
+
+    const pem = [
+      '-----BEGIN RSA PRIVATE KEY-----',
+      'MIIEowIBAAKCAQEA7V5k9zEXAMPLEPRIVATEKEYBODYLINE1234567890abcdef',
+      '-----END RSA PRIVATE KEY-----',
+    ].join('\n');
+
+    assert.equal(scrubString(`Key:\n${pem}\ndone`), 'Key:\n<redacted>\ndone');
   });
 
   it('drops forbidden property keys and scrubs remaining strings', () => {
