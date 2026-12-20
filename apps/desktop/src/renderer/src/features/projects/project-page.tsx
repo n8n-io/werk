@@ -114,7 +114,7 @@ function worktreePlaces(at: WorktreeLocation | null, repo: string) {
       value: 'appdata',
       label: 'App data',
       icon: <HardDriveIcon size={12} />,
-      hint: '~/Library/Application Support/n8n Loop/worktrees/…',
+      hint: '~/Library/Application Support/n8n Werk/worktrees/…',
     },
     {
       value: 'repo',

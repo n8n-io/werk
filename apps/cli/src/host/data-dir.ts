@@ -24,17 +24,31 @@ export function resolveDataDir({
   const given = flag ?? env.WERK_DATA_DIR ?? env.LOOP_DATA_DIR;
   if (given) return resolve(cwd, given);
 
-  if (platform === 'linux')
-    return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'n8n-loop');
+  if (platform === 'linux') {
+    const base = env.XDG_DATA_HOME || join(home, '.local', 'share');
+    const werk = join(base, 'n8n-werk');
+    const loop = join(base, 'n8n-loop');
 
-  if (platform === 'win32')
-    return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'n8n Loop');
+    return !existsSync(werk) && existsSync(loop) ? loop : werk;
+  }
+
+  if (platform === 'win32') {
+    const base = env.APPDATA || join(home, 'AppData', 'Roaming');
+    const werk = join(base, 'n8n Werk');
+    const loop = join(base, 'n8n Loop');
+
+    return !existsSync(werk) && existsSync(loop) ? loop : werk;
+  }
 
   const appData = join(home, 'Library', 'Application Support');
-  const dir = join(appData, 'n8n Loop');
+  const werk = join(appData, 'n8n Werk');
+  const loop = join(appData, 'n8n Loop');
   const legacy = join(appData, 'Rokura');
 
-  return !existsSync(dir) && existsSync(legacy) ? legacy : dir;
+  if (existsSync(werk)) return werk;
+  if (existsSync(loop)) return loop;
+
+  return existsSync(legacy) ? legacy : werk;
 }
 
 interface Session {
