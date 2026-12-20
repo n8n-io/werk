@@ -130,7 +130,7 @@ export function threadWorktreeHost(
       if (input.action === 'create') {
         const g = m.g;
         const branch =
-          input.branch?.trim() || `loop/${randomUUID().slice(0, 8)}`;
+          input.branch?.trim() || `werk/${randomUUID().slice(0, 8)}`;
 
         if (input.existing) {
           const known =

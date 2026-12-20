@@ -164,9 +164,9 @@ export async function serveHostSocket(
 /** Why this client can't use a host speaking `hello`, naming the side to update; null when it can. */
 function mismatch({version, minClient}: Hello): string | null {
   if (HOST_API_VERSION < minClient)
-    return `The host on this data folder needs host API ${minClient} or newer; this loop speaks ${HOST_API_VERSION}. Update loop.`;
+    return `The host on this data folder needs host API ${minClient} or newer; this CLI uses ${HOST_API_VERSION}. Update werk.`;
   if (version < HOST_API_VERSION)
-    return `The host on this data folder speaks host API ${version}; this loop needs ${HOST_API_VERSION}. Update the app (or the loop holding the folder).`;
+    return `The host on this data folder speaks host API ${version}; this CLI needs ${HOST_API_VERSION}. Update the app or CLI using this folder.`;
 
   return null;
 }

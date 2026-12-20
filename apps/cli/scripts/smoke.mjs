@@ -1,8 +1,8 @@
-// Smoke-tests an installed `loop` (scripts/package.mjs) against the verify-werk skill's fake model: --help, one -p
+// Smoke-tests an installed `werk` (scripts/package.mjs) against the verify-werk skill's fake model: --help, one -p
 // run that boots its own host, the Terminal-Bench adapter's invocation on a fresh data folder, a search (the packaged
-// ripgrep), a page check, and a -p run that attaches over host.sock to another `loop` holding the data folder. The fake model is seeded through a host booted from this checkout.
+// ripgrep), a page check, and a -p run that attaches over host.sock to another `werk` holding the data folder. The fake model is seeded through a host booted from this checkout.
 //
-//   node --import tsx --import @n8n-werk/host/raw-loader scripts/smoke.mjs [path/to/loop]
+//   node --import tsx --import @n8n-werk/host/raw-loader scripts/smoke.mjs [path/to/werk]
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {
@@ -25,19 +25,19 @@ const {createFakeModel} = await import(
   ).href
 );
 
-const bin = process.argv[2] ?? 'loop';
-const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-smoke-')));
+const bin = process.argv[2] ?? 'werk';
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'werk-smoke-')));
 const dataDir = join(home, 'data');
 const work = join(home, 'work');
 mkdirSync(work, {recursive: true});
-// Neither host may read the user's home; `loop` gets no `rg` but its own.
+// Neither host may read the user's home; `werk` gets no `rg` but its own.
 process.env.HOME = home;
 
 const env = {
   HOME: home,
   PATH: [dirname(bin), dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
-  LOOP_DATA_DIR: dataDir,
-  LOOP_BROWSER_HEADLESS: '1',
+  WERK_DATA_DIR: dataDir,
+  WERK_BROWSER_HEADLESS: '1',
   DO_NOT_TRACK: '1',
 };
 
@@ -55,8 +55,8 @@ async function script(turns) {
   assert.equal(res.status, 200, await res.text());
 }
 
-/** Runs the installed `loop` in the work folder; resolves to its exit code and output. */
-function loop(args) {
+/** Runs the installed `werk` in the work folder; resolves to its exit code and output. */
+function runCli(args) {
   const child = spawn(bin, args, {cwd: work, env});
   let stdout = '';
   let stderr = '';
@@ -117,20 +117,20 @@ await seeding.client.invoke('updateSettings', {
 await seeding.close();
 
 try {
-  step('werk --help', await loop(['--help']), out =>
+  step('werk --help', await runCli(['--help']), out =>
     assert.match(out, /^Usage: werk/),
   );
 
   await script([{expect: 'say hi', say: 'Hello from the fake model.'}]);
-  step('loop -p boots a host', await loop(['-p', 'say hi']), out =>
+  step('werk -p boots a host', await runCli(['-p', 'say hi']), out =>
     assert.equal(out, 'Hello from the fake model.\n'),
   );
 
   // As packages/core/scripts/tb41/adapter.py runs it: nothing seeded, the model and its endpoint from flags.
   const tb = ['--data-dir', join(home, 'tb-data')];
   step(
-    'Terminal-Bench: loop settings on a fresh data folder',
-    await loop([
+    'Terminal-Bench: werk settings on a fresh data folder',
+    await runCli([
       'settings',
       'set',
       'featureFlags',
@@ -142,8 +142,8 @@ try {
   // With no small model, background jobs (the title) ask the run's model too.
   await script(Array.from({length: 4}, () => ({say: 'Solved.'})));
   step(
-    'Terminal-Bench: loop -p --model <provider>/<model> --base-url',
-    await loop([
+    'Terminal-Bench: werk -p --model <provider>/<model> --base-url',
+    await runCli([
       '-p',
       'solve the task',
       '--model',
@@ -183,7 +183,7 @@ try {
 
   step(
     'search runs the packaged ripgrep',
-    await loop(['-p', 'find the needle']),
+    await runCli(['-p', 'find the needle']),
     out => assert.equal(out, 'Found it.\n'),
   );
 
@@ -197,7 +197,7 @@ try {
     {say: 'Shown.'},
   ]);
 
-  const page = await loop(['-p', 'show a page', '--output', 'stream-json']);
+  const page = await runCli(['-p', 'show a page', '--output', 'stream-json']);
   const [shown] = finished(page.stdout);
 
   if (shown?.output?.includes('playwright-core install chromium'))
@@ -207,7 +207,7 @@ try {
       assert.equal(shown?.ok, true, shown?.output),
     );
 
-  // One `loop` holds the data folder through a slow command; a second attaches to it.
+  // One `werk` holds the data folder through a slow command; a second attaches to it.
   await script([
     {
       expect: 'hold the folder',
@@ -222,7 +222,7 @@ try {
     {say: 'Held.'},
   ]);
 
-  const holding = loop(['-p', 'hold the folder']);
+  const holding = runCli(['-p', 'hold the folder']);
 
   for (;;) {
     const state = await (await fetch(`${fakeUrl}/__fake/state`)).json();
@@ -230,11 +230,13 @@ try {
     await new Promise(resolve => setTimeout(resolve, 200));
   }
 
-  step('loop -p attaches over host.sock', await loop(['-p', 'attached']), out =>
-    assert.equal(out, 'Attached.\n'),
+  step(
+    'werk -p attaches over host.sock',
+    await runCli(['-p', 'attached']),
+    out => assert.equal(out, 'Attached.\n'),
   );
 
-  step('the holding loop finishes its own run', await holding, out =>
+  step('the holding werk finishes its own run', await holding, out =>
     assert.equal(out, 'Held.\n'),
   );
 } finally {

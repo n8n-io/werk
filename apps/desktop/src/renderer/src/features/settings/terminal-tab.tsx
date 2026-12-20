@@ -583,7 +583,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
                   setStartupCommand(next);
                   updateShellConfig({startupCommand: next});
                 }}
-                placeholder="source ~/.config/loop.zsh"
+                placeholder="source ~/.config/werk.zsh"
                 className="w-60 font-mono text-xs"
               />
             </SettingsRow>

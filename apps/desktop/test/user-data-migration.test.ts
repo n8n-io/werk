@@ -140,6 +140,25 @@ test('when both real n8n Werk and real n8n Loop dirs exist, neither is clobbered
   }
 });
 
+test('a saved CLI session alone qualifies for migration past a Werk cache', () => {
+  const appData = tempDir('werk-mig-cli-');
+
+  try {
+    const legacy = join(appData, 'n8n Loop');
+    mkdirSync(legacy);
+    mkdirSync(join(appData, 'n8n Werk', 'Cache'), {recursive: true});
+    writeFileSync(join(legacy, 'cli-session.json'), '{}');
+    const result = resolveAndMigrateUserData(appData);
+    assert.equal(result.migratedFrom, legacy);
+    assert.equal(
+      readFileSync(join(result.dir, 'cli-session.json'), 'utf8'),
+      '{}',
+    );
+  } finally {
+    rmSync(appData, {recursive: true, force: true});
+  }
+});
+
 test('stub n8n Werk dir (e.g. Crashpad only) is displaced so populated n8n Loop migrates', () => {
   const appData = tempDir('werk-mig-stub-');
 

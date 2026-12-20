@@ -11,6 +11,8 @@ import {
 } from 'node:fs';
 import {dirname, join} from 'node:path';
 
+import {APP_STATE_MARKERS} from '@n8n-werk/protocol/constants';
+
 export interface UserDataResolution {
   dir: string;
   /** Old folder that still exists as a real directory next to `dir` (not a symlink). */
@@ -20,20 +22,6 @@ export interface UserDataResolution {
 }
 
 const WORKTREE_REPAIR_MARKER = '.worktree-repair-pending';
-
-const APP_STATE_MARKERS = [
-  'workspace.json',
-  'database',
-  'database.sqlite',
-  'settings.json',
-  'auth.json',
-  'account-session.json',
-  'threads',
-  'worktrees',
-  'memory',
-  'skills',
-  'bots',
-] as const;
 
 function isRealDir(p: string): boolean {
   try {

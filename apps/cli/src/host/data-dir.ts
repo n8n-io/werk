@@ -1,16 +1,8 @@
 import {existsSync, lstatSync, readFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {join, resolve} from 'node:path';
 
-const APP_STATE_MARKERS = [
-  'workspace.json',
-  'database',
-  'database.sqlite',
-  'settings.json',
-  'auth.json',
-  'account-session.json',
-  'cli-session.json',
-  'threads',
-  'worktrees',
-] as const;
+import {APP_STATE_MARKERS} from '@n8n-werk/protocol/constants';
 
 function hasAppState(dir: string): boolean {
   try {
@@ -38,14 +30,9 @@ function pickDataDir(werk: string, ...fallbacks: string[]): string {
   return werk;
 }
 
-import {homedir} from 'node:os';
-import {join, resolve} from 'node:path';
-
 /**
- * The data folder `loop` uses: `--data-dir` (relative to `cwd`), else `LOOP_DATA_DIR`, else the desktop app's, so both
- * share threads, settings and accounts. The app's is Electron's userData: `~/Library/Application Support/n8n Loop` on
- * macOS (`Rokura` when that older folder couldn't be moved), `%APPDATA%\\n8n Loop` on Windows; on Linux
- * `$XDG_DATA_HOME/n8n-loop`. The dev build's `n8n Loop Dev` only by flag or env.
+ * The CLI shares the desktop profile. An explicit --data-dir or WERK_DATA_DIR
+ * (legacy LOOP_DATA_DIR) overrides the platform's default location.
  */
 export function resolveDataDir({
   flag,
@@ -107,10 +94,10 @@ const usable = (s: Session | undefined) =>
     : undefined;
 
 /**
- * The account the data folder is signed in to, if `loop` can read it. The app's `account-session.json` keeps the
+ * The account the data folder is signed in to, if `werk` can read it. The app's `account-session.json` keeps the
  * session encrypted with Electron's `safeStorage` (the OS keychain), which only the app can open; only its `plain`
  * copy (saved where safeStorage isn't available) is read, and only once its first sync is done, as the app does.
- * Otherwise `cli-session.json` (`{serverUrl, token}`), which `loop login` writes.
+ * Otherwise `cli-session.json` (`{serverUrl, token}`), which `werk login` writes.
  */
 export function signedInAccount(
   dataDir: string,

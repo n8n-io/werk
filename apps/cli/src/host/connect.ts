@@ -108,7 +108,7 @@ export async function connectHost({
   notify,
 }: ConnectOptions = {}): Promise<HostConnection> {
   if (ephemeral) {
-    const scratch = await mkdtemp(join(tmpdir(), 'loop-task-'));
+    const scratch = await mkdtemp(join(tmpdir(), 'werk-task-'));
     let run: RunMcp | undefined;
 
     const cleanup = async () => {
@@ -184,7 +184,7 @@ export async function connectHost({
 
       if (Date.now() >= until)
         throw new Error(
-          `n8n Werk (process ${lock.heldBy}) is using ${dataDir} but doesn't answer on host.sock. Update the app, or quit it and run loop again.`,
+          `n8n Werk (process ${lock.heldBy}) is using ${dataDir} but doesn't answer on host.sock. Update the app, or quit it and run werk again.`,
         );
     }
 
@@ -230,7 +230,7 @@ export function cliEdge(
         ...account,
         onUnauthorized: () =>
           process.stderr.write(
-            'loop: the account server refused the saved session. Sign in again.\n',
+            'werk: the account server refused the saved session. Sign in again.\n',
           ),
       },
     }),
@@ -288,7 +288,7 @@ async function boot(
   if (process.platform === 'linux' && !toldNoIsolation) {
     toldNoIsolation = true;
     process.stderr.write(
-      'loop: on Linux, commands run without OS isolation.\n',
+      'werk: on Linux, commands run without OS isolation.\n',
     );
   }
 

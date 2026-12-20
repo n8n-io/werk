@@ -1,4 +1,4 @@
-# Headless Loop for CI (local prototype)
+# Headless n8n Werk for CI (local prototype)
 
 Distribute one **private** GHCR filesystem image per successful `main` revision: `ghcr.io/n8n-io/loop-headless:sha-<40-character-git-sha>`. Start with Linux amd64, glibc and Node 24.21.0. The consumer provides Node and its checkout tools. Extract `/opt/loop` intact, including pnpm symlinks. This scratch image is not a runnable service.
 
@@ -6,7 +6,7 @@ The desktop release ships installers. The cloud Dockerfile builds a web client a
 
 ## Try it locally
 
-From the Loop root with Docker:
+From the n8n Werk root with Docker:
 
 ```sh
 docker build --platform linux/amd64 -f apps/server/Dockerfile.headless \
@@ -22,7 +22,7 @@ Before bumping the pin, run the consumer's `loop-experiment.e2e.test.mjs` with `
 
 ## Proposed rollout (not enabled)
 
-1. On trusted `main` pushes only, after existing CI passes, build from a clean checkout of `github.sha`, smoke-test and push **that same image**. Use only `contents: read` and `packages: write` on the producer job, signing in to `ghcr.io` with `github.actor` and `GITHUB_TOKEN` via stdin. Link to `n8n-io/loop` via the source label. Keep visibility private; verify organization creation policy and inherited access. Never overwrite a published SHA tag on rerun: serialize per SHA, verify the existing revision and reuse its digest. Keep pinned digests available.
+1. On trusted `main` pushes only, after existing CI passes, build from a clean checkout of `github.sha`, smoke-test and push **that same image**. Use only `contents: read` and `packages: write` on the producer job, signing in to `ghcr.io` with `github.actor` and `GITHUB_TOKEN` via stdin. Link to `n8n-io/werk` via the source label. Keep visibility private; verify organization creation policy and inherited access. Never overwrite a published SHA tag on rerun: serialize per SHA, verify the existing revision and reuse its digest. Keep pinned digests available.
 2. In the package settings, under **Manage Actions access**, grant **Read** separately to `n8n-io/runner-images` and `n8n-io/cat-bot`. These are repository grants, not workflow allowlists. Check which workflows and runner pools could expose the package before granting access. No PAT, GitHub App key or cross-repo source permission. Test pulls from both repositories and denial elsewhere before rollout.
 3. Each trusted fetch job requests `packages: read` and uses its own `GITHUB_TOKEN` (add `contents: read` for its own checkout if needed). Use temporary Docker credentials, pull by digest, verify the revision label and platform, then extract with `docker create` and `docker cp` as in the smoke test. Don't pass credentials to the agent or bake them into BMI. Confirm how Blacksmith accepts the payload or ephemeral secret before enabling remote builds.
 4. BMI can prewarm an independently selected published revision and record SHA, digest, platform and Node version without reading cat-bot's lock. Only cache on runners restricted to authorized workloads. cat-bot owns the exact SHA and digest (tags are mutable). On mismatch or absence, fetch the pinned artifact into a fresh directory; fail if unavailable, never substitute latest. Prove the cold path first. The current source-cache marker and installer need consumer-side changes.

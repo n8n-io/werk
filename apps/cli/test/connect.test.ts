@@ -98,6 +98,20 @@ test('the data folder: flag, then LOOP_DATA_DIR, then the app’s', () => {
   );
 });
 
+test('a saved terminal command survives an empty Werk profile', () => {
+  const home = tempDir();
+  const base = join(home, '.local', 'share');
+  const legacy = join(base, 'n8n-loop');
+  mkdirSync(legacy, {recursive: true});
+  mkdirSync(join(base, 'n8n-werk'));
+  writeFileSync(
+    join(legacy, 'terminal-config.json'),
+    JSON.stringify({startupCommand: 'source ~/.config/loop.zsh'}),
+  );
+
+  assert.equal(resolveDataDir({env, platform: 'linux', home}), legacy);
+});
+
 test('the account: the app’s plain session once synced, else the one loop login saves', () => {
   const dir = tempDir();
   assert.equal(signedInAccount(dir), undefined);
@@ -197,7 +211,7 @@ test('attaching to a host of another version says which side to update', async (
 
   for (const [hello, side] of [
     [{version: 1, minClient: 1}, /Update the app/],
-    [{version: 99, minClient: 99}, /Update loop/],
+    [{version: 99, minClient: 99}, /Update werk/],
   ] as const) {
     const server = createServer(socket =>
       socket.write(

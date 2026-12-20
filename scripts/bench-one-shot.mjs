@@ -233,7 +233,7 @@ async function trial({
     const end = performance.now();
     assert.equal(code, 0, stderr || JSON.stringify(result));
     assert.doesNotMatch(stderr, /blocked fetch:/);
-    assert.ok(!readdirSync(root).some(name => name.startsWith('loop-task-')));
+    assert.ok(!readdirSync(root).some(name => /^(werk|loop)-task-/.test(name)));
     const {requests} = await (await fetch(`${url}/__fake/requests`)).json();
     const calls = turns.length;
     assert.equal(requests.length, calls);

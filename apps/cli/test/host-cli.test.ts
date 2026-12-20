@@ -528,6 +528,32 @@ async function ephemeral(prompt: string, usage: string, ...args: string[]) {
   return {result: JSON.parse(stdout.text), rows};
 }
 
+test('werk reuses a saved loop --base-url connection and its model', async () => {
+  const host = await connectHost({ephemeral: true, env, loadCatalog: false});
+
+  try {
+    const saved = await host.client.invoke('addCredential', {
+      name: `loop --base-url ${fakeUrl}`,
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: fakeUrl,
+      apiKey: 'test',
+    });
+
+    const options = {model: 'custom/fake-main', baseUrl: fakeUrl, env};
+    const id = await modelForRun(host.client, options);
+    assert.equal(await modelForRun(host.client, options), id);
+    const settings = await host.client.invoke('getSettings');
+    assert.equal(settings.credentials.length, 1);
+    assert.equal(settings.credentials[0]?.id, saved.credentials[0]?.id);
+    assert.equal(settings.credentials[0]?.name, `loop --base-url ${fakeUrl}`);
+    assert.equal(settings.models.length, 1);
+    assert.equal(settings.models[0]?.credentialId, saved.credentials[0]?.id);
+  } finally {
+    await host.close();
+  }
+});
+
 test('ephemeral Bifrost models share one connection without changing the parent or child default', async () => {
   const opus = 'bifrost/anthropic/claude-opus-5-5';
   const astra = 'bifrost/openai/gpt-6.3-astra';
@@ -897,7 +923,7 @@ test('local one-shot uses bundled Bifrost rates, keeps cached prices and looks u
   assert.equal(attempts, 1);
 });
 
-test('loop -p on a fresh --data-dir runs --model <provider>/<model> at --base-url, as Terminal-Bench calls it', async () => {
+test('werk -p on a fresh --data-dir runs --model <provider>/<model> at --base-url, as Terminal-Bench calls it', async () => {
   const fresh = realpathSync(mkdtempSync(join(tmpdir(), 'loop-cli-tb-')));
   // Sessions the old harness left: pointed to once.
   mkdirSync(join(home, '.n8n-loop', 'cli', 'sessions'), {recursive: true});
@@ -971,6 +997,11 @@ test('loop -p on a fresh --data-dir runs --model <provider>/<model> at --base-ur
   try {
     const settings = await again.client.invoke('getSettings');
     assert.equal(settings.credentials.length, 1);
+    assert.equal(
+      settings.credentials[0]?.name,
+      `werk --base-url ${fakeUrl}/v1`,
+    );
+
     assert.deepEqual(
       settings.models.map(m => m.modelId),
       ['fake-main'],

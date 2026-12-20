@@ -4,7 +4,7 @@ import type {SettingsView} from '@n8n-werk/protocol';
 import type {CliOptions} from '../args.ts';
 
 /**
- * The model a run starts on: `--model` (else `LOOP_MODEL`), by name or id as the host knows it. A
+ * The model a run starts on: `--model` (else `WERK_MODEL` or legacy `LOOP_MODEL`), by name or id as the host knows it. A
  * `<provider>/<model>` it doesn't know yet is added as the app's Settings page adds one, so a fresh `--data-dir` runs
  * with nothing but flags and the environment (Terminal-Bench): from the catalog, keyed by the provider's environment
  * variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`…), as the app reads it. With `--base-url`, through a connection to
@@ -49,8 +49,11 @@ export async function modelForRun(
   let credentialId: string | undefined;
 
   if (baseUrl) {
-    const name = `loop --base-url ${baseUrl}`;
-    credentialId = settings.credentials.find(c => c.name === name)?.id;
+    const name = `werk --base-url ${baseUrl}`;
+    const legacyName = `loop --base-url ${baseUrl}`;
+    credentialId =
+      settings.credentials.find(c => c.name === name)?.id ??
+      settings.credentials.find(c => c.name === legacyName)?.id;
 
     if (!credentialId) {
       settings = await client.invoke('addCredential', {
