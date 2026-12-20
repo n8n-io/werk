@@ -45,10 +45,21 @@ try {
     stdio: ['ignore', 'ignore', 'inherit'],
   });
 
-  const modules = join(
-    cwd,
-    'squashfs-root/resources/app.asar.unpacked/node_modules',
-  );
+  const root = join(cwd, 'squashfs-root');
+  const entry = readFileSync(join(root, 'n8n-loop.desktop'), 'utf8');
+  assert.match(entry, /^Icon=n8n-loop$/m);
+
+  // Both the AppImage thumbnail and the desktop launcher use the Mac app artwork.
+  const icon = readFileSync(join(desktop, 'resources/icon.png'));
+
+  for (const name of ['.DirIcon', 'n8n-loop.png']) {
+    assert.ok(
+      readFileSync(join(root, name)).equals(icon),
+      name + ' differs from resources/icon.png',
+    );
+  }
+
+  const modules = join(root, 'resources/app.asar.unpacked/node_modules');
 
   const pg = join(modules, '@embedded-postgres/linux-x64');
   assert.match(
