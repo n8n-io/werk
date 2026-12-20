@@ -1,4 +1,4 @@
-// Single-command release for n8n Loop: releases cloud server + web and macOS desktop (with the CLI's tarball among its
+// Single-command release for n8n Werk: releases cloud server + web and macOS desktop (with the CLI's tarball among its
 // release assets) in parallel with the same version.
 // Version is resolved once from apps/desktop/package.json (patch by default, or minor / major / x.y.z).
 //
@@ -157,7 +157,7 @@ if (runMac) {
 }
 
 console.log(
-  `n8n Loop release ${previousVersion} -> ${version} ` +
+  `n8n Werk release ${previousVersion} -> ${version} ` +
     `(${[runCloud && 'cloud', runMac && 'mac'].filter(Boolean).join(' + ')})`,
 );
 

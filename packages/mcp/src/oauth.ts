@@ -10,11 +10,11 @@ import type {
   OAuthDiscoveryState,
   OAuthTokens,
 } from '@modelcontextprotocol/client';
-import {writeFileAtomic} from '@n8n-loop/core';
+import {writeFileAtomic} from '@n8n-werk/core';
 import {
   DESKTOP_OAUTH_REDIRECT_URI,
   MCP_CLIENT_METADATA,
-} from '@n8n-loop/protocol/constants';
+} from '@n8n-werk/protocol/constants';
 
 import {hash, loopHome} from './config.ts';
 import {oauthCallbackPage} from './oauth-page.ts';
@@ -173,7 +173,7 @@ export class OAuthProvider implements OAuthClientProvider {
 
   get clientMetadata(): OAuthClientMetadata {
     return {
-      client_name: 'n8n Loop',
+      client_name: 'n8n Werk',
       redirect_uris: [this.redirect],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],

@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 
-export const releasesRepo = 'n8n-io/loop-releases';
+export const releasesRepo = 'n8n-io/werk-releases';
 
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 

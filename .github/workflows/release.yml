@@ -1,7 +1,7 @@
 name: Release
 
 # Manually trigger a patch release of the cloud server (GCP Cloud Run) and signed/notarized
-# macOS desktop app + CLI tarball (published to n8n-io/loop-releases), then commit the
+# macOS desktop app + CLI tarball (published to n8n-io/werk-releases), then commit the
 # version bump back to main.
 on:
   workflow_dispatch:

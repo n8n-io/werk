@@ -53,7 +53,7 @@ function prepare(t, target, env = {}) {
     join(cwd, 'gh'),
     `#!/bin/sh
 case "$2" in
-  repos/n8n-io/loop-releases) echo "$PUSH" ;;
+  repos/n8n-io/werk-releases) echo "$PUSH" ;;
   */releases?*) echo "$RELEASES"; exit "$STATUS" ;;
   */tags?*) echo "$TAGS" ;;
   *) exit 2 ;;
