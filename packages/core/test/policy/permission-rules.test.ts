@@ -54,6 +54,14 @@ test('deny wins over allow, anywhere in a chain', () => {
 
   assert.equal(checkRules(rules, exec('git commit -m x')), 'allow');
   assert.equal(checkRules(rules, exec('ls && git push origin')), 'deny');
+  assert.equal(checkRules(rules, exec("git 'push' origin main")), 'deny');
+  assert.equal(
+    checkRules(
+      [{decision: 'deny', match: {kind: 'exec', command: 'rm *'}}],
+      exec('"rm" -rf build'),
+    ),
+    'deny',
+  );
 });
 
 test('write rules match paths by glob', () => {
