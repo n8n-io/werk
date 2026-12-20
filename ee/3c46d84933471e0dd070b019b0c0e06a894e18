@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/components/ui/tooltip.tsx
+  h_23d60aac2fe72e 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ee3c46d84933471e0dd070b019b0c0e06a894e18",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}
