@@ -1,4 +1,4 @@
-// Unit tests for loopctl's pure helpers: argument parsing, accessibility lookups, key parsing, script format.
+// Unit tests for werkctl's pure helpers: argument parsing, accessibility lookups, key parsing, script format.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 

@@ -2,7 +2,7 @@ import {
   followSubject,
   type McpProposalRequest,
   type PendingAction,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   Bell,
   BellOff,
@@ -147,12 +147,12 @@ export function FollowCard({
 
   const count = reads.length;
   let note = count
-    ? 'Loop checks for updates when reconnecting. It never replies for you.'
-    : 'Push and available replay only. Loop never replies for you.';
+    ? 'Werk checks for updates when reconnecting. It never replies for you.'
+    : 'Push and available replay only. Werk never replies for you.';
 
   if (notices?.some(n => n.snapshot?.onMissingDetail))
     note =
-      'Loop checks for updates on reconnect and looks up missing details when alerts arrive. It never replies for you.';
+      'Werk checks for updates on reconnect and looks up missing details when alerts arrive. It never replies for you.';
 
   return (
     <Decision

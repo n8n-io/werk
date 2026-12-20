@@ -5,19 +5,19 @@ Use `snapshot --interactive` to find the terminal button. Check that the termina
 input has focus before you enter a command.
 
 ```sh
-pnpm loopctl click button '/^Open a terminal/' --task my-change
-pnpm loopctl wait-settle --task my-change
-pnpm loopctl snapshot --interactive --task my-change
-pnpm loopctl insert 'git status -sb' --task my-change
-pnpm loopctl press Enter --task my-change
-pnpm loopctl screenshot shell --task my-change
-pnpm loopctl click button Settings --task my-change
-pnpm loopctl click button Terminal --task my-change
-pnpm loopctl screenshot automatic --task my-change
-pnpm loopctl click combobox 'Terminal theme' --task my-change
-pnpm loopctl insert Mocha --task my-change
-pnpm loopctl press Enter --task my-change
-pnpm loopctl reload --task my-change
+pnpm werkctl click button '/^Open a terminal/' --task my-change
+pnpm werkctl wait-settle --task my-change
+pnpm werkctl snapshot --interactive --task my-change
+pnpm werkctl insert 'git status -sb' --task my-change
+pnpm werkctl press Enter --task my-change
+pnpm werkctl screenshot shell --task my-change
+pnpm werkctl click button Settings --task my-change
+pnpm werkctl click button Terminal --task my-change
+pnpm werkctl screenshot automatic --task my-change
+pnpm werkctl click combobox 'Terminal theme' --task my-change
+pnpm werkctl insert Mocha --task my-change
+pnpm werkctl press Enter --task my-change
+pnpm werkctl reload --task my-change
 ```
 
 Check that the selected palette persists after reload. Use Reset in the test profile.
@@ -27,9 +27,9 @@ there and the prompt uses the original colors. Reset also clears shell settings.
 To check the Loop colors, set **Terminal theme** to **Automatic**. Then turn off sync.
 
 ```sh
-pnpm loopctl click button '/^Sync with terminal /' --task my-change
-pnpm loopctl click menuitemradio '/^None /' --task my-change
-pnpm loopctl screenshot loop-colors --task my-change
+pnpm werkctl click button '/^Sync with terminal /' --task my-change
+pnpm werkctl click menuitemradio '/^None /' --task my-change
+pnpm werkctl screenshot loop-colors --task my-change
 ```
 
 Check that you can read the preview and the text in the open tab. The background,

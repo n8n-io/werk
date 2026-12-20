@@ -18,7 +18,7 @@ This plan adapts poteto's pstack (`create-verification-skill`, `maintain-verific
 
 1. **Intake.** Restate the goal, the smallest change that meets it, a done check that can pass or fail, and the proof that will be shown.
 2. **Options.** UI work gets 2–3 previews (`.agents/skills/preview`) to choose from on an ask_user card. Other forks get settled by running a prototype, not by asking.
-3. **Isolate.** A worktree per task (`loop_worktree`), with its own app instance, port and data folder.
+3. **Isolate.** A worktree per task (`werk_worktree`), with its own app instance, port and data folder.
 4. **Repro (bugs).** Drive the bug in the app with `loopctl`, then write it down as a failing test or journey.
 5. **Build in verifiable units.** Each unit ends with its own check before the next one starts.
 6. **Verify ladder.** Affected tests, then `pnpm check`, then the feature-map journeys for each touched feature, run live with evidence. Use `blast-radius` for small diffs that touch shared code.

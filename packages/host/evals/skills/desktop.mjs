@@ -85,6 +85,7 @@ function instance(checkout, label, sha) {
     LOOPCTL_STATE_ROOT: join(temp, 'profiles'),
   };
 
+  delete env.N8N_WERK_LOCAL_PG_URL;
   delete env.N8N_LOOP_LOCAL_PG_URL;
 
   const ctl = (...args) => {
@@ -95,7 +96,7 @@ function instance(checkout, label, sha) {
     const child = spawnSync(
       process.execPath,
       [
-        join(root, '.agents/skills/verify-loop/loopctl.mjs'),
+        join(root, '.agents/skills/verify-werk/werkctl.mjs'),
         ...args,
         '--task',
         task,
@@ -302,7 +303,7 @@ function guidance(checkout) {
       '--input-type=module',
       '-e',
       `
-    import {skillsForSession} from '@n8n-loop/core';
+    import {skillsForSession} from '@n8n-werk/core';
     import {SkillStore} from './src/stores/skill-store.ts';
     const s=await skillsForSession([],null,undefined,{store:new SkillStore(process.argv[1]),threadId:'eval'});
     console.log(s.sections.find(x=>x.slot==='skills').body);`,

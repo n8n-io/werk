@@ -81,7 +81,7 @@ function DeviceSetting({
           {
             value: 'always',
             label: 'Always',
-            description: 'Keep this on in Loop.',
+            description: 'Keep this on in Werk.',
             icon: <CheckIcon size={12} />,
           },
         ]}
@@ -121,7 +121,7 @@ export function AccessibilityTab({blurb}: {blurb: string}): ReactElement {
             descriptionId={wordsId}
             description={
               reduced && words === 'playful'
-                ? 'Loop shows “Thinking…” while reduced motion is on.'
+                ? 'Werk shows “Thinking…” while reduced motion is on.'
                 : selected.description
             }
           >

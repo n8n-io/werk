@@ -2,11 +2,11 @@ import {type ChildProcess, spawn} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 
-import type {Handlers} from '@n8n-loop/host';
+import type {Handlers} from '@n8n-werk/host';
 import {
   KeepAwakeMode,
   type KeepAwakeState,
-} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/protocol/host-api/ipc';
 import {powerSaveBlocker} from 'electron';
 
 type KeepAwakeHandlers = Pick<Handlers, 'keepAwake' | 'setKeepAwake'>;

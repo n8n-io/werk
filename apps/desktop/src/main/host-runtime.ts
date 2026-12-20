@@ -1,6 +1,6 @@
 import {join} from 'node:path';
 
-import type {createHost} from '@n8n-loop/host';
+import type {createHost} from '@n8n-werk/host';
 import {
   bootHost,
   type Handlers,
@@ -9,8 +9,8 @@ import {
   type HostSocket,
   type Place,
   serveHostSocket,
-} from '@n8n-loop/host/desktop';
-import {invokes, type InvokeName} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/host/desktop';
+import {invokes, type InvokeName} from '@n8n-werk/protocol/host-api/ipc';
 import type {WebContents} from 'electron';
 
 import {MAIN_CALLS} from '../shared/main-calls';

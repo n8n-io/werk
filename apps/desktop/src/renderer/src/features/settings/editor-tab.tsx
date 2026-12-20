@@ -1,5 +1,5 @@
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   CommandIcon,
   CornerDownLeftIcon,
@@ -55,8 +55,8 @@ const options = [
 
 const linkOptions = [
   {value: 'system', label: 'System browser'},
-  {value: 'tab', label: 'Loop - new tab'},
-  {value: 'side', label: 'Loop - side by side'},
+  {value: 'tab', label: 'Werk - new tab'},
+  {value: 'side', label: 'Werk - side by side'},
 ];
 
 const sendKeyOptions = () => {

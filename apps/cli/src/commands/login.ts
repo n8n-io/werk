@@ -11,8 +11,8 @@ import {createServer} from 'node:http';
 import {hostname} from 'node:os';
 import {join} from 'node:path';
 
-import {oauthCallbackPage} from '@n8n-loop/host';
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {oauthCallbackPage} from '@n8n-werk/host';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 
 /** The account server the app signs in to by default (its `DEFAULT_SERVER_URL`). */
 const DEFAULT_SERVER_URL = 'https://n8n-loop-804240560056.europe-west1.run.app';
@@ -153,6 +153,7 @@ export async function login(
 ): Promise<number> {
   const base = normalizeServerUrl(
     server ??
+      env.N8N_WERK_ACCOUNT_SERVER ??
       env.N8N_LOOP_ACCOUNT_SERVER ??
       readSession(dataDir)?.serverUrl ??
       DEFAULT_SERVER_URL,

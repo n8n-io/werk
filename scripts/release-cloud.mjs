@@ -51,6 +51,7 @@ for (let i = 0; i < args.length; i++) {
 
 const TARGET = (
   targetArg ||
+  process.env.N8N_WERK_CLOUD_TARGET ||
   process.env.N8N_LOOP_CLOUD_TARGET ||
   'cloud-run'
 ).toLowerCase();
@@ -63,27 +64,64 @@ if (TARGET !== 'gke' && TARGET !== 'cloud-run') {
 const isCloudRun = TARGET === 'cloud-run';
 
 const GCP_PROJECT =
+  process.env.N8N_WERK_GCP_PROJECT ||
   process.env.N8N_LOOP_GCP_PROJECT ||
   (isCloudRun ? 'loop-515720' : 'n8n-model-training');
 
-const GCP_REGION = process.env.N8N_LOOP_GCP_REGION || 'europe-west1';
-const AR_REPO = process.env.N8N_LOOP_AR_REPO || 'n8n-loop';
+const GCP_REGION =
+  process.env.N8N_WERK_GCP_REGION ||
+  process.env.N8N_LOOP_GCP_REGION ||
+  'europe-west1';
+
+const AR_REPO =
+  process.env.N8N_WERK_AR_REPO || process.env.N8N_LOOP_AR_REPO || 'n8n-loop';
+
 const IMAGE_NAME = `${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/${AR_REPO}/server`;
 
-const CLOUD_RUN_SERVICE = process.env.N8N_LOOP_CLOUD_RUN_SERVICE || 'n8n-loop';
-const GKE_CLUSTER = process.env.N8N_LOOP_GKE_CLUSTER || 'research-cluster';
-const GKE_ZONE = process.env.N8N_LOOP_GKE_ZONE || 'europe-north1-a';
-const K8S_NAMESPACE = process.env.N8N_LOOP_K8S_NAMESPACE || 'n8n-loop';
-const K8S_DEPLOYMENT = process.env.N8N_LOOP_K8S_DEPLOYMENT || 'n8n-loop-server';
-const K8S_CONTAINER = process.env.N8N_LOOP_K8S_CONTAINER || 'server';
+const CLOUD_RUN_SERVICE =
+  process.env.N8N_WERK_CLOUD_RUN_SERVICE ||
+  process.env.N8N_LOOP_CLOUD_RUN_SERVICE ||
+  'n8n-loop';
+
+const GKE_CLUSTER =
+  process.env.N8N_WERK_GKE_CLUSTER ||
+  process.env.N8N_LOOP_GKE_CLUSTER ||
+  'research-cluster';
+
+const GKE_ZONE =
+  process.env.N8N_WERK_GKE_ZONE ||
+  process.env.N8N_LOOP_GKE_ZONE ||
+  'europe-north1-a';
+
+const K8S_NAMESPACE =
+  process.env.N8N_WERK_K8S_NAMESPACE ||
+  process.env.N8N_LOOP_K8S_NAMESPACE ||
+  'n8n-loop';
+
+const K8S_DEPLOYMENT =
+  process.env.N8N_WERK_K8S_DEPLOYMENT ||
+  process.env.N8N_LOOP_K8S_DEPLOYMENT ||
+  'n8n-loop-server';
+
+const K8S_CONTAINER =
+  process.env.N8N_WERK_K8S_CONTAINER ||
+  process.env.N8N_LOOP_K8S_CONTAINER ||
+  'server';
 
 const DEFAULT_HEALTH_URL = isCloudRun
   ? 'https://n8n-loop-804240560056.europe-west1.run.app/api/health'
   : 'https://loop-34-49-224-49.sslip.io/healthz';
 
-const HEALTH_URL = process.env.N8N_LOOP_HEALTH_URL || DEFAULT_HEALTH_URL;
+const HEALTH_URL =
+  process.env.N8N_WERK_HEALTH_URL ||
+  process.env.N8N_LOOP_HEALTH_URL ||
+  DEFAULT_HEALTH_URL;
 
-const INFRA_REPO = process.env.N8N_LOOP_INFRA_REPO || 'n8n-io/model-training';
+const INFRA_REPO =
+  process.env.N8N_WERK_INFRA_REPO ||
+  process.env.N8N_LOOP_INFRA_REPO ||
+  'n8n-io/model-training';
+
 const INFRA_TFVARS = 'infra/gcp/deployment.auto.tfvars';
 
 const ROLLOUT_TIMEOUT_MS = 5 * 60 * 1000;
@@ -429,7 +467,7 @@ if (isCloudRun) {
     '--quiet',
   ]);
 
-  if (!process.env.N8N_LOOP_HEALTH_URL) {
+  if (!process.env.N8N_WERK_HEALTH_URL && !process.env.N8N_LOOP_HEALTH_URL) {
     const serviceUrl = capture('gcloud', [
       'run',
       'services',

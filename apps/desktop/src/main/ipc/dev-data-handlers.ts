@@ -1,4 +1,4 @@
-import type {Handlers} from '@n8n-loop/host';
+import type {Handlers} from '@n8n-werk/host';
 import {app, nativeTheme, shell} from 'electron';
 
 import {DataInUseError, DevData} from '../dev-data';

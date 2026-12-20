@@ -1,4 +1,4 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 /** How much of each tool's input and output is kept: enough to check a fact read from it. */
 const INPUT_CHARS = 300;

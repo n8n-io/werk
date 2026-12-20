@@ -1,5 +1,5 @@
-import {type AppProposal, ContextLimit} from '@n8n-loop/protocol';
-import {ScheduleInput} from '@n8n-loop/protocol/host-api/schedule';
+import {type AppProposal, ContextLimit} from '@n8n-werk/protocol';
+import {ScheduleInput} from '@n8n-werk/protocol/host-api/schedule';
 import {z} from 'zod';
 
 import {fail, ok} from '../tools/define-tool.ts';
@@ -203,7 +203,7 @@ const Input = z.object({
 });
 
 const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; lists, messages, or updates existing threads; and checks on the threads this one started.
-- start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. It runs on this thread's model, effort and context limit unless the user asked for others: then pass model, effort or context_limit (the enabled models are listed by loop_settings show). The user approves it on a card, and may pick another workspace or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
+- start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. It runs on this thread's model, effort and context limit unless the user asked for others: then pass model, effort or context_limit (the enabled models are listed by werk_settings show). The user approves it on a card, and may pick another workspace or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
 - list: the user's recent threads, with their ids, in workspace when given. Runs right away.
 - message: proposes sending message to an existing thread, by its id in thread, as its next turn (it waits for a turn running there). Always asks the user on a card first. It doesn't report back here.
 - update: proposes renaming or archiving/unarchiving this thread (or another thread named in \`thread\`). Shown to the user as a card before saving.
@@ -226,7 +226,7 @@ const BOT_DESCRIPTION = `Hands work to a thread in one of the user's workspaces,
 - queue_remove: removes a queued bot message you created from a thread's queue, by \`thread\` and \`message_id\`. Runs right away.
 - update: proposes renaming or archiving/unarchiving a thread (by id in \`thread\`).
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
-- schedule, schedules, unschedule: put a reminder or a recurring ask on one of the user's threads (by id in thread), list or remove them. The user approves each change on a card. Your own reminders and schedules are routines: change them with loop_bots.
+- schedule, schedules, unschedule: put a reminder or a recurring ask on one of the user's threads (by id in thread), list or remove them. The user approves each change on a card. Your own reminders and schedules are routines: change them with werk_bots.
 You keep this one conversation: you can't start threads in your own folder. Work for another bot goes to it with message_bot. Use this for work that would take more than a minute or so, and for any change to code: write the title the way you'd name the job to a colleague, e.g. 'Explore alternative sidebar designs', and brief it fully, since it can't see this conversation.`;
 
 export interface ThreadToolOptions {

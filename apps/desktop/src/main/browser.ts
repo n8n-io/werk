@@ -1,13 +1,13 @@
 import {randomUUID} from 'node:crypto';
 
-import type {BrowserControl, BrowserFrame, BrowserPage} from '@n8n-loop/host';
+import type {BrowserControl, BrowserFrame, BrowserPage} from '@n8n-werk/host';
 import {
   evaluateExpression,
   findScript,
   readScript,
   toUrl,
-} from '@n8n-loop/host/desktop';
-import type {BrowserState, BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/host/desktop';
+import type {BrowserState, BrowserTab} from '@n8n-werk/protocol/host-api/ipc';
 import {
   type BrowserWindow,
   type BrowserWindowConstructorOptions,

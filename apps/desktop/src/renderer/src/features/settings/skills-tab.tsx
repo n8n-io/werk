@@ -5,7 +5,7 @@ import type {
   SkillSourcePlugin,
   SkillSourcesView,
   SkillsView,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   AlertCircleIcon,
   CheckIcon,
@@ -1243,8 +1243,8 @@ export function SkillsTab({blurb}: {blurb: string}) {
             <DialogTitle>Remove {removeTarget?.name}?</DialogTitle>
             <DialogDescription>
               {removeTarget?.kind === 'git'
-                ? 'This removes the source and deletes its local clone from Loop. Your remote repository is not affected.'
-                : 'Loop will stop loading skills from this folder. The files on disk will not be deleted.'}
+                ? 'This removes the source and deletes its local clone from Werk. Your remote repository is not affected.'
+                : 'Werk will stop loading skills from this folder. The files on disk will not be deleted.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

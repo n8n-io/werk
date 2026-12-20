@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {APP_TOOLS} from '@n8n-loop/protocol';
+import {APP_TOOLS} from '@n8n-werk/protocol';
 
 import {appTools} from '../../src/control/capabilities/app/app-tools.ts';
 import type {WorktreeHost} from '../../src/control/capabilities/app/worktree-tool.ts';
@@ -55,10 +55,10 @@ test('hosts without app tools do not get worktree guidance', () => {
   assert.equal(provider.deferred, undefined);
 });
 
-test('bots tool is added to the loop deferred namespace with prompt guidance', () => {
+test('bots tool is added to the werk deferred namespace with prompt guidance', () => {
   const bots = {} as NonNullable<Parameters<typeof appTools>[0]['bots']>;
   const provider = appTools({bots});
-  const ns = provider.deferred?.find(n => n.name === 'loop');
+  const ns = provider.deferred?.find(n => n.name === 'werk');
   assert.ok(ns);
   assert.equal(ns.tools[APP_TOOLS.bot], bots);
   assert.match(ns.summary ?? '', /creating and managing bots/);

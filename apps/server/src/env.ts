@@ -8,15 +8,15 @@ import {
   KeyCipher,
   type OAuthCallback,
   passthroughImages,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 import {
   type CloudProvider,
   daytonaProvider,
   localBoxes,
   localSandboxes,
   type SandboxFactory,
-} from '@n8n-loop/sandbox';
-import type {TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/sandbox';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import {type McpOAuthClients, parseMcpOAuthClients} from './mcp-oauth-proxy';
 
@@ -78,17 +78,20 @@ function defaultDataDir(): string {
 }
 
 /**
- * The config from `N8N_LOOP_*` variables (the older `ROKURA_*` names still work), or an error naming the first one
- * missing.
+ * The config from `N8N_WERK_*` variables (the older `N8N_LOOP_*` and `ROKURA_*` names still work), or an error naming
+ * the first one missing.
  */
 export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const get = (name: string) =>
-    env[`N8N_LOOP_${name}`] || env[`ROKURA_${name}`] || undefined;
+    env[`N8N_WERK_${name}`] ||
+    env[`N8N_LOOP_${name}`] ||
+    env[`ROKURA_${name}`] ||
+    undefined;
 
   const secretKey = get('SECRET_KEY');
   if (!secretKey)
     throw new Error(
-      'Set N8N_LOOP_SECRET_KEY to 32 random bytes, base64-encoded (e.g. `openssl rand -base64 32`).',
+      'Set N8N_WERK_SECRET_KEY to 32 random bytes, base64-encoded (e.g. `openssl rand -base64 32`).',
     );
 
   const webDir = get('WEB_DIR');

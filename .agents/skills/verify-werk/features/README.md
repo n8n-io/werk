@@ -1,7 +1,7 @@
 # Feature map
 
 One line per area of `apps/desktop/src/renderer/src/features/`. Mapped areas have a file: the user's path, the
-loopctl commands that drive it, the end state that proves it worked, and gotchas. Unmapped areas: drive them from
+werkctl commands that drive it, the end state that proves it worked, and gotchas. Unmapped areas: drive them from
 a snapshot, then write their file.
 
 | Area            | Status  | File                                                                                                                                                                                                                                                                                                                                        |

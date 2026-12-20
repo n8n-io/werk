@@ -48,7 +48,7 @@ describe('provider header builders', () => {
     });
 
     assert.equal(headers['x-opencode-session'], 'thread-42');
-    assert.equal(headers['user-agent'], 'n8n-loop/1.0');
+    assert.equal(headers['user-agent'], 'n8n-werk/1.0');
   });
 
   it('derives stable session IDs from tags and falls back to a UUID', () => {
@@ -117,7 +117,7 @@ describe('provider header builders', () => {
       assert.equal(captured.length, 3);
       assert.equal(captured[0]!.get('x-opencode-session'), 'thread-abc');
       assert.equal(captured[1]!.get('x-opencode-session'), 'thread-abc');
-      assert.match(captured[0]!.get('user-agent') ?? '', /^n8n-loop\/1\.0\b/);
+      assert.match(captured[0]!.get('user-agent') ?? '', /^n8n-werk\/1\.0\b/);
       assert.ok(captured[2]!.get('x-opencode-session'));
       assert.notEqual(captured[2]!.get('x-opencode-session'), 'thread-abc');
     } finally {

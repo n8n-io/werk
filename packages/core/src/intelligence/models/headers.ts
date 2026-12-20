@@ -15,7 +15,7 @@ export type ProviderHeaderBuilder = (
   ctx: ProviderHeaderContext,
 ) => Record<string, string>;
 
-const LOOP_USER_AGENT = 'n8n-loop/1.0';
+const WERK_USER_AGENT = 'n8n-werk/1.0';
 
 export function sessionIdForTags(tags: UsageTags = {}): string {
   if (tags.threadId) return tags.threadId;
@@ -31,7 +31,7 @@ export const PROVIDER_HEADERS: Record<string, ProviderHeaderBuilder> = {
     ctx.apiKey ? {'x-bf-vk': ctx.apiKey} : {},
   [OPENCODE_GO_PROVIDER_ID]: ctx => ({
     'x-opencode-session': ctx.sessionId,
-    'user-agent': LOOP_USER_AGENT,
+    'user-agent': WERK_USER_AGENT,
   }),
 };
 

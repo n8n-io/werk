@@ -3,7 +3,7 @@ import type {
   CoreEvent,
   MessageIntent,
   TurnRuntime,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {LanguageModel, ModelMessage} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';

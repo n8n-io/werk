@@ -1,4 +1,4 @@
-import type {CoreEvent, TurnStatus, Usage} from '@n8n-loop/protocol';
+import type {CoreEvent, TurnStatus, Usage} from '@n8n-werk/protocol';
 
 import type {OutputFormat} from './args.ts';
 

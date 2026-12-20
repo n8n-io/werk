@@ -1,5 +1,5 @@
-import type {PageInspector} from '@n8n-loop/host';
-import {DESKTOP_HEIGHT} from '@n8n-loop/protocol/host-api/preview';
+import type {PageInspector} from '@n8n-werk/host';
+import {DESKTOP_HEIGHT} from '@n8n-werk/protocol/host-api/preview';
 import {BrowserWindow} from 'electron';
 
 /** Longest a check may take; past it the page is shown unchecked. */

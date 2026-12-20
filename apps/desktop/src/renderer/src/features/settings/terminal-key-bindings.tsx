@@ -2,7 +2,7 @@ import type {
   TerminalKeyAction,
   TerminalKeyBinding,
   TerminalKeyModifier,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -671,7 +671,7 @@ export function TerminalKeyBindings(): ReactElement {
                       )}
                       {conflict.scope === 'app' && (
                         <>
-                          Conflicts with Loop&apos;s{' '}
+                          Conflicts with Werk&apos;s{' '}
                           <strong>{conflict.label}</strong> shortcut. Takes
                           priority only when a terminal is focused.
                         </>

@@ -16,8 +16,8 @@ import type {
   ToolProvider,
   ToolResult,
   Tools,
-} from '@n8n-loop/core';
-import {mcpToolName, type McpView} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import {mcpToolName, type McpView} from '@n8n-werk/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
 import {type BeforeCall, formatResult} from './manager.ts';

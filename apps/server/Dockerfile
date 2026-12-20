@@ -23,12 +23,12 @@ COPY packages/protocol/package.json packages/protocol/
 COPY packages/sandbox/package.json packages/sandbox/
 COPY packages/telemetry/package.json packages/telemetry/
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-  pnpm install --frozen-lockfile --offline --ignore-scripts --filter @n8n-loop/desktop...
+  pnpm install --frozen-lockfile --offline --ignore-scripts --filter @n8n-werk/desktop...
 
 COPY THIRD_PARTY_NOTICES.txt ./
 COPY packages ./packages
 COPY apps/desktop ./apps/desktop
-RUN pnpm --filter @n8n-loop/desktop build:web
+RUN pnpm --filter @n8n-werk/desktop build:web
 
 # Stage 2: target-arch runtime image with only server + shared workspace dependencies.
 FROM node:24-slim
@@ -52,7 +52,7 @@ COPY packages/protocol/package.json packages/protocol/
 COPY packages/sandbox/package.json packages/sandbox/
 COPY packages/telemetry/package.json packages/telemetry/
 RUN --mount=type=cache,id=pnpm-store-target,target=/root/.local/share/pnpm/store \
-  pnpm install --frozen-lockfile --offline --ignore-scripts --filter @n8n-loop/server... --filter .
+  pnpm install --frozen-lockfile --offline --ignore-scripts --filter @n8n-werk/server... --filter .
 
 COPY THIRD_PARTY_NOTICES.txt ./
 COPY packages ./packages
@@ -68,4 +68,4 @@ VOLUME /data
 EXPOSE 4317
 USER node
 WORKDIR /app/apps/server
-CMD ["node", "--import", "tsx", "--import", "@n8n-loop/host/raw-loader", "src/main.ts"]
+CMD ["node", "--import", "tsx", "--import", "@n8n-werk/host/raw-loader", "src/main.ts"]

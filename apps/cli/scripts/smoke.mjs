@@ -1,8 +1,8 @@
-// Smoke-tests an installed `loop` (scripts/package.mjs) against the verify-loop skill's fake model: --help, one -p
+// Smoke-tests an installed `loop` (scripts/package.mjs) against the verify-werk skill's fake model: --help, one -p
 // run that boots its own host, the Terminal-Bench adapter's invocation on a fresh data folder, a search (the packaged
 // ripgrep), a page check, and a -p run that attaches over host.sock to another `loop` holding the data folder. The fake model is seeded through a host booted from this checkout.
 //
-//   node --import tsx --import @n8n-loop/host/raw-loader scripts/smoke.mjs [path/to/loop]
+//   node --import tsx --import @n8n-werk/host/raw-loader scripts/smoke.mjs [path/to/loop]
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {
@@ -17,10 +17,10 @@ import {dirname, join} from 'node:path';
 
 import {connectHost} from '../src/host/connect.ts';
 
-/** The scripted OpenAI-compatible model the app's verify-loop skill uses. */
+/** The scripted OpenAI-compatible model the app's verify-werk skill uses. */
 const {createFakeModel} = await import(
   new URL(
-    '../../../.agents/skills/verify-loop/fake-model/server.mjs',
+    '../../../.agents/skills/verify-werk/fake-model/server.mjs',
     import.meta.url,
   ).href
 );

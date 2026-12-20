@@ -1,14 +1,14 @@
-import {HttpHostTransport} from '@n8n-loop/protocol/host-api/http-transport';
-import type {N8nLoopApi} from '@n8n-loop/protocol/host-api/ipc';
+import {HttpHostTransport} from '@n8n-werk/protocol/host-api/http-transport';
+import type {N8nWerkApi} from '@n8n-werk/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
-} from '@n8n-loop/protocol/host-api/ipc-channels';
+} from '@n8n-werk/protocol/host-api/ipc-channels';
 import {
   type WorkspaceChanges,
   type WorkspaceUpdate,
   workspaceClient,
-} from '@n8n-loop/protocol/host-api/workspace-delta';
+} from '@n8n-werk/protocol/host-api/workspace-delta';
 
 type Listener = (payload: unknown) => void;
 
@@ -35,7 +35,7 @@ export function remoteHost({
   onUnauthorized,
   onOutdated,
   onReconnect,
-}: RemoteHostOptions): N8nLoopApi {
+}: RemoteHostOptions): N8nWerkApi {
   const listeners = new Map<string, Set<Listener>>();
 
   const emit = (name: string, payload: unknown) => {
@@ -119,5 +119,5 @@ export function remoteHost({
     };
   }
 
-  return api as unknown as N8nLoopApi;
+  return api as unknown as N8nWerkApi;
 }

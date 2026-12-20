@@ -212,7 +212,7 @@ async function run(win) {
   const samples = [await sample(win, 'idle')];
 
   const ws = await win.webContents.executeJavaScript(
-    'window.n8nLoop.getWorkspace()',
+    'window.n8nWerk.getWorkspace()',
   );
 
   const ids = ws.threads
@@ -230,7 +230,7 @@ async function run(win) {
 
   const open = async id => {
     await win.webContents.executeJavaScript(
-      `window.n8nLoop.openThread(${JSON.stringify(id)})`,
+      `window.n8nWerk.openThread(${JSON.stringify(id)})`,
     );
 
     await sleep(settle);
@@ -250,7 +250,7 @@ async function run(win) {
   const biggest = ids[sizesMB.indexOf(Math.max(...sizesMB))];
   const t = Date.now();
   await win.webContents.executeJavaScript(
-    `window.n8nLoop.openThread(${JSON.stringify(biggest)})`,
+    `window.n8nWerk.openThread(${JSON.stringify(biggest)})`,
   );
 
   await win.webContents.executeJavaScript(

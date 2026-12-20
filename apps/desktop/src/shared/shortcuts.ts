@@ -15,7 +15,7 @@
  * Keyboard shortcuts shows what's taken.
  */
 
-import type {TabKeyAction} from '@n8n-loop/protocol/host-api/ipc';
+import type {TabKeyAction} from '@n8n-werk/protocol/host-api/ipc';
 
 export type ShortcutCategory =
   | 'navigation'

@@ -20,12 +20,12 @@ import {
   type ToolImage,
   type ToolResult,
   type Tools,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   APP_TOOLS,
   type McpServerConfig,
   type McpServerState,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
 import {
@@ -564,8 +564,8 @@ function needsSignInMessage(
   }
 
   return turnedAway
-    ? `The ${server} MCP server turned the call away: it needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`
-    : `The ${server} MCP server needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`;
+    ? `The ${server} MCP server turned the call away: it needs a sign-in. Call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`
+    : `The ${server} MCP server needs a sign-in. Call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`;
 }
 
 function describeError(err: unknown): string {

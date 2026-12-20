@@ -1,12 +1,12 @@
-import type {HostClient} from '@n8n-loop/host';
+import type {HostClient} from '@n8n-werk/host';
 import type {
   McpServerConfig,
   McpServerStatus,
   ModelSummary,
   SettingsView,
-} from '@n8n-loop/protocol';
-import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol';
+import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import type {CliOptions} from '../args.ts';
 import {remoteSignInHint} from '../host/oauth.ts';

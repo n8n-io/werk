@@ -5,7 +5,7 @@ import {
   type MemoryLabel,
   rankBM25,
   reviewThread,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   type CoreEvent,
   type MemoryEntry,
@@ -14,7 +14,7 @@ import {
   isOutsideSource,
   memoryDetailsText,
   PROFILE_TOPIC,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {DETECTORS} from './detectors';
 import {Evidence, isSignalId} from './evidence';

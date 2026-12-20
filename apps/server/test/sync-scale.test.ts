@@ -30,7 +30,7 @@ import {
   type SyncMeta,
   type SyncThreadBatch,
   writeSyncBlob,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 
 import {createCloudServer} from '../src/server.ts';
 

@@ -1,22 +1,22 @@
 {
-  "name": "@n8n-loop/server",
+  "name": "@n8n-werk/server",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --env-file-if-exists=.env --import tsx --import @n8n-loop/host/raw-loader src/main.ts",
-    "start": "node --env-file-if-exists=.env --import tsx --import @n8n-loop/host/raw-loader src/main.ts",
+    "dev": "node --env-file-if-exists=.env --import tsx --import @n8n-werk/host/raw-loader src/main.ts",
+    "start": "node --env-file-if-exists=.env --import tsx --import @n8n-werk/host/raw-loader src/main.ts",
     "typecheck": "tsc -p .",
     "release:cloud": "node ../../scripts/release-cloud.mjs",
-    "test": "node --import tsx --import @n8n-loop/host/raw-loader --test test/*.test.ts"
+    "test": "node --import tsx --import @n8n-werk/host/raw-loader --test test/*.test.ts"
   },
   "dependencies": {
-    "@n8n-loop/host": "workspace:*",
-    "@n8n-loop/protocol": "workspace:*",
-    "@n8n-loop/sandbox": "workspace:*",
-    "@n8n-loop/telemetry": "workspace:*"
+    "@n8n-werk/host": "workspace:*",
+    "@n8n-werk/protocol": "workspace:*",
+    "@n8n-werk/sandbox": "workspace:*",
+    "@n8n-werk/telemetry": "workspace:*"
   },
   "devDependencies": {
-    "@n8n-loop/config": "workspace:*"
+    "@n8n-werk/config": "workspace:*"
   }
 }

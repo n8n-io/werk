@@ -1,11 +1,11 @@
 import {execFile, spawn} from 'node:child_process';
 
-import type {PostPrReviewInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {PostPrReviewInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchPr,
   PostPrReviewResult,
   PullRequestChoice,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** `gh` asks GitHub, so a slow network mustn't hold the panel. */
 const GH_TIMEOUT_MS = 10_000;

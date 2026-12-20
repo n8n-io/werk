@@ -12,16 +12,16 @@
 After the agent changes files in a thread, the Changes tab lists them. Click "Commit", write a message, click
 "Commit 1 file".
 
-## Driving it with loopctl
+## Driving it with werkctl
 
 Make a change first (see composer: `write-file.json` + `send "write a hello file"`), then:
 
 ```sh
-pnpm loopctl click tab Changes --task t
-pnpm loopctl snapshot --interactive --task t
-pnpm loopctl click button Commit --task t
-pnpm loopctl insert "Add hello file" --task t       # "Commit message" is focused when the form opens
-pnpm loopctl click button "Commit 1 file" --task t
+pnpm werkctl click tab Changes --task t
+pnpm werkctl snapshot --interactive --task t
+pnpm werkctl click button Commit --task t
+pnpm werkctl insert "Add hello file" --task t       # "Commit message" is focused when the form opens
+pnpm werkctl click button "Commit 1 file" --task t
 git -C "$TMPDIR"/loop-verify/*/repos/demo log --oneline -2
 git -C "$TMPDIR"/loop-verify/*/repos/demo status --short
 ```

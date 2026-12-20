@@ -15,9 +15,9 @@ import path from 'node:path';
 import {after, test, type TestContext} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {catalogTools, Session} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {catalogTools, Session} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -271,7 +271,7 @@ test('a server that answers 401 asks for a sign-in, unless a token header was se
     assert.match(token?.error ?? '', /check the Authorization header/);
     assert.match(
       (await service.forSession()).sections?.[0]?.context ?? '',
-      /oauth: needs sign-in;.*loop_mcp.*sign_in/,
+      /oauth: needs sign-in;.*werk_mcp.*sign_in/,
     );
   } finally {
     http.close();
@@ -619,7 +619,7 @@ test("the agent is told about servers that couldn't start, so it can explain ins
   assert.deepEqual(deferred, []);
   assert.equal(sections?.[0]?.body, undefined);
   const body = sections?.[0]?.context ?? '';
-  assert.match(body, /- broken: couldn't start \(Command not found.*loop_mcp/);
+  assert.match(body, /- broken: couldn't start \(Command not found.*werk_mcp/);
 });
 
 test('sign-in errors are surfaced in view() even before a server has connected', async () => {
@@ -1107,7 +1107,7 @@ test('a call arriving mid-reconnect waits for the in-flight Streamable HTTP re-i
   }
 });
 
-test('auth expiry in a subagent tells it to report to the parent instead of calling loop_mcp', async () => {
+test('auth expiry in a subagent tells it to report to the parent instead of calling werk_mcp', async () => {
   const http = createServer((req, res) => {
     let body = '';
     req.on('data', c => (body += c));
@@ -1152,7 +1152,7 @@ test('auth expiry in a subagent tells it to report to the parent instead of call
 
     assert.equal(first.ok, false);
     assert.match(first.output, /Subagents can't trigger sign-in/);
-    assert.doesNotMatch(first.output, /loop_mcp/);
+    assert.doesNotMatch(first.output, /werk_mcp/);
 
     // Subsequent call after conn moved to needs-auth also gives the subagent-safe message.
     const second = await callTool(
@@ -1166,7 +1166,7 @@ test('auth expiry in a subagent tells it to report to the parent instead of call
 
     assert.equal(second.ok, false);
     assert.match(second.output, /Subagents can't trigger sign-in/);
-    assert.doesNotMatch(second.output, /loop_mcp/);
+    assert.doesNotMatch(second.output, /werk_mcp/);
   } finally {
     http.close();
   }

@@ -2,11 +2,11 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import type {
   PostPrReviewInput,
   SharedChoice,
-} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AgentStaging,
   BranchLog,
@@ -19,7 +19,7 @@ import type {
   SharedFile,
   StagedChange,
   UnstagedChange,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {locateFile} from '../../locate-file';
 import {mapLimit} from '../../map-limit';

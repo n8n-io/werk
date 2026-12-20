@@ -43,7 +43,7 @@ async function fixture(t: TestContext) {
   mkdirSync(data);
   mkdirSync(work);
   const modelPath = new URL(
-    '../../../.agents/skills/verify-loop/fake-model/server.mjs',
+    '../../../.agents/skills/verify-werk/fake-model/server.mjs',
     import.meta.url,
   );
 
@@ -166,7 +166,7 @@ async function fixture(t: TestContext) {
             '--import',
             import.meta.resolve('tsx'),
             '--import',
-            import.meta.resolve('@n8n-loop/host/raw-loader'),
+            import.meta.resolve('@n8n-werk/host/raw-loader'),
             fileURLToPath(new URL('../src/index.ts', import.meta.url)),
           ]),
       '-p',
@@ -534,7 +534,7 @@ test('read-only MCP lookup reaches the model and exported session, with usage bu
   assert.deepEqual(f.closed, ['run-fixture']);
   assert.ok(f.auth.every(header => header === `Bearer ${token}`));
   assert.match(f.requests[0] ?? '', /fixture \(MCP server\): lookup\(\)/);
-  assert.doesNotMatch(f.requests[0] ?? '', /update\(|loop_mcp\(/);
+  assert.doesNotMatch(f.requests[0] ?? '', /update\(|werk_mcp\(/);
   assert.match(f.requests.at(-1) ?? '', /lookup-confirmed/);
   assert.equal(f.requests.length, 2);
   assert.ok(result.usage.costUsd > 0);
@@ -572,7 +572,7 @@ test('yolo cannot call a server tool outside the allowlist', async t => {
 
   assert.equal(result.text, done.say);
   assert.match(f.requests[0] ?? '', /fixture \(MCP server\): lookup\(\)/);
-  assert.doesNotMatch(f.requests[0] ?? '', /update\(|loop_mcp\(/);
+  assert.doesNotMatch(f.requests[0] ?? '', /update\(|werk_mcp\(/);
   assert.match(f.requests.at(-1) ?? '', /mcp__fixture__lookup/);
   assert.deepEqual(f.calls, []);
 });

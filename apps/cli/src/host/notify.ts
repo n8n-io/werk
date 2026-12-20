@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process';
 
-import {isRemote} from '@n8n-loop/host/node';
+import {isRemote} from '@n8n-werk/host/node';
 
 export interface Note {
   title: string;

@@ -252,7 +252,7 @@ export class CloudSandbox implements Sandbox {
       readFile: async abs => this.withBox(id => provider.readFile(id, abs)),
       size: async abs =>
         (await this.withBox(id => provider.stat(id, abs)))?.size,
-      tempPath: () => `/tmp/n8n-loop-${randomUUID()}`,
+      tempPath: () => `/tmp/n8n-werk-${randomUUID()}`,
       writeFile: async (abs, data) =>
         this.withBox(id => provider.writeFile(id, abs, data)),
       copyFile: async (from, to) => {
@@ -801,8 +801,8 @@ export class CloudSandbox implements Sandbox {
           dir,
         ).catch(() => '');
     } else if (branch) await run(['checkout', '-B', branch], dir);
-    await run(['config', 'user.name', 'n8n Loop'], dir);
-    await run(['config', 'user.email', 'agent@n8n-loop.local'], dir);
+    await run(['config', 'user.name', 'n8n Werk'], dir);
+    await run(['config', 'user.email', 'agent@n8n-werk.local'], dir);
   }
 
   /** Auth for the clone's host, given as git config through the environment so it's never saved in the repo. */

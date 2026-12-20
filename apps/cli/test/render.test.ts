@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 
 import {createRenderer} from '../src/render.ts';
 

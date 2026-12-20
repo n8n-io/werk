@@ -1,11 +1,11 @@
 ---
-name: verify-loop
-description: Prove a change to n8n Werk works by driving the real desktop app (dev build, its own data folder, a scripted fake model) through the user's path with loopctl, and leave evidence (screenshots, accessibility snapshots, side effects, a verdict). Use after changing anything a user can see or trigger in apps/desktop, and to reproduce a bug before fixing it.
+name: verify-werk
+description: Prove a change to n8n Werk works by driving the real desktop app (dev build, its own data folder, a scripted fake model) through the user's path with werkctl, and leave evidence (screenshots, accessibility snapshots, side effects, a verdict). Use after changing anything a user can see or trigger in apps/desktop, and to reproduce a bug before fixing it.
 ---
 
 # Verifying n8n Werk in the running app
 
-`loopctl` launches a dev build of this checkout on its own data folder, drives it through real mouse and key events
+`werkctl` launches a dev build of this checkout on its own data folder, drives it through real mouse and key events
 over the Chrome DevTools Protocol, and plays a scripted fake model so every run is repeatable and free. Your own
 n8n Werk and `~/.n8n-loop` are never touched.
 
@@ -13,8 +13,8 @@ Every command prints one JSON object (`{"ok": true, ...}` or `{"ok": false, "err
 Pass `--task <name>` to every command of a run: steps, screenshots and snapshots go to `.n8n-loop/evidence/<name>/`.
 
 ```sh
-pnpm loopctl <command> [args] --task <name>
-# same as: node .agents/skills/verify-loop/loopctl.mjs …
+pnpm werkctl <command> [args] --task <name>
+# same as: node .agents/skills/verify-werk/werkctl.mjs …
 ```
 
 ## When to use
@@ -26,52 +26,52 @@ pnpm loopctl <command> [args] --task <name>
 ## 1. Launch
 
 ```sh
-pnpm loopctl launch --fresh --task my-change
-pnpm loopctl seed project demo --task my-change     # a git repo with one commit, added as a project
+pnpm werkctl launch --fresh --task my-change
+pnpm werkctl seed project demo --task my-change     # a git repo with one commit, added as a project
 ```
 
 - First launch takes about 30 s while Vite builds; later ones are faster. A second `launch` while one is up does
   nothing (`"already": true`). The dev build watches the checkout, so edits rebuild while it runs.
 - `launch` seeds the `fake` profile (fake credential, `fake-main` for threads, `fake-small` for titles, memory and
   review guides), sets the approval policy to `auto`, and runs `doctor`.
-- To try a real model: `pnpm loopctl profile <name>` with a profile from `.n8n-loop/verify/models.json`.
+- To try a real model: `pnpm werkctl profile <name>` with a profile from `.n8n-loop/verify/models.json`.
 - State lives in `$TMPDIR/loop-verify/<hash>/`: `data/` (the app's data folder), `home/` (its `~/.n8n-loop`),
   `repos/<name>` (projects you seeded), `logs/`.
 
 ## 2. Doctor
 
-`pnpm loopctl doctor` checks the instance is ours and healthy: processes alive, debugging port owned by our
+`pnpm werkctl doctor` checks the instance is ours and healthy: processes alive, debugging port owned by our
 Electron, `devData().path` is our `data/`. If any check fails, stop: the verdict is `blocked`, naming the check.
-`pnpm loopctl logs --tail 80` (app) or `--file fake` shows what happened.
+`pnpm werkctl logs --tail 80` (app) or `--file fake` shows what happened.
 
 ## 3. Look, then act
 
 ```sh
-pnpm loopctl snapshot --interactive          # what you can act on: role "name" (states) [ref]
-pnpm loopctl snapshot --root main            # one region, with its text
-pnpm loopctl screenshot before-send          # NN-before-send.png in the task folder
-pnpm loopctl find button "/^Bots/"           # count, refs, boxes
+pnpm werkctl snapshot --interactive          # what you can act on: role "name" (states) [ref]
+pnpm werkctl snapshot --root main            # one region, with its text
+pnpm werkctl screenshot before-send          # NN-before-send.png in the task folder
+pnpm werkctl find button "/^Bots/"           # count, refs, boxes
 ```
 
 Elements are found by accessibility role and name (the `aria-label` or visible text), exactly or as `/regex/`.
 There are no test ids. Snapshot first, then use the names you see.
 
 ```sh
-pnpm loopctl click button Settings
-pnpm loopctl click button "Fake title" --right          # context menu
-pnpm loopctl click e4301                                 # a ref from the last snapshot, when names repeat
-pnpm loopctl click --at 1238,279                         # a point (CSS px), for what no snapshot lists: inside a frame
-pnpm loopctl hover e4301                                 # reveals row actions
-pnpm loopctl drag tab notes.md --to 1030,780             # drag and drop to a point (CSS px) or --to <ref> [--edge right]
-pnpm loopctl drag e2237 --to 640,619 --shot mid-drag     # a resize handle drags too; --shot captures it held there
-pnpm loopctl drag tab notes.md --to 1030,780 --shot outline --cancel   # held there, then let go without a drop
-pnpm loopctl type textbox "Message" "hello"
-pnpm loopctl press Meta+K        # also Enter, Escape, "Shift+Tab Enter"
-pnpm loopctl insert "feature-x"  # into whatever has focus (fields with no name)
-pnpm loopctl send "write a hello file"                   # composer + Enter, returns the thread id
-pnpm loopctl wait-for button "Run now" --timeout 5000    # or --gone
-pnpm loopctl wait-settle --timeout 60000                 # no turn running, no model call, DOM quiet
-pnpm loopctl reload                                      # persistence checks
+pnpm werkctl click button Settings
+pnpm werkctl click button "Fake title" --right          # context menu
+pnpm werkctl click e4301                                 # a ref from the last snapshot, when names repeat
+pnpm werkctl click --at 1238,279                         # a point (CSS px), for what no snapshot lists: inside a frame
+pnpm werkctl hover e4301                                 # reveals row actions
+pnpm werkctl drag tab notes.md --to 1030,780             # drag and drop to a point (CSS px) or --to <ref> [--edge right]
+pnpm werkctl drag e2237 --to 640,619 --shot mid-drag     # a resize handle drags too; --shot captures it held there
+pnpm werkctl drag tab notes.md --to 1030,780 --shot outline --cancel   # held there, then let go without a drop
+pnpm werkctl type textbox "Message" "hello"
+pnpm werkctl press Meta+K        # also Enter, Escape, "Shift+Tab Enter"
+pnpm werkctl insert "feature-x"  # into whatever has focus (fields with no name)
+pnpm werkctl send "write a hello file"                   # composer + Enter, returns the thread id
+pnpm werkctl wait-for button "Run now" --timeout 5000    # or --gone
+pnpm werkctl wait-settle --timeout 60000                 # no turn running, no model call, DOM quiet
+pnpm werkctl reload                                      # persistence checks
 ```
 
 A lookup that finds nothing, or more than one match without `--nth`, fails with the closest names (`near`) and a
@@ -80,7 +80,7 @@ screenshot. Read `near` before guessing again.
 Fields that only exist while focused (inline rename) lose focus between commands; do the follow-up in the same
 command: `click e589 --double --then-press-first Meta+A --then-type "New name" --then-press Enter` (the row's ref).
 
-`eval <js>` and `call <method> [json-args]` (`window.n8nLoop[method]`) are for setting up and reading state. They
+`eval <js>` and `call <method> [json-args]` (`window.n8nWerk[method]`) are for setting up and reading state. They
 are marked as not a user path in the evidence and never prove an action.
 
 ## 4. Script the model
@@ -88,8 +88,8 @@ are marked as not a user path in the evidence and never prove an action.
 The fake model plays turns you load, one per request:
 
 ```sh
-pnpm loopctl model .agents/skills/verify-loop/scripts/write-file.json
-pnpm loopctl requests --last 3     # what the app sent: model, last message, tools offered, flags
+pnpm werkctl model .agents/skills/verify-werk/scripts/write-file.json
+pnpm werkctl requests --last 3     # what the app sent: model, last message, tools offered, flags
 ```
 
 ```json
@@ -118,8 +118,8 @@ pnpm loopctl requests --last 3     # what the app sent: model, last message, too
 ## 5. Evidence and cleanup
 
 ```sh
-pnpm loopctl evidence --verdict live-ui-verified --note "commit dialog commits and clears the panel" --task my-change
-pnpm loopctl cleanup            # stops everything, removes data/home/repos; evidence stays
+pnpm werkctl evidence --verdict live-ui-verified --note "commit dialog commits and clears the panel" --task my-change
+pnpm werkctl cleanup            # stops everything, removes data/home/repos; evidence stays
 ```
 
 `evidence` writes `.n8n-loop/evidence/<task>/index.md`: every step with its screenshot or snapshot, and the verdict.
@@ -147,12 +147,12 @@ End every run with exactly one:
 ## Feature map
 
 `features/README.md` lists every area of the app; mapped areas have a file with the user's path, the exact
-loopctl commands, the end state that proves it, and gotchas. Read the file for the area you changed before driving
+werkctl commands, the end state that proves it, and gotchas. Read the file for the area you changed before driving
 it. When you find a new path or gotcha, add it to that file.
 
 ## Gotchas everywhere
 
-- Inside the agent sandbox, Electron runs with `--no-sandbox --disable-gpu` (loopctl adds them); that's expected.
+- Inside the agent sandbox, Electron runs with `--no-sandbox --disable-gpu` (werkctl adds them); that's expected.
 - Names change with state: rail buttons add what needs you (`Bots · a thread needs approval`, `Memory · 2 suggestions`).
   Prefer `/^Bots/` or `/^Memory/`.
 - Names repeat (a thread title appears as a tab and as a sidebar row). Use the ref from a fresh snapshot.
@@ -165,5 +165,5 @@ it. When you find a new path or gotcha, add it to that file.
 - When other windows cover the test window, Chromium runs its timers about once a second and paints no frames,
   though `document.hidden` is false. Sub-second timing (hover delays, exit animations) stretches: wait a few seconds
   before asserting, or make the step slow enough that throttling can't hide it.
-- Don't click anything that opens a native dialog (folder pickers, "Create personal project"): loopctl can't drive
+- Don't click anything that opens a native dialog (folder pickers, "Create personal project"): werkctl can't drive
   them, and some write to your real home folder. Use `seed project` instead.

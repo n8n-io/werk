@@ -7,7 +7,7 @@ import {
   type RemoteSkillContext,
   type RemoteSkillSource,
   type RemoteSkillSummary,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {z} from 'zod';
 
 import type {Connection} from './manager.ts';

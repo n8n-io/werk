@@ -1,4 +1,4 @@
-import {isRemote} from '@n8n-loop/host/node';
+import {isRemote} from '@n8n-werk/host/node';
 
 /**
  * On a machine the user isn't sitting at, how to finish an MCP sign-in: the sign-in page returns to a callback on this

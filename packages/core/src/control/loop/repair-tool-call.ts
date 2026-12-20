@@ -1,4 +1,4 @@
-import {CALL_TOOL} from '@n8n-loop/protocol';
+import {CALL_TOOL} from '@n8n-werk/protocol';
 import {
   InvalidToolInputError,
   NoSuchToolError,
@@ -237,11 +237,17 @@ function resolveDeferredTool(
   if (sep && sep.index > 0 && sep.index < trimmed.length - 1) {
     const nsWanted = trimmed.slice(0, sep.index).toLowerCase();
     const toolWanted = trimmed.slice(sep.index + 1).toLowerCase();
-    const ns = namespaces.find(n => n.name.toLowerCase() === nsWanted);
+    const ns = namespaces.find(
+      n =>
+        n.name.toLowerCase() === nsWanted ||
+        n.aliases?.some(a => a.toLowerCase() === nsWanted),
+    );
 
     if (ns) {
+      const aliased = ns.toolAliases?.[trimmed.slice(sep.index + 1)];
+      const targetTool = (aliased ?? toolWanted).toLowerCase();
       const matchedTool = Object.keys(ns.tools).find(
-        t => t.toLowerCase() === toolWanted,
+        t => t.toLowerCase() === targetTool,
       );
 
       if (matchedTool) return {namespace: ns.name, tool: matchedTool};
@@ -252,8 +258,10 @@ function resolveDeferredTool(
   const matches: Array<{namespace: string; tool: string}> = [];
 
   for (const ns of namespaces) {
+    const aliased = ns.toolAliases?.[trimmed];
+    const target = (aliased ?? wanted).toLowerCase();
     const matchedTool = Object.keys(ns.tools).find(
-      t => t.toLowerCase() === wanted,
+      t => t.toLowerCase() === target,
     );
 
     if (matchedTool) matches.push({namespace: ns.name, tool: matchedTool});
@@ -273,8 +281,14 @@ export function createRepairToolCall(
   return async ({toolCall, tools, error}) => {
     if (NoSuchToolError.isInstance(error)) {
       const wanted = toolCall.toolName.trim().toLowerCase();
+      const legacyDirect = wanted.startsWith('loop_')
+        ? `werk_${wanted.slice('loop_'.length)}`
+        : undefined;
+
       const matched = Object.keys(tools).find(
-        name => name.toLowerCase() === wanted,
+        name =>
+          name.toLowerCase() === wanted ||
+          (legacyDirect !== undefined && name.toLowerCase() === legacyDirect),
       );
 
       if (matched && matched !== toolCall.toolName) {

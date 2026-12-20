@@ -1,5 +1,5 @@
-import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {ImportedFrom} from '@n8n-werk/protocol/host-api/thread-bundle';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   CopyIcon,
@@ -113,7 +113,7 @@ export function ImportedBanner({
               <p className="text-[12.5px] leading-snug text-ink">
                 The first{' '}
                 {imported.turns === 1 ? 'turn' : `${imported.turns} turns`} ran
-                in {agentName}. New turns continue here in Loop.
+                in {agentName}. New turns continue here in Werk.
               </p>
               <p className="text-[11.5px] text-muted-soft">
                 {[repoLabel, agoLabel].filter(Boolean).join(' · ')}

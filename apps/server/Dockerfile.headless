@@ -12,7 +12,7 @@ COPY packages/sandbox/package.json packages/sandbox/
 COPY packages/telemetry/package.json packages/telemetry/
 # The adapter resolves tsx from the root and imports TS files by workspace path.
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
-    corepack pnpm --filter . --filter @n8n-loop/server... install --frozen-lockfile --ignore-scripts
+    corepack pnpm --filter . --filter @n8n-werk/server... install --frozen-lockfile --ignore-scripts
 COPY apps/server/src apps/server/src
 COPY packages/core/src packages/core/src
 COPY packages/host/src packages/host/src

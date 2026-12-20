@@ -1,7 +1,7 @@
 import type {
   CommentOp,
   CommentThread,
-} from '@n8n-loop/protocol/host-api/comments';
+} from '@n8n-werk/protocol/host-api/comments';
 import {useEffect, useState, useSyncExternalStore} from 'react';
 
 import {host} from '@/lib/host';
@@ -9,7 +9,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 
 /** What the agent is called on pins and buttons. */
-export const AGENT_NAME = 'Loop';
+export const AGENT_NAME = 'Werk';
 
 // ---------- a thread's comments, shared by its tabs and cards ----------
 

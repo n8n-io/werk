@@ -6,18 +6,18 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
 
-import {threadAttachmentsDir} from '@n8n-loop/host';
+import {threadAttachmentsDir} from '@n8n-werk/host';
 import {
   kitUrl,
   previewHttpUrl,
   previewKey,
   previewUrl,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {
   API_VERSION_HEADER,
   HOST_API_VERSION,
-} from '@n8n-loop/protocol/host-api/wire';
-import {localBoxes} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol/host-api/wire';
+import {localBoxes} from '@n8n-werk/sandbox';
 
 import {PreviewTickets} from '../src/http';
 import {type CloudServer, createCloudServer} from '../src/server';
@@ -375,7 +375,7 @@ test('serves saved previews, staged files and canvas kit over /_preview/ with co
   );
 });
 
-test('the public MCP client ID serves JSON with only Loop callbacks, without a session', async () => {
+test('the public MCP client ID serves JSON with only Loop/Werk callbacks, without a session', async () => {
   const origin = 'https://n8n-loop-804240560056.europe-west1.run.app';
   const path = '/oauth/mcp/client-metadata.json';
   const res = await fetch(base + path, {redirect: 'error'});
@@ -383,7 +383,7 @@ test('the public MCP client ID serves JSON with only Loop callbacks, without a s
   assert.equal(res.headers.get('content-type'), 'application/json');
   assert.deepEqual(await res.json(), {
     client_id: origin + path,
-    client_name: 'n8n Loop',
+    client_name: 'n8n Werk',
     client_uri: origin,
     redirect_uris: [
       'http://127.0.0.1:33418/oauth/callback',
@@ -393,6 +393,37 @@ test('the public MCP client ID serves JSON with only Loop callbacks, without a s
     response_types: ['code'],
     token_endpoint_auth_method: 'none',
   });
+
+  // Serves matching client_id / client_uri when requested via werk.n8n.io, and ignores untrusted hosts.
+  const werkOrigin = 'https://werk.n8n.io';
+  const werkRes = await fetch(base + path, {
+    redirect: 'error',
+    headers: {'x-forwarded-host': 'werk.n8n.io'},
+  });
+
+  assert.equal(werkRes.status, 200);
+  assert.deepEqual(await werkRes.json(), {
+    client_id: werkOrigin + path,
+    client_name: 'n8n Werk',
+    client_uri: werkOrigin,
+    redirect_uris: [
+      'http://127.0.0.1:33418/oauth/callback',
+      `${werkOrigin}/oauth/mcp/callback`,
+    ],
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+    token_endpoint_auth_method: 'none',
+  });
+
+  const evilRes = await fetch(base + path, {
+    redirect: 'error',
+    headers: {'x-forwarded-host': 'evil.example.com'},
+  });
+
+  assert.equal(
+    ((await evilRes.json()) as {client_uri: string}).client_uri,
+    origin,
+  );
 });
 
 test('cloud server blocks stdio MCP servers and serves /oauth/mcp/callback', async () => {

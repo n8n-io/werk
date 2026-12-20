@@ -2,7 +2,7 @@ import type {
   InstalledFont,
   TerminalShellConfig,
   TerminalShellEnvVar,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {PlusIcon, RotateCcwIcon, XIcon} from 'lucide-react';
 import {
   type ReactElement,
@@ -513,7 +513,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
       {localApi && shellLoaded && (
         <SettingsSection
           title="Shell"
-          hint="Used when opening new local tabs. Shells always receive TERM_PROGRAM=n8n Loop."
+          hint="Used when opening new local tabs. Shells always receive TERM_PROGRAM=n8n Werk."
         >
           <SettingsCard>
             <SettingsRow

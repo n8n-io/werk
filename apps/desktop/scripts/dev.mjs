@@ -18,7 +18,7 @@ if (process.platform === 'darwin') {
 
     for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
       try {
-        execFileSync('plutil', ['-replace', key, '-string', 'n8n Loop', plist]);
+        execFileSync('plutil', ['-replace', key, '-string', 'n8n Werk', plist]);
       } catch {}
     }
   } catch {}
@@ -95,9 +95,13 @@ function clearStalePid(pgDir) {
 
 async function startDevPostgres() {
   // Respect an explicit external Postgres URL when the developer already runs one.
-  if (process.env.N8N_LOOP_LOCAL_PG_URL?.trim()) {
+  const pgUrl =
+    process.env.N8N_WERK_LOCAL_PG_URL?.trim() ||
+    process.env.N8N_LOOP_LOCAL_PG_URL?.trim();
+
+  if (pgUrl) {
     return {
-      url: process.env.N8N_LOOP_LOCAL_PG_URL.trim(),
+      url: pgUrl,
       stop: async () => {},
     };
   }
@@ -150,6 +154,7 @@ const child = spawn(
     stdio: 'inherit',
     env: {
       ...process.env,
+      N8N_WERK_LOCAL_PG_URL: pg.url,
       N8N_LOOP_LOCAL_PG_URL: pg.url,
     },
   },

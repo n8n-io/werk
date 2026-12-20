@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// loopctl: drive this checkout's dev build of n8n Werk on its own data folder, through its UI, and keep proof.
-// Every command prints one JSON object ({ok, ...}) and exits 0 or 1. `loopctl help` lists the commands.
+// werkctl: drive this checkout's dev build of n8n Werk on its own data folder, through its UI, and keep proof.
+// Every command prints one JSON object ({ok, ...}) and exits 0 or 1. `werkctl help` lists the commands.
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -60,7 +60,7 @@ const HELP = {
   a11y: '[label] [--check]  scan the window with axe. Use --check to fail on violations',
   find: '<role> [name|/re/]  matches with refs and boxes',
   eval: '<js>  run in the renderer (setup/read only, never proof of an action)',
-  call: '<method> [json-args-array]  window.n8nLoop[method](...args) (setup/read only)',
+  call: '<method> [json-args-array]  window.n8nWerk[method](...args) (setup/read only)',
   click:
     '<role> <name> [--nth n] [--double] [--right] [--then-press-first keys] [--then-type text] [--then-press keys]  or click <ref>, or click --at x,y for what no snapshot lists (inside a frame), in CSS pixels',
   hover: '<role> <name> [--nth n]  or hover <ref>',
@@ -80,7 +80,7 @@ const HELP = {
     '<name>  seed a models.json profile (fake, anthropic, …) and select it',
   seed: 'project <name> [--files dir] | settings <json> | scale [--projects n --files n --threads n --mcp n]',
   measure:
-    '<method> [json-args] [--runs n]  time a window.n8nLoop call in the app: p50, p95, max in ms',
+    '<method> [json-args] [--runs n]  time a window.n8nWerk call in the app: p50, p95, max in ms',
   evidence: '[--verdict v] [--note text]  write index.md for --task',
 };
 
@@ -133,13 +133,13 @@ async function withPage(fn) {
 async function fake(path, init) {
   const state = readState();
   if (!state?.fake?.port)
-    throw new LoopctlError('not launched: run loopctl launch');
+    throw new LoopctlError('not launched: run werkctl launch');
   const res = await fetch(`http://127.0.0.1:${state.fake.port}${path}`, {
     ...init,
     signal: AbortSignal.timeout(5000),
   }).catch(() => {
     throw new LoopctlError(
-      `the fake model doesn't answer on port ${state.fake.port}: run loopctl doctor`,
+      `the fake model doesn't answer on port ${state.fake.port}: run werkctl doctor`,
     );
   });
 
@@ -192,12 +192,12 @@ async function threadsBusy(cdp) {
 
 const QUIET_MS = 500;
 const QUIET_PROBE = `(() => {
-  if (!window.__loopctlQuiet) {
-    window.__loopctlQuiet = {at: Date.now()};
-    new MutationObserver(() => { window.__loopctlQuiet.at = Date.now(); })
+  if (!window.__werkctlQuiet) {
+    window.__werkctlQuiet = {at: Date.now()};
+    new MutationObserver(() => { window.__werkctlQuiet.at = Date.now(); })
       .observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
   }
-  return Date.now() - window.__loopctlQuiet.at;
+  return Date.now() - window.__werkctlQuiet.at;
 })()`;
 
 const commands = {
@@ -696,7 +696,7 @@ const commands = {
 
   help: () =>
     ok({
-      usage: 'loopctl <command> [args] [--task <name>]',
+      usage: 'werkctl <command> [args] [--task <name>]',
       commands: Object.entries(HELP).map(([c, h]) => `${c} ${h}`),
     }),
 };
@@ -711,9 +711,9 @@ async function main() {
   try {
     task = taskName(flags);
     if (!run)
-      throw new LoopctlError(`unknown command "${name}": run loopctl help`);
+      throw new LoopctlError(`unknown command "${name}": run werkctl help`);
     if (flags.help && name !== 'help')
-      result = ok({usage: `loopctl ${name} ${HELP[name] ?? ''}`});
+      result = ok({usage: `werkctl ${name} ${HELP[name] ?? ''}`});
     else result = await run({positionals, flags, task});
   } catch (err) {
     result = {

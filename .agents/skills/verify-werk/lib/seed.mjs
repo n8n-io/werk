@@ -1,4 +1,4 @@
-// Seeding through the app's own API (window.n8nLoop), the same calls the Settings page makes.
+// Seeding through the app's own API (window.n8nWerk), the same calls the Settings page makes.
 // Never writes settings.json or auth.json by hand.
 import {execFileSync} from 'node:child_process';
 import {
@@ -14,15 +14,15 @@ import {join} from 'node:path';
 import {LoopctlError} from './instance.mjs';
 import {CHECKOUT, mainCheckout, paths} from './state.mjs';
 
-export const FAKE_CREDENTIAL = 'Fake model (loopctl)';
+export const FAKE_CREDENTIAL = 'Fake model (werkctl)';
 
-/** Calls window.n8nLoop[method](...args) in the app and returns the result. */
+/** Calls window.n8nWerk[method](...args) in the app and returns the result. */
 export function call(cdp, method, args = []) {
   return cdp.evaluate(
     `(async () => {
-      const api = window.n8nLoop;
+      const api = window.n8nWerk;
       if (typeof api?.[${JSON.stringify(method)}] !== 'function')
-        throw new Error('window.n8nLoop has no ' + ${JSON.stringify(method)});
+        throw new Error('window.n8nWerk has no ' + ${JSON.stringify(method)});
       return api[${JSON.stringify(method)}](...${JSON.stringify(args)});
     })()`,
   );
@@ -138,7 +138,7 @@ export async function seedProfile(cdp, name, fakePort) {
     );
 
   const custom = profile.provider === 'custom';
-  const credName = `${name} (loopctl)`;
+  const credName = `${name} (werkctl)`;
   let s = await call(cdp, 'getSettings');
   let cred = s.credentials.find(c => c.name === credName);
 
@@ -234,9 +234,9 @@ export async function seedProject(cdp, name, {files} = {}) {
   git(dir, ['add', '-A']);
   git(dir, [
     '-c',
-    'user.name=loopctl',
+    'user.name=werkctl',
     '-c',
-    'user.email=loopctl@example.invalid',
+    'user.email=werkctl@example.invalid',
     'commit',
     '-qm',
     'Initial commit',
@@ -322,7 +322,7 @@ export async function seedScale(cdp, sizes = {}) {
 
     if (!source)
       throw new LoopctlError(
-        'seed scale threads forks an existing thread: `loopctl send "hello"` once first',
+        'seed scale threads forks an existing thread: `werkctl send "hello"` once first',
       );
 
     for (let t = 0; t < n.threads; t++) {
@@ -357,14 +357,14 @@ export async function seedScale(cdp, sizes = {}) {
   return {made, sizes: n, seconds: (Date.now() - started) / 1000};
 }
 
-/** Times a window.n8nLoop call `runs` times in the app and reports the spread in milliseconds. */
+/** Times a window.n8nWerk call `runs` times in the app and reports the spread in milliseconds. */
 export async function measureCall(cdp, method, args = [], runs = 20) {
   const ms = await cdp.evaluate(
     `(async () => {
       const out = [];
       for (let i = 0; i < ${Number(runs)}; i++) {
         const t = performance.now();
-        await window.n8nLoop[${JSON.stringify(method)}](...${JSON.stringify(args)});
+        await window.n8nWerk[${JSON.stringify(method)}](...${JSON.stringify(args)});
         out.push(performance.now() - t);
       }
       return out;

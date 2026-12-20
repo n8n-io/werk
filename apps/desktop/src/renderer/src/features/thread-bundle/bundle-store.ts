@@ -1,4 +1,4 @@
-import type {ThreadImportPreview} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {ThreadImportPreview} from '@n8n-werk/protocol/host-api/thread-bundle';
 import {useSyncExternalStore} from 'react';
 
 import {host, local} from '@/lib/host';
@@ -79,7 +79,7 @@ export async function openImport(source?: 'devhub'): Promise<void> {
     const message = ipcErrorMessage(err);
     notify(
       source === 'devhub'
-        ? `${message} Go back to the original DevHub page and click Open in Loop again.`
+        ? `${message} Go back to the original DevHub page and click Open in Werk again.`
         : `Couldn't open that file: ${message}`,
       'error',
     );

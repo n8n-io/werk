@@ -1,5 +1,5 @@
-import type {Handlers} from '@n8n-loop/host';
-import type {VoiceMicStatus} from '@n8n-loop/protocol/host-api/ipc';
+import type {Handlers} from '@n8n-werk/host';
+import type {VoiceMicStatus} from '@n8n-werk/protocol/host-api/ipc';
 import {globalShortcut, shell, systemPreferences} from 'electron';
 
 import {type ShortcutModifier, shortcutChords} from '../shared/shortcuts';

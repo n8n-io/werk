@@ -4,7 +4,7 @@ import type {
   ApprovalPolicy,
   CoreEvent,
   PermissionRule,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   type Bot,
   type BotInput,
@@ -15,8 +15,8 @@ import {
   MAX_BOT_RULES,
   randomBotFace,
   stripHandoff,
-} from '@n8n-loop/protocol/host-api/bots';
-import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
+} from '@n8n-werk/protocol/host-api/bots';
+import {answerSummary, runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 import {
   type BotTrigger,
   MAX_GATHERED,
@@ -24,7 +24,7 @@ import {
   triggerMatches,
   triggerSummary,
   triggerText,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 
 import {JsonDoc} from '../data/json-doc';
 import type {DocumentStore} from '../data/storage';
@@ -1091,7 +1091,7 @@ export class Bots {
     if (!sections.length) return undefined;
 
     return [
-      'Note on already-queued bot messages (consider these before sending another message; use loop_threads queue_update / queue_remove to edit or drop your own, or coordinate with other bots):',
+      'Note on already-queued bot messages (consider these before sending another message; use werk_threads queue_update / queue_remove to edit or drop your own, or coordinate with other bots):',
       ...sections,
     ].join('\n');
   }

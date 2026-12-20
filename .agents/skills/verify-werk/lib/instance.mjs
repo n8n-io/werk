@@ -117,7 +117,7 @@ export class LoopctlError extends Error {
 function requireState() {
   const state = readState();
   if (!state?.app?.pid)
-    throw new LoopctlError('not launched: run loopctl launch');
+    throw new LoopctlError('not launched: run werkctl launch');
 
   return state;
 }
@@ -127,7 +127,7 @@ export async function page(state = requireState()) {
   const list = await targets(state.app.debugPort);
   if (!list.length)
     throw new LoopctlError(
-      `nothing answers on debugging port ${state.app.debugPort}: run loopctl doctor`,
+      `nothing answers on debugging port ${state.app.debugPort}: run werkctl doctor`,
     );
   const t = appTarget(list, state.app.rendererUrl);
   if (!t)
@@ -140,7 +140,7 @@ export async function page(state = requireState()) {
   return cdp;
 }
 
-const READY = `(() => typeof window.n8nLoop === 'object' && (document.querySelector('#root')?.childElementCount ?? 0) > 0)()`;
+const READY = `(() => typeof window.n8nWerk === 'object' && (document.querySelector('#root')?.childElementCount ?? 0) > 0)()`;
 
 /** Waits until the app window has rendered and its API is up; returns the connection. */
 export async function waitReady(state, timeoutMs = LAUNCH_TIMEOUT, since = 0) {
@@ -265,10 +265,11 @@ export async function launch({fresh = false} = {}) {
 
   const desktop = join(CHECKOUT, 'apps', 'desktop');
   const env = {...process.env};
-  // A loopctl started from inside a dev Loop must not inherit its renderer URL or data switches.
+  // A werkctl started from inside a dev Loop must not inherit its renderer URL or data switches.
   for (const key of [
     'ELECTRON_RENDERER_URL',
     'ELECTRON_RUN_AS_NODE',
+    'N8N_WERK_SEPARATE_DATA',
     'N8N_LOOP_SEPARATE_DATA',
     'ROKURA_SEPARATE_DATA',
   ])
@@ -279,7 +280,9 @@ export async function launch({fresh = false} = {}) {
     if (
       SERVICE_ENV.test(key) &&
       !MODEL_ENV.test(key) &&
+      key !== 'N8N_WERK_FLAGS' &&
       key !== 'N8N_LOOP_FLAGS' &&
+      key !== 'N8N_WERK_LOCAL_PG_URL' &&
       key !== 'N8N_LOOP_LOCAL_PG_URL'
     )
       delete env[key];
@@ -289,7 +292,7 @@ export async function launch({fresh = false} = {}) {
     env.PATH,
   ].join(':');
 
-  env.N8N_LOOP_HOME = paths.home;
+  env.N8N_WERK_HOME = paths.home;
   env.ELECTRON_ENABLE_LOGGING = '1';
 
   const log = openSync(paths.appLog, 'w');
@@ -340,7 +343,7 @@ async function dataGuard(state) {
   const cdp = await page(state);
 
   try {
-    const dd = await cdp.evaluate('window.n8nLoop.devData()');
+    const dd = await cdp.evaluate('window.n8nWerk.devData()');
     const ok = real(dd.path) === real(paths.data);
 
     return {ok, detail: `uses ${dd.path}, expected ${paths.data}`};
@@ -356,7 +359,7 @@ export async function doctor() {
   const add = (name, pass, detail, required = true) =>
     checks.push({name, pass, detail, required});
 
-  add('state file', Boolean(state), state ? paths.state : 'run loopctl launch');
+  add('state file', Boolean(state), state ? paths.state : 'run werkctl launch');
 
   if (!state) return {ok: false, checks};
 
@@ -432,7 +435,7 @@ export async function doctor() {
       : 'no MCP server in the app under test reaches outside this machine',
   );
 
-  add('home folder', true, `N8N_LOOP_HOME=${paths.home}`, false);
+  add('home folder', true, `N8N_WERK_HOME=${paths.home}`, false);
 
   const buildErrors = logTail(400).filter(l =>
     /Internal server error|error during build|Failed to resolve import|Pre-transform error|\[plugin:|Transform failed/i.test(

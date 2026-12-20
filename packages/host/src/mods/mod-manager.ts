@@ -15,7 +15,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import {dirname, extname, isAbsolute, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-import type {Attachment, ClientMsg, CoreEvent} from '@n8n-loop/protocol';
+import type {Attachment, ClientMsg, CoreEvent} from '@n8n-werk/protocol';
 import {
   type ModCommandContribution,
   type ModEventPayload,
@@ -36,8 +36,8 @@ import {
   type ModUiSnapshot,
   type ModsView,
   type ModView,
-} from '@n8n-loop/protocol/host-api/mods';
-import type {ShowViewInput} from '@n8n-loop/protocol/host-api/views';
+} from '@n8n-werk/protocol/host-api/mods';
+import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 import {DEFAULT_GROUP_ID, ModStore} from './mod-store';
 import type {
@@ -295,7 +295,7 @@ function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
       });
     }
   });
-  window.n8nLoopMod = {
+  window.n8nWerkMod = {
     context: ${safeCtx},
     rpc: function(method, payload) {
       return new Promise(function(resolve, reject) {
@@ -309,6 +309,8 @@ function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
       return function() { listeners.delete(fn); };
     }
   };
+  // Legacy alias for mods written before the n8n Loop -> n8n Werk rename.
+  window.n8nLoopMod = window.n8nWerkMod;
   window.parent.postMessage({ __loopModNonce: NONCE, type: 'ready' }, '*');
 })();
 </script>`;
@@ -1106,6 +1108,11 @@ export class ModManager {
     scanRoot(this.deps.userDir, 'user');
 
     for (const ws of this.deps.workspaceRoots()) {
+      scanRoot(join(ws.dir, '.n8n-werk', 'mods'), 'workspace', {
+        id: ws.workspaceId,
+        name: ws.workspaceName,
+      });
+
       scanRoot(join(ws.dir, '.n8n-loop', 'mods'), 'workspace', {
         id: ws.workspaceId,
         name: ws.workspaceName,

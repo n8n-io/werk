@@ -1,4 +1,4 @@
-import type {ContextBreakdown} from '@n8n-loop/protocol';
+import type {ContextBreakdown} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {contextBreakdown} from '../../intelligence/context/context-breakdown.ts';

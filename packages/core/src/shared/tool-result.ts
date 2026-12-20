@@ -1,4 +1,4 @@
-import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
+import type {ScriptStep, ToolFileEdit} from '@n8n-werk/protocol';
 
 /** Hint for how the model boundary (`ToolRunner`) should spill an oversized tool output to disk. */
 export interface ToolSpillHint {

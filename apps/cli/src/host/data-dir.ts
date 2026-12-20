@@ -21,7 +21,7 @@ export function resolveDataDir({
   platform?: NodeJS.Platform;
   home?: string;
 } = {}): string {
-  const given = flag ?? env.LOOP_DATA_DIR;
+  const given = flag ?? env.WERK_DATA_DIR ?? env.LOOP_DATA_DIR;
   if (given) return resolve(cwd, given);
 
   if (platform === 'linux')

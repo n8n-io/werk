@@ -1,4 +1,4 @@
-import type {AppProposal} from '@n8n-loop/protocol';
+import type {AppProposal} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {errorMessage} from '../../../shared/errors.ts';

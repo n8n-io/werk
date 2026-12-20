@@ -6,7 +6,7 @@
       "tools": [
         {
           "name": "write_file",
-          "args": {"path": "hello.txt", "content": "hello from loopctl\n"}
+          "args": {"path": "hello.txt", "content": "hello from werkctl\n"}
         }
       ]
     },
