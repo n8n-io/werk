@@ -16,6 +16,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 
 import {
+  needsWorktreeRepair,
   repairMigratedWorktrees,
   resolveAndMigrateUserData,
 } from '../src/main/user-data-migration';
@@ -98,10 +99,12 @@ test('repairMigratedWorktrees rewrites gitdir back-pointers so worktrees work ev
     const res = resolveAndMigrateUserData(appData);
     assert.equal(res.dir, werkDir);
     assert.equal(res.migratedFrom, loopDir);
+    assert.equal(needsWorktreeRepair(werkDir), true);
 
     const repair = await repairMigratedWorktrees(werkDir);
     assert.equal(repair.repaired, 1);
     assert.equal(repair.failed, 0);
+    assert.equal(needsWorktreeRepair(werkDir), false);
 
     // Delete the backward symlink to prove git worktree repair updated .git/worktrees/*/gitdir itself.
     unlinkSync(loopDir);
@@ -132,6 +135,29 @@ test('when both real n8n Werk and real n8n Loop dirs exist, neither is clobbered
     assert.equal(res.dir, werkDir);
     assert.equal(res.migratedFrom, undefined);
     assert.equal(res.leftBehind, loopDir);
+  } finally {
+    rmSync(appData, {recursive: true, force: true});
+  }
+});
+
+test('stub n8n Werk dir (e.g. Crashpad only) is displaced so populated n8n Loop migrates', () => {
+  const appData = tempDir('werk-mig-stub-');
+
+  try {
+    const loopDir = join(appData, 'n8n Loop');
+    const werkDir = join(appData, 'n8n Werk');
+    mkdirSync(join(werkDir, 'Crashpad'), {recursive: true});
+    mkdirSync(loopDir, {recursive: true});
+    writeFileSync(join(loopDir, 'workspace.json'), '{"version":6}');
+
+    const res = resolveAndMigrateUserData(appData);
+    assert.equal(res.dir, werkDir);
+    assert.equal(res.migratedFrom, loopDir);
+    assert.equal(res.leftBehind, undefined);
+    assert.equal(
+      readFileSync(join(werkDir, 'workspace.json'), 'utf8'),
+      '{"version":6}',
+    );
   } finally {
     rmSync(appData, {recursive: true, force: true});
   }

@@ -195,6 +195,7 @@ function readModFiles(folderPath: string): ModFile[] {
 }
 
 const MOD_CACHE_PREFIX = '.n8n-werk-mod-cache-';
+const LEGACY_MOD_CACHE_PREFIX = '.n8n-loop-mod-cache-';
 const MOD_START_TIMEOUT_MS = 15_000;
 
 function isInsideDir(root: string, target: string): boolean {
@@ -1147,7 +1148,8 @@ export class ModManager {
         if (
           name === 'node_modules' ||
           name === '.cache' ||
-          name.startsWith(MOD_CACHE_PREFIX)
+          name.startsWith(MOD_CACHE_PREFIX) ||
+          name.startsWith(LEGACY_MOD_CACHE_PREFIX)
         ) {
           continue;
         }
@@ -1221,13 +1223,14 @@ export class ModManager {
 
   private pruneCacheForMod(modId: string, keepFile?: string): void {
     const escaped = modId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const escapedPrefix = MOD_CACHE_PREFIX.replace(
-      /[.*+?^${}()|[\]\\]/g,
-      '\\$&',
-    );
+    const escapedPrefixes = [MOD_CACHE_PREFIX, LEGACY_MOD_CACHE_PREFIX]
+      .map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('|');
 
     const legacyPattern = new RegExp(`^${escaped}-\\d+\\.mjs$`);
-    const localPattern = new RegExp(`^${escapedPrefix}${escaped}-\\d+\\.mjs$`);
+    const localPattern = new RegExp(
+      `^(?:${escapedPrefixes})${escaped}-\\d+\\.mjs$`,
+    );
 
     const targets: Array<{dir: string; pattern: RegExp}> = [
       {dir: join(this.deps.userDir, '.cache'), pattern: legacyPattern},

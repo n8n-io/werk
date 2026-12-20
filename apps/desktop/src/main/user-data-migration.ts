@@ -5,7 +5,9 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import {dirname, join} from 'node:path';
 
@@ -17,11 +19,70 @@ export interface UserDataResolution {
   migratedFrom?: string;
 }
 
+const WORKTREE_REPAIR_MARKER = '.worktree-repair-pending';
+
+const APP_STATE_MARKERS = [
+  'workspace.json',
+  'database',
+  'database.sqlite',
+  'settings.json',
+  'auth.json',
+  'account-session.json',
+  'threads',
+  'worktrees',
+  'memory',
+  'skills',
+  'bots',
+] as const;
+
 function isRealDir(p: string): boolean {
   try {
     const stat = lstatSync(p);
 
     return stat.isDirectory() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `dir` contains actual app data rather than only Electron/Chromium stub folders (e.g. Cache, Crashpad). */
+export function hasAppState(dir: string): boolean {
+  if (!isRealDir(dir)) return false;
+
+  return APP_STATE_MARKERS.some(marker => existsSync(join(dir, marker)));
+}
+
+/** Whether a previous `n8n Loop -> n8n Werk` migration still needs git worktree back-pointers repaired. */
+export function needsWorktreeRepair(dataDir: string): boolean {
+  return existsSync(join(dataDir, WORKTREE_REPAIR_MARKER));
+}
+
+function linkLegacyDir(target: string, linkPath: string): void {
+  try {
+    symlinkSync(
+      target,
+      linkPath,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+  } catch {
+    // Best-effort symlink; worktree repair still updates git pointers directly.
+  }
+}
+
+function moveStubAside(werkDir: string, appData: string): boolean {
+  try {
+    const entries = readdirSync(werkDir);
+
+    if (entries.length === 0) {
+      rmSync(werkDir, {recursive: true, force: true});
+
+      return true;
+    }
+
+    const backup = join(appData, `n8n Werk.stub-${Date.now()}`);
+    renameSync(werkDir, backup);
+
+    return true;
   } catch {
     return false;
   }
@@ -33,6 +94,8 @@ function isRealDir(p: string): boolean {
  * - Existing `n8n Loop` folders move to `n8n Werk` once and leave a backward symlink `n8n Loop -> n8n Werk` so any
  *   external script, open terminal, or un-repaired git worktree keeps working. If the rename fails (e.g. locked by
  *   another process), the app falls back to `n8n Loop` without losing data.
+ * - If `n8n Werk` exists only as an empty/Chromium stub directory while `n8n Loop` (or `Rokura`) has real app state,
+ *   the stub is moved aside so the real data migrates instead of being stranded.
  * - Legacy `Rokura` folders (when neither `n8n Werk` nor `n8n Loop` exists) move to `n8n Werk`.
  */
 export function resolveAndMigrateUserData(appData: string): UserDataResolution {
@@ -43,18 +106,29 @@ export function resolveAndMigrateUserData(appData: string): UserDataResolution {
   let dir = werkDir;
   let migratedFrom: string | undefined;
 
-  if (existsSync(werkDir)) {
+  const werkExists = existsSync(werkDir);
+  const canDisplaceStub =
+    werkExists &&
+    isRealDir(werkDir) &&
+    !hasAppState(werkDir) &&
+    (hasAppState(loopDir) || (!isRealDir(loopDir) && hasAppState(rokuraDir)));
+
+  const werkAvailable =
+    !werkExists || (canDisplaceStub && moveStubAside(werkDir, appData));
+
+  if (!werkAvailable) {
     dir = werkDir;
   } else if (isRealDir(loopDir)) {
     try {
       renameSync(loopDir, werkDir);
       dir = werkDir;
       migratedFrom = loopDir;
+      linkLegacyDir(werkDir, loopDir);
 
       try {
-        symlinkSync(werkDir, loopDir);
+        writeFileSync(join(werkDir, WORKTREE_REPAIR_MARKER), '1');
       } catch {
-        // Best-effort symlink; worktree repair still updates git pointers directly.
+        // Best-effort marker; repair can still be invoked directly.
       }
     } catch {
       dir = loopDir;
@@ -134,24 +208,45 @@ export async function repairMigratedWorktrees(
 
   let repaired = 0;
   let failed = 0;
+  const concurrency = 4;
+  let nextIdx = 0;
+
+  const worker = async () => {
+    while (nextIdx < pairs.length) {
+      const pair = pairs[nextIdx++]!;
+
+      await new Promise<void>(resolve => {
+        execFile(
+          'git',
+          [
+            '--git-dir',
+            pair.mainGitDir,
+            'worktree',
+            'repair',
+            pair.worktreePath,
+          ],
+          {timeout: 15_000},
+          err => {
+            if (err) failed++;
+            else repaired++;
+            resolve();
+          },
+        );
+      });
+    }
+  };
 
   await Promise.all(
-    pairs.map(
-      ({mainGitDir, worktreePath}) =>
-        new Promise<void>(resolve => {
-          execFile(
-            'git',
-            ['--git-dir', mainGitDir, 'worktree', 'repair', worktreePath],
-            {timeout: 15_000},
-            err => {
-              if (err) failed++;
-              else repaired++;
-              resolve();
-            },
-          );
-        }),
-    ),
+    Array.from({length: Math.min(concurrency, pairs.length)}, () => worker()),
   );
+
+  if (failed === 0) {
+    try {
+      rmSync(join(dataDir, WORKTREE_REPAIR_MARKER), {force: true});
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
 
   return {repaired, failed};
 }

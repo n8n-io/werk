@@ -504,6 +504,7 @@ export function createHttpServer({
       res.writeHead(200, {
         'content-type': 'application/json',
         'cache-control': 'public, max-age=3600',
+        vary: 'host, x-forwarded-host',
       });
 
       const rawHost = String(
@@ -549,6 +550,7 @@ export function createHttpServer({
                 : (async () => {
                     if (
                       canonicalOrigin &&
+                      !path.startsWith('/assets/') &&
                       (req.method === 'GET' || req.method === 'HEAD')
                     ) {
                       const reqHost = String(

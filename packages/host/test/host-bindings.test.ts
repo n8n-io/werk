@@ -399,6 +399,88 @@ test('BindingBackend normalizes legacy n8n Loop worktree and bot paths on load a
   }
 });
 
+test('BindingBackend retries persisting normalized legacy bindings after a transient write failure', async () => {
+  const inner = new MemoryBackend();
+  const base = realpathSync(
+    mkdtempSync(join(tmpdir(), 'werk-bindings-retry-')),
+  );
+
+  const werkData = join(base, 'n8n Werk');
+  const loopData = join(base, 'n8n Loop');
+  mkdirSync(werkData, {recursive: true});
+
+  try {
+    await inner.write({
+      projects: {
+        put: [{id: 'p1', sources: [{id: 's-bot', kind: 'folder'}]}],
+        delete: [],
+      },
+      [BINDINGS]: {
+        put: [
+          {
+            id: 'host-a:p1',
+            hostId: 'host-a',
+            projectId: 'p1',
+            sources: {'s-bot': join(loopData, 'bots', 'b1')},
+            worktrees: {},
+          },
+        ],
+        delete: [],
+      },
+    });
+
+    let failNextWrite = true;
+    let writeCalls = 0;
+    const flaky: typeof inner = {
+      load: kind => inner.load(kind),
+      write: async batch => {
+        writeCalls++;
+
+        if (failNextWrite) {
+          failNextWrite = false;
+          throw new Error('transient pg error');
+        }
+
+        return inner.write(batch);
+      },
+    } as typeof inner;
+
+    const backend = new BindingBackend(
+      flaky,
+      'host-a',
+      undefined,
+      undefined,
+      werkData,
+    );
+
+    // First load normalizes in memory even though persist fails.
+    const first = (await backend.load('projects')) as {
+      sources: {path: string}[];
+    }[];
+
+    assert.equal(first[0]!.sources[0]!.path, join(werkData, 'bots', 'b1'));
+    assert.equal(writeCalls, 1);
+    assert.equal(
+      ((await inner.load(BINDINGS)) as HostBinding[])[0]!.sources['s-bot'],
+      join(loopData, 'bots', 'b1'),
+    );
+
+    // Second load retries and persists.
+    await backend.load('projects');
+    assert.equal(writeCalls, 2);
+    assert.equal(
+      ((await inner.load(BINDINGS)) as HostBinding[])[0]!.sources['s-bot'],
+      join(werkData, 'bots', 'b1'),
+    );
+
+    // Third load sees nothing left to rewrite.
+    await backend.load('projects');
+    assert.equal(writeCalls, 2);
+  } finally {
+    rmSync(base, {recursive: true, force: true});
+  }
+});
+
 test('git.removeWorktree removes a repaired worktree when given a symlinked legacy n8n Loop path', async () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'werk-git-rm-')));
   const repo = join(base, 'repo');

@@ -378,3 +378,10 @@ test("deleteCommentArgs builds `gh api -X DELETE` on the comment's REST id", () 
     'repos/acme/api/pulls/comments/100',
   ]);
 });
+
+test('appendPrFooter avoids duplicating either n8n Werk or legacy n8n Loop footers', () => {
+  const legacy = 'PR body\n\n---\n<sub>Made with **n8n Loop**</sub>';
+  assert.equal(appendPrFooter(legacy), legacy);
+  const current = appendPrFooter('PR body');
+  assert.equal(appendPrFooter(current), current);
+});

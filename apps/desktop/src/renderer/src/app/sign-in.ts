@@ -1,4 +1,5 @@
 const VERIFIER_KEY = 'n8n-werk.signInVerifier';
+const LEGACY_VERIFIER_KEY = 'n8n-loop.signInVerifier';
 
 const base64url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))
@@ -50,8 +51,12 @@ export async function finishSignIn(base: string): Promise<string | undefined> {
   url.searchParams.delete('code');
   history.replaceState(null, '', url.pathname + url.search + url.hash);
 
-  const verifier = sessionStorage.getItem(VERIFIER_KEY);
+  const verifier =
+    sessionStorage.getItem(VERIFIER_KEY) ??
+    sessionStorage.getItem(LEGACY_VERIFIER_KEY);
+
   sessionStorage.removeItem(VERIFIER_KEY);
+  sessionStorage.removeItem(LEGACY_VERIFIER_KEY);
   if (!verifier) throw new Error('This sign-in started elsewhere. Try again.');
 
   const res = await fetch(`${base}/auth/token`, {

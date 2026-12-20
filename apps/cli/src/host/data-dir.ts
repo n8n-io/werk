@@ -1,4 +1,43 @@
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, lstatSync, readFileSync} from 'node:fs';
+
+const APP_STATE_MARKERS = [
+  'workspace.json',
+  'database',
+  'database.sqlite',
+  'settings.json',
+  'auth.json',
+  'account-session.json',
+  'cli-session.json',
+  'threads',
+  'worktrees',
+] as const;
+
+function hasAppState(dir: string): boolean {
+  try {
+    if (!lstatSync(dir).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+
+  return APP_STATE_MARKERS.some(m => existsSync(join(dir, m)));
+}
+
+function pickDataDir(werk: string, ...fallbacks: string[]): string {
+  if (hasAppState(werk)) return werk;
+
+  for (const legacy of fallbacks) {
+    if (hasAppState(legacy)) return legacy;
+  }
+
+  if (existsSync(werk)) return werk;
+
+  for (const legacy of fallbacks) {
+    if (existsSync(legacy)) return legacy;
+  }
+
+  return werk;
+}
+
 import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 
@@ -29,7 +68,7 @@ export function resolveDataDir({
     const werk = join(base, 'n8n-werk');
     const loop = join(base, 'n8n-loop');
 
-    return !existsSync(werk) && existsSync(loop) ? loop : werk;
+    return pickDataDir(werk, loop);
   }
 
   if (platform === 'win32') {
@@ -37,7 +76,7 @@ export function resolveDataDir({
     const werk = join(base, 'n8n Werk');
     const loop = join(base, 'n8n Loop');
 
-    return !existsSync(werk) && existsSync(loop) ? loop : werk;
+    return pickDataDir(werk, loop);
   }
 
   const appData = join(home, 'Library', 'Application Support');
@@ -45,10 +84,7 @@ export function resolveDataDir({
   const loop = join(appData, 'n8n Loop');
   const legacy = join(appData, 'Rokura');
 
-  if (existsSync(werk)) return werk;
-  if (existsSync(loop)) return loop;
-
-  return existsSync(legacy) ? legacy : werk;
+  return pickDataDir(werk, loop, legacy);
 }
 
 interface Session {

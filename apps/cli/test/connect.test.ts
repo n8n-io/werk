@@ -69,6 +69,33 @@ test('the data folder: flag, then LOOP_DATA_DIR, then the app’s', () => {
     resolveDataDir({env: {}, platform: 'darwin', home: existingHome}),
     join(existingHome, 'Library', 'Application Support', 'n8n Loop'),
   );
+
+  // An empty/stub n8n Werk dir does not shadow a populated n8n Loop dir.
+  const stubHome = tempDir();
+  mkdirSync(
+    join(stubHome, 'Library', 'Application Support', 'n8n Werk', 'Cache'),
+    {recursive: true},
+  );
+
+  mkdirSync(join(stubHome, 'Library', 'Application Support', 'n8n Loop'), {
+    recursive: true,
+  });
+
+  writeFileSync(
+    join(
+      stubHome,
+      'Library',
+      'Application Support',
+      'n8n Loop',
+      'workspace.json',
+    ),
+    '{}',
+  );
+
+  assert.equal(
+    resolveDataDir({env: {}, platform: 'darwin', home: stubHome}),
+    join(stubHome, 'Library', 'Application Support', 'n8n Loop'),
+  );
 });
 
 test('the account: the app’s plain session once synced, else the one loop login saves', () => {

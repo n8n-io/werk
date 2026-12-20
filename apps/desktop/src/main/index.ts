@@ -63,6 +63,7 @@ import {TerminalConfigStore} from './terminal-config';
 import {Terminals} from './terminals';
 import {Updater} from './updater';
 import {
+  needsWorktreeRepair,
   repairMigratedWorktrees,
   resolveAndMigrateUserData,
 } from './user-data-migration';
@@ -77,14 +78,10 @@ mark('main-loaded');
 /** The old folder, when it's still there next to the new one: it was never moved, so the host takes in its memory. */
 let leftBehind: string | undefined;
 
-if (!app.commandLine.hasSwitch('user-data-dir')) {
+if (!DevData.enabled && !app.commandLine.hasSwitch('user-data-dir')) {
   const resolved = resolveAndMigrateUserData(app.getPath('appData'));
   app.setPath('userData', resolved.dir);
   leftBehind = resolved.leftBehind;
-
-  if (resolved.migratedFrom) {
-    void repairMigratedWorktrees(resolved.dir);
-  }
 }
 
 // The dev build has its own data folder ("n8n Werk Dev", or existing "n8n Loop Dev" so its Postgres schema hash and
@@ -517,6 +514,10 @@ app.whenReady().then(async () => {
   mark('electron-ready');
   if (!ensureInApplicationsFolder()) return;
   if (!(await holdDataFolder())) return;
+
+  if (needsWorktreeRepair(app.getPath('userData'))) {
+    void repairMigratedWorktrees(app.getPath('userData'));
+  }
 
   // electron-builder declares the scheme in the macOS bundle and Linux desktop entry. NSIS needs this at runtime.
   if (app.isPackaged && process.platform === 'win32') {

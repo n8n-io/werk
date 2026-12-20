@@ -328,10 +328,12 @@ export class BindingBackend implements DataBackend {
     }
 
     if (rewritten.length > 0 && !this.migratedLegacyBindings) {
-      this.migratedLegacyBindings = true;
-      await this.inner
-        .write({[BINDINGS]: {put: rewritten, delete: []}})
-        .catch(() => {});
+      try {
+        await this.inner.write({[BINDINGS]: {put: rewritten, delete: []}});
+        this.migratedLegacyBindings = true;
+      } catch {
+        // Retry persisting on a later load; in-memory bindings are already normalized.
+      }
     }
 
     return (rows as PathedProject[]).map(p =>

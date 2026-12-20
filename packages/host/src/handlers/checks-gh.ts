@@ -232,7 +232,11 @@ export const PR_FOOTER =
 
 /** Appends the n8n Werk footer to a PR description unless it is already present. */
 export function appendPrFooter(body: string): string {
-  if (body.includes('Made with **n8n Werk**')) return body;
+  if (
+    body.includes('Made with **n8n Werk**') ||
+    body.includes('Made with **n8n Loop**')
+  )
+    return body;
   const trimmed = body.trimEnd();
 
   return trimmed ? `${trimmed}\n\n---\n${PR_FOOTER}` : PR_FOOTER;

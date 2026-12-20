@@ -225,6 +225,20 @@ interface RepairToolCallOptions {
  * Resolves a direct tool name (bare like `show_page`, or qualified like `display.show_page` / `display/show_page` /
  * `display:show_page`) against deferred namespaces. Returns null when zero or multiple namespaces match.
  */
+function lookupToolAlias(
+  aliases: Readonly<Record<string, string>> | undefined,
+  lowerWanted: string,
+): string | undefined {
+  if (!aliases) return undefined;
+  if (lowerWanted in aliases) return aliases[lowerWanted];
+
+  for (const [k, v] of Object.entries(aliases)) {
+    if (k.toLowerCase() === lowerWanted) return v;
+  }
+
+  return undefined;
+}
+
 function resolveDeferredTool(
   rawName: string,
   namespaces: readonly ToolNamespace[],
@@ -244,7 +258,7 @@ function resolveDeferredTool(
     );
 
     if (ns) {
-      const aliased = ns.toolAliases?.[trimmed.slice(sep.index + 1)];
+      const aliased = lookupToolAlias(ns.toolAliases, toolWanted);
       const targetTool = (aliased ?? toolWanted).toLowerCase();
       const matchedTool = Object.keys(ns.tools).find(
         t => t.toLowerCase() === targetTool,
@@ -258,7 +272,7 @@ function resolveDeferredTool(
   const matches: Array<{namespace: string; tool: string}> = [];
 
   for (const ns of namespaces) {
-    const aliased = ns.toolAliases?.[trimmed];
+    const aliased = lookupToolAlias(ns.toolAliases, wanted);
     const target = (aliased ?? wanted).toLowerCase();
     const matchedTool = Object.keys(ns.tools).find(
       t => t.toLowerCase() === target,
