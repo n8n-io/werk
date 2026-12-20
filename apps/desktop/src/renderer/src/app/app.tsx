@@ -550,14 +550,14 @@ export function App() {
 
   const [savedChangesScope, setSavedChangesScope] =
     useStoredState<ChangesScopeMode>(
-      'n8n-loop:changes-scope',
+      'n8n-werk:changes-scope',
       'uncommitted',
       (v): v is ChangesScopeMode => v === 'uncommitted' || v === 'branch',
     );
 
   const [changesCompareBase, setChangesCompareBase] = useStoredState<
     string | null
-  >('n8n-loop:changes-compare-base', null, isNullableString);
+  >('n8n-werk:changes-compare-base', null, isNullableString);
 
   const openChanges = () => {
     openPage({kind: 'changes'});
@@ -3799,6 +3799,7 @@ export function App() {
     const draftSegments = hasComposerDraft
       ? keptDrafts.get(draftKey)
       : undefined;
+
     const draftText = draftSegments ? segmentsToText(draftSegments).trim() : '';
     const composerState: VoiceAppSnapshot['composerState'] =
       draftText || attachments.items.length > 0 || pendingComments > 0

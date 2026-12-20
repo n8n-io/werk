@@ -81,7 +81,7 @@ const POLL_MS = 4000;
 let searchSeen = 0;
 
 /** Marks a drag as one of the tree's own rows, so drop targets can tell it apart from a dragged-in file. */
-const DRAG_TYPE = 'application/x-n8n-loop-tree-path';
+const DRAG_TYPE = 'application/x-n8n-werk-tree-path';
 
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 const parentOf = (path: string) =>
@@ -188,13 +188,13 @@ export function ProjectTree({
   // Git repos default to showing dotfiles and git-ignored files; gitless folders hide dotfiles unless opted in,
   // using a separate storage key so toggling dotfiles in one doesn't flip the other.
   const [gitDotfiles, setGitDotfiles] = useStoredState(
-    'n8n-loop.explorer.show-dotfiles',
+    'n8n-werk.explorer.show-dotfiles',
     true,
     isBoolean,
   );
 
   const [gitlessDotfiles, setGitlessDotfiles] = useStoredState(
-    'n8n-loop.explorer.show-dotfiles-gitless',
+    'n8n-werk.explorer.show-dotfiles-gitless',
     false,
     isBoolean,
   );
@@ -205,7 +205,7 @@ export function ProjectTree({
   const setShowDotfiles = isGit ? setGitDotfiles : setGitlessDotfiles;
 
   const [showIgnored, setShowIgnored] = useStoredState(
-    'n8n-loop.explorer.show-ignored',
+    'n8n-werk.explorer.show-ignored',
     true,
     isBoolean,
   );

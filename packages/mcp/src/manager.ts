@@ -409,7 +409,7 @@ async function connectClient(
   events?: EventsClientExtension,
 ): Promise<Client> {
   const client = new Client(
-    {name: 'n8n-loop', version: '0.1.0'},
+    {name: 'n8n-werk', version: '0.1.0'},
     {
       capabilities: {extensions: {[SKILLS_EXTENSION_ID]: {}}},
       extensions: events ? [events] : undefined,

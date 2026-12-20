@@ -106,7 +106,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
 
   // The renderer opens these in place (components/markdown.tsx), hidden threads included.
   const threadLinks = threads
-    ? ` To point the user to a thread, link it by its id as a markdown link, [its title](loop://thread/<id>): clicking it opens the thread, even one that isn't in the sidebar.`
+    ? ` To point the user to a thread, link it by its id as a markdown link, [its title](werk://thread/<id>): clicking it opens the thread, even one that isn't in the sidebar.`
     : '';
 
   const bots = opts.bots

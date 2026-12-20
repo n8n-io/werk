@@ -233,7 +233,7 @@ export const localGit: GitHost = {
       return undefined;
     }
   },
-  tempPath: () => join(tmpdir(), `n8n-loop-${randomUUID()}`),
+  tempPath: () => join(tmpdir(), `n8n-werk-${randomUUID()}`),
   async writeFile(abs, data) {
     mkdirSync(dirname(abs), {recursive: true});
     writeFileSync(abs, data);

@@ -679,7 +679,7 @@ export function buildVoiceContextUpdate(snapshot: VoiceAppSnapshot): string {
     .join(', ');
 
   const parts = [
-    `[Active Loop context updated]`,
+    `[Active n8n Werk context updated]`,
     `view=${viewPart}`,
     `tab=${tabPart}`,
     `thread=${threadPart}`,

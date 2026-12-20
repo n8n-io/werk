@@ -505,7 +505,7 @@ test('refresh hot-reloads edited mods, recovers fixed errored mods, and prunes .
 
   // Temp stripped .mjs file is cleaned up immediately after import (no leftover cache files).
   const leftovers = readdirSync(modDir).filter(f =>
-    f.startsWith('.n8n-loop-mod-cache-'),
+    f.startsWith('.n8n-werk-mod-cache-'),
   );
 
   assert.equal(leftovers.length, 0);
@@ -648,7 +648,7 @@ test('workspace mod does not inherit user mod approval and cache pruning avoids 
 
   // Neither mod leaves temp stripped cache files behind in its folder.
   assert.equal(
-    readdirSync(userFooBar).some(f => f.startsWith('.n8n-loop-mod-cache-')),
+    readdirSync(userFooBar).some(f => f.startsWith('.n8n-werk-mod-cache-')),
     false,
   );
 

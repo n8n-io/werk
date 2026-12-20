@@ -415,13 +415,13 @@ export async function openLocalPostgres(dir?: string): Promise<Sql> {
   if (sharedUrl && !hasOwnCluster) {
     const schema = dir
       ? localPgSchema(dir)
-      : `loop_ephemeral_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      : `werk_ephemeral_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
     return new ServerSql(sharedUrl, schema, undefined, {createSchema: true});
   }
 
   const persistent = Boolean(dir);
-  const databaseDir = dir ?? mkdtempSync(join(tmpdir(), 'n8n-loop-pg-'));
+  const databaseDir = dir ?? mkdtempSync(join(tmpdir(), 'n8n-werk-pg-'));
 
   if (persistent) assertSupportedCluster(databaseDir);
 

@@ -169,7 +169,7 @@ async function fetchGitHubPr(
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${token}`,
-        'User-Agent': 'n8n-loop',
+        'User-Agent': 'n8n-werk',
       },
       signal: AbortSignal.timeout(GH_TIMEOUT_MS),
     });
@@ -248,7 +248,7 @@ async function cloudSignals(
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
-        'User-Agent': 'n8n-loop',
+        'User-Agent': 'n8n-werk',
       },
       signal: AbortSignal.timeout(GH_TIMEOUT_MS),
       body: JSON.stringify({

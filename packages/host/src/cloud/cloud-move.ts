@@ -147,7 +147,7 @@ export async function fetchCheckout(
 
   const b64 = await machine.git.readFile(`${tmp}.b64`);
   await machine.git.remove(`${tmp}.b64`);
-  const dir = await mkdtemp(join(tmpdir(), 'n8n-loop-bundle-'));
+  const dir = await mkdtemp(join(tmpdir(), 'n8n-werk-bundle-'));
 
   try {
     const file = join(dir, 'work.bundle');

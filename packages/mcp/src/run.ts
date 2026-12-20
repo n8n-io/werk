@@ -312,7 +312,7 @@ export async function connectRunMcp(
   ): Promise<ToolNamespace | undefined> => {
     const {name, required, requiredTools, timeoutMs} = server;
     const client = new Client(
-      {name: 'n8n-loop', version: '0.1.0'},
+      {name: 'n8n-werk', version: '0.1.0'},
       {
         versionNegotiation: server.config.url ? {mode: 'auto'} : undefined,
       },

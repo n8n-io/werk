@@ -191,7 +191,7 @@ function apiReader(
         headers: {
           Accept: 'application/vnd.github+json',
           Authorization: `Bearer ${token}`,
-          'User-Agent': 'n8n-loop',
+          'User-Agent': 'n8n-werk',
         },
         signal,
       });

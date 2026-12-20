@@ -522,7 +522,7 @@ export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
   }
 
   Object.assign(env, {
-    CLAUDE_CODE_ENTRYPOINT: 'n8n-loop',
+    CLAUDE_CODE_ENTRYPOINT: 'n8n-werk',
     CLAUDE_CODE_DISABLE_ARTIFACT: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',

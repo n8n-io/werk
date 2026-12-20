@@ -1144,7 +1144,7 @@ export function ReviewMenu({
   );
 
   const [savedDest, setSavedDest] = useStoredState<'agent' | 'github'>(
-    'n8n-loop:review-destination',
+    'n8n-werk:review-destination',
     defaultDestination,
     isDestination,
   );

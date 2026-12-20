@@ -194,7 +194,7 @@ function readModFiles(folderPath: string): ModFile[] {
   return files;
 }
 
-const MOD_CACHE_PREFIX = '.n8n-loop-mod-cache-';
+const MOD_CACHE_PREFIX = '.n8n-werk-mod-cache-';
 const MOD_START_TIMEOUT_MS = 15_000;
 
 function isInsideDir(root: string, target: string): boolean {
@@ -256,7 +256,7 @@ function safeResolveEntry(folderPath: string, rel: string): string {
  */
 function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
   const safeCtx = JSON.stringify(context).replace(/</g, '\\u003c');
-  const injected = `<style id="n8n-loop-mod-theme">html,body{margin:0;padding:0;background:var(--color-canvas,transparent);color:var(--color-ink,inherit);font-family:var(--font-sans,system-ui,sans-serif);font-size:13px;line-height:1.45;}*{box-sizing:border-box;}</style>
+  const injected = `<style id="n8n-werk-mod-theme">html,body{margin:0;padding:0;background:var(--color-canvas,transparent);color:var(--color-ink,inherit);font-family:var(--font-sans,system-ui,sans-serif);font-size:13px;line-height:1.45;}*{box-sizing:border-box;}</style>
 <script>
 (function(){
   var params = new URLSearchParams(location.search);

@@ -37,7 +37,7 @@ test('worktrees are the default, but current requests and saved preferences take
 
 test('threads that start threads, bots included, are told how to link one', () => {
   const threads = {} as NonNullable<Parameters<typeof appTools>[0]['threads']>;
-  const link = /\[its title\]\(loop:\/\/thread\/<id>\)/;
+  const link = /\[its title\]\(werk:\/\/thread\/<id>\)/;
 
   for (const opts of [{threads}, {threads, threadsReportBack: true}]) {
     const body = appTools(opts).sections?.find(s => s.slot === 'app')?.body;

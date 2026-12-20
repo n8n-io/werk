@@ -103,7 +103,7 @@ export function BotImportDialog({
               setText(e.target.value);
               if (error) setError(null);
             }}
-            placeholder='{"format": "n8n-loop-bot", "version": 1, "bot": { ... }}'
+            placeholder='{"format": "n8n-werk-bot", "version": 1, "bot": { ... }}'
             className="min-h-44 font-mono text-xs"
             spellCheck={false}
           />

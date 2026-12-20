@@ -1,4 +1,4 @@
-const VERIFIER_KEY = 'n8n-loop.signInVerifier';
+const VERIFIER_KEY = 'n8n-werk.signInVerifier';
 
 const base64url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))

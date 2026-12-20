@@ -128,10 +128,10 @@ export const host: PortableApi = new Proxy({} as PortableApi, {
 });
 
 /** Fired on every `host.newThread` call, before it reaches the host. */
-export const NEW_THREAD_EVENT = 'n8n-loop:new-thread';
+export const NEW_THREAD_EVENT = 'n8n-werk:new-thread';
 
 /** Fired on every `host.openThread` call, before it reaches the host; `detail` is the thread's id. */
-export const OPEN_THREAD_EVENT = 'n8n-loop:open-thread';
+export const OPEN_THREAD_EVENT = 'n8n-werk:open-thread';
 
 /** The detail of the Overview and Board events, fired as each request starts. */
 export interface ProjectPageRequest {
@@ -139,11 +139,11 @@ export interface ProjectPageRequest {
   request: Promise<void>;
 }
 
-export const OPEN_OVERVIEW_EVENT = 'n8n-loop:open-overview';
-export const OPEN_BOARD_EVENT = 'n8n-loop:open-board';
+export const OPEN_OVERVIEW_EVENT = 'n8n-werk:open-overview';
+export const OPEN_BOARD_EVENT = 'n8n-werk:open-board';
 
 /** Fired when a remote host's event stream reconnects after a drop, so missed events can be caught up. */
-export const HOST_RECONNECTED_EVENT = 'n8n-loop:host-reconnected';
+export const HOST_RECONNECTED_EVENT = 'n8n-werk:host-reconnected';
 
 export const local = (): LocalApi | undefined => {
   const raw = bridgeApi();

@@ -48,7 +48,7 @@ export interface SettingsHost {
   threadSettingsFor?(threadId: string | null): ThreadSettingsSnapshot | null;
   /** The providers and models that can be added. */
   catalog(): Catalog;
-  /** The user's own themes, from `~/.n8n-loop/themes`; n8n's built-in one isn't listed. */
+  /** The user's own themes, from `~/.n8n-werk/themes`; n8n's built-in one isn't listed. */
   themes(): {id: string; name: string}[];
   /** Applies a change: the same request the host's own settings UI sends. */
   handle(req: SettingsRequest): unknown;
@@ -179,7 +179,7 @@ set_model switches this thread, and new threads, to an enabled model; a model fr
 API keys: never ask the user to paste a key into the chat, and never put one in a call. set_key shows a card where the user types it; it's saved encrypted on this computer and you only learn that it was saved.
 Subscriptions (Claude / ChatGPT): connected and reconnected by the user in Settings → Models, not via set_key.
 Each thread keeps the model, effort, approval policy, internet access, context limit, and subagent settings it started with. set_model, set_approval_policy, set_network, set_context_limit, set_subagent_model, set_subagent_effort, and set_effort for this thread's model change this thread alone; set_effort for another model changes what new threads start with, and so does set_approval_policy when there's no thread. The user sets what new threads start with in Settings.
-Themes: n8n is built in; the user's own are folders in ~/.n8n-loop/themes, each with a theme.css that overrides n8n's CSS colour variables (the example folder there shows which). To make one, write its theme.css there, then set_theme to it: it shows up within a second.`;
+Themes: n8n is built in; the user's own are folders in ~/.n8n-werk/themes, each with a theme.css that overrides n8n's CSS colour variables (the example folder there shows which). To make one, write its theme.css there, then set_theme to it: it shows up within a second.`;
 
 type Proposal = ProposalOf<'settings'>;
 

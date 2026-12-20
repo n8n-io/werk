@@ -733,7 +733,7 @@ export function browserTools({
           );
         // Write scratch copy to tmpdir instead of threadDir/browser so screenshots aren't
         // stored twice in the thread's data dir (the runtime already persists the returned image).
-        const dir = join(tmpdir(), 'n8n-loop-browser');
+        const dir = join(tmpdir(), 'n8n-werk-browser');
         await mkdir(dir, {recursive: true});
         // Model tool call IDs can exceed OS filename limits (e.g. Gemini thought-signature IDs > 255 bytes).
         let fileName: string;

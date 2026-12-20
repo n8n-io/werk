@@ -406,7 +406,7 @@ export function fileHandlers(
         );
 
         const html = await standalonePage(dir, page);
-        const outDir = join(tmpdir(), 'n8n-loop-previews');
+        const outDir = join(tmpdir(), 'n8n-werk-previews');
         await mkdir(outDir, {recursive: true});
         const outPath = join(
           outDir,

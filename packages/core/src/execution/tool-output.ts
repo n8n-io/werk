@@ -7,7 +7,7 @@ import path from 'node:path';
 import {clip, safeSlice} from '../shared/text.ts';
 
 /** Where outputs too large to hand the model whole are saved, for it to page through with read_file. */
-export const TOOL_OUTPUT_DIR = path.join(os.tmpdir(), 'n8n-loop-tool-output');
+export const TOOL_OUTPUT_DIR = path.join(os.tmpdir(), 'n8n-werk-tool-output');
 
 /** Outputs up to this size go to the model whole. */
 export const INLINE_CHARS = 40_000;
@@ -32,7 +32,7 @@ function safeFileStem(id?: string): string {
 
 const TOOL_OUTPUT_REAL_DIR = (() => {
   try {
-    return path.join(realpathSync(os.tmpdir()), 'n8n-loop-tool-output');
+    return path.join(realpathSync(os.tmpdir()), 'n8n-werk-tool-output');
   } catch {
     return path.resolve(TOOL_OUTPUT_DIR);
   }

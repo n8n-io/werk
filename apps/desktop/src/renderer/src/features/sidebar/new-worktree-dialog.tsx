@@ -253,7 +253,7 @@ export function NewWorktreeDialog({
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [savedTab, setSavedTab] = useStoredState<PickerTab>(
-    'n8n-loop:worktree-picker-tab',
+    'n8n-werk:worktree-picker-tab',
     'all',
     isPickerTab,
   );

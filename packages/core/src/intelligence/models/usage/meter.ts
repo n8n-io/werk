@@ -128,7 +128,7 @@ export function usageTags(): UsageTags {
 }
 
 /** Where the meter leaves a call's usage and cost on its result, for callers that show them. */
-const KEY = 'n8n-loop';
+const KEY = 'n8n-werk';
 
 export interface Metered {
   usage: CallUsage | null;
