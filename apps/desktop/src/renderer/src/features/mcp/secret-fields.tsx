@@ -23,13 +23,13 @@ export function SecretFields({
   const passwords = asks.filter(s => s.kind !== 'url').length;
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="@container/fields flex min-w-0 flex-col gap-2.5">
       {asks.map(s => (
         <div
           key={s.name}
-          className="flex items-center gap-3 max-md:flex-col max-md:items-stretch max-md:gap-2"
+          className="flex flex-col gap-2 @2xl/fields:flex-row @2xl/fields:items-center @2xl/fields:gap-3"
         >
-          <div className="flex min-w-0 flex-1 items-start gap-1.5">
+          <div className="flex min-w-0 items-start gap-1.5 @2xl/fields:flex-1">
             {s.kind !== 'url' && (
               <KeyIcon size={13} className="mt-0.75 shrink-0 text-muted-ink" />
             )}
@@ -37,24 +37,22 @@ export function SecretFields({
               <label
                 htmlFor={`secret-${s.name}`}
                 className={cn(
-                  'truncate type-small text-ink',
+                  'type-small whitespace-normal text-ink [overflow-wrap:anywhere]',
                   !s.label && 'font-mono',
                 )}
               >
                 {s.label ?? s.name}
               </label>
               {s.kind !== 'url' && (s.label || s.help) && (
-                <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
-                  {s.label && (
-                    <span className="truncate font-mono">{s.name}</span>
-                  )}
-                  {s.label && s.help && <span aria-hidden>·</span>}
+                <span className="min-w-0 type-caption whitespace-normal text-muted-ink [overflow-wrap:anywhere] [--text-caption-size:11px]">
+                  {s.label && <span className="font-mono">{s.name}</span>}
+                  {s.label && s.help && <span aria-hidden> · </span>}
                   {s.help && (
                     <a
                       href={s.help}
                       target="_blank"
                       rel="noreferrer"
-                      className="shrink-0 underline decoration-dotted underline-offset-2 hover:text-ink"
+                      className="underline decoration-dotted underline-offset-2 hover:text-ink"
                     >
                       Where do I get this?
                     </a>
@@ -68,9 +66,7 @@ export function SecretFields({
             type={s.kind === 'url' ? 'text' : 'password'}
             inputMode={s.kind === 'url' ? 'url' : undefined}
             className={
-              s.kind === 'url'
-                ? 'w-80 max-w-full max-md:w-full'
-                : 'w-64 max-md:w-full'
+              s.kind === 'url' ? '@2xl/fields:w-80' : '@2xl/fields:w-64'
             }
             value={values[s.name] ?? ''}
             onChange={e => onChange({...values, [s.name]: e.target.value})}
