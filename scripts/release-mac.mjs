@@ -31,6 +31,13 @@ if (!stage) {
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const root = join(repoRoot, 'apps/desktop');
 
+if (process.argv.length > 3)
+  throw new Error('Expected at most one bump or version.');
+// The next version: installed apps only update to a higher one.
+const pkgPath = join(root, 'package.json');
+const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+const version = resolveVersion(pkg.version, process.argv[2]);
+
 // Load local gitignored .env files (most specific first, without overriding explicit shell env vars)
 // so release credentials like POSTHOG_CLI_API_KEY and APPLE_KEYCHAIN_PROFILE work automatically.
 for (const envPath of [
@@ -101,10 +108,6 @@ if (!works('xcrun', ['notarytool', 'history', ...notaryAuthArgs])) {
   process.exit(1);
 }
 
-// The next version: installed apps only update to a higher one.
-const pkgPath = join(root, 'package.json');
-const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-const version = resolveVersion(pkg.version, process.argv[2]);
 checkReleaseAvailable(version);
 
 /**

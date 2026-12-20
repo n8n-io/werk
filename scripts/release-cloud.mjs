@@ -37,14 +37,28 @@ for (let i = 0; i < args.length; i++) {
     dryRun = true;
   } else if (arg === '--no-infra-pr') {
     skipInfraPr = true;
-  } else if (arg === '--target') {
-    targetArg = args[++i] ?? '';
-  } else if (arg.startsWith('--target=')) {
-    targetArg = arg.slice('--target='.length);
-  } else if (arg.startsWith('--')) {
+  } else if (arg === '--target' || arg.startsWith('--target=')) {
+    const value =
+      arg === '--target' ? args[++i] : arg.slice('--target='.length);
+
+    if (
+      targetArg !== null ||
+      !['gke', 'cloud-run'].includes(value?.toLowerCase())
+    ) {
+      console.error('Pass --target once with a value of gke or cloud-run.');
+      process.exit(1);
+    }
+
+    targetArg = value;
+  } else if (arg.startsWith('-')) {
     console.error(`Unknown option: ${arg}`);
     process.exit(1);
   } else {
+    if (!arg || positional.length) {
+      console.error('Expected at most one non-empty bump or version.');
+      process.exit(1);
+    }
+
     positional.push(arg);
   }
 }
@@ -337,6 +351,12 @@ const openInfraSyncPr = (version, digest) => {
   return prUrl;
 };
 
+const {version: current} = JSON.parse(
+  readFileSync(join(repoRoot, 'apps/desktop/package.json'), 'utf8'),
+);
+
+const version = resolveVersion(current, positional[0] ?? current);
+
 // Preflight checks.
 if (!works('docker', ['buildx', 'version'])) {
   console.error('Docker buildx is not available. Start Docker Desktop first.');
@@ -353,11 +373,6 @@ if (!isCloudRun && !skipInfraPr && !works('gh', ['auth', 'status'])) {
   process.exit(1);
 }
 
-const {version: current} = JSON.parse(
-  readFileSync(join(repoRoot, 'apps/desktop/package.json'), 'utf8'),
-);
-
-const version = resolveVersion(current, positional[0] ?? current);
 const versionTag = `${IMAGE_NAME}:${version}`;
 const latestTag = `${IMAGE_NAME}:latest`;
 

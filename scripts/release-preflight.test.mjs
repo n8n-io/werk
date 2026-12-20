@@ -30,6 +30,8 @@ const check = (target, flags) =>
 test('each target requires only its own configuration', () => {
   assert.equal(check('cloud', cloud).status, 0);
   assert.equal(check('desktop', mac).status, 0);
+  assert.equal(check('mac', mac).status, 0);
+  assert.equal(check('mac', cloud).status, 1);
   assert.equal(check('all', {...cloud, ...mac}).status, 0);
   assert.equal(check('other', {...cloud, ...mac}).status, 1);
 });

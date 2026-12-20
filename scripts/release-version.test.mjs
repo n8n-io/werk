@@ -87,7 +87,7 @@ esac
 }
 
 test('writes both Actions outputs and skips GitHub for cloud-only runs', t => {
-  for (const target of ['cloud', 'mac', 'all']) {
+  for (const target of ['cloud', 'mac', 'desktop', 'all']) {
     const result = prepare(t, target, {
       RELEASES: 'v0.1.82\nv0.1.9',
       STATUS: target === 'cloud' ? '1' : '0',
@@ -95,6 +95,28 @@ test('writes both Actions outputs and skips GitHub for cloud-only runs', t => {
 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.output, 'previous_version=0.1.82\nversion=0.1.83\n');
+  }
+});
+
+test('resolves workflow bumps and rejects invalid or older versions before GitHub access', t => {
+  for (const [input, expected] of [
+    ['minor', '0.2.0'],
+    ['major', '1.0.0'],
+    ['0.1.100', '0.1.100'],
+  ]) {
+    const result = prepare(t, 'desktop', {RELEASE_VERSION: input});
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.output,
+      'previous_version=0.1.82\nversion=' + expected + '\n',
+    );
+  }
+
+  for (const input of ['0.1.81', '1.0.0\nversion=0.0.1', '$(echo 1.0.0)']) {
+    const result = prepare(t, 'all', {RELEASE_VERSION: input, PUSH: 'false'});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /older|x\.y\.z/);
+    assert.equal(result.output, '');
   }
 });
 

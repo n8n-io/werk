@@ -4,6 +4,7 @@
 //
 // Usage:
 //   pnpm release                     # dispatch Release workflow (target=all: cloud + macOS + Linux)
+//   pnpm release minor              # patch (default), minor, major or an explicit x.y.z
 //   pnpm release --desktop-only      # dispatch Release workflow (target=desktop: macOS + Linux)
 //   pnpm release --mac-only          # alias for --desktop-only
 //   pnpm release --cloud-only        # deploy cloud server + web locally (uses current version unless bump/version given)
@@ -11,9 +12,10 @@
 //   pnpm release --no-infra-pr       # skip opening the n8n-io/model-training tfvars sync PR (gke target only)
 //   pnpm release --dry-run           # print the workflow dispatch or run cloud preflight without publishing
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {parseEnv} from 'node:util';
 
 import {resolveVersion} from './release-version.mjs';
 
@@ -38,14 +40,28 @@ for (let i = 0; i < args.length; i++) {
     noInfraPr = true;
   } else if (arg === '--dry-run') {
     dryRun = true;
-  } else if (arg === '--target') {
-    target = args[++i] ?? '';
-  } else if (arg.startsWith('--target=')) {
-    target = arg.slice('--target='.length);
-  } else if (arg.startsWith('--')) {
+  } else if (arg === '--target' || arg.startsWith('--target=')) {
+    const value =
+      arg === '--target' ? args[++i] : arg.slice('--target='.length);
+
+    if (
+      target !== null ||
+      !['gke', 'cloud-run'].includes(value?.toLowerCase())
+    ) {
+      console.error('Pass --target once with a value of gke or cloud-run.');
+      process.exit(1);
+    }
+
+    target = value;
+  } else if (arg.startsWith('-')) {
     console.error(`Unknown option: ${arg}`);
     process.exit(1);
   } else {
+    if (!arg || positional.length) {
+      console.error('Expected at most one non-empty bump or version.');
+      process.exit(1);
+    }
+
     positional.push(arg);
   }
 }
@@ -60,13 +76,13 @@ const run = (cmd, cmdArgs, cwd = repoRoot) => {
   execFileSync(cmd, cmdArgs, {cwd, stdio: 'inherit'});
 };
 
-if (cloudOnly) {
-  const desktopPkgPath = join(repoRoot, 'apps/desktop/package.json');
-  const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, 'utf8'));
-  const previousVersion = desktopPkg.version;
-  const bump = positional[0] ?? previousVersion;
-  const version = resolveVersion(previousVersion, bump);
+const desktopPkgPath = join(repoRoot, 'apps/desktop/package.json');
+const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, 'utf8'));
+const previousVersion = desktopPkg.version;
+const bump = positional[0] ?? (cloudOnly ? previousVersion : 'patch');
+const version = resolveVersion(previousVersion, bump);
 
+if (cloudOnly) {
   console.log(`n8n Werk release ${previousVersion} -> ${version} (cloud)`);
 
   const cloudArgs = [join(repoRoot, 'scripts/release-cloud.mjs'), version];
@@ -78,9 +94,25 @@ if (cloudOnly) {
   process.exit(0);
 }
 
-if (positional.length > 0 && positional[0] !== 'patch') {
+// Match the local macOS script's dotenv precedence without forwarding local secrets.
+let {WERK_RELEASE_NOTES, LOOP_RELEASE_NOTES} = process.env;
+
+for (const file of [
+  'apps/desktop/.env.local',
+  'apps/desktop/.env',
+  '.env.local',
+  '.env',
+]) {
+  const path = join(repoRoot, file);
+  if (!existsSync(path)) continue;
+  const env = parseEnv(readFileSync(path, 'utf8'));
+  WERK_RELEASE_NOTES ??= env.WERK_RELEASE_NOTES;
+  LOOP_RELEASE_NOTES ??= env.LOOP_RELEASE_NOTES;
+}
+
+if (WERK_RELEASE_NOTES || LOOP_RELEASE_NOTES) {
   console.error(
-    'Desktop releases run via the Release workflow on main, which always bumps the patch version.',
+    'The Release workflow cannot read local WERK_RELEASE_NOTES or LOOP_RELEASE_NOTES files. Unset them to use generated notes.',
   );
 
   process.exit(1);
@@ -104,6 +136,9 @@ const dispatchArgs = [
   '-f',
   `target=${workflowTarget}`,
 ];
+
+// Resolve relative bumps against main, not the local checkout.
+if (bump !== 'patch') dispatchArgs.push('-f', `version=${bump}`);
 
 if (dryRun) {
   console.log(`Dry run: would run: gh ${dispatchArgs.join(' ')}`);
