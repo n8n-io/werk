@@ -1,8 +1,9 @@
 import type {Handlers} from '@n8n-werk/host';
 import type {ReleaseInfo, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
 import {app, autoUpdater as nativeAutoUpdater, BrowserWindow} from 'electron';
-import type {AppUpdater} from 'electron-updater';
+import type {AppUpdater, UpdateDownloadedEvent} from 'electron-updater';
 
+import {installAppImage} from './appimage-update';
 import {getMainTelemetry} from './telemetry';
 
 type UpdateHandlers = Pick<
@@ -56,6 +57,7 @@ export class Updater {
   private state: UpdateState;
   /** The version already downloaded and staged for install, so re-checks don't re-download it or drop it on error. */
   private readyVersion?: string;
+  private appImageUpdate?: UpdateDownloadedEvent;
   private checking = false;
   private updater?: AppUpdater;
 
@@ -126,7 +128,11 @@ export class Updater {
     });
 
     autoUpdater.on('update-available', info => {
-      if (info.version === this.readyVersion) return;
+      if (
+        info.version === this.readyVersion ||
+        (this.appImageUpdate && this.state.status === 'installing')
+      )
+        return;
       getMainTelemetry().track('update_available', {version: info.version});
       this.set({status: 'downloading', next: info.version, percent: 0});
       void autoUpdater.downloadUpdate().catch(() => {
@@ -140,6 +146,8 @@ export class Updater {
 
     autoUpdater.on('update-downloaded', info => {
       this.readyVersion = info.version;
+      if (process.platform === 'linux' && process.env.APPIMAGE)
+        this.appImageUpdate = info;
       getMainTelemetry().track('update_downloaded', {version: info.version});
       this.set({status: 'ready', next: info.version, percent: 100});
     });
@@ -171,6 +179,8 @@ export class Updater {
 
     // A download that's already done stays installable even if a later check or newer download fails.
     if (this.readyVersion) {
+      // A background check may finish while the AppImage is being copied.
+      if (this.appImageUpdate && stage === 'install') return;
       if (
         this.state.status !== 'ready' ||
         this.state.next !== this.readyVersion
@@ -231,11 +241,34 @@ export class Updater {
         if (this.state.status !== 'ready' || !this.updater) return;
         const nextVersion = this.readyVersion ?? this.state.next;
 
+        const appImageUpdate = this.appImageUpdate;
+
+        if (appImageUpdate) {
+          this.set({status: 'installing'});
+
+          try {
+            await installAppImage(
+              process.env.APPIMAGE ?? '',
+              appImageUpdate,
+              execPath => {
+                // The default executable lives on the old, temporary AppImage mount.
+                app.relaunch({execPath, args: []});
+              },
+            );
+          } catch (error) {
+            this.appImageUpdate = undefined;
+            this.readyVersion = undefined;
+            this.handleError(error as Error);
+
+            return;
+          }
+        }
+
         if (nextVersion) {
           getMainTelemetry().track('update_installed', {version: nextVersion});
         }
 
-        this.set({status: 'installing'});
+        if (!appImageUpdate) this.set({status: 'installing'});
         // The shutdown and the bundle swap take several seconds; hide the windows so the click visibly does something.
         for (const win of BrowserWindow.getAllWindows()) win.hide();
         // A hung MCP server or shell mustn't keep the update from installing.
@@ -256,7 +289,8 @@ export class Updater {
           armForceExit();
         }
 
-        this.updater.quitAndInstall();
+        if (appImageUpdate) app.quit();
+        else this.updater.quitAndInstall();
       },
     };
   }
