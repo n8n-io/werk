@@ -562,8 +562,10 @@ export function ToolsStep({
             busy={busy}
             hasPending={Boolean(pendingId)}
             canRestart={
-              !status?.missingSecrets?.length &&
               missingSecrets.length === 0 &&
+              !entry.tokenAuth?.secrets.some(s =>
+                status?.missingSecrets?.includes(s.name),
+              ) &&
               !missingClient
             }
             onConnect={() => void connectEntry(entry)}
