@@ -1814,6 +1814,17 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
       grant execute on function memory_api.search_events(text, text, bigint, bigint, integer) to loop_memory_reader;
     `,
   },
+  {
+    id: 15,
+    name: 'thread_events_turn_finished_idx',
+    sql: `
+      -- Partial index over turn.finished events so tail-only thread opens and earlier-event paging can count
+      -- omittedFinishedTurns in O(turns) via Index-Only Scan instead of scanning all 200k+ thread_events rows.
+      create index if not exists thread_events_turn_finished_idx
+        on thread_events (account_id, thread_id, idx)
+        where ((body->>'type') = 'turn.finished');
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

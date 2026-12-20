@@ -501,6 +501,11 @@ export function threadHandlers(
 
     async getEarlierThreadEvents(threadId, beforeSeq, limit) {
       if (!store.thread(threadId)) throw new Error('No such thread.');
+      const paged = ctx.threads.eventsBefore
+        ? await ctx.threads.eventsBefore(threadId, beforeSeq, limit ?? 2000)
+        : null;
+
+      if (paged) return paged;
       const allEvents = await ctx.threads.events(threadId);
 
       return earlierEventsPage(allEvents, beforeSeq, limit);

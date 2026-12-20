@@ -664,6 +664,20 @@ export function TranscriptView({
   );
 
   const [shownFor, setShownFor] = useState(threadId);
+  const loadingKey =
+    loading && segments.length === 0 ? (threadId ?? '__loading__') : null;
+
+  const [shownLoadingKey, setShownLoadingKey] = useState<string | null>(null);
+  const showLoading = loadingKey !== null && shownLoadingKey === loadingKey;
+
+  // Delay the "Loading thread…" spinner slightly so fast opens (<150ms) never flash an empty loading state.
+  useEffect(() => {
+    if (loadingKey === null) return;
+
+    const timer = setTimeout(() => setShownLoadingKey(loadingKey), 150);
+
+    return () => clearTimeout(timer);
+  }, [loadingKey]);
 
   // Another thread starts from its latest few turns (or its saved place), set before rendering so the old count is never drawn for it.
   if (shownFor !== threadId) {
@@ -1282,12 +1296,13 @@ export function TranscriptView({
                                           ) : (
                                             header
                                           )}
-                                          {loading && segments.length === 0 && (
-                                            <output className="flex items-center justify-center gap-2 py-4 type-small text-muted-ink">
-                                              <SpinnerIcon size={14} />
-                                              Loading thread…
-                                            </output>
-                                          )}
+                                          {showLoading &&
+                                            segments.length === 0 && (
+                                              <output className="flex items-center justify-center gap-2 py-4 type-small text-muted-ink">
+                                                <SpinnerIcon size={14} />
+                                                Loading thread…
+                                              </output>
+                                            )}
                                           {segments
                                             .slice(hidden)
                                             .map((seg, i, visible) => {

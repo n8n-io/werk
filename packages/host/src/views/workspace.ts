@@ -469,31 +469,60 @@ export async function sessionView(
 
   if (threadId && withEvents) {
     try {
-      const allEvents = await ctx.threads.events(threadId);
+      if (typeof ctx.threads.eventTail === 'function') {
+        const tail = await ctx.threads.eventTail(threadId, INITIAL_EVENT_TAIL);
 
-      if (allEvents.length > INITIAL_EVENT_TAIL) {
-        const start = findTurnBoundaryStart(
-          allEvents,
-          allEvents.length - INITIAL_EVENT_TAIL,
-        );
+        if (tail.total > tail.events.length && tail.events.length > 0) {
+          const firstTurn = tail.events.findIndex(
+            e => e.type === 'turn.started',
+          );
 
-        if (start > 0) {
-          events = allEvents.slice(start);
-          hasEarlierEvents = true;
-          earliestSeq = events[0]!.seq;
-          totalEventCount = allEvents.length;
-          let finished = 0;
+          let trimStart = 0;
+          let extraOmitted = 0;
 
-          for (let i = 0; i < start; i++) {
-            if (allEvents[i]!.type === 'turn.finished') finished++;
+          if (firstTurn > 0) {
+            trimStart = firstTurn;
+
+            for (let i = 0; i < firstTurn; i++) {
+              if (tail.events[i]!.type === 'turn.finished') extraOmitted++;
+            }
           }
 
-          omittedFinishedTurns = finished;
+          events = trimStart > 0 ? tail.events.slice(trimStart) : tail.events;
+          hasEarlierEvents = true;
+          earliestSeq = events[0]!.seq;
+          totalEventCount = tail.total;
+          omittedFinishedTurns = tail.omittedFinishedTurns + extraOmitted;
+        } else {
+          events = tail.events;
+        }
+      } else {
+        const allEvents = await ctx.threads.events(threadId);
+
+        if (allEvents.length > INITIAL_EVENT_TAIL) {
+          const start = findTurnBoundaryStart(
+            allEvents,
+            allEvents.length - INITIAL_EVENT_TAIL,
+          );
+
+          if (start > 0) {
+            events = allEvents.slice(start);
+            hasEarlierEvents = true;
+            earliestSeq = events[0]!.seq;
+            totalEventCount = allEvents.length;
+            let finished = 0;
+
+            for (let i = 0; i < start; i++) {
+              if (allEvents[i]!.type === 'turn.finished') finished++;
+            }
+
+            omittedFinishedTurns = finished;
+          } else {
+            events = allEvents;
+          }
         } else {
           events = allEvents;
         }
-      } else {
-        events = allEvents;
       }
     } catch (err) {
       console.error(`Couldn't load thread ${threadId}:`, err);

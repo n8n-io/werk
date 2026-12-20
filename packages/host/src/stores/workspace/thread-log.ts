@@ -75,13 +75,25 @@ export interface ThreadLog {
   readEventTail?(
     id: string,
     limit: number,
-  ): Promise<{events: CoreEvent[]; total: number}>;
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    omittedFinishedTurns?: number;
+    hasJournal?: boolean;
+    version?: number;
+    size?: number;
+  }>;
   /** Reads up to `limit` saved events with `seq < beforeSeq` (ascending by idx) plus total count. */
   readEventsBefore?(
     id: string,
     beforeSeq: number,
     limit: number,
-  ): Promise<{events: CoreEvent[]; total: number; hasMore: boolean}>;
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    hasMore: boolean;
+    omittedFinishedTurns?: number;
+  }>;
   /** Only the saved history, without reading events. */
   readHistory?(id: string): Promise<History>;
   /** Saves the whole thread; backends that can keep only what's new do. */

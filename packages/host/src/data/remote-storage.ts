@@ -255,6 +255,25 @@ export async function dispatchStorageRpc(
         ? storage.threadLog.journalIds()
         : null;
 
+    case 'threadLog.readEventTail': {
+      const id = String(args[0]);
+      const limit = Number(args[1]);
+      if (storage.threadLog.readEventTail)
+        return storage.threadLog.readEventTail(id, limit);
+
+      return null;
+    }
+
+    case 'threadLog.readEventsBefore': {
+      const id = String(args[0]);
+      const beforeSeq = Number(args[1]);
+      const limit = Number(args[2]);
+      if (storage.threadLog.readEventsBefore)
+        return storage.threadLog.readEventsBefore(id, beforeSeq, limit);
+
+      return null;
+    }
+
     case 'threadLog.readEventsWithMeta': {
       const id = String(args[0]);
       if (storage.threadLog.readEventsWithMeta)
@@ -977,6 +996,22 @@ export function createRemoteStorage(
       },
       ids: () => readCall<string[]>('threadLog.ids', true),
       journalIds: () => readCall<string[]>('threadLog.journalIds', false),
+      readEventTail: (id, limit) =>
+        readCall<{
+          events: CoreEvent[];
+          total: number;
+          omittedFinishedTurns?: number;
+          hasJournal?: boolean;
+          version?: number;
+          size?: number;
+        }>('threadLog.readEventTail', false, id, limit),
+      readEventsBefore: (id, beforeSeq, limit) =>
+        readCall<{
+          events: CoreEvent[];
+          total: number;
+          hasMore: boolean;
+          omittedFinishedTurns?: number;
+        }>('threadLog.readEventsBefore', false, id, beforeSeq, limit),
       readEventsWithMeta: id =>
         readCall<{
           events: CoreEvent[];

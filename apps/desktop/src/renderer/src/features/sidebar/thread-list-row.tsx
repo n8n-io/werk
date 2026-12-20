@@ -37,7 +37,11 @@ import {
   SidebarRowMain,
 } from './sidebar-parts';
 import {hasMark, sideNeed} from './thread-needs';
-import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
+import {
+  cancelThreadPrefetch,
+  prefetchThreadNow,
+  scheduleThreadPrefetch,
+} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
 import {ThreadTopicHoverCard} from './thread-topic-card';
 import {useThreadTopicHover} from './use-thread-topic-hover';
@@ -159,6 +163,12 @@ export const ThreadListRow = memo(function ThreadListRow({
           className="gap-2 pr-1 focus-visible:outline-none"
           title={topicHover.hasTopics ? undefined : title}
           onClick={open}
+          onPointerDown={() => {
+            if (!active) prefetchThreadNow(thread.id);
+          }}
+          onFocus={() => {
+            if (!active) scheduleThreadPrefetch(thread.id);
+          }}
           onMouseEnter={e => {
             if (!active) scheduleThreadPrefetch(thread.id);
             topicHover.onMouseEnter(e.currentTarget.closest('li'));

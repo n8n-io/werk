@@ -300,7 +300,7 @@ test('switching between a long streamed reply and a short thread keeps both tran
 test('streaming evicts older transcripts while keeping the current thread available', () => {
   const events = turn('first', ['one']);
   const snapshot = reduce(emptyTranscript, {type: 'load', events});
-  const tools = Array.from({length: 12_000}, (_, i) =>
+  const tools = Array.from({length: 36_000}, (_, i) =>
     ev({type: 'tool.started', callId: `call-${i}`, tool: 'read_file'}),
   );
 

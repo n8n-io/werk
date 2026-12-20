@@ -644,6 +644,32 @@ export class WorkspaceStore {
     );
   }
 
+  async loadThreadEventTail(
+    id: string,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    omittedFinishedTurns: number;
+    version?: number;
+    size?: number;
+  } | null> {
+    return this.files.loadEventTail(id, limit);
+  }
+
+  async loadThreadEventsBefore(
+    id: string,
+    beforeSeq: number,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    hasMore: boolean;
+    omittedFinishedTurns: number;
+  } | null> {
+    return this.files.loadEventsBefore(id, beforeSeq, limit);
+  }
+
   async peekEvents(id: string): Promise<CoreEvent[]> {
     return this.files.peekEvents(id);
   }
