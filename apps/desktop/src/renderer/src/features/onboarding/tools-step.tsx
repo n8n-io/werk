@@ -22,6 +22,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {useCatalogAuth} from '@/features/mcp/catalog-auth';
+import {SecretFields} from '@/features/mcp/secret-fields';
 import {saveSecrets} from '@/features/mcp/secrets';
 import {ServerTile} from '@/features/mcp/server-row';
 import type {SignInFile} from '@/features/mcp/sign-in-clients';
@@ -327,9 +329,11 @@ export function ToolsStep({
 }) {
   const [query, setQuery] = useState('');
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+
+  const {expandedId, expand, selectedEntry, advanced, submitLabel} =
+    useCatalogAuth(Boolean(pendingId));
 
   const importedClients = useMemo(
     () => new Set(view?.clients ?? []),
@@ -429,9 +433,10 @@ export function ToolsStep({
 
     if (
       missingClient ||
-      (missingSecrets.length > 0 && expandedId !== entry.id)
+      ((missingSecrets.length > 0 || entry.tokenAuth) &&
+        expandedId !== entry.id)
     ) {
-      setExpandedId(entry.id);
+      expand(entry.id);
       setSecretValues({});
 
       return;
@@ -445,7 +450,7 @@ export function ToolsStep({
       }
 
       await onSaveServer(entry);
-      setExpandedId(null);
+      expand(null);
       setSecretValues({});
 
       if (entry.auth === 'oauth') {
@@ -468,7 +473,7 @@ export function ToolsStep({
       Boolean(entry.client && !importedClients.has(entry.client));
 
     if (missingClient) {
-      setExpandedId(entry.id);
+      expand(entry.id);
 
       return;
     }
@@ -476,7 +481,7 @@ export function ToolsStep({
     setPendingId(entry.id);
 
     try {
-      setExpandedId(null);
+      expand(null);
       await onSignInServer(entry.server);
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -507,7 +512,8 @@ export function ToolsStep({
     },
   });
 
-  const renderEntry = (entry: McpCatalogEntry) => {
+  const renderEntry = (item: McpCatalogEntry) => {
+    const entry = selectedEntry(item);
     const status = serverByName.get(entry.server);
     const isPending =
       pendingId === entry.id ||
@@ -521,6 +527,7 @@ export function ToolsStep({
     );
 
     const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
+    const needsForm = missingSecrets.length > 0 || Boolean(entry.tokenAuth);
     const secretsReady = missingSecrets.every(s =>
       secretValues[s.name]?.trim(),
     );
@@ -553,7 +560,7 @@ export function ToolsStep({
             canRestart={missingSecrets.length === 0 && !missingClient}
             onConnect={() => void connectEntry(entry)}
             onSignIn={() => void signInEntry(entry)}
-            onCancel={() => setExpandedId(null)}
+            onCancel={() => expand(null)}
             onCancelSignIn={onCancelSignIn}
             onRestartServer={onRestartServer}
             onSignOutServer={onSignOutServer}
@@ -577,7 +584,7 @@ export function ToolsStep({
           </div>
         )}
 
-        {isExpanded && !missingClient && missingSecrets.length > 0 && (
+        {isExpanded && !missingClient && needsForm && (
           <form
             onSubmit={e => {
               e.preventDefault();
@@ -585,50 +592,60 @@ export function ToolsStep({
             }}
             className="mt-2.5 space-y-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3 sm:ml-10"
           >
-            {missingSecrets.map((secret, i) => (
-              <div key={secret.name}>
-                <div className="flex items-center justify-between text-[11px]">
-                  <label
-                    htmlFor={`onboarding-secret-${secret.name}`}
-                    className="font-medium text-muted-ink"
-                  >
-                    {secret.label || secret.name}
-                  </label>
-                  {secret.help && (
-                    <a
-                      href={secret.help}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 text-muted-soft hover:text-ink"
+            {entry.tokenAuth ? (
+              <SecretFields
+                asks={missingSecrets}
+                advanced={advanced}
+                values={secretValues}
+                onChange={setSecretValues}
+                disabled={isPending}
+              />
+            ) : (
+              missingSecrets.map((secret, i) => (
+                <div key={secret.name}>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <label
+                      htmlFor={`onboarding-secret-${secret.name}`}
+                      className="font-medium text-muted-ink"
                     >
-                      {secret.kind === 'url' ? 'Docs' : 'Get token'}
-                      <ExternalLinkIcon className="size-2.5" />
-                    </a>
-                  )}
+                      {secret.label || secret.name}
+                    </label>
+                    {secret.help && (
+                      <a
+                        href={secret.help}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-muted-soft hover:text-ink"
+                      >
+                        {secret.kind === 'url' ? 'Docs' : 'Get token'}
+                        <ExternalLinkIcon className="size-2.5" />
+                      </a>
+                    )}
+                  </div>
+                  <input
+                    id={`onboarding-secret-${secret.name}`}
+                    autoFocus={i === 0}
+                    type={secret.kind === 'url' ? 'url' : 'password'}
+                    value={secretValues[secret.name] ?? ''}
+                    onChange={e =>
+                      setSecretValues(prev => ({
+                        ...prev,
+                        [secret.name]: e.target.value,
+                      }))
+                    }
+                    placeholder={secret.placeholder ?? 'Paste token…'}
+                    className="mt-1 h-8 w-full rounded-md border border-hairline bg-surface px-2.5 font-mono text-[12px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none"
+                  />
                 </div>
-                <input
-                  id={`onboarding-secret-${secret.name}`}
-                  autoFocus={i === 0}
-                  type={secret.kind === 'url' ? 'url' : 'password'}
-                  value={secretValues[secret.name] ?? ''}
-                  onChange={e =>
-                    setSecretValues(prev => ({
-                      ...prev,
-                      [secret.name]: e.target.value,
-                    }))
-                  }
-                  placeholder={secret.placeholder ?? 'Paste token…'}
-                  className="mt-1 h-8 w-full rounded-md border border-hairline bg-surface px-2.5 font-mono text-[12px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none"
-                />
-              </div>
-            ))}
+              ))
+            )}
             <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={!secretsReady || Boolean(pendingId)}
                 className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-3 text-[12px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
               >
-                Save & connect
+                {entry.tokenAuth ? submitLabel : 'Save & connect'}
               </button>
             </div>
           </form>

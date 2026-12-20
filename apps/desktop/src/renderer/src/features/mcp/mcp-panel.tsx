@@ -20,6 +20,7 @@ import {Input} from '@/components/ui/input';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+import {useCatalogAuth} from './catalog-auth';
 import {SecretFields} from './secret-fields';
 import {saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
@@ -43,10 +44,12 @@ export function McpPanel() {
 
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
+
+  const {expandedId, expand, selectedEntry, advanced, submitLabel} =
+    useCatalogAuth(Boolean(pendingId));
 
   const trimmed = query.trim();
   const curated = useMcpCatalog({});
@@ -144,18 +147,25 @@ export function McpPanel() {
       Boolean(entry.client && !signInFile.imported.includes(entry.client));
 
     if (missingClient) {
-      setExpandedId(id => (id === entry.id ? null : entry.id));
+      expand(entry.id);
 
       return;
     }
 
     const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
 
+    if (entry.tokenAuth && expandedId !== entry.id && view.canSaveSecrets) {
+      expand(entry.id);
+      setSecretValues({});
+
+      return;
+    }
+
     if (missingSecrets.length > 0 && view.canSaveSecrets) {
       const filled = missingSecrets.every(s => secretValues[s.name]?.trim());
 
       if (!filled) {
-        setExpandedId(entry.id);
+        expand(entry.id);
 
         return;
       }
@@ -170,7 +180,7 @@ export function McpPanel() {
       }
 
       await send({type: 'mcp.save', name: entry.server, config: entry.config});
-      setExpandedId(null);
+      expand(null);
 
       if (entry.auth === 'oauth' || entry.client) {
         await send({type: 'mcp.signIn', name: entry.server}).catch(() => {});
@@ -257,7 +267,8 @@ export function McpPanel() {
               );
             })}
 
-            {shown.map(entry => {
+            {shown.map(item => {
+              const entry = selectedEntry(item);
               const isExpanded = expandedId === entry.id;
               const isPending = pendingId === entry.id;
               const missingClient = Boolean(
@@ -292,7 +303,7 @@ export function McpPanel() {
                       variant="outline"
                       disabled={Boolean(pendingId)}
                       onClick={() =>
-                        isExpanded ? setExpandedId(null) : void connect(entry)
+                        isExpanded ? expand(null) : void connect(entry)
                       }
                     >
                       {buttonLabel}
@@ -317,7 +328,7 @@ export function McpPanel() {
 
                   {isExpanded &&
                     !missingClient &&
-                    missingSecrets.length > 0 &&
+                    (missingSecrets.length > 0 || entry.tokenAuth) &&
                     view.canSaveSecrets && (
                       <form
                         className="ml-11 flex flex-col gap-2.5"
@@ -327,6 +338,7 @@ export function McpPanel() {
                         }}
                       >
                         <SecretFields
+                          advanced={entry.tokenAuth && advanced}
                           asks={missingSecrets}
                           values={secretValues}
                           onChange={setSecretValues}
@@ -343,7 +355,7 @@ export function McpPanel() {
                               )
                             }
                           >
-                            Save and connect
+                            {entry.tokenAuth ? submitLabel : 'Save and connect'}
                           </Button>
                         </div>
                       </form>

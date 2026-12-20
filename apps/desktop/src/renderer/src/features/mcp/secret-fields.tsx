@@ -10,8 +10,10 @@ export function SecretFields({
   values,
   onChange,
   disabled,
+  advanced,
   saved = [],
 }: {
+  advanced?: React.ReactNode;
   asks: SecretAsk[];
   values: Record<string, string>;
   onChange: (values: Record<string, string>) => void;
@@ -19,6 +21,18 @@ export function SecretFields({
   /** Secrets already stored: their fields replace the value, and may stay empty to keep it. */
   saved?: string[];
 }) {
+  if (advanced) {
+    const props = {values, onChange, disabled, saved};
+
+    return (
+      <>
+        <SecretFields {...props} asks={asks.filter(s => s.kind === 'url')} />
+        {advanced}
+        <SecretFields {...props} asks={asks.filter(s => s.kind !== 'url')} />
+      </>
+    );
+  }
+
   if (asks.length === 0) return null;
 
   return (
@@ -62,7 +76,8 @@ export function SecretFields({
           </div>
           <Input
             id={`secret-${s.name}`}
-            type={s.kind === 'url' ? 'url' : 'password'}
+            type={s.kind === 'url' ? 'text' : 'password'}
+            inputMode={s.kind === 'url' ? 'url' : undefined}
             className="w-64 max-md:w-full"
             value={values[s.name] ?? ''}
             onChange={e => onChange({...values, [s.name]: e.target.value})}

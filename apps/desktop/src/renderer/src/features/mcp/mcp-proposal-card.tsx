@@ -20,6 +20,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
+import {useCatalogAuth} from './catalog-auth';
 import {FollowCard} from './follow-card';
 import {OpenMcpSettingsContext} from './open-mcp-settings';
 import {SecretFields} from './secret-fields';
@@ -216,11 +217,12 @@ function PendingSave({
   send: (req: McpRequest) => Promise<void>;
   onAnswer: ProposalCardProps<McpProposal>['onAnswer'];
 }) {
-  const [draft, setDraft] = useState(request);
+  const [edited, setEdited] = useState<SaveRequest | null>(null);
   // Saved from the card and now connecting: the agent keeps waiting until the server works or the user cancels.
   const [saved, setSaved] = useState<{
     request: SaveRequest;
     existed: boolean;
+    secretInfo?: SecretAsk[];
   } | null>(null);
 
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -229,17 +231,35 @@ function PendingSave({
   const [error, setError] = useState<string | null>(null);
 
   const info = proposal.catalog;
-  const catalogIcon = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0]
-    ?.icon;
+  const entry = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0];
+  const {selectedEntry, advanced, submitLabel} = useCatalogAuth(busy, info?.id);
 
   const current = view.servers.find(s => s.name === request.name);
-
   const existing = Boolean(current);
+  // OAuth setup shouldn't depend on the asynchronous catalog lookup. Only
+  // offer the alternate config on the original, unedited catalog proposal.
+  const oauthSetup =
+    !edited && !existing && info?.auth === 'oauth' && info.secrets.length > 0;
+
+  const choice =
+    oauthSetup &&
+    entry?.tokenAuth &&
+    entry.id === info.id &&
+    JSON.stringify(entry.config) === JSON.stringify(request.config)
+      ? selectedEntry(entry)
+      : undefined;
+
+  const draft =
+    edited ??
+    (choice?.auth === 'secret' ? {...request, config: choice.config} : request);
+
+  const secretInfo = choice?.secrets ?? info?.secrets;
+
   // A server added by hand has neither, so the host looks up the logo of the site behind its url.
   const url = !info && !current?.icon ? draft.config.url : undefined;
   const urlIcon = useMcpCatalog({url}, Boolean(url))?.icon;
   // An update has no catalog entry, but the host already found the server's logo.
-  const icon = catalogIcon ?? current?.icon ?? urlIcon;
+  const icon = entry?.icon ?? current?.icon ?? urlIcon;
 
   const proposedRefs = mcpSecretRefs(request.config);
   // The host knows which of the proposed secrets it has; ones added while editing are asked for unless saved.
@@ -249,12 +269,13 @@ function PendingSave({
         !view.secrets.includes(n) &&
         (proposal.missingSecrets?.includes(n) || !proposedRefs.includes(n)),
     )
-    .map(name => info?.secrets.find(s => s.name === name) ?? {name});
+    .map(name => secretInfo?.find(s => s.name === name) ?? {name});
 
   // A server that signs in with a client from the n8n sign-in file waits for the file, then adds and signs in at once.
   const client = info?.client;
   const needsFile = Boolean(client && !view.clients.includes(client));
 
+  const signIn = Boolean(client) || (oauthSetup && choice?.auth !== 'secret');
   const ready =
     !needsFile &&
     (!view.canSaveSecrets || asks.every(s => secrets[s.name]?.trim()));
@@ -267,9 +288,9 @@ function PendingSave({
       if (view.canSaveSecrets) await saveSecrets(asks, secrets);
       setSecrets({});
       await send(draft);
-      setSaved({request: draft, existed: existing});
+      setSaved({request: draft, existed: existing, secretInfo});
       // The card now waits on the sign-in, with its own Sign in button should this one not get far.
-      if (client)
+      if (signIn)
         await send({type: 'mcp.signIn', name: draft.name}).catch(() => {});
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -292,7 +313,7 @@ function PendingSave({
           verb: saved.existed ? 'Update' : 'Add',
           name: info?.name ?? s.name,
         }}
-        secretInfo={info?.secrets}
+        secretInfo={saved.secretInfo}
         onAnswer={approved =>
           approved
             ? onAnswer(true, changed ? {...proposal, request: s} : undefined)
@@ -369,9 +390,10 @@ function PendingSave({
           </p>
         )}
 
-        {asks.length > 0 &&
+        {(asks.length > 0 || choice) &&
           (view.canSaveSecrets ? (
             <SecretFields
+              advanced={choice && advanced}
               asks={asks}
               values={secrets}
               onChange={setSecrets}
@@ -410,11 +432,13 @@ function PendingSave({
             disabled={busy || !ready}
           >
             {busy && <SpinnerIcon size={13} />}
-            {existing
-              ? 'Save changes'
-              : client
-                ? 'Add and sign in'
-                : 'Add server'}
+            {oauthSetup
+              ? submitLabel
+              : existing
+                ? 'Save changes'
+                : client
+                  ? 'Add and sign in'
+                  : 'Add server'}
           </Button>
         </div>
       </div>
@@ -426,7 +450,7 @@ function PendingSave({
           onClose={() => setEditing(false)}
           onSave={async ([entry]: ServerEntry[]) => {
             if (entry)
-              setDraft({...draft, name: entry.name, config: entry.config});
+              setEdited({...draft, name: entry.name, config: entry.config});
           }}
         />
       )}
