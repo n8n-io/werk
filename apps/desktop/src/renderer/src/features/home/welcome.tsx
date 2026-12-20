@@ -508,7 +508,7 @@ export function Welcome({
           <div
             role="tablist"
             tabIndex={-1}
-            aria-label="Werk features"
+            aria-label="n8n Werk features"
             aria-orientation="vertical"
             onKeyDown={moveTabFocus}
             className="flex flex-col gap-1"

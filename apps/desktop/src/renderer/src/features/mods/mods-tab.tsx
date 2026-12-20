@@ -275,7 +275,7 @@ export function ModsTab({
   function startNewMod(prompt: string) {
     const clean = prompt.trim();
     if (!clean) return;
-    const dir = view?.userDir ?? '~/.n8n-loop/mods';
+    const dir = view?.userDir ?? '~/.n8n-werk/mods';
     setNewModOpen(false);
     setNewModPrompt('');
     onAskLoop(
@@ -376,7 +376,7 @@ export function ModsTab({
                 }
               >
                 <SparklesIcon className="size-3.5" />
-                Ask Werk to fix
+                Ask n8n Werk to fix
               </Button>
             ) : (
               <Switch
@@ -584,7 +584,7 @@ export function ModsTab({
             <div className="flex flex-col items-center py-8 text-center">
               <p className="type-small font-medium text-ink">No mods yet</p>
               <p className="mt-1 max-w-sm type-small text-muted-ink">
-                Ask Werk to build a mod — like a Telegram bridge or a custom
+                Ask n8n Werk to build a mod — like a Telegram bridge or a custom
                 notification — or drop a folder into your mods directory.
               </p>
               <div className="mt-4 flex items-center gap-2">
@@ -594,7 +594,7 @@ export function ModsTab({
                   onClick={() => setNewModOpen(true)}
                 >
                   <PlusIcon className="size-3.5" />
-                  Ask Werk to build a mod
+                  Ask n8n Werk to build a mod
                 </Button>
               </div>
             </div>
@@ -613,7 +613,7 @@ export function ModsTab({
                 Needs attention <SettingsCount>{filtered.length}</SettingsCount>
               </>
             }
-            hint="Shared workspace mods wait for your approval. Stopped mods can be fixed with Werk."
+            hint="Shared workspace mods wait for your approval. Stopped mods can be fixed with n8n Werk."
           >
             <SettingsCard>{filtered.map(renderModRow)}</SettingsCard>
           </SettingsSection>
@@ -703,9 +703,9 @@ export function ModsTab({
             description={
               <span
                 className="block truncate"
-                title={view?.userDir ?? '~/.n8n-loop/mods'}
+                title={view?.userDir ?? '~/.n8n-werk/mods'}
               >
-                {view?.userDir ?? '~/.n8n-loop/mods'}
+                {view?.userDir ?? '~/.n8n-werk/mods'}
               </span>
             }
           >
@@ -738,10 +738,10 @@ export function ModsTab({
       >
         <DialogContent className="sm:max-w-[500px] gap-4">
           <DialogHeader>
-            <DialogTitle>Ask Werk to build a mod</DialogTitle>
+            <DialogTitle>Ask n8n Werk to build a mod</DialogTitle>
             <DialogDescription>
-              Describe what you want Werk to automate or connect. Werk will
-              create the mod folder for you.
+              Describe what you want n8n Werk to automate or connect. n8n Werk
+              will create the mod folder for you.
             </DialogDescription>
           </DialogHeader>
 
@@ -799,7 +799,7 @@ export function ModsTab({
               onClick={() => startNewMod(newModPrompt)}
             >
               <SparklesIcon className="size-3.5" />
-              Build with Werk
+              Build with n8n Werk
             </Button>
           </DialogFooter>
         </DialogContent>

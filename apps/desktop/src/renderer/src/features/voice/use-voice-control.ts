@@ -415,7 +415,7 @@ export function useVoiceControl(
           const activeBridge = bridgeRef.current;
 
           if (!activeBridge) {
-            return {ok: false, summary: 'Werk is not ready'};
+            return {ok: false, summary: 'n8n Werk is not ready'};
           }
 
           const result = await executeVoiceTool(name, args, {

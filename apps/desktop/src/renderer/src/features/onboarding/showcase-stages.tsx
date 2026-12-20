@@ -822,7 +822,7 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
                   </div>
                   <div className="text-[11px] text-muted-soft">
                     {browserMode === 'agent'
-                      ? 'Werk filtered unpaid invoices and selected the one due Friday'
+                      ? 'n8n Werk filtered unpaid invoices and selected the one due Friday'
                       : 'You are in control. Click any invoice row to inspect it.'}
                   </div>
                 </div>
@@ -839,7 +839,9 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
                   )}
                 >
                   <HandIcon className="size-3" />
-                  {browserMode === 'agent' ? 'Take over' : 'Hand back to Werk'}
+                  {browserMode === 'agent'
+                    ? 'Take over'
+                    : 'Hand back to n8n Werk'}
                 </button>
               </div>
 

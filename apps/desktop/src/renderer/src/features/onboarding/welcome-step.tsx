@@ -82,13 +82,13 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
           <div className="my-3.5 border-t border-hairline-soft" />
 
           <p className="mb-2 px-3 text-[12px] text-muted-soft">
-            Here is what you can do with Werk
+            Here is what you can do with n8n Werk
           </p>
 
           <div
             role="tablist"
             aria-orientation="vertical"
-            aria-label="Werk features"
+            aria-label="n8n Werk features"
             className="flex flex-col gap-1"
           >
             {SHOWCASE_FEATURES.map(f => {

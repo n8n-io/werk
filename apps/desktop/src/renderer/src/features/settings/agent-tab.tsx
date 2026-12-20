@@ -440,7 +440,7 @@ export function AgentTab({
 
       <SettingsSection
         title="Git"
-        hint="How commits created from Werk are attributed."
+        hint="How commits created from n8n Werk are attributed."
       >
         <SettingsCard>
           <SettingsRow

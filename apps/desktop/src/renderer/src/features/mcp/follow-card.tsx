@@ -147,12 +147,12 @@ export function FollowCard({
 
   const count = reads.length;
   let note = count
-    ? 'Werk checks for updates when reconnecting. It never replies for you.'
-    : 'Push and available replay only. Werk never replies for you.';
+    ? 'n8n Werk checks for updates when reconnecting. It never replies for you.'
+    : 'Push and available replay only. n8n Werk never replies for you.';
 
   if (notices?.some(n => n.snapshot?.onMissingDetail))
     note =
-      'Werk checks for updates on reconnect and looks up missing details when alerts arrive. It never replies for you.';
+      'n8n Werk checks for updates on reconnect and looks up missing details when alerts arrive. It never replies for you.';
 
   return (
     <Decision

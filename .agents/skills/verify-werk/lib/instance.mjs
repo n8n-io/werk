@@ -60,7 +60,11 @@ export function liveServer(name, config) {
   return local ? null : `${name} runs ${config?.command ?? '?'}`;
 }
 
-const REAL_DATA = join(homedir(), 'Library', 'Application Support', 'n8n Loop');
+const REAL_DATA = existsSync(
+  join(homedir(), 'Library', 'Application Support', 'n8n Werk'),
+)
+  ? join(homedir(), 'Library', 'Application Support', 'n8n Werk')
+  : join(homedir(), 'Library', 'Application Support', 'n8n Loop');
 
 // oxlint-disable-next-line no-control-regex
 const stripAnsi = s => s.replace(/\x1b\[[0-9;]*m/g, '');

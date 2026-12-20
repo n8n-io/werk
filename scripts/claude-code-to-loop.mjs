@@ -722,7 +722,7 @@ Options:
   --project <dir>            Filter to sessions under a project directory
   --all                      Convert all non-helper Claude Code sessions
   --list                     List discovered Claude Code sessions without converting
-  --no-tools                 Omit tool call events from the Loop transcript
+  --no-tools                 Omit tool call events from the n8n Werk transcript
   --max-tool-output <chars>  Max chars kept per tool output (default: ${DEFAULT_MAX_TOOL_OUTPUT})
   --claude-dir <dir>         Override ~/.claude/projects directory
   -h, --help                 Show this help
@@ -896,7 +896,7 @@ function main() {
   }
 
   console.log(
-    `\nDone: ${converted} converted${skipped ? `, ${skipped} skipped` : ''}. Import in Loop via Command Palette → "Import thread…".`,
+    `\nDone: ${converted} converted${skipped ? `, ${skipped} skipped` : ''}. Import in n8n Werk via Command Palette → "Import thread…".`,
   );
 }
 

@@ -1009,7 +1009,8 @@ export function PlaceTree({
           </span>
           <span className="min-w-0 truncate">
             {shared.outsideCount}{' '}
-            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside Werk
+            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside n8n
+            Werk
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-soft/75 transition-colors duration-(--duration-fast) group-hover:text-ink">
             Manage

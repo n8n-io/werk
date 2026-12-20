@@ -329,7 +329,9 @@ export function SessionTranscriptDialog({
                   ) : (
                     <MessageSquarePlusIcon size={12} />
                   )}
-                  <span>{importing ? 'Importing…' : 'Continue in Werk'}</span>
+                  <span>
+                    {importing ? 'Importing…' : 'Continue in n8n Werk'}
+                  </span>
                 </Button>
               )}
             </div>

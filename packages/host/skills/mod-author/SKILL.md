@@ -138,7 +138,7 @@ export default {
 
 - **Prefer declarative `render(context)` (ViewSpec)** for compact status panels, KPIs, lists, and action buttons — it matches n8n Werk's native chrome automatically. Buttons invoke mod RPC via element-level `on: {press: {action: 'rpc', params: {method: '...', payload: ...}}}`.
 - **Use `htmlFile: 'panel.html'` or `renderHtml(context)`** when you need custom layouts, dense multi-pane dashboards (like a tmux-style sidebar or interactive controls), or live streaming updates without full re-renders.
-  - Werk injects `window.n8nWerkMod` (with `window.n8nLoopMod` kept as a legacy alias) with:
+  - n8n Werk injects `window.n8nWerkMod` (with `window.n8nLoopMod` kept as a legacy alias) with:
     - `window.n8nWerkMod.context` (`{projectId, threadId, workspacePath, branch}`)
     - `await window.n8nWerkMod.rpc(method, payload)`
     - `window.n8nWerkMod.onEvent((event, data) => { ... })`

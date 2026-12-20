@@ -47,7 +47,7 @@ export const SHOWCASE_FEATURES: ShowcaseFeature[] = [
     shortLabel: 'Long-term memory',
     title: 'Remembers how you work across every thread',
     subtitle:
-      'Werk learns your preferences, workspace facts, and tool conventions, and always lets you edit or forget anything.',
+      'n8n Werk learns your preferences, workspace facts, and tool conventions, and always lets you edit or forget anything.',
     icon: BrainIcon,
   },
   {
@@ -71,7 +71,7 @@ export const SHOWCASE_FEATURES: ShowcaseFeature[] = [
     shortLabel: 'Prototypes',
     title: 'Click through live UI variants before you build',
     subtitle:
-      'Ask Werk to mock up a screen, flow, or component. Compare interactive options side by side, test states, and check responsive widths.',
+      'Ask n8n Werk to mock up a screen, flow, or component. Compare interactive options side by side, test states, and check responsive widths.',
     icon: SparklesIcon,
   },
   {
@@ -79,7 +79,7 @@ export const SHOWCASE_FEATURES: ShowcaseFeature[] = [
     shortLabel: 'Built-in browser',
     title: 'Browse and automate together in one tab',
     subtitle:
-      'Werk opens pages in its built-in browser with persistent sign-ins, clicking, filling forms, and pausing for you to take over anytime.',
+      'n8n Werk opens pages in its built-in browser with persistent sign-ins, clicking, filling forms, and pausing for you to take over anytime.',
     icon: GlobeIcon,
   },
 ];

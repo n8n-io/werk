@@ -647,7 +647,7 @@ export function ToolsStep({
           Connect your apps
         </h1>
         <p className="mt-1.5 text-[14px] text-muted-soft">
-          Let Werk search, read and act across your tools. Add more anytime.
+          Let n8n Werk search, read and act across your tools. Add more anytime.
         </p>
       </div>
 
@@ -747,8 +747,8 @@ export function ToolsStep({
           {busy && <Loader2Icon className="size-4 animate-spin" />}
           {isLastStep
             ? hasConnectedOrStarting
-              ? 'Open Werk'
-              : 'Continue to Werk'
+              ? 'Open n8n Werk'
+              : 'Continue to n8n Werk'
             : 'Continue'}
         </button>
         <button

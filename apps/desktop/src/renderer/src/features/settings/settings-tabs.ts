@@ -36,7 +36,7 @@ export const SETTINGS_TABS = [
     label: 'Accessibility',
     icon: AccessibilityIcon,
     blurb:
-      'Choose how Werk shows activity and supports screen readers on this device.',
+      'Choose how n8n Werk shows activity and supports screen readers on this device.',
     keywords:
       'a11y reduced reduce motion animation animations flashing spinner thinking working status words plain off transcript contrast visibility screen reader voiceover terminal announcements progress',
   },
@@ -94,7 +94,7 @@ export const SETTINGS_TABS = [
     id: 'mods',
     label: 'Mods',
     icon: BlocksIcon,
-    blurb: 'Add-ons you ask Werk to build.',
+    blurb: 'Add-ons you ask n8n Werk to build.',
     keywords:
       'mods plugins extensions add-ons hooks telegram notifications custom',
     flag: 'mods' satisfies FeatureFlagId,

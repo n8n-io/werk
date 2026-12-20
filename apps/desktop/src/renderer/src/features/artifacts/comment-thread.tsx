@@ -17,7 +17,7 @@ import {CommentEditor} from '@/features/comments';
 import {AGENT_NAME} from './comment-store';
 import type {Progress} from './use-page-comments';
 
-const MENTION = `@${AGENT_NAME.toLowerCase()}`;
+const MENTION = '@n8n-werk';
 
 type Tone = 'warn' | 'done' | 'agent' | 'plain';
 

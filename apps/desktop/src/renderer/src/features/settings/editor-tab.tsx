@@ -55,8 +55,8 @@ const options = [
 
 const linkOptions = [
   {value: 'system', label: 'System browser'},
-  {value: 'tab', label: 'Werk - new tab'},
-  {value: 'side', label: 'Werk - side by side'},
+  {value: 'tab', label: 'n8n Werk - new tab'},
+  {value: 'side', label: 'n8n Werk - side by side'},
 ];
 
 const sendKeyOptions = () => {
@@ -220,7 +220,7 @@ function ThemePicker() {
         {canAdd && (
           <button
             type="button"
-            title="Opens ~/.n8n-loop/themes"
+            title="Opens ~/.n8n-werk/themes"
             onClick={() => void openThemesFolder()}
             className={cn(
               tile,
@@ -239,7 +239,7 @@ function ThemePicker() {
       {canAdd && (
         <div className="type-small text-muted-ink">
           Your themes live in{' '}
-          <code className="text-ink">~/.n8n-loop/themes</code>. Drop one in, or
+          <code className="text-ink">~/.n8n-werk/themes</code>. Drop one in, or
           ask the agent to make one.
         </div>
       )}

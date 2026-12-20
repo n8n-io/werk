@@ -53,7 +53,7 @@ mac:
     # The zip is what installed apps download to update themselves; the DMG is for first installs.
     - target: zip
       arch: [arm64]
-  artifactName: Werk-${version}-mac.${ext}
+  artifactName: n8n-Werk-${version}-mac.${ext}
   minimumSystemVersion: '12.0'
   hardenedRuntime: true
   entitlements: resources/entitlements.mac.plist
@@ -64,7 +64,7 @@ mac:
   # `pnpm release:mac` does the whole signed + notarized DMG in one go.
   notarize: true
 dmg:
-  artifactName: Werk-${version}-mac.dmg
+  artifactName: n8n-Werk-${version}-mac.dmg
   title: n8n Werk ${version}
   # Sign the DMG itself too, so `spctl -t install` accepts it (scripts/release-mac.mjs notarizes it).
   sign: true
