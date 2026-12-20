@@ -1,5 +1,10 @@
 import {randomBytes} from 'node:crypto';
-import {createWriteStream, mkdirSync, type WriteStream} from 'node:fs';
+import {
+  createWriteStream,
+  mkdirSync,
+  openSync,
+  type WriteStream,
+} from 'node:fs';
 import path from 'node:path';
 
 import type {CoreEventInput, ExecResult} from '@n8n-werk/protocol';
@@ -80,6 +85,7 @@ export class Job {
   private unreadDropped = 0;
   private tail = '';
   private readonly log: WriteStream | undefined;
+  private readonly toolOutputFiles?: Set<string>;
   private readonly abort = new AbortController();
   private readonly waiters = new Set<(r: WaitResult) => void>();
 
@@ -91,12 +97,20 @@ export class Job {
     this.id = `job_${randomBytes(3).toString('hex')}`;
     this.callId = opts.callId;
     this.command = opts.command;
-    this.logFile = path.join(TOOL_OUTPUT_DIR, `${this.id}.log`);
+    this.logFile = path.join(
+      TOOL_OUTPUT_DIR,
+      `${this.id}-${randomBytes(12).toString('hex')}.log`,
+    );
+
     let onOutput = opts.onOutput;
 
     try {
       mkdirSync(TOOL_OUTPUT_DIR, {recursive: true});
-      this.log = createWriteStream(this.logFile, {encoding: 'utf8'});
+      this.log = createWriteStream(this.logFile, {
+        fd: openSync(this.logFile, 'wx', 0o600),
+      });
+
+      this.toolOutputFiles = sandbox.toolOutputFiles;
       this.log.on('error', () => {});
     } catch {
       this.log = undefined;
@@ -202,6 +216,8 @@ export class Job {
   detach(): void {
     if (this.background) return;
     this.background = true;
+    // Foreground calls return their output directly. Only background jobs advertise a log path.
+    this.toolOutputFiles?.add(this.logFile);
     this.full = '';
     this.owner.update(this);
   }

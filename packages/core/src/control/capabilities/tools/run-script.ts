@@ -627,7 +627,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 }
               }
 
-              const text = (await isToolOutput(filePath))
+              const text = (await isToolOutput(
+                filePath,
+                scriptCtx.sandbox.toolOutputFiles,
+              ))
                 ? await scriptCtx.sandbox.readAbsolute(filePath)
                 : await scriptCtx.sandbox.readFile(filePath);
 
@@ -753,7 +756,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               if (opts?.glob) args.push('-g', opts.glob);
 
               const multi = scriptCtx.sandbox.mounts.length > 1;
-              const targets = (await isToolOutput(dir))
+              const targets = (await isToolOutput(
+                dir,
+                scriptCtx.sandbox.toolOutputFiles,
+              ))
                 ? [
                     {
                       cwd: path.dirname(dir),
@@ -1455,7 +1461,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
       if (background) {
         const scriptId = `scr_${randomBytes(3).toString('hex')}`;
-        const logFile = path.join(TOOL_OUTPUT_DIR, `${scriptId}.json`);
+        const logFile = path.join(
+          TOOL_OUTPUT_DIR,
+          `${scriptId}-${randomBytes(12).toString('hex')}.json`,
+        );
+
         const abort = new AbortController();
         const record: BgScriptRecord = {
           id: scriptId,
@@ -1490,8 +1500,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 null,
                 2,
               ),
-              'utf8',
+              {flag: 'wx', mode: 0o600},
             );
+
+            ctx.sandbox.toolOutputFiles?.add(logFile);
           } catch {
             // Best-effort log persistence.
           }

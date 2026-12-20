@@ -4,6 +4,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import type {ModelMessage} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
@@ -513,7 +514,8 @@ test('a read-only file tool still needs session authorization in a script', asyn
 });
 
 test('run_script returns partial logs on timeout, spills large outputs, and supports background scripts', async () => {
-  const {dir, sandbox} = tempSandbox();
+  const {dir} = tempSandbox();
+  const sandbox = new LocalSandbox({root: dir, isolation: 'bubblewrap'});
   const ns = makeNamespace(() => {});
   ns.ready = () => new Promise<void>(() => {});
   const tool = runScriptTool({namespaces: [ns]});
@@ -579,7 +581,11 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     );
 
     assert.equal(bgStart.ok, true);
-    const {scriptId} = JSON.parse(bgStart.output) as {scriptId: string};
+    const {scriptId, logFile} = JSON.parse(bgStart.output) as {
+      scriptId: string;
+      logFile: string;
+    };
+
     assert.ok(scriptId.startsWith('scr_'));
 
     const bgWait = await tool.run(
@@ -598,6 +604,8 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     assert.equal(waited.result.status, 'completed');
     assert.equal(waited.result.result.answer, 42);
     assert.deepEqual(waited.result.logs, ['working']);
+    assert.deepEqual(sandbox.toolOutputFiles, new Set([logFile]));
+    rmSync(logFile, {force: true});
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

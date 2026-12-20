@@ -52,6 +52,8 @@ const LEGACY_TOOL_OUTPUT_REAL_DIR = (() => {
 })();
 
 export interface SpillOptions {
+  /** Register the file only after a successful, exclusive write. */
+  toolOutputFiles?: Set<string>;
   /** Names the file; a random id by default. */
   id?: string;
   /**
@@ -75,6 +77,7 @@ export async function spillLargeOutput(
 ): Promise<string> {
   const {
     id,
+    toolOutputFiles,
     preview = 'start',
     force = false,
     maxChars = INLINE_CHARS,
@@ -104,7 +107,12 @@ export async function spillLargeOutput(
 
   try {
     await mkdir(TOOL_OUTPUT_DIR, {recursive: true});
-    await writeFile(file, text, 'utf8');
+    await writeFile(file, text, {
+      flag: toolOutputFiles || !id ? 'wx' : 'w',
+      mode: 0o600,
+    });
+
+    toolOutputFiles?.add(file);
   } catch {
     return clip(output, maxChars);
   }
@@ -149,15 +157,25 @@ export function isLexicalToolOutput(p: string): boolean {
     LEGACY_TOOL_OUTPUT_REAL_DIR,
   ];
 
-  return dirs.some(dir => normalized.startsWith(dir + path.sep));
+  return dirs.some(
+    dir => normalized === dir || normalized.startsWith(dir + path.sep),
+  );
 }
 
 /** Whether `p` is a file `spillLargeOutput` saved, which read_file may read though it's outside the workspace. */
-export async function isToolOutput(p: string): Promise<boolean> {
+export async function isToolOutput(
+  p: string,
+  files?: ReadonlySet<string>,
+): Promise<boolean> {
   if (!path.isAbsolute(p)) return false;
 
   try {
     const file = await realpath(p);
+    if (files)
+      return (
+        files.has(p) &&
+        file === path.join(TOOL_OUTPUT_REAL_DIR, path.basename(p))
+      );
     const dirs = await Promise.all([
       realpath(TOOL_OUTPUT_DIR).catch(() => null),
       realpath(LEGACY_TOOL_OUTPUT_DIR).catch(() => null),

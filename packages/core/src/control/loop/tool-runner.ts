@@ -257,6 +257,7 @@ export class ToolRunner {
         // Parallel subagents and concurrent CLI runs can reuse a call id. Give each spill its own file.
         id: undefined,
         ...r.meta?.spill,
+        toolOutputFiles: this.host.opts.sandbox.toolOutputFiles,
       });
 
       const finalResult = spilled === r.output ? r : {...r, output: spilled};

@@ -85,6 +85,7 @@ export interface BubblewrapFolders {
   readonly mounts: readonly string[];
   readonly allowed?: readonly string[];
   readonly readOnly?: readonly string[];
+  readonly readOnlyFiles?: readonly string[];
 }
 
 function isMissingDirError(err: unknown): boolean {
@@ -131,6 +132,35 @@ function bindDir(
   );
 }
 
+// Mount only host-selected regular files. Deleted logs and linked settings are
+// not a reason to expose their parent directory or follow a replacement link.
+function bindFile(args: string[], fds: number[], file: string) {
+  let fd: number;
+
+  try {
+    fd = openSync(
+      file,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch (err) {
+    if (
+      isMissingDirError(err) ||
+      (err as NodeJS.ErrnoException).code === 'ELOOP'
+    )
+      return;
+    throw err;
+  }
+
+  if (!fstatSync(fd).isFile() || readlinkSync('/proc/self/fd/' + fd) !== file) {
+    closeSync(fd);
+
+    return;
+  }
+
+  fds.push(fd);
+  args.push('--ro-bind-fd', String(2 + fds.length), file);
+}
+
 function mountFolders(
   args: string[],
   fds: number[],
@@ -145,7 +175,11 @@ function mountFolders(
         'Cannot expose the filesystem root as a sandbox workspace',
       );
     const git = worktreeMetadata(root);
-    if (git && !writable.has(git)) readOnly.add(git);
+    if (
+      git &&
+      ![...writable].some(dir => git === dir || git.startsWith(dir + path.sep))
+    )
+      readOnly.add(git);
   }
 
   for (const dir of folders.readOnly ?? []) {
@@ -183,6 +217,9 @@ function mountFolders(
   )) {
     bindDir(args, fds, dir, !writable.has(dir));
   }
+
+  bindFile(args, fds, path.join(homedir(), '.rustup/settings.toml'));
+  for (const file of folders.readOnlyFiles ?? []) bindFile(args, fds, file);
 }
 
 export function spawnBubblewrap(

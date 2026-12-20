@@ -44,6 +44,8 @@ export class LocalSandbox implements Sandbox {
   private readonly allowed = new Set<string>();
   /** Extra folders mounted read-only inside the Linux sandbox. */
   private readonly readOnly: readonly string[];
+  /** Host-created outputs for this sandbox only, never the shared temp directory. */
+  readonly toolOutputFiles?: Set<string>;
   /** Folders a retarget moved away from, each with the folder that took its place. */
   private moved: {from: string; to: string}[] = [];
 
@@ -85,6 +87,7 @@ export class LocalSandbox implements Sandbox {
     };
 
     if (this.backend === 'bubblewrap') {
+      this.toolOutputFiles = new Set();
       const network = {
         full: 'allowed',
         git: 'blocked (Git-only filtering unavailable)',
@@ -320,6 +323,7 @@ export class LocalSandbox implements Sandbox {
             mounts: this.mounts.map(m => m.path),
             allowed: [...this.allowed],
             readOnly: this.readOnly,
+            readOnlyFiles: [...(this.toolOutputFiles ?? [])],
           },
           cwd,
           this.network,

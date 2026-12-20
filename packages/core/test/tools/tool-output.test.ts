@@ -17,6 +17,7 @@ import {MockLanguageModelV4} from 'ai/test';
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import {Session} from '../../src/control/loop/session.ts';
 import {REVIEW_PROFILE} from '../../src/control/review-profile.ts';
+import {Jobs} from '../../src/execution/jobs.ts';
 import {
   INLINE_CHARS,
   isLexicalToolOutput,
@@ -107,6 +108,62 @@ test("a command's long output is saved whole, beyond what the sandbox keeps, and
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('Bubblewrap exposes only its own spills and background job logs, never the shared folder', async t => {
+  const {dir} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const sandbox = new LocalSandbox({root: dir, isolation: 'bubblewrap'});
+  const other = new LocalSandbox({root: dir, isolation: 'bubblewrap'});
+  const files = sandbox.toolOutputFiles;
+  assert.ok(files);
+  const text = 'a'.repeat(INLINE_CHARS + 1);
+  const output = await spillLargeOutput(text, {toolOutputFiles: files});
+  const file = /saved at (.+?): page/.exec(output)?.[1];
+  assert.ok(file);
+  t.after(() => rmSync(file, {force: true}));
+  assert.ok(await isToolOutput(file, files));
+  assert.equal(await isToolOutput(file, other.toolOutputFiles), false);
+
+  t.mock.method(sandbox, 'exec', async () => ({
+    exitCode: 0,
+    output: '',
+    timedOut: false,
+    truncated: false,
+  }));
+
+  const job = new Jobs().start(sandbox, {callId: 'job', command: 'true'});
+  t.after(() => rmSync(job.logFile, {force: true}));
+  job.detach();
+  await job.done;
+  assert.deepEqual([...files], [file, job.logFile]);
+  assert.deepEqual(other.toolOutputFiles, new Set());
+  assert.ok(await isToolOutput(job.logFile, files));
+  assert.equal(await isToolOutput(job.logFile, other.toolOutputFiles), false);
+
+  const granted = t.mock.method(other, 'allowFolder');
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [
+        callsStep(['read_file', {path: job.logFile}, 'read']),
+        textStep('done'),
+      ],
+    }),
+    sandbox: other,
+    onEvent: e => events.push(e),
+    policy: 'yolo',
+    watchWorkspace: false,
+  });
+
+  await session.run('read the log');
+  assert.ok(
+    events.some(
+      e => e.type === 'tool.finished' && e.callId === 'read' && !e.ok,
+    ),
+  );
+
+  assert.equal(granted.mock.callCount(), 0);
 });
 
 test('parallel sessions use shared output limits and separate files for the same call id', async t => {

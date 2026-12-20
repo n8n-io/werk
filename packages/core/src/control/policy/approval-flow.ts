@@ -354,8 +354,21 @@ export class ApprovalFlow {
     const {opts} = this.host;
 
     for (const {path, directory} of this.rawOutsidePaths(def, input)) {
-      // Saved tool outputs are read where they are, without asking (writes still require approval).
-      if (!def.policy.writes && (await isToolOutput(path))) continue;
+      const files = opts.sandbox.toolOutputFiles;
+      if (!def.policy.writes && (await isToolOutput(path, files))) continue;
+
+      // A folder grant (automatic under yolo) would expose every thread's outputs.
+      if (
+        files &&
+        (isLexicalToolOutput(path) || isLexicalToolOutput(directory))
+      ) {
+        return {
+          summary: 'Saved output unavailable',
+          reason:
+            'Only this sandbox’s saved output files can be read, and they are read-only.',
+        };
+      }
+
       const action: PendingAction = {kind: 'external', path, directory};
       const ruled = opts.permissions
         ? checkRules(opts.permissions.rules(), action)

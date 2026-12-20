@@ -35,6 +35,33 @@ function fixture(t: TestContext) {
   };
 }
 
+test(
+  'only this sandbox’s saved outputs are visible and they stay read-only',
+  linux,
+  async t => {
+    const {other, sandbox} = fixture(t);
+    const log = join(other, 'job.log');
+    writeFileSync(log, 'saved');
+    assert.ok(sandbox.toolOutputFiles);
+    sandbox.toolOutputFiles.add(log);
+    const read = await sandbox.exec(
+      'test ! -e "' + other + '/private" && cat "' + log + '"',
+    );
+
+    assert.equal(read.exitCode, 0, read.output);
+    assert.equal(read.output, 'saved');
+    assert.notEqual(
+      (await sandbox.exec('echo overwrite > "' + log + '"')).exitCode,
+      0,
+    );
+
+    assert.equal(readFileSync(log, 'utf8'), 'saved');
+    rmSync(log);
+    symlinkSync(join(other, 'private'), log);
+    assert.equal((await sandbox.exec('test ! -e "' + log + '"')).exitCode, 0);
+  },
+);
+
 test('Linux auto stays unisolated for server and CLI', linux, async t => {
   const {root} = fixture(t);
   const sandbox = new LocalSandbox({root});
@@ -144,6 +171,14 @@ test(
     const write = await sandbox.exec('touch "' + other + '/.git/not-allowed"');
     assert.notEqual(write.exitCode, 0);
     assert.equal(existsSync(join(other, '.git/not-allowed')), false);
+
+    sandbox.allowFolder(other);
+    const add = await sandbox.exec(
+      'echo ready > staged && git add staged && git diff --cached --name-only',
+    );
+
+    assert.equal(add.exitCode, 0, add.output);
+    assert.equal(add.output.trim(), 'staged');
   },
 );
 
@@ -345,6 +380,9 @@ test(
     const toolchain = join(other, '.local/share/pnpm');
     mkdirSync(toolchain, {recursive: true});
     writeFileSync(join(toolchain, 'pnpm'), 'original');
+    mkdirSync(join(other, '.rustup'));
+    writeFileSync(join(other, '.rustup/settings.toml'), 'version = "12"');
+    writeFileSync(join(other, '.rustup/private'), 'host only');
     const previous = process.env.HOME;
     process.env.HOME = other;
     t.after(() => {
@@ -356,6 +394,9 @@ test(
       [
         'set -eu',
         'test ! -e "$HOME/private"',
+        'test -r "$HOME/.rustup/settings.toml"',
+        'test ! -w "$HOME/.rustup/settings.toml"',
+        'test ! -e "$HOME/.rustup/private"',
         'tool="$HOME/.local/share/pnpm/pnpm"',
         'test "$(cat "$tool")" = original',
         'if echo modified > "$tool"; then exit 1; fi',
