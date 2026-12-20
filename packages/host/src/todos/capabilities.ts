@@ -30,7 +30,7 @@ export const SOURCE_META: Record<
   }
 > = {
   local: {
-    label: 'Loop',
+    label: 'n8n Werk',
     capabilities: {
       archetype: 'personal',
       completionMode: 'checkbox',

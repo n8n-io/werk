@@ -394,11 +394,11 @@ test('the public MCP client ID serves JSON with only Loop/Werk callbacks, withou
     token_endpoint_auth_method: 'none',
   });
 
-  // Serves matching client_id / client_uri when requested via werk.n8n.io, and ignores untrusted hosts.
-  const werkOrigin = 'https://werk.n8n.io';
+  // Serves matching client_id / client_uri when requested via the n8n-werk Cloud Run host, and ignores untrusted hosts.
+  const werkOrigin = 'https://n8n-werk-804240560056.europe-west1.run.app';
   const werkRes = await fetch(base + path, {
     redirect: 'error',
-    headers: {'x-forwarded-host': 'werk.n8n.io'},
+    headers: {'x-forwarded-host': 'n8n-werk-804240560056.europe-west1.run.app'},
   });
 
   assert.equal(werkRes.status, 200);

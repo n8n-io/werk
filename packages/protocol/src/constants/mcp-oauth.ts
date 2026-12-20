@@ -1,8 +1,13 @@
 /** The public client ID is stable even when the token proxy for preset clients is disabled or overridden. */
 const LEGACY_LOOP_ORIGIN = 'https://n8n-loop-804240560056.europe-west1.run.app';
-export const WERK_ORIGIN = 'https://werk.n8n.io';
+export const WERK_ORIGIN = 'https://n8n-werk-804240560056.europe-west1.run.app';
+const CUSTOM_WERK_ORIGIN = 'https://werk.n8n.io';
 /** Known cloud origins accepted during the loop -> werk domain transition. */
-export const CLOUD_OAUTH_ORIGINS = [LEGACY_LOOP_ORIGIN, WERK_ORIGIN] as const;
+export const CLOUD_OAUTH_ORIGINS = [
+  LEGACY_LOOP_ORIGIN,
+  WERK_ORIGIN,
+  CUSTOM_WERK_ORIGIN,
+] as const;
 
 export const DEFAULT_OAUTH_BROKER_URL = `${LEGACY_LOOP_ORIGIN}/oauth/mcp`;
 export const MCP_OAUTH_CALLBACK_PATH = '/oauth/mcp/callback';

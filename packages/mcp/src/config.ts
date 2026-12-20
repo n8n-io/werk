@@ -1,10 +1,12 @@
 import {createHash} from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
   statSync,
+  symlinkSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,10 +21,21 @@ import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
 
 let migrated = false;
 
+function isRealDir(p: string): boolean {
+  try {
+    const s = lstatSync(p);
+
+    return s.isDirectory() && !s.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Where n8n Werk keeps user-wide files: `~/.n8n-werk` for new users, or an existing `~/.n8n-loop` kept in place so
- * upgraded installations and external scripts never break. `N8N_WERK_HOME` / `N8N_LOOP_HOME` / `ROKURA_HOME` moves it,
- * e.g. for tests. A legacy `~/.rokura` folder moves to `~/.n8n-werk` once when neither newer folder exists.
+ * Where n8n Werk keeps user-wide files: `~/.n8n-werk`. An existing `~/.n8n-loop` moves there once and leaves a
+ * backward symlink `~/.n8n-loop -> ~/.n8n-werk` so external scripts never break; if the rename fails, `~/.n8n-loop`
+ * keeps being used. `N8N_WERK_HOME` / `N8N_LOOP_HOME` / `ROKURA_HOME` moves it, e.g. for tests. A legacy `~/.rokura`
+ * folder moves to `~/.n8n-werk` once when neither newer folder exists.
  */
 export function loopHome(): string {
   const set =
@@ -36,21 +49,39 @@ export function loopHome(): string {
   if (existsSync(werkDir)) return werkDir;
 
   const loopDir = path.join(home, LEGACY_APP_DATA_DIR);
-  if (existsSync(loopDir)) return loopDir;
-
   const rokuraDir = path.join(home, '.rokura');
 
   if (!migrated) {
     migrated = true;
 
-    if (existsSync(rokuraDir)) {
+    if (isRealDir(loopDir)) {
+      try {
+        renameSync(loopDir, werkDir);
+
+        try {
+          symlinkSync(werkDir, loopDir);
+        } catch {
+          // Best-effort backward symlink.
+        }
+
+        return werkDir;
+      } catch {
+        return loopDir;
+      }
+    }
+
+    if (isRealDir(rokuraDir)) {
       try {
         renameSync(rokuraDir, werkDir);
+
+        return werkDir;
       } catch {
         return rokuraDir;
       }
     }
   }
+
+  if (existsSync(loopDir)) return loopDir;
 
   return !existsSync(werkDir) && existsSync(rokuraDir) ? rokuraDir : werkDir;
 }

@@ -15,14 +15,14 @@ import {oauthCallbackPage} from '@n8n-werk/host';
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
 
 /** The account server the app signs in to by default (its `DEFAULT_SERVER_URL`). */
-const DEFAULT_SERVER_URL = 'https://n8n-loop-804240560056.europe-west1.run.app';
+const DEFAULT_SERVER_URL = 'https://n8n-werk-804240560056.europe-west1.run.app';
 
 /** How long the browser has to finish signing in. */
 const SIGN_IN_TIMEOUT_MS = 3 * 60 * 1000;
 
 const SESSION_FILE = 'cli-session.json';
 
-/** What `loop login` keeps in `<dataDir>/cli-session.json`: what `signedInAccount` reads, and who it is. */
+/** What `werk login` keeps in `<dataDir>/cli-session.json`: what `signedInAccount` reads, and who it is. */
 interface CliSession {
   serverUrl: string;
   token: string;
@@ -138,7 +138,7 @@ function readSession(dataDir: string): Partial<CliSession> | undefined {
 }
 
 /**
- * `loop login`: signs in to the account the way the app does (a PKCE sign-in in the browser, back to 127.0.0.1, then
+ * `werk login`: signs in to the account the way the app does (a PKCE sign-in in the browser, back to 127.0.0.1, then
  * `/auth/token`) and saves the session in `<dataDir>/cli-session.json`, readable only by the user.
  */
 export async function login(
@@ -214,7 +214,7 @@ export async function login(
   return 0;
 }
 
-/** `loop logout`: ends the session `loop login` saved, on the server too when it's reachable. */
+/** `werk logout`: ends the session `werk login` saved, on the server too when it's reachable. */
 export async function logout(
   dataDir: string,
   {write, fetch: fetchFn = fetch}: LoginIo,
@@ -222,7 +222,7 @@ export async function logout(
   const session = readSession(dataDir);
 
   if (!session?.token || !session.serverUrl) {
-    write('Not signed in with loop login.\n');
+    write('Not signed in with werk login.\n');
 
     return 0;
   }

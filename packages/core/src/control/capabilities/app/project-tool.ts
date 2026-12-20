@@ -310,7 +310,7 @@ const Input = z.object({
     .max(500)
     .optional()
     .describe(
-      "move, create, update: one sentence for the user on why, e.g. 'The files you asked me to change are in loop.'",
+      "move, create, update: one sentence for the user on why, e.g. 'The files you asked me to change are in werk.'",
     ),
 });
 

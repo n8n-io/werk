@@ -1,4 +1,4 @@
-import {cpSync, existsSync, mkdirSync, renameSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
@@ -62,40 +62,29 @@ import {readTerminalAppearanceCatalog} from './terminal-appearance';
 import {TerminalConfigStore} from './terminal-config';
 import {Terminals} from './terminals';
 import {Updater} from './updater';
+import {
+  repairMigratedWorktrees,
+  resolveAndMigrateUserData,
+} from './user-data-migration';
 import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, MainWindow} from './window';
 
 mark('main-loaded');
 
-// The data folder is "n8n Werk"; the one from when the app was called Rokura moves there once, so threads and
-// settings carry over. If the move fails (say the folder is in use), the old folder keeps being used.
-// An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins, so a test copy never touches real data.
+// The data folder is "n8n Werk"; an existing "n8n Loop" (or legacy "Rokura") folder moves there once, leaving a
+// backward symlink for "n8n Loop" and repairing git worktree back-pointers. If the move fails (say the folder is in
+// use), the old folder keeps being used. An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins.
 /** The old folder, when it's still there next to the new one: it was never moved, so the host takes in its memory. */
 let leftBehind: string | undefined;
 
 if (!app.commandLine.hasSwitch('user-data-dir')) {
-  const appData = app.getPath('appData');
-  const werkDir = join(appData, 'n8n Werk');
-  const loopDir = join(appData, 'n8n Loop');
-  const rokuraDir = join(appData, 'Rokura');
-  // New users get "n8n Werk"; existing "n8n Loop" installs stay in place so live worktrees' .git paths never break.
-  let dir = existsSync(werkDir)
-    ? werkDir
-    : existsSync(loopDir)
-      ? loopDir
-      : werkDir;
+  const resolved = resolveAndMigrateUserData(app.getPath('appData'));
+  app.setPath('userData', resolved.dir);
+  leftBehind = resolved.leftBehind;
 
-  if (!existsSync(werkDir) && !existsSync(loopDir) && existsSync(rokuraDir)) {
-    try {
-      renameSync(rokuraDir, werkDir);
-      dir = werkDir;
-    } catch {
-      dir = rokuraDir;
-    }
+  if (resolved.migratedFrom) {
+    void repairMigratedWorktrees(resolved.dir);
   }
-
-  app.setPath('userData', dir);
-  if (dir !== rokuraDir && existsSync(rokuraDir)) leftBehind = rokuraDir;
 }
 
 // The dev build has its own data folder ("n8n Loop Dev"), or the saved or fresh one last picked from the DEV pill; the
