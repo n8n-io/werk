@@ -26,6 +26,7 @@ import {flushSync} from 'react-dom';
 import {AppContextMenu} from '@/components/app-context-menu';
 import {PaperclipIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Button} from '@/components/ui/button';
 import {UnexpectedSignOutDialog} from '@/components/unexpected-sign-out-dialog';
 import {
   type ArtifactFix,
@@ -5633,7 +5634,21 @@ export function App() {
                 ) : (
                   <Alert variant="destructive">
                     <CircleAlertIcon />
-                    <AlertDescription>{session.error}</AlertDescription>
+                    <AlertDescription className="flex min-w-0 items-start gap-3">
+                      <span className="min-w-0 flex-1 wrap-anywhere">
+                        {session.error}
+                      </span>
+                      {session.errorSource === 'project' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-ink"
+                          onClick={editProject}
+                        >
+                          Workspace settings
+                        </Button>
+                      )}
+                    </AlertDescription>
                   </Alert>
                 ))}
             </ComposerDock>

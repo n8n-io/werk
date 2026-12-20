@@ -13,6 +13,7 @@ import {
   FolderGit2Icon,
   FolderOpenIcon,
   HardDriveIcon,
+  TriangleAlertIcon,
 } from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 
@@ -671,9 +672,10 @@ function FolderList({
                 )}
                 {d.problem && (
                   <span
-                    className="shrink-0 type-caption text-warning-ink"
+                    className="inline-flex shrink-0 items-center gap-1 type-caption font-medium text-error-ink"
                     title={d.problem}
                   >
+                    <TriangleAlertIcon aria-hidden="true" className="size-3" />
                     unavailable
                   </span>
                 )}

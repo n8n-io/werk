@@ -130,6 +130,22 @@ pnpm werkctl wait-settle --task t
 End state: an `alert` with "Turn failed", "The provider had an error (500). Try again in a moment." and
 `button "Continue"`.
 
+Missing workspace folder in an existing conversation. Seed a test project and complete a scripted turn, then
+rename the seeded folder under the harness's `repos/` directory. Wait for the five-second path cache to expire
+before reloading the app.
+
+```sh
+pnpm werkctl reload --task t
+pnpm werkctl snapshot --root main --task t
+pnpm werkctl click button "Workspace settings" --task t
+pnpm werkctl snapshot --root main --task t
+pnpm werkctl click button Cancel --task t
+```
+
+The "Folder not found" alert wraps its message beside a "Workspace settings" button in the top-right corner.
+The button opens General for the affected workspace, where Folders marks the old path "unavailable".
+Cancel returns to the same conversation.
+
 Link hover cards (a Linear issue, GitHub issue or pull request link in a reply shows the item). Register a stand-in
 server under the name the app looks for (`linear` answering `get_issue`, `github` answering `issue_read` and
 `pull_request_read`) with
