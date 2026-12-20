@@ -191,16 +191,28 @@ export function fileServers(file: McpFile): ResolvedServer[] {
 
 const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
+// Normalize at connection time so previously saved instance URLs work too.
+function n8nInstanceUrl(value: string): string {
+  const base = value.trim().replace(/\/+$/, '');
+  const local = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i;
+
+  return local.test(base) ? 'http://' + base : base;
+}
+
 /** Fills `${NAME}` in every value of a config, or lists the names nothing provides. */
 export function expandConfig(
   config: McpServerConfig,
   lookup: (name: string) => string | undefined,
 ): {config: McpServerConfig; missing: string[]} {
   const missing = new Set<string>();
-  const fill = (s: string) =>
+  const fill = (s: string, isUrl = false) =>
     s.replace(VAR, (_, name: string) => {
       const value = lookup(name);
       if (value === undefined) missing.add(name);
+
+      if (isUrl && name === 'N8N_INSTANCE_URL' && value) {
+        return n8nInstanceUrl(value);
+      }
 
       return value ?? '';
     });
@@ -212,9 +224,9 @@ export function expandConfig(
   const expanded: McpServerConfig = {
     ...config,
     command: config.command && fill(config.command),
-    args: config.args?.map(fill),
+    args: config.args?.map(arg => fill(arg)),
     env: fillAll(config.env),
-    url: config.url && fill(config.url),
+    url: config.url && fill(config.url, true),
     headers: fillAll(config.headers),
   };
 

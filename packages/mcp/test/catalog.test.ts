@@ -15,7 +15,30 @@ import {
   registryEntry,
   searchCurated,
 } from '../src/catalog.ts';
+import {expandConfig} from '../src/config.ts';
 import type {IconFinder} from '../src/icons.ts';
+
+test('n8n defaults only bare loopback instance URLs to HTTP', () => {
+  const entry = new McpCatalogSource().entry('n8n');
+  assert.ok(entry);
+
+  for (const [input, base] of [
+    ['localhost:5678', 'http://localhost:5678'],
+    ['127.0.0.1:5678/', 'http://127.0.0.1:5678'],
+    ['[::1]:5678/n8n/', 'http://[::1]:5678/n8n'],
+    ['https://localhost:5678', 'https://localhost:5678'],
+    ['https://example.org/', 'https://example.org'],
+    ['localhost.example.org:5678', 'localhost.example.org:5678'],
+    ['localhost:5678@other.example', 'localhost:5678@other.example'],
+  ] as const) {
+    const {config: expanded} = expandConfig(entry.config, name =>
+      name === 'N8N_INSTANCE_URL' ? input : 'token',
+    );
+
+    assert.equal(expanded.url, `${base}/mcp-server/http`);
+    assert.equal(expanded.headers?.Authorization, 'Bearer token');
+  }
+});
 
 test('every curated entry is a valid catalog entry whose secrets are the ones its config uses', () => {
   const source = new McpCatalogSource();
