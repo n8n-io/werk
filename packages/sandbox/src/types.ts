@@ -24,4 +24,6 @@ export interface LocalSandboxOptions {
   maxOutputBytes?: number;
   /** Extra folders mounted read-only inside the Linux sandbox (e.g. learned skill directories). */
   readOnly?: readonly string[];
+  /** Saved outputs and job logs belonging to this thread, shared across its Bubblewrap sessions. */
+  toolOutputFiles?: Set<string>;
 }

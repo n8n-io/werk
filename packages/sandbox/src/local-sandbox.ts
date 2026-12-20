@@ -87,7 +87,7 @@ export class LocalSandbox implements Sandbox {
     };
 
     if (this.backend === 'bubblewrap') {
-      this.toolOutputFiles = new Set();
+      this.toolOutputFiles = opts.toolOutputFiles ?? new Set();
       const network = {
         full: 'allowed',
         git: 'blocked (Git-only filtering unavailable)',

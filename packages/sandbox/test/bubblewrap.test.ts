@@ -36,14 +36,22 @@ function fixture(t: TestContext) {
 }
 
 test(
-  'only this sandbox’s saved outputs are visible and they stay read-only',
+  'saved outputs stay read-only across rebuilds and hidden from other threads',
   linux,
   async t => {
-    const {other, sandbox} = fixture(t);
+    const {root, other, sandbox: original} = fixture(t);
     const log = join(other, 'job.log');
     writeFileSync(log, 'saved');
-    assert.ok(sandbox.toolOutputFiles);
-    sandbox.toolOutputFiles.add(log);
+    assert.ok(original.toolOutputFiles);
+    original.toolOutputFiles.add(log);
+    const sandbox = new LocalSandbox({
+      root,
+      isolation: 'bubblewrap',
+      toolOutputFiles: original.toolOutputFiles,
+    });
+
+    const unrelated = new LocalSandbox({root, isolation: 'bubblewrap'});
+    assert.equal((await unrelated.exec('test ! -e "' + log + '"')).exitCode, 0);
     const read = await sandbox.exec(
       'test ! -e "' + other + '/private" && cat "' + log + '"',
     );

@@ -92,6 +92,7 @@ export interface ThreadRegistryDeps {
     projectId: string,
     threadId: string | null,
     skillDirs?: readonly string[],
+    toolOutputFiles?: Set<string>,
   ): Runtime;
   globalSkillDirs?(threadId: string): Promise<string[]> | undefined;
   /** Downscales images tools return before they're stored with the thread; none by default. */
@@ -166,6 +167,8 @@ export class ThreadRegistry {
   private readonly live = new Map<string, LiveThread>();
   /** Each thread's background commands; kept apart from `live`, since they outlast its sessions and its eviction. */
   private readonly jobs = new Map<string, Jobs>();
+  /** Like jobs, saved output grants survive session rebuilds and live-thread eviction. */
+  private readonly outputFiles = new Map<string, Set<string>>();
   /** How each thread's most recent turn ended in this host run, so the UI knows whether a finish was positive or negative. */
   private readonly lastStatus = new Map<string, TurnStatus>();
   private quitting = false;
@@ -707,6 +710,8 @@ export class ThreadRegistry {
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error('Thread not found.');
+    const files = this.outputFiles.get(threadId) ?? new Set<string>();
+    this.outputFiles.set(threadId, files);
     const {
       model,
       modelId,
@@ -718,7 +723,7 @@ export class ThreadRegistry {
       memoryModel,
       placement,
       effort,
-    } = this.deps.runtime(meta.projectId, threadId, skillDirs);
+    } = this.deps.runtime(meta.projectId, threadId, skillDirs, files);
 
     t.sandbox = sandbox;
     // A user can claim a bot's thread while an approval is pending.
@@ -966,6 +971,7 @@ export class ThreadRegistry {
     const busy = (this.live.get(id)?.status ?? 'idle') !== 'idle';
     this.stopJobs(id);
     this.jobs.delete(id);
+    this.outputFiles.delete(id);
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
     this.edits.delete(id);

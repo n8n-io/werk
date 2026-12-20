@@ -622,8 +622,8 @@ export class AppContext {
       ephemeral: this.env.ephemeral,
       reviewProfile: this.env.reviewProfile,
       store,
-      runtime: (projectId, threadId, skillDirs) =>
-        this.runtime(projectId, threadId, skillDirs),
+      runtime: (projectId, threadId, skillDirs, toolOutputFiles) =>
+        this.runtime(projectId, threadId, skillDirs, toolOutputFiles),
       globalSkillDirs: linuxSkills
         ? threadId =>
             this.settings.sandbox && !this.isCloudThread(threadId)
@@ -1346,6 +1346,7 @@ export class AppContext {
     projectId: string,
     threadId: string | null,
     skillDirs: readonly string[] = [],
+    toolOutputFiles?: Set<string>,
   ) {
     const learned = this.learnedFor(projectId);
     let writable: string[] = [];
@@ -1376,7 +1377,7 @@ export class AppContext {
       this.settings,
       this.store,
       this.catalog,
-      this.env.sandboxes,
+      request => this.env.sandboxes({...request, toolOutputFiles}),
       projectId,
       threadId,
       this.cloud,

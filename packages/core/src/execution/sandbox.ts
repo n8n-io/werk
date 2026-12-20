@@ -5,7 +5,7 @@ import type {Sandbox as ProtocolSandbox} from '@n8n-werk/protocol';
  * core both depend on it, never on each other.
  */
 export interface Sandbox extends ProtocolSandbox {
-  /** Sandboxes with private temp directories opt in to per-instance saved output access. */
+  /** Sandboxes with private temp directories opt in to per-thread saved output access. */
   readonly toolOutputFiles?: Set<string>;
 }
 

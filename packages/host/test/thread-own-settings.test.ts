@@ -247,3 +247,56 @@ test('fast mode is kept on new threads and preserved when forking', async () => 
 
   assert.equal(store.thread(forked.id)?.fast, true);
 });
+
+test('Bubblewrap output access follows a thread through session rebuilds, not other threads', async () => {
+  const {ThreadRegistry} = await import('../src/threads/thread-registry.ts');
+  const {resolveRuntime} = await import('../src/runtime.ts');
+  const {LocalSandbox, localSandboxes} = await import('@n8n-werk/sandbox');
+  const {settings, store, start} = await miasApp();
+  const makeSandbox = localSandboxes('bubblewrap');
+  const files: Set<string>[] = [];
+  const registry = new ThreadRegistry({
+    settings,
+    store,
+    runtime: (projectId, threadId, _, toolOutputFiles) =>
+      resolveRuntime(
+        settings,
+        store,
+        catalog,
+        request => {
+          const sandbox = makeSandbox({...request, toolOutputFiles});
+          assert.ok(sandbox instanceof LocalSandbox && sandbox.toolOutputFiles);
+          files.push(sandbox.toolOutputFiles);
+
+          return sandbox;
+        },
+        projectId,
+        threadId,
+      ),
+    extraTools: async () => ({tools: []}) as never,
+    onEvent: () => {},
+    onTurnFinished: () => {},
+    onStatusChanged: () => {},
+    onThreadChanged: () => {},
+    onTurnWithdrawn: () => {},
+  });
+
+  const owner = start().id;
+  const other = start().id;
+  await registry.session(owner);
+  const initial = files[0];
+  assert.ok(initial);
+  initial.add('spill');
+  registry.invalidateAll();
+  await registry.session(owner);
+  await registry.session(other);
+  // A job started by the old session can register its log after the rebuild.
+  initial.add('job.log');
+  assert.deepEqual(files[1], new Set(['spill', 'job.log']));
+  assert.deepEqual(files[2], new Set());
+  registry.discard(owner);
+  await registry.session(owner);
+  assert.deepEqual(files[3], new Set());
+  registry.discard(owner);
+  registry.discard(other);
+});

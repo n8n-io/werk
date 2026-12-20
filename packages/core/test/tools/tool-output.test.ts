@@ -141,6 +141,16 @@ test('Bubblewrap exposes only its own spills and background job logs, never the 
   assert.ok(await isToolOutput(job.logFile, files));
   assert.equal(await isToolOutput(job.logFile, other.toolOutputFiles), false);
 
+  const rebuilt = new LocalSandbox({
+    root: dir,
+    isolation: 'bubblewrap',
+    toolOutputFiles: files,
+  });
+
+  assert.ok(await isToolOutput(file, rebuilt.toolOutputFiles));
+  assert.equal(await rebuilt.readAbsolute(file), text);
+  assert.ok(await isToolOutput(job.logFile, rebuilt.toolOutputFiles));
+
   const granted = t.mock.method(other, 'allowFolder');
   const events: CoreEvent[] = [];
   const session = new Session({
