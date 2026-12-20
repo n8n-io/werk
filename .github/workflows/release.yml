@@ -95,6 +95,13 @@ jobs:
             pkg.version = process.env.VERSION;
             fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
           "
+      # Re-running only failed jobs can reuse prepare's obsolete version and commit.
+      - &fresh-dispatch
+        name: Require a new dispatch for deployment or publication
+        if: github.run_attempt != '1'
+        run: |
+          echo "::error::Dispatch a new release from main instead of re-running an old deployment."
+          exit 1
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
@@ -164,6 +171,7 @@ jobs:
       (inputs.target == 'desktop' || inputs.target == 'mac' || needs.cloud.result == 'success')
     runs-on: ubuntu-latest
     steps:
+      - *fresh-dispatch
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: desktop-*
