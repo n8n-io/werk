@@ -29,6 +29,7 @@ import {Textarea} from '@/components/ui/textarea';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {closeFeedback, useFeedbackDialog} from './feedback-store';
@@ -278,7 +279,7 @@ function FeedbackForm({
             value={text}
             onChange={e => updateText(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              if (isShortcut('submit-field', e)) {
                 e.preventDefault();
                 void submit();
               }
@@ -312,7 +313,7 @@ function FeedbackForm({
 
         <DialogFooter
           keys={[
-            ['⌘↵', 'Send'],
+            [shortcutHint('submit-field', '↵') ?? '↵', 'Send'],
             ['esc', 'Cancel'],
           ]}
         >
