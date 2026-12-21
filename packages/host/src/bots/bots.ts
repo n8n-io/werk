@@ -1143,6 +1143,9 @@ export class Bots {
           } catch (err) {
             console.error(`[bots] ${bot.name}'s routine failed to run:`, err);
           }
+
+          // One routine per bot per tick; any other due routine stays unclaimed until the bot is idle again.
+          break;
         }
 
       if (this.sendGathered(now)) sent = true;

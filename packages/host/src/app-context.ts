@@ -232,6 +232,8 @@ export class AppContext {
     string,
     ReturnType<typeof setInterval>
   >();
+  /** Threads currently in `startTurn` async pre-flight, guarded synchronously against concurrent starts. */
+  private readonly startingTurns = new Set<string>();
   /** Monotonic token for active turn cleanup. */
   private nextTurnToken = 0;
   /** Turn start timestamps, TTFT, cost, and tool-call counts keyed by thread id, for duration & usage telemetry. */
@@ -1203,32 +1205,46 @@ export class AppContext {
     return localThreadRepos(this.store, threadId);
   }
 
+  /** Whether `startTurn` is currently in async pre-flight for `threadId`. */
+  isStartingTurn(threadId: string): boolean {
+    return this.startingTurns.has(threadId);
+  }
+
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
     {text, attachments, intent, external, edited, firstTurn}: OutgoingMessage,
   ): Promise<void> {
-    if (this.threads.running(threadId)) {
+    if (this.startingTurns.has(threadId) || this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
     }
 
+    this.startingTurns.add(threadId);
+
     const TURN_LEASE_TTL_MS = 45_000;
     const TURN_LEASE_RENEW_MS = 15_000;
-    const acquired = await this.store.acquireThreadLease(
-      threadId,
-      TURN_LEASE_TTL_MS,
-    );
-
-    if (!acquired) {
-      throw new Error('This thread is currently running on another device.');
-    }
-
+    let leaseAcquired = false;
     let session;
 
     try {
+      const acquired = await this.store.acquireThreadLease(
+        threadId,
+        TURN_LEASE_TTL_MS,
+      );
+
+      if (!acquired) {
+        throw new Error('This thread is currently running on another device.');
+      }
+
+      leaseAcquired = true;
+
       await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
       session = await this.threads.session(threadId);
-      if (session.running) throw new Error('The agent is still working.');
+
+      if (session.running) {
+        leaseAcquired = false;
+        throw new Error('The agent is still working.');
+      }
 
       // Picking an archived thread back up brings it back.
       if (this.store.thread(threadId)?.archivedAt) {
@@ -1236,7 +1252,12 @@ export class AppContext {
         this.broadcastWorkspace();
       }
     } catch (err) {
-      await this.store.releaseThreadLease(threadId).catch(() => {});
+      this.startingTurns.delete(threadId);
+
+      if (leaseAcquired) {
+        await this.store.releaseThreadLease(threadId).catch(() => {});
+      }
+
       throw err;
     }
 
@@ -1267,42 +1288,46 @@ export class AppContext {
     const turnToken = ++this.nextTurnToken;
     this.pendingTurnTokens.set(threadId, turnToken);
 
-    withUsage(
-      {
-        threadId,
-        observer: createTelemetryAiObserver(this.telemetry),
-      },
-      () =>
-        session.handle(
-          {
-            type: 'session.message',
-            text,
-            attachments,
-            ...(intent ? {intent} : {}),
-            ...(external ? {external} : {}),
-            ...(edited ? {edited: true} : {}),
-          },
-          firstTurn,
-        ),
-    )
-      // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
-      .catch((err: Error) => {
-        console.error('Session error:', err);
-        this.telemetry.captureError(err, {
-          error_source: 'session_turn',
-          handled: true,
+    try {
+      withUsage(
+        {
+          threadId,
+          observer: createTelemetryAiObserver(this.telemetry),
+        },
+        () =>
+          session.handle(
+            {
+              type: 'session.message',
+              text,
+              attachments,
+              ...(intent ? {intent} : {}),
+              ...(external ? {external} : {}),
+              ...(edited ? {edited: true} : {}),
+            },
+            firstTurn,
+          ),
+      )
+        // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
+        .catch((err: Error) => {
+          console.error('Session error:', err);
+          this.telemetry.captureError(err, {
+            error_source: 'session_turn',
+            handled: true,
+          });
+        })
+        .finally(() => {
+          this.pendingTurnTokens.delete(threadId);
+
+          if (this.activeTurns.get(threadId)?.turnToken === turnToken) {
+            this.activeTurns.delete(threadId);
+          }
+
+          this.cleanupTurnToolCalls(turnToken);
+          void this.releaseTurnLease(threadId);
         });
-      })
-      .finally(() => {
-        this.pendingTurnTokens.delete(threadId);
-
-        if (this.activeTurns.get(threadId)?.turnToken === turnToken) {
-          this.activeTurns.delete(threadId);
-        }
-
-        this.cleanupTurnToolCalls(turnToken);
-        void this.releaseTurnLease(threadId);
-      });
+    } finally {
+      this.startingTurns.delete(threadId);
+    }
   }
 
   private cleanupTurnToolCalls(turnToken: number): void {
