@@ -16,7 +16,7 @@
   </p>
 </div>
 
-<img width="1428" height="872" alt="hero-n8n-werk" src="https://github.com/user-attachments/assets/3e42fd6f-0200-4c3c-b637-ac8b9db866f8" />
+<img width="1428" height="872" alt="hero-n8n-werk" src="docs/assets/readme-hero.jpg" />
 
 > **Research preview.** n8n Werk is an early release from n8n Labs. Expect rough edges, and tell us what breaks.
 
@@ -72,7 +72,7 @@ It's very easy to get started with n8n Werk:
 
 ## Reviews
 
-<img width="2320" height="3358" alt="n8n-werk-reviews" src="https://github.com/user-attachments/assets/d184acce-c68b-4ba6-8e03-a89bdfb1e2f8" />
+<img width="2320" height="3358" alt="n8n-werk-reviews" src="docs/assets/readme-reviews.png" />
 
 ## Feedback and contributing
 
