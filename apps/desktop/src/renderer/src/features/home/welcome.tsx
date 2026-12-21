@@ -1,9 +1,5 @@
 import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
-import type {
-  ImportAppId,
-  ImportItem,
-  ImportScan,
-} from '@n8n-werk/protocol/host-api/imports';
+import type {ImportItem, ImportScan} from '@n8n-werk/protocol/host-api/imports';
 import {
   BotIcon,
   BugIcon,
@@ -18,13 +14,8 @@ import {
   SparklesIcon,
 } from 'lucide-react';
 import {type ReactNode, useEffect, useState} from 'react';
-import {
-  type SimpleIcon,
-  siClaudecode,
-  siCursor,
-  siOpencode,
-} from 'simple-icons';
 
+import {AppLogo} from '@/features/onboarding/import-step';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {moveTabFocus} from '@/lib/tab-keys';
@@ -32,26 +23,13 @@ import {cn} from '@/lib/utils';
 
 type TabId = 'workspace' | 'import' | 'bot';
 
-const APP_ICONS: Partial<Record<ImportAppId, SimpleIcon>> = {
-  'claude-code': siClaudecode,
-  cursor: siCursor,
-  opencode: siOpencode,
-};
+function formatAppList(names: string[]): string {
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0] ?? '';
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  if (names.length === 3) return `${names[0]}, ${names[1]}, and ${names[2]}`;
 
-function AppMark({app, className}: {app: ImportAppId; className?: string}) {
-  const icon = APP_ICONS[app];
-  if (!icon) return null;
-
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden
-      className={cn('size-3.5 shrink-0', className)}
-      fill="currentColor"
-    >
-      <path d={icon.path} />
-    </svg>
-  );
+  return `${names[0]}, ${names[1]}, and ${names.length - 2} more`;
 }
 
 interface BotStarter {
@@ -223,7 +201,8 @@ function ImportPanel({
           No workspaces found to import
         </div>
         <p className="mt-1 max-w-[300px] text-[13px] text-muted-soft">
-          We checked Cursor, Claude Code, Codex, and OpenCode on this computer.
+          We checked Cursor, VS Code, Windsurf, Claude Code, Codex, Kiro, and
+          OpenCode on this computer.
         </p>
         <button
           type="button"
@@ -247,7 +226,7 @@ function ImportPanel({
         <button
           type="button"
           onClick={onToggleAll}
-          className="cursor-pointer text-[12px] text-muted-soft transition-colors hover:text-ink"
+          className="shrink-0 cursor-pointer whitespace-nowrap text-[12px] text-muted-soft transition-colors hover:text-ink"
         >
           {selected.size === projects.length ? 'Clear' : 'Select all'}
         </button>
@@ -280,7 +259,7 @@ function ImportPanel({
               </span>
               <span className="flex shrink-0 items-center gap-1.5 text-muted-soft">
                 {p.from.map(app => (
-                  <AppMark key={app} app={app} />
+                  <AppLogo key={app} app={app} />
                 ))}
               </span>
             </button>
@@ -395,7 +374,10 @@ export function Welcome({
   }, []);
 
   const freshProjects = (scan?.projects ?? []).filter(p => !p.existing);
-  const appNames = (scan?.apps ?? []).map(a => a.name).join(' & ');
+  const projectApps = new Set(freshProjects.flatMap(p => p.from));
+  const appNames = formatAppList(
+    (scan?.apps ?? []).filter(a => projectApps.has(a.id)).map(a => a.name),
+  );
 
   const openFolder = async () => {
     setError(null);
