@@ -1,0 +1,28 @@
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  h_8a472ace01776f 585
+apps/desktop/src/renderer/src/features/vim/keymap.ts
+  h_8a472ace01776f 38,44-47,51
+apps/desktop/src/renderer/src/features/vim/keys.ts
+  h_8a472ace01776f 61-63,66-67,69,71,73,77-78,81-82
+apps/desktop/src/renderer/src/features/vim/user-keymap.ts
+  h_8a472ace01776f 2,8,22,43
+apps/desktop/src/renderer/src/lib/platform.ts
+  h_8a472ace01776f 4-10
+apps/desktop/test/shortcuts-table.test.ts
+  h_8a472ace01776f 6-11,14,478-546
+apps/desktop/test/vim-keymap.test.ts
+  h_8a472ace01776f 6,127-128,135-137,409-417,532-570,629-633
+packages/protocol/src/host-api/vim-keymap.ts
+  h_8a472ace01776f 18-21,28-31,93-131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1a316d1b416051aba9a160a1eedea1ea5026f146",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
