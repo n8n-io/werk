@@ -1,0 +1,18 @@
+packages/core/src/index.ts
+  h_8a472ace01776f 154
+packages/core/src/intelligence/models/review-guide.ts
+  h_8a472ace01776f 6-13,33-42,50-51,56-57,114-115,124-125,131-176
+packages/core/src/intelligence/models/review-prompts.ts
+  h_8a472ace01776f 50-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e1bb33d509412c8f56e4690a5d16d18c235f7687",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

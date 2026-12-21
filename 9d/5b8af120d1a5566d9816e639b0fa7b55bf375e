@@ -1,0 +1,40 @@
+packages/host/src/composition/tools.ts
+  h_8a472ace01776f 235-239
+packages/host/src/create-host.ts
+  h_8a472ace01776f 48,65-74,76,78-82,84,86,88-102,105-108
+packages/host/src/git/branch-pr.ts
+  h_8a472ace01776f 545-546
+packages/host/src/git/pr-review-facts.ts
+  h_8a472ace01776f 1-130
+packages/host/src/stores/workspace/thread-index.ts
+  h_8a472ace01776f 133
+packages/host/src/stores/workspace/types.ts
+  h_8a472ace01776f 92-93,135
+packages/host/src/threads/agent-review.ts
+  h_8a472ace01776f 30,34,70-94,116-124,264-265,292-296,298-299,312-315,329-334,344,350-352,355-360
+packages/host/src/threads/review.ts
+  h_8a472ace01776f 4-8,11-12,24,85-92,108-112,296,314-317,319-325,330-332,338-342,357,360-414,437,441-442,503,507-508
+packages/host/src/threads/reviewer-context.ts
+  h_8a472ace01776f 1-130
+packages/host/src/threads/thread-registry.ts
+  h_8a472ace01776f 41,861-864
+packages/host/src/worktrees/worktree-service.ts
+  h_8a472ace01776f 32,496-497,506,1005-1010,1030-1043,1096,1102
+packages/host/test/review.test.ts
+  h_8a472ace01776f 97
+packages/host/test/reviewer-context.test.ts
+  h_8a472ace01776f 1-52
+packages/protocol/src/host-api/types.ts
+  h_8a472ace01776f 218-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9d5b8af120d1a5566d9816e639b0fa7b55bf375e",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

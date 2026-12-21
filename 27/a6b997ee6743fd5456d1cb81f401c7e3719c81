@@ -1,0 +1,20 @@
+packages/host/src/cloud/cloud-git.ts
+  h_8a472ace01776f 382
+packages/host/src/git/thread-git/local.ts
+  h_8a472ace01776f 626,645
+packages/host/test/branch-log.test.ts
+  h_8a472ace01776f 51,55,75-76
+packages/protocol/src/host-api/types.ts
+  h_8a472ace01776f 689-690
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "27a6b997ee6743fd5456d1cb81f401c7e3719c81",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
