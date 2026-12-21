@@ -49,6 +49,8 @@ export interface FeedbackDiagnosticReport {
   startupLogTail: string | null;
   /** Number of secret values redacted by the scrubber across logs and traces. */
   redactedSecretsCount: number;
+  /** Snapshot ID returned by previewFeedbackReport so submitting sends the exact reviewed report. */
+  reportId?: string;
 }
 
 export const FeedbackSubmitInput = z.object({
@@ -62,6 +64,8 @@ export const FeedbackSubmitInput = z.object({
   submissionId: z.string().uuid().optional(),
   /** Whether to attach the anonymized diagnostic report to the submission. */
   includeReport: z.boolean().optional(),
+  /** Optional snapshot ID from previewFeedbackReport so the exact reviewed report is sent. */
+  reportId: z.string().uuid().optional(),
 });
 
 export type FeedbackSubmitInput = z.infer<typeof FeedbackSubmitInput>;

@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {closeSync, existsSync, openSync, readSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -213,13 +214,44 @@ export function feedbackHandlers(
     delivery = disabledFeedbackDelivery(message);
   }
 
+  // Hold up to 5 recently previewed diagnostic snapshots so submitting sends the exact bytes reviewed.
+  const snapshots = new Map<
+    string,
+    {report: FeedbackDiagnosticReport; expiresAt: number}
+  >();
+
+  const sweepSnapshots = () => {
+    const now = Date.now();
+
+    for (const [id, entry] of snapshots) {
+      if (entry.expiresAt <= now) snapshots.delete(id);
+    }
+  };
+
   return {
-    previewFeedbackReport: () => collectDiagnosticReport(ctx),
+    previewFeedbackReport: async () => {
+      sweepSnapshots();
+      const report = await collectDiagnosticReport(ctx);
+      const reportId = randomUUID();
+
+      if (snapshots.size >= 5) {
+        const oldest = snapshots.keys().next().value;
+        if (oldest) snapshots.delete(oldest);
+      }
+
+      snapshots.set(reportId, {report, expiresAt: Date.now() + 3_600_000});
+
+      return {...report, reportId};
+    },
 
     submitFeedback: async input => {
-      const report = input.includeReport
-        ? await collectDiagnosticReport(ctx)
-        : null;
+      sweepSnapshots();
+      let report: FeedbackDiagnosticReport | null = null;
+
+      if (input.includeReport) {
+        const cached = input.reportId ? snapshots.get(input.reportId) : null;
+        report = cached ? cached.report : await collectDiagnosticReport(ctx);
+      }
 
       const envelope = buildFeedbackEnvelope({
         category: input.category,

@@ -352,10 +352,25 @@ describe('feedbackHandlers', () => {
       report.activeThreadTrace.recentEvents[0]?.type,
       'tool.started',
     );
+
     assert.equal(report.activeThreadTrace.recentEvents[1]?.type, 'tool.error');
     assert.equal(report.redactedSecretsCount > 0, true);
     assert.equal(serialized.includes('Private prompt content'), false);
     assert.equal(serialized.includes('super-secret-api-token-12345'), false);
     assert.equal(serialized.includes('/Users/alice'), false);
+    assert.ok(report.reportId);
+
+    // Verify wire envelope encodes report as a base64 FeedbackFile with sha256 matching Nod's contract.
+    const env = makeEnvelope({report});
+    assert.ok(env.report);
+    assert.equal(env.report.name, 'werk-diagnostic-report.json');
+    assert.equal(env.report.mimeType, 'application/json');
+    const decoded = Buffer.from(env.report.data, 'base64').toString('utf8');
+    assert.equal(
+      env.report.sha256,
+      createHash('sha256').update(decoded, 'utf8').digest('hex'),
+    );
+
+    assert.equal(decoded.includes('reportId'), false);
   });
 });

@@ -15,6 +15,14 @@ const REQUEST_TIMEOUT_MS = 30_000;
 export type WireFeedbackCategory = 'bug' | 'feature' | 'other';
 export type WireFeedbackSource = 'desktop' | 'local-web';
 
+/** Base64-encoded file attachment matching Nod's n8n feedback intake webhook contract. */
+export interface FeedbackFile {
+  name: string;
+  mimeType: string;
+  data: string;
+  sha256: string;
+}
+
 export interface FeedbackEnvelope {
   schemaVersion: 1;
   submissionId: string;
@@ -27,7 +35,7 @@ export interface FeedbackEnvelope {
   development: boolean;
   source: WireFeedbackSource;
   appModified: boolean | null;
-  report: FeedbackDiagnosticReport | null;
+  report: FeedbackFile | null;
   attachments: [];
   payloadHash: string;
 }
@@ -125,6 +133,20 @@ export function buildFeedbackEnvelope(input: {
 
   const feedback = input.feedback.trim();
 
+  let reportFile: FeedbackFile | null = null;
+
+  if (input.report) {
+    const {reportId: _omitId, ...reportBody} = input.report;
+    const json = JSON.stringify(reportBody, null, 2);
+    const bytes = Buffer.from(json, 'utf8');
+    reportFile = {
+      name: 'werk-diagnostic-report.json',
+      mimeType: 'application/json',
+      data: bytes.toString('base64'),
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+  }
+
   const canonical = {
     schemaVersion: 1 as const,
     submissionId,
@@ -137,7 +159,7 @@ export function buildFeedbackEnvelope(input: {
     development: input.development,
     source,
     appModified: null,
-    report: input.report ?? null,
+    report: reportFile,
     attachments: [] as [],
   };
 

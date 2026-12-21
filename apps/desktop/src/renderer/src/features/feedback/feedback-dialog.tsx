@@ -172,6 +172,9 @@ function FeedbackForm({
         feedback: trimmed,
         submissionId: submissionIdRef.current,
         includeReport,
+        ...(includeReport && reportPreview?.reportId
+          ? {reportId: reportPreview.reportId}
+          : {}),
       });
 
       if (result.status === 'submitted' || result.status === 'partial') {
@@ -396,7 +399,11 @@ function FeedbackForm({
                     </span>
                   </div>
                   <pre className="max-h-44 overflow-auto rounded-md border border-hairline-soft bg-floor p-2.5 font-mono text-[11px] leading-4 text-body">
-                    {JSON.stringify(reportPreview, null, 2)}
+                    {JSON.stringify(
+                      (({reportId: _omit, ...body}) => body)(reportPreview),
+                      null,
+                      2,
+                    )}
                   </pre>
                 </>
               )}
