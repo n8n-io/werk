@@ -85,10 +85,15 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     ['DB_PASSWORD=$uperSecret!123', 'DB_PASSWORD=[REDACTED]'],
     ['password="$ecret horse battery"', 'password="[REDACTED]"'],
     ['DB_PASSWORD=$uperSecret,123456', 'DB_PASSWORD=[REDACTED]'],
+    ['DB_PASSWORD=$uperSecret;123456', 'DB_PASSWORD=[REDACTED]'],
     ["password='$uperSecret;123456'", "password='[REDACTED]'"],
     [
       'AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY,token=supersecret12345',
       'AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY,token=[REDACTED]',
+    ],
+    [
+      'password=$DATABASE_PASS;token="supersecret12345"',
+      'password=$DATABASE_PASS;token="[REDACTED]"',
     ],
     ['password="correct horse battery staple"', 'password="[REDACTED]"'],
     [
@@ -141,6 +146,9 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     'AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}',
     'AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY"',
     'AWS_SECRET_ACCESS_KEY=process.env.AWS_SECRET_ACCESS_KEY',
+    'const token = process.env.GITHUB_TOKEN;',
+    'password=${DB_PASSWORD})',
+    'token: process.env.SLACK_TOKEN,\n',
   ]) {
     assert.deepEqual(findSecrets(benign), [], benign);
   }
