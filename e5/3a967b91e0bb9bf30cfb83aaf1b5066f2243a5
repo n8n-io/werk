@@ -1,0 +1,16 @@
+packages/host/src/worktrees/worktree-service.ts
+  h_8a472ace01776f 990-1049,1158-1159,1162,2001-2008
+packages/host/test/worktree-service.test.ts
+  h_8a472ace01776f 18,862-925
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e53a967b91e0bb9bf30cfb83aaf1b5066f2243a5",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
