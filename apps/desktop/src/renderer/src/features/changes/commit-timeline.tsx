@@ -311,6 +311,10 @@ export function CompareBase({
   const listRef = useRef<HTMLDivElement>(null);
 
   const defaultName = log.defaultBranch ?? 'Default branch';
+  // What "Automatic" resolves to: the target of the branch's open pull request, else the default branch. Unknown while a base is picked, because `log.base` is then the pick.
+  const autoBase =
+    value === null ? (log.base?.replace(/^origin\//, '') ?? defaultName) : null;
+
   const q = query.trim();
   const needle = q.toLowerCase();
 
@@ -325,22 +329,22 @@ export function CompareBase({
     const list: BaseItem[] = [];
     const defaultItem: BaseItem = {
       key: '__default__',
-      label: defaultName,
+      label: 'Automatic',
       value: null,
       isDefault: true,
     };
 
     if (
       !needle ||
-      defaultName.toLowerCase().includes(needle) ||
-      'default'.includes(needle)
+      'automatic'.includes(needle) ||
+      !!autoBase?.toLowerCase().includes(needle)
     ) {
       list.push(defaultItem);
     }
 
     if (branches) {
       for (const b of branches) {
-        if (b.name === log.defaultBranch) continue;
+        if (b.name === autoBase) continue;
 
         if (!needle || b.name.toLowerCase().includes(needle)) {
           list.push({key: b.name, label: b.name, value: b.name});
@@ -349,7 +353,7 @@ export function CompareBase({
     }
 
     return list;
-  }, [branches, defaultName, log.defaultBranch, needle]);
+  }, [branches, autoBase, needle]);
 
   const at = items.length > 0 ? Math.min(active, items.length - 1) : 0;
 
@@ -481,9 +485,9 @@ export function CompareBase({
                     >
                       {item.label}
                     </span>
-                    {item.isDefault && (
+                    {item.isDefault && autoBase && (
                       <span className="shrink-0 type-caption text-muted-soft">
-                        default
+                        {autoBase}
                       </span>
                     )}
                     {isSelected && (
