@@ -252,6 +252,7 @@ export async function buildThreadExport(
   async function addFolder(dir: string, prefix: string, part: string) {
     if (!existsSync(dir)) return;
     const gunzipText = prefix === 'agents' || prefix === 'turns';
+    const nextSuffix = new Map<string, number>();
 
     for (const file of walk(dir)) {
       const rawRel = relative(dir, file).split(sep);
@@ -262,7 +263,11 @@ export async function buildThreadExport(
             )
           : rawRel;
 
-      let name = uniqueEntryName(`${prefix}/${safeRel.join('/')}`, files);
+      let name = uniqueEntryName(
+        `${prefix}/${safeRel.join('/')}`,
+        files,
+        nextSuffix,
+      );
 
       try {
         let raw = await readFile(file);
@@ -350,7 +355,11 @@ function walk(dir: string): string[] {
 }
 
 /** Ensures a scrubbed archive entry name doesn't collide with an earlier file in the same zip. */
-function uniqueEntryName(name: string, existing: BundleFiles): string {
+function uniqueEntryName(
+  name: string,
+  existing: BundleFiles,
+  nextSuffix: Map<string, number>,
+): string {
   if (!existing.has(name)) return name;
   const slash = name.lastIndexOf('/');
   const dot = name.lastIndexOf('.');
@@ -358,9 +367,14 @@ function uniqueEntryName(name: string, existing: BundleFiles): string {
   const stem = hasExt ? name.slice(0, dot) : name;
   const ext = hasExt ? name.slice(dot) : '';
 
-  for (let n = 2; ; n++) {
+  for (let n = nextSuffix.get(name) ?? 2; ; n++) {
     const candidate = `${stem}-${n}${ext}`;
-    if (!existing.has(candidate)) return candidate;
+
+    if (!existing.has(candidate)) {
+      nextSuffix.set(name, n + 1);
+
+      return candidate;
+    }
   }
 }
 

@@ -531,8 +531,9 @@ test('restorePaths leaves identifiers like $projectName and $threadId untouched 
   );
 });
 
-test('export scrubs secrets from attachment filenames and disambiguates collisions', async () => {
+test('export scrubs secrets from attachment and page filenames, disambiguates collisions, and round-trips on import', async () => {
   const sam = await samsThread();
+  const {threadPagesRoot} = await import('../src/canvas/preview-files');
   const keyA = 'AKIAIOSFODNN7EXAMPLE';
   const keyB = 'AKIAI44QH8DHBEXAMPLE';
   writeFileSync(
@@ -545,8 +546,14 @@ test('export scrubs secrets from attachment filenames and disambiguates collisio
     'second\n',
   );
 
+  const pagesDir = threadPagesRoot(sam.repo, sam.thread.id);
+  mkdirSync(pagesDir, {recursive: true});
+  writeFileSync(path.join(pagesDir, `${keyA}.html`), '<p>page</p>');
+
   const {bytes} = await exportIt(sam);
-  const {readThreadBundle} = await import('../src/thread-bundle/import.ts');
+  const {readThreadBundle, importThreadBundle} =
+    await import('../src/thread-bundle/import.ts');
+
   const bundle = readThreadBundle(bytes);
   const names = [...bundle.files.keys()];
 
@@ -560,4 +567,38 @@ test('export scrubs secrets from attachment filenames and disambiguates collisio
 
   assert.ok(names.includes(`attachments/${REDACTED_SECRET}.txt`));
   assert.ok(names.includes(`attachments/${REDACTED_SECRET}-2.txt`));
+  assert.ok(names.includes(`pages/${REDACTED_SECRET}.html`));
+
+  const me = await myApp();
+  const imported = await importThreadBundle(
+    {store: me.store, settings: me.settings, homeDir: me.home},
+    bundle,
+    me.project.id,
+  );
+
+  assert.ok(
+    existsSync(
+      path.join(me.store.attachmentsDir(imported.id), `${REDACTED_SECRET}.txt`),
+    ),
+  );
+
+  assert.ok(
+    existsSync(
+      path.join(
+        me.store.attachmentsDir(imported.id),
+        `${REDACTED_SECRET}-2.txt`,
+      ),
+    ),
+  );
+
+  assert.equal(
+    readFileSync(
+      path.join(
+        threadPagesRoot(me.repo, imported.id),
+        `${REDACTED_SECRET}.html`,
+      ),
+      'utf8',
+    ),
+    '<p>page</p>',
+  );
 });
