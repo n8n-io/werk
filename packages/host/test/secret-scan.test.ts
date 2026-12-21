@@ -77,6 +77,10 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     ['password="abc}defghijklmnop"', 'password="[REDACTED]"'],
     ['DB_PASSWORD=ab,cd12345678', 'DB_PASSWORD=[REDACTED]'],
     ['DB_PASSWORD=ab}cd12345678', 'DB_PASSWORD=[REDACTED]'],
+    [
+      'password=abcdefghijkl,token="supersecret12345"',
+      'password=[REDACTED],token="[REDACTED]"',
+    ],
     ['password="correct horse battery staple"', 'password="[REDACTED]"'],
     [
       'https://example.org/?api_key=abcdefghijklmnop',
