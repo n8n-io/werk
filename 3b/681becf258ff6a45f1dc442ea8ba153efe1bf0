@@ -1,0 +1,20 @@
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 112-113
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 148-149,663-679
+packages/protocol/src/host-api/review.ts
+  h_8a472ace01776f 106-116,144-150,182-259,272-273,285
+packages/protocol/src/host-api/types.ts
+  h_8a472ace01776f 218-219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3b681becf258ff6a45f1dc442ea8ba153efe1bf0",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
