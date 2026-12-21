@@ -74,7 +74,6 @@ It's very easy to get started with n8n Werk:
 
 <img width="2320" height="3339" alt="n8n-werk-reviews" src="docs/assets/readme-reviews.png" />
 
-
 ## Feedback and contributing
 
 Try it and tell us what you think. Our community lives on Discord, where you can share feedback, ask questions and talk with the team. Open an issue for bugs, ideas and anything that gets in your way.
@@ -93,4 +92,3 @@ Try it and tell us what you think. Our community lives on Discord, where you can
 Apache 2.0.
 
 Built by n8n Labs.
-
