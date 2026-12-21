@@ -194,13 +194,11 @@ describe('skillHandlers with MCP skills', () => {
       }),
     );
 
-    await assert.rejects(
-      () =>
-        handlers.openSkill({
-          file: 'skill://skills/review',
-          action: 'open',
-        }),
-      /MCP skills do not have a local file/,
-    );
+    await assert.rejects(async () => {
+      await handlers.openSkill({
+        file: 'skill://skills/review',
+        action: 'open',
+      });
+    }, /MCP skills do not have a local file/);
   });
 });
