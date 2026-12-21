@@ -262,6 +262,9 @@ export async function startEmbeddedPostgres(options: {
     persistent,
     // Remakes the binaries' symlinks when their postinstall didn't run (npm skips install scripts it wasn't allowed).
     autoRehydrateSymlinks: true,
+    // Always initialize clusters with UTF8 so Finder-launched apps (LC_CTYPE=C) never default to SQL_ASCII,
+    // where json ->> rejects any \u escape above \u007f.
+    initdbFlags: ['-E', 'UTF8', '--no-locale'],
     // Keep Postgres strictly on loopback and tune planner defaults for local SSD/NVMe.
     // Only allocate larger buffer pools for persistent non-test clusters so parallel test clusters stay lightweight.
     postgresFlags: [

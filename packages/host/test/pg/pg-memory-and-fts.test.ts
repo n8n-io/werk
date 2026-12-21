@@ -283,6 +283,13 @@ test('migrate() scrubs legacy \\u0000 escapes before building thread_events part
     const {storage} = await openStorage(dir, true);
     const pg = storage as unknown as {sql: Sql; accountId: string};
 
+    // Newly initialized embedded Postgres clusters must use UTF8, never SQL_ASCII.
+    const encRows = await pg.sql.query<{server_encoding: string}>(
+      'show server_encoding',
+    );
+
+    assert.equal(encRows[0]?.server_encoding, 'UTF8');
+
     // Simulate a pre-0.1.92 database at migration 14: remove migrations 15..17 and their partial indexes.
     await pg.sql.exec(`
       drop index if exists thread_events_turn_finished_idx;

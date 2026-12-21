@@ -1929,14 +1929,24 @@ export async function migrate(sql: Sql): Promise<number[]> {
   for (const m of MIGRATIONS) {
     if (done.has(m.id)) continue;
 
-    await sql.transaction(async tx => {
-      if (m.before) await m.before(tx);
-      if (m.sql) await tx.exec(m.sql);
-      await tx.query(
-        'insert into schema_migrations (id, name) values ($1, $2)',
-        [m.id, m.name],
+    try {
+      await sql.transaction(async tx => {
+        if (m.before) await m.before(tx);
+        if (m.sql) await tx.exec(m.sql);
+        await tx.query(
+          'insert into schema_migrations (id, name) values ($1, $2)',
+          [m.id, m.name],
+        );
+      });
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message ? err.message : String(err);
+
+      throw new Error(
+        `Migration ${m.id} (${m.name}) failed: ${detail}`,
+        err instanceof Error ? {cause: err} : undefined,
       );
-    });
+    }
 
     ran.push(m.id);
   }

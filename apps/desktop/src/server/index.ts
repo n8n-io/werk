@@ -6,6 +6,10 @@
  *
  * Nothing here imports Electron: utility processes only have Node, and `packages/host` never needs more.
  */
+import {appendFileSync, mkdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {inspect} from 'node:util';
+
 import {
   bootHost,
   type BrowserControl,
@@ -221,11 +225,35 @@ async function start(config: ServerStart): Promise<void> {
   tell('ready');
 }
 
+function writeStartupErrorLog(dataDir: string | undefined, err: unknown): void {
+  if (!dataDir) return;
+
+  try {
+    mkdirSync(dataDir, {recursive: true});
+    const detail =
+      err instanceof Error ? (err.stack ?? err.message) : inspect(err);
+
+    const cause =
+      err instanceof Error && err.cause !== undefined
+        ? `\nCaused by: ${err.cause instanceof Error ? (err.cause.stack ?? err.cause.message) : inspect(err.cause)}`
+        : '';
+
+    appendFileSync(
+      join(dataDir, 'server-error.log'),
+      `[${new Date().toISOString()}] [server] could not start: ${detail}${cause}\n\n`,
+    );
+  } catch {
+    // Best-effort diagnostics only; never block reporting startError to main.
+  }
+}
+
 function onPush(name: string, payload: unknown): void {
-  if (name === 'start')
-    start(payload as ServerStart).catch((err: unknown) => {
+  if (name === 'start') {
+    const config = payload as ServerStart;
+    start(config).catch((err: unknown) => {
       // Main restarts the server after a while; report the error first so the window can show it if retries keep failing.
       console.error('[server] could not start:', err);
+      writeStartupErrorLog(config?.dataDir, err);
       telemetry?.captureError(err, {error_source: 'startup', handled: false});
       void telemetry?.shutdown().catch(() => {});
       let message = 'The local server failed to start.';
@@ -239,7 +267,7 @@ function onPush(name: string, payload: unknown): void {
       tell('startError', message);
       setImmediate(() => process.exit(1));
     });
-  else if (name === 'resume') host?.context.follows?.resume();
+  } else if (name === 'resume') host?.context.follows?.resume();
   else if (name === 'windowFocus') {
     focused = payload as boolean;
     host?.context.windowFocus(focused);
