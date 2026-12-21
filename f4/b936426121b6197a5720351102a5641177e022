@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/composer/composer.tsx
+  h_b48525a15b2d62 18-23,460-462,538-539
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f4b936426121b6197a5720351102a5641177e022",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

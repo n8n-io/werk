@@ -1,0 +1,14 @@
+packages/host/src/worktrees/worktree-service.ts
+  h_b48525a15b2d62 1815-1828
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f5b1b54c046a51a000b4b401a6253a7e05cf4590",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

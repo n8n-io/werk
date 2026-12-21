@@ -1,0 +1,22 @@
+packages/host/src/app-context.ts
+  h_23d60aac2fe72e 360-369,625-632,1345-1349,1352,1356
+packages/host/src/composition/tools.ts
+  h_23d60aac2fe72e 96-98,101
+packages/host/src/skills/skill-sources.ts
+  h_23d60aac2fe72e 5,18,509,523,782-816
+packages/host/src/threads/thread-registry.ts
+  h_23d60aac2fe72e 91-96,702-705,721
+packages/host/test/skill-sources.test.ts
+  h_23d60aac2fe72e 3-10,152-189,327-337
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "56b9a3a7c4db64cbd5bcf60fa46d19ac2cb1dd1a",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

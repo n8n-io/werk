@@ -1,0 +1,40 @@
+apps/desktop/resources/bin/loop
+  s_e86d2f77e77d48::t_26647de6f20aef 2
+apps/desktop/src/main/cli-install.ts
+  s_e86d2f77e77d48::t_26647de6f20aef 1-265
+apps/desktop/src/renderer/src/features/settings/terminal-tab.tsx
+  s_e86d2f77e77d48::t_2940ec0c192130 169
+  s_e86d2f77e77d48::t_26647de6f20aef 1,147-149,157-158,161,174,179,185,202,229,235,239,252,254,259,801
+apps/desktop/src/shared/main-calls.ts
+  s_e86d2f77e77d48::t_26647de6f20aef 46-48
+apps/desktop/test/cli-install.test.ts
+  s_e86d2f77e77d48::t_26647de6f20aef 1-31,33-259
+  s_e86d2f77e77d48::t_720032976ea74d 32
+apps/desktop/electron-builder.yml
+  s_e86d2f77e77d48::t_26647de6f20aef 51
+packages/protocol/src/host-api/ipc.ts
+  s_e86d2f77e77d48::t_26647de6f20aef 1150-1151,1153,1155,1535
+apps/desktop/src/main/index.ts
+  s_e86d2f77e77d48::t_26647de6f20aef 342
+  s_e86d2f77e77d48::t_2940ec0c192130 36
+packages/protocol/src/host-api/capabilities.ts
+  s_e86d2f77e77d48::t_26647de6f20aef 59-61
+packages/protocol/src/host-api/ipc-channels.ts
+  s_e86d2f77e77d48::t_26647de6f20aef 254-256
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ec770e6889ab8cab25a845c15186857b02c0e07b",
+  "prompts": {},
+  "sessions": {
+    "s_e86d2f77e77d48": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "12bb49d3-126a-4f9f-8a39-b2f24c28c783",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alex Grozav <alex@grozav.com>"
+    }
+  }
+}
