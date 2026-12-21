@@ -120,6 +120,8 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     'secret_name: my-production-db',
     'const nextToken = lexer.nextToken()',
     'const designToken = theme.colors.primary',
+    'sessionKey: buildSessionKey(id)',
+    'clientKey = "client:google"',
   ]) {
     assert.deepEqual(findSecrets(benign), [], benign);
   }
