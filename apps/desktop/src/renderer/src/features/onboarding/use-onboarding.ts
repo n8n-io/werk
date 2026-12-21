@@ -133,6 +133,15 @@ export function useOnboarding({
     });
   }, [initialStep, steps.length]);
 
+  const trackCurrentStepViewed = useCallback(() => {
+    if (lastViewedStepRef.current === current) return;
+    lastViewedStepRef.current = current;
+    telemetry.track('onboarding_step_viewed', {
+      step: current,
+      step_index: stepIndex,
+    });
+  }, [current, stepIndex]);
+
   useEffect(() => {
     if (!readyForStart) return;
     trackStarted();
@@ -140,13 +149,8 @@ export function useOnboarding({
 
   useEffect(() => {
     if (!startedTrackedRef.current || completedTrackedRef.current) return;
-    if (lastViewedStepRef.current === current) return;
-    lastViewedStepRef.current = current;
-    telemetry.track('onboarding_step_viewed', {
-      step: current,
-      step_index: stepIndex,
-    });
-  }, [readyForStart, current, stepIndex]);
+    trackCurrentStepViewed();
+  }, [readyForStart, trackCurrentStepViewed]);
 
   /**
    * Opens the Personal workspace (making it when missing) and hands over to Home. A remote host has no folder of its own
@@ -156,6 +160,7 @@ export function useOnboarding({
     async (importedFrom?: string, options?: {skipped?: boolean}) => {
       if (!completedTrackedRef.current) {
         trackStarted();
+        trackCurrentStepViewed();
         completedTrackedRef.current = true;
 
         if (options?.skipped) {
@@ -179,6 +184,7 @@ export function useOnboarding({
     },
     [
       trackStarted,
+      trackCurrentStepViewed,
       current,
       stepIndex,
       onDone,
@@ -203,6 +209,7 @@ export function useOnboarding({
       options?: {skipped?: boolean; provider?: string; authMode?: string},
     ) => {
       trackStarted();
+      trackCurrentStepViewed();
       telemetry.track('onboarding_step_completed', {
         step: from,
         ...(options?.skipped ? {skipped: true} : {}),
@@ -214,7 +221,7 @@ export function useOnboarding({
       if (next) setCurrent(next);
       else await finish(importedFrom);
     },
-    [trackStarted, steps, finish],
+    [trackStarted, trackCurrentStepViewed, steps, finish],
   );
 
   const connect = useCallback(async () => {

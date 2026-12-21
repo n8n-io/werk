@@ -257,15 +257,21 @@ function FeedbackMenuButton({onReportProblem}: {onReportProblem?: () => void}) {
           render={
             <DropdownMenuTrigger
               render={
-                <BarButton aria-label="Report a bug or send feedback">
-                  <BugIcon size={15} />
-                </BarButton>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Report a bug or send feedback"
+                  className="mr-1 h-7 gap-1.5 rounded-md border border-hairline bg-surface/90 px-2.5 text-xs font-medium text-ink shadow-2xs hover:border-line hover:bg-surface-hover"
+                >
+                  <BugIcon size={13} className="shrink-0 text-cta" />
+                  <span>Feedback</span>
+                </Button>
               }
             />
           }
         />
         <TooltipContent side="bottom" align="end">
-          Report a bug
+          Report a bug or suggest an idea
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent
