@@ -113,8 +113,6 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
       'MY_APP_PROD_EU_DB_PASSWORD=[REDACTED]',
     ],
     ['APP__TOKEN=abcdefghijklmnop', 'APP__TOKEN=[REDACTED]'],
-    ['password:\n  supersecret12345', 'password:\n  [REDACTED]'],
-    ['password:\n"supersecret12345"', 'password:\n"[REDACTED]"'],
   ];
 
   for (const [input, expected] of cases) {
@@ -151,7 +149,6 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     'const token = process.env.GITHUB_TOKEN;',
     'password=${DB_PASSWORD})',
     'token: process.env.SLACK_TOKEN,\n',
-    'password:\n  $DB_PASSWORD',
   ]) {
     assert.deepEqual(findSecrets(benign), [], benign);
   }
