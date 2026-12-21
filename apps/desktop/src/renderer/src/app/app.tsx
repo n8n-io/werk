@@ -129,7 +129,11 @@ import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {WebFindBar} from '@/features/find/web-find-bar';
 import {BackdropHostContext} from '@/features/home';
 import type {HubView} from '@/features/hub';
-import {OpenMcpSettingsContext, useMcpIcons} from '@/features/mcp';
+import {
+  McpIconsContext,
+  OpenMcpSettingsContext,
+  useMcpIcons,
+} from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
 import {
   EMPTY_DIRECTORY,
@@ -821,6 +825,7 @@ export function App() {
   const {view: skillsView} = useSkills(
     currentProject?.id ?? null,
     currentProject ? placeWorktreeId : null,
+    session?.threadId,
   );
 
   const usage = useUsage(workspace, showUsage);
@@ -6447,9 +6452,11 @@ export function App() {
 
   return (
     <ModUiContext.Provider value={modUi}>
-      <Navigation params={navigation} historyRef={navHistoryRef}>
-        {shell}
-      </Navigation>
+      <McpIconsContext.Provider value={mcpIcons}>
+        <Navigation params={navigation} historyRef={navHistoryRef}>
+          {shell}
+        </Navigation>
+      </McpIconsContext.Provider>
     </ModUiContext.Provider>
   );
 }

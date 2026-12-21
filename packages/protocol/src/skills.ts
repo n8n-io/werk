@@ -17,6 +17,7 @@ export const SkillScope = z.enum([
   'learned',
   'project',
   'runner',
+  'mcp',
 ]);
 export type SkillScope = z.infer<typeof SkillScope>;
 
@@ -50,6 +51,7 @@ export type SkillsView = z.infer<typeof SkillsView>;
 export const SkillsQuery = z.object({
   projectId: z.string().optional(),
   worktreeId: z.string().optional(),
+  threadId: z.string().optional(),
 });
 export type SkillsQuery = z.infer<typeof SkillsQuery>;
 

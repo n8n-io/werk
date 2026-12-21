@@ -84,6 +84,8 @@ export interface RemoteSkillContext {
  */
 export interface RemoteSkillSource {
   list(): Promise<RemoteSkillSummary[]>;
+  /** Non-blocking snapshot of currently cached remote skills, for UI listings. */
+  listCached?(): RemoteSkillSummary[];
   load(
     asked: string,
     ctx: RemoteSkillContext,
@@ -533,9 +535,11 @@ const SCOPE_LABEL: Record<SkillInfo['scope'], string> = {
   learned: ' (learned)',
   project: ' (this project)',
   runner: ' (runner)',
+  mcp: ' (mcp)',
 };
 
 const PRECEDENCE: Record<SkillInfo['scope'], number> = {
+  mcp: -1,
   app: 0,
   global: 1,
   learned: 2,

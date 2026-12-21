@@ -19,6 +19,7 @@ export function notifySkillsChanged(): void {
 export function useSkills(
   projectId: string | null,
   worktreeId?: string | null,
+  threadId?: string | null,
 ) {
   const [view, setView] = useState<SkillsView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,9 +29,11 @@ export function useSkills(
 
     const refresh = async () => {
       try {
-        const next = await host.skills(
-          projectId ? {projectId, ...(worktreeId ? {worktreeId} : {})} : {},
-        );
+        const next = await host.skills({
+          ...(projectId ? {projectId} : {}),
+          ...(projectId && worktreeId ? {worktreeId} : {}),
+          ...(threadId ? {threadId} : {}),
+        });
 
         if (!live) return;
         setView(next);
@@ -41,15 +44,17 @@ export function useSkills(
     };
 
     void refresh();
+    const offMcp = host.onMcpChanged(() => void refresh());
     window.addEventListener('focus', refresh);
     window.addEventListener(SKILLS_CHANGED_EVENT, refresh);
 
     return () => {
       live = false;
+      offMcp();
       window.removeEventListener('focus', refresh);
       window.removeEventListener(SKILLS_CHANGED_EVENT, refresh);
     };
-  }, [projectId, worktreeId]);
+  }, [projectId, worktreeId, threadId]);
 
   return {view, error};
 }

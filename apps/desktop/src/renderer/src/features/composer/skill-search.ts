@@ -6,7 +6,9 @@ export function matchSkills(skills: SkillInfo[], query: string): SkillInfo[] {
 
   const rank = (s: SkillInfo) => {
     const name = s.name.toLowerCase();
-    if (name.startsWith(q)) return 0;
+    const colon = name.indexOf(':');
+    const bare = colon > 0 ? name.slice(colon + 1) : null;
+    if (name.startsWith(q) || (bare !== null && bare.startsWith(q))) return 0;
     if (name.includes(q)) return 1;
     if (s.description.toLowerCase().includes(q)) return 2;
 

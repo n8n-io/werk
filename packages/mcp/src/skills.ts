@@ -409,13 +409,10 @@ export class McpSkillSource implements RemoteSkillSource {
     await inflight;
   }
 
-  async list(): Promise<RemoteSkillSummary[]> {
-    const conns = this.connections();
-    await Promise.all(conns.map(c => this.maybeRefreshList(c)));
-
+  listCached(): RemoteSkillSummary[] {
     const out: RemoteSkillSummary[] = [];
 
-    for (const conn of conns) {
+    for (const conn of this.connections()) {
       if (conn.state !== 'connected' || !conn.skillsExtension) continue;
 
       for (const entry of conn.skills) {
@@ -432,6 +429,13 @@ export class McpSkillSource implements RemoteSkillSource {
     }
 
     return out;
+  }
+
+  async list(): Promise<RemoteSkillSummary[]> {
+    const conns = this.connections();
+    await Promise.all(conns.map(c => this.maybeRefreshList(c)));
+
+    return this.listCached();
   }
 
   async load(

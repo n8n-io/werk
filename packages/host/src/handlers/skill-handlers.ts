@@ -6,7 +6,14 @@ import {requireDesktop} from '../env';
 
 type SkillDeps = Pick<
   AppContext,
-  'cloud' | 'env' | 'learnedFor' | 'projectAt' | 'settings' | 'skillSources'
+  | 'cloud'
+  | 'env'
+  | 'learnedFor'
+  | 'mcp'
+  | 'projectAt'
+  | 'settings'
+  | 'skillSources'
+  | 'store'
 >;
 
 /** The skills a project's threads see; in a worktree, its folders' skills come from the worktree's copies. */
@@ -14,6 +21,7 @@ async function skillsFor(
   ctx: SkillDeps,
   projectId: string | undefined,
   worktreeId: string | undefined,
+  threadId?: string,
 ) {
   const project = projectId ? ctx.projectAt(projectId, worktreeId) : undefined;
   if (projectId && !project) throw new ProjectNotFoundError();
@@ -46,14 +54,35 @@ async function skillsFor(
     ),
   );
 
-  if (ctx.settings.featureFlag('mods')) return view;
+  const skills = ctx.settings.featureFlag('mods')
+    ? [...view.skills]
+    : view.skills.filter(s => !(s.scope === 'app' && s.name === 'mod-author'));
 
-  return {
-    ...view,
-    skills: view.skills.filter(
-      s => !(s.scope === 'app' && s.name === 'mod-author'),
-    ),
-  };
+  const only = threadId ? ctx.store.thread(threadId)?.mcpServers : undefined;
+  const remote = ctx.mcp.skillsForSession(only);
+
+  if (remote) {
+    const remoteSkills = remote.listCached
+      ? remote.listCached()
+      : await remote.list().catch(() => []);
+
+    const seen = new Set(skills.map(s => s.name));
+
+    for (const r of remoteSkills) {
+      if (seen.has(r.name)) continue;
+      seen.add(r.name);
+      skills.push({
+        name: r.name,
+        description: r.description,
+        preview: '',
+        scope: 'mcp',
+        file: r.uri,
+        location: `MCP · ${r.server}`,
+      });
+    }
+  }
+
+  return {...view, skills};
 }
 
 export function skillHandlers(
@@ -71,14 +100,19 @@ export function skillHandlers(
   | 'dismissDetectedSkillSource'
 > {
   return {
-    async skills({projectId, worktreeId}) {
-      return skillsFor(ctx, projectId, worktreeId);
+    async skills({projectId, worktreeId, threadId}) {
+      return skillsFor(ctx, projectId, worktreeId, threadId);
     },
     async openSkill({projectId, worktreeId, file, action}) {
       const view = await skillsFor(ctx, projectId, worktreeId);
       // Only files the listing shows, so the renderer can't open arbitrary paths.
-      if (![...view.skills, ...view.problems].some(s => s.file === file))
-        throw new Error('Skill not found.');
+      const match = [...view.skills, ...view.problems].find(
+        s => s.file === file,
+      );
+
+      if (!match) throw new Error('Skill not found.');
+      if ('scope' in match && match.scope === 'mcp')
+        throw new Error('MCP skills do not have a local file.');
       const shell = requireDesktop(ctx.env);
       if (action === 'reveal') return shell.showItemInFolder(file);
       const error = await shell.openPath(file);
