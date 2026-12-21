@@ -296,5 +296,66 @@ describe('feedbackHandlers', () => {
     assert.equal(serialized.includes('My Secret Key'), false);
     assert.equal(serialized.includes('private-server'), false);
     assert.equal(serialized.includes('secret.example.com'), false);
+    assert.equal(report.activeThreadTrace, null);
+    assert.equal(report.startupLogTail, null);
+  });
+
+  it('includes scrubbed active-thread trace events and omits user prose and secrets', async () => {
+    const ctx = {
+      env: {
+        desktop: true,
+        homeDir: '/Users/alice',
+        app: {version: '0.12.0'},
+      },
+      settings: {
+        policy: 'auto',
+        network: 'git',
+        credentials: [],
+        models: [],
+        secretValues: () => ['super-secret-api-token-12345'],
+      },
+      mcp: {
+        view: () => ({servers: [], secrets: [], problems: []}),
+        secretValues: () => [],
+      },
+      store: {
+        projects: [],
+        threads: [{id: 't1'}],
+        activeThreadId: 't1',
+        thread: () => ({id: 't1', modelId: 'claude-sonnet'}),
+        threadSources: async () => ({
+          saved: {
+            events: [
+              {type: 'user.message', text: 'Private prompt content'},
+              {type: 'tool.started', tool: 'run_command'},
+              {
+                type: 'tool.error',
+                tool: 'run_command',
+                error:
+                  'Failed at /Users/alice/code with token super-secret-api-token-12345',
+              },
+            ],
+          },
+          journal: [],
+        }),
+      },
+    } as unknown as AppContext;
+
+    const handlers = feedbackHandlers(ctx, {});
+    const report = await handlers.previewFeedbackReport();
+    const serialized = JSON.stringify(report);
+
+    assert.ok(report.activeThreadTrace);
+    assert.equal(report.activeThreadTrace.modelId, 'claude-sonnet');
+    assert.equal(report.activeThreadTrace.recentEvents.length, 2);
+    assert.equal(
+      report.activeThreadTrace.recentEvents[0]?.type,
+      'tool.started',
+    );
+    assert.equal(report.activeThreadTrace.recentEvents[1]?.type, 'tool.error');
+    assert.equal(report.redactedSecretsCount > 0, true);
+    assert.equal(serialized.includes('Private prompt content'), false);
+    assert.equal(serialized.includes('super-secret-api-token-12345'), false);
+    assert.equal(serialized.includes('/Users/alice'), false);
   });
 });

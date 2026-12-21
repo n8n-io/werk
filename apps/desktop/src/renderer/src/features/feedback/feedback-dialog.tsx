@@ -373,12 +373,26 @@ function FeedbackForm({
 
               {reportPreview && (
                 <>
-                  <div className="flex items-center justify-between text-muted-ink">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-muted-ink">
                     <span className="font-medium text-ink">
                       Anonymized diagnostic payload
                     </span>
-                    <span>
-                      {includeReport ? 'Will be included' : 'Not included'}
+                    <span className="flex items-center gap-2">
+                      {reportPreview.activeThreadTrace && (
+                        <span>
+                          {reportPreview.activeThreadTrace.recentEvents.length}{' '}
+                          trace events
+                        </span>
+                      )}
+                      {reportPreview.startupLogTail && <span>startup.log</span>}
+                      {reportPreview.redactedSecretsCount > 0 && (
+                        <span>
+                          {reportPreview.redactedSecretsCount} redacted
+                        </span>
+                      )}
+                      <span className="font-medium text-ink">
+                        {includeReport ? 'Included' : 'Excluded'}
+                      </span>
                     </span>
                   </div>
                   <pre className="max-h-44 overflow-auto rounded-md border border-hairline-soft bg-floor p-2.5 font-mono text-[11px] leading-4 text-body">

@@ -7,7 +7,16 @@ export type FeedbackCategory = z.infer<typeof FeedbackCategory>;
 /** Maximum feedback message length, matching thread export notes. */
 export const MAX_FEEDBACK_CHARS = 10_000;
 
-/** Anonymized, metadata-only diagnostic snapshot attached to feedback when the user opts in. */
+/** One scrubbed operational trace event from the active thread (no prompts or file contents). */
+export interface FeedbackTraceEntry {
+  type: string;
+  tool?: string;
+  status?: string;
+  ok?: boolean;
+  error?: string;
+}
+
+/** Anonymized diagnostic snapshot attached to feedback when the user opts in. */
 export interface FeedbackDiagnosticReport {
   generatedAt: string;
   appVersion: string | null;
@@ -30,6 +39,16 @@ export interface FeedbackDiagnosticReport {
   }>;
   projectsCount: number;
   threadsCount: number;
+  /** Scrubbed operational trace from the active thread (event types, tool names, and scrubbed errors). */
+  activeThreadTrace: {
+    modelId: string | null;
+    eventCount: number;
+    recentEvents: FeedbackTraceEntry[];
+  } | null;
+  /** Scrubbed tail of startup.log (at most 16 KB), when available. */
+  startupLogTail: string | null;
+  /** Number of secret values redacted by the scrubber across logs and traces. */
+  redactedSecretsCount: number;
 }
 
 export const FeedbackSubmitInput = z.object({
