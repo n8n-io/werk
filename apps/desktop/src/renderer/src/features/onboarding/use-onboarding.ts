@@ -3,7 +3,7 @@ import type {ImportScan} from '@n8n-werk/protocol/host-api/imports';
 import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
-import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
+import {useMcpCatalogWithStatus} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {host, local} from '@/lib/host';
 import {telemetry} from '@/lib/telemetry';
@@ -44,7 +44,9 @@ export function useOnboarding({
     useState<ThemePreference>(getThemePreference);
 
   const mcp = useMcpView();
-  const mcpCatalog = useMcpCatalog({});
+  const {catalog: mcpCatalog, loaded: mcpCatalogLoaded} =
+    useMcpCatalogWithStatus({});
+
   const mcpEntries = useMemo(
     () => mcpCatalog?.entries ?? [],
     [mcpCatalog?.entries],
@@ -120,23 +122,31 @@ export function useOnboarding({
 
   const stepIndex = steps.indexOf(current);
 
-  useEffect(() => {
-    if (startedTrackedRef.current || !scanLoaded || mcpCatalog === null) return;
+  const readyForStart = scanLoaded && mcpCatalogLoaded;
+
+  const trackStarted = useCallback(() => {
+    if (startedTrackedRef.current) return;
     startedTrackedRef.current = true;
     telemetry.track('onboarding_started', {
       initial_step: initialStep,
       step_count: steps.length,
     });
-  }, [initialStep, steps.length, scanLoaded, mcpCatalog]);
+  }, [initialStep, steps.length]);
 
   useEffect(() => {
+    if (!readyForStart) return;
+    trackStarted();
+  }, [readyForStart, trackStarted]);
+
+  useEffect(() => {
+    if (!startedTrackedRef.current || completedTrackedRef.current) return;
     if (lastViewedStepRef.current === current) return;
     lastViewedStepRef.current = current;
     telemetry.track('onboarding_step_viewed', {
       step: current,
       step_index: stepIndex,
     });
-  }, [current, stepIndex]);
+  }, [readyForStart, current, stepIndex]);
 
   /**
    * Opens the Personal workspace (making it when missing) and hands over to Home. A remote host has no folder of its own
@@ -145,6 +155,7 @@ export function useOnboarding({
   const finish = useCallback(
     async (importedFrom?: string, options?: {skipped?: boolean}) => {
       if (!completedTrackedRef.current) {
+        trackStarted();
         completedTrackedRef.current = true;
 
         if (options?.skipped) {
@@ -167,6 +178,7 @@ export function useOnboarding({
       if (mountedRef.current) onDone();
     },
     [
+      trackStarted,
       current,
       stepIndex,
       onDone,
@@ -190,6 +202,7 @@ export function useOnboarding({
       importedFrom?: string,
       options?: {skipped?: boolean; provider?: string; authMode?: string},
     ) => {
+      trackStarted();
       telemetry.track('onboarding_step_completed', {
         step: from,
         ...(options?.skipped ? {skipped: true} : {}),
@@ -201,7 +214,7 @@ export function useOnboarding({
       if (next) setCurrent(next);
       else await finish(importedFrom);
     },
-    [steps, finish],
+    [trackStarted, steps, finish],
   );
 
   const connect = useCallback(async () => {
