@@ -110,6 +110,8 @@ const ALLOWED: Record<string, string> = {
     "host: other agents' session files, only read",
   'data/optimize-storage.ts':
     'storage: compacts local Postgres and preview files on disk',
+  'handlers/feedback-handlers.ts':
+    'host: reads local startup.log tail for opt-in feedback diagnostic reports',
 };
 
 // The file backend's own helpers count too: writing through them is writing to the disk.
