@@ -12,6 +12,7 @@ apps/desktop/src/renderer/src/features/transcript/question-keys.ts
   s_65032089361ca4::t_bff67ec31cd845 1-34
 apps/desktop/src/renderer/src/features/transcript/question-card.tsx
   s_65032089361ca4::t_bff67ec31cd845 26,29,32,127-130,132-134,137-142,144,255-292,302-305
+  s_65032089361ca4::t_1ef1d6b6b50429 306
 ---
 {
   "schema_version": "authorship/3.0.0",
