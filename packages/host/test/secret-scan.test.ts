@@ -82,6 +82,17 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     ],
     ['a=b;password=abcdefghijklmnop', 'a=b;password=[REDACTED]'],
     ['-API_KEY=abcdef1234567890', '-API_KEY=[REDACTED]'],
+    ['{"accessToken": "abcdefghijklmnop"}', '{"accessToken": "[REDACTED]"}'],
+    ['authToken=abcdefghijklmnop', 'authToken=[REDACTED]'],
+    ['PRIVATE_KEY=abcdefghijklmnop', 'PRIVATE_KEY=[REDACTED]'],
+    ['SIGNING_KEY=abcdefghijklmnop', 'SIGNING_KEY=[REDACTED]'],
+    ['AUTH_KEY=abcdefghijklmnop', 'AUTH_KEY=[REDACTED]'],
+    ['PASSPHRASE=abcdefghijklmnop', 'PASSPHRASE=[REDACTED]'],
+    [
+      'MY_APP_PROD_EU_DB_PASSWORD=abcdefghijklmnop',
+      'MY_APP_PROD_EU_DB_PASSWORD=[REDACTED]',
+    ],
+    ['APP__TOKEN=abcdefghijklmnop', 'APP__TOKEN=[REDACTED]'],
   ];
 
   for (const [input, expected] of cases) {
