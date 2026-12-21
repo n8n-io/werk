@@ -67,11 +67,21 @@ export function redactSecrets(
 
   for (const [kind, global] of GLOBAL_PATTERNS) {
     out = out.replace(global, match => {
-      if (match.includes(placeholder)) return match;
+      if (match.includes(placeholder)) {
+        const after = match.lastIndexOf(placeholder) + placeholder.length;
+        const tail = match.slice(after);
+        if (!tail) return match;
+        const nested = redactSecrets(tail, [], placeholder);
+        count += nested.count;
+
+        return match.slice(0, after) + nested.text;
+      }
+
       count++;
       if (kind !== 'assigned secret') return placeholder;
       const name =
         /^[^:=]*[:=](?:[ \t]*\r?\n)?[ \t]*["']?/.exec(match)?.[0] ?? '';
+
       const quote = name.endsWith('"') ? '"' : name.endsWith("'") ? "'" : '';
 
       return `${name}${placeholder}${quote}`;

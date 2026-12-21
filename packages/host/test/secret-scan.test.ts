@@ -159,6 +159,24 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     'password:\n  [REDACTED];token=[REDACTED]',
   );
 
+  assert.equal(
+    redactSecrets(
+      'password:\n  "https://alice:secretpw@example.org/?token=supersecret12345"',
+      [],
+      '[REDACTED]',
+    ).text,
+    'password:\n  "[REDACTED]example.org/?token=[REDACTED]"',
+  );
+
+  assert.equal(
+    redactSecrets(
+      'password:\n  "saved12345;token=supersecret12345"',
+      ['saved12345'],
+      '[REDACTED]',
+    ).text,
+    'password:\n  "[REDACTED];token=[REDACTED]"',
+  );
+
   for (const benign of [
     'tokenizer=some_long_model_name_here',
     'max_tokens=1000000000000',
