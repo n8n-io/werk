@@ -134,13 +134,13 @@ export function DiffMeter({
       <span
         className="inline-flex shrink-0 items-center py-0.5"
         title={detail ? `${label} - ${detail}` : label}
-        aria-label={label}
       >
         <DiffBar
           additions={additions}
           deletions={deletions}
           scale="magnitude"
         />
+        <span className="sr-only">{label}</span>
       </span>
     );
   }
@@ -157,10 +157,7 @@ export function DiffMeter({
               aria-label={label}
             />
           ) : (
-            <span
-              className="inline-flex shrink-0 items-center py-0.5"
-              aria-label={label}
-            />
+            <span className="inline-flex shrink-0 items-center py-0.5" />
           )
         }
       >
@@ -169,6 +166,7 @@ export function DiffMeter({
           deletions={deletions}
           scale="magnitude"
         />
+        {!onClick && <span className="sr-only">{label}</span>}
       </TooltipTrigger>
       <TooltipContent
         side={side}

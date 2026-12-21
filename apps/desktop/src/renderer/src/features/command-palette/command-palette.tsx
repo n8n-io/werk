@@ -152,12 +152,37 @@ export function CommandPalette({
   // Whether the palette is still open, read when its search takes focus back: while it closes, a row's run may have
   // given focus to something of its own (the file tree's name field).
   const isOpen = useRef(open);
+  const lastFocused = useRef<HTMLElement | null>(null);
+  const ranCommand = useRef(false);
+
   useEffect(() => {
     if (open && !isOpen.current) {
+      ranCommand.current = false;
       telemetry.track('command_palette_used', {mode: 'commands'});
     }
 
     isOpen.current = open;
+  }, [open]);
+
+  // Remember the last focused control outside dialogs while the palette is closed, so Escape returns focus to it.
+  useEffect(() => {
+    if (open) return;
+
+    const remember = (el: Element | null) => {
+      if (
+        el instanceof HTMLElement &&
+        el !== document.body &&
+        !el.closest('[role="dialog"]')
+      ) {
+        lastFocused.current = el;
+      }
+    };
+
+    remember(document.activeElement);
+    const onFocusIn = (e: FocusEvent) => remember(e.target as Element | null);
+    document.addEventListener('focusin', onFocusIn, true);
+
+    return () => document.removeEventListener('focusin', onFocusIn, true);
   }, [open]);
 
   // Where each level of the stack was left: its search, the row that was opened and how far the list was scrolled,
@@ -378,6 +403,7 @@ export function CommandPalette({
       return;
     }
 
+    ranCommand.current = true;
     isOpen.current = false;
     setOpen(false);
     c.run?.();
@@ -455,6 +481,21 @@ export function CommandPalette({
         aria-label="Command palette"
         flush
         showCloseButton={false}
+        finalFocus={() => {
+          if (ranCommand.current) {
+            ranCommand.current = false;
+
+            return false;
+          }
+
+          const prev = lastFocused.current;
+          if (prev?.isConnected) return prev;
+
+          return (
+            document.querySelector<HTMLElement>('[data-composer-input]') ??
+            false
+          );
+        }}
         overlayClassName={paletteOverlayClass}
         className={paletteContentClass}
         onKeyDown={onKeyDown}

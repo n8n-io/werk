@@ -2,36 +2,18 @@ import {XIcon} from 'lucide-react';
 
 import {cn} from '@/lib/utils';
 
-import type {KeyboardKey} from './keyboard-map-keys';
+import {
+  type KeyboardKey,
+  formatKeyAriaLabel,
+  formatKeyBadge,
+  formatKeyDisplay,
+} from './keyboard-map-keys';
 import {
   type ShortcutEntry,
   type ShortcutFilter,
   shortcutsForKey,
 } from './shortcut-catalog';
 import {KeyCombo} from './shortcut-list';
-
-function formatKeyDisplay(key: KeyboardKey): {
-  top?: string;
-  main: string;
-} {
-  if (!key.secondary) {
-    return {main: key.label};
-  }
-
-  // Keep symbol on top and word below consistently across all modifiers (Shift, Enter, Ctrl, Opt, Cmd).
-  const labelIsSymbol =
-    key.label.length === 1 && !/^[A-Za-z0-9]$/.test(key.label);
-
-  return labelIsSymbol
-    ? {top: key.label, main: key.secondary}
-    : {top: key.secondary, main: key.label};
-}
-
-function formatKeyBadge(key: KeyboardKey): string {
-  const {top, main} = formatKeyDisplay(key);
-
-  return top ? `${top} ${main}` : main;
-}
 
 export function KeyboardMap({
   entries,
@@ -72,15 +54,11 @@ export function KeyboardMap({
   onHover: (keyId: string | null) => void;
   onClearSelection: () => void;
 }) {
-  const keyAriaLabel = (key: KeyboardKey): string => {
-    const bound = shortcutsForKey(entries, key.id, isMac, filter);
-
-    if (bound.length === 0) {
-      return key.secondary ? `${key.label} (${key.secondary})` : key.label;
-    }
-
-    return `${key.label}: ${bound.map(entry => entry.label).join(', ')}`;
-  };
+  const keyAriaLabel = (key: KeyboardKey): string =>
+    formatKeyAriaLabel(
+      key,
+      shortcutsForKey(entries, key.id, isMac, filter).map(entry => entry.label),
+    );
 
   const renderKeyButton = (
     key: KeyboardKey,
@@ -116,10 +94,10 @@ export function KeyboardMap({
             ? 'h-[19px] w-full text-[10px]'
             : 'h-10 gap-0.5 py-0.5 text-[12px]',
           isModifier && !options?.compact && 'text-[11px]',
-          // Unbound key: recessed and quiet
+          // Unbound key: recessed and quiet, while keeping >= 4.5:1 text contrast
           !isBound &&
             !isPrimary &&
-            'cursor-default border-hairline-soft bg-surface/30 text-muted-ink/40',
+            'cursor-default border-hairline-soft bg-surface/30 text-muted-ink',
           // Bound key at rest: clean, neutral tactile keycap
           isBound &&
             !isPrimary &&

@@ -1139,16 +1139,18 @@ export const SourceControl = memo(function SourceControl({
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <span
-                          className="inline-flex items-center gap-2 py-0.5 font-mono tabular-nums"
-                          aria-label={aheadBehind.summary}
-                        />
+                        <span className="inline-flex items-center gap-2 py-0.5 font-mono tabular-nums" />
                       }
                     >
                       {log.ahead > 0 && (
-                        <span className="text-ink">↑{log.ahead}</span>
+                        <span aria-hidden="true" className="text-ink">
+                          ↑{log.ahead}
+                        </span>
                       )}
-                      {log.behind > 0 && <span>↓{log.behind}</span>}
+                      {log.behind > 0 && (
+                        <span aria-hidden="true">↓{log.behind}</span>
+                      )}
+                      <span className="sr-only">{aheadBehind.summary}</span>
                     </TooltipTrigger>
                     <TooltipContent
                       align="end"
@@ -1229,7 +1231,7 @@ export const SourceControl = memo(function SourceControl({
                 <TooltipTrigger render={<span className="inline-flex" />}>
                   <button
                     type="button"
-                    aria-label="Write commit message"
+                    aria-label="Suggest commit message"
                     disabled={!threadId || staged.length === 0 || writing}
                     onClick={() => void writeMessage()}
                     className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:pointer-events-none disabled:opacity-40"

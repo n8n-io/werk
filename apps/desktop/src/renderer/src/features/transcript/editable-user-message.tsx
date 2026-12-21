@@ -34,6 +34,8 @@ export function EditableUserMessage({
   const [draft, setDraft] = useState(text);
   const ref = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const isEditing = editing && !disabled;
 
   useEffect(() => {
@@ -70,13 +72,22 @@ export function EditableUserMessage({
   }, [isEditing]);
 
   useLayoutEffect(() => {
-    const el = area.current;
-    if (!isEditing || !el) return;
-    el.focus();
-    el.setSelectionRange(el.value.length, el.value.length);
+    if (isEditing) {
+      const el = area.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    } else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      (
+        editButton.current ??
+        document.querySelector<HTMLElement>('[data-composer-input]')
+      )?.focus();
+    }
   }, [isEditing]);
 
   const cancel = () => {
+    restoreFocus.current = true;
     setEditing(false);
     setDraft(text);
   };
@@ -163,7 +174,13 @@ export function EditableUserMessage({
         <div className="absolute right-full bottom-2 mr-2 flex">
           <Tooltip>
             <TooltipTrigger
-              render={<button type="button" aria-label="Edit message" />}
+              render={
+                <button
+                  ref={editButton}
+                  type="button"
+                  aria-label="Edit message"
+                />
+              }
               onClick={() => {
                 setDraft(text);
                 setEditing(true);

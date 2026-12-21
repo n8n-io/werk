@@ -34,6 +34,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 import {telemetry} from '@/lib/telemetry';
 
+import {runningTurnPrompt} from './running-turn-prompt';
 import {SessionCache} from './session-cache';
 import {shareStructure} from './share-structure';
 import {onlyProgress, onlyStreams, TranscriptStore} from './transcript-store';
@@ -148,8 +149,8 @@ export function useAppState(callbacks: Callbacks) {
   const attemptRef = useRef<{stopped: boolean} | null>(null);
   // The last message the user sent, with its files, to give back if they stop it before the agent does anything.
   const lastSent = useRef<Restored | null>(null);
-  // The open thread's running turn's message; null when the app wrote it, so it isn't the user's to get back.
-  const startedText = useRef<string | null>(null);
+  // Each thread's running user turn prompt, keyed by thread ID so switching threads never bleeds prompts.
+  const startedText = useRef<Map<string, string>>(new Map());
   // How many turns the open thread has. When a withdrawn turn was its only one, main swaps it for a blank thread, which
   // clears the composer; the message waits here until that blank thread is shown.
   const turns = useRef(0);
@@ -271,6 +272,13 @@ export function useAppState(callbacks: Callbacks) {
       lastSeq = incomingLastSeq;
       catchingUp = null;
       turns.current = sessionCache.save(effectiveInfo, store.get());
+
+      if (info.threadId && info.events.length > 0) {
+        const prompt = runningTurnPrompt(info.events);
+        if (prompt !== null) startedText.current.set(info.threadId, prompt);
+        else startedText.current.delete(info.threadId);
+      }
+
       latest.current.onSessionShown(info, !first && navigated, replaced);
 
       if (restoreOnShow.current) {
@@ -455,22 +463,26 @@ export function useAppState(callbacks: Callbacks) {
 
       if (event.type === 'turn.started') {
         turns.current++;
-        startedText.current =
-          event.intent || event.external ? null : event.text;
+
+        if (event.intent || event.external) {
+          startedText.current.delete(event.sessionId);
+        } else {
+          startedText.current.set(event.sessionId, event.text);
+        }
       }
 
       // Stopped before the agent did anything: main took the turn back, so the message goes back in the box.
-      if (
-        event.type === 'turn.finished' &&
-        event.withdrawn &&
-        startedText.current !== null
-      ) {
-        const text = startedText.current;
-        const sent = lastSent.current;
-        const message = {text, files: sent?.text === text ? sent.files : []};
-        turns.current = Math.max(0, turns.current - 1);
-        if (turns.current === 0) restoreOnShow.current = message;
-        else setRestored(message);
+      if (event.type === 'turn.finished') {
+        const text = startedText.current.get(event.sessionId) ?? null;
+        startedText.current.delete(event.sessionId);
+
+        if (event.withdrawn && text !== null) {
+          const sent = lastSent.current;
+          const message = {text, files: sent?.text === text ? sent.files : []};
+          turns.current = Math.max(0, turns.current - 1);
+          if (turns.current === 0) restoreOnShow.current = message;
+          else setRestored(message);
+        }
       }
     }
 

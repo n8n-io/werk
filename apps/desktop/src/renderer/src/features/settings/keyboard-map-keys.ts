@@ -219,3 +219,39 @@ export function eventToKeyId(
 
   return null;
 }
+
+/** Splits a keycap into its optional top symbol and main label (symbol on top, word below). */
+export function formatKeyDisplay(key: KeyboardKey): {
+  top?: string;
+  main: string;
+} {
+  if (!key.secondary) {
+    return {main: key.label};
+  }
+
+  // Keep symbol on top and word below consistently across all modifiers (Shift, Enter, Ctrl, Opt, Cmd).
+  const labelIsSymbol =
+    key.label.length === 1 && !/^[A-Za-z0-9]$/.test(key.label);
+
+  return labelIsSymbol
+    ? {top: key.label, main: key.secondary}
+    : {top: key.secondary, main: key.label};
+}
+
+/** Single-line keycap label matching the visible text rendered inside the key button. */
+export function formatKeyBadge(key: KeyboardKey): string {
+  const {top, main} = formatKeyDisplay(key);
+
+  return top ? `${top} ${main}` : main;
+}
+
+/** Accessible name for a keycap button, always prefixed with its visible keycap text. */
+export function formatKeyAriaLabel(
+  key: KeyboardKey,
+  boundLabels: readonly string[],
+): string {
+  const badge = formatKeyBadge(key);
+  if (boundLabels.length === 0) return badge;
+
+  return `${badge}: ${boundLabels.join(', ')}`;
+}

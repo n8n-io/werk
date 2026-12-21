@@ -710,11 +710,13 @@ export const ComposerInput = forwardRef<
   }));
 
   // Filled once per mount; the composer remounts it when another thread's draft is shown.
+  // Reads `history.now.segments` rather than `initial` so a parent effect calling `set()` on mount
+  // (e.g. restoring a stopped prompt) is not wiped when StrictMode re-runs this effect.
   useEffect(() => {
     const node = el.current;
 
     if (node) {
-      render(node, initial, dir.current);
+      render(node, history.now.segments, dir.current);
 
       if (refreshImageChips(node, imagesRef.current)) {
         const now = read(node);
