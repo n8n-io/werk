@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -430,4 +431,105 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
     if (before === undefined) delete process.env.N8N_LOOP_HOME;
     else process.env.N8N_LOOP_HOME = before;
   }
+});
+
+test('findSetups collapses linked worktrees and repo subdirectories into their main repo root', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-import-git-')));
+  dirs.push(home);
+
+  const mkdir = (...parts: string[]) => {
+    const dir = join(home, ...parts);
+    mkdirSync(dir, {recursive: true});
+
+    return dir;
+  };
+
+  // Main repo A with two linked worktrees (one in a visible Orca-like folder, one in a dot-folder).
+  const repoA = mkdir('Projects', 'repo-a');
+  const repoAGit = mkdir('Projects', 'repo-a', '.git');
+  const wt1Git = mkdir('Projects', 'repo-a', '.git', 'worktrees', 'feat-1');
+  const wt2Git = mkdir('Projects', 'repo-a', '.git', 'worktrees', 'feat-2');
+  writeFileSync(join(wt1Git, 'commondir'), '../..\n');
+  writeFileSync(join(wt2Git, 'commondir'), '../..\n');
+
+  const orcaWt1 = mkdir('Orca', 'worktrees', 'repo-a-feat-1');
+  writeFileSync(join(orcaWt1, '.git'), `gitdir: ${wt1Git}\n`);
+  const dotWt2 = mkdir('.claude', 'worktrees', 'repo-a-feat-2');
+  writeFileSync(join(dotWt2, '.git'), `gitdir: ${wt2Git}\n`);
+
+  // Main repo B: user only ever opened its worktree, never the main checkout directly.
+  const repoB = mkdir('Projects', 'repo-b');
+  mkdir('Projects', 'repo-b', '.git');
+  const wtBGit = mkdir('Projects', 'repo-b', '.git', 'worktrees', 'bugfix');
+  writeFileSync(join(wtBGit, 'commondir'), '../..\n');
+  const orcaWtB = mkdir('Orca', 'worktrees', 'repo-b-bugfix');
+  writeFileSync(join(orcaWtB, '.git'), `gitdir: ${wtBGit}\n`);
+
+  // Monorepo C with subdirectories and a submodule (no commondir).
+  const repoC = mkdir('Projects', 'monorepo');
+  mkdir('Projects', 'monorepo', '.git');
+  const pkgWeb = mkdir('Projects', 'monorepo', 'packages', 'web');
+  const pkgApi = mkdir('Projects', 'monorepo', 'packages', 'api');
+  const submodGit = mkdir('Projects', 'monorepo', '.git', 'modules', 'vendor');
+  const submod = mkdir('Projects', 'monorepo', 'vendor');
+  writeFileSync(join(submod, '.git'), `gitdir: ${submodGit}\n`);
+
+  // Make repoA's main checkout look old, but its worktree index fresh.
+  const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+  writeFileSync(join(repoAGit, 'index'), 'old');
+  utimesSync(join(repoAGit, 'index'), sixtyDaysAgo, sixtyDaysAgo);
+  utimesSync(repoA, sixtyDaysAgo, sixtyDaysAgo);
+  writeFileSync(join(wt1Git, 'index'), 'fresh');
+
+  // Stale repo D (90 days old) opened in two apps should still rank behind recent repos.
+  const repoD = mkdir('Projects', 'stale-repo');
+  const repoDGit = mkdir('Projects', 'stale-repo', '.git');
+  const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+  writeFileSync(join(repoDGit, 'index'), 'ancient');
+  utimesSync(join(repoDGit, 'index'), ninetyDaysAgo, ninetyDaysAgo);
+  utimesSync(repoD, ninetyDaysAgo, ninetyDaysAgo);
+
+  writeFileSync(
+    join(home, '.claude.json'),
+    JSON.stringify({
+      projects: {
+        [orcaWt1]: {},
+        [dotWt2]: {},
+        [orcaWtB]: {},
+        [pkgWeb]: {},
+        [pkgApi]: {},
+        [submod]: {},
+        [repoD]: {},
+      },
+    }),
+  );
+
+  mkdir('.codex');
+  writeFileSync(
+    join(home, '.codex', 'config.toml'),
+    [
+      `[projects.${JSON.stringify(repoA)}]`,
+      'trust_level = "trusted"',
+      `[projects.${JSON.stringify(repoD)}]`,
+      'trust_level = "trusted"',
+    ].join('\n'),
+  );
+
+  const found = findSetups(home, {servers: [], folders: []}, 'darwin');
+
+  assert.deepEqual(
+    found.projects.map(p => [p.path, p.from]),
+    [
+      // repoA is recent (boosted by wt1's fresh index) and present in 2 apps.
+      [repoA, ['claude-code', 'codex']],
+      // monorepo (collapsed from packages/web & packages/api) is NOT dropped despite submodule inside it.
+      [repoC, ['claude-code']],
+      // repoB recovered from its Orca worktree.
+      [repoB, ['claude-code']],
+      // submodule stays its own repo rather than merging into monorepo or dropping monorepo.
+      [submod, ['claude-code']],
+      // stale-repo is >30d old so it sorts after all recent repos despite being in 2 apps.
+      [repoD, ['claude-code', 'codex']],
+    ],
+  );
 });

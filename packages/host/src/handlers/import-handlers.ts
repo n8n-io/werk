@@ -88,6 +88,7 @@ export function importHandlers(
         projects: found.projects.map(p => ({
           ...item(p.path, path.basename(p.path), p.from, p.existing),
           path: p.path,
+          ...(p.lastActiveAt !== undefined && {lastActiveAt: p.lastActiveAt}),
         })),
         skills: found.skills.map(s => item(s.name, s.name, s.from, s.existing)),
       };

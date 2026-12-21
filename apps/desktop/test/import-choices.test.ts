@@ -7,7 +7,9 @@ import {
   allChosen,
   appsWithItems,
   chosenItems,
+  defaultSkippedProjects,
   emptyChoices,
+  formatRelativeActivity,
   hasNewItems,
   importSummary,
   kindPreview,
@@ -167,4 +169,43 @@ test('titles, previews and the summary read naturally', () => {
     importSummary({connections: 0, projects: 0, skills: 0, problems: []}),
     undefined,
   );
+});
+
+test('defaultSkippedProjects pre-selects up to 5 new projects and leaves older ones unchecked', () => {
+  const many: ImportScan = {
+    ...scan,
+    projects: [
+      {
+        id: '/p/existing',
+        name: 'existing',
+        from: ['claude-code'],
+        path: '/p/existing',
+        existing: true,
+      },
+      ...Array.from({length: 8}, (_, i) => ({
+        id: `/p/repo-${i + 1}`,
+        name: `repo-${i + 1}`,
+        from: ['claude-code' as const],
+        path: `/p/repo-${i + 1}`,
+      })),
+    ],
+  };
+
+  const skipped = defaultSkippedProjects(many, new Set(['claude-code']));
+  assert.deepEqual([...skipped], ['/p/repo-6', '/p/repo-7', '/p/repo-8']);
+
+  // Fewer than or equal to 5 fresh projects selects all of them.
+  const few: ImportScan = {...many, projects: many.projects.slice(0, 6)};
+  assert.equal(defaultSkippedProjects(few, new Set(['claude-code'])).size, 0);
+});
+
+test('formatRelativeActivity formats timestamps into short labels', () => {
+  const now = Date.UTC(2026, 11, 21, 12, 0, 0);
+  const day = 24 * 60 * 60 * 1000;
+
+  assert.equal(formatRelativeActivity(undefined, now), undefined);
+  assert.equal(formatRelativeActivity(now - 2 * 60 * 60 * 1000, now), 'today');
+  assert.equal(formatRelativeActivity(now - 5 * day, now), '5d ago');
+  assert.equal(formatRelativeActivity(now - 65 * day, now), '2mo ago');
+  assert.equal(formatRelativeActivity(now - 400 * day, now), '1y ago');
 });

@@ -29,7 +29,9 @@ import {cn} from '@/lib/utils';
 import {
   appsWithItems,
   chosenItems,
+  defaultSkippedProjects,
   emptyChoices,
+  formatRelativeActivity,
   IMPORT_KINDS,
   type ImportKind,
   importSummary,
@@ -110,6 +112,7 @@ export function ImportStep({
   onEditingChange: (next: ImportKind | null) => void;
 }) {
   const [choices, setChoices] = useState(emptyChoices);
+  const [projectsEdited, setProjectsEdited] = useState(false);
 
   const setEditing = onEditingChange;
 
@@ -136,7 +139,13 @@ export function ImportStep({
       const apps = new Set(c.apps);
       if (!apps.delete(id)) apps.add(id);
 
-      return {...c, apps};
+      return {
+        ...c,
+        apps,
+        skipped: projectsEdited
+          ? c.skipped
+          : {...c.skipped, projects: defaultSkippedProjects(scan, apps)},
+      };
     });
 
   const run = async (work: () => Promise<void>) => {
@@ -179,6 +188,7 @@ export function ImportStep({
     const all = on === fresh.length;
 
     const save = () => {
+      if (editing === 'projects') setProjectsEdited(true);
       setChoices(c => ({
         ...c,
         skipped: {...c.skipped, [editing]: draft},
@@ -257,13 +267,19 @@ export function ImportStep({
                     className="truncate text-[12px] text-muted-soft"
                     title={item.path}
                   >
-                    {item.path ??
-                      scan.apps
-                        .filter(a => item.from.includes(a.id))
-                        .map(a => a.name)
-                        .join(', ')}
+                    {item.path
+                      ? item.path.replace(/^\/(?:Users|home)\/[^/]+/, '~')
+                      : scan.apps
+                          .filter(a => item.from.includes(a.id))
+                          .map(a => a.name)
+                          .join(', ')}
                   </span>
                 </span>
+                {editing === 'projects' && item.lastActiveAt !== undefined && (
+                  <span className="shrink-0 text-[11px] text-muted-soft tabular-nums">
+                    {formatRelativeActivity(item.lastActiveAt)}
+                  </span>
+                )}
                 {item.existing ? (
                   <span className="flex shrink-0 items-center gap-1 text-[12px] text-muted-soft">
                     <CheckIcon className="size-3.5" /> Added

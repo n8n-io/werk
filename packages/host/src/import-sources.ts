@@ -31,6 +31,8 @@ interface FoundProject {
   from: ImportAppId[];
   /** The folder is a project's source already. */
   existing: boolean;
+  /** Unix ms timestamp of the latest local activity. */
+  lastActiveAt?: number;
 }
 
 interface FoundSkill {
@@ -508,31 +510,187 @@ const inside = (child: string, parent: string) => {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 };
 
-/**
- * Whether a folder an agent was opened on is a project worth offering. Agents record every folder they ever ran in, so
- * most are not: worktrees and config under dot-folders, folders inside `node_modules`, temporary folders, and the home
- * folder itself.
- */
-function isProjectFolder(folder: string, home: string): boolean {
-  if (folder === home || folder === path.parse(folder).root) return false;
-  if (inside(home, folder)) return false;
+/** Rejects paths that are never user projects even before git resolution (home, root, node_modules, temp dirs). */
+function isIgnoredPath(folder: string, home: string): boolean {
+  if (folder === home || folder === path.parse(folder).root) return true;
+  if (inside(home, folder)) return true;
 
   const parts = (
     inside(folder, home) ? path.relative(home, folder) : folder
   ).split(path.sep);
 
-  if (parts.includes('node_modules')) return false;
-  // Inside the home folder, dot-folders hold tools' own data; elsewhere the path is taken as it is.
-  if (inside(folder, home) && parts.some(p => p.startsWith('.'))) return false;
+  if (parts.includes('node_modules')) return true;
 
   const temporary = [tmpdir(), '/tmp', '/private/tmp', '/var/folders'].flatMap(
     t => [t, realFolder(t) ?? t],
   );
 
   // A home folder that is itself temporary (a test's, a container's) has its projects there too.
-  return !temporary.some(
+  return temporary.some(
     t => !inside(home, t) && (folder === t || inside(folder, t)),
   );
+}
+
+/**
+ * Whether a resolved folder is a project worth offering. Inside the home folder, dot-folders hold tools' own data;
+ * linked worktrees inside dot-folders are resolved to their main repo before this check.
+ */
+function isProjectFolder(folder: string, home: string): boolean {
+  if (isIgnoredPath(folder, home)) return false;
+
+  const parts = (
+    inside(folder, home) ? path.relative(home, folder) : folder
+  ).split(path.sep);
+
+  return !(inside(folder, home) && parts.some(p => p.startsWith('.')));
+}
+
+interface ResolvedProject {
+  root: string;
+  isRepo: boolean;
+  gitDir?: string;
+  worktreeGitDir?: string;
+}
+
+/**
+ * Walks up from `folder` (stopping before `home` or filesystem root) to find an enclosing `.git`.
+ * - Subdirectories inside a repo collapse to the repo root.
+ * - Linked worktrees (`.git` file whose gitdir has a `commondir`) collapse to their main repo root when non-bare.
+ * - Submodules (`.git` file without `commondir`) stay at their own root.
+ */
+function resolveGitProject(folder: string, home: string): ResolvedProject {
+  const fsRoot = path.parse(folder).root;
+  let dir = folder;
+
+  while (dir !== home && dir !== fsRoot) {
+    const dotGit = path.join(dir, '.git');
+    const st = exists(dotGit);
+
+    if (st) {
+      if (st.isDirectory()) return {root: dir, isRepo: true, gitDir: dotGit};
+
+      if (st.isFile()) {
+        const to = /^gitdir:\s*(.+?)\s*$/m.exec(read(dotGit) ?? '')?.[1];
+
+        if (to) {
+          const own = path.resolve(dir, to);
+          const commonRef = read(path.join(own, 'commondir'))?.trim();
+
+          if (commonRef) {
+            const common = realFolder(path.resolve(own, commonRef));
+
+            if (
+              common &&
+              path.basename(common) === '.git' &&
+              !/^\s*bare\s*=\s*true\b/im.test(
+                read(path.join(common, 'config')) ?? '',
+              )
+            ) {
+              const mainRoot = realFolder(path.dirname(common));
+
+              if (mainRoot)
+                return {
+                  root: mainRoot,
+                  isRepo: true,
+                  gitDir: common,
+                  worktreeGitDir: own,
+                };
+            }
+          }
+
+          return {root: dir, isRepo: true, gitDir: own};
+        }
+      }
+    }
+
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+
+  return {root: folder, isRepo: false};
+}
+
+/** Latest mtime (ms) across the folder and its git metadata files, so active repos & worktrees sort first. */
+function activityTime(
+  folder: string,
+  gitDirs: (string | undefined)[],
+): number | undefined {
+  let latest = exists(folder)?.mtimeMs ?? 0;
+
+  for (const gitDir of gitDirs) {
+    if (!gitDir) continue;
+
+    for (const rel of [
+      'index',
+      'HEAD',
+      'FETCH_HEAD',
+      path.join('logs', 'HEAD'),
+    ]) {
+      const mtime = exists(path.join(gitDir, rel))?.mtimeMs;
+      if (mtime && mtime > latest) latest = mtime;
+    }
+  }
+
+  return latest > 0 ? Math.round(latest) : undefined;
+}
+
+/** Timestamps within a minute of each other (e.g. folders created together) fall through to app count and name. */
+const ACTIVITY_TIE_MS = 60 * 1000;
+
+type ScannedProject = FoundProject & {isRepo: boolean};
+
+/** Resolves one raw folder from an agent and merges it into `projects` under its canonical root. */
+function collectProject(
+  projects: Map<string, ScannedProject>,
+  folder: string,
+  app: ImportAppId,
+  realHome: string,
+  haveFolders: ReadonlySet<string>,
+): void {
+  const real = path.isAbsolute(folder) ? realFolder(folder) : undefined;
+  if (!real || isIgnoredPath(real, realHome)) return;
+
+  const resolved = resolveGitProject(real, realHome);
+  if (!isProjectFolder(resolved.root, realHome)) return;
+
+  const activeAt = activityTime(resolved.root, [
+    resolved.gitDir,
+    resolved.worktreeGitDir,
+  ]);
+
+  const found = projects.get(resolved.root);
+
+  if (!found) {
+    projects.set(resolved.root, {
+      path: resolved.root,
+      from: [app],
+      existing: haveFolders.has(resolved.root),
+      isRepo: resolved.isRepo,
+      ...(activeAt !== undefined && {lastActiveAt: activeAt}),
+    });
+
+    return;
+  }
+
+  if (!found.from.includes(app)) found.from.push(app);
+  if (resolved.isRepo) found.isRepo = true;
+
+  if (
+    activeAt !== undefined &&
+    (found.lastActiveAt === undefined || activeAt > found.lastActiveAt)
+  )
+    found.lastActiveAt = activeAt;
+}
+
+/** Orders projects newest-first so picker timestamps stay monotonic; ties fall through to app count, then name. */
+function compareProjects(a: FoundProject, b: FoundProject): number {
+  const delta = (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0);
+  if (Math.abs(delta) > ACTIVITY_TIE_MS) return delta;
+
+  if (a.from.length !== b.from.length) return b.from.length - a.from.length;
+
+  return byName({name: path.basename(a.path)}, {name: path.basename(b.path)});
 }
 
 const byName = (a: {name: string}, b: {name: string}) =>
@@ -554,7 +712,7 @@ export function findSetups(
   const haveFolders = new Set(existing.folders.map(f => realFolder(f) ?? f));
 
   const servers = new Map<string, FoundServer>();
-  const projects = new Map<string, FoundProject>();
+  const projects = new Map<string, ScannedProject>();
   const skills = new Map<string, FoundSkill>();
   const globalSkills = path.join(home, '.agents', 'skills');
 
@@ -576,19 +734,8 @@ export function findSetups(
         });
     }
 
-    for (const folder of setup.projects) {
-      const real = path.isAbsolute(folder) ? realFolder(folder) : undefined;
-      if (!real || !isProjectFolder(real, realHome)) continue;
-      const found = projects.get(real);
-
-      if (!found)
-        projects.set(real, {
-          path: real,
-          from: [app],
-          existing: haveFolders.has(real),
-        });
-      else if (!found.from.includes(app)) found.from.push(app);
-    }
+    for (const folder of setup.projects)
+      collectProject(projects, folder, app, realHome, haveFolders);
 
     for (const dir of setup.skillDirs) {
       let entries: string[];
@@ -618,21 +765,19 @@ export function findSetups(
     }
   }
 
-  // A folder holding other projects (a `~/Projects` someone opened once) is a container, not a project.
+  // A non-repo folder holding other projects (a `~/Projects` someone opened once) is a container, not a project.
   const folders = [...projects.keys()];
   const leaves = [...projects.values()].filter(
-    p => !folders.some(other => inside(other, p.path)),
+    p => p.isRepo || !folders.some(other => inside(other, p.path)),
   );
 
   return {
     apps: apps.map(([id]) => ({id, name: APP_NAMES[id]})),
     servers: [...servers.values()].sort(byName),
-    // The ones most agents know come first: they are the ones in use.
-    projects: leaves.sort(
-      (a, b) =>
-        b.from.length - a.from.length ||
-        byName({name: path.basename(a.path)}, {name: path.basename(b.path)}),
-    ),
+    // Most recently active repos first, then ones most agents know, then name.
+    projects: leaves
+      .sort(compareProjects)
+      .map(({isRepo: _, ...project}) => project),
     skills: [...skills.values()].sort(byName),
   };
 }

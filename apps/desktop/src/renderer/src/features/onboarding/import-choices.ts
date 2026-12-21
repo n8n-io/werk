@@ -39,6 +39,45 @@ export function emptyChoices(): ImportChoices {
   };
 }
 
+/** Maximum workspaces pre-selected automatically when toggling apps; the rest stay unchecked until picked. */
+export const DEFAULT_PROJECT_LIMIT = 5;
+
+/**
+ * Project ids left unchecked by default when the chosen apps have more than `limit` new workspaces, keeping only the
+ * top `limit` (already ordered by recency and app count).
+ */
+export function defaultSkippedProjects(
+  scan: ImportScan,
+  apps: ReadonlySet<ImportAppId>,
+  limit = DEFAULT_PROJECT_LIMIT,
+): Set<string> {
+  const fresh = newItems(shownItems(scan, 'projects', apps));
+
+  if (fresh.length <= limit) return new Set();
+
+  return new Set(fresh.slice(limit).map(i => i.id));
+}
+
+/** Short relative activity label ("today", "3d ago", "4mo ago") for the project picker. */
+export function formatRelativeActivity(
+  timestampMs: number | undefined,
+  now = Date.now(),
+): string | undefined {
+  if (timestampMs === undefined || !Number.isFinite(timestampMs))
+    return undefined;
+
+  const days = Math.max(
+    0,
+    Math.floor((now - timestampMs) / (24 * 60 * 60 * 1000)),
+  );
+
+  if (days === 0) return 'today';
+  if (days < 30) return `${days}d ago`;
+  if (days < 365) return `${Math.floor(days / 30)}mo ago`;
+
+  return `${Math.floor(days / 365)}y ago`;
+}
+
 /** Everything a scan found, chosen. */
 export function allChosen(scan: ImportScan): ImportChoices {
   return {
