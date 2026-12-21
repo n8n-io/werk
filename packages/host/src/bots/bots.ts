@@ -1112,8 +1112,14 @@ export class Bots {
       const now = this.now();
       let sent = false;
 
-      for (const bot of this.read().bots)
-        for (const routine of bot.routines) {
+      for (const bot of this.read().bots) {
+        const ordered = [...bot.routines].sort(
+          (a, b) =>
+            (a.nextRunAt ?? Number.MAX_SAFE_INTEGER) -
+            (b.nextRunAt ?? Number.MAX_SAFE_INTEGER),
+        );
+
+        for (const routine of ordered) {
           if (
             !isDue(routine, now) ||
             this.deps.busy(bot.threadId) ||
@@ -1147,6 +1153,7 @@ export class Bots {
           // One routine per bot per tick; any other due routine stays unclaimed until the bot is idle again.
           break;
         }
+      }
 
       if (this.sendGathered(now)) sent = true;
       if (sent) this.deps.changed();

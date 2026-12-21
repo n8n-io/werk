@@ -324,3 +324,31 @@ test('two routines due on the same thread in one tick send only one and keep the
   assert.equal(sent[1]!.message.text, 'Second reminder');
   assert.deepEqual(routines.list('t1'), []);
 });
+
+test('a recurring routine does not starve an overdue reminder with an earlier nextRunAt', async () => {
+  const now = {t: NINE};
+  const {routines, sent} = await setup(now);
+
+  // Created first: hourly recurring routine (first due at 10:00).
+  routines.save('t1', {
+    prompt: 'Hourly check',
+    schedule: {kind: 'hourly', minute: 0},
+  });
+
+  // Created second: one-off reminder due earlier (09:30).
+  routines.save('t1', {
+    prompt: 'Overdue reminder',
+    schedule: {kind: 'once', date: '2026-03-10', time: '09:30'},
+  });
+
+  // Both are due by 10:05; the overdue reminder (09:30) must run before the hourly check (10:00).
+  now.t = new Date(2026, 2, 10, 10, 5).getTime();
+  routines.tick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.message.text, 'Overdue reminder');
+
+  // Next idle tick runs the hourly check.
+  routines.tick();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1]!.message.text, 'Hourly check');
+});
