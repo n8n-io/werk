@@ -297,3 +297,30 @@ test('the panel adds a schedule to a thread, but not to an archived one or a bot
   assert.deepEqual(routines.list('old'), []);
   assert.deepEqual(routines.list('bot'), []);
 });
+
+test('two routines due on the same thread in one tick send only one and keep the second for the next idle tick', async () => {
+  const now = {t: NINE};
+  const {routines, sent} = await setup(now);
+
+  routines.save('t1', {
+    prompt: 'First reminder',
+    schedule: {kind: 'once', date: '2026-03-10', time: '09:15'},
+  });
+
+  routines.save('t1', {
+    prompt: 'Second reminder',
+    schedule: {kind: 'once', date: '2026-03-10', time: '09:30'},
+  });
+
+  now.t = new Date(2026, 2, 10, 10, 0).getTime();
+  routines.tick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.message.text, 'First reminder');
+  assert.equal(routines.list('t1').length, 1);
+  assert.equal(routines.list('t1')[0]!.prompt, 'Second reminder');
+
+  routines.tick();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1]!.message.text, 'Second reminder');
+  assert.deepEqual(routines.list('t1'), []);
+});

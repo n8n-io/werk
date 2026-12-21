@@ -232,10 +232,12 @@ export class ThreadRoutines {
     try {
       const now = this.now();
       let sent = false;
+      const sentThreads = new Set<string>();
 
       for (const routine of this.cache.routines) {
         if (
           !isDue(routine, now) ||
+          sentThreads.has(routine.threadId) ||
           this.deps.paused?.(routine.threadId) ||
           this.deps.busy(routine.threadId) ||
           this.deps.contextFull?.(routine.threadId)
@@ -254,6 +256,7 @@ export class ThreadRoutines {
 
         if (!claimed) continue;
         sent = true;
+        sentThreads.add(routine.threadId);
 
         try {
           this.deps.send(routine.threadId, routineMessage(routine));

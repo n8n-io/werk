@@ -17,6 +17,7 @@ import {test} from 'node:test';
 import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
 import {LocalSandbox} from '@n8n-werk/sandbox';
 
+import {copyStorage} from '../src/data/copy-storage.ts';
 import {DataStore} from '../src/data/data-store.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {
@@ -639,5 +640,55 @@ test('PgRecords write.order does not delete or tombstone rows created concurrent
     assert.deepEqual(await opened.storage.tombstones!('projects'), []);
   } finally {
     await opened.storage.close().catch(() => {});
+  }
+});
+
+test('copyStorage removes destination rows deleted in the source when switching back to files', async () => {
+  const dataDir = realpathSync(
+    mkdtempSync(join(tmpdir(), 'loop-copy-delete-')),
+  );
+
+  const files = fileStorage(dataDir);
+  const pg = await openStorage(dataDir, true);
+
+  try {
+    interface Row {
+      id: string;
+      name: string;
+      sources: unknown[];
+    }
+
+    const specs = [
+      {kind: 'projects', scope: 'account', ordered: true},
+    ] as const;
+
+    // Seed project A in files and copy to Postgres.
+    const fileStore = await DataStore.open(files.workspace, specs);
+    fileStore.records<Row>('projects').push({
+      id: 'p-a',
+      name: 'Project A',
+      sources: [],
+    });
+
+    fileStore.commit();
+    await fileStore.flush();
+
+    await copyStorage(files, pg.storage);
+
+    // Delete project A in Postgres only (workspace.json still has it).
+    const pgStore = await DataStore.open(pg.storage.workspace, specs);
+    pgStore.records<Row>('projects').splice(0, 1);
+    pgStore.commit();
+    await pgStore.flush();
+
+    // Switch back to files: copyStorage(db, files) must delete p-a from workspace.json.
+    await copyStorage(pg.storage, files);
+
+    const reloaded = await DataStore.open(files.workspace, specs);
+    assert.deepEqual(reloaded.records<Row>('projects'), []);
+  } finally {
+    await pg.storage.close().catch(() => {});
+    await files.close().catch(() => {});
+    rmSync(dataDir, {recursive: true, force: true});
   }
 });
