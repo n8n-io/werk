@@ -1,0 +1,20 @@
+apps/desktop/src/renderer/src/features/changes/diff-viewer.tsx
+  h_8fb27e0cdf6d1e 8,843,1208-1209,1261-1285,1287,1289,1296,1303-1304,1306,1334
+apps/desktop/src/renderer/src/features/changes/review-drafts.ts
+  h_8fb27e0cdf6d1e 174,178-185,192-194
+apps/desktop/src/renderer/src/features/comments/tray.tsx
+  h_8fb27e0cdf6d1e 126-132
+apps/desktop/test/review-drafts.test.ts
+  h_8fb27e0cdf6d1e 167-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "42fdd632def3efe8c4821eae177f7cd84e5aaffa",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}
