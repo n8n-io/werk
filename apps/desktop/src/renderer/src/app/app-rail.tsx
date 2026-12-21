@@ -14,7 +14,7 @@ import {
   LayoutGridIcon,
   LifeBuoyIcon,
   LightbulbIcon,
-  MessageSquarePlusIcon,
+  MegaphoneIcon,
   NotebookTextIcon,
   PanelLeftIcon,
 } from 'lucide-react';
@@ -788,7 +788,7 @@ function FeedbackButton({
       <DropdownMenuTrigger
         render={
           <RailButton label="Feedback" showLabel={showLabel} active={false}>
-            <MessageSquarePlusIcon size={iconSize} />
+            <MegaphoneIcon size={iconSize} />
           </RailButton>
         }
       />
