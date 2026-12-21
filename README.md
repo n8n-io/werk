@@ -76,9 +76,16 @@ It's very easy to get started with n8n Werk:
 
 ## Feedback and contributing
 
-Try it and tell us what you think. Join us on [Discord](https://discord.com/channels/832547762716278804/1562811265355743234) to share feedback, ask questions and talk with the team, or scan the code to join from your phone. Open an issue for bugs, ideas and anything that gets in your way.
+Try it and tell us what you think. Our community lives on Discord, where you can share feedback, ask questions and talk with the team. Open an issue for bugs, ideas and anything that gets in your way.
 
-<a href="https://discord.com/channels/832547762716278804/1562811265355743234"><img width="180" height="180" alt="QR code to join the n8n Werk Discord" src="docs/assets/discord-qr.png" /></a>
+**Join us on Discord in two steps:**
+
+1. **Join the n8n Discord server** at [discord.gg/n8n](https://discord.gg/n8n). Skip this if you're already a member.
+2. **Open the n8n Werk channel** at [this link](https://discord.com/channels/832547762716278804/1562811265355743234). It only works once you've joined the server.
+
+|                                                                 Step 1: join the server                                                                  |                                                                                           Step 2: open the Werk channel                                                                                           |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| <a href="https://discord.gg/n8n"><img width="160" height="160" alt="QR code to join the n8n Discord server" src="docs/assets/discord-join-qr.png" /></a> | <a href="https://discord.com/channels/832547762716278804/1562811265355743234"><img width="160" height="160" alt="QR code to open the n8n Werk channel on Discord" src="docs/assets/discord-channel-qr.png" /></a> |
 
 ## License
 
