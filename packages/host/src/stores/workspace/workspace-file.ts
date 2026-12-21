@@ -175,9 +175,22 @@ function apply<T extends {id: string}>(
   for (const row of write.put) byId.set((row as T).id, toDisk(row));
   if (!write.order) return [...byId.values()];
 
-  return write.order.flatMap(id => {
+  const ordered: T[] = [];
+  const seen = new Set<string>();
+
+  for (const id of write.order) {
     const row = byId.get(id);
 
-    return row ? [row] : [];
-  });
+    if (row && !seen.has(id)) {
+      ordered.push(row);
+      seen.add(id);
+    }
+  }
+
+  // Keep rows created concurrently by another writer that weren't in this writer's order or delete list.
+  for (const [id, row] of byId) {
+    if (!seen.has(id)) ordered.push(row);
+  }
+
+  return ordered;
 }

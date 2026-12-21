@@ -17,6 +17,7 @@ import {test} from 'node:test';
 import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
 import {LocalSandbox} from '@n8n-werk/sandbox';
 
+import {DataStore} from '../src/data/data-store.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {
   DATABASE_DIR,
@@ -580,5 +581,63 @@ test('re-migrates from files if pg exists without an in-use mark (interrupted fi
     );
   } finally {
     await retried.storage.close().catch(() => {});
+  }
+});
+
+test('PgRecords write.order does not delete or tombstone rows created concurrently by another writer', async () => {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-order-')));
+  const opened = await openStorage(dataDir, true);
+
+  try {
+    const specs = [
+      {kind: 'projects', scope: 'account', ordered: true},
+    ] as const;
+
+    const records = opened.storage.workspace;
+
+    interface Row {
+      id: string;
+      name: string;
+      sources: unknown[];
+    }
+    const writerA = await DataStore.open(records, specs);
+    writerA.records<Row>('projects').push({
+      id: 'p1',
+      name: 'First',
+      sources: [],
+    });
+
+    writerA.commit();
+    await writerA.flush();
+
+    const writerB = await DataStore.open(records, specs);
+    writerB.records<Row>('projects').push({
+      id: 'p2',
+      name: 'From B',
+      sources: [],
+    });
+
+    writerB.commit();
+    await writerB.flush();
+
+    // Writer A adds p3 without having reloaded p2 (emitting write.order: ['p1', 'p3']).
+    writerA.records<Row>('projects').push({
+      id: 'p3',
+      name: 'From A',
+      sources: [],
+    });
+
+    writerA.commit();
+    await writerA.flush();
+
+    const reloaded = await DataStore.open(records, specs);
+    assert.deepEqual(
+      reloaded.records<{id: string}>('projects').map(r => r.id),
+      ['p1', 'p3', 'p2'],
+    );
+
+    assert.deepEqual(await opened.storage.tombstones!('projects'), []);
+  } finally {
+    await opened.storage.close().catch(() => {});
   }
 });

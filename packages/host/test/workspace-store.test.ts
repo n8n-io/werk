@@ -377,3 +377,22 @@ test('migrateWorkspace v7 -> v8 deduplicates folder sources on projects and pres
     {id: 's1', kind: 'folder', name: 'bot-1', path: '/Users/me/bots/bot-1'},
   ]);
 });
+
+test('two WorkspaceStore writers creating projects concurrently preserve both projects on disk', async () => {
+  const {dataDir, folder} = fresh();
+  const sources = [{kind: 'folder' as const, path: folder}];
+  const writerA = await WorkspaceStore.open(null, dataDir);
+  const p1 = writerA.createProject({name: 'First', sources});
+  await writerA.flush();
+
+  const writerB = await WorkspaceStore.open(null, dataDir);
+  const p2 = writerB.createProject({name: 'From B', sources});
+  await writerB.flush();
+
+  // Writer A saves a new project without having reloaded p2; write.order must not drop p2.
+  const p3 = writerA.createProject({name: 'From A', sources});
+  await writerA.flush();
+
+  const savedIds = onDisk(dataDir).projects.map(p => p.id as string);
+  assert.deepEqual(savedIds.sort(), [p1.id, p2.id, p3.id].sort());
+});
