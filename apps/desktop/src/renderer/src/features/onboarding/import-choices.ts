@@ -51,11 +51,46 @@ export function defaultSkippedProjects(
   apps: ReadonlySet<ImportAppId>,
   limit = DEFAULT_PROJECT_LIMIT,
 ): Set<string> {
+  return nextSkippedProjects(scan, apps, new Set(), new Set(), limit);
+}
+
+/**
+ * Computes the skipped project ids when the chosen apps change: preserves explicit user choices in
+ * `explicitProjects` and applies the remaining `limit` allowance to newly exposed, unreviewed projects.
+ */
+export function nextSkippedProjects(
+  scan: ImportScan,
+  apps: ReadonlySet<ImportAppId>,
+  previousSkipped: ReadonlySet<string>,
+  explicitProjects: ReadonlySet<string>,
+  limit = DEFAULT_PROJECT_LIMIT,
+): Set<string> {
   const fresh = newItems(shownItems(scan, 'projects', apps));
+  const next = new Set<string>();
 
-  if (fresh.length <= limit) return new Set();
+  for (const id of previousSkipped) {
+    if (explicitProjects.has(id)) next.add(id);
+  }
 
-  return new Set(fresh.slice(limit).map(i => i.id));
+  let selectedCount = 0;
+
+  for (const item of fresh) {
+    if (explicitProjects.has(item.id) && !next.has(item.id)) {
+      selectedCount += 1;
+    }
+  }
+
+  for (const item of fresh) {
+    if (explicitProjects.has(item.id)) continue;
+
+    if (selectedCount < limit) {
+      selectedCount += 1;
+    } else {
+      next.add(item.id);
+    }
+  }
+
+  return next;
 }
 
 /** Short relative activity label ("today", "3d ago", "4mo ago") for the project picker. */

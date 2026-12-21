@@ -34,7 +34,7 @@ import {
   appBreakdown,
   appsWithItems,
   chosenItems,
-  defaultSkippedProjects,
+  nextSkippedProjects,
   emptyChoices,
   formatRelativeActivity,
   IMPORT_KINDS,
@@ -193,7 +193,10 @@ export function ImportStep({
   ) => Promise<void>;
 }) {
   const [choices, setChoices] = useState(emptyChoices);
-  const [projectsEdited, setProjectsEdited] = useState(false);
+  const [explicitProjects, setExplicitProjects] = useState<Set<string>>(
+    () => new Set(),
+  );
+
   const [showAllApps, setShowAllApps] = useState(false);
   const [openKind, setOpenKind] = useState<ImportKind | null>(null);
 
@@ -247,9 +250,15 @@ export function ImportStep({
       return {
         ...c,
         apps,
-        skipped: projectsEdited
-          ? c.skipped
-          : {...c.skipped, projects: defaultSkippedProjects(scan, apps)},
+        skipped: {
+          ...c.skipped,
+          projects: nextSkippedProjects(
+            scan,
+            apps,
+            c.skipped.projects,
+            explicitProjects,
+          ),
+        },
       };
     });
 
@@ -262,14 +271,23 @@ export function ImportStep({
       return {
         ...c,
         apps,
-        skipped: projectsEdited
-          ? c.skipped
-          : {...c.skipped, projects: defaultSkippedProjects(scan, apps)},
+        skipped: {
+          ...c.skipped,
+          projects: nextSkippedProjects(
+            scan,
+            apps,
+            c.skipped.projects,
+            explicitProjects,
+          ),
+        },
       };
     });
 
   const toggleItem = (kind: ImportKind, id: string) => {
-    if (kind === 'projects') setProjectsEdited(true);
+    if (kind === 'projects') {
+      setExplicitProjects(prev => new Set(prev).add(id));
+    }
+
     setChoices(c => {
       const next = new Set(c.skipped[kind]);
       if (next.has(id)) next.delete(id);
@@ -287,7 +305,14 @@ export function ImportStep({
   };
 
   const toggleKindAll = (kind: ImportKind) => {
-    if (kind === 'projects') setProjectsEdited(true);
+    if (kind === 'projects') {
+      const shownIds = newItems(shownItems(scan, 'projects', choices.apps)).map(
+        item => item.id,
+      );
+
+      setExplicitProjects(prev => new Set([...prev, ...shownIds]));
+    }
+
     setChoices(c => {
       const fresh = newItems(shownItems(scan, kind, c.apps));
       const currentlyOn = c.kinds[kind]

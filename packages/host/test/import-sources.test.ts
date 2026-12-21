@@ -532,6 +532,18 @@ test('findSetups collapses linked worktrees and repo subdirectories into their m
       [repoD, ['claude-code', 'codex']],
     ],
   );
+
+  // Previously imported worktrees or subfolders mark their main repo as existing.
+  const withExisting = findSetups(
+    home,
+    {servers: [], folders: [orcaWt1, pkgWeb]},
+    'darwin',
+  );
+
+  assert.deepEqual(
+    withExisting.projects.filter(p => p.existing).map(p => p.path),
+    [repoA, repoC],
+  );
 });
 
 test('findSetups reads VS Code, Claude Desktop, Windsurf, Kiro, and Gemini CLI', () => {

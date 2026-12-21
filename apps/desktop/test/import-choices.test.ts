@@ -9,6 +9,7 @@ import {
   appsWithItems,
   chosenItems,
   defaultSkippedProjects,
+  nextSkippedProjects,
   emptyChoices,
   formatRelativeActivity,
   hasNewItems,
@@ -221,4 +222,37 @@ test('appBreakdown summarizes new items per app and falls back when all are alre
   };
 
   assert.equal(appBreakdown(alreadyAdded, 'opencode'), 'Already in n8n Werk');
+});
+
+test('nextSkippedProjects keeps explicit choices and caps newly exposed projects', () => {
+  const multiApp: ImportScan = {
+    ...scan,
+    projects: [
+      {id: '/p/a1', name: 'a1', from: ['claude-code'], path: '/p/a1'},
+      {id: '/p/a2', name: 'a2', from: ['claude-code'], path: '/p/a2'},
+      ...Array.from({length: 8}, (_, i) => ({
+        id: `/p/b${i + 1}`,
+        name: `b${i + 1}`,
+        from: ['cursor' as const],
+        path: `/p/b${i + 1}`,
+      })),
+    ],
+  };
+
+  // User explicitly reviewed a1 (kept) and a2 (unchecked), then turns on cursor with 8 projects.
+  const skipped = nextSkippedProjects(
+    multiApp,
+    new Set(['claude-code', 'cursor']),
+    new Set(['/p/a2']),
+    new Set(['/p/a1', '/p/a2']),
+  );
+
+  // a1 stays selected (1) + 4 from cursor (b1..b4) = 5 total; a2 and b5..b8 are skipped.
+  assert.deepEqual([...skipped].sort(), [
+    '/p/a2',
+    '/p/b5',
+    '/p/b6',
+    '/p/b7',
+    '/p/b8',
+  ]);
 });

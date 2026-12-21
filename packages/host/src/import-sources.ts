@@ -846,10 +846,11 @@ function collectProject(
     found.lastActiveAt = activeAt;
 }
 
-/** Orders projects newest-first so picker timestamps stay monotonic; ties fall through to app count, then name. */
+/** Orders projects newest-first in fixed 1-minute buckets for strict weak ordering; ties fall through to app count, then name. */
 function compareProjects(a: FoundProject, b: FoundProject): number {
-  const delta = (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0);
-  if (Math.abs(delta) > ACTIVITY_TIE_MS) return delta;
+  const bucketA = Math.floor((a.lastActiveAt ?? 0) / ACTIVITY_TIE_MS);
+  const bucketB = Math.floor((b.lastActiveAt ?? 0) / ACTIVITY_TIE_MS);
+  if (bucketA !== bucketB) return bucketB - bucketA;
 
   if (a.from.length !== b.from.length) return b.from.length - a.from.length;
 
@@ -872,7 +873,16 @@ export function findSetups(
   const apps = readApps(home, platform);
 
   const haveServers = new Set(existing.servers.map(n => n.toLowerCase()));
-  const haveFolders = new Set(existing.folders.map(f => realFolder(f) ?? f));
+  const haveFolders = new Set<string>();
+
+  for (const folder of existing.folders) {
+    const real = realFolder(folder) ?? folder;
+    haveFolders.add(real);
+
+    if (path.isAbsolute(real)) {
+      haveFolders.add(resolveGitProject(real, realHome).root);
+    }
+  }
 
   const servers = new Map<string, FoundServer>();
   const projects = new Map<string, ScannedProject>();
