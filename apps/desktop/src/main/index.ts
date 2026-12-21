@@ -215,7 +215,14 @@ const updater = new Updater(
     quitting = true;
     // Always let `autoUpdater.quitAndInstall()` exit even if `shutdown()` hits the install timeout.
     quitReady = true;
-    await shutdown();
+
+    try {
+      await shutdown();
+    } finally {
+      // Release host.lock as soon as the host is stopped so the newly installed app can take the data folder
+      // even if Squirrel.Mac takes a moment to terminate this process (e.g. across a bundle rename).
+      dataLock?.release();
+    }
   },
 );
 

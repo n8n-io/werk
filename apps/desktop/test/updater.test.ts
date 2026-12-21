@@ -50,6 +50,7 @@ process.env.LOOP_UPDATE_FIRST_CHECK_MS = '600000';
 const fakeNativeUpdater = new EventEmitter();
 const relaunch = mock.fn();
 const quit = mock.fn();
+const exit = mock.fn();
 let inApplicationsFolder = true;
 
 mock.module('electron', {
@@ -58,7 +59,7 @@ mock.module('electron', {
       getVersion: () => '0.1.35',
       isPackaged: true,
       isInApplicationsFolder: () => inApplicationsFolder,
-      exit: () => {},
+      exit,
       relaunch,
       quit,
     },
@@ -88,6 +89,7 @@ beforeEach(() => {
   fakeUpdater.quitCalls = 0;
   fakeUpdater.onCheck = undefined;
   fakeUpdater.onDownload = undefined;
+  exit.mock.resetCalls();
 });
 
 test('checks again while ready and replaces a staged update when a newer release ships', async () => {
@@ -223,6 +225,39 @@ test('installs the staged update even if beforeInstall rejects', async () => {
 
   assert.equal(fakeUpdater.quitCalls, 1);
   assert.equal(states.at(-1)?.status, 'installing');
+});
+
+test('exits promptly if nativeAutoUpdater errors after updateInstall hides windows on macOS', async t => {
+  if (process.platform !== 'darwin') {
+    t.skip('macOS-only nativeAutoUpdater error exit');
+
+    return;
+  }
+
+  const {Updater} = await load();
+  const updater = new Updater(
+    () => {},
+    async () => {},
+  );
+
+  updater.start();
+
+  fakeUpdater.onCheck = () => {
+    fakeUpdater.emit('update-available', {version: '0.1.41'});
+  };
+
+  fakeUpdater.onDownload = () => {
+    fakeUpdater.emit('update-downloaded', {version: '0.1.41'});
+  };
+
+  await updater.handlers().updateCheck();
+  await updater.handlers().updateInstall();
+
+  assert.equal(exit.mock.calls.length, 0);
+  fakeNativeUpdater.emit('error', new Error('ShipIt failed'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(exit.mock.calls.length, 1);
+  assert.deepEqual(exit.mock.calls[0]?.arguments, [0]);
 });
 
 test('disables updates when launched outside Applications on macOS without a custom feed', async t => {

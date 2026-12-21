@@ -17,6 +17,8 @@ const CHECK_EVERY_MS = 30 * 60 * 1000;
 const FIRST_CHECK_MS = 15_000;
 /** Longest the clean shutdown may hold up an install; past it the update installs anyway. */
 const INSTALL_SHUTDOWN_MS = 8000;
+/** Hard ceiling on macOS for Squirrel.Mac to stage and quit after windows are hidden, so a failed install never lingers. */
+const INSTALL_FORCE_EXIT_BACKSTOP_MS = 60_000;
 /** Where the release list and notes come from: the public repo updates are published to (electron-builder.yml). */
 const RELEASES_URL =
   'https://api.github.com/repos/n8n-io/werk-releases/releases?per_page=10';
@@ -280,11 +282,21 @@ export class Updater {
         // With autoInstallOnAppQuit = false on macOS, Squirrel.Mac only fetches and unpacks the staged zip after
         // quitAndInstall() is called. Wait until nativeAutoUpdater finishes staging ShipIt before arming the
         // force-exit fallback so we don't kill the process mid-extract.
-        const armForceExit = () =>
-          setTimeout(() => app.exit(0), INSTALL_SHUTDOWN_MS).unref();
+        let forceExitArmed = false;
+
+        const armForceExit = (delayMs = INSTALL_SHUTDOWN_MS) => {
+          if (forceExitArmed) return;
+          forceExitArmed = true;
+          setTimeout(() => app.exit(0), delayMs).unref();
+        };
 
         if (process.platform === 'darwin' && nativeAutoUpdater) {
-          nativeAutoUpdater.once('update-downloaded', armForceExit);
+          nativeAutoUpdater.once('update-downloaded', () => armForceExit());
+          nativeAutoUpdater.once('error', () => armForceExit(0));
+          setTimeout(
+            () => armForceExit(0),
+            INSTALL_FORCE_EXIT_BACKSTOP_MS,
+          ).unref();
         } else {
           armForceExit();
         }
