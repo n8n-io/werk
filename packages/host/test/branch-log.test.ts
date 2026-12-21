@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -13,6 +14,26 @@ const git = (cwd: string, ...args: string[]) =>
     cwd,
     encoding: 'utf8',
   }).trim();
+
+// `gh` is asked which pull request the branch has; a fake one answers from the JSON in $GH_FAKE_PR, or says there is none.
+const fakeBin = mkdtempSync(join(tmpdir(), 'loop-fake-gh-'));
+writeFileSync(
+  join(fakeBin, 'gh'),
+  '#!/bin/sh\nif [ -n "$GH_FAKE_PR" ]; then echo "$GH_FAKE_PR"; exit 0; fi\necho "no pull requests found for branch" >&2\nexit 1\n',
+);
+
+chmodSync(join(fakeBin, 'gh'), 0o755);
+process.env.PATH = `${fakeBin}:${process.env.PATH}`;
+
+const prJson = (baseRefName: string) =>
+  JSON.stringify({
+    number: 7,
+    title: 'Fix',
+    url: 'https://github.com/o/r/pull/7',
+    state: 'OPEN',
+    isDraft: false,
+    baseRefName,
+  });
 
 /** A checkout with a bare `origin` remote (so push/pull have somewhere to go), one project, one thread. */
 async function setup() {
@@ -421,6 +442,90 @@ test('pushChanges publishes a branch cut from origin/main under its own name, ne
   assert.equal(git(origin, 'rev-parse', 'main'), main);
   assert.equal(git(origin, 'rev-parse', 'feat'), git(wt, 'rev-parse', 'HEAD'));
   assert.equal(git(wt, 'rev-parse', '--abbrev-ref', '@{u}'), 'origin/feat');
+
+  await host.dispose(0);
+});
+
+/** `main`, a `stacked/base` branch 40 commits ahead of it on origin, and `feature` with 2 commits on top of that. */
+function stackedBranches(app: string) {
+  git(app, 'checkout', '-qb', 'stacked/base');
+
+  for (let i = 0; i < 40; i++) {
+    writeFileSync(join(app, `stacked-${i}.txt`), `${i}\n`);
+    git(app, 'add', '.');
+    git(app, 'commit', '-qm', `stacked ${i}`);
+  }
+
+  git(app, 'push', '-q', 'origin', 'stacked/base');
+  git(app, 'checkout', '-qb', 'feature');
+
+  for (const name of ['one', 'two']) {
+    writeFileSync(join(app, `${name}.txt`), `${name}\n`);
+    git(app, 'add', '.');
+    git(app, 'commit', '-qm', name);
+  }
+}
+
+test('getBranchLog compares with the branch its open pull request targets', async () => {
+  const {host, app, id} = await setup();
+  stackedBranches(app);
+  process.env.GH_FAKE_PR = prJson('stacked/base');
+
+  try {
+    const log = await host.handlers.getBranchLog(id, undefined);
+    assert.equal(log?.base, 'origin/stacked/base');
+    assert.equal(log?.defaultBranch, 'main');
+    assert.equal(log?.ahead, 2);
+    assert.deepEqual(log?.files.map(f => f.path).sort(), [
+      'one.txt',
+      'two.txt',
+    ]);
+  } finally {
+    delete process.env.GH_FAKE_PR;
+  }
+
+  await host.dispose(0);
+});
+
+test('getBranchLog uses the default branch when the pull request targets a branch the checkout lacks', async () => {
+  const {host, app, id} = await setup();
+  stackedBranches(app);
+  process.env.GH_FAKE_PR = prJson('release/9');
+
+  try {
+    const log = await host.handlers.getBranchLog(id, undefined);
+    assert.equal(log?.base, 'origin/main');
+    assert.equal(log?.ahead, 42);
+  } finally {
+    delete process.env.GH_FAKE_PR;
+  }
+
+  await host.dispose(0);
+});
+
+test('getBranchLog prefers an explicit base over the pull request target', async () => {
+  const {host, app, id} = await setup();
+  stackedBranches(app);
+  process.env.GH_FAKE_PR = prJson('stacked/base');
+
+  try {
+    const log = await host.handlers.getBranchLog(id, 'main');
+    assert.equal(log?.base, 'main');
+    assert.equal(log?.ahead, 42);
+  } finally {
+    delete process.env.GH_FAKE_PR;
+  }
+
+  await host.dispose(0);
+});
+
+test('getBranchLog uses the default branch when the branch has no pull request', async () => {
+  const {host, app, id} = await setup();
+  stackedBranches(app);
+
+  const log = await host.handlers.getBranchLog(id, undefined);
+  assert.equal(log?.base, 'origin/main');
+  assert.equal(log?.ahead, 42);
 
   await host.dispose(0);
 });

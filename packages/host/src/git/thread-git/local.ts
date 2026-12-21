@@ -23,7 +23,12 @@ import type {
 
 import {locateFile} from '../../locate-file';
 import {mapLimit} from '../../map-limit';
-import {branchPr, postPullRequestReview, prMatchesCheckout} from '../branch-pr';
+import {
+  branchPr,
+  lookUpBranchPr,
+  postPullRequestReview,
+  prMatchesCheckout,
+} from '../branch-pr';
 import {
   currentBranch,
   defaultBranch as rawDefaultBranch,
@@ -564,9 +569,37 @@ const defaultBranch = (root: string) =>
 /** How many commits the log shows. */
 const LOG_LIMIT = 50;
 
+/** The log never waits longer than this for GitHub: past it, the default branch is the base until the answer is cached. */
+const PR_BASE_WAIT_MS = 1_500;
+
 /**
- * The branch checked out in `root`, against a base, and its latest commits. Without `baseOverride`, the base is the
- * default branch as the remote has it when it can.
+ * The branch an open pull request from the checked-out branch targets, as `gh` last told (asked at most once a minute
+ * per branch, see `lookUpBranchPr`). Undefined when there is none or it can't be told: no `gh`, offline, slow, no PR.
+ */
+async function prBaseName(root: string): Promise<string | undefined> {
+  try {
+    const branch = await currentBranch(root);
+    if (!branch) return undefined;
+
+    const pr = await Promise.race([
+      lookUpBranchPr(root, branch),
+      new Promise<undefined>(done =>
+        setTimeout(done, PR_BASE_WAIT_MS, undefined).unref(),
+      ),
+    ]);
+
+    return pr && (pr.state === 'open' || pr.state === 'draft')
+      ? pr.baseRefName
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The branch checked out in `root`, against a base, and its latest commits. The base is, in order: `baseOverride`, the
+ * branch the checked-out branch's open pull request targets, then the default branch, in each case as the remote has it
+ * when it can.
  */
 async function branchLog(
   root: string,
@@ -574,11 +607,15 @@ async function branchLog(
   /** Put before each file's path, naming the folder when the thread has several. */
   prefix: string,
 ): Promise<BranchLog> {
+  // Not a git ref, so it's not part of the ref stamp below: it is in the cache key instead.
+  const prBase =
+    baseOverride === undefined ? await prBaseName(root) : undefined;
+
   // Everything except `branchLines` depends only on git refs, not working-tree edits. Caching it by ref stamp skips
   // ~11 git spawns whenever a build or edit touches files without moving HEAD or any branch.
   const refPart = await byRefs(
     root,
-    `branchLog:${baseOverride ?? ''}`,
+    `branchLog:${baseOverride ?? ''}:${prBase ?? ''}`,
     async () => {
       const [branch, defaultB] = await Promise.all([
         currentBranch(root),
@@ -591,7 +628,15 @@ async function branchLog(
           ? remote
           : defaultB;
 
-      const base = baseOverride ?? autoBase;
+      const prRemote = prBase && `origin/${prBase}`;
+
+      // A pull request's target that this checkout doesn't have (not fetched yet) falls back to the default branch.
+      const prRef =
+        prRemote && (await localRepos.remoteBranchExists(root, prRemote))
+          ? prRemote
+          : undefined;
+
+      const base = baseOverride ?? prRef ?? autoBase;
       const fork = base ? await mergeBase(root, base) : '';
 
       // Labels only the branch and the base: `%D` would read every ref, and tools add thousands (1.5s on a large repo).
