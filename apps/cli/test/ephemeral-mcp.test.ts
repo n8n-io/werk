@@ -48,10 +48,10 @@ async function fixture(t: TestContext) {
   );
 
   const {createFakeModel} = (await import(modelPath.href)) as {
-    createFakeModel(): Server;
+    createFakeModel(opts?: {models?: string[]}): Server;
   };
 
-  const fake = createFakeModel();
+  const fake = createFakeModel({models: ['vertex/claude-opus-5-5']});
   const requests: string[] = [];
 
   // Capture complete model inputs, not just the fake's truncated last message.

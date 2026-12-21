@@ -78,6 +78,25 @@ test('flags an expect mismatch instead of playing the turn', async () => {
   assert.doesNotMatch(body.choices[0].message.content, /should not be said/);
 });
 
+test('advertises extra models on /models when configured', async () => {
+  const extra = createFakeModel({models: ['vertex/claude-opus-5-5']});
+  await new Promise(r => extra.listen(0, '127.0.0.1', r));
+
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${extra.address().port}/openai/v1/models`,
+    );
+
+    const body = await res.json();
+    const ids = body.data.map(m => m.id);
+    assert.ok(ids.includes('fake-main'));
+    assert.ok(ids.includes('fake-small'));
+    assert.ok(ids.includes('vertex/claude-opus-5-5'));
+  } finally {
+    extra.close();
+  }
+});
+
 test('returns scripted HTTP errors', async () => {
   await load([{error: {status: 500, message: 'fake upstream failure'}}]);
 

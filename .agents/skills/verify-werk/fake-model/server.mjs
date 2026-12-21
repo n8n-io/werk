@@ -45,7 +45,8 @@ export const BACKGROUND_JSON = {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export function createFakeModel({log} = {}) {
+export function createFakeModel({log, models = []} = {}) {
+  const listedModels = [...new Set([MAIN_MODEL, SMALL_MODEL, ...models])];
   let turns = [];
   let cursor = 0;
   let seq = 0;
@@ -401,7 +402,7 @@ export function createFakeModel({log} = {}) {
       if (path.endsWith('/models'))
         return json(res, 200, {
           object: 'list',
-          data: [MAIN_MODEL, SMALL_MODEL].map(id => ({
+          data: listedModels.map(id => ({
             id,
             object: 'model',
             owned_by: 'fake',

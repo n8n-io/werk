@@ -139,10 +139,13 @@ async function loop(
 
 before(async () => {
   const {createFakeModel} = (await import(FAKE_SERVER)) as {
-    createFakeModel: () => Server;
+    createFakeModel: (opts?: {models?: string[]}) => Server;
   };
 
-  fake = createFakeModel();
+  fake = createFakeModel({
+    models: ['vertex/claude-opus-5-5', 'vertex/unlisted-route'],
+  });
+
   await new Promise<void>(resolve => fake.listen(0, '127.0.0.1', resolve));
   const address = fake.address();
   assert.ok(address && typeof address !== 'string');

@@ -98,7 +98,7 @@ async function trial({
   const cwd = suite === 'cold' ? checkout : join(root, 'work');
   const session = join(root, 'run.loopthread');
   const usage = join(root, 'usage.jsonl');
-  const server = createFakeModel();
+  const server = createFakeModel({models: ['vertex/claude-opus-5-5']});
 
   try {
     if (suite === 'micro') {
@@ -252,6 +252,7 @@ async function trial({
     assert.ok(first && result);
     assert.partialDeepStrictEqual(result.event, {
       status: 'completed',
+      model: 'bifrost/vertex/claude-opus-5-5',
       text: answer,
       usage: {calls, inputTokens: calls * 100, outputTokens: calls * 20},
     });
