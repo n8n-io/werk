@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -6,6 +7,7 @@ import test from 'node:test';
 
 import type {MemoryScope} from '@n8n-werk/protocol';
 
+import {migrate} from '../../src/data/pg/migrations';
 import {openStorage} from '../../src/data/pg/open-storage';
 import {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
 import type {Sql} from '../../src/data/pg/sql';
@@ -267,6 +269,142 @@ test('PgThreadLog saves, queries and searches a thread whose tool output has NUL
       hits.map(h => h.threadId),
       ['t-nul'],
     );
+
+    await storage.close();
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('migrate() scrubs legacy \\u0000 escapes before building thread_events partial indexes without corrupting literal \\\\u0000', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-pg-nul-migrate-'));
+
+  try {
+    const {storage} = await openStorage(dir, true);
+    const pg = storage as unknown as {sql: Sql; accountId: string};
+
+    // Simulate a pre-0.1.92 database at migration 14: remove migrations 15..17 and their partial indexes.
+    await pg.sql.exec(`
+      drop index if exists thread_events_turn_finished_idx;
+      drop index if exists thread_events_turn_started_idx;
+      delete from schema_migrations where id >= 15;
+    `);
+
+    await pg.sql.query(
+      `insert into records (account_id, kind, id, rev, pos, data)
+       values ($1, 'threads', 't-legacy', 1, 1, $2::json)`,
+      [pg.accountId, JSON.stringify({id: 't-legacy', visibility: 'org'})],
+    );
+
+    await pg.sql.query(
+      `insert into thread_logs (account_id, thread_id, version, journal_version, size, event_count, event_count_version)
+       values ($1, 't-legacy', 1, 1, 100, 5, 1)`,
+      [pg.accountId],
+    );
+
+    // Insert raw JSON rows containing legacy \u0000 escapes (in values and object keys) plus a literal \\u0000 string.
+    const rawEvents = [
+      '{"type":"turn.started","seq":1}',
+      '{"type":"tool.finished","seq":2,"output":"a\\u0000b"}',
+      '{"type":"tool.finished","seq":3,"note":"literal \\\\u0000 stays intact"}',
+      '{"type":"tool.finished","seq":4,"bad\\u0000key":"v"}',
+      '{"type":"turn.finished","seq":5}',
+    ];
+
+    for (let idx = 0; idx < rawEvents.length; idx++) {
+      const raw = rawEvents[idx]!;
+      const hash = createHash('sha1').update(raw).digest('base64');
+      await pg.sql.query(
+        `insert into thread_events (account_id, thread_id, idx, seq, hash, body)
+         values ($1, 't-legacy', $2, $3, $4, $5::json)`,
+        [pg.accountId, idx, idx + 1, hash, raw],
+      );
+    }
+
+    const rawMsg = '{"role":"tool","content":"msg\\u0000body"}';
+    await pg.sql.query(
+      `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text)
+       values ($1, 't-legacy', 0, $2, $3::json, 'msg body')`,
+      [
+        pg.accountId,
+        createHash('sha1').update(rawMsg).digest('base64'),
+        rawMsg,
+      ],
+    );
+
+    await pg.sql.query(
+      `insert into thread_journal (account_id, thread_id, body)
+       values ($1, 't-legacy', $2::json)`,
+      [pg.accountId, '{"type":"tool.output","chunk":"j\\u0000k"}'],
+    );
+
+    // Re-running migrate() must scrub \u0000 before creating migrations 15 & 16 partial indexes.
+    const ran = await migrate(pg.sql);
+    assert.deepEqual(ran, [15, 16, 17]);
+
+    const events = await pg.sql.query<{
+      idx: number;
+      hash: string;
+      body: string;
+    }>(
+      `select idx, hash, body::text as body
+       from thread_events
+       where account_id = $1 and thread_id = 't-legacy'
+       order by idx`,
+      [pg.accountId],
+    );
+
+    assert.deepEqual(JSON.parse(events[1]!.body), {
+      type: 'tool.finished',
+      seq: 2,
+      output: 'a\uFFFDb',
+    });
+
+    assert.equal(
+      events[1]!.hash,
+      createHash('sha1').update(events[1]!.body).digest('base64'),
+    );
+
+    // Literal \u0000 text (escaped backslash + u0000) must not be altered or corrupted.
+    assert.equal(events[2]!.body, rawEvents[2]);
+    assert.deepEqual(JSON.parse(events[2]!.body), {
+      type: 'tool.finished',
+      seq: 3,
+      note: 'literal \\u0000 stays intact',
+    });
+
+    // NUL in an object key is scrubbed too.
+    assert.deepEqual(JSON.parse(events[3]!.body), {
+      type: 'tool.finished',
+      seq: 4,
+      'bad\uFFFDkey': 'v',
+    });
+
+    // thread_messages and thread_journal were scrubbed too, so memory_api views succeed.
+    const {rows: memRows} = await runMemorySql(
+      {sql: pg.sql, accountId: pg.accountId, visibilities: ['org']},
+      "select role from events where container_id = 't-legacy'",
+    );
+
+    assert.deepEqual(
+      memRows.map(r => r.role),
+      ['tool'],
+    );
+
+    const journalRows = await pg.sql.query<{body: string}>(
+      `select body::text as body from thread_journal where account_id = $1 and thread_id = 't-legacy'`,
+      [pg.accountId],
+    );
+
+    assert.deepEqual(JSON.parse(journalRows[0]!.body), {
+      type: 'tool.output',
+      chunk: 'j\uFFFDk',
+    });
+
+    // Tail read exercises the partial indexes over (body->>'type').
+    const tail = await storage.threadLog.readEventTail!('t-legacy', 2);
+    assert.equal(tail.events.length, 5);
+    assert.equal(tail.omittedFinishedTurns, 0);
 
     await storage.close();
   } finally {

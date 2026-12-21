@@ -1,4 +1,72 @@
+import {createHash} from 'node:crypto';
+
+import {scrubNulJson} from './pg-helpers';
 import type {Sql} from './sql';
+
+interface Migration {
+  id: number;
+  name: string;
+  sql?: string;
+  before?: (tx: Sql) => Promise<void>;
+}
+
+const NUL_BODY_TABLES = [
+  {name: 'thread_events', hasHash: true},
+  {name: 'thread_messages', hasHash: true},
+  {name: 'thread_journal', hasHash: false},
+] as const;
+
+/**
+ * Scrubs legacy `\u0000` escapes from JSON `body` columns before Postgres evaluates `body->>'...'`
+ * (e.g. partial index builds or `memory_api` views). Runs inside the caller's migration transaction so
+ * temporarily relaxing FORCE RLS is invisible to other sessions and rolls back automatically on error.
+ */
+async function scrubNulBodies(
+  tx: Sql,
+  tables: readonly {name: string; hasHash: boolean}[],
+): Promise<void> {
+  for (const {name} of tables) {
+    await tx.exec(`alter table ${name} no force row level security`);
+  }
+
+  for (const {name, hasHash} of tables) {
+    const rows = await tx.query<{
+      account_id: string;
+      thread_id: string;
+      idx: string | number;
+      body: string;
+    }>(
+      `select account_id, thread_id, idx, body::text as body
+       from ${name}
+       where strpos(body::text, $1) > 0`,
+      ['\\u0000'],
+    );
+
+    for (const row of rows) {
+      const cleaned = scrubNulJson(row.body);
+      if (cleaned === row.body) continue;
+
+      if (hasHash) {
+        const hash = createHash('sha1').update(cleaned).digest('base64');
+        await tx.query(
+          `update ${name} set body = $1::json, hash = $2
+           where account_id = $3 and thread_id = $4 and idx = $5`,
+          [cleaned, hash, row.account_id, row.thread_id, row.idx],
+        );
+      } else {
+        await tx.query(
+          `update ${name} set body = $1::json
+           where account_id = $2 and thread_id = $3 and idx = $4`,
+          [cleaned, row.account_id, row.thread_id, row.idx],
+        );
+      }
+    }
+  }
+
+  for (const {name} of tables) {
+    await tx.exec(`alter table ${name} force row level security`);
+  }
+}
 
 /**
  * The schema, as numbered plain-SQL steps run once each, in order, each in its own transaction. They're written for
@@ -8,7 +76,7 @@ import type {Sql} from './sql';
  *
  * JSON is kept as `json`, not `jsonb`, so what's read back is exactly what was written, key order included.
  */
-const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
+const MIGRATIONS: readonly Migration[] = [
   {
     id: 1,
     name: 'storage',
@@ -1817,6 +1885,7 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
   {
     id: 15,
     name: 'thread_events_turn_finished_idx',
+    before: tx => scrubNulBodies(tx, [{name: 'thread_events', hasHash: true}]),
     sql: `
       -- Partial index over turn.finished events so tail-only thread opens and earlier-event paging can count
       -- omittedFinishedTurns in O(turns) via Index-Only Scan instead of scanning all 200k+ thread_events rows.
@@ -1835,6 +1904,11 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         on thread_events (account_id, thread_id, idx)
         where ((body->>'type') = 'turn.started');
     `,
+  },
+  {
+    id: 17,
+    name: 'scrub_nul_in_thread_bodies',
+    before: tx => scrubNulBodies(tx, NUL_BODY_TABLES),
   },
 ];
 
@@ -1856,7 +1930,8 @@ export async function migrate(sql: Sql): Promise<number[]> {
     if (done.has(m.id)) continue;
 
     await sql.transaction(async tx => {
-      await tx.exec(m.sql);
+      if (m.before) await m.before(tx);
+      if (m.sql) await tx.exec(m.sql);
       await tx.query(
         'insert into schema_migrations (id, name) values ($1, $2)',
         [m.id, m.name],

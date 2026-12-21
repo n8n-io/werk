@@ -17,6 +17,7 @@ import {
 import type {History, ThreadData} from '../../stores/workspace/types';
 import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
 import {
+  bodyJson,
   LOCAL_ACCOUNT_ID,
   pgIntArray,
   pgTextArray,
@@ -90,20 +91,6 @@ interface WrittenState {
   lastCompactedEvent: CoreEvent | undefined;
   openToolOutputCallIds: Set<string>;
   finishedToolCallIds: Set<string>;
-}
-
-/**
- * A row's body as JSON, with NUL in its strings saved as U+FFFD. Tool output can have NUL (e.g. `git ls-files -z`),
- * and Postgres can't read any field out of a `json` value holding `\u0000`: the `memory_api` views read each
- * message's role, and one such row would fail every query over them.
- */
-function bodyJson(value: unknown): string {
-  const json = JSON.stringify(value);
-  if (!json.includes('\\u0000')) return json;
-
-  return JSON.stringify(value, (_key, v: unknown) =>
-    typeof v === 'string' ? v.replaceAll('\0', '�') : v,
-  );
 }
 
 const rowsOf = (items: readonly unknown[]): Row[] =>
