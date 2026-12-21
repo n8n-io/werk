@@ -368,3 +368,48 @@ test('updateSettings tracks voice_mode_toggled (enable/disable) and voice_model_
 
   await settings.flush();
 });
+
+test('addCredential skips the background live inference probe in ephemeral hosts', async () => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-ephemeral-cred-'));
+  dirs.push(dir);
+  const env = {...testEnv(dir), ephemeral: true};
+  const settings = await SettingsStore.open(env);
+  const fetchMock = mock.method(globalThis, 'fetch', () => {
+    throw new Error('Unexpected network probe during ephemeral addCredential');
+  });
+
+  try {
+    const ctx = {
+      settings,
+      catalog,
+      env,
+      threads: {invalidateAll: mock.fn()},
+      broadcastSettings: mock.fn(),
+      broadcastSession: mock.fn(),
+      telemetry: {track: mock.fn()},
+    } as unknown as AppContext;
+
+    const handler = settingsHandlers(ctx);
+    const view = await handler.addCredential({
+      name: 'werk --base-url http://127.0.0.1:9999/v1',
+      providerId: 'openai',
+      baseURL: 'http://127.0.0.1:9999/v1',
+      apiKey: 'none',
+    });
+
+    const added = view.credentials.find(
+      c => c.name === 'werk --base-url http://127.0.0.1:9999/v1',
+    );
+
+    assert.ok(added);
+    assert.equal(added.status, 'untested');
+    assert.equal(fetchMock.mock.callCount(), 0);
+  } finally {
+    fetchMock.mock.restore();
+    await settings.flush();
+  }
+});
