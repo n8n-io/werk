@@ -1,10 +1,4 @@
-import {
-  BugIcon,
-  LifeBuoyIcon,
-  LightbulbIcon,
-  MicIcon,
-  PanelBottomIcon,
-} from 'lucide-react';
+import {BugIcon, MicIcon, PanelBottomIcon} from 'lucide-react';
 import {
   type ComponentProps,
   createContext,
@@ -20,15 +14,6 @@ import {
   SidebarIcon,
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import {
   Tooltip,
   TooltipContent,
@@ -85,7 +70,6 @@ export function WindowBar({
   panelNeed,
   voiceActive,
   onToggleVoice,
-  onReportProblem,
   children,
 }: {
   sidebarOpen: boolean;
@@ -99,8 +83,6 @@ export function WindowBar({
   voiceActive?: boolean;
   /** Toggles realtime voice control. */
   onToggleVoice?: () => void;
-  /** Exports a diagnostic bundle for the open thread, when available. */
-  onReportProblem?: () => void;
   /**
    * The dot of the most urgent other thread needing you (waiting, interrupted, or finished and unread), and how many
    * do. With the panel closed its toggle wears the dot, so the Threads tab's signal isn't hidden with it.
@@ -159,7 +141,7 @@ export function WindowBar({
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
       <div className="flex h-full shrink-0 items-center gap-0.5">
         <ModStatusPills slot="windowbar" className="mr-1" />
-        <FeedbackMenuButton onReportProblem={onReportProblem} />
+        <FeedbackButton />
         {onToggleVoice ? (
           <Tooltip>
             <TooltipTrigger
@@ -248,60 +230,28 @@ export function WindowBar({
   );
 }
 
-/** Opens a compact menu to report a bug, suggest an idea, or export diagnostics for the open thread. */
-function FeedbackMenuButton({onReportProblem}: {onReportProblem?: () => void}) {
+/** Opens the Send feedback modal directly to report a bug or suggest an idea. */
+function FeedbackButton() {
   return (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Report a bug or send feedback"
-                  className="mr-1 h-7 gap-1.5 rounded-md border border-hairline bg-surface/90 px-2.5 text-xs font-medium text-ink shadow-2xs hover:border-line hover:bg-surface-hover"
-                >
-                  <BugIcon size={13} className="shrink-0 text-cta" />
-                  <span>Feedback</span>
-                </Button>
-              }
-            />
-          }
-        />
-        <TooltipContent side="bottom" align="end">
-          Report a bug or suggest an idea
-        </TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent
-        side="bottom"
-        align="end"
-        sideOffset={6}
-        className="w-52"
-      >
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Feedback</DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => openFeedback('bug')}>
-            <BugIcon size={13} />
-            Report a bug
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => openFeedback('idea')}>
-            <LightbulbIcon size={13} />
-            Suggest an idea
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        {onReportProblem && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onReportProblem}>
-              <LifeBuoyIcon size={13} />
-              Export problem report…
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => openFeedback('bug')}
+            aria-label="Send feedback"
+            className="mr-1 h-7 gap-1.5 rounded-md border border-hairline bg-surface/90 px-2.5 text-xs font-medium text-ink shadow-2xs hover:border-line hover:bg-surface-hover"
+          >
+            <BugIcon size={13} className="shrink-0 text-cta" />
+            <span>Feedback</span>
+          </Button>
+        }
+      />
+      <TooltipContent side="bottom" align="end">
+        Send feedback
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

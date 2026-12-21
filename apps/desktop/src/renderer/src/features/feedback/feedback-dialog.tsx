@@ -10,6 +10,7 @@ import {
   ExternalLinkIcon,
   LifeBuoyIcon,
   LightbulbIcon,
+  SendIcon,
 } from 'lucide-react';
 import {useRef, useState} from 'react';
 
@@ -24,7 +25,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -38,36 +38,21 @@ interface CategoryMeta {
   id: FeedbackCategory;
   label: string;
   icon: typeof BugIcon;
-  title: string;
-  description: string;
-  prompt: string;
   placeholder: string;
-  submitLabel: string;
 }
 
 const CATEGORY_META: Record<FeedbackCategory, CategoryMeta> = {
   bug: {
     id: 'bug',
-    label: 'Report a bug',
+    label: 'Bug',
     icon: BugIcon,
-    title: 'Report a bug',
-    description:
-      'Tell us what went wrong. Your app version and platform are included automatically—never prompts, code, or secrets.',
-    prompt: 'What went wrong?',
-    placeholder:
-      'Describe what happened, what you expected, and how to reproduce it…',
-    submitLabel: 'Send bug report',
+    placeholder: 'What were you trying to do? What happened instead?',
   },
   idea: {
     id: 'idea',
-    label: 'Suggest an idea',
+    label: 'Idea',
     icon: LightbulbIcon,
-    title: 'Suggest an idea',
-    description:
-      'Share a feature request or workflow improvement. Your app version and platform are included automatically.',
-    prompt: 'What would you like to see?',
-    placeholder: 'Describe your idea and how it would help your workflow…',
-    submitLabel: 'Send idea',
+    placeholder: 'What would you like to see? How would it help your workflow?',
   },
 };
 
@@ -229,14 +214,13 @@ function FeedbackForm({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{meta.title}</DialogTitle>
-          <DialogDescription>{meta.description}</DialogDescription>
+          <DialogTitle>Send feedback</DialogTitle>
         </DialogHeader>
 
         <div
           role="tablist"
           aria-label="Feedback type"
-          className="grid grid-cols-2 gap-1 rounded-(--radius-control) border border-hairline-soft bg-floor p-1"
+          className="flex flex-wrap items-center gap-2"
         >
           {CATEGORIES.map(item => {
             const selected = item.id === category;
@@ -250,59 +234,62 @@ function FeedbackForm({
                 aria-selected={selected}
                 onClick={() => updateCategory(item.id)}
                 className={cn(
-                  'flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] type-small font-medium transition-[background-color,color,box-shadow] duration-(--duration-fast)',
+                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 type-small font-medium transition-[background-color,border-color,color] duration-(--duration-fast)',
                   selected
-                    ? 'bg-surface text-ink shadow-(--shadow-card-edge)'
-                    : 'text-muted-ink hover:text-ink',
+                    ? 'border-cta/40 bg-cta/10 text-cta'
+                    : 'border-hairline bg-surface text-muted-ink hover:border-line hover:text-ink',
                 )}
               >
-                <Icon size={13} />
+                <Icon size={14} />
                 {item.label}
               </button>
             );
           })}
         </div>
 
-        <div className="grid gap-1.5">
-          <Label
-            htmlFor="feedback-message"
-            className="type-caption font-medium text-muted-ink"
-          >
-            {meta.prompt}
-          </Label>
-          <Textarea
-            id="feedback-message"
-            rows={5}
-            autoFocus
-            maxLength={MAX_FEEDBACK_CHARS}
-            placeholder={meta.placeholder}
-            value={text}
-            onChange={e => updateText(e.target.value)}
-            onKeyDown={e => {
-              if (isShortcut('submit-field', e)) {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-          />
-        </div>
+        <Textarea
+          id="feedback-message"
+          aria-label="Feedback message"
+          rows={5}
+          autoFocus
+          maxLength={MAX_FEEDBACK_CHARS}
+          placeholder={meta.placeholder}
+          value={text}
+          onChange={e => updateText(e.target.value)}
+          onKeyDown={e => {
+            if (isShortcut('submit-field', e)) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+        />
 
         {category === 'bug' && onReportProblem && (
-          <div className="flex items-center justify-between gap-2 rounded-(--radius-control) border border-hairline-soft bg-surface-card px-2.5 py-2 type-caption text-muted-ink">
-            <span>Need to share full thread logs instead?</span>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-hairline-soft bg-surface-card px-3 py-2.5 type-caption text-muted-ink">
+            <div>
+              <div className="font-medium text-ink">
+                Need to share thread diagnostics?
+              </div>
+              <div>Data is anonymized before exporting.</div>
+            </div>
             <button
               type="button"
               onClick={() => {
                 closeFeedback();
                 onReportProblem();
               }}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-ink hover:underline"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-hairline bg-surface px-2.5 py-1 type-caption font-medium text-ink transition-colors hover:bg-floor-hover"
             >
               <LifeBuoyIcon size={12} />
-              Export problem report…
+              Export report…
             </button>
           </div>
         )}
+
+        <div className="rounded-lg border border-hairline-soft bg-attention-soft/45 px-3 py-2 type-caption text-muted-ink">
+          Sends your feedback along with app version and platform to n8n. Never
+          prompts, code, or secrets.
+        </div>
 
         {error && (
           <Alert variant="destructive">
@@ -317,12 +304,14 @@ function FeedbackForm({
             ['esc', 'Cancel'],
           ]}
         >
-          <Button variant="ghost" size="sm" onClick={() => closeFeedback()}>
-            Cancel
-          </Button>
-          <Button type="submit" size="sm" disabled={!trimmed || submitting}>
-            {submitting && <SpinnerIcon size={13} />}
-            {meta.submitLabel}
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!trimmed || submitting}
+            className="rounded-full bg-cta px-4 text-cta-ink hover:bg-cta/90 hover:text-cta-ink"
+          >
+            {submitting ? <SpinnerIcon size={13} /> : <SendIcon size={13} />}
+            Send feedback
           </Button>
         </DialogFooter>
       </form>

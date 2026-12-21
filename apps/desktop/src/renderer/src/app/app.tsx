@@ -5904,11 +5904,6 @@ export function App() {
                   panelDock={panelDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
-                  onReportProblem={
-                    thread && canExport()
-                      ? () => openExport(thread.id)
-                      : undefined
-                  }
                   onTogglePanel={
                     panelAllowed
                       ? () => setPanelOpen(open => !open)
