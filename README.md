@@ -76,7 +76,9 @@ It's very easy to get started with n8n Werk:
 
 ## Feedback and contributing
 
-Try it and tell us what you think. Open an issue for bugs, ideas and anything that gets in your way.
+Try it and tell us what you think. Join us on [Discord](https://discord.com/channels/832547762716278804/1562811265355743234) to share feedback, ask questions and talk with the team, or scan the code to join from your phone. Open an issue for bugs, ideas and anything that gets in your way.
+
+<a href="https://discord.com/channels/832547762716278804/1562811265355743234"><img width="180" height="180" alt="QR code to join the n8n Werk Discord" src="docs/assets/discord-qr.png" /></a>
 
 ## License
 
