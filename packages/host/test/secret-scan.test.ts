@@ -83,6 +83,9 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     ],
     ['DB_PASSWORD=$2b$10$abcdefghijklmnop', 'DB_PASSWORD=[REDACTED]'],
     ['DB_PASSWORD=$uperSecret!123', 'DB_PASSWORD=[REDACTED]'],
+    ['password="$ecret horse battery"', 'password="[REDACTED]"'],
+    ['DB_PASSWORD=$uperSecret,123456', 'DB_PASSWORD=[REDACTED]'],
+    ["password='$uperSecret;123456'", "password='[REDACTED]'"],
     [
       'AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY,token=supersecret12345',
       'AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY,token=[REDACTED]',
