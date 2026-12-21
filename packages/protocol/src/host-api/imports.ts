@@ -3,8 +3,13 @@ import {z} from 'zod';
 /** The other coding agents n8n Werk can bring a setup over from. */
 export const ImportAppId = z.enum([
   'claude-code',
+  'claude-desktop',
   'codex',
   'cursor',
+  'vscode',
+  'windsurf',
+  'kiro',
+  'gemini-cli',
   'opencode',
 ]);
 export type ImportAppId = z.infer<typeof ImportAppId>;

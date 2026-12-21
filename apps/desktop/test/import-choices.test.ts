@@ -5,6 +5,7 @@ import type {ImportScan} from '@n8n-werk/protocol/host-api/imports';
 
 import {
   allChosen,
+  appBreakdown,
   appsWithItems,
   chosenItems,
   defaultSkippedProjects,
@@ -208,4 +209,16 @@ test('formatRelativeActivity formats timestamps into short labels', () => {
   assert.equal(formatRelativeActivity(now - 5 * day, now), '5d ago');
   assert.equal(formatRelativeActivity(now - 65 * day, now), '2mo ago');
   assert.equal(formatRelativeActivity(now - 400 * day, now), '1y ago');
+});
+
+test('appBreakdown summarizes new items per app and falls back when all are already added', () => {
+  assert.equal(appBreakdown(scan, 'claude-code'), '1 connection · 1 workspace');
+  assert.equal(appBreakdown(scan, 'cursor'), '3 connections · 1 skill');
+
+  const alreadyAdded: ImportScan = {
+    ...scan,
+    connections: [{id: 'hex', name: 'hex', from: ['opencode'], existing: true}],
+  };
+
+  assert.equal(appBreakdown(alreadyAdded, 'opencode'), 'Already in n8n Werk');
 });

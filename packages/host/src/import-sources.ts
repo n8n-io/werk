@@ -176,7 +176,7 @@ function toConfig(
       command: text(entry.command),
       args: list(entry.args),
       env: strings(entry.env),
-      url: text(entry.url),
+      url: text(entry.url) ?? text(entry.serverUrl) ?? text(entry.httpUrl),
       headers: strings(entry.headers),
       disabled: entry.disabled === true ? true : undefined,
     };
@@ -277,8 +277,8 @@ export function liftSecrets(
   };
 }
 
-/** The folders a `file://` workspace was opened on, from Cursor's (VS Code's) per-workspace records. */
-function cursorWorkspaces(storage: string): string[] {
+/** The folders a `file://` workspace was opened on, from a VS Code-style `workspaceStorage` folder. */
+function vscodeWorkspaces(storage: string): string[] {
   let entries: string[];
 
   try {
@@ -303,14 +303,62 @@ function cursorWorkspaces(storage: string): string[] {
   });
 }
 
-/** Where Cursor keeps its user data, as VS Code does on each platform. */
-function cursorUserData(home: string, platform: NodeJS.Platform): string {
+/** Where an Electron/VS Code-style desktop app keeps its user data on each platform. */
+function appUserData(
+  home: string,
+  platform: NodeJS.Platform,
+  product: string,
+): string {
   if (platform === 'darwin')
-    return path.join(home, 'Library', 'Application Support', 'Cursor');
+    return path.join(home, 'Library', 'Application Support', product);
   if (platform === 'win32')
-    return path.join(home, 'AppData', 'Roaming', 'Cursor');
+    return path.join(home, 'AppData', 'Roaming', product);
 
-  return path.join(home, '.config', 'Cursor');
+  return path.join(home, '.config', product);
+}
+
+/** Merges MCP server maps from VS Code's user config, `~/.vscode/mcp.json`, Cline, and Roo Code. */
+function readVscodeServers(home: string, vscodeData: string): Json {
+  const sources: Array<[string, 'servers' | 'mcpServers']> = [
+    [path.join(vscodeData, 'User', 'mcp.json'), 'servers'],
+    [path.join(home, '.vscode', 'mcp.json'), 'servers'],
+    [path.join(home, '.vscode', 'mcp.json'), 'mcpServers'],
+    [
+      path.join(
+        vscodeData,
+        'User',
+        'globalStorage',
+        'saoudrizwan.claude-dev',
+        'settings',
+        'cline_mcp_settings.json',
+      ),
+      'mcpServers',
+    ],
+    [
+      path.join(
+        vscodeData,
+        'User',
+        'globalStorage',
+        'rooveterinaryinc.roo-cline',
+        'settings',
+        'mcp_settings.json',
+      ),
+      'mcpServers',
+    ],
+  ];
+
+  const merged: Json = {};
+
+  for (const [file, key] of sources) {
+    const map = readObject(file, parseJsonc)?.[key];
+    if (!isObject(map)) continue;
+
+    for (const [name, entry] of Object.entries(map)) {
+      if (!Object.hasOwn(merged, name)) merged[name] = entry;
+    }
+  }
+
+  return merged;
 }
 
 interface SqliteModule {
@@ -406,10 +454,106 @@ function opencodeProjects(dataDir: string): string[] {
 
 const APP_NAMES: Record<ImportAppId, string> = {
   'claude-code': 'Claude Code',
+  'claude-desktop': 'Claude Desktop',
   codex: 'Codex',
   cursor: 'Cursor',
+  vscode: 'VS Code',
+  windsurf: 'Windsurf',
+  kiro: 'Kiro',
+  'gemini-cli': 'Gemini CLI',
   opencode: 'opencode',
 };
+
+function readStandardServers(file: string): Json {
+  const servers = readObject(file)?.mcpServers;
+
+  return isObject(servers) ? servers : {};
+}
+
+function readVscodeFork(
+  home: string,
+  platform: NodeJS.Platform,
+  opts: {
+    id: ImportAppId;
+    product: string;
+    configDir: string;
+    mcpFile: string;
+    requireConfigDir?: boolean;
+  },
+): [ImportAppId, AppSetup] | undefined {
+  const userData = appUserData(home, platform, opts.product);
+  const installed = opts.requireConfigDir
+    ? exists(opts.configDir)
+    : exists(opts.configDir) || exists(userData);
+
+  if (!installed) return undefined;
+
+  return [
+    opts.id,
+    {
+      servers: readStandardServers(opts.mcpFile),
+      dialect: 'standard',
+      projects: vscodeWorkspaces(
+        path.join(userData, 'User', 'workspaceStorage'),
+      ),
+      skillDirs: [path.join(opts.configDir, 'skills')],
+    },
+  ];
+}
+
+function readEditorApps(
+  home: string,
+  platform: NodeJS.Platform,
+): [ImportAppId, AppSetup][] {
+  const at = (...parts: string[]) => path.join(home, ...parts);
+  const apps: [ImportAppId, AppSetup][] = [];
+
+  const cursor = readVscodeFork(home, platform, {
+    id: 'cursor',
+    product: 'Cursor',
+    configDir: at('.cursor'),
+    mcpFile: at('.cursor', 'mcp.json'),
+    requireConfigDir: true,
+  });
+
+  if (cursor) apps.push(cursor);
+
+  const vscodeData = appUserData(home, platform, 'Code');
+
+  if (exists(vscodeData) || exists(at('.vscode'))) {
+    apps.push([
+      'vscode',
+      {
+        servers: readVscodeServers(home, vscodeData),
+        dialect: 'standard',
+        projects: vscodeWorkspaces(
+          path.join(vscodeData, 'User', 'workspaceStorage'),
+        ),
+        skillDirs: [at('.vscode', 'skills')],
+      },
+    ]);
+  }
+
+  const windsurf = readVscodeFork(home, platform, {
+    id: 'windsurf',
+    product: 'Windsurf',
+    configDir: at('.codeium', 'windsurf'),
+    mcpFile: at('.codeium', 'windsurf', 'mcp_config.json'),
+  });
+
+  if (windsurf) apps.push(windsurf);
+
+  const kiro = readVscodeFork(home, platform, {
+    id: 'kiro',
+    product: 'Kiro',
+    configDir: at('.kiro'),
+    mcpFile: at('.kiro', 'settings', 'mcp.json'),
+  });
+
+  if (kiro) apps.push(kiro);
+
+  return apps;
+}
 
 /** Each agent's setup when it is installed, in the order shown. */
 function readApps(
@@ -435,6 +579,24 @@ function readApps(
       },
     ]);
 
+  // Claude Desktop: official user-wide MCP server config.
+  const claudeDesktopConfig = path.join(
+    appUserData(home, platform, 'Claude'),
+    'claude_desktop_config.json',
+  );
+
+  if (exists(claudeDesktopConfig)) {
+    apps.push([
+      'claude-desktop',
+      {
+        servers: readStandardServers(claudeDesktopConfig),
+        dialect: 'standard',
+        projects: [],
+        skillDirs: [],
+      },
+    ]);
+  }
+
   // Codex, CLI and desktop app alike.
   if (exists(at('.codex'))) {
     const config = readObject(at('.codex', 'config.toml'), parseToml);
@@ -452,18 +614,19 @@ function readApps(
     ]);
   }
 
-  if (exists(at('.cursor'))) {
-    const config = readObject(at('.cursor', 'mcp.json'));
+  apps.push(...readEditorApps(home, platform));
 
+  const geminiSettings = at('.gemini', 'settings.json');
+  const geminiSkills = at('.gemini', 'skills');
+
+  if (exists(geminiSettings) || exists(geminiSkills)) {
     apps.push([
-      'cursor',
+      'gemini-cli',
       {
-        servers: isObject(config?.mcpServers) ? config.mcpServers : {},
+        servers: readStandardServers(geminiSettings),
         dialect: 'standard',
-        projects: cursorWorkspaces(
-          path.join(cursorUserData(home, platform), 'User', 'workspaceStorage'),
-        ),
-        skillDirs: [at('.cursor', 'skills')],
+        projects: [],
+        skillDirs: [geminiSkills],
       },
     ]);
   }

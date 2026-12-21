@@ -140,6 +140,18 @@ const counted = (n: number, kind: ImportKind) => {
   return `${n} ${n === 1 ? one : many}`;
 };
 
+/** Short per-app breakdown of new items ("2 connections · 4 workspaces · 1 skill"), or "Already in n8n Werk". */
+export function appBreakdown(scan: ImportScan, id: ImportAppId): string {
+  const parts = IMPORT_KINDS.map(k => ({
+    kind: k.id,
+    count: scan[k.id].filter(i => !i.existing && i.from.includes(id)).length,
+  }))
+    .filter(p => p.count > 0)
+    .map(p => counted(p.count, p.kind));
+
+  return parts.length > 0 ? parts.join(' · ') : 'Already in n8n Werk';
+}
+
 /** "13 connections", or "8 of 13 connections" when some are left out. */
 export function kindTitle(
   kind: ImportKind,

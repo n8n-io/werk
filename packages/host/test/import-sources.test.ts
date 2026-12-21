@@ -533,3 +533,164 @@ test('findSetups collapses linked worktrees and repo subdirectories into their m
     ],
   );
 });
+
+test('findSetups reads VS Code, Claude Desktop, Windsurf, Kiro, and Gemini CLI', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-import-ades-')));
+  dirs.push(home);
+
+  const write = (file: string, content: string) => {
+    const full = join(home, file);
+    mkdirSync(dirname(full), {recursive: true});
+    writeFileSync(full, content);
+  };
+
+  const folder = (...parts: string[]) => {
+    const dir = join(home, ...parts);
+    mkdirSync(dir, {recursive: true});
+
+    return dir;
+  };
+
+  const vsRepo = folder('code', 'vs-app');
+  const windsurfRepo = folder('code', 'ws-app');
+  const kiroRepo = folder('code', 'kiro-app');
+
+  // Claude Desktop: standard mcpServers JSON.
+  write(
+    'Library/Application Support/Claude/claude_desktop_config.json',
+    JSON.stringify({
+      mcpServers: {
+        filesystem: {
+          command: 'npx',
+          args: ['-y', '@modelcontextprotocol/server-filesystem'],
+        },
+      },
+    }),
+  );
+
+  // VS Code: User/mcp.json (servers key, JSONC) + Cline + Roo Code + workspaceStorage.
+  write(
+    'Library/Application Support/Code/User/mcp.json',
+    `{
+      // VS Code user MCP config
+      "servers": {
+        "github": {"type": "http", "url": "https://api.githubcopilot.com/mcp/"}
+      }
+    }`,
+  );
+
+  write(
+    'Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json',
+    JSON.stringify({
+      mcpServers: {
+        clineTool: {command: 'npx', args: ['cline-mcp']},
+      },
+    }),
+  );
+
+  write(
+    'Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json',
+    JSON.stringify({
+      mcpServers: {
+        rooTool: {command: 'npx', args: ['roo-mcp']},
+      },
+    }),
+  );
+
+  write(
+    'Library/Application Support/Code/User/workspaceStorage/hash1/workspace.json',
+    JSON.stringify({folder: pathToFileURL(vsRepo).href}),
+  );
+
+  // Windsurf: mcp_config.json with serverUrl + workspaceStorage + skills.
+  write(
+    '.codeium/windsurf/mcp_config.json',
+    JSON.stringify({
+      mcpServers: {
+        linear: {serverUrl: 'https://mcp.linear.app/mcp'},
+      },
+    }),
+  );
+
+  write(
+    'Library/Application Support/Windsurf/User/workspaceStorage/hash2/workspace.json',
+    JSON.stringify({folder: pathToFileURL(windsurfRepo).href}),
+  );
+
+  write(
+    '.codeium/windsurf/skills/windsurf-skill/SKILL.md',
+    '---\nname: windsurf-skill\ndescription: A Windsurf skill\n---\nBody\n',
+  );
+
+  // Kiro: settings/mcp.json + workspaceStorage.
+  write(
+    '.kiro/settings/mcp.json',
+    JSON.stringify({
+      mcpServers: {
+        awsDocs: {
+          command: 'uvx',
+          args: ['awslabs.aws-documentation-mcp-server'],
+        },
+      },
+    }),
+  );
+
+  write(
+    'Library/Application Support/Kiro/User/workspaceStorage/hash3/workspace.json',
+    JSON.stringify({folder: pathToFileURL(kiroRepo).href}),
+  );
+
+  // Gemini CLI: settings.json with httpUrl + skills.
+  write(
+    '.gemini/settings.json',
+    JSON.stringify({
+      mcpServers: {
+        geminiRemote: {httpUrl: 'https://mcp.example.com/http'},
+      },
+    }),
+  );
+
+  write(
+    '.gemini/skills/gemini-skill/SKILL.md',
+    '---\nname: gemini-skill\ndescription: A Gemini CLI skill\n---\nBody\n',
+  );
+
+  const found = findSetups(home, {servers: [], folders: []}, 'darwin');
+
+  assert.deepEqual(
+    found.apps.map(a => a.id),
+    ['claude-desktop', 'vscode', 'windsurf', 'kiro', 'gemini-cli'],
+  );
+
+  assert.deepEqual(
+    found.servers.map(s => [s.name, s.from, s.config.url ?? s.config.command]),
+    [
+      ['awsDocs', ['kiro'], 'uvx'],
+      ['clineTool', ['vscode'], 'npx'],
+      ['filesystem', ['claude-desktop'], 'npx'],
+      ['geminiRemote', ['gemini-cli'], 'https://mcp.example.com/http'],
+      ['github', ['vscode'], 'https://api.githubcopilot.com/mcp/'],
+      ['linear', ['windsurf'], 'https://mcp.linear.app/mcp'],
+      ['rooTool', ['vscode'], 'npx'],
+    ],
+  );
+
+  assert.deepEqual(
+    found.projects
+      .map(p => [p.path, p.from])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    [
+      [kiroRepo, ['kiro']],
+      [vsRepo, ['vscode']],
+      [windsurfRepo, ['windsurf']],
+    ],
+  );
+
+  assert.deepEqual(
+    found.skills.map(s => [s.name, s.from]),
+    [
+      ['gemini-skill', ['gemini-cli']],
+      ['windsurf-skill', ['windsurf']],
+    ],
+  );
+});
