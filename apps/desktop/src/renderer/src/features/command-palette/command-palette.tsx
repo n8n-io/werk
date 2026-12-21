@@ -153,18 +153,16 @@ export function CommandPalette({
   // given focus to something of its own (the file tree's name field).
   const isOpen = useRef(open);
   const lastFocused = useRef<HTMLElement | null>(null);
-  const ranCommand = useRef(false);
 
   useEffect(() => {
     if (open && !isOpen.current) {
-      ranCommand.current = false;
       telemetry.track('command_palette_used', {mode: 'commands'});
     }
 
     isOpen.current = open;
   }, [open]);
 
-  // Remember the last focused control outside dialogs while the palette is closed, so Escape returns focus to it.
+  // Remember the last focused control outside the palette while it is closed, so closing it returns focus there.
   useEffect(() => {
     if (open) return;
 
@@ -172,7 +170,7 @@ export function CommandPalette({
       if (
         el instanceof HTMLElement &&
         el !== document.body &&
-        !el.closest('[role="dialog"]')
+        !el.closest('[data-command-palette]')
       ) {
         lastFocused.current = el;
       }
@@ -403,7 +401,6 @@ export function CommandPalette({
       return;
     }
 
-    ranCommand.current = true;
     isOpen.current = false;
     setOpen(false);
     c.run?.();
@@ -479,15 +476,10 @@ export function CommandPalette({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
         aria-label="Command palette"
+        data-command-palette=""
         flush
         showCloseButton={false}
         finalFocus={() => {
-          if (ranCommand.current) {
-            ranCommand.current = false;
-
-            return false;
-          }
-
           const prev = lastFocused.current;
           if (prev?.isConnected) return prev;
 
