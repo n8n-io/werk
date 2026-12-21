@@ -123,6 +123,13 @@ describe('telemetry scrubbing', () => {
     );
 
     assert.equal(
+      scrubString(
+        '{"clientKey":"abcdefghijklmnop","sessionKey":"abcdefghijklmnop","refreshKey":"abcdefghijklmnop"}',
+      ),
+      '{"clientKey":"<redacted>","sessionKey":"<redacted>","refreshKey":"<redacted>"}',
+    );
+
+    assert.equal(
       scrubString('password_reset_url=https://example.org/reset'),
       'password_reset_url=https://example.org/reset',
     );

@@ -93,7 +93,7 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
     '$1<redacted>@',
   ],
   [
-    /(?<![A-Za-z0-9])((?:[A-Za-z0-9]{1,32}[_-]){0,4}[A-Za-z0-9]{0,32}(?:(?:api|access|auth|secret|private|signing)[_-]?key|secret|token|password|passwd|passphrase)\b["']?[ \t]*[:=][ \t]*)(?:(")[^"\r\n]{12,}"|(')[^'\r\n]{12,}'|[^\s"',}]{12,})/gi,
+    /(?<![A-Za-z0-9])((?:[A-Za-z0-9]{1,32}[_-]){0,4}[A-Za-z0-9]{0,32}(?:(?:api|access|auth|client|refresh|session|secret|private|signing)[_-]?key|secret|token|password|passwd|passphrase)\b["']?[ \t]*[:=][ \t]*)(?:(")[^"\r\n]{12,}"|(')[^'\r\n]{12,}'|[^\s"',}]{12,})/gi,
     '$1$2$3<redacted>$2$3',
   ],
 ];
