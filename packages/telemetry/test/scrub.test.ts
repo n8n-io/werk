@@ -60,10 +60,45 @@ describe('telemetry scrubbing', () => {
     );
 
     assert.equal(
+      scrubString('Connect redis://:longsecretvalue@127.0.0.1:6379'),
+      'Connect redis://<redacted>@127.0.0.1:6379',
+    );
+
+    assert.equal(
       scrubString(
         'Env AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
       ),
       'Env AWS_SECRET_ACCESS_KEY=<redacted>',
+    );
+
+    assert.equal(
+      scrubString(
+        '{"accessToken":"abcdefghijklmnop","clientSecret":"zyxwvutsrqponm"}',
+      ),
+      '{"accessToken":"<redacted>","clientSecret":"<redacted>"}',
+    );
+
+    assert.equal(
+      scrubString('password="correct horse battery staple"'),
+      'password="<redacted>"',
+    );
+
+    assert.equal(
+      scrubString('password="abcdefghijkl,moresecret"'),
+      'password="<redacted>"',
+    );
+
+    assert.equal(
+      scrubString('password_reset_url=https://example.org/reset'),
+      'password_reset_url=https://example.org/reset',
+    );
+
+    const start = performance.now();
+    const longHyphenated = 'token-'.repeat(10_000);
+    assert.equal(scrubString(longHyphenated), longHyphenated);
+    assert.ok(
+      performance.now() - start < 200,
+      'scrubString should stay linear on long hyphenated text',
     );
 
     const pem = [
