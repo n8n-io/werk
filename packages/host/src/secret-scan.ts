@@ -18,7 +18,7 @@ const PATTERNS: [kind: string, pattern: RegExp][] = [
   ],
   [
     'assigned secret',
-    /(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:(?:api|access|auth|secret|private|signing)[_-]?key|(?:api|access|auth|client|refresh|session|secret|private|signing)[_-]?(?:secret|token|password|passwd)|secret[_-]access[_-]?key|secret|token|password|passwd|passphrase)\b["']?[ \t]*[:=][ \t]*(?!"(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})"|'(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})'|(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})(?=[;)}]*(?:$|\s)|,(?:$|\s)|[,;](?=[A-Za-z0-9_-]{1,64}[ \t]*[:=])))(?:"[^"\r\n]{12,}"|'[^'\r\n]{12,}'|(?:[^\s"',]|,(?![A-Za-z0-9_-]{1,64}[ \t]*[:=])){12,})/i,
+    /(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:(?:api|access|auth|secret|private|signing)[_-]?key|(?:api|access|auth|client|refresh|session|secret|private|signing)[_-]?(?:secret|token|password|passwd)|secret[_-]access[_-]?key|secret|token|password|passwd|passphrase)\b["']?[ \t]*[:=](?:[ \t]*(?!"(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})"|'(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})'|(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})(?=[;)}]*(?:$|\s)|,(?:$|\s)|[,;](?=[A-Za-z0-9_-]{1,64}[ \t]*[:=])))(?:"[^"\r\n]{12,}"|'[^'\r\n]{12,}'|(?:[^\s"',]|,(?![A-Za-z0-9_-]{1,64}[ \t]*[:=])){12,})|[ \t]*\r?\n(?:[ \t]*(?!"(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})"|'(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})')(?:"[^"\r\n]{12,}"|'[^'\r\n]{12,}')|[ \t]+(?!(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})[ \t]*(?:\r?\n|$))[^\s"'=:,;]{12,}={0,2})(?=[ \t]*(?:\r?\n|$)))/i,
   ],
 ];
 
@@ -70,7 +70,8 @@ export function redactSecrets(
       if (match.includes(placeholder)) return match;
       count++;
       if (kind !== 'assigned secret') return placeholder;
-      const name = /^[^:=]*[:=][ \t]*["']?/.exec(match)?.[0] ?? '';
+      const name =
+        /^[^:=]*[:=](?:[ \t]*\r?\n)?[ \t]*["']?/.exec(match)?.[0] ?? '';
       const quote = name.endsWith('"') ? '"' : name.endsWith("'") ? "'" : '';
 
       return `${name}${placeholder}${quote}`;

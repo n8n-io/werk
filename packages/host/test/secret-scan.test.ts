@@ -113,6 +113,17 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
       'MY_APP_PROD_EU_DB_PASSWORD=[REDACTED]',
     ],
     ['APP__TOKEN=abcdefghijklmnop', 'APP__TOKEN=[REDACTED]'],
+    ['password:\n  supersecret12345', 'password:\n  [REDACTED]'],
+    ['password:\n  c3VwZXJzZWNyZXQ=', 'password:\n  [REDACTED]'],
+    ['password:\n"supersecret12345"', 'password:\n"[REDACTED]"'],
+    [
+      'password:\n  client_secret: supersecret12345',
+      'password:\n  client_secret: [REDACTED]',
+    ],
+    [
+      'password:\n  DB_PASSWORD="supersecret12345"',
+      'password:\n  DB_PASSWORD="[REDACTED]"',
+    ],
   ];
 
   for (const [input, expected] of cases) {
@@ -128,6 +139,24 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
   assert.equal(
     redactSecrets('-postgres://u:pass123@db', [], '[REDACTED]').text,
     '-[REDACTED]db',
+  );
+
+  assert.equal(
+    redactSecrets(
+      'password:\nhttps://alice:secretpw@example.org/?token=supersecret12345',
+      [],
+      '[REDACTED]',
+    ).text,
+    'password:\n[REDACTED]example.org/?token=[REDACTED]',
+  );
+
+  assert.equal(
+    redactSecrets(
+      'password:\n  saved12345;token=supersecret12345',
+      ['saved12345'],
+      '[REDACTED]',
+    ).text,
+    'password:\n  [REDACTED];token=[REDACTED]',
   );
 
   for (const benign of [
@@ -149,6 +178,12 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     'const token = process.env.GITHUB_TOKEN;',
     'password=${DB_PASSWORD})',
     'token: process.env.SLACK_TOKEN,\n',
+    'password:\n  $DB_PASSWORD',
+    'How to rotate a token:\n```typescript',
+    'secret:\n  existingSecret: app-config',
+    'Reset password:\n\nTroubleshooting steps',
+    'Token:\nhttps://example.org/docs',
+    'token:\nUnfortunately this failed',
   ]) {
     assert.deepEqual(findSecrets(benign), [], benign);
   }
