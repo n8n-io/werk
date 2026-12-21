@@ -1443,11 +1443,13 @@ export function worktreeService(ctx: AppContext) {
         assertIdle(projectId, [worktreeId]);
         const repos = w.repos.map(r => ({...r}));
         const remoteBases = repos
-          .filter(r => r.baseBranch?.startsWith('origin/'))
-          .map(r => r.repoRoot);
+          .filter((r): r is typeof r & {baseBranch: string} =>
+            Boolean(r.baseBranch?.startsWith('origin/')),
+          )
+          .map(r => ({root: r.repoRoot, branch: r.baseBranch}));
 
         if (remoteBases.length > 0) {
-          await wt.fetchDefaultBranches(remoteBases, m.g);
+          await wt.fetchRemoteBranches(remoteBases, m.g);
         }
 
         const report = await wt.syncWorktrees(
