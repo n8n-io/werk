@@ -522,7 +522,9 @@ export function ChangesPage({
         commentNumbers={new Map(comments.map((c, i) => [c.id, i + 1]))}
         reviewing={comments.length > 0}
         drafts={drafts.filter(d => d.path === path)}
-        onStartDraft={d => review.startDraft(path, d)}
+        onStartDraft={
+          scope?.reviewUnavailable ? undefined : d => review.startDraft(path, d)
+        }
         onChangeDraft={review.changeDraft}
         onCancelDraft={review.cancelDraft}
         onAddComment={review.addComment}
@@ -668,7 +670,8 @@ function FileCard({
   commentNumbers?: Map<string, number>;
   reviewing: boolean;
   drafts: ReviewDraft[];
-  onStartDraft: (draft: Draft) => void;
+  /** Without it the diff is view-only: no "+" to comment. */
+  onStartDraft?: (draft: Draft) => void;
   onChangeDraft: (key: string, text: string) => void;
   onCancelDraft: (key: string) => void;
   onAddComment: (key: string, text: string) => void;
@@ -1230,6 +1233,7 @@ export function ReviewMenu({
       if (!canPostGithub || !pr || !onPostPrReview) return;
       setPosting(true);
       setPostError(null);
+      const posted = comments.map(c => c.id);
       void onPostPrReview({
         prNumber: pr.number,
         event,
@@ -1243,7 +1247,8 @@ export function ReviewMenu({
         })),
       })
         .then(res => {
-          review.setComments([]);
+          // Only the comments that went out: others written while it posted stay.
+          review.removeComments(posted);
           updateSummary('');
           setOpen(false);
           notify(

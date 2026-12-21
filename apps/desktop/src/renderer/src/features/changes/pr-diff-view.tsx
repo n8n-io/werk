@@ -42,7 +42,7 @@ import {formatReview, type ReviewComment} from './review';
 import {SourceControlPrTab} from './source-control-pr';
 import type {LoadedDiff} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
-import {type ReviewStore, useReview} from './use-review';
+import {type ReviewApi, type ReviewStore, useReview} from './use-review';
 
 /** Which pull request checkout to inspect in the PR diff viewer. */
 export interface PrTarget {
@@ -104,12 +104,64 @@ function findWorktreeThread(
   return [...matches].sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
 }
 
+/**
+ * GitHub names a PR's base bare (`release`). Compares against `origin/release` when the checkout has it, as the host
+ * does for the default branch, so a missing or stale local branch doesn't change the diff.
+ */
+function useRemoteBase(
+  place: Place,
+  name: string | null,
+): {base: string | null; ready: boolean} {
+  const needsLookup = name !== null && !name.startsWith('origin/');
+  const key = `${placeId(place)}\0${name ?? ''}`;
+  const [resolved, setResolved] = useState<{key: string; base: string | null}>({
+    key: '',
+    base: null,
+  });
+
+  useEffect(() => {
+    if (name === null || name.startsWith('origin/')) return;
+    let live = true;
+    const remote = `origin/${name}`;
+
+    host
+      .listBranches(
+        place.projectId,
+        name,
+        place.placement === 'cloud' ? 'cloud' : 'local',
+      )
+      .then(
+        list => {
+          const found = list.some(
+            b => b.kind === 'remote' && b.name === remote,
+          );
+
+          if (live) setResolved({key, base: found ? remote : name});
+        },
+        () => {
+          if (live) setResolved({key, base: name});
+        },
+      );
+
+    return () => {
+      live = false;
+    };
+  }, [key, place, name]);
+
+  if (!needsLookup) return {base: name, ready: true};
+
+  return resolved.key === key
+    ? {base: resolved.base, ready: true}
+    : {base: null, ready: false};
+}
+
 function usePrBranchLog(
   place: Place,
   base: string | null,
   reloadKey: number,
+  enabled: boolean,
 ): {log: BranchLog | null; loading: boolean; error: string | null} {
-  const key = `${placeId(place)}\0${base ?? ''}\0${reloadKey}`;
+  const key = `${placeId(place)}\0${base ?? ''}\0${reloadKey}\0${enabled}`;
   const [state, setState] = useState<{
     key: string;
     log: BranchLog | null;
@@ -117,6 +169,7 @@ function usePrBranchLog(
   }>({key: '', log: null, error: null});
 
   useEffect(() => {
+    if (!enabled) return;
     let live = true;
 
     host.getBranchLog(place, base ?? undefined).then(
@@ -137,7 +190,7 @@ function usePrBranchLog(
     return () => {
       live = false;
     };
-  }, [key, place, base]);
+  }, [key, place, base, enabled]);
 
   if (state.key !== key) {
     return {log: null, loading: true, error: null};
@@ -255,6 +308,7 @@ export function PrDiffView({
   renderPanel: (header: ReactNode, content: ReactNode) => ReactNode;
 }): ReactNode {
   const {place, pr: initialPr, branch: fallbackBranch} = target;
+  // Starts on the PR's base; null afterwards means the user picked the default branch, not "the PR's base".
   const [compareBase, setCompareBase] = useState<string | null>(
     initialPr.baseRefName ?? null,
   );
@@ -288,9 +342,17 @@ export function PrDiffView({
   }, [onClose]);
 
   const checks = useChecks(place, true);
+  const checksView = checks.view;
+  // The viewer stays on the PR it was opened for: a checkout switched outside the app must not retarget the review.
+  const movedToPr =
+    checksView?.kind === 'pr' && checksView.pr.number !== initialPr.number
+      ? checksView.pr.number
+      : null;
+
   const livePr: BranchPr = useMemo(() => {
-    if (checks.view?.kind !== 'pr') return initialPr;
-    const p = checks.view.pr;
+    if (checksView?.kind !== 'pr') return initialPr;
+    const p = checksView.pr;
+    if (p.number !== initialPr.number) return initialPr;
 
     return {
       ...initialPr,
@@ -307,13 +369,29 @@ export function PrDiffView({
               : 'open',
       baseRefName: p.baseRefName,
     };
-  }, [checks.view, initialPr]);
+  }, [checksView, initialPr]);
 
-  const effectiveBase = compareBase ?? livePr.baseRefName ?? null;
-  const {log, loading, error} = usePrBranchLog(place, effectiveBase, reloadKey);
-  const branchName =
-    log?.branch ??
-    (checks.view?.kind === 'pr' ? checks.view.pr.headRefName : fallbackBranch);
+  const effectiveBase = compareBase;
+  const remoteBase = useRemoteBase(place, effectiveBase);
+  const {log, loading, error} = usePrBranchLog(
+    place,
+    remoteBase.base,
+    reloadKey,
+    remoteBase.ready,
+  );
+
+  const movedToBranch =
+    log?.branch && fallbackBranch && log.branch !== fallbackBranch
+      ? log.branch
+      : null;
+
+  const movedNote =
+    movedToPr !== null || movedToBranch !== null
+      ? `This checkout is now on ${movedToPr !== null ? `PR #${movedToPr}` : movedToBranch}, not PR #${initialPr.number}. Open it again from the sidebar to review it.`
+      : null;
+
+  const blocked = Boolean(readOnly) || movedNote !== null;
+  const branchName = log?.branch ?? fallbackBranch;
 
   const baseLabel =
     log?.base ?? effectiveBase ?? log?.defaultBranch ?? undefined;
@@ -333,7 +411,7 @@ export function PrDiffView({
   const diffs = useCheckoutBranchDiffs(
     place,
     branchChanges,
-    log?.base ?? effectiveBase ?? undefined,
+    log?.base ?? remoteBase.base ?? undefined,
     reloadKey,
   );
 
@@ -361,11 +439,37 @@ export function PrDiffView({
     () => new Set(),
   );
 
-  const effectiveReview = useMemo(() => {
-    if (threadId) return review;
+  // The thread can hold comments on its uncommitted changes or on another comparison: this view shows, sends and
+  // clears only the ones on the PR diff it displays.
+  const effectiveReview: ReviewApi = useMemo(() => {
+    const shown = new Set(paths);
+    const inView = (c: ReviewComment) =>
+      c.stage === 'branch' && c.base === logBase && shown.has(c.path);
+
+    const update = review.store.update;
+    const scoped: ReviewApi = {
+      ...review,
+      comments: review.comments.filter(inView),
+      setComments: next =>
+        update(r => ({
+          ...r,
+          comments: [
+            ...r.comments.filter(c => !inView(c)),
+            ...next.map(c => (c.at === undefined ? {...c, at: Date.now()} : c)),
+          ],
+        })),
+      clearAll: () =>
+        update(r => ({
+          ...r,
+          comments: r.comments.filter(c => !inView(c)),
+          quotes: [],
+        })),
+    };
+
+    if (threadId) return scoped;
 
     return {
-      ...review,
+      ...scoped,
       viewed: ephemeralViewed,
       setViewed: (next: Set<string>) => setEphemeralViewed(new Set(next)),
       toggleViewed: (path: string) =>
@@ -377,7 +481,7 @@ export function PrDiffView({
           return next;
         }),
     };
-  }, [threadId, review, ephemeralViewed]);
+  }, [threadId, review, ephemeralViewed, paths, logBase]);
 
   const handleSelectComment = useCallback((comment: ReviewComment) => {
     setMode('files');
@@ -400,9 +504,9 @@ export function PrDiffView({
   const handleAsk = async (
     text: string,
     intent?: MessageIntent,
-    sendReview = false,
+    sent?: {comments: Set<string>; quotes: Set<string>},
   ) => {
-    if (!threadId || readOnly || running) return false;
+    if (!threadId || blocked || running) return false;
     setSending(true);
 
     try {
@@ -420,9 +524,18 @@ export function PrDiffView({
       return false;
     }
 
-    if (sendReview) {
-      // Commit the cleared draft before unmount triggers the review save.
-      flushSync(review.clearAll);
+    if (sent) {
+      // Drops only what went out, from the latest review: anything written meanwhile stays.
+      const drop = () =>
+        review.store.update(r => ({
+          ...r,
+          comments: r.comments.filter(c => !sent.comments.has(c.id)),
+          quotes: r.quotes.filter(q => !sent.quotes.has(q.id)),
+        }));
+
+      // Commit the cleared draft before unmount triggers the review save. Once closed, the store saves to the host.
+      if (mounted.current) flushSync(drop);
+      else drop();
     }
 
     if (mounted.current) onSent(threadId);
@@ -473,7 +586,11 @@ export function PrDiffView({
     </div>
   );
 
-  const panelContent = (
+  const panelContent = movedNote ? (
+    <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+      <p className="text-[12px] text-muted-ink">{movedNote}</p>
+    </div>
+  ) : (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <SourceControlPrTab
         place={place}
@@ -481,18 +598,16 @@ export function PrDiffView({
         checks={checks}
         branchPr={livePr}
         branch={branchName}
-        defaultBase={
+        defaultBase={(
+          log?.base ??
           effectiveBase ??
-          log?.base?.replace(/^origin\//, '') ??
           log?.defaultBranch ??
           ''
-        }
+        ).replace(/^origin\//, '')}
         basePicker={basePicker}
         aheadCount={log?.upstream?.ahead ?? log?.ahead ?? 0}
         onAskAgent={
-          threadId && !running && !readOnly
-            ? text => handleAsk(text)
-            : undefined
+          threadId && !running && !blocked ? text => handleAsk(text) : undefined
         }
       />
     </div>
@@ -557,11 +672,18 @@ export function PrDiffView({
 
         {/* Diff body */}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {error ? (
+          {movedNote ? (
+            <div className="flex h-full flex-col items-center justify-center gap-1.5 p-6 text-center">
+              <p className="text-[13px] font-medium text-ink">Branch changed</p>
+              <p className="max-w-sm text-[12px] text-muted-soft">
+                {movedNote}
+              </p>
+            </div>
+          ) : error ? (
             <div className="p-4">
               <div className={ERROR_BANNER}>{error}</div>
             </div>
-          ) : loading && !log ? (
+          ) : (loading || !remoteBase.ready) && !log ? (
             <div className="flex h-full items-center justify-center p-6 text-[13px] text-muted-soft">
               Loading pull request diff…
             </div>
@@ -574,6 +696,11 @@ export function PrDiffView({
                 This branch has no file changes relative to the selected base
                 branch. You can still inspect checks and threads on the right.
               </p>
+              {basePicker && (
+                <div className="mt-1 flex items-center gap-1 text-[12px] text-muted-soft">
+                  Compare with {basePicker}
+                </div>
+              )}
             </div>
           ) : (
             <ChangesPage
@@ -585,15 +712,20 @@ export function PrDiffView({
               git={READ_ONLY_GIT}
               running={running}
               onAskAgent={({text, intent}) => void handleAsk(text, intent)}
-              onSend={summary =>
-                handleAsk(
-                  review.quotes.length || review.comments.length
-                    ? commentsMessage(review, summary)
+              onSend={summary => {
+                const {comments, quotes} = effectiveReview;
+
+                return handleAsk(
+                  quotes.length || comments.length
+                    ? commentsMessage(effectiveReview, summary)
                     : formatReview([], summary),
                   undefined,
-                  true,
-                )
-              }
+                  {
+                    comments: new Set(comments.map(c => c.id)),
+                    quotes: new Set(quotes.map(q => q.id)),
+                  },
+                );
+              }}
               onSelect={handleSelectComment}
               scope={{
                 mode: 'branch',
@@ -610,7 +742,7 @@ export function PrDiffView({
                 basePicker,
                 pr: livePr,
                 onPostPrReview:
-                  threadId && !readOnly
+                  threadId && !blocked
                     ? input => host.postPrReview(threadId, input)
                     : undefined,
               }}

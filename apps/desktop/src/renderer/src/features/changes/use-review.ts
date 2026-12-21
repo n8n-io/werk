@@ -52,6 +52,8 @@ export interface ReviewApi {
   setComments: (comments: ReviewComment[]) => void;
   updateComment: (id: string, text: string) => void;
   removeComment: (id: string) => void;
+  /** Drops these comments, e.g. once they were posted, keeping any made since. */
+  removeComments: (ids: string[]) => void;
   /** Quotes and comments on the thread itself, waiting to go out with the diff comments. */
   quotes: SavedQuote[];
   addQuote: (quote: NewQuote) => SavedQuote;
@@ -422,6 +424,10 @@ export function useReview(
       })),
     removeComment: id =>
       update(r => ({...r, comments: r.comments.filter(c => c.id !== id)})),
+    removeComments: ids => {
+      const drop = new Set(ids);
+      update(r => ({...r, comments: r.comments.filter(c => !drop.has(c.id))}));
+    },
     quotes: review.quotes,
     addQuote: quote => {
       const made = {...quote, id: crypto.randomUUID(), at: Date.now()};
@@ -540,6 +546,15 @@ function useReviewStore(threadId: string | null) {
     latest.current = review;
     current.current = threadId;
   });
+
+  // Once unmounted nothing renders this store, so a late change (a send that finished after its view closed) is
+  // applied to the host's latest review instead of saving this stale copy over it.
+  useLayoutEffect(
+    () => () => {
+      current.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!threadId) return undefined;

@@ -2948,6 +2948,7 @@ export function App() {
   /** Opens the conflicts page for a checkout, going to it first (as it was left) if it isn't in view. */
   const openConflicts = (target: Place) => {
     dispatch({type: 'to-thread'});
+    setOpenPrState(null);
     openPage({
       kind: 'conflicts',
       place: placeKey(target.projectId, target.worktreeId),
@@ -6621,7 +6622,13 @@ export function App() {
                           target={openPrTarget}
                           threads={workspace.threads}
                           activeThreadId={session.threadId}
-                          readOnly={readOnlyLocal}
+                          readOnly={
+                            // The PR's own checkout decides, not the active thread: on a cloud-only host only cloud checkouts take sends.
+                            workspace.local === false &&
+                            (openPrTarget.place.placement ?? 'local') !==
+                              'cloud' &&
+                            !botProjectIds.has(openPrTarget.place.projectId)
+                          }
                           dock={panelDock}
                           onClose={() => setOpenPrState(null)}
                           activeReview={reviewState.store}
