@@ -104,6 +104,25 @@ describe('telemetry scrubbing', () => {
     );
 
     assert.equal(
+      scrubString(
+        '{"dbPassword":"abcdefghijklmnop","githubToken":"abcdefghijklmnop","privateKey":"abcdefghijklmnop"}',
+      ),
+      '{"dbPassword":"<redacted>","githubToken":"<redacted>","privateKey":"<redacted>"}',
+    );
+
+    assert.equal(
+      scrubString(
+        'private_key=abcdefghijklmnop signing_key=abcdefghijklmnop passphrase="correct horse battery staple"',
+      ),
+      'private_key=<redacted> signing_key=<redacted> passphrase="<redacted>"',
+    );
+
+    assert.equal(
+      scrubString('N8N_EXTERNAL_STORAGE_S3_ACCESS_SECRET=abcdefghijklmnop'),
+      'N8N_EXTERNAL_STORAGE_S3_ACCESS_SECRET=<redacted>',
+    );
+
+    assert.equal(
       scrubString('password_reset_url=https://example.org/reset'),
       'password_reset_url=https://example.org/reset',
     );
