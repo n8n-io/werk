@@ -13,13 +13,24 @@ import {
   RefreshCwIcon,
   XIcon,
 } from 'lucide-react';
-import {type ReactNode, useCallback, useEffect, useMemo, useState} from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useRef,
+  useLayoutEffect,
+} from 'react';
+import {flushSync} from 'react-dom';
 
 import {Button} from '@/components/ui/button';
 import {useChecks} from '@/features/checks/use-checks';
+import {commentsMessage} from '@/features/comments/thread-comments';
 import {PrStateIcon} from '@/features/sidebar/pr-mark';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {anchor} from './anchors';
@@ -31,7 +42,7 @@ import {formatReview, type ReviewComment} from './review';
 import {SourceControlPrTab} from './source-control-pr';
 import type {LoadedDiff} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
-import {useReview} from './use-review';
+import {type ReviewStore, useReview} from './use-review';
 
 /** Which pull request checkout to inspect in the PR diff viewer. */
 export interface PrTarget {
@@ -228,7 +239,8 @@ export function PrDiffView({
   readOnly,
   dock = 'right',
   onClose,
-  onAskAgent,
+  activeReview,
+  onSent,
   renderPanel,
 }: {
   target: PrTarget;
@@ -237,7 +249,8 @@ export function PrDiffView({
   readOnly?: boolean;
   dock?: 'right' | 'bottom';
   onClose: () => void;
-  onAskAgent?: (threadId: string, text: string, intent?: MessageIntent) => void;
+  activeReview: ReviewStore;
+  onSent: (threadId: string) => void;
   /** Renders the right-hand build status & review panel inside the app's PanelAside frame. */
   renderPanel: (header: ReactNode, content: ReactNode) => ReactNode;
 }): ReactNode {
@@ -324,10 +337,14 @@ export function PrDiffView({
     reloadKey,
   );
 
-  const thread = useMemo(
-    () => findWorktreeThread(threads, place, activeThreadId),
-    [threads, place, activeThreadId],
+  // Another thread becoming busy must not redirect an in-progress review.
+  const [targetId] = useState(
+    () => findWorktreeThread(threads, place, activeThreadId)?.id,
   );
+
+  const thread = threads.find(t => t.id === targetId && !t.archivedAt);
+  const [sending, setSending] = useState(false);
+  const running = sending || Boolean(thread && thread.status !== 'idle');
 
   const threadId = thread?.id ?? null;
   const logBase = log?.base;
@@ -338,7 +355,29 @@ export function PrDiffView({
 
   const paths = useMemo(() => branchChanges.map(c => c.path), [branchChanges]);
 
-  const review = useReview(threadId, diffs, paths, diffScope);
+  const review = useReview(threadId, diffs, paths, diffScope, activeReview);
+  // useReview ignores updates when a worktree has no thread yet; keep Viewed marks working in memory for this view.
+  const [ephemeralViewed, setEphemeralViewed] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  const effectiveReview = useMemo(() => {
+    if (threadId) return review;
+
+    return {
+      ...review,
+      viewed: ephemeralViewed,
+      setViewed: (next: Set<string>) => setEphemeralViewed(new Set(next)),
+      toggleViewed: (path: string) =>
+        setEphemeralViewed(prev => {
+          const next = new Set(prev);
+          if (next.has(path)) next.delete(path);
+          else next.add(path);
+
+          return next;
+        }),
+    };
+  }, [threadId, review, ephemeralViewed]);
 
   const handleSelectComment = useCallback((comment: ReviewComment) => {
     setMode('files');
@@ -349,13 +388,47 @@ export function PrDiffView({
     });
   }, []);
 
-  const handleAsk = useCallback(
-    (text: string, intent?: MessageIntent) => {
-      if (!threadId || !onAskAgent) return;
-      onAskAgent(threadId, text, intent);
-    },
-    [threadId, onAskAgent],
-  );
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const handleAsk = async (
+    text: string,
+    intent?: MessageIntent,
+    sendReview = false,
+  ) => {
+    if (!threadId || readOnly || running) return false;
+    setSending(true);
+
+    try {
+      const accepted = await host.messageThread(threadId, {
+        text,
+        attachments: [],
+        intent,
+      });
+
+      if (!accepted) throw new Error('The agent did not accept the message.');
+    } catch (err) {
+      notify(ipcErrorMessage(err), 'error');
+      setSending(false);
+
+      return false;
+    }
+
+    if (sendReview) {
+      // Commit the cleared draft before unmount triggers the review save.
+      flushSync(review.clearAll);
+    }
+
+    if (mounted.current) onSent(threadId);
+
+    return true;
+  };
 
   const handleRefresh = () => {
     setReloadKey(k => k + 1);
@@ -417,7 +490,7 @@ export function PrDiffView({
         basePicker={basePicker}
         aheadCount={log?.upstream?.ahead ?? log?.ahead ?? 0}
         onAskAgent={
-          threadId && onAskAgent && !readOnly
+          threadId && !running && !readOnly
             ? text => handleAsk(text)
             : undefined
         }
@@ -460,17 +533,6 @@ export function PrDiffView({
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {branchName && (
-              <span className="hidden items-center gap-1.5 rounded-(--radius-sm) border border-hairline-soft bg-floor px-2 py-0.5 font-mono text-[11px] text-muted-ink lg:inline-flex">
-                <span className="max-w-36 truncate text-ink">{branchName}</span>
-                {baseLabel && (
-                  <>
-                    <span className="text-muted-soft">→</span>
-                    <span className="max-w-28 truncate">{baseLabel}</span>
-                  </>
-                )}
-              </span>
-            )}
             <a
               href={livePr.url}
               target="_blank"
@@ -517,24 +579,33 @@ export function PrDiffView({
             <ChangesPage
               diffs={diffs}
               changes={branchChanges}
-              review={review}
+              review={effectiveReview}
               mode={mode}
               onMode={setMode}
               git={READ_ONLY_GIT}
-              running={false}
-              onAskAgent={({text, intent}) => handleAsk(text, intent)}
-              onSend={summary => {
-                if (!threadId || !onAskAgent) return;
-                const text = formatReview(review.comments, summary);
-                review.clearAll();
-                handleAsk(text);
-              }}
+              running={running}
+              onAskAgent={({text, intent}) => void handleAsk(text, intent)}
+              onSend={summary =>
+                handleAsk(
+                  review.quotes.length || review.comments.length
+                    ? commentsMessage(review, summary)
+                    : formatReview([], summary),
+                  undefined,
+                  true,
+                )
+              }
               onSelect={handleSelectComment}
               scope={{
                 mode: 'branch',
                 onMode: () => {},
                 uncommittedCount: 0,
                 branchCount: branchChanges.length,
+                hideUncommitted: true,
+                reviewUnavailable: readOnly
+                  ? 'Read-only checkout'
+                  : !threadId
+                    ? 'Start a thread in this checkout to review'
+                    : undefined,
                 baseLabel,
                 basePicker,
                 pr: livePr,

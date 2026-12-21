@@ -124,7 +124,8 @@ export function useReview(
   diffs: Map<string, LoadedDiff>,
   paths: string[],
   scope?: DiffScope,
-): ReviewApi {
+  activeStore?: ReviewStore,
+): ReviewApi & {store: ReviewStore} {
   // All mounted tabs share the same drafts. Typing stays local to the editor.
   const [, refreshDrafts] = useState(0);
 
@@ -132,11 +133,6 @@ export function useReview(
     removeReviewDraft(threadId, key);
     refreshDrafts(n => n + 1);
   };
-
-  const [state, setState] = useState<{
-    threadId: string | null;
-    review: ReviewState;
-  }>({threadId: null, review: EMPTY_REVIEW});
 
   const [status, setStatus] = useState<{
     threadId: string | null;
@@ -183,86 +179,11 @@ export function useReview(
   );
 
   const [asking, setAsking] = useState<Set<string>>(() => new Set());
-  const review = state.threadId === threadId ? state.review : EMPTY_REVIEW;
-  const latest = useRef(review);
-  const current = useRef(threadId);
-  useLayoutEffect(() => {
-    latest.current = review;
-    current.current = threadId;
-  });
-
-  useEffect(() => {
-    if (!threadId) return undefined;
-    let live = true;
-    void host
-      .getReview(threadId)
-      .catch(() => EMPTY_REVIEW)
-      .then(r => live && setState({threadId, review: r}));
-
-    // The agent review runs on the host: its progress and findings come in as it goes. Decisions made here and not yet
-    // saved win over the host's.
-    const off = host.onReviewChanged(({threadId: id, review: r}) => {
-      if (!live || id !== threadId) return;
-      setState(prev =>
-        prev.threadId === threadId
-          ? {
-              threadId,
-              review: {
-                ...prev.review,
-                findings: withDecisions(r.findings, prev.review.findings),
-                agentReview: r.agentReview,
-              },
-            }
-          : prev,
-      );
-    });
-
-    return () => {
-      live = false;
-      off();
-    };
-  }, [threadId]);
-
-  // Saves after changes settle; a pending save still goes out when the thread changes.
-  const pending = useRef<{threadId: string; timer: number} | null>(null);
-  const flush = useCallback(() => {
-    const p = pending.current;
-    if (!p) return;
-    clearTimeout(p.timer);
-    pending.current = null;
-    void host.saveReview(p.threadId, latest.current).catch(() => {});
-  }, []);
-
-  useLayoutEffect(() => flush, [threadId, flush]);
-
-  const update = useCallback(
-    (change: (r: ReviewState) => ReviewState) => {
-      // A late answer for a thread no longer open goes straight to that thread's file.
-      if (!threadId) return;
-
-      if (current.current !== threadId) {
-        void host
-          .getReview(threadId)
-          .then(r => host.saveReview(threadId, change(r)))
-          .catch(() => {});
-
-        return;
-      }
-
-      setState(prev =>
-        prev.threadId === threadId
-          ? {threadId, review: change(prev.review)}
-          : prev,
-      );
-
-      if (pending.current) clearTimeout(pending.current.timer);
-      pending.current = {
-        threadId,
-        timer: window.setTimeout(flush, SAVE_DELAY_MS),
-      };
-    },
-    [threadId, flush],
-  );
+  // The PR overlay and chat can show different diffs of the same thread. Only one may load and save its drafts.
+  const shared = activeStore?.threadId === threadId ? activeStore : undefined;
+  const local = useReviewStore(shared ? null : threadId);
+  const store = shared ?? local;
+  const {review, setState, latest, update, flush} = store;
 
   const viewed = useMemo(() => new Set(review.viewed), [review.viewed]);
   // Hashing every diff takes tens of milliseconds in a thread that changed many files, so it's worked out only when a
@@ -455,6 +376,7 @@ export function useReview(
   };
 
   return {
+    store,
     threadId,
     comments: review.comments,
     drafts: getReviewDrafts(threadId),
@@ -601,4 +523,96 @@ function findingComment(
     text: `${f.title}. ${f.comment}${suggestion}`,
     at: Date.now(),
   };
+}
+
+export type ReviewStore = ReturnType<typeof useReviewStore>;
+
+function useReviewStore(threadId: string | null) {
+  const [state, setState] = useState<{
+    threadId: string | null;
+    review: ReviewState;
+  }>({threadId: null, review: EMPTY_REVIEW});
+
+  const review = state.threadId === threadId ? state.review : EMPTY_REVIEW;
+  const latest = useRef(review);
+  const current = useRef(threadId);
+  useLayoutEffect(() => {
+    latest.current = review;
+    current.current = threadId;
+  });
+
+  useEffect(() => {
+    if (!threadId) return undefined;
+    let live = true;
+    void host
+      .getReview(threadId)
+      .catch(() => EMPTY_REVIEW)
+      .then(r => live && setState({threadId, review: r}));
+
+    // The agent review runs on the host: its progress and findings come in as it goes. Decisions made here and not yet
+    // saved win over the host's.
+    const off = host.onReviewChanged(({threadId: id, review: r}) => {
+      if (!live || id !== threadId) return;
+      setState(prev =>
+        prev.threadId === threadId
+          ? {
+              threadId,
+              review: {
+                ...prev.review,
+                findings: withDecisions(r.findings, prev.review.findings),
+                agentReview: r.agentReview,
+              },
+            }
+          : prev,
+      );
+    });
+
+    return () => {
+      live = false;
+      off();
+    };
+  }, [threadId]);
+
+  // Saves after changes settle; a pending save still goes out when the thread changes.
+  const pending = useRef<{threadId: string; timer: number} | null>(null);
+  const flush = useCallback(() => {
+    const p = pending.current;
+    if (!p) return;
+    clearTimeout(p.timer);
+    pending.current = null;
+    void host.saveReview(p.threadId, latest.current).catch(() => {});
+  }, []);
+
+  useLayoutEffect(() => flush, [threadId, flush]);
+
+  const update = useCallback(
+    (change: (r: ReviewState) => ReviewState) => {
+      // A late answer for a thread no longer open goes straight to that thread's file.
+      if (!threadId) return;
+
+      if (current.current !== threadId) {
+        void host
+          .getReview(threadId)
+          .then(r => host.saveReview(threadId, change(r)))
+          .catch(() => {});
+
+        return;
+      }
+
+      setState(prev =>
+        prev.threadId === threadId
+          ? {threadId, review: change(prev.review)}
+          : prev,
+      );
+
+      if (pending.current) clearTimeout(pending.current.timer);
+      pending.current = {
+        threadId,
+        timer: window.setTimeout(flush, SAVE_DELAY_MS),
+      };
+    },
+    [threadId, flush],
+  );
+
+  return {threadId, review, setState, latest, update, flush};
 }

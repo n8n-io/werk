@@ -2938,7 +2938,8 @@ export function App() {
 
   const showingPrDiff =
     Boolean(openPrTarget) &&
-    showingThreadArea &&
+    Boolean(currentProject) &&
+    !front &&
     !showSettings &&
     editingProject === undefined &&
     !rail &&
@@ -6623,15 +6624,11 @@ export function App() {
                           readOnly={readOnlyLocal}
                           dock={panelDock}
                           onClose={() => setOpenPrState(null)}
-                          onAskAgent={(threadId, text, intent) => {
+                          activeReview={reviewState.store}
+                          onSent={threadId => {
                             setOpenPrState(null);
-                            void host.openThread(threadId).then(() =>
-                              host.sendMessage({
-                                text,
-                                attachments: [],
-                                intent,
-                              }),
-                            );
+                            if (threadId !== session.threadId)
+                              void host.openThread(threadId);
                           }}
                           renderPanel={(header, content) => (
                             <PanelAside

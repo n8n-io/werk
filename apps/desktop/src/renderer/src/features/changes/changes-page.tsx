@@ -112,6 +112,9 @@ export interface ChangesScopeProps {
   onMode: (mode: ChangesScopeMode) => void;
   uncommittedCount: number;
   branchCount: number;
+  /** Hide the Uncommitted tab when viewing a PR-only diff with no checkout changes switcher. */
+  hideUncommitted?: boolean;
+  reviewUnavailable?: string;
   baseLabel?: string;
   basePicker?: ReactNode;
   pr?: BranchPr | null;
@@ -145,7 +148,7 @@ export function ChangesPage({
   changes: FileChange[];
   /** The agent is mid-turn, so it can't take the review yet. */
   running: boolean;
-  onSend: (summary: string) => void;
+  onSend: (summary: string) => void | Promise<boolean>;
   onSelect: ReviewMenuProps['onSelect'];
   /** Optional Uncommitted vs Branch-vs-base scope switcher and PR review posting. */
   scope?: ChangesScopeProps;
@@ -243,35 +246,37 @@ export function ChangesPage({
               aria-label="Diff scope"
               className="flex h-[30px] items-center rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px]"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={scope.mode === 'uncommitted'}
-                disabled={
-                  scope.uncommittedCount === 0 && scope.mode !== 'uncommitted'
-                }
-                title={
-                  scope.uncommittedCount === 0
-                    ? 'No uncommitted changes'
-                    : undefined
-                }
-                onClick={() => scope.onMode('uncommitted')}
-                className={cn(
-                  'flex h-full items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 transition-colors',
-                  scope.mode === 'uncommitted'
-                    ? 'cursor-pointer bg-surface font-medium text-ink shadow-(--shadow-card-edge) dark:bg-surface-strong'
-                    : scope.uncommittedCount === 0
-                      ? 'cursor-not-allowed text-muted-soft opacity-50'
-                      : 'cursor-pointer text-muted-ink hover:bg-floor-hover hover:text-ink',
-                )}
-              >
-                <span>Uncommitted</span>
-                {scope.uncommittedCount > 0 && (
-                  <span className="font-mono text-[11px] text-muted-soft tabular-nums">
-                    {scope.uncommittedCount}
-                  </span>
-                )}
-              </button>
+              {!scope.hideUncommitted && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scope.mode === 'uncommitted'}
+                  disabled={
+                    scope.uncommittedCount === 0 && scope.mode !== 'uncommitted'
+                  }
+                  title={
+                    scope.uncommittedCount === 0
+                      ? 'No uncommitted changes'
+                      : undefined
+                  }
+                  onClick={() => scope.onMode('uncommitted')}
+                  className={cn(
+                    'flex h-full items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 transition-colors',
+                    scope.mode === 'uncommitted'
+                      ? 'cursor-pointer bg-surface font-medium text-ink shadow-(--shadow-card-edge) dark:bg-surface-strong'
+                      : scope.uncommittedCount === 0
+                        ? 'cursor-not-allowed text-muted-soft opacity-50'
+                        : 'cursor-pointer text-muted-ink hover:bg-floor-hover hover:text-ink',
+                  )}
+                >
+                  <span>Uncommitted</span>
+                  {scope.uncommittedCount > 0 && (
+                    <span className="font-mono text-[11px] text-muted-soft tabular-nums">
+                      {scope.uncommittedCount}
+                    </span>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 role="tab"
@@ -387,45 +392,51 @@ export function ChangesPage({
               )}
             </Button>
           </div>
-          <div className={ACTIONS}>
-            <AgentReview
-              review={review}
-              disabled={changes.length === 0}
-              target={
-                isBranchScope
-                  ? scope?.pr
-                    ? `PR #${scope.pr.number}`
-                    : 'branch'
-                  : undefined
-              }
-              className={IN_GROUP}
-            />
-            {(!isBranchScope || (scope?.uncommittedCount ?? 0) > 0) && (
-              <>
-                <GroupSeparator />
-                <CommitMenu
-                  git={git}
-                  running={running}
-                  onAskAgent={onAskAgent}
-                  onCommitted={onCommitted}
-                />
-              </>
-            )}
-            <GroupSeparator />
-            <ReviewMenu
-              key={review.threadId}
-              review={review}
-              onSelect={onSelect}
-              grouped
-              running={running}
-              onSend={onSend}
-              pr={scope?.pr}
-              defaultDestination={
-                isBranchScope && scope?.pr ? 'github' : 'agent'
-              }
-              onPostPrReview={scope?.onPostPrReview}
-            />
-          </div>
+          {scope?.reviewUnavailable ? (
+            <span className="type-caption text-muted-ink">
+              {scope.reviewUnavailable}
+            </span>
+          ) : (
+            <div className={ACTIONS}>
+              <AgentReview
+                review={review}
+                disabled={changes.length === 0}
+                target={
+                  isBranchScope
+                    ? scope?.pr
+                      ? `PR #${scope.pr.number}`
+                      : 'branch'
+                    : undefined
+                }
+                className={IN_GROUP}
+              />
+              {(!isBranchScope || (scope?.uncommittedCount ?? 0) > 0) && (
+                <>
+                  <GroupSeparator />
+                  <CommitMenu
+                    git={git}
+                    running={running}
+                    onAskAgent={onAskAgent}
+                    onCommitted={onCommitted}
+                  />
+                </>
+              )}
+              <GroupSeparator />
+              <ReviewMenu
+                key={review.threadId}
+                review={review}
+                onSelect={onSelect}
+                grouped
+                running={running}
+                onSend={onSend}
+                pr={scope?.pr}
+                defaultDestination={
+                  isBranchScope && scope?.pr ? 'github' : 'agent'
+                }
+                onPostPrReview={scope?.onPostPrReview}
+              />
+            </div>
+          )}
         </div>
       </div>
       {git.error && (
@@ -469,7 +480,11 @@ export function ChangesPage({
           {changes.length > 0 && allViewed && (
             <AllReviewed
               files={changes.length}
-              comments={comments.length + review.quotes.length}
+              comments={
+                scope?.reviewUnavailable
+                  ? 0
+                  : comments.length + review.quotes.length
+              }
               running={running}
               onSend={onSend}
             />
@@ -837,7 +852,7 @@ function AllReviewed({
   files: number;
   comments: number;
   running: boolean;
-  onSend: (summary: string) => void;
+  onSend: (summary: string) => void | Promise<boolean>;
 }) {
   return (
     <div className="flex items-center gap-3 rounded-(--radius-card) border border-hairline bg-surface px-4 py-3">
@@ -1148,7 +1163,7 @@ function CommitMenu({
 export interface ReviewMenuProps {
   review: ReviewApi;
   running: boolean;
-  onSend: (summary: string) => void;
+  onSend: (summary: string) => void | Promise<boolean>;
   onSelect: (comment: ReviewComment) => void;
   grouped?: boolean;
   pr?: BranchPr | null;
@@ -1200,7 +1215,9 @@ export function ReviewMenu({
   };
 
   const fileCount = new Set(comments.map(c => c.path)).size;
-  const canSendAgent = !running && (count > 0 || summary.trim() !== '');
+  const canSendAgent =
+    !posting && !running && (count > 0 || summary.trim() !== '');
+
   const canPostGithub =
     canPostPr &&
     !posting &&
@@ -1242,9 +1259,21 @@ export function ReviewMenu({
     }
 
     if (!canSendAgent) return;
-    onSend(summary);
-    updateSummary('');
-    setOpen(false);
+    const result = onSend(summary);
+
+    const finish = () => {
+      updateSummary('');
+      setOpen(false);
+    };
+
+    if (result) {
+      setPosting(true);
+      void result
+        .then(sent => {
+          if (sent) finish();
+        })
+        .finally(() => setPosting(false));
+    } else finish();
   };
 
   return (
@@ -1446,6 +1475,7 @@ export function ReviewMenu({
             <div className="mx-3 mb-3 rounded-(--radius-sm) border border-hairline bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
               <textarea
                 value={summary}
+                disabled={posting}
                 rows={2}
                 autoFocus
                 aria-label="Review note"
