@@ -1,18 +1,22 @@
 import {
   type FeedbackCategory,
+  type FeedbackDiagnosticReport,
   type FeedbackReceipt,
   MAX_FEEDBACK_CHARS,
 } from '@n8n-werk/protocol/host-api/feedback';
 import {
   BugIcon,
   CheckCircle2Icon,
+  CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   ExternalLinkIcon,
   LifeBuoyIcon,
   LightbulbIcon,
+  MessageCircleIcon,
   SendIcon,
 } from 'lucide-react';
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -54,14 +58,21 @@ const CATEGORY_META: Record<FeedbackCategory, CategoryMeta> = {
     icon: LightbulbIcon,
     placeholder: 'What would you like to see? How would it help your workflow?',
   },
+  other: {
+    id: 'other',
+    label: 'Other',
+    icon: MessageCircleIcon,
+    placeholder: 'Share anything else on your mind…',
+  },
 };
 
 const CATEGORIES: readonly CategoryMeta[] = [
   CATEGORY_META.bug,
   CATEGORY_META.idea,
+  CATEGORY_META.other,
 ];
 
-/** Global dialog for reporting a bug or suggesting an idea via the configured n8n feedback webhook. */
+/** Global dialog for reporting a bug, suggesting an idea, or sending other feedback via the n8n feedback webhook. */
 export function FeedbackDialog({
   onReportProblem,
 }: {
@@ -95,6 +106,12 @@ function FeedbackForm({
 }) {
   const [category, setCategory] = useState<FeedbackCategory>(initialCategory);
   const [text, setText] = useState('');
+  const [includeReport, setIncludeReport] = useState(true);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reportPreview, setReportPreview] =
+    useState<FeedbackDiagnosticReport | null>(null);
+
+  const [reportError, setReportError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<FeedbackReceipt | null>(null);
@@ -103,6 +120,24 @@ function FeedbackForm({
 
   const meta = CATEGORY_META[category];
   const trimmed = text.trim();
+
+  useEffect(() => {
+    if (!reviewOpen || reportPreview || reportError) return;
+    let active = true;
+
+    void host.previewFeedbackReport().then(
+      report => {
+        if (active) setReportPreview(report);
+      },
+      err => {
+        if (active) setReportError(ipcErrorMessage(err));
+      },
+    );
+
+    return () => {
+      active = false;
+    };
+  }, [reviewOpen, reportPreview, reportError]);
 
   const updateCategory = (next: FeedbackCategory) => {
     if (next === category) return;
@@ -114,6 +149,11 @@ function FeedbackForm({
   const updateText = (next: string) => {
     setText(next);
     if (error) setError(null);
+    submissionIdRef.current = null;
+  };
+
+  const updateIncludeReport = (next: boolean) => {
+    setIncludeReport(next);
     submissionIdRef.current = null;
   };
 
@@ -131,6 +171,7 @@ function FeedbackForm({
         category,
         feedback: trimmed,
         submissionId: submissionIdRef.current,
+        includeReport,
       });
 
       if (result.status === 'submitted' || result.status === 'partial') {
@@ -140,7 +181,9 @@ function FeedbackForm({
           notify(
             category === 'bug'
               ? 'Bug report sent — thank you!'
-              : 'Idea sent — thank you!',
+              : category === 'idea'
+                ? 'Idea sent — thank you!'
+                : 'Feedback sent — thank you!',
           );
 
           closeFeedback(nonce);
@@ -175,7 +218,11 @@ function FeedbackForm({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CheckCircle2Icon className="size-4 text-[#2f7346] dark:text-[#3c8f55]" />
-            {category === 'bug' ? 'Bug report sent' : 'Idea sent'}
+            {category === 'bug'
+              ? 'Bug report sent'
+              : category === 'idea'
+                ? 'Idea sent'
+                : 'Feedback sent'}
           </DialogTitle>
           <DialogDescription>
             {receipt.message ??
@@ -264,31 +311,106 @@ function FeedbackForm({
           }}
         />
 
-        {category === 'bug' && onReportProblem && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-hairline-soft bg-surface-card px-3 py-2.5 type-caption text-muted-ink">
-            <div>
-              <div className="font-medium text-ink">
-                Need to share thread diagnostics?
-              </div>
-              <div>Data is anonymized before exporting.</div>
-            </div>
+        <div className="grid gap-2">
+          <div className="flex items-start justify-between gap-3">
+            <label className="flex cursor-pointer items-start gap-2.5 select-none">
+              <input
+                type="checkbox"
+                checked={includeReport}
+                onChange={e => updateIncludeReport(e.target.checked)}
+                className="peer sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50',
+                  includeReport
+                    ? 'border-cta bg-cta text-cta-ink'
+                    : 'border-line bg-surface text-transparent',
+                )}
+              >
+                <CheckIcon size={11} strokeWidth={3} />
+              </span>
+              <span className="grid gap-0.5">
+                <span className="type-small font-medium text-ink">
+                  Include diagnostic report
+                </span>
+                <span className="type-caption text-muted-ink">
+                  Data is anonymized before sending.
+                </span>
+              </span>
+            </label>
+
             <button
               type="button"
-              onClick={() => {
-                closeFeedback();
-                onReportProblem();
-              }}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-hairline bg-surface px-2.5 py-1 type-caption font-medium text-ink transition-colors hover:bg-floor-hover"
+              aria-expanded={reviewOpen}
+              onClick={() => setReviewOpen(open => !open)}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 type-small text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
             >
-              <LifeBuoyIcon size={12} />
-              Export report…
+              <span>Review</span>
+              <ChevronDownIcon
+                size={14}
+                className={cn(
+                  'transition-transform duration-(--duration-fast)',
+                  reviewOpen && 'rotate-180',
+                )}
+              />
             </button>
           </div>
-        )}
+
+          {reviewOpen && (
+            <div className="grid gap-2 rounded-lg border border-hairline-soft bg-surface-card p-3 type-caption">
+              {!reportPreview && !reportError && (
+                <div className="flex items-center gap-2 text-muted-ink">
+                  <SpinnerIcon size={12} />
+                  Loading diagnostic report…
+                </div>
+              )}
+
+              {reportError && (
+                <div className="text-destructive">{reportError}</div>
+              )}
+
+              {reportPreview && (
+                <>
+                  <div className="flex items-center justify-between text-muted-ink">
+                    <span className="font-medium text-ink">
+                      Anonymized diagnostic payload
+                    </span>
+                    <span>
+                      {includeReport ? 'Will be included' : 'Not included'}
+                    </span>
+                  </div>
+                  <pre className="max-h-44 overflow-auto rounded-md border border-hairline-soft bg-floor p-2.5 font-mono text-[11px] leading-4 text-body">
+                    {JSON.stringify(reportPreview, null, 2)}
+                  </pre>
+                </>
+              )}
+
+              {onReportProblem && (
+                <div className="flex items-center justify-between gap-2 border-t border-hairline-soft pt-2 text-muted-ink">
+                  <span>Need to export full thread logs locally?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeFeedback();
+                      onReportProblem();
+                    }}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-ink hover:underline"
+                  >
+                    <LifeBuoyIcon size={12} />
+                    Export problem report…
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className="rounded-lg border border-hairline-soft bg-attention-soft/45 px-3 py-2 type-caption text-muted-ink">
-          Sends your feedback along with app version and platform to n8n. Never
-          prompts, code, or secrets.
+          {includeReport
+            ? 'Sends your feedback and anonymized diagnostic report as written to n8n. Check them for private details.'
+            : 'Sends your feedback along with app version and platform to n8n. Check it for private details.'}
         </div>
 
         {error && (

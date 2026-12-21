@@ -2,6 +2,7 @@ import {createHash, randomUUID} from 'node:crypto';
 
 import type {
   FeedbackCategory,
+  FeedbackDiagnosticReport,
   FeedbackReceipt,
 } from '@n8n-werk/protocol/host-api/feedback';
 
@@ -26,7 +27,7 @@ export interface FeedbackEnvelope {
   development: boolean;
   source: WireFeedbackSource;
   appModified: boolean | null;
-  report: null;
+  report: FeedbackDiagnosticReport | null;
   attachments: [];
   payloadHash: string;
 }
@@ -113,6 +114,7 @@ export function buildFeedbackEnvelope(input: {
   appRelease?: string | null;
   platform: string;
   development: boolean;
+  report?: FeedbackDiagnosticReport | null;
 }): FeedbackEnvelope {
   const submissionId = input.submissionId ?? randomUUID();
   const category: WireFeedbackCategory =
@@ -135,7 +137,7 @@ export function buildFeedbackEnvelope(input: {
     development: input.development,
     source,
     appModified: null,
-    report: null,
+    report: input.report ?? null,
     attachments: [] as [],
   };
 

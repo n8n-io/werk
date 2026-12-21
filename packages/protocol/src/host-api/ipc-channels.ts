@@ -332,6 +332,7 @@ export const invokeChannels = {
   modsUiRender: 'mods:ui-render',
   modsUiAction: 'mods:ui-action',
   contextMenuAction: 'window:context-menu-action',
+  previewFeedbackReport: 'feedback:preview-report',
   submitFeedback: 'feedback:submit',
 } as const;
 

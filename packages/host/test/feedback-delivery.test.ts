@@ -241,4 +241,60 @@ describe('feedbackHandlers', () => {
     assert.equal(receipt.reason, 'invalid_configuration');
     assert.match(receipt.message ?? '', /HTTPS/);
   });
+
+  it('builds an anonymized diagnostic report for preview and omits PII', async () => {
+    const ctx = {
+      env: {desktop: true, app: {version: '0.12.0', electron: '35.0.0'}},
+      settings: {
+        policy: 'auto',
+        network: 'git',
+        credentials: [
+          {
+            id: 'c1',
+            name: 'My Secret Key',
+            providerId: 'anthropic',
+            adapter: 'anthropic',
+          },
+        ],
+        models: [{id: 'claude-sonnet'}],
+      },
+      mcp: {
+        view: () => ({
+          servers: [
+            {
+              name: 'private-server',
+              config: {url: 'https://secret.example.com/mcp'},
+              state: 'connected',
+              tools: [{name: 'tool1'}],
+            },
+          ],
+          secrets: [],
+          problems: [],
+        }),
+      },
+      store: {projects: [{id: 'p1'}], threads: [{id: 't1'}, {id: 't2'}]},
+    } as unknown as AppContext;
+
+    const handlers = feedbackHandlers(ctx, {});
+    const report = await handlers.previewFeedbackReport();
+    const serialized = JSON.stringify(report);
+
+    assert.equal(report.appVersion, '0.12.0');
+    assert.equal(report.electronVersion, '35.0.0');
+    assert.equal(report.source, 'desktop');
+    assert.equal(report.modelsEnabledCount, 1);
+    assert.equal(report.projectsCount, 1);
+    assert.equal(report.threadsCount, 2);
+    assert.deepEqual(report.providers, [
+      {providerId: 'anthropic', adapter: 'anthropic'},
+    ]);
+
+    assert.deepEqual(report.mcpServers, [
+      {transport: 'http', state: 'connected', toolCount: 1},
+    ]);
+
+    assert.equal(serialized.includes('My Secret Key'), false);
+    assert.equal(serialized.includes('private-server'), false);
+    assert.equal(serialized.includes('secret.example.com'), false);
+  });
 });
