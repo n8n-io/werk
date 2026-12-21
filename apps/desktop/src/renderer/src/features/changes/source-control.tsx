@@ -282,12 +282,6 @@ export const SourceControl = memo(function SourceControl({
   const [filter, setFilter] = useState('');
   const [stagedMenuPath, setStagedMenuPath] = useState<string | null>(null);
   const [workingMenuPath, setWorkingMenuPath] = useState<string | null>(null);
-  const [base, setBase] = useStoredState<string | null>(
-    `sourceControlBase:${place?.projectId ?? ''}`,
-    null,
-    isNullableString,
-  );
-
   const checkoutKey = place
     ? `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
     : at
@@ -295,6 +289,13 @@ export const SourceControl = memo(function SourceControl({
         ? at
         : `${at.projectId}:${at.worktreeId ?? ''}`
       : null;
+
+  // Per checkout, so a base picked on one branch or worktree doesn't apply to the others.
+  const [base, setBase] = useStoredState<string | null>(
+    `sourceControlBase:${checkoutKey ?? ''}`,
+    null,
+    isNullableString,
+  );
 
   const log = useBranchLog(at, git, base, changes, checkoutKey, active);
   const {staged, working} = useIndex(
