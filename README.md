@@ -28,7 +28,7 @@ n8n Werk is an agent workspace with its own harness where you run agents, hand r
 
 ## Why n8n Werk?
 
-We want to build an enjoyable ADE experience with a SoTA harness that encapsulates where we think product development is going - **a collaborative surface where you and your teammates work together along with all of your agents and bots.** It's built by engineers who wanted it for themselves, and it shows: a place you'll really like working in.
+We want to build an enjoyable ADE experience with a SoTA harness that encapsulates where we think product development is going - **a collaborative surface where you and your teammates work together along with all of your agents and bots... a place you'll really like working in.**
 
 We want software factories to be an extension of our teams, built by us, evolving with our needs, trusted by us, and based on our workflows.
 
