@@ -89,6 +89,21 @@ describe('telemetry scrubbing', () => {
     );
 
     assert.equal(
+      scrubString('?client_id=abc&client_secret=abcdefghijklmnopqr'),
+      '?client_id=abc&client_secret=<redacted>',
+    );
+
+    assert.equal(
+      scrubString('message="failed with token=abcdefghijklmnopqr"'),
+      'message="failed with token=<redacted>"',
+    );
+
+    assert.equal(
+      scrubString('+https://alice:secretpw@example.org'),
+      '+https://<redacted>@example.org',
+    );
+
+    assert.equal(
       scrubString('password_reset_url=https://example.org/reset'),
       'password_reset_url=https://example.org/reset',
     );

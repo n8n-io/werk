@@ -89,48 +89,14 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\b[rs]k_(?:live|test)_[A-Za-z0-9]{20,}/g, '<redacted>'],
   [/\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/g, '<redacted>'],
   [
-    /(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/:@]*:[^\s/@]{3,}@/gi,
+    /(?<![A-Za-z0-9])([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/:@]*:[^\s/@]{3,}@/gi,
     '$1<redacted>@',
   ],
+  [
+    /(?<![A-Za-z0-9_])((?:(?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:api[_-]?key|secret(?:[_-](?:access[_-]?)?key)?|token|password|passwd)|(?:access|refresh|auth|client|api|session)(?:Token|Secret|Key|Password))\b["']?[ \t]*[:=][ \t]*)(?:(")[^"\r\n]{12,}"|(')[^'\r\n]{12,}'|[^\s"',}]{12,})/gi,
+    '$1$2$3<redacted>$2$3',
+  ],
 ];
-
-const ASSIGNED_VALUE =
-  /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{1,64})(["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]{12,})"|'([^'\r\n]{12,})'|([^\s"',}]{12,}))/g;
-
-const SECRET_LEAF_WORDS = new Set([
-  'secret',
-  'token',
-  'password',
-  'passwd',
-  'passphrase',
-  'apikey',
-]);
-
-const SECRET_KEY_PREFIXES = new Set([
-  'api',
-  'access',
-  'secret',
-  'private',
-  'signing',
-  'auth',
-]);
-
-function isSecretKeyName(key: string): boolean {
-  const words = key
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-    .split(/[_-]+/)
-    .filter(Boolean);
-
-  if (words.length === 0) return false;
-  const last = words[words.length - 1]!;
-  if (SECRET_LEAF_WORDS.has(last)) return true;
-
-  if (last === 'key' && words.length >= 2)
-    return SECRET_KEY_PREFIXES.has(words[words.length - 2]!);
-
-  return false;
-}
 
 export function scrubString(value: string): string {
   let out = value;
@@ -142,23 +108,6 @@ export function scrubString(value: string): string {
   for (const [pattern, replacement] of SECRET_PATTERNS) {
     out = out.replace(pattern, replacement);
   }
-
-  out = out.replace(
-    ASSIGNED_VALUE,
-    (
-      match,
-      key: string,
-      sep: string,
-      dq: string | undefined,
-      sq: string | undefined,
-    ) => {
-      if (!isSecretKeyName(key)) return match;
-      if (dq !== undefined) return `${key}${sep}"<redacted>"`;
-      if (sq !== undefined) return `${key}${sep}'<redacted>'`;
-
-      return `${key}${sep}<redacted>`;
-    },
-  );
 
   for (const [pattern, replacement] of PII_PATTERNS) {
     out = out.replace(pattern, replacement);
