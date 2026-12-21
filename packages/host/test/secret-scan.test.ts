@@ -81,6 +81,12 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
       'password=abcdefghijkl,token="supersecret12345"',
       'password=[REDACTED],token="[REDACTED]"',
     ],
+    ['DB_PASSWORD=$2b$10$abcdefghijklmnop', 'DB_PASSWORD=[REDACTED]'],
+    ['DB_PASSWORD=$uperSecret!123', 'DB_PASSWORD=[REDACTED]'],
+    [
+      'AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY,token=supersecret12345',
+      'AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY,token=[REDACTED]',
+    ],
     ['password="correct horse battery staple"', 'password="[REDACTED]"'],
     [
       'https://example.org/?api_key=abcdefghijklmnop',
@@ -128,6 +134,10 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     'const designToken = theme.colors.primary',
     'sessionKey: buildSessionKey(id)',
     'clientKey = "client:google"',
+    'AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY',
+    'AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}',
+    'AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY"',
+    'AWS_SECRET_ACCESS_KEY=process.env.AWS_SECRET_ACCESS_KEY',
   ]) {
     assert.deepEqual(findSecrets(benign), [], benign);
   }
