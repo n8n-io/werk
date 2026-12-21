@@ -149,6 +149,13 @@ describe('telemetry scrubbing', () => {
     ].join('\n');
 
     assert.equal(scrubString(`Key:\n${pem}\ndone`), 'Key:\n<redacted>\ndone');
+
+    const truncatedPem = [
+      '-----BEGIN ENCRYPTED PRIVATE KEY-----',
+      'MIIFLTBXBgkqhkiG9w0BBQ0wSjApBgkqhkiG9w0BBQwwHAQI1234567890abcdef',
+    ].join('\n');
+
+    assert.equal(scrubString(truncatedPem), '<redacted>');
   });
 
   it('drops forbidden property keys and scrubs remaining strings', () => {
@@ -234,6 +241,11 @@ describe('telemetry scrubbing', () => {
 
     const safe = scrubError(new Error('Invalid token for bob@company.co.uk'));
     assert.equal(safe.message, 'Invalid token for <email>');
+
+    assert.equal(
+      scrubString(`${'-'.repeat(64)}alice@example.com`),
+      `${'-'.repeat(64)}<email>`,
+    );
   });
 
   it('drops PII, person-property, and GeoIP keys', () => {

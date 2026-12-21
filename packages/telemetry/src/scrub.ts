@@ -66,10 +66,7 @@ const HOME_PATH_PATTERNS: Array<[RegExp, string]> = [
 ];
 
 const PII_PATTERNS: Array<[RegExp, string]> = [
-  [
-    /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
-    '<email>',
-  ],
+  [/\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '<email>'],
 ];
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
