@@ -24,13 +24,13 @@
 
 n8n Werk is an agent workspace with its own harness where you run agents, hand recurring work to bots and work in a visual way. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
 
-It beats Claude Code, Codex, and Antigravity on pass rate, cost, and speed. It also holds the top position on Hugging Face Harness Bench for open-weight models (GLM-5.3-Flash, DeepSeek-V4.1-Flash, and Inkling-2-Mini).
+**It beats Claude Code, Codex, and Antigravity on pass rate, cost, and speed.** It also holds the top position on Hugging Face Harness Bench for open-weight models (GLM-5.3-Flash, DeepSeek-V4.1-Flash, and Inkling-2-Mini).
 
 ## Why n8n Werk?
 
-Honest answer is, we don't know yet. We are still experimenting with it and figuring it out as we go. One thing we know is that n8n Werk is clicking for a lot of people within n8n and we built it because we didn't think existing ADEs were solving what we needed. We wanted an experience that helped us make decisions faster, reduce our cognitive load, package our work better and have more visual and collaborative ways of building products.
+We want to build an enjoyable ADE experience with a SoTA harness that encapsulates where we think product development is going - **a collaborative surface where you and your teammates work together along with all of your agents and bots.** It's built by engineers who wanted it for themselves, and it shows: a place you'll really like working in.
 
-We want to build an enjoyable ADE experience with a SoTA harness that encapsulates where we think product development is going - a collaborative surface where you and your teammates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, evolving with our needs, trusted by us, and based on our workflows.
+We want software factories to be an extension of our teams, built by us, evolving with our needs, trusted by us, and based on our workflows.
 
 Step one of that journey is building n8n Werk and that's where we are.
 
