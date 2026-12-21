@@ -5,15 +5,14 @@ import type {CoreEvent} from '@n8n-werk/protocol';
  * turn is in flight (e.g. finished, or started by an app intent / external trigger).
  */
 export function runningTurnPrompt(events: readonly CoreEvent[]): string | null {
-  let prompt: string | null = null;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!;
+    if (event.type === 'turn.finished') return null;
 
-  for (const event of events) {
     if (event.type === 'turn.started') {
-      prompt = event.intent || event.external ? null : event.text;
-    } else if (event.type === 'turn.finished') {
-      prompt = null;
+      return event.intent || event.external ? null : event.text;
     }
   }
 
-  return prompt;
+  return null;
 }
