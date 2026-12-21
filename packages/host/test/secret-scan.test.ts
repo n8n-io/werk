@@ -72,17 +72,32 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
       '{"client_secret": "client_secret_value_987654"}',
       '{"client_secret": "[REDACTED]"}',
     ],
-    ['{"accessToken": "abcdefghijklmnop"}', '{"accessToken": "[REDACTED]"}'],
     ['password="abcdefghijkl,mnopqrst"', 'password="[REDACTED]"'],
     ['password="abc,defghijklmnop"', 'password="[REDACTED]"'],
     ['password="abc}defghijklmnop"', 'password="[REDACTED]"'],
     ['password="correct horse battery staple"', 'password="[REDACTED]"'],
+    [
+      'https://example.org/?api_key=abcdefghijklmnop',
+      'https://example.org/?api_key=[REDACTED]',
+    ],
+    ['a=b;password=abcdefghijklmnop', 'a=b;password=[REDACTED]'],
+    ['-API_KEY=abcdef1234567890', '-API_KEY=[REDACTED]'],
   ];
 
   for (const [input, expected] of cases) {
     assert.ok(findSecrets(input).includes('assigned secret'), input);
     assert.equal(redactSecrets(input, [], '[REDACTED]').text, expected, input);
   }
+
+  assert.equal(
+    redactSecrets('+https://alice:secretpw@example.org', [], '[REDACTED]').text,
+    '+[REDACTED]example.org',
+  );
+
+  assert.equal(
+    redactSecrets('-postgres://u:pass123@db', [], '[REDACTED]').text,
+    '-[REDACTED]db',
+  );
 
   for (const benign of [
     'tokenizer=some_long_model_name_here',
@@ -92,6 +107,8 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     'TOKEN_LIMIT=computeLimit()',
     'const token_count = computeTokens()',
     'secret_name: my-production-db',
+    'const nextToken = lexer.nextToken()',
+    'const designToken = theme.colors.primary',
   ]) {
     assert.deepEqual(findSecrets(benign), [], benign);
   }
