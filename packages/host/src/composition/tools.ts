@@ -99,7 +99,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const skillOptions = {
       projectDirs: project.dirs,
       home: env.globalSkills === false ? null : home,
-      appDir: headless ? undefined : env.appSkillsDir,
+      appDir: env.appSkillsDir,
       extraSkills: env.extraSkills,
       // A reviewer may read skills but not write learned ones.
       learned: learned && {store: learned, threadId},
