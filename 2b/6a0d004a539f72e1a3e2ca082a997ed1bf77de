@@ -1,0 +1,22 @@
+apps/desktop/scripts/dev.mjs
+  s_65032089361ca4::t_0a0878fb1e138f 156,161
+apps/desktop/src/main/index.ts
+  s_65032089361ca4::t_d96509ea0408fc 122-125,128-134,136,138-141,155-157,159-161
+  s_65032089361ca4::t_a4747241c0ba04 137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2b6a0d004a539f72e1a3e2ca082a997ed1bf77de",
+  "prompts": {},
+  "sessions": {
+    "s_65032089361ca4": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28554-da79-769c-9de3-712ae71c1594",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
