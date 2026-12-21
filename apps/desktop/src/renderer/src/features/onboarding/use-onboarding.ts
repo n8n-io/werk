@@ -36,6 +36,7 @@ export function useOnboarding({
 
   /** What other coding agents here have to bring over; looked up at once, so it's known by the time a model is set. */
   const [scan, setScan] = useState<ImportScan | null>(null);
+  const [scanLoaded, setScanLoaded] = useState(() => !local());
   const [current, setCurrent] = useState<StepId>(initialStep);
 
   const [mode, setMode] = useState<ColorMode>(getColorMode);
@@ -74,14 +75,19 @@ export function useOnboarding({
 
   // Look up the local import scan on mount.
   useEffect(() => {
+    const api = local();
+    if (!api) return;
     let active = true;
 
-    void local()
-      ?.scanImports()
+    void api
+      .scanImports()
       .then(result => {
         if (active) setScan(result);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setScanLoaded(true);
+      });
 
     return () => {
       active = false;
@@ -115,14 +121,13 @@ export function useOnboarding({
   const stepIndex = steps.indexOf(current);
 
   useEffect(() => {
-    if (!startedTrackedRef.current) {
-      startedTrackedRef.current = true;
-      telemetry.track('onboarding_started', {
-        initial_step: initialStep,
-        step_count: steps.length,
-      });
-    }
-  }, [initialStep, steps.length]);
+    if (startedTrackedRef.current || !scanLoaded || mcpCatalog === null) return;
+    startedTrackedRef.current = true;
+    telemetry.track('onboarding_started', {
+      initial_step: initialStep,
+      step_count: steps.length,
+    });
+  }, [initialStep, steps.length, scanLoaded, mcpCatalog]);
 
   useEffect(() => {
     if (lastViewedStepRef.current === current) return;
@@ -202,7 +207,7 @@ export function useOnboarding({
   const connect = useCallback(async () => {
     const outcome = await mc.connect();
     if (!mountedRef.current) return;
-    const stepMeta = {provider: mc.provider, authMode: mc.authMode};
+    const stepMeta = {provider: mc.provider, authMode: mc.effectiveAuthMode};
 
     if (outcome === 'pick-model') {
       telemetry.track('onboarding_step_completed', {

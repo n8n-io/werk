@@ -678,6 +678,9 @@ export function useModelConnect({
     provider,
     providerInfo,
     authMode,
+    effectiveAuthMode: (useSubscription ? 'subscription' : 'api-key') as
+      | 'subscription'
+      | 'api-key',
     handleAuthModeChange,
     cancelSignIn,
     apiKey,

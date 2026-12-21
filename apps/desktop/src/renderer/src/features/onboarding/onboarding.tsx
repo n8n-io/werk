@@ -141,7 +141,10 @@ export function Onboarding({
               onConnect={() => void ob.connect()}
               onCancelSignIn={ob.cancelSignIn}
               onContinue={() => {
-                const meta = {provider: ob.provider, authMode: ob.authMode};
+                const meta = {
+                  provider: ob.provider,
+                  authMode: ob.effectiveAuthMode,
+                };
 
                 if (ob.needsModel) {
                   void ob.advanceFrom('connect', undefined, meta);
