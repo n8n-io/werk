@@ -1,0 +1,14 @@
+packages/host/test/host-terminals.test.ts
+  h_23d60aac2fe72e 100-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "265cf54a8b880e70eab3dde4e4368d09d740598e",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

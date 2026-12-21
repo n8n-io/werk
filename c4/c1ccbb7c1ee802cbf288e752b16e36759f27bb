@@ -1,0 +1,16 @@
+.github/actions/appimage/action.yml
+  h_23d60aac2fe72e 15-24
+scripts/smoke-appimage.mjs
+  h_23d60aac2fe72e 1-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c4c1ccbb7c1ee802cbf288e752b16e36759f27bb",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

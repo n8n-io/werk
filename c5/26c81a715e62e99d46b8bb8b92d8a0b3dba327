@@ -1,0 +1,68 @@
+apps/desktop/src/renderer/src/features/settings/terminal-tab.tsx
+  s_b11edf7479d58c::t_7499c267f39934 586
+packages/core/scripts/tb41/adapter.py
+  s_b11edf7479d58c::t_d4b8e5df2c0e2e 1,23-31,98,102,107-110,121-125,138,167,170,174,178,232,263-266,269-270,274-275,277,306
+.github/workflows/ci.yml
+  s_b11edf7479d58c::t_7499c267f39934 50
+apps/cli/src/main.ts
+  s_b11edf7479d58c::t_7499c267f39934 48,65,112,205
+  s_b11edf7479d58c::t_15987644704e32 55
+apps/cli/src/host/data-dir.ts
+  s_b11edf7479d58c::t_22b0cbc457444a 2-3,5,34-35,97,100
+apps/desktop/test/user-data-migration.test.ts
+  s_b11edf7479d58c::t_22b0cbc457444a 143-152,157-161
+  s_b11edf7479d58c::t_15987644704e32 153-156
+packages/host/src/worktrees/worktree-service.ts
+  s_b11edf7479d58c::t_7499c267f39934 1000,1262,1269
+apps/cli/test/connect.test.ts
+  s_b11edf7479d58c::t_e3b0251beefe68 111
+  s_b11edf7479d58c::t_7499c267f39934 214
+  s_b11edf7479d58c::t_22b0cbc457444a 101-110,112-114
+docs/cli-ci-contract.md
+  s_b11edf7479d58c::t_22b0cbc457444a 1,3-5,8,14,16,18,21,26,36,39-41,50,64-65,75,81,89,99
+packages/host/src/host-socket.ts
+  s_b11edf7479d58c::t_7499c267f39934 167,169
+scripts/bench-one-shot.mjs
+  s_b11edf7479d58c::t_7499c267f39934 236
+apps/cli/scripts/smoke.mjs
+  s_b11edf7479d58c::t_7499c267f39934 1,3,5,28,33,58-59,120,125,132-133,145-146,186,200,210,225,239
+  s_b11edf7479d58c::t_d4b8e5df2c0e2e 29,39-40
+  s_b11edf7479d58c::t_15987644704e32 233-236
+apps/cli/test/host-cli.test.ts
+  s_b11edf7479d58c::t_22b0cbc457444a 547-549
+  s_b11edf7479d58c::t_7499c267f39934 531-541,543-546,550-556,926
+  s_b11edf7479d58c::t_e3b0251beefe68 542,1004
+  s_b11edf7479d58c::t_15987644704e32 1000-1003
+packages/protocol/src/constants/index.ts
+  s_b11edf7479d58c::t_22b0cbc457444a 12
+packages/protocol/src/constants/paths.ts
+  s_b11edf7479d58c::t_22b0cbc457444a 10-26
+packages/host/src/worktrees/thread-move.ts
+  s_b11edf7479d58c::t_7499c267f39934 133
+apps/cli/src/host/run-model.ts
+  s_b11edf7479d58c::t_7499c267f39934 7,52-56
+apps/cli/src/host/connect.ts
+  s_b11edf7479d58c::t_7499c267f39934 111,187,233,291
+scripts/release-cloud.mjs
+  s_b11edf7479d58c::t_7499c267f39934 1,329
+apps/desktop/src/main/user-data-migration.ts
+  s_b11edf7479d58c::t_22b0cbc457444a 14-15
+docs/headless-runtime.md
+  s_b11edf7479d58c::t_22b0cbc457444a 1,9,25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c526c81a715e62e99d46b8bb8b92d8a0b3dba327",
+  "prompts": {},
+  "sessions": {
+    "s_b11edf7479d58c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a294f6-9f57-7552-9d99-eaf19d4453eb",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

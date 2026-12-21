@@ -1,0 +1,16 @@
+packages/sandbox/src/bubblewrap.ts
+  h_23d60aac2fe72e 112-121,184,263-273
+packages/sandbox/test/bubblewrap.test.ts
+  h_23d60aac2fe72e 112,267,274-292,294,297,340-378,391-394
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e15b3569283385a7907bf0270ca0b80c80c187a2",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}
