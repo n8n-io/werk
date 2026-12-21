@@ -72,6 +72,11 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
       '{"client_secret": "client_secret_value_987654"}',
       '{"client_secret": "[REDACTED]"}',
     ],
+    ['{"accessToken": "abcdefghijklmnop"}', '{"accessToken": "[REDACTED]"}'],
+    ['password="abcdefghijkl,mnopqrst"', 'password="[REDACTED]"'],
+    ['password="abc,defghijklmnop"', 'password="[REDACTED]"'],
+    ['password="abc}defghijklmnop"', 'password="[REDACTED]"'],
+    ['password="correct horse battery staple"', 'password="[REDACTED]"'],
   ];
 
   for (const [input, expected] of cases) {
@@ -83,7 +88,18 @@ test('finds and redacts underscore-prefixed and JSON assigned secrets while leav
     'tokenizer=some_long_model_name_here',
     'max_tokens=1000000000000',
     'DB_PASSWORD=short',
+    'password_reset_url=https://example.org/reset',
+    'TOKEN_LIMIT=computeLimit()',
+    'const token_count = computeTokens()',
+    'secret_name: my-production-db',
   ]) {
     assert.deepEqual(findSecrets(benign), [], benign);
   }
+
+  const start = performance.now();
+  assert.deepEqual(findSecrets('token-'.repeat(10_000)), []);
+  assert.ok(
+    performance.now() - start < 200,
+    'assigned-secret scan should stay linear on long hyphenated text',
+  );
 });
