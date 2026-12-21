@@ -63,8 +63,25 @@ export interface TelemetryEventMap {
     project_count?: number;
     startup_ms?: number;
   };
+  onboarding_started: {
+    initial_step: string;
+    step_count: number;
+  };
+  onboarding_step_viewed: {
+    step: string;
+    step_index: number;
+  };
   onboarding_step_completed: {
     step: string;
+    skipped?: boolean;
+    provider?: string;
+    auth_mode?: string;
+  };
+  onboarding_skipped: {
+    at_step: string;
+    step_index: number;
+    providers_configured_count: number;
+    mcp_servers_count: number;
   };
   onboarding_completed: {
     imported_from: string;

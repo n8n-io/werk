@@ -50,6 +50,8 @@ export function useOnboarding({
   );
 
   const mountedRef = useRef(true);
+  const startedTrackedRef = useRef(false);
+  const lastViewedStepRef = useRef<StepId | null>(null);
   const completedTrackedRef = useRef(false);
 
   useEffect(() => {
@@ -112,39 +114,84 @@ export function useOnboarding({
 
   const stepIndex = steps.indexOf(current);
 
+  useEffect(() => {
+    if (!startedTrackedRef.current) {
+      startedTrackedRef.current = true;
+      telemetry.track('onboarding_started', {
+        initial_step: initialStep,
+        step_count: steps.length,
+      });
+    }
+  }, [initialStep, steps.length]);
+
+  useEffect(() => {
+    if (lastViewedStepRef.current === current) return;
+    lastViewedStepRef.current = current;
+    telemetry.track('onboarding_step_viewed', {
+      step: current,
+      step_index: stepIndex,
+    });
+  }, [current, stepIndex]);
+
   /**
    * Opens the Personal workspace (making it when missing) and hands over to Home. A remote host has no folder of its own
    * for one (its projects are git repositories), so there Home starts with no project.
    */
   const finish = useCallback(
-    async (importedFrom?: string) => {
+    async (importedFrom?: string, options?: {skipped?: boolean}) => {
       if (!completedTrackedRef.current) {
         completedTrackedRef.current = true;
-        telemetry.track('onboarding_completed', {
-          imported_from: importedFrom || 'none',
-          providers_configured_count: settings.credentials.length,
-          mcp_servers_count: mcp.view?.servers.length ?? 0,
-        });
+
+        if (options?.skipped) {
+          telemetry.track('onboarding_skipped', {
+            at_step: current,
+            step_index: stepIndex,
+            providers_configured_count: settings.credentials.length,
+            mcp_servers_count: mcp.view?.servers.length ?? 0,
+          });
+        } else {
+          telemetry.track('onboarding_completed', {
+            imported_from: importedFrom || 'none',
+            providers_configured_count: settings.credentials.length,
+            mcp_servers_count: mcp.view?.servers.length ?? 0,
+          });
+        }
       }
 
       if (local()) await host.createPersonalProject();
       if (mountedRef.current) onDone();
     },
-    [onDone, settings.credentials.length, mcp.view?.servers.length],
+    [
+      current,
+      stepIndex,
+      onDone,
+      settings.credentials.length,
+      mcp.view?.servers.length,
+    ],
   );
 
   const skip = useCallback(async () => {
     mc.abandon();
     await run(() =>
-      finish().catch(() => {
+      finish(undefined, {skipped: true}).catch(() => {
         if (mountedRef.current) onDone();
       }),
     );
   }, [mc, run, finish, onDone]);
 
   const advanceFrom = useCallback(
-    async (from: StepId, importedFrom?: string) => {
-      telemetry.track('onboarding_step_completed', {step: from});
+    async (
+      from: StepId,
+      importedFrom?: string,
+      options?: {skipped?: boolean; provider?: string; authMode?: string},
+    ) => {
+      telemetry.track('onboarding_step_completed', {
+        step: from,
+        ...(options?.skipped ? {skipped: true} : {}),
+        ...(options?.provider ? {provider: options.provider} : {}),
+        ...(options?.authMode ? {auth_mode: options.authMode} : {}),
+      });
+
       const next = nextStep(steps, from);
       if (next) setCurrent(next);
       else await finish(importedFrom);
@@ -155,8 +202,19 @@ export function useOnboarding({
   const connect = useCallback(async () => {
     const outcome = await mc.connect();
     if (!mountedRef.current) return;
-    if (outcome === 'pick-model') setCurrent('model');
-    else if (outcome === 'done') await run(() => advanceFrom('connect'));
+    const stepMeta = {provider: mc.provider, authMode: mc.authMode};
+
+    if (outcome === 'pick-model') {
+      telemetry.track('onboarding_step_completed', {
+        step: 'connect',
+        provider: stepMeta.provider,
+        auth_mode: stepMeta.authMode,
+      });
+
+      setCurrent('model');
+    } else if (outcome === 'done') {
+      await run(() => advanceFrom('connect', undefined, stepMeta));
+    }
   }, [mc, run, advanceFrom]);
 
   const chooseModel = useCallback(async () => {

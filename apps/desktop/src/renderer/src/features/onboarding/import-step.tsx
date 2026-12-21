@@ -101,7 +101,10 @@ export function ImportStep({
 }: {
   scan: ImportScan;
   /** Ends setup, after an import or without one. */
-  onFinish: (importedFrom?: string) => Promise<void>;
+  onFinish: (
+    importedFrom?: string,
+    options?: {skipped?: boolean},
+  ) => Promise<void>;
   /** Currently open per-kind editor subview, controlled by the host shell so Back stays in the footer. */
   editing: ImportKind | null;
   onEditingChange: (next: ImportKind | null) => void;
@@ -325,14 +328,25 @@ export function ImportStep({
                 disabled={busy}
                 onClick={() => toggleApp(app.id)}
                 className={cn(
-                  'flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors duration-(--duration-fast) focus-visible:outline-2 focus-visible:outline-ring',
+                  'inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-3.5 text-[13px] font-medium shadow-xs transition-[background-color,border-color,color,box-shadow] duration-(--duration-fast) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50',
                   on
-                    ? 'border-ink bg-selected text-ink'
-                    : 'border-hairline text-muted-ink hover:border-hairline-strong hover:text-ink',
+                    ? 'border-ink bg-ink text-canvas'
+                    : 'border-hairline-strong bg-surface text-ink hover:border-ink/50 hover:bg-surface-hover',
                 )}
               >
                 <AppLogo app={app.id} />
-                {app.name}
+                <span>{app.name}</span>
+                <span
+                  aria-hidden
+                  className={cn(
+                    'flex size-4 items-center justify-center rounded-full border transition-colors',
+                    on
+                      ? 'border-canvas/30 bg-canvas text-ink'
+                      : 'border-hairline-strong bg-transparent',
+                  )}
+                >
+                  {on && <CheckIcon className="size-2.5 stroke-[2.75]" />}
+                </span>
               </button>
             );
           })}
@@ -404,7 +418,11 @@ export function ImportStep({
         <button
           type="button"
           disabled={busy}
-          onClick={() => void (nothing ? run(onFinish) : runImport())}
+          onClick={() =>
+            void (nothing
+              ? run(() => onFinish(undefined, {skipped: true}))
+              : runImport())
+          }
           className="inline-flex h-10 w-[240px] items-center justify-center gap-2 rounded-lg bg-ink text-[14px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {importing ? (
@@ -420,7 +438,7 @@ export function ImportStep({
         <button
           type="button"
           disabled={busy}
-          onClick={() => void run(onFinish)}
+          onClick={() => void run(() => onFinish(undefined, {skipped: true}))}
           className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
         >
           Skip this step

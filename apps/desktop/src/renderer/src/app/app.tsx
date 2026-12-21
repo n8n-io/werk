@@ -5899,6 +5899,11 @@ export function App() {
                   panelDock={panelDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
+                  onReportProblem={
+                    thread && canExport()
+                      ? () => openExport(thread.id)
+                      : undefined
+                  }
                   onTogglePanel={
                     panelAllowed
                       ? () => setPanelOpen(open => !open)
@@ -6072,11 +6077,6 @@ export function App() {
                     onScratchpad={openScratchpad}
                     onSettings={() => openSettings()}
                     onAccountSettings={() => openSettings('cloud')}
-                    onReportProblem={
-                      thread && canExport()
-                        ? () => openExport(thread.id)
-                        : undefined
-                    }
                     onOpenModRail={openModRail}
                   />
                   {/* Stays mounted so state like scroll position is kept; hidden snaps immediately without animating width,

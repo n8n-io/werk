@@ -1,4 +1,10 @@
-import {MicIcon, PanelBottomIcon} from 'lucide-react';
+import {
+  BugIcon,
+  LifeBuoyIcon,
+  LightbulbIcon,
+  MicIcon,
+  PanelBottomIcon,
+} from 'lucide-react';
 import {
   type ComponentProps,
   createContext,
@@ -15,11 +21,21 @@ import {
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
   Tooltip,
   TooltipContent,
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {openFeedback} from '@/features/feedback';
 import {ModStatusPills} from '@/features/mods';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
@@ -69,6 +85,7 @@ export function WindowBar({
   panelNeed,
   voiceActive,
   onToggleVoice,
+  onReportProblem,
   children,
 }: {
   sidebarOpen: boolean;
@@ -82,6 +99,8 @@ export function WindowBar({
   voiceActive?: boolean;
   /** Toggles realtime voice control. */
   onToggleVoice?: () => void;
+  /** Exports a diagnostic bundle for the open thread, when available. */
+  onReportProblem?: () => void;
   /**
    * The dot of the most urgent other thread needing you (waiting, interrupted, or finished and unread), and how many
    * do. With the panel closed its toggle wears the dot, so the Threads tab's signal isn't hidden with it.
@@ -140,6 +159,7 @@ export function WindowBar({
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
       <div className="flex h-full shrink-0 items-center gap-0.5">
         <ModStatusPills slot="windowbar" className="mr-1" />
+        <FeedbackMenuButton onReportProblem={onReportProblem} />
         {onToggleVoice ? (
           <Tooltip>
             <TooltipTrigger
@@ -225,6 +245,57 @@ export function WindowBar({
         </Tooltip>
       </div>
     </header>
+  );
+}
+
+/** Opens a compact menu to report a bug, suggest an idea, or export diagnostics for the open thread. */
+function FeedbackMenuButton({onReportProblem}: {onReportProblem?: () => void}) {
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <DropdownMenuTrigger
+              render={
+                <BarButton aria-label="Report a bug or send feedback">
+                  <BugIcon size={15} />
+                </BarButton>
+              }
+            />
+          }
+        />
+        <TooltipContent side="bottom" align="end">
+          Report a bug
+        </TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent
+        side="bottom"
+        align="end"
+        sideOffset={6}
+        className="w-52"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Feedback</DropdownMenuLabel>
+          <DropdownMenuItem onClick={() => openFeedback('bug')}>
+            <BugIcon size={13} />
+            Report a bug
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => openFeedback('idea')}>
+            <LightbulbIcon size={13} />
+            Suggest an idea
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+        {onReportProblem && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onReportProblem}>
+              <LifeBuoyIcon size={13} />
+              Export problem report…
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

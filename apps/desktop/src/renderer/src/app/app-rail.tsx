@@ -6,15 +6,11 @@ import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   BotIcon,
-  BugIcon,
   ClockIcon,
   MessagesSquareIcon,
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
-  LifeBuoyIcon,
-  LightbulbIcon,
-  MegaphoneIcon,
   NotebookTextIcon,
   PanelLeftIcon,
 } from 'lucide-react';
@@ -44,11 +40,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
@@ -62,7 +56,6 @@ import {
 import {VirtualRows} from '@/components/virtual-rows';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
-import {openFeedback} from '@/features/feedback';
 import {MemoryPage} from '@/features/memory';
 import {modIcon, useModUiContext} from '@/features/mods';
 import {ProjectTile} from '@/features/projects';
@@ -133,7 +126,6 @@ interface AppRailProps {
   onScratchpad: () => void;
   onSettings: () => void;
   onAccountSettings: () => void;
-  onReportProblem?: () => void;
   onOpenModRail?: (modId: string, pageId: string) => void;
 }
 
@@ -158,7 +150,6 @@ export function AppRail(props: AppRailProps): ReactNode {
   const onScratchpad = useStableCallback(props.onScratchpad);
   const onSettings = useStableCallback(props.onSettings);
   const onAccountSettings = useStableCallback(props.onAccountSettings);
-  const onReportProblem = useStableCallback(props.onReportProblem);
   const onOpenModRail = useStableCallback((modId: string, pageId: string) =>
     props.onOpenModRail?.(modId, pageId),
   );
@@ -179,7 +170,6 @@ export function AppRail(props: AppRailProps): ReactNode {
       onScratchpad={onScratchpad}
       onSettings={onSettings}
       onAccountSettings={onAccountSettings}
-      onReportProblem={props.onReportProblem ? onReportProblem : undefined}
       onOpenModRail={onOpenModRail}
     />
   );
@@ -233,7 +223,6 @@ const Rail = memo(function Rail({
   onScratchpad,
   onSettings,
   onAccountSettings,
-  onReportProblem,
   onOpenModRail,
 }: AppRailProps) {
   const share = useBranding() === 'share';
@@ -622,11 +611,6 @@ const Rail = memo(function Rail({
             );
           })}
           <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
-          <FeedbackButton
-            showLabel={showNames}
-            iconSize={iconSize}
-            onReportProblem={onReportProblem}
-          />
           <RailButton
             label="Settings"
             showLabel={showNames}
@@ -768,56 +752,6 @@ function KeepAwakeButton({
             aria-label="Keep screen on"
           />
         </label>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** Opens a compact menu to report a bug, suggest an idea, or export diagnostics for the open thread. */
-function FeedbackButton({
-  showLabel,
-  iconSize,
-  onReportProblem,
-}: {
-  showLabel: boolean;
-  iconSize: number;
-  onReportProblem?: () => void;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <RailButton label="Feedback" showLabel={showLabel} active={false}>
-            <MegaphoneIcon size={iconSize} />
-          </RailButton>
-        }
-      />
-      <DropdownMenuContent
-        side="right"
-        align="end"
-        sideOffset={12}
-        className="w-52"
-      >
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Feedback</DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => openFeedback('bug')}>
-            <BugIcon size={13} />
-            Report a bug
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => openFeedback('idea')}>
-            <LightbulbIcon size={13} />
-            Suggest an idea
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        {onReportProblem && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onReportProblem}>
-              <LifeBuoyIcon size={13} />
-              Export problem report…
-            </DropdownMenuItem>
-          </>
-        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
