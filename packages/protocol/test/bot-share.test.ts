@@ -3,6 +3,7 @@ import {test} from 'node:test';
 
 import {
   BOT_SHARE_FORMAT,
+  LEGACY_BOT_SHARE_FORMAT,
   BOT_SHARE_VERSION,
   botShareFilename,
   exportBotShare,
@@ -356,12 +357,27 @@ test('an unsupported stored trigger cannot crash the share dialog', () => {
   );
 });
 
+test('parseBotShare accepts legacy n8n-loop-bot format for backwards compatibility', () => {
+  const legacyJson = JSON.stringify({
+    format: LEGACY_BOT_SHARE_FORMAT,
+    version: 1,
+    bot: {name: 'Legacy Bot', job: 'Helps out.'},
+  });
+
+  const parsed = parseBotShare(legacyJson);
+
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.bot.name, 'Legacy Bot');
+  assert.equal(parsed.bot.job, 'Helps out.');
+});
+
 test('botShareFilename slugifies bot names safely', () => {
-  assert.equal(botShareFilename('Mira'), 'mira.loopbot.json');
+  assert.equal(botShareFilename('Mira'), 'mira.werkbot.json');
   assert.equal(
     botShareFilename('Chief of Staff (v2)!'),
-    'chief-of-staff-v2.loopbot.json',
+    'chief-of-staff-v2.werkbot.json',
   );
 
-  assert.equal(botShareFilename('   !!!   '), 'bot.loopbot.json');
+  assert.equal(botShareFilename('   !!!   '), 'bot.werkbot.json');
 });

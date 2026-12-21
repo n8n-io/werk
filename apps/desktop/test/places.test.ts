@@ -5,7 +5,7 @@ import type {
   Project,
   ThreadSummary,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {
   cloudFallbackThreads,
@@ -15,9 +15,13 @@ import {
 } from '../src/renderer/src/features/sidebar/project-places.ts';
 import {
   latestThreadIn,
+  MAX_PLACE_VIEWS,
+  MAX_PROJECT_PLACES,
   openPlace,
+  rememberPlaceView,
   samePlace,
 } from '../src/renderer/src/lib/places.ts';
+import {viewState} from '../src/renderer/src/lib/view-state.ts';
 
 const t = (
   id: string,
@@ -110,7 +114,7 @@ test('opening a place goes to its latest thread, or starts one there', async () 
   const calls: unknown[][] = [];
   (globalThis as {window?: unknown}).window = {
     dispatchEvent: () => true,
-    n8nLoop: {
+    n8nWerk: {
       openThread: async (...a: unknown[]) => void calls.push(['open', ...a]),
       newThread: async (...a: unknown[]) => void calls.push(['new', ...a]),
     },
@@ -240,4 +244,49 @@ test('main place header is hidden for non-git folders with no worktrees', () => 
   assert.equal(showMainPlaceHeader(git, 0, 0), true);
   assert.equal(showMainPlaceHeader(nonGit, 1, 0), true);
   assert.equal(showMainPlaceHeader(nonGit, 0, 1), true);
+});
+
+test('rememberPlaceView caps placeViews and projectPlaces as an LRU', () => {
+  (globalThis as {window?: unknown}).window = {
+    dispatchEvent: () => true,
+    n8nWerk: {
+      setViewState: async () => {},
+    },
+  };
+
+  viewState.set('placeViews', {});
+  viewState.set('projectPlaces', {});
+
+  const total = Math.max(MAX_PLACE_VIEWS, MAX_PROJECT_PLACES) + 25;
+
+  for (let i = 0; i < total; i++) {
+    rememberPlaceView(
+      {projectId: `proj-${i}`, worktreeId: null},
+      `thread-${i}`,
+    );
+  }
+
+  // Refresh an older surviving entry so it moves to the end and survives the next eviction.
+  const keepIdx = total - MAX_PLACE_VIEWS;
+  rememberPlaceView(
+    {projectId: `proj-${keepIdx}`, worktreeId: null},
+    `thread-${keepIdx}-updated`,
+  );
+
+  rememberPlaceView(
+    {projectId: 'proj-extra', worktreeId: null},
+    'thread-extra',
+  );
+
+  const views = viewState.get('placeViews') as Record<string, string | null>;
+  const places = viewState.get('projectPlaces') as Record<string, unknown>;
+
+  assert.equal(Object.keys(views).length, MAX_PLACE_VIEWS);
+  assert.equal(Object.keys(places).length, MAX_PROJECT_PLACES);
+  assert.equal(views[`proj-${keepIdx}:local`], `thread-${keepIdx}-updated`);
+  assert.equal(views['proj-0:local'], undefined);
+  assert.equal(views['proj-extra:local'], 'thread-extra');
+  assert.ok(`proj-${keepIdx}` in places);
+  assert.ok(!('proj-0' in places));
+  assert.ok('proj-extra' in places);
 });

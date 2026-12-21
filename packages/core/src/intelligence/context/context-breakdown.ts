@@ -4,7 +4,7 @@ import {
   FIND_TOOLS,
   LOAD_SKILL,
   parseMcpToolName,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {countAttachmentRefs, IMAGE_CHARS} from '../attachments.ts';

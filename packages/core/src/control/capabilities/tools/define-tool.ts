@@ -2,7 +2,7 @@ import type {
   AgentEventInput,
   ApprovalPolicy,
   PendingAction,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {FlexibleSchema} from 'ai';
 import {toJSONSchema, type z} from 'zod';
 
@@ -14,6 +14,7 @@ import type {Spawn} from '../../loop/types.ts';
 import type {Authorization} from '../../policy/approval-flow.ts';
 import type {Decision} from '../../policy/approval-policy.ts';
 import type {ReviewProfile} from '../../review-profile.ts';
+import type {HistoryAccess} from '../history-tool.ts';
 
 /**
  * What a tool's approval check gets: the policy and a read-only look at the workspace. It decides; it can't write files
@@ -56,6 +57,8 @@ export interface RunContext {
   ) => Promise<Authorization>;
   /** Stable id of the top-level thread that owns the approval UI, shared across its subagents. */
   approvalScope?: string;
+  /** Access to this thread's raw history (and optional cross-thread reader) for `run_script`'s `history.*` API. */
+  history?: HistoryAccess;
 }
 
 /**

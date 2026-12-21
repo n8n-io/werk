@@ -1,4 +1,4 @@
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {ArrowLeftIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
@@ -95,7 +95,7 @@ export function Onboarding({
         }}
       />
 
-      {/* Clean drag region — kept clear of macOS traffic lights, compact on mobile */}
+      {/* Clean drag region: kept clear of macOS traffic lights, compact on mobile */}
       <header className="relative z-10 h-6 shrink-0 pt-[env(safe-area-inset-top)] [-webkit-app-region:drag] sm:h-12" />
 
       {/* Main centered stage */}
@@ -121,6 +121,8 @@ export function Onboarding({
               keyUrl={ob.providerInfo.keyUrl}
               shownTabs={ob.shownTabs}
               allProviders={ob.allProviders}
+              authMode={ob.authMode}
+              onAuthModeChange={ob.handleAuthModeChange}
               apiKey={ob.apiKey}
               baseURL={ob.baseURL}
               showOthers={ob.showOthers}
@@ -130,10 +132,14 @@ export function Onboarding({
               onBaseURLChange={ob.handleBaseURLChange}
               connected={ob.connected}
               connectedModel={ob.connectedModel}
+              connectedAccount={ob.connectedAccount}
+              detectedClaudeSession={ob.detectedClaudeSession}
               busy={ob.busy}
               locked={ob.locked}
               error={ob.error}
+              errorInfo={ob.errorInfo}
               onConnect={() => void ob.connect()}
+              onCancelSignIn={ob.cancelSignIn}
               onContinue={() =>
                 ob.needsModel
                   ? ob.setCurrent('model')

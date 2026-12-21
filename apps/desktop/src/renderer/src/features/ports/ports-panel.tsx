@@ -1,5 +1,5 @@
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import type {ListeningPort} from '@n8n-loop/protocol/host-api/ports';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
+import type {ListeningPort} from '@n8n-werk/protocol/host-api/ports';
 import {
   CheckIcon,
   CopyIcon,
@@ -152,10 +152,10 @@ function ExpandedPortDetails({
           {port.bindAddress ?? '127.0.0.1'}:{port.port} ({port.protocol})
         </span>
         <span className="text-muted-soft">PID</span>
-        <span className="font-mono text-ink">{port.pid ?? '—'}</span>
+        <span className="font-mono text-ink">{port.pid ?? '-'}</span>
         <span className="text-muted-soft">Command</span>
         <span className="break-all font-mono text-[10.5px] text-muted-ink">
-          {port.command ?? '—'}
+          {port.command ?? '-'}
         </span>
       </div>
       <div className="mt-2 flex items-center gap-1 border-t border-hairline-soft pt-1.5">

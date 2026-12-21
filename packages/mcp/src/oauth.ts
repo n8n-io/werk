@@ -10,11 +10,13 @@ import type {
   OAuthDiscoveryState,
   OAuthTokens,
 } from '@modelcontextprotocol/client';
-import {writeFileAtomic} from '@n8n-loop/core';
+import {writeFileAtomic} from '@n8n-werk/core';
 import {
+  CLOUD_OAUTH_ORIGINS,
   DESKTOP_OAUTH_REDIRECT_URI,
   MCP_CLIENT_METADATA,
-} from '@n8n-loop/protocol/constants';
+  mcpClientMetadataForOrigin,
+} from '@n8n-werk/protocol/constants';
 
 import {hash, loopHome} from './config.ts';
 import {oauthCallbackPage} from './oauth-page.ts';
@@ -160,20 +162,31 @@ export class OAuthProvider implements OAuthClientProvider {
   /** The SDK prefers an existing client, then CIMD if advertised, then dynamic registration. */
   get clientMetadataUrl(): string | undefined {
     if (this.preset) return undefined;
-    const {client_id, redirect_uris} = MCP_CLIENT_METADATA;
-    if (redirect_uris.includes(this.redirect)) return client_id;
+
+    for (const origin of CLOUD_OAUTH_ORIGINS) {
+      const {client_id, redirect_uris} = mcpClientMetadataForOrigin(origin);
+
+      if (redirect_uris.includes(this.redirect)) {
+        // Keep desktop loopback redirects pinned to the stable MCP_CLIENT_METADATA.client_id.
+        return this.redirect === DESKTOP_OAUTH_REDIRECT_URI
+          ? MCP_CLIENT_METADATA.client_id
+          : client_id;
+      }
+    }
 
     // RFC 8252 §7.3: only the loopback port may vary when the preferred one is busy.
     if (!URL.canParse(this.redirect)) return undefined;
     const local = new URL(DESKTOP_OAUTH_REDIRECT_URI);
     local.port = new URL(this.redirect).port;
 
-    return local.href === this.redirect ? client_id : undefined;
+    return local.href === this.redirect
+      ? MCP_CLIENT_METADATA.client_id
+      : undefined;
   }
 
   get clientMetadata(): OAuthClientMetadata {
     return {
-      client_name: 'n8n Loop',
+      client_name: 'n8n Werk',
       redirect_uris: [this.redirect],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],

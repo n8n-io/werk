@@ -1,5 +1,6 @@
 import {
   isSafeSyncBlobKey,
+  JSON_ONLY_STORAGE_RPC_OPS,
   serializeStorageRpcError,
   STORAGE_RPC_PATH,
   SYNC_EVENTS_PATH,
@@ -10,9 +11,9 @@ import {
   type SyncBlobBatch,
   type SyncMeta,
   type SyncThreadBatch,
-} from '@n8n-loop/host';
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+} from '@n8n-werk/host';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 import {
   type BoxExecOptions,
   CLOUD_PROVIDER_EXEC_STREAM_PATH,
@@ -22,7 +23,7 @@ import {
   CLOUD_PROVIDER_PTY_WRITE_PATH,
   CLOUD_PROVIDER_RPC_PATH,
   serializeCloudProviderError,
-} from '@n8n-loop/sandbox';
+} from '@n8n-werk/sandbox';
 
 import type {AccountHosts} from './account-hosts';
 import type {AccountDirectory} from './accounts';
@@ -508,7 +509,11 @@ export function accountGate(
             origin,
           );
 
-          send(res, 200, {ok: true, value: encodeWire(value ?? null)}, req);
+          const wireValue = JSON_ONLY_STORAGE_RPC_OPS.has(body.op)
+            ? (value ?? null)
+            : encodeWire(value ?? null);
+
+          send(res, 200, {ok: true, value: wireValue}, req);
         } catch (err) {
           send(res, 200, serializeStorageRpcError(err), req);
         }

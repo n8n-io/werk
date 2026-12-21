@@ -4,7 +4,7 @@ import type {
   ApprovalPolicy,
   CoreEvent,
   PermissionRule,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   type Bot,
   type BotInput,
@@ -15,8 +15,8 @@ import {
   MAX_BOT_RULES,
   randomBotFace,
   stripHandoff,
-} from '@n8n-loop/protocol/host-api/bots';
-import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
+} from '@n8n-werk/protocol/host-api/bots';
+import {answerSummary, runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 import {
   type BotTrigger,
   MAX_GATHERED,
@@ -24,7 +24,7 @@ import {
   triggerMatches,
   triggerSummary,
   triggerText,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 
 import {JsonDoc} from '../data/json-doc';
 import type {DocumentStore} from '../data/storage';
@@ -207,7 +207,10 @@ export interface BotsDeps {
   /** Starts a turn in the conversation. Throws, saying why, when it can't. */
   send(threadId: string, message: OutgoingMessage): void | Promise<void>;
   /** Sends the message as the conversation's next turn: at once when it's idle, after the current turn when not. */
-  post(threadId: string, message: OutgoingMessage): void | Promise<void>;
+  post(
+    threadId: string,
+    message: OutgoingMessage,
+  ): string | null | void | Promise<void>;
   /** The conversation's history. */
   events(
     threadId: string,
@@ -216,6 +219,8 @@ export interface BotsDeps {
   eventsVersion?(threadId: string): string | Promise<string>;
   /** Messages waiting to go into a conversation once its current turn ends. */
   queued?(threadId: string): readonly OutgoingMessage[];
+  /** Called when a bot trigger fires and posts a message. */
+  onTriggerFired?(trigger: BotTrigger): void;
   /** Bot messages currently queued on a specific thread (for trigger awareness of prior/other-bot queued messages). */
   threadBotQueue?(threadId: string): {
     paused: boolean;
@@ -583,9 +588,11 @@ export class Bots {
    * Sends a message the user didn't type into a bot's conversation, e.g. another bot's request or answer; it waits for
    * the turn running there, if any, and shows as unread.
    */
-  deliver(threadId: string, message: OutgoingMessage): void {
-    this.deps.post(threadId, message);
+  deliver(threadId: string, message: OutgoingMessage): string | null {
+    const queuedId = this.deps.post(threadId, message);
     this.deps.changed();
+
+    return typeof queuedId === 'string' ? queuedId : null;
   }
 
   /**
@@ -939,6 +946,8 @@ export class Bots {
         triggerMessage(trigger, events, dropped, queueNote),
       );
 
+      this.deps.onTriggerFired?.(trigger);
+
       return true;
     } catch (err) {
       console.error(`[bots] ${bot.name}'s trigger failed to fire:`, err);
@@ -1073,7 +1082,7 @@ export class Bots {
       const status = q.paused ? `paused: ${q.reason ?? 'working'}` : 'active';
       const lines = q.messages.map(m =>
         formatQueuedBotItem(m, bot.id, {
-          mineLabel: ' (yours — already queued from a previous run)',
+          mineLabel: ' (yours - already queued from a previous run)',
           indent: '',
         }),
       );
@@ -1086,7 +1095,7 @@ export class Bots {
     if (!sections.length) return undefined;
 
     return [
-      'Note on already-queued bot messages (consider these before sending another message; use loop_threads queue_update / queue_remove to edit or drop your own, or coordinate with other bots):',
+      'Note on already-queued bot messages (consider these before sending another message; use werk_threads queue_update / queue_remove to edit or drop your own, or coordinate with other bots):',
       ...sections,
     ].join('\n');
   }

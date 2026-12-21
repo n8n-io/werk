@@ -13,8 +13,21 @@ export function issueHandlers(
   s: IssueService = issueService(ctx),
 ): IssueHandlers {
   return {
+    // Polled in the background every 65s by use-project-issues.ts; don't spam telemetry.
     getProjectIssues: s.getProjectIssues,
-    setThreadIssue: s.setThreadIssue,
-    listRecentIssues: s.listRecentIssues,
+    setThreadIssue: (threadId, issue) => {
+      const res = s.setThreadIssue(threadId, issue);
+      ctx.telemetry?.track('linear_issue_used', {
+        action: issue ? 'linked' : 'unlinked',
+      });
+
+      return res;
+    },
+    listRecentIssues: async (...args) => {
+      const res = await s.listRecentIssues(...args);
+      ctx.telemetry?.track('linear_issue_used', {action: 'list_recent'});
+
+      return res;
+    },
   };
 }

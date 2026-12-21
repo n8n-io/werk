@@ -31,7 +31,7 @@ The local vs. cloud separation currently has three compounding weaknesses across
 
 ## Holistic 4-Stage Plan
 
-### Stage 1 — Correctness, Security & Protocol Hardening
+### Stage 1: Correctness, Security & Protocol Hardening
 
 1. **Tenant-scope cloud sandboxes (`apps/server/src/account-hosts.ts`, `packages/sandbox/src/cloud/remote-provider.ts`):**
    - Track and verify `boxId → accountId` ownership on every `/api/cloud-provider/*` RPC, `exec-stream`, and `pty/open` call.
@@ -50,7 +50,7 @@ The local vs. cloud separation currently has three compounding weaknesses across
 5. **Gate `/healthz` diagnostics (`apps/server/src/http.ts`, `apps/server/src/server.ts`):**
    - Return minimal `{ok: true}` publicly; return detailed `pool` and `memoryMb` only when explicitly authorized or in test/debug mode.
 
-### Stage 2 — PGlite & Postgres Performance Overhaul
+### Stage 2: PGlite & Postgres Performance Overhaul
 
 1. **PGlite fast path (`packages/host/src/data/pg/sql.ts`):**
    - Enable `relaxedDurability: true` for on-disk desktop PGlite databases with explicit `CHECKPOINT` on clean `close()`.
@@ -62,7 +62,7 @@ The local vs. cloud separation currently has three compounding weaknesses across
    - Add indexes: `thread_events (account_id, thread_id, seq)`, `sync_tombstones (account_id, deleted_at)`, `thread_leases (expires_at)`.
    - Cache serialized JSON + SHA-256 row hashes in a `WeakMap<object, Row>` inside `PgThreadLog` so incremental saves on 500+ message threads are O(changed) instead of O(N) CPU on both PGlite and Postgres.
 
-### Stage 3 — Lightweight Multi-Instance Sync Hub (`LISTEN/NOTIFY`)
+### Stage 3: Lightweight Multi-Instance Sync Hub (`LISTEN/NOTIFY`)
 
 1. **Lightweight `GET /api/sync/events` SSE endpoint (`apps/server/src/account-gate.ts`, `apps/server/src/account-hosts.ts`):**
    - Subscribe desktop `RemoteSyncWatcher` to a lightweight `AccountChangeHub` backed by Postgres `LISTEN/NOTIFY` (`account_changes`) + in-process fallback.
@@ -70,7 +70,7 @@ The local vs. cloud separation currently has three compounding weaknesses across
    - Fans out writes across N Cloud Run instances automatically, tagging each notification with `scope` and `origin` so desktop ignores its own writes.
    - `RemoteSyncWatcher` connects to `/api/sync/events` and falls back to `/api/events` on 404 for backwards compatibility.
 
-### Stage 4 — Local-First Desktop Sync & Future UX Parity
+### Stage 4: Local-First Desktop Sync & Future UX Parity
 
 - Local PGlite shadow/delta-sync engine for offline-capable signed-in desktop, WebSocket-multiplexed in-sandbox daemon, dirty-worktree auto-checkpointing, and Mac-as-a-Compute-Node (tracked as follow-on milestones on top of Stages 1–3).
 

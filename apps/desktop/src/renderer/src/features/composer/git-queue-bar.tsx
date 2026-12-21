@@ -1,4 +1,4 @@
-import type {GitJob, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {GitJob, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowDownToLineIcon,
   ArrowUpIcon,
@@ -138,6 +138,19 @@ export function GitQueueBar({
           <span className="font-medium">{first.place}</span>
           <span className="text-muted-ink"> · {waitingFor}</span>
         </span>
+        {waiting.length > 0 && (
+          <TabIconAction
+            label={
+              waiting.length > 1
+                ? `Cancel all ${waiting.length} queued git operations`
+                : 'Cancel queued git operation'
+            }
+            className={!(meBusy && !running) ? TAB_ICON_ACTION_LAST : undefined}
+            onClick={() => waiting.forEach(j => onAction(j.id, 'remove'))}
+          >
+            <XIcon size={13} />
+          </TabIconAction>
+        )}
         {meBusy && !running && (
           <TabIconAction
             label={
@@ -148,7 +161,7 @@ export function GitQueueBar({
             className={cn(
               'text-ink',
               TAB_ICON_ACTION_DANGER,
-              busy.length > 1 && 'px-1.5',
+              TAB_ICON_ACTION_LAST,
             )}
             onClick={() => onAction(first.id, 'run')}
           >
@@ -158,19 +171,6 @@ export function GitQueueBar({
                 {busy.length}
               </span>
             )}
-          </TabIconAction>
-        )}
-        {waiting.length > 0 && (
-          <TabIconAction
-            label={
-              waiting.length > 1
-                ? `Cancel all ${waiting.length} queued git operations`
-                : 'Cancel queued git operation'
-            }
-            className={TAB_ICON_ACTION_LAST}
-            onClick={() => waiting.forEach(j => onAction(j.id, 'remove'))}
-          >
-            <XIcon size={13} />
           </TabIconAction>
         )}
       </div>

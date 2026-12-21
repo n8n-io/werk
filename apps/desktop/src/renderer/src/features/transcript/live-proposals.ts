@@ -1,4 +1,4 @@
-import {isMcpServerRequest} from '@n8n-loop/protocol';
+import {isMcpServerRequest} from '@n8n-werk/protocol';
 import {createContext} from 'react';
 
 import type {Item} from './transcript-reducer';

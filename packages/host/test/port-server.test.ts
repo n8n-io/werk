@@ -5,10 +5,10 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {MessageChannel, type MessagePort} from 'node:worker_threads';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {RpcPeer} from '@n8n-loop/protocol/host-api/port-rpc';
-import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {RpcPeer} from '@n8n-werk/protocol/host-api/port-rpc';
+import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {createHost, servePort} from '../src/index.ts';
 import {testEnv} from './host-env.ts';

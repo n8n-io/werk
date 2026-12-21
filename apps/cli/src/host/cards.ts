@@ -4,7 +4,7 @@ import {
   describeRule,
   type PendingAction,
   type QuestionAnswer,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {CardAnswer, CardEvent} from './turn.ts';
 

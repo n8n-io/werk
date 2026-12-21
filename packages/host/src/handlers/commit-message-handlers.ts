@@ -1,4 +1,4 @@
-import {generateCommitMessage} from '@n8n-loop/core';
+import {appendCommitTrailers, generateCommitMessage} from '@n8n-werk/core';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -64,12 +64,22 @@ export function commitMessageHandlers(ctx: AppContext): CommitMessageHandlers {
         throw new Error('There is no model to use. Add one in Settings.');
       const {model, providerOptions} = small;
 
-      return generateCommitMessage({
+      const message = await generateCommitMessage({
         model,
         providerOptions,
         diff,
         recentSubjects: subjects,
       });
+
+      const trailers = ctx.commitAttributionFor(threadId).trailers();
+
+      return trailers
+        ? appendCommitTrailers(
+            message,
+            trailers.selfLabel,
+            trailers.assistedLabels,
+          )
+        : message;
     },
   };
 }

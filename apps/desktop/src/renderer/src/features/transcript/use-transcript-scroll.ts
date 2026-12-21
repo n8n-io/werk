@@ -75,6 +75,7 @@ export function useKeepPlace(
   follow: FollowEnd,
   threadId: string | null,
   turns: number,
+  omittedTurns: number,
   setShown: React.Dispatch<React.SetStateAction<number>>,
   getAnchor: () => Place | null,
   setAnchor: (place: Place | null) => void,
@@ -107,15 +108,17 @@ export function useKeepPlace(
         return;
       }
 
-      if (saved.turn >= turns) {
-        if (threadId) places.delete(threadId);
+      const localSaved = saved.turn - omittedTurns;
+
+      if (localSaved < 0 || localSaved >= turns) {
+        if (localSaved >= turns && threadId) places.delete(threadId);
 
         return;
       }
 
       follow.hold();
       pending.current = saved;
-      setShown(n => Math.max(n, turns - saved.turn + KEEP_PLACE_BUFFER));
+      setShown(n => Math.max(n, turns - localSaved + KEEP_PLACE_BUFFER));
 
       return;
     }
@@ -124,16 +127,18 @@ export function useKeepPlace(
     const want = pending.current;
     if (!want || turns === 0) return;
 
-    if (want.turn >= turns) {
+    const localWant = want.turn - omittedTurns;
+
+    if (localWant < 0 || localWant >= turns) {
       pending.current = null;
-      if (threadId) places.delete(threadId);
+      if (localWant >= turns && threadId) places.delete(threadId);
       follow.resume();
 
       return;
     }
 
-    setShown(n => Math.max(n, turns - want.turn + KEEP_PLACE_BUFFER));
-  }, [threadId, turns, follow, setShown]);
+    setShown(n => Math.max(n, turns - localWant + KEEP_PLACE_BUFFER));
+  }, [threadId, turns, omittedTurns, follow, setShown]);
 
   // Once that turn is on screen, scroll it to where it was. Checked after each render until then.
   useLayoutEffect(() => {
@@ -148,7 +153,9 @@ export function useKeepPlace(
       return;
     }
 
-    if (want.turn >= turns) {
+    const localWant = want.turn - omittedTurns;
+
+    if (localWant < 0 || localWant >= turns) {
       pending.current = null;
 
       return;
@@ -175,6 +182,8 @@ export function useKeepPlace(
     let frame = 0;
     let frameThread: string | null = null;
 
+    const MAX_PLACES = 200;
+
     const save = () => {
       frame = 0;
       const id = shownId.current;
@@ -182,24 +191,26 @@ export function useKeepPlace(
       if (!id || id !== frameThread || pending.current) return;
 
       if (follow.following()) {
+        setAnchor(null);
         places.delete(id);
 
         return;
       }
 
-      const visible = getAnchor() ?? firstVisibleTurn(end.current, scroller);
+      const visible = firstVisibleTurn(end.current, scroller);
+      setAnchor(visible);
 
       if (!visible) return;
+      places.delete(id);
       places.set(id, visible);
+
+      if (places.size > MAX_PLACES) {
+        const oldest = places.keys().next().value;
+        if (oldest !== undefined) places.delete(oldest);
+      }
     };
 
     const onScroll = () => {
-      if (!pending.current) {
-        setAnchor(
-          follow.following() ? null : firstVisibleTurn(end.current, scroller),
-        );
-      }
-
       if (!frame) {
         frameThread = shownId.current;
         frame = requestAnimationFrame(save);

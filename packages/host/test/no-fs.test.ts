@@ -34,6 +34,8 @@ const ALLOWED: Record<string, string> = {
   'stores/skill-store.ts': "blobs: skills' folders the agent runs scripts from",
   'skills/skill-sources.ts':
     'git and local folders: clones skill repositories and scans local skill folders on disk',
+  'mods/mod-manager.ts':
+    "the user's and workspace's mod folders on disk: scans, loads, and removes local mods",
   'composition/bots.ts': "blobs: bots' attached files",
   'bots/move-automations.ts':
     "host: an older app's automations.json, moved into bots once",
@@ -80,6 +82,8 @@ const ALLOWED: Record<string, string> = {
   'handlers/cloud-handlers.ts': 'worktrees',
 
   // This computer only
+  'boot.ts':
+    'host: reads local telemetry-disabled marker and settings.json before storage opens',
   'data-lock.ts': 'host: one app per data folder',
   'host-socket.ts': "host: the data folder's socket a local loop attaches to",
   'env.ts': 'host: data directory setup',

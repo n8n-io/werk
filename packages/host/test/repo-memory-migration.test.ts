@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryScope} from '@n8n-werk/protocol';
 
 import {moveRepoMemoryToProjects} from '../src/memory/repo-memory-migration.ts';
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';
@@ -22,7 +22,7 @@ const add = (text: string) =>
   ({kind: 'add', fields: {text, confidence: 'observed'}}) as const;
 
 test('memory kept by repository moves to the project, even after its remote changed', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-rescope-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-rescope-'));
   const memory = new JsonMemoryStore(testEnv(dir));
   const skills = new SkillStores(dir);
 

@@ -13,7 +13,7 @@ import {
 } from '../src/index.ts';
 
 function makeOriginRepo(): {dir: string; cleanup: () => void} {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-chaos-')));
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-chaos-')));
   const git = (...args: string[]) =>
     execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8'}).trim();
 
@@ -32,7 +32,7 @@ function makeOriginRepo(): {dir: string; cleanup: () => void} {
 
 test('transient 502 during wake retries and preserves existing box + dirty files without recreating', async () => {
   const origin = makeOriginRepo();
-  const boxDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-box-')));
+  const boxDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-box-')));
 
   try {
     const base = localBoxes(boxDir);
@@ -61,7 +61,7 @@ test('transient 502 during wake retries and preserves existing box + dirty files
     const sandbox = new CloudSandbox({
       provider: flaky,
       repos: [{name: 'app', origin: async () => ({url: origin.dir})}],
-      branch: 'rokura/chaos-1',
+      branch: 'loop/chaos-1',
       onBox: id => createdIds.push(id),
       wakeRetryDelayMs: 5,
     });
@@ -76,7 +76,7 @@ test('transient 502 during wake retries and preserves existing box + dirty files
     const reopened = new CloudSandbox({
       provider: flaky,
       repos: [{name: 'app', origin: async () => ({url: origin.dir})}],
-      branch: 'rokura/chaos-1',
+      branch: 'loop/chaos-1',
       boxId: originalBoxId,
       onBox: id => createdIds.push(id),
       wakeRetryDelayMs: 5,
@@ -99,7 +99,7 @@ test('transient 502 during wake retries and preserves existing box + dirty files
 
 test('persistent 503 wake outage throws instead of silently creating a new box and stranding dirty work', async () => {
   const origin = makeOriginRepo();
-  const boxDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-box-')));
+  const boxDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-box-')));
 
   try {
     const base = localBoxes(boxDir);
@@ -120,7 +120,7 @@ test('persistent 503 wake outage throws instead of silently creating a new box a
     const sandbox = new CloudSandbox({
       provider: down,
       repos: [{name: 'app', origin: async () => ({url: origin.dir})}],
-      branch: 'rokura/chaos-2',
+      branch: 'loop/chaos-2',
       boxId: 'existing-box-123',
       wakeRetryDelayMs: 5,
     });
@@ -140,7 +140,7 @@ test('persistent 503 wake outage throws instead of silently creating a new box a
 
 test('401 unauthorized on wake fails fast without retrying or recreating the box', async () => {
   const origin = makeOriginRepo();
-  const boxDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-box-')));
+  const boxDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-box-')));
 
   try {
     const base = localBoxes(boxDir);
@@ -163,7 +163,7 @@ test('401 unauthorized on wake fails fast without retrying or recreating the box
     const sandbox = new CloudSandbox({
       provider: unauth,
       repos: [{name: 'app', origin: async () => ({url: origin.dir})}],
-      branch: 'rokura/chaos-3',
+      branch: 'loop/chaos-3',
       boxId: 'existing-box-401',
       wakeRetryDelayMs: 5,
     });
@@ -183,7 +183,7 @@ test('401 unauthorized on wake fails fast without retrying or recreating the box
 
 test('404 gone box cleanly recreates a replacement box and notifies onBox', async () => {
   const origin = makeOriginRepo();
-  const boxDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-box-')));
+  const boxDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-box-')));
 
   try {
     const base = localBoxes(boxDir);
@@ -192,7 +192,7 @@ test('404 gone box cleanly recreates a replacement box and notifies onBox', asyn
     const sandbox = new CloudSandbox({
       provider: base,
       repos: [{name: 'app', origin: async () => ({url: origin.dir})}],
-      branch: 'rokura/chaos-4',
+      branch: 'loop/chaos-4',
       boxId: 'deleted-box-id',
       onBox: id => saved.push(id),
       wakeRetryDelayMs: 5,

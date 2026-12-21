@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 
-import type {MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryScope} from '@n8n-werk/protocol';
 
 import {openStorage} from '../../src/data/pg/open-storage';
 import {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
@@ -19,7 +19,7 @@ const repoScope: MemoryScope = {
 };
 
 test('PgMemoryStore migrates existing memory.json idempotently, supports FTS + CRUD + undo, and leaves old doc intact', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-pg-mem-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-pg-mem-'));
 
   try {
     // 1. Seed legacy JsonMemoryStore in files-mode BEFORE upgrading to database (real migration path)
@@ -143,7 +143,7 @@ test('PgMemoryStore migrates existing memory.json idempotently, supports FTS + C
 });
 
 test('PgThreadLog indexes messages with FTS, supports strict + OR fallback, and backfills legacy null rows', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-pg-fts-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-pg-fts-'));
 
   try {
     const {storage} = await openStorage(dir, true);
@@ -209,7 +209,7 @@ test('PgThreadLog indexes messages with FTS, supports strict + OR fallback, and 
 });
 
 test('PgThreadLog saves, queries and searches a thread whose tool output has NUL bytes', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-pg-nul-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-pg-nul-'));
 
   try {
     const {storage} = await openStorage(dir, true);

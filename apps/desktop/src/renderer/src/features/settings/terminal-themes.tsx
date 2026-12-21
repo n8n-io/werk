@@ -1,4 +1,4 @@
-import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
+import type {TerminalAppearance} from '@n8n-werk/protocol/host-api/types';
 import {RefreshCwIcon} from 'lucide-react';
 import {
   type ReactElement,
@@ -89,7 +89,7 @@ function themeGroups(
       label: 'Automatic',
       icon: autoPalette ? <Swatch theme={autoPalette} /> : undefined,
     },
-    {value: 'loop', label: 'Match Loop'},
+    {value: 'loop', label: 'Match n8n Werk'},
   ];
 
   const dark: SearchSelectOption[] = [];
@@ -138,7 +138,7 @@ export function TerminalThemes(): ReactElement {
   const syncOptions = useMemo<SettingsOption[]>(() => {
     const autoDescription = catalog.recommended
       ? `Matched ${catalog.recommended}`
-      : 'No local terminal detected — using Loop';
+      : 'No local terminal detected; using n8n Werk';
 
     const options: SettingsOption[] = [
       {
@@ -174,7 +174,7 @@ export function TerminalThemes(): ReactElement {
     options.push({
       value: 'none',
       label: 'None',
-      description: 'Use Loop defaults without syncing external configs',
+      description: 'Use n8n Werk defaults without syncing external configs',
     });
 
     return options;
@@ -195,7 +195,7 @@ export function TerminalThemes(): ReactElement {
       return `Synced from ${source} (light & dark)`;
     if (source && colors) return `Synced from ${source}`;
 
-    return "Matching Loop's theme";
+    return "Matching n8n Werk's theme";
   })();
 
   const handleRefresh = () => {
@@ -268,7 +268,7 @@ export function TerminalThemes(): ReactElement {
         description={
           theme === 'auto' && lightColors && !lightTheme
             ? `Automatically using ${source}'s light palette in light mode.`
-            : 'Override the palette when Loop is in light mode.'
+            : 'Override the palette when n8n Werk is in light mode.'
         }
       >
         {lightTheme && picker(lightTheme, true)}

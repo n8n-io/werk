@@ -4,6 +4,12 @@ import {createContext} from 'react';
 export interface KeyFix {
   /** The provider of the thread's model, e.g. "Anthropic". */
   provider: string;
+  /** When the failing model uses a subscription credential, its label (e.g. "Claude subscription"). */
+  subscriptionLabel?: string;
+  /** Reconnects a subscription credential in place; absent on web where local sign-in isn't available. */
+  reconnectSubscription?: () => Promise<void>;
+  /** Cancels an in-flight subscription reconnection. */
+  cancelSubscriptionReconnect?: () => Promise<void>;
   /** Tests the key, then saves it for the thread's model. Never sends a chat message. */
   save: (apiKey: string) => Promise<void>;
   openSettings: () => void;

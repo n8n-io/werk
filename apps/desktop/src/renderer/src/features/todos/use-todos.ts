@@ -7,7 +7,7 @@ import type {
   TodoSourceUpdateInput,
   TodosSnapshot,
   TodoUpdateInput,
-} from '@n8n-loop/protocol/host-api/todos';
+} from '@n8n-werk/protocol/host-api/todos';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';

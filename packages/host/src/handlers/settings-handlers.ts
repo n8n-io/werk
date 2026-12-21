@@ -1,22 +1,35 @@
 import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
+  chatGptOAuthSchema,
+  chatgptSignIn,
+  claudeCliAuthSchema,
+  ClaudeCliError,
+  claudeCliRefresh,
+  claudeSignIn,
   discoverBifrostModels,
+  discoverChatGptSubscriptionModels,
+  discoverClaudeSubscriptionModels,
+  inspectClaudeCliSession,
   listProviders,
   minimalReasoning,
   resolveModel,
   testModelConnection,
-} from '@n8n-loop/core';
-import type {SettingsRequest} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {SettingsRequest, SubscriptionProvider} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {logger} from '../log';
 import {
   applySettings,
   type SettingsDeps,
   startCredentialCheck,
 } from '../settings-apply';
-import {PRESET_PROVIDERS} from '../stores/settings-store';
+import {
+  isChatGptSubscriptionModel,
+  PRESET_PROVIDERS,
+} from '../stores/settings-store';
 
 type SettingsHandlers = Pick<
   Handlers,
@@ -29,6 +42,9 @@ type SettingsHandlers = Pick<
   | 'updateCredential'
   | 'removeCredential'
   | 'testCredential'
+  | 'subscriptionCliStatus'
+  | 'signInSubscription'
+  | 'cancelSubscriptionSignIn'
   | 'discoverCredentialModels'
   | 'testModelKey'
   | 'addModels'
@@ -38,14 +54,22 @@ type SettingsHandlers = Pick<
   | 'settings'
 >;
 
+const log = logger('settings');
+
 export function settingsHandlers(
   ctx: SettingsDeps &
     Pick<
       AppContext,
-      'syncFromDisk' | 'refreshCatalog' | 'cloudChanged' | 'broadcastWorkspace'
-    >,
+      | 'env'
+      | 'syncFromDisk'
+      | 'refreshCatalog'
+      | 'cloudChanged'
+      | 'broadcastWorkspace'
+    > &
+    Partial<Pick<AppContext, 'mods'>>,
 ): SettingsHandlers {
   const {settings, store} = ctx;
+  const activeSignIns = new Map<SubscriptionProvider, AbortController>();
   const publicSettings = () => settings.toPublic(ctx.catalog);
 
   const catalogList = () => {
@@ -69,6 +93,46 @@ export function settingsHandlers(
 
       return [{id: p.id, name: p.name, adapter: p.adapter, models}];
     });
+  };
+
+  const DEFAULT_VOICE_MODEL_BY_PROVIDER: Record<
+    'openai' | 'google' | 'xai',
+    string
+  > = {
+    openai: 'gpt-realtime-2.1',
+    google: 'gemini-live-1',
+    xai: 'grok-voice-2.0',
+  };
+
+  const resolveVoiceModelInfo = (
+    voiceModelId: string | null | undefined,
+    availableProviders: readonly ('openai' | 'google' | 'xai')[] | undefined,
+  ): {provider: string; model: string; is_default_model: boolean} => {
+    if (voiceModelId) {
+      const slash = voiceModelId.indexOf('/');
+
+      if (slash > 0) {
+        return {
+          provider: voiceModelId.slice(0, slash),
+          model: voiceModelId.slice(slash + 1),
+          is_default_model: false,
+        };
+      }
+
+      return {
+        provider: 'unknown',
+        model: voiceModelId,
+        is_default_model: false,
+      };
+    }
+
+    const provider = availableProviders?.[0] ?? 'openai';
+
+    return {
+      provider,
+      model: DEFAULT_VOICE_MODEL_BY_PROVIDER[provider],
+      is_default_model: true,
+    };
   };
 
   const apply = (req: SettingsRequest) => {
@@ -96,6 +160,18 @@ export function settingsHandlers(
           ? {...settings.featureFlags}
           : undefined;
 
+        const prevVoice =
+          rest.voiceModelId !== undefined
+            ? (() => {
+                const pub = publicSettings();
+
+                return resolveVoiceModelInfo(
+                  pub.voiceModelId,
+                  pub.voiceAvailableProviders,
+                );
+              })()
+            : undefined;
+
         settings.update(rest);
 
         if (rest.telemetryEnabled !== undefined) {
@@ -109,7 +185,53 @@ export function settingsHandlers(
           for (const [flag, enabled] of Object.entries(nextFlags)) {
             if (prevFlags[flag as keyof typeof prevFlags] !== enabled) {
               ctx.telemetry?.track('feature_flag_changed', {flag, enabled});
+
+              if (flag === 'voiceControl') {
+                const pub = publicSettings();
+                const voice = resolveVoiceModelInfo(
+                  pub.voiceModelId,
+                  pub.voiceAvailableProviders,
+                );
+
+                ctx.telemetry?.track('voice_mode_toggled', {
+                  enabled,
+                  ...voice,
+                  input_mode: pub.voiceInputMode,
+                  spoken_replies: pub.voiceSpokenReplies,
+                });
+              }
             }
+          }
+
+          if (prevFlags.mods !== nextFlags.mods && ctx.mods) {
+            void (nextFlags.mods ? ctx.mods.start() : ctx.mods.stop()).catch(
+              () => {},
+            );
+          }
+        }
+
+        if (rest.voiceModelId !== undefined) {
+          const pub = publicSettings();
+          const nextVoice = resolveVoiceModelInfo(
+            pub.voiceModelId,
+            pub.voiceAvailableProviders,
+          );
+
+          if (
+            !prevVoice ||
+            prevVoice.provider !== nextVoice.provider ||
+            prevVoice.model !== nextVoice.model
+          ) {
+            ctx.telemetry?.track('voice_model_changed', {
+              provider: nextVoice.provider,
+              model: nextVoice.model,
+              ...(prevVoice
+                ? {
+                    previous_provider: prevVoice.provider,
+                    previous_model: prevVoice.model,
+                  }
+                : {}),
+            });
           }
         }
 
@@ -178,10 +300,269 @@ export function settingsHandlers(
 
       return publicSettings();
     },
+    async subscriptionCliStatus(provider) {
+      if (ctx.env.cloudOnly || provider !== 'anthropic') return null;
+
+      return inspectClaudeCliSession();
+    },
+    async signInSubscription(provider, credentialId) {
+      if (ctx.env.cloudOnly) {
+        throw new Error(
+          'Subscription sign-in is only available on the local desktop app.',
+        );
+      }
+
+      if (credentialId) {
+        settings.refresh();
+        settings.assertSubscriptionReconnectTarget(
+          credentialId,
+          provider,
+          provider === 'anthropic'
+            ? 'claude-subscription'
+            : 'chatgpt-subscription',
+        );
+      }
+
+      activeSignIns.get(provider)?.abort();
+      const controller = new AbortController();
+      activeSignIns.set(provider, controller);
+
+      try {
+        if (provider === 'anthropic') {
+          const previous = credentialId
+            ? claudeCliAuthSchema.safeParse(
+                settings.subscriptionSecret(credentialId),
+              ).data
+            : undefined;
+
+          const auth = await claudeSignIn({
+            signal: controller.signal,
+            previous,
+          }).catch((err: unknown) => {
+            // The UI shows a short message; what Claude Code printed goes to the log in full.
+            if (err instanceof ClaudeCliError)
+              log.warn(
+                `Claude sign-in: ${err.problem}${err.detail ? `\n${err.detail}` : ''}`,
+              );
+            throw err;
+          });
+
+          if (controller.signal.aborted) {
+            throw new Error('Claude sign-in was canceled.');
+          }
+
+          const id = settings.saveSubscriptionCredential({
+            providerId: 'anthropic',
+            authKind: 'claude-subscription',
+            accountEmail: auth.email,
+            accountPlan: auth.plan,
+            secretJson: JSON.stringify(auth),
+            credentialId,
+          });
+
+          if (!credentialId) {
+            ctx.telemetry?.track('provider_connected', {
+              provider: 'anthropic',
+              billing: 'plan',
+              source: 'user',
+            });
+          }
+
+          ctx.threads.invalidateAll();
+          startCredentialCheck(ctx, id);
+          ctx.broadcastSession(false);
+          ctx.broadcastSettings();
+
+          return publicSettings();
+        }
+
+        const openUrl = ctx.env.desktop?.openExternal;
+
+        if (!openUrl) {
+          throw new Error(
+            'ChatGPT sign-in requires the desktop app to open your browser.',
+          );
+        }
+
+        const previous = credentialId
+          ? chatGptOAuthSchema.safeParse(
+              settings.subscriptionSecret(credentialId),
+            ).data
+          : undefined;
+
+        const auth = await chatgptSignIn({
+          signal: controller.signal,
+          hostId: settings.hostId,
+          previous,
+          openUrl: url => openUrl(url),
+        });
+
+        if (controller.signal.aborted) {
+          throw new Error('ChatGPT sign-in was canceled.');
+        }
+
+        const id = settings.saveSubscriptionCredential({
+          providerId: 'openai',
+          authKind: 'chatgpt-subscription',
+          accountEmail: auth.email,
+          secretJson: JSON.stringify(auth),
+          credentialId,
+        });
+
+        if (!credentialId) {
+          ctx.telemetry?.track('provider_connected', {
+            provider: 'openai',
+            billing: 'plan',
+            source: 'user',
+          });
+        }
+
+        ctx.threads.invalidateAll();
+        startCredentialCheck(ctx, id);
+        ctx.broadcastSession(false);
+        ctx.broadcastSettings();
+
+        return publicSettings();
+      } finally {
+        if (activeSignIns.get(provider) === controller) {
+          activeSignIns.delete(provider);
+        }
+      }
+    },
+    cancelSubscriptionSignIn(provider) {
+      activeSignIns.get(provider)?.abort();
+      activeSignIns.delete(provider);
+    },
     async discoverCredentialModels(credentialId) {
       settings.refresh();
       const target = settings.credentialDiscoveryTarget(credentialId);
       if (!target) throw new Error('Credential not found.');
+
+      if (target.authKind === 'claude-subscription') {
+        if (ctx.env.cloudOnly) {
+          throw new Error(
+            'Claude subscription discovery is only available on the local desktop app.',
+          );
+        }
+
+        if (!target.usable) {
+          throw new Error(
+            'Claude subscription credentials are not available on this device.',
+          );
+        }
+
+        const stored = claudeCliAuthSchema.safeParse(
+          settings.subscriptionSecret(credentialId),
+        ).data;
+
+        if (!stored) {
+          throw new Error(
+            'Claude subscription credentials are not available on this device.',
+          );
+        }
+
+        const refreshed = await claudeCliRefresh(stored);
+        const fingerprint = settings.refreshSubscriptionMetadata(
+          credentialId,
+          {
+            accountEmail: refreshed.email,
+            accountPlan: refreshed.plan,
+            secretJson: JSON.stringify(refreshed),
+          },
+          target.fingerprint,
+        );
+
+        if (!fingerprint) {
+          throw new Error('Credential changed while refreshing. Try again.');
+        }
+
+        await ctx.refreshCatalog();
+        const discovered = await discoverClaudeSubscriptionModels(
+          refreshed.configDir,
+          ctx.catalog,
+        );
+
+        if (discovered && discovered.length > 0) {
+          settings.setSubscriptionModels(credentialId, discovered, fingerprint);
+        }
+
+        ctx.broadcastSession(false);
+        ctx.broadcastSettings();
+
+        const catalogModels = ctx.catalog.anthropic?.models ?? [];
+        const savedIds = settings.subscriptionModelIds(credentialId);
+        const models =
+          discovered ??
+          (savedIds
+            ? catalogModels.filter(m => savedIds.includes(m.id))
+            : catalogModels);
+
+        return models.map(
+          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+          }),
+        );
+      }
+
+      if (target.authKind === 'chatgpt-subscription') {
+        const probe = settings.credentialProbe(credentialId, ctx.catalog);
+
+        if (probe?.keys.subscription?.kind !== 'chatgpt-oauth') {
+          throw new Error(
+            'Reconnect your ChatGPT subscription in Settings → Models.',
+          );
+        }
+
+        await ctx.refreshCatalog();
+        const discovered = await discoverChatGptSubscriptionModels(
+          probe.keys.subscription.getAccessToken,
+          ctx.catalog,
+        );
+
+        if (discovered && discovered.length > 0) {
+          settings.setSubscriptionModels(
+            credentialId,
+            discovered,
+            target.fingerprint,
+          );
+        }
+
+        ctx.broadcastSession(false);
+        ctx.broadcastSettings();
+
+        const catalogModels = ctx.catalog.openai?.models ?? [];
+        const savedIds = settings.subscriptionModelIds(credentialId);
+        const filteredCatalog = catalogModels.filter(m =>
+          isChatGptSubscriptionModel(m.id),
+        );
+
+        const models =
+          discovered ??
+          (savedIds
+            ? catalogModels.filter(m => savedIds.includes(m.id))
+            : filteredCatalog.length > 0
+              ? filteredCatalog
+              : catalogModels);
+
+        return models.map(
+          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+          }),
+        );
+      }
+
       if (target.providerId !== BIFROST_PROVIDER_ID) return [];
       if (!target.baseURL)
         throw new Error('Set a Bifrost gateway URL to discover models.');
@@ -220,6 +601,21 @@ export function settingsHandlers(
       const connection = settings.connection(modelId);
       if (!connection) throw new Error('Model not found.');
       const config = {...connection.config};
+
+      const existingCred = config.credentialId
+        ? settings.credentials.find(c => c.id === config.credentialId)
+        : undefined;
+
+      if (
+        connection.keys.subscription ||
+        existingCred?.authKind === 'claude-subscription' ||
+        existingCred?.authKind === 'chatgpt-subscription'
+      ) {
+        throw new Error(
+          'Subscription credentials cannot be updated with an API key. Reconnect your subscription or add an API key credential instead.',
+        );
+      }
+
       await testModelConnection(
         resolveModel(minimalReasoning(config), {model: apiKey}, {}),
       );
@@ -264,6 +660,12 @@ export function settingsHandlers(
         );
 
         settings.updateModel(modelId, {credentialId});
+
+        ctx.telemetry?.track('provider_connected', {
+          provider: config.providerId,
+          billing: 'api',
+          source: 'user',
+        });
       }
 
       ctx.threads.invalidateAll();

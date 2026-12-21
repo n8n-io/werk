@@ -1,4 +1,4 @@
-import {checkRules} from '@n8n-loop/core';
+import {checkRules} from '@n8n-werk/core';
 import {
   GOAL_DAYS,
   isOutsideSource,
@@ -8,7 +8,7 @@ import {
   type MemoryEvidence,
   type MemoryScope,
   type PermissionRule,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {ProjectMemoryScopes} from '../memory/long-term-memory';
 import {WATCH_LIMITS} from './limits';

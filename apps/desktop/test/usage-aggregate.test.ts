@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {UsageHourlyEntry} from '@n8n-loop/protocol/host-api/types';
+import type {UsageHourlyEntry} from '@n8n-werk/protocol/host-api/types';
 
 import {
   axisTicks,
   bucketMetricAverage,
   compactTokens,
   dailyBuckets,
+  dailyTotals,
   filterByScope,
   filterUsageEntries,
+  breakdown,
   formatSpendDelta,
   formatUnitCostDelta,
   hasActiveFilters,
@@ -697,4 +699,94 @@ test('filterUsageEntries combines Project, Bot, Model and Kind filters across da
     p1Subagent.map(e => e.threadId),
     ['t-p1-haiku'],
   );
+});
+
+test('breakdown splits plan cost from API spend and badges only all-plan models', () => {
+  const day = '2026-12-19';
+
+  const entry = (over: Partial<PricedEntry>): PricedEntry => {
+    const {hourStartMs: _, ...rest} = sampleHourly({hourStartMs: 0});
+
+    return {...rest, day, ...over} as PricedEntry;
+  };
+
+  const b = breakdown(
+    [
+      entry({modelId: 'anthropic/sonnet', modelName: 'Claude Sonnet'}),
+      entry({
+        modelId: 'claude-subscription/haiku',
+        modelName: 'Claude Haiku',
+        subscription: true,
+      }),
+      // The same model signed in both ways: part of it is charged.
+      entry({
+        modelId: 'claude-subscription/opus',
+        modelName: 'Claude Opus',
+        subscription: true,
+      }),
+      entry({modelId: 'anthropic/opus', modelName: 'Claude Opus'}),
+      // Plan call stopped before usage: no cost, so nothing to split.
+      entry({
+        modelId: 'chatgpt-subscription/gpt',
+        modelName: 'GPT',
+        subscription: true,
+        cost: null,
+        unreported: 2,
+      }),
+    ],
+    new Set([day]),
+    names,
+  );
+
+  assert.equal(b.total, 6);
+  assert.equal(b.planTotal, 3);
+  assert.deepEqual([...b.planModels], ['Claude Haiku']);
+  assert.deepEqual([...b.mixedModels], ['Claude Opus']);
+  assert.equal(b.calls, 10);
+});
+
+test('hourlyBreakdown keeps plan totals for Today and Last 24h', () => {
+  const now = new Date(2026, 11, 19, 12);
+  const h = hourStart(now.getTime());
+  const b = hourlyBreakdown(
+    [
+      sampleHourly({
+        hourStartMs: h,
+        subscription: true,
+        modelName: 'Claude Haiku',
+      }),
+      sampleHourly({hourStartMs: h}),
+    ],
+    new Set([h]),
+    names,
+  );
+
+  assert.equal(b.total, 3);
+  assert.equal(b.planTotal, 1.5);
+});
+
+test('dailyTotals counts the plan part of each day for the sidebar card', () => {
+  const day = '2026-12-19';
+
+  const entry = (over: Partial<PricedEntry>): PricedEntry => {
+    const {hourStartMs: _, ...rest} = sampleHourly({hourStartMs: 0});
+
+    return {...rest, day, ...over} as PricedEntry;
+  };
+
+  const [t] = dailyTotals(
+    [
+      entry({modelId: 'anthropic/sonnet'}),
+      entry({modelId: 'claude-subscription/haiku', subscription: true}),
+      entry({
+        modelId: 'claude-subscription/haiku',
+        subscription: true,
+        cost: null,
+      }),
+    ],
+    [day],
+  );
+
+  assert.equal(t?.cost, 3);
+  assert.equal(t?.planCost, 1.5);
 });

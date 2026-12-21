@@ -7,8 +7,8 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 
 import {Client} from '@modelcontextprotocol/client';
-import {runScriptTool} from '@n8n-loop/core';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {runScriptTool} from '@n8n-werk/core';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {readRunConfig, type RunServer} from '../src/run-config.ts';
 import {

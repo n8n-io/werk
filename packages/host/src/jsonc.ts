@@ -1,5 +1,5 @@
 /**
- * JSON with comments and trailing commas, as opencode's config allows.
+ * JSON with comments and trailing commas (JSONC), used for reading external config and terminal profile files.
  * In a file of its own with no imports: the desktop's main process reads terminal profiles with it, and must not load
  * the agent runtime that the rest of the import code brings along.
  */

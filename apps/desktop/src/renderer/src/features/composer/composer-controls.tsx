@@ -1,4 +1,4 @@
-import type {AppSettings, SessionInfo} from '@n8n-loop/protocol/host-api/types';
+import type {AppSettings, SessionInfo} from '@n8n-werk/protocol/host-api/types';
 
 import {ApprovalsPicker, NetworkPicker} from '@/components/access-pickers';
 import {
@@ -7,6 +7,7 @@ import {
   PickerSection,
 } from '@/components/model-effort-picker';
 import {Button} from '@/components/ui/button';
+import {ModStatusPills} from '@/features/mods';
 import {host} from '@/lib/host';
 import {contextLimitOptions, formatTokens} from '@/lib/model-format';
 
@@ -246,6 +247,7 @@ export function ComposerControls({
         <ModelEffortPicker
           openSignal={openModelSignal}
           models={models}
+          credentials={settings.credentials}
           defaultModelId={null}
           modelId={selected?.id ?? null}
           effort={threadId ? session.threadEffort : null}
@@ -382,6 +384,7 @@ export function ComposerControls({
           );
         }}
       />
+      <ModStatusPills slot="composer" className="ml-1" />
     </>
   );
 }

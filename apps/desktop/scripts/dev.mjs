@@ -10,7 +10,7 @@ import {dirname, join} from 'node:path';
 import EmbeddedPostgres from 'embedded-postgres';
 
 // macOS labels the Dock icon with the bundle name of the running binary, which in dev is
-// node_modules' Electron.app ("Electron"). Rename that bundle so dev shows "n8n Loop" too.
+// node_modules' Electron.app ("Electron"). Rename that bundle so dev shows "n8n Werk" too.
 if (process.platform === 'darwin') {
   try {
     const binary = createRequire(import.meta.url)('electron');
@@ -18,7 +18,7 @@ if (process.platform === 'darwin') {
 
     for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
       try {
-        execFileSync('plutil', ['-replace', key, '-string', 'n8n Loop', plist]);
+        execFileSync('plutil', ['-replace', key, '-string', 'n8n Werk', plist]);
       } catch {}
     }
   } catch {}
@@ -44,13 +44,13 @@ function findFreePort() {
   });
 }
 
-function defaultDevPgDir() {
+function devPgDirFor(product) {
   if (process.platform === 'darwin') {
     return join(
       homedir(),
       'Library',
       'Application Support',
-      'n8n Loop Dev',
+      product,
       'embedded-pg',
     );
   }
@@ -58,16 +58,23 @@ function defaultDevPgDir() {
   if (process.platform === 'win32') {
     return join(
       process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'),
-      'n8n Loop Dev',
+      product,
       'embedded-pg',
     );
   }
 
   return join(
     process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
-    'n8n Loop Dev',
+    product,
     'embedded-pg',
   );
+}
+
+function defaultDevPgDir() {
+  const werkDir = devPgDirFor('n8n Werk Dev');
+  const legacyDir = devPgDirFor('n8n Loop Dev');
+
+  return !existsSync(werkDir) && existsSync(legacyDir) ? legacyDir : werkDir;
 }
 
 function clearStalePid(pgDir) {
@@ -95,9 +102,13 @@ function clearStalePid(pgDir) {
 
 async function startDevPostgres() {
   // Respect an explicit external Postgres URL when the developer already runs one.
-  if (process.env.N8N_LOOP_LOCAL_PG_URL?.trim()) {
+  const pgUrl =
+    process.env.N8N_WERK_LOCAL_PG_URL?.trim() ||
+    process.env.N8N_LOOP_LOCAL_PG_URL?.trim();
+
+  if (pgUrl) {
     return {
-      url: process.env.N8N_LOOP_LOCAL_PG_URL.trim(),
+      url: pgUrl,
       stop: async () => {},
     };
   }
@@ -150,6 +161,7 @@ const child = spawn(
     stdio: 'inherit',
     env: {
       ...process.env,
+      N8N_WERK_LOCAL_PG_URL: pg.url,
       N8N_LOOP_LOCAL_PG_URL: pg.url,
     },
   },

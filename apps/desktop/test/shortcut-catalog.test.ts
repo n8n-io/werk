@@ -3,17 +3,17 @@ import {test} from 'node:test';
 
 import {windowKeyPush} from '../src/main/window-keys.ts';
 import {panelShortcut} from '../src/renderer/src/app/panel-shortcut.ts';
-import {isSettingsShortcut} from '../src/renderer/src/app/settings-shortcut.ts';
-import {isQuickOpenShortcut} from '../src/renderer/src/features/command-palette/quick-open-logic.ts';
 import {findShortcut} from '../src/renderer/src/features/find/find-shortcut.ts';
+import {
+  buildKeyboardRows,
+  eventToKeyId,
+} from '../src/renderer/src/features/settings/keyboard-map-keys.ts';
 import {
   SHORTCUT_ENTRIES,
   type ShortcutBinding,
   activeKeyIdsForShortcut,
   bindingForPlatform,
-  buildKeyboardRows,
   buildShortcutEntries,
-  eventToKeyId,
   filterShortcuts,
   formatShortcutKeys,
   matchesAnyShortcut,
@@ -24,6 +24,7 @@ import {
   isShortcutsCaptureActive,
   registerShortcutsCapture,
 } from '../src/renderer/src/lib/shortcuts-capture.ts';
+import {type ShortcutId, matchesShortcut} from '../src/shared/shortcuts.ts';
 
 function toKeyboardEvent(
   binding: ShortcutBinding,
@@ -99,7 +100,7 @@ test('catalog matches real Loop matchers for window, panel, find, settings, and 
   const byId = new Map(SHORTCUT_ENTRIES.map(e => [e.id, e]));
 
   // Window keys handled in Electron main
-  const windowCases: [string, string][] = [
+  const windowCases: [ShortcutId, string][] = [
     ['close-tab', 'closeKey'],
     ['new-thread', 'newKey'],
     ['new-tab', 'newTabKey'],
@@ -132,14 +133,14 @@ test('catalog matches real Loop matchers for window, panel, find, settings, and 
     }
   }
 
-  // Settings shortcut on web
+  // Settings on the web
   for (const isMac of [true, false]) {
     const ev = toKeyboardEvent(
       bindingForPlatform(byId.get('settings')!, isMac)!,
       isMac,
     );
 
-    assert.equal(isSettingsShortcut(ev, isMac), true);
+    assert.equal(matchesShortcut('settings', ev, {mac: isMac}), true);
   }
 
   // Quick open
@@ -149,11 +150,11 @@ test('catalog matches real Loop matchers for window, panel, find, settings, and 
       isMac,
     );
 
-    assert.equal(isQuickOpenShortcut(ev, isMac), true);
+    assert.equal(matchesShortcut('quick-open', ev, {mac: isMac}), true);
   }
 
   // Right panel shortcuts
-  const panelCases: [string, string][] = [
+  const panelCases: [ShortcutId, string][] = [
     ['toggle-panel', 'toggle'],
     ['panel-files', 'files'],
     ['panel-search', 'search'],
@@ -180,7 +181,7 @@ test('catalog matches real Loop matchers for window, panel, find, settings, and 
   }
 
   // Find shortcuts
-  const findCases: [string, string][] = [
+  const findCases: [ShortcutId, string][] = [
     ['find', 'open'],
     ['find-next', 'next'],
     ['find-prev', 'previous'],
@@ -290,7 +291,14 @@ test('looks up shortcuts bound to modifier keys, multi-key ranges, and filters b
   const digit3 = shortcutsForKey(SHORTCUT_ENTRIES, '3', true);
   assert.deepEqual(
     digit3.map(e => e.id),
-    ['jump-tab'],
+    ['pick-workspace'],
+  );
+
+  // An alternate's keys lead to its shortcut too: Cmd+Shift+] as well as Ctrl+Tab is Next tab.
+  const macBracket = shortcutsForKey(SHORTCUT_ENTRIES, 'bracket-right', true);
+  assert.deepEqual(
+    macBracket.map(e => e.id),
+    ['next-tab'],
   );
 
   const macPanels = filterShortcuts(SHORTCUT_ENTRIES, 'panels', true);
@@ -387,7 +395,8 @@ test('matchesAnyShortcut matches exact modifier bindings and ignores unbound mod
     true,
   );
 
-  // Ctrl+C / Cmd+C and Ctrl+A / Cmd+A are not Loop shortcuts even though bare C is bound
+  // Ctrl+C / Cmd+C and Ctrl+A / Cmd+A are not listed shortcuts even though bare C is bound
+  // (the image viewer's Cmd+C is kept out of Settings)
   for (const isMac of [true, false]) {
     assert.equal(
       matchesAnyShortcut(

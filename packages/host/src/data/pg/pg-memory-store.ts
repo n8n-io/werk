@@ -18,7 +18,7 @@ import {
   type MemoryStore,
   memoryWriter,
   PROPOSAL_TTL_MS,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {findSecrets} from '../../secret-scan';
 import type {DocumentStore, EntryLog} from '../storage';

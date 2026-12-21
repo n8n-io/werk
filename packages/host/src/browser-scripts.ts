@@ -24,7 +24,7 @@ export const readScript = (
 ): string => `(() => {
   const SEL = 'a[href], button, input, textarea, select, [role=button], [role=link], [role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem], [contenteditable=true], summary';
   let n = ${nextRef};
-  const store = window.__rokuraRefs || (window.__rokuraRefs = { byId: new Map(), byEl: new WeakMap() });
+  const store = window.__loopRefs || (window.__loopRefs = { byId: new Map(), byEl: new WeakMap() });
   const hasCheckVis = typeof Element.prototype.checkVisibility === 'function';
   const visible = el => {
     if (hasCheckVis) {
@@ -152,7 +152,7 @@ export const findScript = (
   `(() => {
     const t = ${JSON.stringify(target)};
     const isNum = /^\\d+$/.test(t);
-    const byId = window.__rokuraRefs?.byId;
+    const byId = window.__loopRefs?.byId;
     let el = isNum ? byId?.get(t) : document.querySelector(t);
     if (el && !el.isConnected) el = null;
     if (!el) {

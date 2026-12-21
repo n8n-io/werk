@@ -40,7 +40,7 @@ lines). The reviewer can already see the code: don't restate or summarise it lin
 
 Explain the why and the how:
 - Why: the problem or goal this code serves, and why it was done this way rather than the obvious alternative.
-- How: the mechanism in one or two steps — what calls what, where the data goes, what happens at runtime.
+- How: the mechanism in one or two steps: what calls what, where the data goes, what happens at runtime.
 
 Open with the direct answer in one sentence. Then at most 2 to 4 short sentences, under about 80 words in all. \
 Plain prose, \`code\` in backticks, no headings, no lists, no preamble ("Great question", "This code…"), no \

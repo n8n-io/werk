@@ -4,15 +4,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {connectInMemory, createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
 // The web build and the cloud carry calls as JSON, which has no bytes. A pasted file has to arrive whole all the same.
 test('a pasted file sent over a JSON transport arrives with its bytes intact', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-json-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-json-')));
   const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const work = join(dataDir, 'project');
   mkdirSync(work);

@@ -1,8 +1,8 @@
-import type {StepUsage} from '@n8n-loop/protocol';
+import type {StepUsage} from '@n8n-werk/protocol';
 import type {
   ModelPricing,
   ThreadSpend,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 function cacheParts(u: StepUsage) {
   return {
@@ -85,6 +85,35 @@ export function totalCost(
   }
 
   return total;
+}
+
+/** Plain-language note explaining that a subscription cost is a pay-as-you-go estimate, not an extra charge. */
+export function subscriptionCostNote(
+  total: number,
+  planCost: number,
+): string | null {
+  if (planCost <= 0) return null;
+  if (planCost >= total - 1e-9)
+    return "Estimated from pay-as-you-go prices. Included in your subscription, so it doesn't cost you extra.";
+
+  return `${usdCents(planCost)} of this is estimated from pay-as-you-go prices and included in your subscription, so it doesn't cost you extra.`;
+}
+
+/** True when any priced call in `steps` ran on a subscription plan. */
+export function hasSubscriptionCost(steps: readonly StepUsage[]): boolean {
+  return steps.some(s => s.subscription && s.cost !== undefined);
+}
+
+/** A cost tag's tooltip for `steps`: explains in plain language when calls ran on a subscription plan. */
+export function costLabel(steps: readonly StepUsage[], label: string): string {
+  const plan = steps.filter(s => s.subscription && s.cost !== undefined);
+  if (plan.length === 0) return label;
+  const priced = steps.filter(s => s.cost !== undefined);
+  if (plan.length === priced.length)
+    return `${label}. Estimated from pay-as-you-go prices — included in your subscription, so it doesn't cost you extra.`;
+  const planUsd = plan.reduce((n, s) => n + (s.cost ?? 0), 0);
+
+  return `${label}. ${usdCents(planUsd)} of this is estimated from pay-as-you-go prices and included in your subscription, so it doesn't cost you extra.`;
 }
 
 /** A thread's spend in USD, to show; undefined when it has made no calls with prices. */

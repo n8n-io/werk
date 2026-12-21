@@ -11,9 +11,15 @@ test('a web link copies its address, not its text, and opens in the browser', ()
   });
 });
 
-test('a thread link copies its loop:// address and opens the thread here', () => {
+test('a thread link copies its loop:// or werk:// address and opens the thread here', () => {
   assert.deepEqual(linkTarget('loop://thread/abc-123'), {
     copy: 'loop://thread/abc-123',
+    copyLabel: 'Copy link',
+    open: {kind: 'thread', id: 'abc-123'},
+  });
+
+  assert.deepEqual(linkTarget('werk://thread/abc-123'), {
+    copy: 'werk://thread/abc-123',
     copyLabel: 'Copy link',
     open: {kind: 'thread', id: 'abc-123'},
   });

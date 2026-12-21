@@ -1,7 +1,7 @@
 import type {
   AppSettings,
   ProviderSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
@@ -27,7 +27,7 @@ export function useSettings(): AppSettings | null {
   return settings;
 }
 
-/** The providers Rokura can save a key for. */
+/** The providers n8n Werk can save a key for. */
 export function useProviders(): ProviderSummary[] {
   const [providers, setProviders] =
     useState<ProviderSummary[]>(cachedProviders);

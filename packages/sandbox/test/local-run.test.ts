@@ -6,7 +6,7 @@ import {test} from 'node:test';
 
 import {LocalSandbox} from '../src/index.ts';
 
-const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-run-')));
+const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-run-')));
 const sandbox = new LocalSandbox({root, isolation: 'none'});
 
 test('aborting a run of a missing binary never signals this process', async () => {

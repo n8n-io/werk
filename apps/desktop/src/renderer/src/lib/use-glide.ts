@@ -6,7 +6,7 @@ const DURATION = 280;
 const EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 /** Sent up from a row that moved without a render, so its list takes its rows' places again. */
-const REMEASURE_EVENT = 'n8n-loop:glide-remeasure';
+const REMEASURE_EVENT = 'n8n-werk:glide-remeasure';
 
 /**
  * Has the list `row` sits in take its rows' places as they are now. Call it after rows move outside React, e.g. a row

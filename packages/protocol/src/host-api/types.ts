@@ -5,6 +5,7 @@ import type {
   CallCost,
   CloudMachineSize,
   CoreEvent,
+  ExternalOrigin,
   MessageIntent,
   ModelReasoning,
   NetworkAccess,
@@ -27,14 +28,20 @@ import type {ProjectBoard, ThreadBoardState} from './board.ts';
 import type {ProjectHook, ProjectScript} from './scripts.ts';
 import type {ImportedFrom} from './thread-bundle.ts';
 
-/** A provider Rokura can connect to, for creating credentials. */
+/** Read-only status of an existing local CLI subscription session (e.g. Claude Code). */
+export interface SubscriptionCliStatus {
+  email?: string;
+  plan?: string;
+}
+
+/** A provider n8n Werk can connect to, for creating credentials. */
 export interface ProviderSummary {
   id: string;
   name: string;
   adapter: AdapterId;
   baseURL?: string;
   envKey?: string;
-  /** How many of its models Rokura can use, from the models.dev catalog. */
+  /** How many of its models n8n Werk can use, from the models.dev catalog. */
   modelCount: number;
   docUrl?: string;
 }
@@ -204,7 +211,7 @@ export interface Worktree {
   /** Created for or attached to the project's board; shown with a Board badge in the sidebar. */
   boardManaged?: boolean;
   /**
-   * Made outside n8n Loop (by hand or another app) and added from disk. Removing it only takes it out of the sidebar:
+   * Made outside n8n Werk (by hand or another app) and added from disk. Removing it only takes it out of the sidebar:
    * its folder and branch stay.
    */
   adopted?: boolean;
@@ -435,6 +442,10 @@ export interface Workspace {
   local: boolean;
   /** Git changes waiting for their places' threads to finish, in the order they run. */
   gitJobs: GitJob[];
+  /** True when `threads` is a capped subset of the workspace's threads. */
+  threadsTruncated?: boolean;
+  /** Total number of visible threads in the workspace when `threadsTruncated` is true. */
+  totalThreadCount?: number;
 }
 
 /**
@@ -571,7 +582,7 @@ export interface BranchChoice {
   /** Why a worktree can't be opened on it, e.g. Local has it checked out; null when it can. */
   taken: string | null;
   isDefault: boolean;
-  /** Where it's checked out, when a worktree n8n Loop doesn't track has it: it can be added to the sidebar as it is. */
+  /** Where it's checked out, when a worktree n8n Werk doesn't track has it: it can be added to the sidebar as it is. */
   worktreePath?: string;
 }
 
@@ -824,9 +835,9 @@ export interface ContextTool {
 
 export interface ThreadContext {
   system: string;
-  /** Sent with every request: Rokura's own tools, the built-in ones, and the two that reach the catalog. */
-  tools: (ContextTool & {group: 'built-in' | 'rokura' | 'catalog'})[];
-  /** Deferred tools by namespace (each MCP server, and Rokura's own), loaded only when the model looks them up. */
+  /** Sent with every request: n8n Werk's own tools, the built-in ones, and the two that reach the catalog. */
+  tools: (ContextTool & {group: 'built-in' | 'loop' | 'catalog'})[];
+  /** Deferred tools by namespace (each MCP server, and n8n Werk's own), loaded only when the model looks them up. */
   catalog: {
     name: string;
     summary?: string;
@@ -890,6 +901,8 @@ export interface UsageEntry {
   unreported: number;
   /** Imported from threads' logs from before the ledger: dated by turn or thread, priced at the thread's model. */
   approximate: boolean;
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what the calls would have cost at API rates. */
+  subscription?: boolean;
 }
 
 /** What a thread's own model calls cost so far, from the usage ledger: a fork's copied turns aren't in it. */
@@ -897,8 +910,10 @@ export interface ThreadSpend {
   threadId: string;
   /** Token counts across the thread's recorded calls. */
   usage: StepUsage;
-  /** USD across the calls with prices. */
+  /** USD across the calls with prices, plan calls included at API rates. */
   cost: number;
+  /** Of `cost`, what calls covered by a subscription plan would have cost at API rates; absent when none were. */
+  planCost?: number;
   calls: number;
   /** Calls on models without listed prices, not in `cost`. */
   unpriced: number;
@@ -951,6 +966,8 @@ export interface UsageHourlyEntry {
   unreported: number;
   /** Imported from threads' logs from before the ledger: dated by turn or thread, priced at the thread's model. */
   approximate: boolean;
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what the calls would have cost at API rates. */
+  subscription?: boolean;
 }
 
 export interface UsageReport {
@@ -1012,6 +1029,14 @@ export interface SessionInfo {
    * keeps its transcript instead of rebuilding it. One showing another thread asks for the whole session.
    */
   eventsOmitted?: boolean;
+  /** True when older events precede `events[0]` and can be paged in via `getEarlierThreadEvents`. */
+  hasEarlierEvents?: boolean;
+  /** The `seq` of the earliest event included in `events`, used to page older events. */
+  earliestSeq?: number;
+  /** Total number of events in the thread when `events` is a tail slice. */
+  totalEventCount?: number;
+  /** Number of finished turns before `events[0]`, so fork/rewind keep exact host turn indices. */
+  omittedFinishedTurns?: number;
   /** Messages waiting for the thread's running turn to finish. */
   queued: QueuedMessage[];
   /** Whether the thread's special bot message queue is currently paused. */
@@ -1025,6 +1050,15 @@ export interface SessionInfo {
   promptSuggestion?: string | null;
 }
 
+/** A page of older events returned by `getEarlierThreadEvents`. */
+export interface EarlierEventsPage {
+  events: CoreEvent[];
+  hasMore: boolean;
+  earliestSeq: number | null;
+  totalCount: number;
+  omittedFinishedTurns?: number;
+}
+
 /** Why a thread's bot message queue is paused. */
 export type BotQueuePauseReason = 'working' | 'typing' | 'manual';
 
@@ -1035,6 +1069,7 @@ export interface QueuedMessage {
   /** Already saved with the thread, so they're ready when the message goes out. */
   attachments: Attachment[];
   intent?: MessageIntent;
+  external?: ExternalOrigin;
   /** Handed to the running turn to steer it; it leaves the queue once the agent takes it in. */
   steering: boolean;
   /** The running turn is being stopped to send it; it leaves the queue when it goes out. */
@@ -1093,6 +1128,29 @@ export interface InstalledFont {
   monospace: boolean;
 }
 
+/** Modifier keys supported by custom terminal key bindings. */
+export type TerminalKeyModifier = 'ctrl' | 'alt' | 'shift' | 'meta';
+
+/** Action taken when a custom terminal key binding matches inside a focused terminal. */
+export type TerminalKeyAction = 'escape' | 'hex' | 'text' | 'ignore';
+
+/** One custom key-to-sequence mapping for embedded terminal tabs (user-defined or synced from a local terminal). */
+export interface TerminalKeyBinding {
+  id: string;
+  /** KeyboardEvent.key (e.g. 'ArrowLeft', 'Backspace', 'Enter', 'k'). */
+  key: string;
+  /** Optional physical KeyboardEvent.code fallback (e.g. 'KeyB' on macOS Option dead keys). */
+  code?: string;
+  mods: TerminalKeyModifier[];
+  action: TerminalKeyAction;
+  /** Payload interpreted according to `action`: escape suffix, space-separated hex bytes, or text with \x/\u/\r/\n/\t escapes. */
+  value: string;
+  /** Optional human-readable description shown in Settings. */
+  label?: string;
+  /** Terminal app this binding was synced from (e.g. 'iTerm2', 'Ghostty'), or 'Custom'. */
+  origin?: string;
+}
+
 /** Local terminal appearance & behavior. Do not send commands or non-visual profile contents to the renderer. */
 export interface TerminalAppearance {
   source?: string;
@@ -1116,6 +1174,8 @@ export interface TerminalAppearance {
   colors?: Record<string, string>;
   /** Separate light-mode color palette when the source terminal defines both. */
   lightColors?: Record<string, string>;
+  /** Custom key bindings discovered in the source terminal's config. */
+  keyBindings?: TerminalKeyBinding[];
 }
 
 /** All terminal appearances discovered on this machine, ordered from best match to fallback. */

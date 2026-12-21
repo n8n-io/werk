@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {listProviders, snapshotCatalog} from '@n8n-loop/core';
+import {listProviders, snapshotCatalog} from '@n8n-werk/core';
 
 import {testEnv} from './host-env.ts';
 
@@ -14,7 +14,7 @@ const catalog = snapshotCatalog();
 async function twoModels() {
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
   const {chooseModel} = await import('../src/threads/thread-defaults.ts');
-  const home = mkdtempSync(path.join(tmpdir(), 'rokura-choose-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'loop-choose-'));
   const settings = await SettingsStore.open(testEnv(path.join(home, 'data')));
   const credentialId = settings.addCredential(
     {
@@ -178,7 +178,7 @@ test('a context limit that is not a whole number is refused', async () => {
 async function gatewayRoutes() {
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
   const {chooseModel} = await import('../src/threads/thread-defaults.ts');
-  const home = mkdtempSync(path.join(tmpdir(), 'rokura-choose-gateway-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'loop-choose-gateway-'));
   const settings = await SettingsStore.open(testEnv(path.join(home, 'data')));
   settings.setCatalog(catalog);
   const providers = listProviders(catalog);

@@ -16,7 +16,7 @@ const git = (cwd: string, ...args: string[]) =>
 
 /** A checkout with a bare `origin` remote (so push/pull have somewhere to go), one project, one thread. */
 async function setup() {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-branch-log-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-branch-log-'));
   const origin = join(dir, 'origin.git');
   const app = join(dir, 'app');
   mkdirSync(app);

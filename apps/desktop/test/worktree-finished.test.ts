@@ -5,7 +5,7 @@ import type {
   BranchPr,
   BranchStatus,
   Worktree,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {worktreeFinished} from '../src/renderer/src/features/sidebar/place-format.ts';
 
@@ -105,5 +105,44 @@ test('missing worktree folder is marked deleted', () => {
   assert.equal(
     worktreeFinished(worktree, status({missing: true}), mergedPr, true),
     'deleted',
+  );
+});
+
+test('worktree with an open or draft PR is not marked locally merged', () => {
+  const openPr: BranchPr = {...mergedPr, state: 'open'};
+  const draftPr: BranchPr = {...mergedPr, state: 'draft'};
+
+  assert.equal(
+    worktreeFinished(worktree, status({movedFromBase: true}), openPr, true),
+    null,
+  );
+
+  assert.equal(
+    worktreeFinished(worktree, status({movedFromBase: true}), draftPr, true),
+    null,
+  );
+});
+
+test('worktree whose baseBranch is its own remote ref is not marked locally merged', () => {
+  const selfBaseWorktree: Worktree = {
+    ...worktree,
+    repos: [
+      {
+        repoRoot: '/repo',
+        path: '/wt',
+        branch: 'feat/x',
+        baseBranch: 'origin/feat/x',
+      },
+    ],
+  };
+
+  assert.equal(
+    worktreeFinished(
+      selfBaseWorktree,
+      status({movedFromBase: true, ahead: 0}),
+      null,
+      true,
+    ),
+    null,
   );
 });

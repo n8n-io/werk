@@ -43,14 +43,18 @@ function visible(l: NavLocation): string {
           ? {memory: l.memoryView}
           : front.page === 'scratchpad'
             ? {scratchpad: true}
-            : {settings: l.settingsTab, provider: l.settingsProvider}
-      : front?.kind === 'usage'
-        ? {usage: true}
-        : {
-            tab: l.view.tab,
-            changes: l.view.page.kind === 'changes',
-            context: l.view.page.kind === 'context',
-          };
+            : front.page === 'bots'
+              ? {bots: true}
+              : {settings: l.settingsTab, provider: l.settingsProvider}
+      : front?.kind === 'mod'
+        ? {mod: `${front.modId}:${front.pageId}`}
+        : front?.kind === 'usage'
+          ? {usage: true}
+          : {
+              tab: l.view.tab,
+              changes: l.view.page.kind === 'changes',
+              context: l.view.page.kind === 'context',
+            };
 
   return JSON.stringify({
     thread: l.thread,

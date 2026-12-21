@@ -1,6 +1,6 @@
 import {isAbsolute, join, relative} from 'node:path';
 
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -76,6 +76,7 @@ export function agentSessionsHandlers(ctx: AppContext): AgentSessionsHandlers {
         projectId,
       );
 
+      ctx.telemetry?.track('agent_session_imported', {agent});
       ctx.activate(meta.projectId, meta.id);
 
       return {threadId: meta.id};

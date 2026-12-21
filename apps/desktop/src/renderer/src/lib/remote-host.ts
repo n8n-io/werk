@@ -1,14 +1,14 @@
-import {HttpHostTransport} from '@n8n-loop/protocol/host-api/http-transport';
-import type {N8nLoopApi} from '@n8n-loop/protocol/host-api/ipc';
+import {HttpHostTransport} from '@n8n-werk/protocol/host-api/http-transport';
+import type {N8nWerkApi} from '@n8n-werk/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
-} from '@n8n-loop/protocol/host-api/ipc-channels';
+} from '@n8n-werk/protocol/host-api/ipc-channels';
 import {
   type WorkspaceChanges,
   type WorkspaceUpdate,
   workspaceClient,
-} from '@n8n-loop/protocol/host-api/workspace-delta';
+} from '@n8n-werk/protocol/host-api/workspace-delta';
 
 type Listener = (payload: unknown) => void;
 
@@ -23,6 +23,8 @@ export interface RemoteHostOptions {
   onOutdated?: (message: string) => void;
   /** The event stream reconnected after a drop, so callers can resync any active state. */
   onReconnect?: () => void;
+  /** Whether the server disabled telemetry via process environment variables. */
+  telemetryDisabled?: boolean;
 }
 
 /**
@@ -35,7 +37,8 @@ export function remoteHost({
   onUnauthorized,
   onOutdated,
   onReconnect,
-}: RemoteHostOptions): N8nLoopApi {
+  telemetryDisabled,
+}: RemoteHostOptions): N8nWerkApi {
   const listeners = new Map<string, Set<Listener>>();
 
   const emit = (name: string, payload: unknown) => {
@@ -99,6 +102,7 @@ export function remoteHost({
     // A cloud host isn't on this machine: no dialogs, terminals or file paths.
     capabilities: {local: false},
     pathForFile: () => '',
+    ...(telemetryDisabled ? {telemetryDisabled: true} : {}),
   };
 
   for (const name of Object.keys(invokeChannels)) {
@@ -119,5 +123,5 @@ export function remoteHost({
     };
   }
 
-  return api as unknown as N8nLoopApi;
+  return api as unknown as N8nWerkApi;
 }

@@ -1,7 +1,7 @@
 import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
-} from '@n8n-loop/protocol/host-api/artifacts';
+} from '@n8n-werk/protocol/host-api/artifacts';
 import {MessageSquareIcon, PinIcon} from 'lucide-react';
 import {
   type CSSProperties,
@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/tooltip';
 import {ArtifactIcon} from '@/features/artifacts';
 import {CHAT, type TabDrag} from '@/features/panes';
+import {shortcutHint} from '@/lib/shortcuts';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
@@ -61,10 +62,9 @@ const TAB =
 /** How much of a long title's end stays in view when it's cut, so `component-with-a-long-name.tsx` keeps `name.tsx`. */
 const TAIL = 8;
 
-const IS_MAC = navigator.platform.startsWith('Mac');
-const PREV_TAB_KEY = IS_MAC ? '⇧⌘[' : 'Ctrl+Shift+[';
-const NEXT_TAB_KEY = IS_MAC ? '⇧⌘]' : 'Ctrl+Shift+]';
-const NEW_TAB_KEY = IS_MAC ? '⌘T' : 'Ctrl+T';
+const PREV_TAB_KEY = shortcutHint('prev-tab');
+const NEXT_TAB_KEY = shortcutHint('next-tab');
+const NEW_TAB_KEY = shortcutHint('new-tab');
 
 /**
  * What the thread has open, as tabs along the top of the page: the chat first, then everything else in the order it

@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import {zipSync} from 'fflate';
 
 import {testEnv} from './host-env.ts';
@@ -23,7 +23,7 @@ const ev = (e: object) => ({sessionId: 'x', seq: seq++, ...e}) as CoreEvent;
 async function samsThread() {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const home = mkdtempSync(path.join(tmpdir(), 'rokura-sam-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'loop-sam-'));
   const repo = path.join(home, 'code', 'shop');
   mkdirSync(repo, {recursive: true});
   const store = await WorkspaceStore.open(null, path.join(home, 'data'));
@@ -97,7 +97,7 @@ async function exportIt(sam: Awaited<ReturnType<typeof samsThread>>) {
 /** My app, with one model enabled, and a project of my own. */
 async function myApp() {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
-  const home = mkdtempSync(path.join(tmpdir(), 'rokura-me-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'loop-me-'));
   const repo = path.join(home, 'work', 'shop');
   mkdirSync(repo, {recursive: true});
   const store = await WorkspaceStore.open(null, path.join(home, 'data'));

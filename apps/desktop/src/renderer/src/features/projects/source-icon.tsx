@@ -1,4 +1,4 @@
-import type {SourceKind} from '@n8n-loop/protocol/host-api/types';
+import type {SourceKind} from '@n8n-werk/protocol/host-api/types';
 
 import {BranchIcon, FolderIcon} from '@/components/icons';
 

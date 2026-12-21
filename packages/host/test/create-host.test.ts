@@ -13,7 +13,7 @@ import {
 import {testEnv} from './host-env.ts';
 
 test('bootHost serves the portable contract through the memory transport, with no Electron', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'rokura-create-host-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'loop-create-host-'));
   const project = join(dataDir, 'project');
   mkdirSync(project);
 
@@ -45,7 +45,7 @@ test('bootHost serves the portable contract through the memory transport, with n
 });
 
 test('bootHost starts on the host flag defaults, which the shell can override', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'rokura-boot-host-flags-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'loop-boot-host-flags-'));
   const host = await bootHost({
     env: {...testEnv(dataDir), featureFlags: {board: true}},
     loadCatalog: false,
@@ -67,7 +67,7 @@ test('bootHost starts on the host flag defaults, which the shell can override', 
 test('disposing the host cancels its pending MCP startup timer', async t => {
   const schedule = t.mock.method(globalThis, 'setTimeout');
   const cancel = t.mock.method(globalThis, 'clearTimeout');
-  const dataDir = mkdtempSync(join(tmpdir(), 'rokura-boot-host-mcp-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'loop-boot-host-mcp-'));
   const host = await bootHost({
     env: testEnv(dataDir),
     loadCatalog: false,
@@ -85,7 +85,7 @@ test('disposing the host cancels its pending MCP startup timer', async t => {
 });
 
 test('createHost dispose always closes storage even when MCP teardown hangs', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'rokura-create-host-dispose-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'loop-create-host-dispose-'));
   let storageClosed = false;
 
   const host = await createHost({

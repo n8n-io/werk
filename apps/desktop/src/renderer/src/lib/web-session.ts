@@ -1,4 +1,4 @@
-export const UNEXPECTED_SIGN_OUT_EVENT = 'n8n-loop:unexpected-sign-out';
+export const UNEXPECTED_SIGN_OUT_EVENT = 'n8n-werk:unexpected-sign-out';
 
 export interface UnexpectedSignOutDetail {
   reason: string;

@@ -2,7 +2,7 @@ import type {
   BranchPr,
   LinearIssue,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {ArrowUpRightIcon, Link2OffIcon, ReplaceIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 

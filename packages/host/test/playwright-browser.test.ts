@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {after, before, test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
-import type {Tool} from '@n8n-loop/core';
-import {previewKey, previewUrl} from '@n8n-loop/protocol/host-api/preview';
+import type {Tool} from '@n8n-werk/core';
+import {previewKey, previewUrl} from '@n8n-werk/protocol/host-api/preview';
 
 import {browserTools} from '../src/browser.ts';
 import {previewHandler, stagedDir} from '../src/canvas/preview.ts';

@@ -12,15 +12,16 @@ import {
   resolveMemoryModel as resolveHarnessMemoryModel,
   resolveModel,
   type UsageTags,
-} from '@n8n-loop/core';
-import {allowedFolders, type PermissionRule} from '@n8n-loop/protocol';
-import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
+} from '@n8n-werk/core';
+import {allowedFolders, type PermissionRule} from '@n8n-werk/protocol';
+import type {Sandbox, SandboxFactory} from '@n8n-werk/sandbox';
 
 import {CloudSetupError, type CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
 import type {ThreadMeta} from './stores/workspace/types';
+import {autoSmallModelConfig} from './thread-model';
 import {chooseModel, type ModelRequest} from './threads/thread-defaults';
 
 /** The agent can't run because of the project, so the fix lives on the project page rather than in settings. */
@@ -44,6 +45,8 @@ export function resolveRuntime(
   extraRules: readonly PermissionRule[] = [],
   /** A bot's own scratch folder on this host; bots run locally here rather than in a project cloud machine. */
   botDir?: string,
+  /** Extra folders mounted read-only in a local Linux sandbox, e.g. learned skills. */
+  readOnly: readonly string[] = [],
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
@@ -80,12 +83,21 @@ export function resolveRuntime(
       extraRules,
       botDir,
       Boolean(cloud?.only),
+      readOnly,
     );
 
   const thread = threadId ? store.thread(threadId) : undefined;
   const config = settings.modelFor(thread?.modelId);
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
-  const {config: connected, keys, env} = settings.connection(config.id)!;
+  const connection = settings.connection(config.id);
+
+  if (!connection) {
+    throw new Error(
+      `The model "${config.name}" is not available on this device. Reconnect your subscription or pick another model in Settings.`,
+    );
+  }
+
+  const {config: connected, keys, env} = connection;
   const effort = threadEffort(connected, thread?.effort);
   const fast = threadFast(connected, thread?.fast);
   // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
@@ -126,7 +138,7 @@ export function resolveRuntime(
 }
 
 /** A thread's own effort when its model offers it (a bot's conversation keeps one), else the model's setting. */
-function threadEffort(
+export function threadEffort(
   config: ModelConfig,
   own: string | undefined,
 ): string | null {
@@ -150,6 +162,7 @@ function localSandbox(
   extraRules: readonly PermissionRule[] = [],
   botDir?: string,
   cloudOnly = false,
+  readOnly: readonly string[] = [],
 ): Sandbox {
   let mounts: {name: string; path: string}[];
 
@@ -165,9 +178,11 @@ function localSandbox(
       .mounts(project.id, threadId)
       .filter(m => m.path && existsSync(m.path));
 
-    mounts = valid.some(m => m.path === botDir)
+    const botName = basename(botDir) || 'bot';
+
+    mounts = valid.some(m => m.path === botDir || m.name === botName)
       ? valid
-      : [...valid, {name: basename(botDir) || 'bot', path: botDir}];
+      : [...valid, {name: botName, path: botDir}];
   } else {
     const problem = project.sources.map(sourceProblem).find(Boolean);
     if (problem)
@@ -213,6 +228,7 @@ function localSandbox(
     mounts,
     allowNetwork: network,
     isolation: settings.sandbox ? 'auto' : 'none',
+    readOnly,
   });
 
   // Folders outside the project the user always allows are open from the start, so shell commands can write there too.
@@ -232,12 +248,34 @@ export function resolveMemoryModel(
   settings: Pick<
     SettingsStore,
     'observerModel' | 'smallModel' | 'models' | 'connection'
-  >,
+  > & {
+    subscriptionModelIds?: SettingsStore['subscriptionModelIds'];
+  },
   catalog: Catalog,
   thread: {config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv},
   tags: UsageTags,
 ): MemoryModel | undefined {
-  return resolveHarnessMemoryModel(settings, catalog, thread, tags);
+  const choices = settings.subscriptionModelIds
+    ? {
+        observerModel: settings.observerModel,
+        smallModel: settings.smallModel,
+        models: settings.models,
+        connection: (id: string) => settings.connection(id),
+        smallModelFor: (conn: {config: ModelConfig; keys?: ModelKeys}) =>
+          autoSmallModelConfig(
+            {
+              settings: settings as Pick<
+                SettingsStore,
+                'models' | 'subscriptionModelIds'
+              >,
+              catalog,
+            },
+            {config: conn.config, keys: conn.keys ?? {}},
+          ),
+      }
+    : settings;
+
+  return resolveHarnessMemoryModel(choices, catalog, thread, tags);
 }
 
 /** Inherit the thread's actual window. A different subagent model can have a smaller limit of its own. */
@@ -277,7 +315,17 @@ export function resolveSubagentModel(
     (thread?.subagentEffort ? settings.modelFor(thread.modelId) : undefined);
 
   if (!config) return undefined;
-  const {config: connected, keys, env} = settings.connection(config.id)!;
+  const connection = settings.connection(config.id);
+
+  if (!connection) {
+    console.warn(
+      `Subagents fall back to the thread's model: "${config.name}" is not available on this device.`,
+    );
+
+    return undefined;
+  }
+
+  const {config: connected, keys, env} = connection;
   const effort = threadEffort(connected, thread?.subagentEffort);
 
   try {
@@ -295,6 +343,7 @@ export function resolveSubagentModel(
     return {
       model,
       modelName: config.name,
+      effort,
       providerOptions,
       modelHarness,
       contextWindow: subagentWindow(settings, thread, config),
@@ -340,7 +389,15 @@ export function resolveRequestedSubagentModel(
     request,
   );
 
-  const {config: connected, keys, env} = settings.connection(choice.model.id)!;
+  const connection = settings.connection(choice.model.id);
+
+  if (!connection) {
+    throw new Error(
+      `The model "${choice.model.name}" is not available on this device. Reconnect your subscription or pick another model in Settings.`,
+    );
+  }
+
+  const {config: connected, keys, env} = connection;
   const {model, providerOptions, modelHarness} = resolveModel(
     {...connected, ...(choice.effort && {effort: choice.effort})},
     keys,
@@ -352,6 +409,7 @@ export function resolveRequestedSubagentModel(
   return {
     model,
     modelName: choice.model.name,
+    effort: threadEffort(connected, choice.effort),
     providerOptions,
     modelHarness,
     contextWindow:

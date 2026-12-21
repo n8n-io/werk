@@ -6,12 +6,12 @@ import {
   DEFAULT_BOARD_STAGES,
   ProjectBoard,
   projectBoardStages,
-} from '@n8n-loop/protocol/host-api/board';
-import {BotInput} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/board';
+import {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import {
   type TriggerEvent,
   triggerMatches,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 
 import type {AppContext} from '../src/app-context.ts';
 import {boardService} from '../src/board/board-service.ts';
@@ -646,7 +646,7 @@ test('boardToolProvider enforces project/thread boundaries and stage direction',
   const provider = boardToolProvider(ctx, card.threadId);
 
   const runTool = async (input: Record<string, unknown>) => {
-    const res = await (provider.tools!.loop_board as any).run(input, {
+    const res = await (provider.tools!.werk_board as any).run(input, {
       toolCallId: 'tc1',
       emit: () => {},
       approved: {
@@ -695,6 +695,7 @@ test('boardToolProvider enforces project/thread boundaries and stage direction',
     String(proofMove),
     /requires user approval before moving to "prepare-pr"/,
   );
+
   assert.equal(threads.get(card.threadId).board.status, 'waiting');
 
   // move on final stage (Prepare PR) marks the card done immediately
@@ -1244,7 +1245,7 @@ test('moving stages mid-turn does not trigger the next stage bots before the nex
   await svc.onTurnFinished(prepareBot.threadId);
   assert.equal(threads.get(card.threadId).board.botReview.phase, 'checked');
 
-  // Card starts its check-in turn and calls loop_board move to Build while still running.
+  // Card starts its check-in turn and calls werk_board move to Build while still running.
   runningIds.add(card.threadId);
   await svc.moveBoardCard(
     {threadId: card.threadId, toStageId: 'build'},
@@ -1464,7 +1465,7 @@ test('failed or incomplete stage bot turns do not check off or auto-advance wait
   ]);
 });
 
-test('wildcard stage bots are enforced and loop_board send cannot bypass bot check-in', async () => {
+test('wildcard stage bots are enforced and werk_board send cannot bypass bot check-in', async () => {
   const {ctx, threads} = makeFakeContext();
   const svc = boardService(ctx);
 
@@ -1487,7 +1488,7 @@ test('wildcard stage bots are enforced and loop_board send cannot bypass bot che
   const card = await svc.sendToBoard({projectId: 'p1', title: 'Wildcard card'});
   const provider = boardToolProvider(ctx, card.threadId);
   const runTool = async (input: Record<string, unknown>) =>
-    (provider.tools!.loop_board as any).run(input, {
+    (provider.tools!.werk_board as any).run(input, {
       toolCallId: 'tc-send',
       emit: () => {},
       approved: {
@@ -1500,7 +1501,7 @@ test('wildcard stage bots are enforced and loop_board send cannot bypass bot che
       },
     });
 
-  // Calling loop_board send on an already-on-board thread must not bypass bot check-in.
+  // Calling werk_board send on an already-on-board thread must not bypass bot check-in.
   const sendRes = await runTool({action: 'send', stage: 'Build'});
   const sendOutput =
     typeof sendRes === 'string'
@@ -1565,7 +1566,7 @@ test('board feature flag disables board service, tool, and board bot triggers', 
   assert.throws(() => svc.deleteBoard({projectId: 'p1'}), /Board is disabled/);
 
   const provider = boardToolProvider(ctx, 't-off');
-  const toolRes = await (provider.tools!.loop_board as any).run(
+  const toolRes = await (provider.tools!.werk_board as any).run(
     {action: 'status'},
     {
       threadId: 't-off',
@@ -1591,7 +1592,7 @@ test('board feature flag disables board service, tool, and board bot triggers', 
 
   await assert.rejects(
     () =>
-      (botTools.tools!.loop_bots as any).run(
+      (botTools.tools!.werk_bots as any).run(
         {
           action: 'create',
           name: 'Board Watcher',
@@ -1713,7 +1714,7 @@ test('deleteBoard clears config, removes project cards, detaches shared bots, an
   assert.ok(savedBots.some(b => b.id === multiPurposeBot.id));
 });
 
-test('loop_board instructs the current thread to end its turn when moving itself to another stage', async () => {
+test('werk_board instructs the current thread to end its turn when moving itself to another stage', async () => {
   const {ctx, projects, threads} = makeFakeContext();
   const svc = boardService(ctx);
   const card = await svc.sendToBoard({projectId: 'p1', title: 'Self move'});
@@ -1722,7 +1723,7 @@ test('loop_board instructs the current thread to end its turn when moving itself
   const provider = boardToolProvider(ctx, card.threadId);
 
   const runTool = async (input: Record<string, unknown>) => {
-    const res = await (provider.tools!.loop_board as any).run(input, {
+    const res = await (provider.tools!.werk_board as any).run(input, {
       toolCallId: 'tc-self',
       emit: () => {},
       approved: {

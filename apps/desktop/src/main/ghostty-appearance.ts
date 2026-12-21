@@ -1,9 +1,10 @@
 import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 
-import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
+import type {TerminalAppearance} from '@n8n-werk/protocol/host-api/types';
 
 import {ANSI, GHOSTTY_DARK, namedTheme} from '../shared/terminal-themes';
+import {parseGhosttyKeybinds} from './terminal-key-parsers';
 import {
   type DetectedProfile,
   parseFontWeight,
@@ -204,6 +205,7 @@ export async function readGhosttyProfile(
   let families: string[] = [];
   const fontFeatures: string[] = [];
   const fontVariations: string[] = [];
+  const keybinds: string[] = [];
 
   for (const [key, value] of entries(text)) {
     if (key === 'font-family') {
@@ -219,6 +221,11 @@ export async function readGhosttyProfile(
 
     if (key === 'font-variation') {
       if (value) fontVariations.push(value);
+      continue;
+    }
+
+    if (key === 'keybind') {
+      if (value) keybinds.push(value);
       continue;
     }
 
@@ -244,6 +251,9 @@ export async function readGhosttyProfile(
   if (Object.keys(lightColors).length) result.lightColors = lightColors;
 
   readOptions(settings, families, fontFeatures, fontVariations, result);
+
+  const parsedKeyBindings = parseGhosttyKeybinds(keybinds);
+  if (parsedKeyBindings.length > 0) result.keyBindings = parsedKeyBindings;
 
   const customized = Object.keys(result).length > 0;
 

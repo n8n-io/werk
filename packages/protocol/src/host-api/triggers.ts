@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {Id} from './inputs.ts';
 
 /**
- * Where the happenings a bot can be triggered by come from. `loop` is n8n Loop itself: threads, cards, git. Sources
+ * Where the happenings a bot can be triggered by come from. `loop` is n8n Werk itself: threads, cards, git. Sources
  * outside the app (a webhook, a connected app's events) join this list with their own events in `TRIGGER_EVENTS`;
  * a trigger, its matching and its delivery stay the same whatever the source.
  */
@@ -477,7 +477,7 @@ export function triggerMatches(
 }
 
 /**
- * A trigger in a line, e.g. "When a thread fails · rokura"; `project` names a project by id.
+ * A trigger in a line, e.g. "When a thread fails · loop"; `project` names a project by id.
  */
 export function describeTrigger(
   when: TriggerWhen,

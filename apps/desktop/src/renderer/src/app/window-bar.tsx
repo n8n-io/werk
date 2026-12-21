@@ -3,6 +3,7 @@ import {
   type ComponentProps,
   createContext,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
 } from 'react';
@@ -19,8 +20,11 @@ import {
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {ModStatusPills} from '@/features/mods';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
+import {shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {panelShortcutLabel} from './panel-shortcut';
@@ -31,13 +35,19 @@ const History = createContext<ReturnType<typeof useNavHistory> | null>(null);
 
 export function Navigation({
   params,
+  historyRef,
   children,
 }: {
   params: Parameters<typeof useNavHistory>;
+  historyRef?: RefObject<ReturnType<typeof useNavHistory> | null>;
   children: ReactNode;
 }): ReactNode {
   const history = useNavHistory(...params);
   const latest = useLatest(history);
+  useEffect(() => {
+    if (historyRef) historyRef.current = history;
+  }, [historyRef, history]);
+
   useEffect(
     () => local()?.onNavHistory(direction => latest.current[direction]()),
     [latest],
@@ -45,8 +55,6 @@ export function Navigation({
 
   return <History.Provider value={history}>{children}</History.Provider>;
 }
-
-const MAC = navigator.platform.startsWith('Mac');
 
 /**
  * The draggable bar across the top of the window: the macOS window controls, the sidebar toggle, back and forward
@@ -87,7 +95,7 @@ export function WindowBar({
   const need =
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
 
-  const panelToggleShortcut = panelShortcutLabel('toggle', MAC);
+  const panelToggleShortcut = panelShortcutLabel('toggle', IS_MAC);
   const side = panelDock === 'bottom' ? 'bottom' : 'right';
   const toggleTitle = `${panelOpen ? 'Hide' : 'Show'} ${side} panel`;
   const PanelIcon = panelDock === 'bottom' ? PanelBottomIcon : SidebarIcon;
@@ -131,6 +139,7 @@ export function WindowBar({
       </div>
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
       <div className="flex h-full shrink-0 items-center gap-0.5">
+        <ModStatusPills slot="windowbar" className="mr-1" />
         {onToggleVoice ? (
           <Tooltip>
             <TooltipTrigger
@@ -160,9 +169,7 @@ export function WindowBar({
               <span>
                 {voiceActive ? 'Stop voice control' : 'Voice control'}
               </span>
-              <TooltipShortcut>
-                {MAC ? '⇧⌘Space' : 'Ctrl+Shift+Space'}
-              </TooltipShortcut>
+              <TooltipShortcut>{shortcutHint('voice-global')}</TooltipShortcut>
             </TooltipContent>
           </Tooltip>
         ) : null}

@@ -1,4 +1,4 @@
-import {listSkills, skillRoots} from '@n8n-loop/core';
+import {listSkills, skillRoots} from '@n8n-werk/core';
 
 import type {AppContext} from '../app-context';
 import {type Handlers, ProjectNotFoundError} from '../dispatcher';
@@ -6,7 +6,7 @@ import {requireDesktop} from '../env';
 
 type SkillDeps = Pick<
   AppContext,
-  'cloud' | 'env' | 'learnedFor' | 'projectAt' | 'skillSources'
+  'cloud' | 'env' | 'learnedFor' | 'projectAt' | 'settings' | 'skillSources'
 >;
 
 /** The skills a project's threads see; in a worktree, its folders' skills come from the worktree's copies. */
@@ -34,7 +34,7 @@ async function skillsFor(
 
   const extraRoots = await ctx.skillSources.extraRoots();
 
-  return listSkills(
+  const view = await listSkills(
     project?.id ?? null,
     skillRoots(
       project?.dirs ?? [],
@@ -45,6 +45,15 @@ async function skillsFor(
       extraRoots,
     ),
   );
+
+  if (ctx.settings.featureFlag('mods')) return view;
+
+  return {
+    ...view,
+    skills: view.skills.filter(
+      s => !(s.scope === 'app' && s.name === 'mod-author'),
+    ),
+  };
 }
 
 export function skillHandlers(

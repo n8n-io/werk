@@ -3,7 +3,7 @@
  * tray, sent as one message. Both live in the thread's review (useReview), which app.tsx owns and hands down through
  * ThreadCommentsContext; nothing here keeps a copy, so saves can't clobber each other.
  */
-import type {SavedQuote} from '@n8n-loop/protocol/host-api/review';
+import type {SavedQuote} from '@n8n-werk/protocol/host-api/review';
 import {createContext, useContext, useSyncExternalStore} from 'react';
 
 import {lineLabel, type ReviewComment} from '@/features/changes/review';
@@ -94,9 +94,11 @@ interface TrayUi {
   open: boolean;
   /** The item flashing, after a click on its highlight. */
   flash: string | null;
+  /** The item hovered in either the transcript or the tray, for two-way linking. */
+  hover: string | null;
 }
 
-let ui: TrayUi = {open: true, flash: null};
+let ui: TrayUi = {open: true, flash: null, hover: null};
 const listeners = new Set<() => void>();
 let flashTimer = 0;
 
@@ -107,6 +109,9 @@ function set(next: Partial<TrayUi>) {
 
 export const trayUi = {
   setOpen: (open: boolean) => set({open}),
+  setHover: (hover: string | null) => {
+    if (ui.hover !== hover) set({hover});
+  },
   /** Unfolds the tray and flashes an item in it. */
   point(id: string) {
     set({open: true, flash: id});

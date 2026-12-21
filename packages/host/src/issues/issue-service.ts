@@ -1,4 +1,4 @@
-import type {McpService} from '@n8n-loop/mcp';
+import type {McpService} from '@n8n-werk/mcp';
 import type {
   BranchPr,
   IssueLinkSource,
@@ -6,7 +6,7 @@ import type {
   LinearStatus,
   Placement,
   ProjectIssues,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {ProjectNotFoundError} from '../dispatcher';
@@ -33,6 +33,8 @@ import {couldReplace, issueIdsIn, nextLink, parseIssueRef} from './issue-link';
 const TEAMS_MS = 10 * 60_000;
 /** An issue's status moves while the user works on it; cached 2 min to keep background polling light. */
 const ISSUE_MS = 120_000;
+/** Confirmed non-existent IDs (like `loop-515720`) are cached longer so we don't re-query Linear every poll. */
+const MISSING_ISSUE_MS = 30 * 60_000;
 /** Only scan first-message event logs on cold start for threads active within the last 14 days. */
 const MESSAGE_SCAN_WINDOW_MS = 14 * 24 * 60 * 60_000;
 /** Recent/assigned issues list for the picker. */
@@ -41,6 +43,20 @@ const RECENT_MS = 60_000;
 const STATUSES_MS = 10 * 60_000;
 /** Linear calls at once: enough to overlap the waits, few enough not to be rate limited. */
 const CONCURRENCY = 4;
+/** Cap candidate lookups per source so a pasted log with many false matches can't flood Linear. */
+const MAX_CANDIDATES = 5;
+/** Auto-detected link sources (verified against Linear before persisting, and cleared if Linear confirms not found). */
+const AUTO_SOURCES: ReadonlySet<IssueLinkSource> = new Set([
+  'branch',
+  'pr',
+  'message',
+]);
+
+const NOT_FOUND = /\bnot found\b|\bdoes not exist\b/i;
+
+function isNotFoundError(msg: string | undefined): boolean {
+  return Boolean(msg && NOT_FOUND.test(msg) && !/\btool\b/i.test(msg));
+}
 
 /** What's shown when Linear can't be asked: nothing, and no error. */
 const disconnected = (): ProjectIssues => ({
@@ -68,26 +84,33 @@ export interface IssueService {
 class Expiring<T> {
   private readonly entries = new Map<
     string,
-    {at: number; value: Promise<T | undefined>}
+    {at: number; ms: number; value: Promise<T | undefined>}
   >();
 
   constructor(
     private readonly ms: number,
     private readonly now: () => number,
+    private readonly ttl?: (value: T) => number,
   ) {}
 
   get(key: string, load: () => Promise<T | undefined>): Promise<T | undefined> {
     const hit = this.entries.get(key);
-    if (hit && this.now() - hit.at < this.ms) return hit.value;
+    if (hit && this.now() - hit.at < hit.ms) return hit.value;
 
-    const value = load().catch(() => undefined);
-    this.entries.set(key, {at: this.now(), value});
-    void value.then(v => {
-      if (v === undefined && this.entries.get(key)?.value === value)
-        this.entries.delete(key);
+    const entry = {
+      at: this.now(),
+      ms: this.ms,
+      value: load().catch(() => undefined),
+    };
+
+    this.entries.set(key, entry);
+    void entry.value.then(v => {
+      if (this.entries.get(key) !== entry) return;
+      if (v === undefined) this.entries.delete(key);
+      else if (this.ttl) entry.ms = this.ttl(v);
     });
 
-    return value;
+    return entry.value;
   }
 }
 
@@ -101,11 +124,14 @@ export function issueService(
   now: () => number = Date.now,
 ): IssueService {
   const teams = new Expiring<ReadonlySet<string>>(TEAMS_MS, now);
-  const issues = new Expiring<LinearIssue | null>(ISSUE_MS, now);
+  const issues = new Expiring<LinearIssue | null>(ISSUE_MS, now, v =>
+    v === null ? MISSING_ISSUE_MS : ISSUE_MS,
+  );
+
   const statuses = new Expiring<LinearStatus[]>(STATUSES_MS, now);
   const recent = new Expiring<LinearIssue[]>(RECENT_MS, now);
-  /** The first message's issue ID (null for none) of threads already read, so each is read once per run of the host. */
-  const firstMessageIds = new Map<string, string | null>();
+  /** Candidate issue IDs in the first message of threads already read, so each is read once per run of the host. */
+  const firstMessageIds = new Map<string, readonly string[]>();
 
   const server = () => ctx.todos?.linearServer() ?? 'linear';
 
@@ -147,9 +173,17 @@ export function issueService(
 
   const issue = (mcp: McpService, id: string) =>
     issues.get(id, async () => {
-      const raw = await call(mcp, 'get_issue', {id});
+      const res = await mcp.callToolRaw(server(), 'get_issue', {id});
 
-      return raw === undefined ? undefined : parseIssue(raw, id);
+      if (!res.ok) {
+        const msg = res.error || res.text;
+
+        return !res.needsAuth && isNotFoundError(msg) ? null : undefined;
+      }
+
+      const raw = parseJsonLoose(res.text, res.structuredContent);
+
+      return raw === undefined ? null : parseIssue(raw, id);
     });
 
   const teamStatuses = (mcp: McpService, team: string) =>
@@ -159,29 +193,41 @@ export function issueService(
       return raw === undefined ? undefined : parseStatuses(raw);
     });
 
-  /** The first issue ID in the thread's first message, read from its events once per run of the host. */
-  async function firstMessageId(
+  /** Candidate issue IDs in the thread's first message, read from its events once per run of the host. */
+  async function firstMessageCandidates(
     t: ThreadMeta,
     keys: ReadonlySet<string>,
-  ): Promise<string | undefined> {
-    if (firstMessageIds.has(t.id))
-      return firstMessageIds.get(t.id) ?? undefined;
+  ): Promise<readonly string[]> {
+    const cached = firstMessageIds.get(t.id);
+    if (cached) return cached;
 
     if (t.updatedAt > 0 && now() - t.updatedAt > MESSAGE_SCAN_WINDOW_MS) {
-      firstMessageIds.set(t.id, null);
+      firstMessageIds.set(t.id, []);
 
-      return undefined;
+      return [];
     }
 
     const events = await ctx.threads.peekEvents(t.id).catch(() => []);
     const first = events.find(e => e.type === 'turn.started');
     // A thread whose first turn hasn't started yet is read again next time.
-    if (first?.type !== 'turn.started') return undefined;
+    if (first?.type !== 'turn.started') return [];
 
-    const id = issueIdsIn(first.text, keys)[0] ?? null;
-    firstMessageIds.set(t.id, id);
+    const ids = issueIdsIn(first.text, keys);
+    firstMessageIds.set(t.id, ids);
 
-    return id ?? undefined;
+    return ids;
+  }
+
+  /** First candidate ID that Linear confirms exists. */
+  async function firstValidIssue(
+    mcp: McpService,
+    ids: readonly string[],
+  ): Promise<string | undefined> {
+    for (const id of ids.slice(0, MAX_CANDIDATES)) {
+      if (await issue(mcp, id)) return id;
+    }
+
+    return undefined;
   }
 
   /** The cached pull request of a worktree's branch; GitHub isn't asked here, the sidebar's PR lookups fill the cache. */
@@ -202,9 +248,11 @@ export function issueService(
       : null;
   }
 
-  /** The first issue ID each source finds for the thread now, looking only where a find could change its link. */
+  /** The first verified issue ID each source finds for the thread now, looking only where a find could change its link. */
   async function candidates(
+    mcp: McpService,
     t: ThreadMeta,
+    current: ThreadMeta['issue'],
     w: StoredWorktree | undefined,
     slug: string | null,
     keys: ReadonlySet<string>,
@@ -212,22 +260,34 @@ export function issueService(
     const found: Partial<Record<IssueLinkSource, string>> = {};
     const repo = w?.repos[0];
 
-    if (w && repo?.branch && couldReplace(t.issue, 'branch'))
-      found.branch = issueIdsIn(repo.branch, keys)[0];
-
-    if (w && !found.branch && couldReplace(t.issue, 'pr')) {
-      const pr = await worktreePr(w, slug);
-      if (pr) found.pr = issueIdsIn(`${pr.title}\n${pr.body ?? ''}`, keys)[0];
+    if (w && repo?.branch && couldReplace(current, 'branch')) {
+      found.branch = await firstValidIssue(mcp, issueIdsIn(repo.branch, keys));
     }
 
-    if (!found.branch && !found.pr && couldReplace(t.issue, 'message'))
-      found.message = await firstMessageId(t, keys);
+    if (w && !found.branch && couldReplace(current, 'pr')) {
+      const pr = await worktreePr(w, slug);
+
+      if (pr) {
+        found.pr = await firstValidIssue(
+          mcp,
+          issueIdsIn(`${pr.title}\n${pr.body ?? ''}`, keys),
+        );
+      }
+    }
+
+    if (!found.branch && !found.pr && couldReplace(current, 'message')) {
+      found.message = await firstValidIssue(
+        mcp,
+        await firstMessageCandidates(t, keys),
+      );
+    }
 
     return found;
   }
 
   /** Saves the links the project's threads should have now; whether any changed. */
   async function reconcile(
+    mcp: McpService,
     threads: readonly ThreadMeta[],
     worktrees: readonly StoredWorktree[],
     slug: string | null,
@@ -238,11 +298,32 @@ export function issueService(
         ? worktrees.find(x => x.id === t.worktreeId)
         : undefined;
 
-      const found = await candidates(t, w, slug, keys);
+      const initial = ctx.store.thread(t.id)?.issue;
+      const autoId =
+        initial?.id && AUTO_SOURCES.has(initial.source)
+          ? initial.id
+          : undefined;
+
+      // Clear stale auto-detected links when Linear confirms the issue doesn't exist (keep on transient errors).
+      const staleAuto =
+        autoId !== undefined && (await issue(mcp, autoId)) === null;
+
+      const base = staleAuto ? undefined : initial;
+
+      const found = await candidates(mcp, t, base, w, slug, keys);
       // The user may have set or removed the link while the sources were read; decide from the link as it is now.
-      const current = ctx.store.thread(t.id)?.issue;
-      const next = nextLink(current, found);
-      if (next === current || !next) return false;
+      const latest = ctx.store.thread(t.id)?.issue;
+
+      if (latest !== initial) {
+        const next = nextLink(latest, found);
+        if (next === latest || !next) return false;
+        ctx.store.updateThread(t.id, {issue: next});
+
+        return true;
+      }
+
+      const next = nextLink(base, found);
+      if (next === initial) return false;
       ctx.store.updateThread(t.id, {issue: next});
 
       return true;
@@ -273,7 +354,9 @@ export function issueService(
           !t.archivedAt,
       );
 
-    if (await reconcile(own(), p.worktrees ?? [], projectGitHubSlug(p), keys))
+    if (
+      await reconcile(mcp, own(), p.worktrees ?? [], projectGitHubSlug(p), keys)
+    )
       ctx.broadcastWorkspace();
 
     // Archived threads aren't read on every poll; the renderer names the one whose Issue tab is open.

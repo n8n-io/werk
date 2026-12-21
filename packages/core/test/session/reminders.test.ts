@@ -6,7 +6,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -62,7 +62,7 @@ const firstText = (m: ModelMessage | undefined) =>
     : String(m?.content);
 
 test('a message step limit and its reminder expire before the next turn', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-reminders-'));
   const session = new Session({
     model: new MockLanguageModelV4({
       doStream: [
@@ -85,7 +85,7 @@ test('a message step limit and its reminder expire before the next turn', async 
 });
 
 test('the agent is told when the turn is about to run out of model calls', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-reminders-'));
   const steps = Array.from({length: 9}, (_, i) => listCall(`c${i}`));
   const model = new MockLanguageModelV4({doStream: [...steps, reply('Done.')]});
   const session = new Session({
@@ -113,7 +113,7 @@ test('the agent is told when the turn is about to run out of model calls', async
 });
 
 test("the agent is warned once as the conversation nears the context window, and again when it's nearly full", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-reminders-'));
   const model = new MockLanguageModelV4({
     doStream: [
       listCall('a', 50_000),
@@ -148,7 +148,7 @@ test("the agent is warned once as the conversation nears the context window, and
 });
 
 test('a session that compacts on its own is told compaction is coming, not to wrap up', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-reminders-'));
   const model = new MockLanguageModelV4({
     doStream: [
       listCall('a', 50_000),
@@ -184,7 +184,7 @@ test('a session that compacts on its own is told compaction is coming, not to wr
 });
 
 test('contextWindowNotes counts a large pending tool result live on step 0', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-reminders-'));
   // Multi-line file so read_file returns ~16_000 chars (~4_600 tokens), plus system prompt -> >80% of 8_000 window.
   const bigOutput = `${'x'.repeat(80)}\n`.repeat(200);
   const model = new MockLanguageModelV4({
@@ -226,7 +226,7 @@ test('contextWindowNotes counts a large pending tool result live on step 0', asy
 });
 
 test("files the user changes while the agent works are named with the next step's results; the agent's own writes aren't", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-reminders-'));
   const git = (...args: string[]) => execFileSync('git', args, {cwd: dir});
   git('init', '-q', '-b', 'main');
   git(
@@ -287,7 +287,7 @@ test("files the user changes while the agent works are named with the next step'
 });
 
 test('a session resumed from saved history remembers which warnings it gave', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-reminders-'));
   const opts = {
     contextWindow: 100_000,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
@@ -319,7 +319,7 @@ test('a session resumed from saved history remembers which warnings it gave', as
 });
 
 test("files the user changed between turns are named at the start of the next one; the agent's own changes aren't", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-reminders-'));
   const git = (...args: string[]) => execFileSync('git', args, {cwd: dir});
   git('init', '-q', '-b', 'main');
   git(

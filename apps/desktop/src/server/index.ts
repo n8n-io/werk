@@ -21,14 +21,14 @@ import {
   type PortClient,
   serveHostSocket,
   servePort,
-} from '@n8n-loop/host/desktop';
+} from '@n8n-werk/host/desktop';
 import {
   isRpcMessage,
   RpcPeer,
   type RpcPort,
-} from '@n8n-loop/protocol/host-api/port-rpc';
-import {localSandboxes} from '@n8n-loop/sandbox';
-import type {TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/protocol/host-api/port-rpc';
+import {localSandboxes} from '@n8n-werk/sandbox';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import {
   CLIENT_MESSAGE,
@@ -90,7 +90,11 @@ function browserFor(threadId: string): BrowserControl {
     type: (target, text, submit) => call('type', target, text, submit),
     go: where => call('go', where),
     waitFor: (selector, timeoutMs) => call('waitFor', selector, timeoutMs),
-    evaluate: script => call('evaluate', script),
+    evaluate: (script, frame) =>
+      frame === undefined
+        ? call('evaluate', script)
+        : call('evaluate', script, frame),
+    frames: () => call('frames'),
     screenshot: async () => {
       const png = await call<Uint8Array | null>('screenshot');
 
@@ -132,9 +136,12 @@ async function start(config: ServerStart): Promise<void> {
     runtime: 'desktop-server',
     isProduction: Boolean(config.isPackaged) && isReleaseBuild,
     appVersion: config.app?.version,
+    dataDir: config.dataDir,
   });
 
-  telemetry.setDefaultDistinctId(hostId(config.dataDir));
+  const installId = hostId(config.dataDir);
+  telemetry.setDefaultDistinctId(installId);
+  telemetry.setSuperProperties({install_id: installId});
 
   // Use uncaughtExceptionMonitor so Node preserves default fatal crash behavior.
   process.on('uncaughtExceptionMonitor', err => {
@@ -152,10 +159,7 @@ async function start(config: ServerStart): Promise<void> {
   });
 
   if (config.account?.id) {
-    telemetry.identify(config.account.id, {
-      email: config.account.email,
-      name: config.account.name,
-    });
+    telemetry.identify(config.account.id);
   }
 
   const built = await bootHost({
@@ -176,7 +180,9 @@ async function start(config: ServerStart): Promise<void> {
       ...(config.legacyDataDirs && {legacyDataDirs: config.legacyDataDirs}),
       cipher: plainCipher,
       images,
-      sandboxes: localSandboxes('auto'),
+      sandboxes: localSandboxes(
+        process.platform === 'linux' ? 'bubblewrap' : 'auto',
+      ),
       telemetry,
       desktop,
       app: config.app,

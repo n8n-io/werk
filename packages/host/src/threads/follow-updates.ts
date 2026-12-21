@@ -1,4 +1,4 @@
-import type {McpFollow} from '@n8n-loop/protocol';
+import {isFollowUrl, type McpFollow, McpUpdateCard} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 type Fields = Record<string, unknown>;
@@ -14,7 +14,11 @@ export const Reference = z.object({
   rule: z.number().int().nonnegative().optional(),
   value: scalar.optional(),
 });
-export const Notice = Reference.extend({message: z.string()});
+const Display = McpUpdateCard.pick({detail: true, link: true});
+export const Notice = Reference.extend({
+  message: z.string(),
+  display: Display.optional(),
+});
 export type Notice = z.infer<typeof Notice>;
 
 export function checkLookups(f: McpFollow): void {
@@ -25,6 +29,8 @@ export function checkLookups(f: McpFollow): void {
       Object.hasOwn(snapshot.arguments ?? {}, snapshot.page.before)
     )
       throw new Error('A page cursor cannot replace a fixed lookup argument.');
+    if (snapshot?.onMissingDetail && !key)
+      throw new Error('A detail lookup requires a matching event key.');
     if (!response) continue;
     if (
       !snapshot ||
@@ -46,12 +52,22 @@ function matches(data: Fields, where?: Fields) {
   );
 }
 
-function render(rule: Rule, data: Fields) {
-  const detail = rule.detail && data[rule.detail];
+function display(rule: Rule, data: Fields): z.infer<typeof Display> {
+  const value = rule.detail && data[rule.detail];
+  const url = rule.link && data[rule.link.field];
 
-  return scalar.safeParse(detail).success
-    ? `${rule.label}: ${String(detail).slice(0, 4000)}`
-    : rule.label;
+  return {
+    detail: scalar.safeParse(value).success
+      ? String(value).slice(0, 4000)
+      : undefined,
+    link:
+      rule.link &&
+      typeof url === 'string' &&
+      url.length <= 2048 &&
+      isFollowUrl(url)
+        ? {label: rule.link.label, url}
+        : undefined,
+  };
 }
 
 /** Only the approved rule selects fields. Never persist display text from a push that needs revalidation. */
@@ -73,7 +89,8 @@ function project(
     ]),
     rule: index,
     value: parsed.data,
-    message: rule.response ? rule.label : render(rule, data),
+    message: rule.label,
+    display: rule.response ? undefined : display(rule, data),
   };
 }
 
@@ -116,22 +133,51 @@ async function* items(read: ReadPage, snapshot: Snapshot, lookup?: Fields) {
   }
 }
 
+/** Optional enrichment must never suppress a push or borrow another item's detail. */
+export async function fillDetail(
+  rule: Rule,
+  item: Notice,
+  read: ReadPage,
+): Promise<void> {
+  if (
+    !rule.snapshot?.onMissingDetail ||
+    !rule.key ||
+    item.value === undefined ||
+    !rule.detail ||
+    !item.display ||
+    item.display.detail
+  )
+    return;
+  const key = rule.snapshot.key ?? rule.key;
+
+  try {
+    for await (const row of items(read, rule.snapshot)) {
+      if (row[key] !== item.value) continue;
+      const fields = display(rule, row);
+      item.display.detail = fields.detail;
+      item.display.link ??= fields.link;
+
+      return;
+    }
+  } catch {
+    // Best effort only; keep the original alert if the read is unavailable.
+  }
+}
+
 /** A response is bound to an item still present in the approved read, not to the occurrence. */
 export async function currentItem(
   f: McpFollow,
   ref: z.infer<typeof Reference>,
   read: ReadPage,
-): Promise<string | undefined> {
+): Promise<(z.infer<typeof Display> & {prompt: string}) | undefined> {
   const rule = ref.rule === undefined ? undefined : f.notices?.[ref.rule];
   if (!rule?.response || !rule.snapshot || !rule.key || ref.value === undefined)
     return;
 
   for await (const row of items(read, rule.snapshot, {[rule.key]: ref.value})) {
-    const value = rule.detail && row[rule.detail];
+    const fields = display(rule, row);
 
-    return scalar.safeParse(value).success
-      ? String(value).slice(0, 4000)
-      : rule.label;
+    return {...fields, prompt: fields.detail ?? rule.label};
   }
 }
 

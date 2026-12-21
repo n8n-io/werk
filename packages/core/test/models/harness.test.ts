@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {STEERED} from '@n8n-loop/protocol';
+import {STEERED} from '@n8n-werk/protocol';
 import type {ModelMessage, ToolSet} from 'ai';
 
 import {modelHarnessFor} from '../../src/index.ts';

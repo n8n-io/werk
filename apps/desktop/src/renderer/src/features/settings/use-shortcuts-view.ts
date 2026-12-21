@@ -3,30 +3,29 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
 import {useSendKey} from '@/lib/send-key';
 import {registerShortcutsCapture} from '@/lib/shortcuts-capture';
 
 import {
-  SHORTCUT_CATEGORIES,
   type KeyboardKey,
+  buildKeyboardRows,
+  eventToKeyId,
+} from './keyboard-map-keys';
+import {
+  SHORTCUT_CATEGORIES,
   type ShortcutCategory,
   type ShortcutEntry,
   type ShortcutFilter,
   activeKeyIdsForShortcut,
-  bindingForPlatform,
-  buildKeyboardRows,
+  boundKeyIdsForShortcut,
   buildShortcutEntries,
-  eventToKeyId,
   filterShortcuts,
+  formatAlternateKeys,
+  formatShortcutKeys,
   matchesAnyShortcut,
   shortcutsForKey,
 } from './shortcut-catalog';
-
-function detectMacPlatform(): boolean {
-  return (
-    typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
-  );
-}
 
 const MODIFIER_KEY_IDS: ReadonlySet<string> = new Set([
   'shift-left',
@@ -47,9 +46,17 @@ const MODIFIER_MIRRORS: readonly (readonly [string, string])[] = [
 const INTERACTIVE_SELECTOR =
   'button, a, input, select, textarea, [role="button"], [role="tab"]';
 
+const TEXT_INPUT_SELECTOR = 'input, textarea, [contenteditable="true"]';
+
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element && Boolean(target.closest(INTERACTIVE_SELECTOR))
+  );
+}
+
+function isTextInputTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element && Boolean(target.closest(TEXT_INPUT_SELECTOR))
   );
 }
 
@@ -57,11 +64,12 @@ function collectKeyIds(
   entries: readonly ShortcutEntry[],
   isMac: boolean,
   includeModifierMirrors = false,
+  keyIdsOf = activeKeyIdsForShortcut,
 ): ReadonlySet<string> {
   const ids = new Set<string>();
 
   for (const entry of entries) {
-    for (const keyId of activeKeyIdsForShortcut(entry, isMac)) {
+    for (const keyId of keyIdsOf(entry, isMac)) {
       ids.add(keyId);
     }
   }
@@ -73,6 +81,32 @@ function collectKeyIds(
   }
 
   return ids;
+}
+
+function categoryLabel(category: ShortcutCategory): string {
+  return (
+    SHORTCUT_CATEGORIES.find(item => item.id === category)?.label ?? category
+  );
+}
+
+function matchesSearch(
+  entry: ShortcutEntry,
+  normalizedQuery: string,
+  isMac: boolean,
+): boolean {
+  if (!normalizedQuery) return true;
+
+  const haystack = [
+    entry.label,
+    entry.description,
+    categoryLabel(entry.category),
+    formatShortcutKeys(entry, isMac).join(' '),
+    ...formatAlternateKeys(entry, isMac).map(tokens => tokens.join(' ')),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  return haystack.includes(normalizedQuery);
 }
 
 export interface ShortcutFilterTab {
@@ -93,8 +127,9 @@ export function useShortcutsView() {
   const voiceControl = useFeatureFlag('voiceControl');
   const isLocal = Boolean(local());
 
-  const [isMac, setIsMacState] = useState(detectMacPlatform);
+  const isMac = IS_MAC;
   const [filter, setFilter] = useState<ShortcutFilter>('all');
+  const [query, setQuery] = useState('');
   const [selectedShortcutId, setSelectedShortcutId] = useState<string | null>(
     null,
   );
@@ -116,6 +151,18 @@ export function useShortcutsView() {
 
   const rows = useMemo(() => buildKeyboardRows(isMac), [isMac]);
 
+  const keyById = useMemo(() => {
+    const map = new Map<string, KeyboardKey>();
+
+    for (const row of rows) {
+      for (const key of row) {
+        map.set(key.id, key);
+      }
+    }
+
+    return map;
+  }, [rows]);
+
   const filterTabs = useMemo<readonly ShortcutFilterTab[]>(() => {
     const allPlatform = filterShortcuts(entries, 'all', isMac);
     const tabs: ShortcutFilterTab[] = [
@@ -135,77 +182,116 @@ export function useShortcutsView() {
     return tabs;
   }, [entries, isMac]);
 
-  const visibleShortcuts = useMemo(
+  const categoryShortcuts = useMemo(
     () => filterShortcuts(entries, filter, isMac),
     [entries, filter, isMac],
   );
+
+  const boundKeyIds = useMemo(
+    () => collectKeyIds(categoryShortcuts, isMac, true, boundKeyIdsForShortcut),
+    [categoryShortcuts, isMac],
+  );
+
+  const normalizedQuery = query.trim().toLowerCase();
+
+  const filteredShortcuts = useMemo(() => {
+    const base = selectedKeyId
+      ? shortcutsForKey(entries, selectedKeyId, isMac, filter)
+      : categoryShortcuts;
+
+    if (!normalizedQuery) return base;
+
+    return base.filter(entry => matchesSearch(entry, normalizedQuery, isMac));
+  }, [
+    categoryShortcuts,
+    entries,
+    filter,
+    isMac,
+    normalizedQuery,
+    selectedKeyId,
+  ]);
 
   const groupedShortcuts = useMemo<readonly ShortcutGroup[]>(
     () =>
       SHORTCUT_CATEGORIES.map(category => ({
         ...category,
-        items: visibleShortcuts.filter(entry => entry.category === category.id),
+        items: filteredShortcuts.filter(
+          entry => entry.category === category.id,
+        ),
       })).filter(group => group.items.length > 0),
-    [visibleShortcuts],
+    [filteredShortcuts],
   );
 
-  const boundKeyIds = useMemo(
-    () => collectKeyIds(visibleShortcuts, isMac, true),
-    [visibleShortcuts, isMac],
-  );
+  const activeShortcut = useMemo(() => {
+    const id = hoveredShortcutId ?? selectedShortcutId;
+    if (!id) return null;
 
-  const primaryKeyIds = useMemo(() => {
+    return filteredShortcuts.find(entry => entry.id === id) ?? null;
+  }, [filteredShortcuts, hoveredShortcutId, selectedShortcutId]);
+
+  const inspectedKeyId = activeShortcut
+    ? null
+    : (hoveredKeyId ?? selectedKeyId);
+
+  const inspectedKey = inspectedKeyId
+    ? (keyById.get(inspectedKeyId) ?? null)
+    : null;
+
+  const inspectedKeyShortcuts = useMemo<readonly ShortcutEntry[]>(() => {
+    if (!inspectedKeyId) return [];
+
+    return shortcutsForKey(entries, inspectedKeyId, isMac, filter);
+  }, [entries, filter, inspectedKeyId, isMac]);
+
+  // Primary highlight: the exact combo of a hovered/selected shortcut, or the single hovered/selected key.
+  const primaryHighlightKeyIds = useMemo<ReadonlySet<string>>(() => {
+    if (activeShortcut) {
+      return new Set(activeKeyIdsForShortcut(activeShortcut, isMac));
+    }
+
+    if (inspectedKeyId) {
+      return new Set([inspectedKeyId]);
+    }
+
+    return new Set();
+  }, [activeShortcut, inspectedKeyId, isMac]);
+
+  // Secondary highlight: partner keys that combine with the currently hovered/selected key.
+  const relatedKeyIds = useMemo<ReadonlySet<string>>(() => {
+    if (activeShortcut || !inspectedKeyId) return new Set();
+
     const ids = new Set<string>();
 
-    for (const entry of visibleShortcuts) {
-      const binding = bindingForPlatform(entry, isMac);
-      if (!binding) continue;
-      for (const keyId of binding.keyIds) ids.add(keyId);
+    for (const entry of inspectedKeyShortcuts) {
+      for (const keyId of activeKeyIdsForShortcut(entry, isMac)) {
+        if (!primaryHighlightKeyIds.has(keyId)) {
+          ids.add(keyId);
+        }
+      }
     }
 
     return ids;
-  }, [visibleShortcuts, isMac]);
-
-  const inspectedShortcuts = useMemo<readonly ShortcutEntry[]>(() => {
-    const shortcutId = hoveredShortcutId ?? selectedShortcutId;
-
-    if (shortcutId) {
-      const found = visibleShortcuts.find(entry => entry.id === shortcutId);
-
-      return found ? [found] : [];
-    }
-
-    const keyId = hoveredKeyId ?? selectedKeyId;
-
-    return keyId ? shortcutsForKey(entries, keyId, isMac, filter) : [];
   }, [
-    entries,
-    filter,
-    hoveredKeyId,
-    hoveredShortcutId,
+    activeShortcut,
+    inspectedKeyId,
+    inspectedKeyShortcuts,
     isMac,
-    selectedKeyId,
-    selectedShortcutId,
-    visibleShortcuts,
+    primaryHighlightKeyIds,
   ]);
 
-  const highlightedKeyIds = useMemo(
-    () => collectKeyIds(inspectedShortcuts, isMac),
-    [inspectedShortcuts, isMac],
-  );
-
-  const activeShortcutIds = useMemo(
-    () => new Set(inspectedShortcuts.map(entry => entry.id)),
-    [inspectedShortcuts],
-  );
-
-  const hostIsMac = detectMacPlatform();
   const hostShortcuts = useMemo(
-    () => filterShortcuts(entries, 'all', hostIsMac),
-    [entries, hostIsMac],
+    () => filterShortcuts(entries, 'all', isMac),
+    [entries, isMac],
   );
 
-  const viewStateRef = useLatest({boundKeyIds, hostShortcuts, hostIsMac});
+  const viewStateRef = useLatest({
+    boundKeyIds,
+    hostShortcuts,
+    hostIsMac: isMac,
+    hasActiveFilter: Boolean(
+      selectedKeyId || selectedShortcutId || normalizedQuery,
+    ),
+  });
 
   useEffect(() => {
     const unregisterCapture = registerShortcutsCapture(keyId => {
@@ -217,6 +303,20 @@ export function useShortcutsView() {
 
     const onKeydown = (event: KeyboardEvent) => {
       const hasModifier = event.metaKey || event.ctrlKey || event.altKey;
+
+      if (event.key === 'Escape' && viewStateRef.current.hasActiveFilter) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSelectedKeyId(null);
+        setSelectedShortcutId(null);
+        setQuery('');
+
+        return;
+      }
+
+      if (!hasModifier && isTextInputTarget(event.target)) {
+        return;
+      }
 
       if (
         !hasModifier &&
@@ -253,6 +353,8 @@ export function useShortcutsView() {
       }
 
       if (event.key === 'Escape') return;
+      // Selected text keeps its keys (Cmd+C copies it), as in the image viewer.
+      if (window.getSelection()?.toString()) return;
 
       if (matchesAnyShortcut(event, currentHostShortcuts, currentHostIsMac)) {
         event.preventDefault();
@@ -296,14 +398,6 @@ export function useShortcutsView() {
     };
   }, [viewStateRef]);
 
-  const setIsMac = useCallback((next: boolean) => {
-    setIsMacState(next);
-    setSelectedShortcutId(null);
-    setSelectedKeyId(null);
-    setHoveredShortcutId(null);
-    setHoveredKeyId(null);
-  }, []);
-
   const selectFilter = useCallback((next: ShortcutFilter) => {
     setFilter(next);
     setSelectedShortcutId(null);
@@ -320,29 +414,52 @@ export function useShortcutsView() {
   );
 
   const toggleShortcut = useCallback((entry: ShortcutEntry) => {
-    setSelectedKeyId(null);
     setSelectedShortcutId(prev => (prev === entry.id ? null : entry.id));
   }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelectedKeyId(null);
+    setSelectedShortcutId(null);
+  }, []);
+
+  const clearAllFilters = useCallback(() => {
+    setSelectedKeyId(null);
+    setSelectedShortcutId(null);
+    setQuery('');
+    setFilter('all');
+  }, []);
+
+  const selectedKey = selectedKeyId
+    ? (keyById.get(selectedKeyId) ?? null)
+    : null;
 
   return {
     entries,
     isMac,
-    setIsMac,
     filter,
+    query,
+    setQuery,
     rows,
     filterTabs,
+    filteredCount: filteredShortcuts.length,
+    totalCount: categoryShortcuts.length,
     groupedShortcuts,
     boundKeyIds,
-    primaryKeyIds,
-    highlightedKeyIds,
+    primaryHighlightKeyIds,
+    relatedKeyIds,
     pressedKeys,
     selectedKeyId,
-    inspectedShortcuts,
-    activeShortcutIds,
+    selectedKey,
+    selectedShortcutId,
+    activeShortcut,
+    inspectedKey,
+    inspectedKeyShortcuts,
     setHoveredKeyId,
     setHoveredShortcutId,
     selectFilter,
     toggleKey,
     toggleShortcut,
+    clearSelection,
+    clearAllFilters,
   };
 }

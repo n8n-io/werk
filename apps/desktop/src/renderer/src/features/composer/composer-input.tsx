@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {SkillInfo} from '@n8n-werk/protocol';
 import {
   forwardRef,
   useEffect,
@@ -25,6 +25,8 @@ import {
   useMentionDirectory,
   useMentionResults,
 } from '@/features/mentions';
+import {isSteppedSidebarRowFocused} from '@/lib/focus';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {
@@ -44,7 +46,7 @@ import {SkillPicker} from './skill-picker';
 import {matchSkills} from './skill-search';
 
 /** Clipboard type holding the copied segments, so image chips paste back as chips in the composer. */
-const SEGMENTS_MIME = 'application/x-n8n-loop-segments';
+const SEGMENTS_MIME = 'application/x-n8n-werk-segments';
 
 /** A paste that is a single URL and nothing else becomes a chip; anything more stays plain text. */
 const LONE_URL_RE = /^https?:\/\/[^\s<>"'`]+$/;
@@ -723,6 +725,7 @@ export const ComposerInput = forwardRef<
 
     if (
       node &&
+      !isSteppedSidebarRowFocused() &&
       (autoFocus || performance.now() - focusTakenDownAt < CARRY_FOCUS_MS)
     ) {
       node.focus();
@@ -1002,13 +1005,16 @@ export const ComposerInput = forwardRef<
             if (e.nativeEvent.isComposing) return;
 
             // ⌘Z, ⇧⌘Z and Ctrl+Y (Ctrl+Z, Ctrl+Shift+Z elsewhere) go to the box's own history.
-            const mod = e.metaKey || e.ctrlKey;
-            const k = e.key.toLowerCase();
-
-            if (mod && !e.altKey && (k === 'z' || (k === 'y' && e.ctrlKey))) {
+            if (isShortcut('composer-undo', e)) {
               e.preventDefault();
-              if (k === 'z' && !e.shiftKey) undo();
-              else redo();
+              undo();
+
+              return;
+            }
+
+            if (isShortcut('composer-redo', e)) {
+              e.preventDefault();
+              redo();
 
               return;
             }
@@ -1057,15 +1063,14 @@ export const ComposerInput = forwardRef<
               return;
             }
 
-            if (e.key === 'Enter' && onSubmit) {
-              const shouldSubmit = submitWithMod
-                ? mod && !e.shiftKey && !e.altKey
-                : !e.shiftKey;
-
-              if (shouldSubmit) {
-                e.preventDefault();
-                onSubmit();
-              }
+            if (
+              onSubmit &&
+              isShortcut('send-message', e, {
+                sendKey: submitWithMod ? 'mod-enter' : 'enter',
+              })
+            ) {
+              e.preventDefault();
+              onSubmit();
             }
           }}
         />

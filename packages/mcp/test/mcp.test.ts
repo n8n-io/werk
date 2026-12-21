@@ -15,9 +15,9 @@ import path from 'node:path';
 import {after, test, type TestContext} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {catalogTools, Session} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {catalogTools, Session} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -53,7 +53,7 @@ function writeJson(file: string, data: unknown) {
 function setup(
   opts: {secrets?: SecretStore; oauthBrokerUrl?: string | null} = {},
 ) {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-'));
   const dir = path.join(base, 'api');
   mkdirSync(dir);
   const globalFile = path.join(base, 'home', 'mcp.json');
@@ -191,16 +191,16 @@ test('saved secrets fill ${NAME} values, and a missing one is an error rather th
 
   const {globalFile, service} = setup({secrets});
   writeJson(globalFile, {
-    mcpServers: {s: server({env: {FIXTURE_PREFIX: '${ROKURA_TEST_PREFIX}'}})},
+    mcpServers: {s: server({env: {FIXTURE_PREFIX: '${LOOP_TEST_PREFIX}'}})},
   });
 
-  assert.match(service.view().servers[0]?.error ?? '', /ROKURA_TEST_PREFIX/);
+  assert.match(service.view().servers[0]?.error ?? '', /LOOP_TEST_PREFIX/);
 
   assert.deepEqual(await service.connections(), []);
 
   await service.handle({
     type: 'mcp.setSecret',
-    name: 'ROKURA_TEST_PREFIX',
+    name: 'LOOP_TEST_PREFIX',
     value: '> ',
   });
 
@@ -213,13 +213,13 @@ test('saved secrets fill ${NAME} values, and a missing one is an error rather th
   );
 
   assert.equal(result.output, '> hi');
-  assert.deepEqual(service.view().secrets, ['ROKURA_TEST_PREFIX']);
+  assert.deepEqual(service.view().secrets, ['LOOP_TEST_PREFIX']);
 });
 
 test("a server that can't start reports why", async () => {
   const {globalFile, service} = setup();
   writeJson(globalFile, {
-    mcpServers: {broken: {command: 'rokura-no-such-command'}},
+    mcpServers: {broken: {command: 'loop-no-such-command'}},
   });
 
   assert.deepEqual(await service.connections(), []);
@@ -271,7 +271,7 @@ test('a server that answers 401 asks for a sign-in, unless a token header was se
     assert.match(token?.error ?? '', /check the Authorization header/);
     assert.match(
       (await service.forSession()).sections?.[0]?.context ?? '',
-      /oauth: needs sign-in;.*loop_mcp.*sign_in/,
+      /oauth: needs sign-in;.*werk_mcp.*sign_in/,
     );
   } finally {
     http.close();
@@ -611,7 +611,7 @@ test("call_tool answers a wrong call with the tool's schema, so the model can fi
 test("the agent is told about servers that couldn't start, so it can explain instead of searching", async () => {
   const {globalFile, service} = setup();
   writeJson(globalFile, {
-    mcpServers: {broken: {command: 'rokura-no-such-command'}},
+    mcpServers: {broken: {command: 'loop-no-such-command'}},
   });
 
   const {tools, deferred, sections} = await service.forSession();
@@ -619,7 +619,7 @@ test("the agent is told about servers that couldn't start, so it can explain ins
   assert.deepEqual(deferred, []);
   assert.equal(sections?.[0]?.body, undefined);
   const body = sections?.[0]?.context ?? '';
-  assert.match(body, /- broken: couldn't start \(Command not found.*loop_mcp/);
+  assert.match(body, /- broken: couldn't start \(Command not found.*werk_mcp/);
 });
 
 test('sign-in errors are surfaced in view() even before a server has connected', async () => {
@@ -1107,7 +1107,7 @@ test('a call arriving mid-reconnect waits for the in-flight Streamable HTTP re-i
   }
 });
 
-test('auth expiry in a subagent tells it to report to the parent instead of calling loop_mcp', async () => {
+test('auth expiry in a subagent tells it to report to the parent instead of calling werk_mcp', async () => {
   const http = createServer((req, res) => {
     let body = '';
     req.on('data', c => (body += c));
@@ -1152,7 +1152,7 @@ test('auth expiry in a subagent tells it to report to the parent instead of call
 
     assert.equal(first.ok, false);
     assert.match(first.output, /Subagents can't trigger sign-in/);
-    assert.doesNotMatch(first.output, /loop_mcp/);
+    assert.doesNotMatch(first.output, /werk_mcp/);
 
     // Subsequent call after conn moved to needs-auth also gives the subagent-safe message.
     const second = await callTool(
@@ -1166,7 +1166,7 @@ test('auth expiry in a subagent tells it to report to the parent instead of call
 
     assert.equal(second.ok, false);
     assert.match(second.output, /Subagents can't trigger sign-in/);
-    assert.doesNotMatch(second.output, /loop_mcp/);
+    assert.doesNotMatch(second.output, /werk_mcp/);
   } finally {
     http.close();
   }
@@ -1487,10 +1487,10 @@ async function until(check: () => boolean) {
   }
 }
 
-async function oauthSetup(onOpen?: () => void) {
-  const oauth = await startOAuthServer({issuerParameter: true});
+async function oauthSetup(onOpen?: () => void, resourcePath?: string) {
+  const oauth = await startOAuthServer({issuerParameter: true, resourcePath});
   after(() => oauth.close());
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-oauth-'));
   after(() => rmSync(base, {recursive: true, force: true}));
   const globalFile = path.join(base, 'home', 'mcp.json');
   const auth = new FileAuthStore(path.join(base, 'home', 'auth.json'));
@@ -1502,6 +1502,15 @@ async function oauthSetup(onOpen?: () => void) {
     auth,
     oauthCallback: callback,
     oauthBrokerUrl: null,
+    secrets: {
+      names: () => ['N8N_INSTANCE_URL', 'N8N_MCP_TOKEN'],
+      get: name =>
+        name === 'N8N_INSTANCE_URL'
+          ? new URL(oauth.url).host
+          : name === 'N8N_MCP_TOKEN'
+            ? 'access-1'
+            : undefined,
+    },
     openUrl: url => {
       opened.push(url);
       onOpen?.();
@@ -1521,6 +1530,54 @@ async function oauthSetup(onOpen?: () => void) {
 
   return {oauth, auth, globalFile, service, opened, finishInBrowser};
 }
+
+test('n8n setup waits for OAuth despite a saved token and forgets the grant on removal', async () => {
+  const {service, oauth, auth, finishInBrowser} = await oauthSetup(
+    undefined,
+    '/mcp-server/http',
+  );
+
+  const entry = (await service.catalog({id: 'n8n'})).entries[0];
+  assert.ok(entry?.tokenAuth);
+  await service.handle({type: 'mcp.save', name: 'gated', config: entry.config});
+  assert.equal(service.server('gated')?.state, 'needs-auth');
+  assert.deepEqual(await service.connections(), []);
+  const pending = service.signIn('gated');
+  await finishInBrowser();
+  await pending;
+  assert.equal(service.server('gated')?.state, 'connected');
+  assert.ok(isSignedIn(auth, authKey(oauth.url)));
+  await service.handle({type: 'mcp.remove', name: 'gated'});
+  assert.equal(auth.get(authKey(oauth.url)), undefined);
+  await service.handle({
+    type: 'mcp.save',
+    name: 'gated',
+    config: entry.tokenAuth.config,
+  });
+
+  assert.equal((await service.connections()).length, 1);
+  assert.equal(oauth.registrations, 1);
+});
+
+test('removing an n8n OAuth server preserves a disabled alias’s grant', async () => {
+  const {service, oauth, auth} = await oauthSetup(
+    undefined,
+    '/mcp-server/http',
+  );
+
+  const entry = service.catalogEntry('n8n');
+  assert.ok(entry);
+  await service.handle({type: 'mcp.save', name: 'gated', config: entry.config});
+  await service.handle({
+    type: 'mcp.save',
+    name: 'alias',
+    config: {url: oauth.url, disabled: true},
+  });
+
+  auth.set(authKey(oauth.url), '{}');
+  await service.handle({type: 'mcp.remove', name: 'gated'});
+  assert.equal(auth.get(authKey(oauth.url)), '{}');
+});
 
 const cancelGated = (service: McpService) =>
   service.handle({type: 'mcp.cancelSignIn', name: 'gated'});
@@ -1696,7 +1753,7 @@ test("cancelling one server's sign-in leaves another server's sign-in able to fi
   const first = await startOAuthServer({issuerParameter: true});
   const second = await startOAuthServer();
   after(() => Promise.all([first.close(), second.close()]));
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-oauth-'));
   after(() => rmSync(base, {recursive: true, force: true}));
   const globalFile = path.join(base, 'home', 'mcp.json');
   const opened: string[] = [];
@@ -1766,7 +1823,7 @@ test("abortableFetch aborts on its own signal or the caller's, and passes the re
 test('OAuth sign-in rejects missing or mismatched RFC 9207 issuer', async () => {
   const oauth = await startOAuthServer({issuerParameter: true});
   after(() => oauth.close());
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-iss-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-oauth-iss-'));
   after(() => rmSync(base, {recursive: true, force: true}));
   const globalFile = path.join(base, 'home', 'mcp.json');
   const opened: string[] = [];

@@ -7,7 +7,7 @@ import {
   checksStatus,
   hasConflicts,
   isOwnComment,
-} from '@n8n-loop/protocol/host-api/checks';
+} from '@n8n-werk/protocol/host-api/checks';
 
 import {
   appendPrFooter,
@@ -343,7 +343,7 @@ test('hasConflicts is false when the pull request can merge', () => {
   assert.equal(hasConflicts({mergeable: null}), false);
 });
 
-test('appendPrFooter appends the n8n Loop footer once and omits the rule on empty bodies', () => {
+test('appendPrFooter appends the n8n Werk footer once and omits the rule on empty bodies', () => {
   assert.equal(appendPrFooter('Summary'), `Summary\n\n---\n${PR_FOOTER}`);
   assert.equal(appendPrFooter('Summary\n\n'), `Summary\n\n---\n${PR_FOOTER}`);
   assert.equal(appendPrFooter(''), PR_FOOTER);
@@ -377,4 +377,11 @@ test("deleteCommentArgs builds `gh api -X DELETE` on the comment's REST id", () 
     'DELETE',
     'repos/acme/api/pulls/comments/100',
   ]);
+});
+
+test('appendPrFooter avoids duplicating either n8n Werk or legacy n8n Loop footers', () => {
+  const legacy = 'PR body\n\n---\n<sub>Made with **n8n Loop**</sub>';
+  assert.equal(appendPrFooter(legacy), legacy);
+  const current = appendPrFooter('PR body');
+  assert.equal(appendPrFooter(current), current);
 });

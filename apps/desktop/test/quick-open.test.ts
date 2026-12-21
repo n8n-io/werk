@@ -3,42 +3,9 @@ import {test} from 'node:test';
 
 import {
   filterQuickOpenPlaces,
-  isQuickOpenShortcut,
   quickOpenPlaces,
   splitPath,
 } from '../src/renderer/src/features/command-palette/quick-open-logic.ts';
-
-const key = (o: object) => ({
-  key: 'p',
-  metaKey: false,
-  ctrlKey: false,
-  altKey: false,
-  shiftKey: false,
-  ...o,
-});
-
-test('Cmd+P opens quick open on mac, Ctrl+P elsewhere', () => {
-  assert.equal(isQuickOpenShortcut(key({metaKey: true}), true), true);
-  assert.equal(isQuickOpenShortcut(key({ctrlKey: true}), false), true);
-  assert.equal(isQuickOpenShortcut(key({ctrlKey: true}), true), false);
-});
-
-test('rejects alt, shift and other keys', () => {
-  assert.equal(
-    isQuickOpenShortcut(key({metaKey: true, altKey: true}), true),
-    false,
-  );
-
-  assert.equal(
-    isQuickOpenShortcut(key({metaKey: true, shiftKey: true}), true),
-    false,
-  );
-
-  assert.equal(
-    isQuickOpenShortcut(key({metaKey: true, key: 'k'}), true),
-    false,
-  );
-});
 
 test('splitPath gives name and parent dir', () => {
   assert.deepEqual(splitPath('a/b/c.ts'), {name: 'c.ts', dir: 'a/b'});

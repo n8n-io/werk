@@ -2,7 +2,7 @@
 
 Every feature or fix done in this repo should come back with proof that it works for a user, from an agent that can drive the real app on its own. Today the proof stops at `pnpm check`: unit tests, types, lint. Nothing launches Loop and uses it the way a user does, so UI and flow regressions reach users unless someone clicks through by hand.
 
-This plan adapts poteto's pstack (`cursor/plugins/pstack`: `create-verification-skill`, `maintain-verification-skill`, the `poteto-mode` Feature, Bug fix and Shipping playbooks, `orchestrate`'s verifier handoff, `blast-radius`). The tools come first, then the workflow that uses them, then the product changes that make the workflow enforceable instead of advisory.
+This plan adapts poteto's pstack (`create-verification-skill`, `maintain-verification-skill`, the `poteto-mode` Feature, Bug fix and Shipping playbooks, `orchestrate`'s verifier handoff, `blast-radius`). The tools come first, then the workflow that uses them, then the product changes that make the workflow enforceable instead of advisory.
 
 ## Principles (from pstack, kept)
 
@@ -18,7 +18,7 @@ This plan adapts poteto's pstack (`cursor/plugins/pstack`: `create-verification-
 
 1. **Intake.** Restate the goal, the smallest change that meets it, a done check that can pass or fail, and the proof that will be shown.
 2. **Options.** UI work gets 2–3 previews (`.agents/skills/preview`) to choose from on an ask_user card. Other forks get settled by running a prototype, not by asking.
-3. **Isolate.** A worktree per task (`loop_worktree`), with its own app instance, port and data folder.
+3. **Isolate.** A worktree per task (`werk_worktree`), with its own app instance, port and data folder.
 4. **Repro (bugs).** Drive the bug in the app with `loopctl`, then write it down as a failing test or journey.
 5. **Build in verifiable units.** Each unit ends with its own check before the next one starts.
 6. **Verify ladder.** Affected tests, then `pnpm check`, then the feature-map journeys for each touched feature, run live with evidence. Use `blast-radius` for small diffs that touch shared code.

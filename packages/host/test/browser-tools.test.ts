@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {tmpdir} from 'node:os';
 import {test} from 'node:test';
 
-import type {Tool, ToolNamespace} from '@n8n-loop/core';
+import type {Tool, ToolNamespace} from '@n8n-werk/core';
 
 import {browserTools, diffPageText} from '../src/browser.ts';
 import type {BrowserControl, BrowserPage} from '../src/env.ts';
@@ -140,7 +140,7 @@ test('browser_run returns a compact diff when script returns undefined, and full
     await runTool(tools.browser_open, {url: 'https://example.com/'}),
   );
 
-  assert.match(opened, /Example — https:\/\/example\.com\//);
+  assert.match(opened, /Example - https:\/\/example\.com\//);
   assert.match(opened, /Section A/);
   assert.match(opened, /\[1\] checkbox "Alerts" \(unchecked\)/);
 
@@ -186,7 +186,7 @@ test('browser_run returns a compact diff when script returns undefined, and full
     await runTool(tools.browser_run, {script: 'await page.click(1);'}),
   );
 
-  assert.match(moved, /Next — https:\/\/example\.com\/next/);
+  assert.match(moved, /Next - https:\/\/example\.com\/next/);
   assert.match(moved, /# Next page/);
   assert.doesNotMatch(moved, /Changes since last read:/);
 });
@@ -417,4 +417,64 @@ test('browser_run supports page.url(), page.title(), and page.clickText()', asyn
     outputText(missing),
     /No clickable element found matching text "Does not exist"/,
   );
+});
+
+test('browser_screenshot hashes long tool call IDs to avoid ENAMETOOLONG', async () => {
+  const {browser} = fakeBrowser();
+  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  browser.screenshot = async () => fakePng;
+
+  const shot = tool(browser, 'browser_screenshot');
+  const longCallId = `call_123_ts_${'a'.repeat(800)}`;
+  const result = await shot.run({}, {callId: longCallId} as never);
+
+  assert.equal(result.ok, true);
+  assert.match(
+    outputText(result),
+    /Saved the screenshot to .*[0-9a-f]{24}\.png\./,
+  );
+});
+
+test('browser_run supports page.frames() and page.evalInFrame()', async () => {
+  const {browser, calls} = fakeBrowser();
+  browser.frames = async () => [
+    {index: 0, url: 'https://claude.ai/artifact/abc', name: ''},
+    {
+      index: 1,
+      url: 'https://xyz.frame.claudeusercontent.com/_f/1/',
+      name: 'frame-content',
+    },
+  ];
+
+  browser.evaluate = async (code, frame) => {
+    calls.push(frame === undefined ? ['eval', code] : ['eval', code, frame]);
+
+    return JSON.stringify(frame === undefined ? 'main' : {frame, ok: true});
+  };
+
+  const run = tool(browser, 'browser_run');
+  const res = await runTool(run, {
+    title: 'Inspect iframe',
+    script: `
+      const frames = await page.frames();
+      const byIndex = await page.evalInFrame(1, (n) => n + 1, 41);
+      const byUrl = await page.evalInFrame('claudeusercontent', 'document.title');
+      return {frames, byIndex, byUrl};
+    `,
+  });
+
+  assert.equal(res.ok, true);
+  const parsed = JSON.parse(outputText(res)) as {
+    frames: Array<{index: number; url: string; name: string}>;
+    byIndex: {frame: number; ok: boolean};
+    byUrl: {frame: string; ok: boolean};
+  };
+
+  assert.equal(parsed.frames.length, 2);
+  assert.deepEqual(parsed.byIndex, {frame: 1, ok: true});
+  assert.deepEqual(parsed.byUrl, {frame: 'claudeusercontent', ok: true});
+  assert.deepEqual(calls, [
+    ['eval', '((n) => n + 1)(...[41])', 1],
+    ['eval', 'document.title', 'claudeusercontent'],
+  ]);
 });

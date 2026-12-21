@@ -2,7 +2,7 @@ import {
   type CheckRun,
   ChecksView,
   type PrThread,
-} from '@n8n-loop/protocol/host-api/checks';
+} from '@n8n-werk/protocol/host-api/checks';
 
 const storageKey = (checkout: string) => `rokura.checks.${checkout}`;
 

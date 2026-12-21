@@ -3,7 +3,7 @@ import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
@@ -251,7 +251,7 @@ test('closing unanswered calls adds to the tool message already there, and an in
   assert.equal(history.length, 3);
   const text = JSON.stringify(history[2]);
   assert.match(text, /call spawn_agent with resume: \\"c2\\"/);
-  assert.match(text, /Not run: n8n Loop stopped before this call ran/);
+  assert.match(text, /Not run: n8n Werk stopped before this call ran/);
   assert.equal(
     closeUnansweredCalls(history, () => 'interrupted'),
     -1,

@@ -13,7 +13,7 @@ import {
 } from '../src/sources.ts';
 
 function dirs(...names: string[]) {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-sources-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-sources-'));
 
   return names.map(n => {
     const dir = path.join(base, n);
@@ -126,4 +126,27 @@ test('projects saved with artifacts keep them as sources', () => {
   ];
 
   assert.deepEqual(migrateLegacySources({artifacts: saved}), saved);
+});
+
+test('sandboxMounts deduplicates folder sources sharing a name', () => {
+  const [a] = dirs('bot-1');
+  const mounts = sandboxMounts([
+    {id: 's1', kind: 'folder', name: 'bot-1', path: ''},
+    {id: 's2', kind: 'folder', name: 'bot-1', path: a!},
+    {id: 's3', kind: 'folder', name: 'bot-1', path: a!},
+  ]);
+
+  assert.deepEqual(mounts, [{name: 'bot-1', path: a}]);
+});
+
+test('normalizeSources reuses an unbound folder source id by name instead of minting a duplicate', () => {
+  const [a] = dirs('bot-1');
+  const existing = [
+    {id: 's1', kind: 'folder' as const, name: 'bot-1', path: ''},
+  ];
+
+  const normalized = normalizeSources([{kind: 'folder', path: a!}], existing);
+  assert.deepEqual(normalized, [
+    {id: 's1', kind: 'folder', name: 'bot-1', path: a!},
+  ]);
 });

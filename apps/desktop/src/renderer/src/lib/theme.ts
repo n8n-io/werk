@@ -1,4 +1,4 @@
-import type {UserTheme} from '@n8n-loop/protocol/host-api/ipc';
+import type {UserTheme} from '@n8n-werk/protocol/host-api/ipc';
 
 import {host, local} from './host';
 
@@ -206,7 +206,7 @@ export function applyTheme(): void {
 
     // After this call, not while modules load: previews and tests install their host later (see host.ts).
     setTimeout(() => {
-      if (!globalThis.window?.n8nLoop) return;
+      if (!(globalThis.window?.n8nWerk ?? globalThis.window?.n8nLoop)) return;
       host.onSettingsChanged(s => takeChoice(s.theme));
       void host.getSettings().then(
         s => takeChoice(s.theme),

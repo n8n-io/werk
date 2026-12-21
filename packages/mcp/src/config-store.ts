@@ -1,4 +1,4 @@
-import {McpServerConfig} from '@n8n-loop/protocol';
+import {McpServerConfig} from '@n8n-werk/protocol';
 
 import {
   type McpFile,
@@ -6,6 +6,11 @@ import {
   readMcpFile,
   updateMcpFile,
 } from './config.ts';
+
+type ChangeServers = (
+  servers: Record<string, unknown>,
+  usedByHiddenServer?: (name: string) => boolean,
+) => void;
 
 /**
  * Where the MCP servers' configs are kept. The service reads every server through it and changes them with `update`,
@@ -16,9 +21,7 @@ export interface McpConfigStore {
   readonly location: string;
   read(): McpFile;
   /** Changes `mcpServers` (by name) and saves; throws when what's saved can't be read. */
-  update(
-    change: (servers: Record<string, unknown>) => void,
-  ): void | Promise<void>;
+  update(change: ChangeServers): void | Promise<void>;
 }
 
 /** One JSON file, `~/.n8n-loop/mcp.json`: kept for tests and standalone file-backed usage. */
@@ -29,7 +32,7 @@ export class FileMcpConfig implements McpConfigStore {
     return readMcpFile(this.location);
   }
 
-  update(change: (servers: Record<string, unknown>) => void): void {
+  update(change: ChangeServers): void {
     updateMcpFile(this.location, change);
   }
 }
@@ -86,16 +89,14 @@ export class DocumentMcpConfig implements McpConfigStore {
     };
   }
 
-  update(change: (servers: Record<string, unknown>) => void): Promise<void> {
+  update(change: ChangeServers): Promise<void> {
     const run = this.updateChain.then(() => this.applyUpdate(change));
     this.updateChain = run.catch(() => {});
 
     return run;
   }
 
-  private async applyUpdate(
-    change: (servers: Record<string, unknown>) => void,
-  ): Promise<void> {
+  private async applyUpdate(change: ChangeServers): Promise<void> {
     const existing = this.readServers();
 
     if (this.allowLocal) {
@@ -116,7 +117,9 @@ export class DocumentMcpConfig implements McpConfigStore {
       else visible[name] = config;
     }
 
-    change(visible);
+    // Keep hidden configs private, but protect their references during removal.
+    const hidden = JSON.stringify(hostOnly);
+    change(visible, name => hidden.includes(`\${${name}}`));
 
     for (const [name, config] of Object.entries(visible)) {
       if (isHostServer(config))

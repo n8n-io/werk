@@ -3,9 +3,9 @@ import {readFile} from 'node:fs/promises';
 import {arch, platform} from 'node:os';
 import {basename} from 'node:path';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {AgentSessionAgent} from '@n8n-loop/protocol/host-api/agent-sessions';
-import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {AgentSessionAgent} from '@n8n-werk/protocol/host-api/agent-sessions';
+import type {ImportedFrom} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import type {SettingsStore} from '../stores/settings-store';
 import type {

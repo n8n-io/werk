@@ -1,7 +1,7 @@
 # Extractable runtime for Node 24 consumers, not a standalone container.
 FROM node:24.21.0-bookworm AS build
 WORKDIR /opt/loop
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml THIRD_PARTY_NOTICES.txt ./
 COPY apps/server/package.json apps/server/
 COPY packages/config/package.json packages/config/
 COPY packages/core/package.json packages/core/
@@ -12,7 +12,7 @@ COPY packages/sandbox/package.json packages/sandbox/
 COPY packages/telemetry/package.json packages/telemetry/
 # The adapter resolves tsx from the root and imports TS files by workspace path.
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
-    corepack pnpm --filter . --filter @n8n-loop/server... install --frozen-lockfile --ignore-scripts
+    corepack pnpm --filter . --filter @n8n-werk/server... install --frozen-lockfile --ignore-scripts
 COPY apps/server/src apps/server/src
 COPY packages/core/src packages/core/src
 COPY packages/host/src packages/host/src

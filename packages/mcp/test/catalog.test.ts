@@ -5,7 +5,8 @@ import {
   type McpCatalogEntry,
   McpServerConfig,
   mcpSecretRefs,
-} from '@n8n-loop/protocol';
+  n8nMcpSettingsUrl,
+} from '@n8n-werk/protocol';
 
 import {
   CURATED,
@@ -15,7 +16,75 @@ import {
   registryEntry,
   searchCurated,
 } from '../src/catalog.ts';
+import {expandConfig} from '../src/config.ts';
 import type {IconFinder} from '../src/icons.ts';
+
+test('n8n token help opens the instance settings only for usable web URLs', () => {
+  assert.equal(
+    n8nMcpSettingsUrl(' localhost:5678/ '),
+    'http://localhost:5678/settings/mcp',
+  );
+
+  assert.equal(
+    n8nMcpSettingsUrl('team.app.n8n.cloud'),
+    'https://team.app.n8n.cloud/settings/mcp',
+  );
+
+  assert.equal(
+    n8nMcpSettingsUrl('https://example.org/n8n/mcp-server/http/'),
+    'https://example.org/n8n/settings/mcp',
+  );
+
+  for (const input of [
+    '',
+    'not a URL',
+    'javascript:alert(1)',
+    'https://user:pass@example.org',
+    'https://example.org/?q=x',
+  ]) {
+    assert.equal(n8nMcpSettingsUrl(input), undefined);
+  }
+});
+
+test('n8n defaults only bare loopback instance URLs to HTTP', () => {
+  const entry = new McpCatalogSource().entry('n8n');
+  assert.ok(entry?.tokenAuth);
+  assert.equal(entry.auth, 'oauth');
+  assert.deepEqual(
+    entry.secrets.map(s => s.name),
+    ['N8N_INSTANCE_URL'],
+  );
+
+  for (const [input, base] of [
+    ['localhost:5678', 'http://localhost:5678'],
+    ['localhost:5678/mcp-server/http', 'http://localhost:5678'],
+    ['demo.app.n8n.cloud', 'https://demo.app.n8n.cloud'],
+    [
+      'https://demo.app.n8n.cloud/mcp-server/http/',
+      'https://demo.app.n8n.cloud',
+    ],
+    ['https://example.org/n8n/mcp-server/http', 'https://example.org/n8n'],
+    ['127.0.0.1:5678/', 'http://127.0.0.1:5678'],
+    ['[::1]:5678/n8n/', 'http://[::1]:5678/n8n'],
+    ['https://localhost:5678', 'https://localhost:5678'],
+    ['https://example.org/', 'https://example.org'],
+    ['localhost.example.org:5678', 'localhost.example.org:5678'],
+    ['localhost:5678@other.example', 'localhost:5678@other.example'],
+  ] as const) {
+    const {config: expanded} = expandConfig(entry.config, name =>
+      name === 'N8N_INSTANCE_URL' ? input : 'token',
+    );
+
+    assert.equal(expanded.url, `${base}/mcp-server/http`);
+    assert.equal(expanded.headers, undefined);
+    const manual = expandConfig(entry.tokenAuth.config, name =>
+      name === 'N8N_INSTANCE_URL' ? input : 'token',
+    );
+
+    assert.equal(manual.config.url, expanded.url);
+    assert.equal(manual.config.headers?.Authorization, 'Bearer token');
+  }
+});
 
 test('every curated entry is a valid catalog entry whose secrets are the ones its config uses', () => {
   const source = new McpCatalogSource();
@@ -30,7 +99,12 @@ test('every curated entry is a valid catalog entry whose secrets are the ones it
     );
 
     assert.equal(entry.source, 'curated');
-    assert.equal(entry.auth === 'secret', entry.secrets.length > 0, c.id);
+    assert.equal(
+      entry.auth === 'secret',
+      entry.secrets.some(s => s.kind !== 'url'),
+      c.id,
+    );
+
     // Signing in happens without headers; the button appears when the server answers 401.
     if (entry.auth === 'oauth')
       assert.ok(entry.config.url && !entry.config.headers, c.id);

@@ -1,7 +1,7 @@
 import {
   type CommentThread,
   isUnsent,
-} from '@n8n-loop/protocol/host-api/comments';
+} from '@n8n-werk/protocol/host-api/comments';
 import {cn} from 'cn';
 import {
   CheckIcon,
@@ -13,11 +13,12 @@ import {
 } from 'lucide-react';
 
 import {CommentEditor} from '@/features/comments';
+import {CommentPin} from '@/features/comments/comment-pin';
 
 import {AGENT_NAME} from './comment-store';
 import type {Progress} from './use-page-comments';
 
-const MENTION = `@${AGENT_NAME.toLowerCase()}`;
+const MENTION = '@n8n-werk';
 
 type Tone = 'warn' | 'done' | 'agent' | 'plain';
 
@@ -129,17 +130,9 @@ export function ThreadView({
 
   return (
     <div>
-      <div className="flex items-center gap-2 px-3 pt-2.5">
-        <span
-          aria-label={`Comment #${t.n}`}
-          className={cn(
-            'grid size-5 shrink-0 place-items-center rounded-[50%_50%_50%_3px] text-[10px] leading-none font-semibold tabular-nums ring-[1.5px]',
-            open
-              ? 'bg-success-ink text-canvas ring-white'
-              : 'bg-surface-strong text-muted-ink ring-hairline-strong',
-          )}
-        >
-          {t.n}
+      <div className="flex items-center gap-2 px-3 pt-2.5 pb-2">
+        <span aria-label={`Comment #${t.n}`}>
+          <CommentPin n={t.n} active={open} />
         </span>
         <StateTag t={t} found={found} progress={progress} />
         <span className="flex-1" />
@@ -165,42 +158,46 @@ export function ThreadView({
           <XIcon size={13} />
         </button>
       </div>
-      <div className="max-h-72 space-y-2 overflow-y-auto px-2.5 py-2">
-        {t.messages.map(m => (
-          <div key={m.id} className="space-y-1">
-            <div className="flex items-center gap-1.5 px-1 type-caption text-muted-ink">
-              {m.author === 'agent' ? (
-                <SparklesIcon size={12} className="text-cta" />
-              ) : (
-                <UserRoundIcon size={12} className="text-muted-ink" />
-              )}
-              <span className="font-medium text-ink">
-                {m.author === 'agent' ? AGENT_NAME : 'You'}
-              </span>
-              {m.state === 'unsent' && <span>· unsent</span>}
-            </div>
-            <p className="rounded-[10px] border border-hairline-soft bg-surface px-2.5 py-2 type-small break-words whitespace-pre-wrap text-ink">
-              {m.author === 'user' && m.state === 'sent' && (
-                <span className="mr-1 rounded-md bg-accent-3/20 px-1 text-cta">
-                  {MENTION}
+      <div className="mx-2 mb-2 max-h-72 overflow-y-auto rounded-[12px] border border-hairline-soft bg-surface">
+        <ul className="divide-y divide-hairline-soft">
+          {t.messages.map(m => (
+            <li key={m.id} className="space-y-1 px-3 py-2.5">
+              <div className="flex items-center gap-1.5 type-caption text-muted-ink">
+                {m.author === 'agent' ? (
+                  <SparklesIcon size={11} className="text-cta" />
+                ) : (
+                  <UserRoundIcon size={11} className="text-muted-ink" />
+                )}
+                <span className="font-medium text-ink">
+                  {m.author === 'agent' ? AGENT_NAME : 'You'}
                 </span>
+                {m.state === 'unsent' && (
+                  <span className="text-warning-ink">· unsent</span>
+                )}
+              </div>
+              <p className="type-small leading-snug break-words whitespace-pre-wrap text-ink">
+                {m.author === 'user' && m.state === 'sent' && (
+                  <span className="mr-1 rounded-md bg-accent-3/20 px-1 text-cta">
+                    {MENTION}
+                  </span>
+                )}
+                {m.text}
+              </p>
+            </li>
+          ))}
+          {progress && (
+            <li className="flex items-center gap-1.5 px-3 py-2 type-caption text-muted-ink">
+              {progress === 'working' ? (
+                <LoaderCircleIcon size={12} className="animate-spin text-cta" />
+              ) : (
+                <ClockIcon size={12} />
               )}
-              {m.text}
-            </p>
-          </div>
-        ))}
-        {progress && (
-          <div className="flex items-center gap-1.5 px-1 py-1 type-caption text-muted-ink">
-            {progress === 'working' ? (
-              <LoaderCircleIcon size={12} className="animate-spin text-cta" />
-            ) : (
-              <ClockIcon size={12} />
-            )}
-            {progress === 'working'
-              ? `${AGENT_NAME} is working on it`
-              : 'Waits for the current response'}
-          </div>
-        )}
+              {progress === 'working'
+                ? `${AGENT_NAME} is working on it`
+                : 'Waits for the current response'}
+            </li>
+          )}
+        </ul>
       </div>
       <div className="flex flex-col gap-2 border-t border-hairline-soft pt-3 pr-3 pb-2 pl-4">
         <Composer

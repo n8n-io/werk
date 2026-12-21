@@ -3,7 +3,7 @@ import type {
   Project,
   WorktreeResult,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronDownIcon,
   CloudIcon,
@@ -33,8 +33,10 @@ import {
   PlaceActionsPicker,
   worktreeActions,
 } from '@/features/sidebar';
+import {subscriptionCostNote} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import {pickFreshWorktree, useFreshWorktree} from './fresh-worktree';
 
@@ -53,6 +55,7 @@ export function WorkspaceLine({
   onGoToWorktree,
   onOpenTerminal,
   cost,
+  planCost,
   onShowCost,
   sourceNames,
 }: {
@@ -74,6 +77,8 @@ export function WorkspaceLine({
   onOpenTerminal?: () => void;
   /** What the thread has cost so far in USD; hidden when absent. */
   cost?: number;
+  /** Of `cost`, what plan calls would have cost at API rates; they aren't charged. */
+  planCost?: number;
   /** Opens the cost breakdown, from the thread cost. */
   onShowCost?: () => void;
 }) {
@@ -565,15 +570,25 @@ export function WorkspaceLine({
         )}
         {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
       </p>
-      {cost !== undefined && (
-        <CostTag
-          usd={cost}
-          className="shrink-0 text-muted-soft"
-          onClick={onShowCost}
-        >
-          Thread cost so far
-        </CostTag>
-      )}
+      {cost !== undefined &&
+        (() => {
+          const subNote = planCost
+            ? subscriptionCostNote(cost, planCost)
+            : null;
+
+          return (
+            <CostTag
+              usd={cost}
+              subscription={Boolean(subNote)}
+              className="shrink-0 text-muted-soft"
+              onClick={onShowCost}
+            >
+              {subNote
+                ? `Thread cost so far. ${subNote}`
+                : 'Thread cost so far'}
+            </CostTag>
+          );
+        })()}
       {onOpenTerminal && (
         <Tooltip>
           <TooltipTrigger
@@ -596,9 +611,7 @@ export function WorkspaceLine({
                 ? `Open terminal on ${worktree ? `${worktree.name}, ` : ''}${branch}`
                 : 'Open terminal'}
             </span>
-            <TooltipShortcut>
-              {navigator.platform.startsWith('Mac') ? '⌃`' : 'Ctrl+`'}
-            </TooltipShortcut>
+            <TooltipShortcut>{shortcutHint('toggle-terminal')}</TooltipShortcut>
           </TooltipContent>
         </Tooltip>
       )}

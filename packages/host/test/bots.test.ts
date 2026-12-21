@@ -11,8 +11,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import {botActivity} from '../src/bots/bot-activity.ts';
 import {botGate} from '../src/bots/bot-gate.ts';
@@ -580,6 +580,69 @@ test("a bot's activity lists what it did with the app behind catalog calls, and 
       by: 'routine',
     },
   ]);
+});
+
+test('botActivity hides complete quiet-only run_script traces but keeps truncated or side-effect traces', () => {
+  const base = {sessionId: 's'};
+  let seq = 0;
+  const e = (x: object) => ({...base, seq: seq++, ...x}) as CoreEvent;
+  const events: CoreEvent[] = [
+    e({type: 'turn.started', at: NINE}),
+    // Quiet-only complete trace -> hidden
+    e({
+      type: 'tool.started',
+      callId: 'q1',
+      tool: 'run_script',
+      input: {title: 'Read history'},
+    }),
+    e({
+      type: 'tool.finished',
+      callId: 'q1',
+      ok: true,
+      summary: 'Read history',
+      scriptSteps: [{tool: 'read_history', subject: 'search', status: 'ok'}],
+    }),
+    // Truncated at 64 quiet steps -> kept (might have done real work after step 64)
+    e({
+      type: 'tool.started',
+      callId: 'q64',
+      tool: 'run_script',
+      input: {title: 'Many reads then write'},
+    }),
+    e({
+      type: 'tool.finished',
+      callId: 'q64',
+      ok: true,
+      summary: 'Many reads then write',
+      scriptSteps: Array.from({length: 64}, () => ({
+        tool: 'read_file',
+        subject: 'a.ts',
+        status: 'ok' as const,
+      })),
+    }),
+    // Quiet step + bg_stop -> kept
+    e({
+      type: 'tool.started',
+      callId: 'bg1',
+      tool: 'run_script',
+      input: {title: 'Check and stop'},
+    }),
+    e({
+      type: 'tool.finished',
+      callId: 'bg1',
+      ok: true,
+      summary: 'Check and stop',
+      scriptSteps: [
+        {tool: 'read_history', subject: 'list', status: 'ok'},
+        {tool: 'bg_stop', subject: 'job_1', status: 'ok'},
+      ],
+    }),
+  ];
+
+  assert.deepEqual(
+    botActivity(events).map(a => a.callId),
+    ['bg1', 'q64'],
+  );
 });
 
 test("a working bot says what it's doing until its turn ends, and a newer turn replaces an older status", async () => {

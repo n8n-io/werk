@@ -1,9 +1,9 @@
 import {readFile} from 'node:fs/promises';
 import {extname} from 'node:path';
 
-import type {FeatureFlagId} from '@n8n-loop/protocol';
-import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
-import type {TelemetryClient} from '@n8n-loop/telemetry';
+import type {FeatureFlagId} from '@n8n-werk/protocol';
+import type {CloudProvider, SandboxFactory} from '@n8n-werk/sandbox';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import type {PageInspector} from './canvas/canvas-check';
 
@@ -72,11 +72,19 @@ export interface BrowserPage {
   title: string;
 }
 
+/** A frame (main document or iframe) inside a browser tab. */
+export interface BrowserFrame {
+  /** Frame index within the tab (`0` is the main frame; `1..N` are subframes). */
+  index: number;
+  url: string;
+  name: string;
+}
+
 /** Drives the app's built-in browser. Targets are refs from `read` (e.g. "12") or CSS selectors. */
 export interface BrowserControl {
   /** Loads a URL and brings the thread's browser tab to the front; resolves once the page is ready. */
   open(url: string): Promise<BrowserPage>;
-  /** The page's text, with its links, buttons and fields numbered as refs for `click` and `type`. */
+  /** The page's text (including cross-origin iframes when available), with links, buttons and fields numbered as refs. */
   read(selector?: string): Promise<{page: BrowserPage; text: string}>;
   click(target: string): Promise<BrowserPage>;
   /** Replaces a field's value with `text`; `submit` presses Enter after. */
@@ -84,8 +92,10 @@ export interface BrowserControl {
   go(where: 'back' | 'forward' | 'reload'): Promise<BrowserPage>;
   /** Waits for a CSS selector to match an element in the page, up to `timeoutMs`. */
   waitFor(selector: string, timeoutMs?: number): Promise<BrowserPage>;
-  /** Runs a script in the page and returns its result as JSON text. */
-  evaluate(script: string): Promise<string>;
+  /** Runs a script in the page (or a target iframe by index or URL/name match) and returns its result as JSON text. */
+  evaluate(script: string, frame?: number | string): Promise<string>;
+  /** Lists the tab's frames (main frame at index 0, followed by subframes). */
+  frames?(): Promise<BrowserFrame[]>;
   /** The visible part of the page as PNG; null when nothing is showing. */
   screenshot(): Promise<Buffer | null>;
 }
@@ -188,11 +198,11 @@ export interface HostEnv {
   /** Multi-tenant account id, used to tag server-managed cloud sandboxes so billing and cleanup can group them. */
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
-  mcpOAuthCallback?: import('@n8n-loop/mcp').OAuthCallback;
+  mcpOAuthCallback?: import('@n8n-werk/mcp').OAuthCallback;
   /** Desktop only: allow threads to follow push events on managed MCP servers. */
   mcpEvents?: boolean;
   /** Override the host's MCP runtime: `'disabled'` for none, or a prebuilt runtime; absent opens the managed McpService. */
-  mcp?: import('@n8n-loop/mcp').McpRuntime | 'disabled';
+  mcp?: import('@n8n-werk/mcp').McpRuntime | 'disabled';
   /** Whether sessions receive Loop's own app-management tools (`loop_*`); defaults to true. */
   appTools?: boolean;
   /** Private in-memory headless CLI host (omits desktop UI surfaces and shares prompt caches by prefix hash). */
@@ -220,7 +230,7 @@ export interface HostEnv {
   /** Whether sessions load skills from the user's home folder (`~/.agents/skills`); defaults to true. */
   globalSkills?: boolean;
   /** Additional pre-resolved skills injected into every session (e.g. staged runner skills). */
-  extraSkills?: readonly import('@n8n-loop/core').ExtraSkill[];
+  extraSkills?: readonly import('@n8n-werk/core').ExtraSkill[];
   /** The app running the host, named in thread exports; absent where there's no versioned app (tests). */
   app?: {version: string; electron?: string};
   /** Provider-agnostic telemetry client; defaults to a no-op client when absent (tests). */

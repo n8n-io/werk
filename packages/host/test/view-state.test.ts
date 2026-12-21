@@ -9,7 +9,7 @@ import {connectInMemory, createHost} from '../src/index.ts';
 import {MAX_VIEW_VALUE, VIEW_STATE_DOC, ViewState} from '../src/view-state.ts';
 import {testEnv} from './host-env.ts';
 
-const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'rokura-view-')));
+const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'loop-view-')));
 
 test('view state set by one window reaches the others and outlives the host', async () => {
   const dataDir = folder();

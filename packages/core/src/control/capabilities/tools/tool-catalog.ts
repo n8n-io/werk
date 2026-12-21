@@ -1,4 +1,4 @@
-import {CALL_TOOL, FIND_TOOLS} from '@n8n-loop/protocol';
+import {CALL_TOOL, FIND_TOOLS} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {CatalogEntry} from '../../../intelligence/context/catalog.ts';
@@ -18,13 +18,17 @@ import type {Tools} from './registry.ts';
 
 /**
  * Tools that are loaded only when the model asks for them: the catalog in the context names them, `find_tools` gives
- * their schemas, and `call_tool` runs them. Each MCP server is one namespace; Rokura's own deferred tools are another.
+ * their schemas, and `call_tool` runs them. Each MCP server is one namespace; n8n Werk's own deferred tools are another.
  */
 export interface ToolNamespace extends CatalogEntry {
   /** How to use its tools, given with the first lookup on it rather than in every request. */
   instructions?: string;
   /** Explicit grants name native tools, not normalized transcript aliases. */
   exactNames?: boolean;
+  /** Legacy namespace aliases accepted by `find_tools`/`call_tool` without being advertised in the catalog. */
+  aliases?: readonly string[];
+  /** Legacy tool-name aliases (oldName -> canonicalName) accepted silently within this namespace. */
+  toolAliases?: Readonly<Record<string, string>>;
   /** By the name the model passes to `call_tool`. */
   tools: Tools;
   /** The name a call shows under in transcripts; the tool's own name by default. */
@@ -81,10 +85,26 @@ export function catalogTools(
     );
   }
 
+  const resolveNamespace = (
+    byName: Map<string, ToolNamespace>,
+    name: string,
+  ): ToolNamespace | undefined => {
+    const direct = byName.get(name);
+    if (direct) return direct;
+
+    for (const ns of byName.values()) {
+      if (ns.aliases?.includes(name)) return ns;
+    }
+
+    return undefined;
+  };
+
   const namespaceOf = (input: unknown) => {
     const name = (input as {namespace?: unknown} | null)?.namespace;
 
-    return typeof name === 'string' ? currentByName().get(name) : undefined;
+    return typeof name === 'string'
+      ? resolveNamespace(currentByName(), name)
+      : undefined;
   };
 
   const stillLoading = (input: unknown) => {
@@ -135,7 +155,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
       const scope =
         namespace === undefined
           ? [...byName.values()]
-          : [byName.get(namespace)].filter(isDefined);
+          : [resolveNamespace(byName, namespace)].filter(isDefined);
 
       if (scope.length === 0)
         return fail(
@@ -268,7 +288,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
       return {ok: false, error: 'Pass the namespace and tool to call.'};
     }
 
-    const ns = currentByName().get(namespace);
+    const ns = resolveNamespace(currentByName(), namespace);
     if (!ns)
       return {
         ok: false,
@@ -445,6 +465,8 @@ export function readOnlyNamespaces(
 /** A tool's name in the namespace, also as transcripts write MCP tools: `mcp__<server>__<tool>`. */
 function findName(ns: ToolNamespace, wanted: string): string | undefined {
   if (Object.hasOwn(ns.tools, wanted)) return wanted;
+  const aliased = ns.toolAliases?.[wanted];
+  if (aliased && Object.hasOwn(ns.tools, aliased)) return aliased;
   if (ns.exactNames) return undefined;
   const bare = /^mcp__.+?__(.+)$/.exec(wanted)?.[1];
   if (bare && Object.hasOwn(ns.tools, bare)) return bare;

@@ -33,6 +33,7 @@ export interface HarnessToolsOptions {
     remote?: SkillArgs[6];
     extraSkills?: SkillArgs[7];
     extraGlobalRoots?: SkillArgs[8];
+    excludeAppSkills?: SkillArgs[9];
   };
   /** Connected services: their tools (an MCP provider), and the namespaces subagents and scripts may call. */
   services?: {
@@ -45,7 +46,7 @@ export interface HarnessToolsOptions {
 }
 
 /**
- * The tools every n8n Loop agent gets, whichever app runs it: subagents (with the harness's limits), skills, the
+ * The tools every n8n Werk agent gets, whichever app runs it: subagents (with the harness's limits), skills, the
  * connected services, and script mode. Apps add their own (asking the user, pages, the browser, settings) after these.
  */
 export async function harnessTools(
@@ -62,6 +63,7 @@ export async function harnessTools(
     s.remote,
     s.extraSkills,
     s.extraGlobalRoots,
+    s.excludeAppSkills,
   );
 
   const namespaces = services?.namespaces ?? [];

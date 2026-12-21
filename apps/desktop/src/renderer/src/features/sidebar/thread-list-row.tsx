@@ -1,4 +1,4 @@
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   CopyIcon,
@@ -6,7 +6,7 @@ import {
   LinkIcon,
   PencilIcon,
 } from 'lucide-react';
-import {memo, type ReactNode, useContext, useState} from 'react';
+import {memo, type ReactNode, useContext, useRef, useState} from 'react';
 
 import {ComposeIcon} from '@/components/icons';
 import {
@@ -19,6 +19,7 @@ import {
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
+import {modIcon, useModUiContext} from '@/features/mods';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -36,7 +37,11 @@ import {
   SidebarRowMain,
 } from './sidebar-parts';
 import {hasMark, sideNeed} from './thread-needs';
-import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
+import {
+  cancelThreadPrefetch,
+  prefetchThreadNow,
+  scheduleThreadPrefetch,
+} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
 import {ThreadTopicHoverCard} from './thread-topic-card';
 import {useThreadTopicHover} from './use-thread-topic-hover';
@@ -84,6 +89,7 @@ export const ThreadListRow = memo(function ThreadListRow({
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
+  const mainRef = useRef<HTMLButtonElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [linking, setLinking] = useState(false);
   const topicHover = useThreadTopicHover(thread, renaming);
@@ -110,6 +116,9 @@ export const ThreadListRow = memo(function ThreadListRow({
   // Its own issue, when its worktree doesn't already show it: a thread in the main checkout, or one working on another
   // issue than its worktree's. Only in a project's tree, which knows the issues.
   const issues = useContext(ProjectIssuesContext);
+  const {snapshot: modUi} = useModUiContext();
+  const modBadges = modUi.threadBadges.filter(b => b.threadId === thread.id);
+  const modMenus = modUi.threadMenus;
   const groupBy = useThreadGroupBy();
   const issueId = thread.issue?.id ?? null;
   const ownIssue =
@@ -136,7 +145,7 @@ export const ThreadListRow = memo(function ThreadListRow({
     <SidebarRow
       active={active}
       className={cn(
-        'h-[28px]',
+        'h-[28px] has-[[data-thread-row]:focus-visible]:ring-1 has-[[data-thread-row]:focus-visible]:ring-inset has-[[data-thread-row]:focus-visible]:ring-focus-ring/50',
         dimmed &&
           !active &&
           !needsYou &&
@@ -147,11 +156,19 @@ export const ThreadListRow = memo(function ThreadListRow({
         <RenameInput initial={thread.title} onDone={rename} />
       ) : (
         <SidebarRowMain
+          ref={mainRef}
+          data-thread-row=""
           aria-current={active ? 'page' : undefined}
           aria-description={mark ? sideNeed([thread])?.label : undefined}
-          className="gap-2 pr-1"
+          className="gap-2 pr-1 focus-visible:outline-none"
           title={topicHover.hasTopics ? undefined : title}
           onClick={open}
+          onPointerDown={() => {
+            if (!active) prefetchThreadNow(thread.id);
+          }}
+          onFocus={() => {
+            if (!active) scheduleThreadPrefetch(thread.id);
+          }}
           onMouseEnter={e => {
             if (!active) scheduleThreadPrefetch(thread.id);
             topicHover.onMouseEnter(e.currentTarget.closest('li'));
@@ -171,7 +188,7 @@ export const ThreadListRow = memo(function ThreadListRow({
             {thread.title}
           </SidebarLabel>
           {note && (
-            <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
+            <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[[data-row-actions]_:focus-visible]/row:hidden">
               {note}
             </SidebarMeta>
           )}
@@ -184,6 +201,34 @@ export const ThreadListRow = memo(function ThreadListRow({
           showStatus={groupBy !== 'status'}
           className="h-5 px-0.5"
         />
+      )}
+      {modBadges.length > 0 && (
+        <span className="flex max-w-[45%] min-w-0 shrink items-center gap-1">
+          {modBadges.map(badge => {
+            const Icon = badge.icon ? modIcon(badge.icon) : null;
+
+            return (
+              <span
+                key={`${badge.modId}:${badge.id}`}
+                title={badge.tooltip ?? badge.label}
+                data-mod-thread-badge={`${badge.modId}:${badge.id}`}
+                className={cn(
+                  'inline-flex max-w-[84px] min-w-0 shrink items-center gap-1 rounded-(--radius-xs) px-1.5 py-0.5 type-badge',
+                  badge.tone === 'good'
+                    ? 'bg-success-soft text-success-ink'
+                    : badge.tone === 'warn'
+                      ? 'bg-warning-soft text-warning-ink'
+                      : badge.tone === 'bad'
+                        ? 'bg-error-soft text-error-ink'
+                        : 'bg-surface-soft text-muted-ink',
+                )}
+              >
+                {Icon && <Icon size={10} className="shrink-0" aria-hidden />}
+                <span className="truncate">{badge.label}</span>
+              </span>
+            );
+          })}
+        </span>
       )}
       {trailing}
       <SidebarRowActions inline>
@@ -204,7 +249,10 @@ export const ThreadListRow = memo(function ThreadListRow({
           'flex h-full shrink-0 cursor-pointer items-center pr-2',
           mark ? 'w-6 justify-center' : 'pl-1',
         )}
-        onClick={open}
+        onClick={() => {
+          mainRef.current?.focus({preventScroll: true});
+          open();
+        }}
       >
         {mark ? (
           <ThreadStatusMark thread={thread} />
@@ -250,6 +298,42 @@ export const ThreadListRow = memo(function ThreadListRow({
               Link issue…
             </ContextMenuItem>
           ) : null}
+          {modMenus.length > 0 && (
+            <>
+              <ContextMenuSeparator />
+              {modMenus.map(menu => {
+                const Icon = modIcon(menu.icon);
+
+                return (
+                  <ContextMenuItem
+                    key={`${menu.modId}:${menu.id}`}
+                    onClick={() => {
+                      void host
+                        .modsUiAction({
+                          modId: menu.modId,
+                          kind: 'thread-menu',
+                          itemId: menu.id,
+                          context: {
+                            threadId: thread.id,
+                            projectId: thread.projectId,
+                          },
+                        })
+                        .catch(err =>
+                          notify(
+                            ipcErrorMessage(err) ||
+                              `Failed to run ${menu.label}`,
+                            'error',
+                          ),
+                        );
+                    }}
+                  >
+                    <Icon size={13} />
+                    {menu.label}
+                  </ContextMenuItem>
+                );
+              })}
+            </>
+          )}
           <ContextMenuSeparator />
           <ContextMenuItem onClick={() => void archiveThreads([thread.id])}>
             <ArchiveIcon size={13} />

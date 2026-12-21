@@ -25,9 +25,39 @@ jobs:
       - name: Use the host's bundled ripgrep for search tests
         working-directory: packages/host
         run: node -p "require('node:path').dirname(require('@vscode/ripgrep').rgPath)" >> "$GITHUB_PATH"
+      - run: node --test scripts/release*.test.mjs
       - run: pnpm lint
       - run: pnpm boundaries
       - run: pnpm turbo run typecheck test build
+
+  linux-appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/appimage
+
+  linux-sandbox:
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/sandbox'
+      - name: Install Bubblewrap
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Verify Linux command isolation
+        working-directory: packages/sandbox
+        run: node --import tsx --test test/bubblewrap.test.ts
+
+  workflow-lint:
+    runs-on: blacksmith-2vcpu-bmi-node
+    steps:
+      - *checkout
+      - name: Lint workflows with actionlint and ShellCheck
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
   cli-package:
     runs-on: blacksmith-2vcpu-bmi-node
@@ -35,15 +65,15 @@ jobs:
       - *checkout
       - uses: ./.github/actions/setup
         with:
-          workspace: '@n8n-loop/cli'
-      - run: pnpm --filter @n8n-loop/cli package
+          workspace: '@n8n-werk/cli'
+      - run: pnpm --filter @n8n-werk/cli package
       - name: Install the tarball outside the checkout
-        run: npm install -g --prefix "$RUNNER_TEMP/loop" apps/cli/out/loop-cli-*.tgz
-      - name: Smoke-test the installed loop (help, -p, the Terminal-Bench invocation, search, page check, attach over host.sock)
+        run: npm install -g --prefix "$RUNNER_TEMP/werk" apps/cli/out/werk-cli-*.tgz
+      - name: Smoke-test the installed werk (help, -p, the Terminal-Bench invocation, search, page check, attach over host.sock)
         working-directory: apps/cli
-        run: node --import tsx --import @n8n-loop/host/raw-loader scripts/smoke.mjs "$RUNNER_TEMP/loop/bin/loop"
+        run: node --import tsx --import @n8n-werk/host/raw-loader scripts/smoke.mjs "$RUNNER_TEMP/werk/bin/werk"
       - name: Benchmark installed headless CLI (offline)
-        run: LOOP_BENCH_BIN="$RUNNER_TEMP/loop/bin/loop" node --import tsx scripts/bench-one-shot.mjs
+        run: WERK_BENCH_BIN="$RUNNER_TEMP/werk/bin/werk" node --import tsx scripts/bench-one-shot.mjs
 
   postgres:
     runs-on: blacksmith-2vcpu-bmi-node
@@ -65,12 +95,12 @@ jobs:
       - *checkout
       - uses: ./.github/actions/setup
         with:
-          workspace: '@n8n-loop/server'
+          workspace: '@n8n-werk/server'
       # Migration 9 replaces shared memory_api views even when the test schemas differ.
       - name: Storage contract and multi-host tests against Postgres
         env: &postgres-env
           LOOP_TEST_PG_URL: postgres://loop:loop@127.0.0.1:5432/loop
-        run: pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/storage-contract.test.ts test/pg-multi-host.test.ts
+        run: pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/storage-contract.test.ts test/pg-multi-host.test.ts
       - name: Server tests against Postgres
         env: *postgres-env
-        run: pnpm --filter @n8n-loop/server test
+        run: pnpm --filter @n8n-werk/server test

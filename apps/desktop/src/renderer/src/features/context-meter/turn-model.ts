@@ -1,8 +1,8 @@
-import {memoryMarks, type StepUsage} from '@n8n-loop/protocol';
+import {memoryMarks, type StepUsage} from '@n8n-werk/protocol';
 import type {
   ContextMessage,
   ThreadContext,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {type Cost, stepCost} from '@/lib/cost';
 
@@ -46,6 +46,8 @@ export interface StepInfo {
   n: number;
   calls: string[];
   cost: Cost | null;
+  /** Made on a Claude or ChatGPT plan: `cost` is what it would have cost at API rates. */
+  plan?: boolean;
   /** Prompt tokens: the provider's count, or an estimate from characters when it reported none. */
   input: number;
   /** The prompt by part, estimated from characters and scaled to `input`. */
@@ -214,6 +216,7 @@ export function analyseTurn(
       n: i + 1,
       calls: callsOf(messages[s.reply]!),
       cost: u ? stepCost(u, context.pricing) : null,
+      ...(u?.subscription ? {plan: true} : {}),
       input,
       parts,
       cache: {read, written, uncached: Math.max(input - read - written, 0)},

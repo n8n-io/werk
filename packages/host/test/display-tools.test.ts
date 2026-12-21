@@ -4,9 +4,9 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {Session} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {Session} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -17,7 +17,7 @@ import {viewTools} from '../src/canvas/view-tools.ts';
 import {displayTools} from '../src/composition/tools.ts';
 
 function makeDisplay(directView: boolean) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-display-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-display-'));
 
   return displayTools({
     guide: codeGuideTools({threadDir: dir, deferred: true}),
@@ -46,10 +46,10 @@ test('non-bot threads defer show_code_guide, show_view and show_page into the di
     'show_view',
   ]);
 
-  // show_view keeps loop://thread/<id> guidance in its description, and system sections mention display.
+  // show_view keeps werk://thread/<id> guidance in its description, and system sections mention display.
   assert.match(
     provider.deferred?.[0]?.tools.show_view?.spec.description ?? '',
-    /loop:\/\/thread\/<id>/,
+    /werk:\/\/thread\/<id>/,
   );
 
   const viewsSection = provider.sections?.find(s => s.title === 'Views');
@@ -62,7 +62,7 @@ test('bot threads keep show_view direct while deferring show_code_guide and show
   assert.deepEqual(Object.keys(provider.tools), ['show_view']);
   assert.match(
     provider.tools.show_view?.spec.description ?? '',
-    /loop:\/\/thread\/<id>/,
+    /werk:\/\/thread\/<id>/,
   );
 
   assert.equal(provider.deferred?.length, 1);
@@ -77,7 +77,7 @@ test('bot threads keep show_view direct while deferring show_code_guide and show
 });
 
 test('show_page attaches inspector screenshots to ToolResult.images for dir previews', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-page-shot-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-page-shot-'));
   const pageDir = path.join(dir, '.n8n-loop', 'pages', 't1', 'demo');
   const fs = await import('node:fs');
   fs.mkdirSync(pageDir, {recursive: true});
@@ -126,7 +126,7 @@ test('show_page attaches inspector screenshots to ToolResult.images for dir prev
 });
 
 test('Session end-to-end routes a direct show_page call through real displayTools and writes the canvas', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-e2e-show-page-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-e2e-show-page-'));
   const threadDir = path.join(dir, 'thread');
   const sandbox = new LocalSandbox({root: dir, isolation: 'none'});
   const events: CoreEvent[] = [];

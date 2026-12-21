@@ -1,8 +1,8 @@
-import type {AddModelInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {AddModelInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CatalogProviderSummary,
   CredentialSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {Field, FieldLabel} from '@/components/field';

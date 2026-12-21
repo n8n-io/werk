@@ -1,12 +1,12 @@
-import type {HostClient} from '@n8n-loop/host';
+import type {HostClient} from '@n8n-werk/host';
 import type {
   McpServerConfig,
   McpServerStatus,
   ModelSummary,
   SettingsView,
-} from '@n8n-loop/protocol';
-import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol';
+import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import type {CliOptions} from '../args.ts';
 import {remoteSignInHint} from '../host/oauth.ts';
@@ -14,7 +14,7 @@ import {projectFor} from '../host/project.ts';
 
 type Write = (text: string) => void;
 
-/** How many threads `loop threads` lists. */
+/** How many threads `werk threads` lists. */
 const RECENT = 20;
 
 const json = (write: Write, value: unknown) =>
@@ -40,7 +40,7 @@ function listedThreads(
     .toSorted((a, b) => b.updatedAt - a.updatedAt);
 }
 
-/** `loop threads`: the recent threads of the folder's project, or of every project with `--all`. */
+/** `werk threads`: the recent threads of the folder's project, or of every project with `--all`. */
 export async function threads(
   client: HostClient,
   options: CliOptions,
@@ -53,7 +53,7 @@ export async function threads(
 
   if (!options.all && !project) {
     write(
-      `No project has ${options.cwd} yet; run loop there to start one, or loop threads --all.\n`,
+      `No project has ${options.cwd} yet; run werk there to start one, or werk threads --all.\n`,
     );
 
     return 0;
@@ -82,7 +82,7 @@ export async function threads(
   return 0;
 }
 
-/** `loop bots`. */
+/** `werk bots`. */
 export async function bots(
   client: HostClient,
   options: CliOptions,
@@ -106,10 +106,10 @@ export async function bots(
   return 0;
 }
 
-/** How long `loop mcp sign-in` waits for the user to finish in the browser. */
+/** How long `werk mcp sign-in` waits for the user to finish in the browser. */
 const SIGN_IN_WAIT_MS = 3 * 60 * 1000;
 
-/** `loop mcp`, `loop mcp add <name> <url|command> [args…]`, `loop mcp sign-in <name>`. */
+/** `werk mcp`, `werk mcp add <name> <url|command> [args…]`, `werk mcp sign-in <name>`. */
 export async function mcp(
   client: HostClient,
   options: CliOptions,
@@ -120,7 +120,7 @@ export async function mcp(
 
   if (action === 'add') {
     if (!name || !target)
-      throw new Error('Usage: loop mcp add <name> <url|command> [args...]');
+      throw new Error('Usage: werk mcp add <name> <url|command> [args...]');
     const config: McpServerConfig = /^https?:\/\//.test(target)
       ? {url: target}
       : {command: target, ...(rest.length && {args: rest})};
@@ -132,7 +132,7 @@ export async function mcp(
   }
 
   if (action === 'sign-in') {
-    if (!name) throw new Error('Usage: loop mcp sign-in <name>');
+    if (!name) throw new Error('Usage: werk mcp sign-in <name>');
 
     return signIn(client, name, write, env);
   }
@@ -228,13 +228,29 @@ async function signIn(
   }
 }
 
-/** A model by name or id, as `--model` takes it. */
-function findModel(settings: SettingsView, wanted: string): ModelSummary {
+const isSubModel = (id: string) =>
+  id.startsWith('claude-subscription/') ||
+  id.startsWith('chatgpt-subscription/');
+
+/** A model by name or id, as `--model` takes it. Prefers exact id, then API-key route when names collide. */
+export function findModel(
+  settings: SettingsView,
+  wanted: string,
+): ModelSummary {
   const lower = wanted.toLowerCase();
-  const model = settings.models.find(
+  const matches = settings.models.filter(
     m =>
-      m.id === wanted || m.modelId === wanted || m.name.toLowerCase() === lower,
+      m.id === wanted ||
+      m.modelId === wanted ||
+      `${m.providerId}/${m.modelId}` === wanted ||
+      m.name.toLowerCase() === lower,
   );
+
+  const model =
+    matches.find(m => m.id === wanted) ??
+    matches.find(m => m.id === settings.defaultModelId) ??
+    matches.find(m => !isSubModel(m.id)) ??
+    matches[0];
 
   if (!model)
     throw new Error(
@@ -256,7 +272,7 @@ function typed(raw: string): unknown {
 const camel = (key: string) =>
   key.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
 
-/** `loop settings` and `loop settings set <key> <value>`, through the host's settings calls. */
+/** `werk settings` and `werk settings set <key> <value>`, through the host's settings calls. */
 export async function settings(
   client: HostClient,
   options: CliOptions,
@@ -267,7 +283,7 @@ export async function settings(
 
   if (action === 'set') {
     const raw = values.join(' ');
-    if (!key || !raw) throw new Error('Usage: loop settings set <key> <value>');
+    if (!key || !raw) throw new Error('Usage: werk settings set <key> <value>');
     const model = current.models.find(m => m.id === current.defaultModelId);
 
     switch (key) {
@@ -305,19 +321,46 @@ export async function settings(
   }
 
   const model = current.models.find(m => m.id === current.defaultModelId);
+  const nameCounts = new Map<string, number>();
 
-  write(
-    [
-      `model           ${model ? `${model.name} (${model.id})` : 'none'}`,
-      `effort          ${model?.effort ?? '-'}`,
-      `context-limit   ${model?.contextLimit ?? model?.contextWindow ?? '-'}`,
-      `policy          ${current.policy}`,
-      `network         ${current.network}`,
-      `maxSteps        ${current.maxSteps}`,
-      `memoryAskFirst  ${current.memoryAskFirst}`,
-      `models          ${current.models.map(m => m.name).join(', ') || 'none'}`,
-    ].join('\n') + '\n',
+  for (const m of current.models) {
+    nameCounts.set(m.name, (nameCounts.get(m.name) ?? 0) + 1);
+  }
+
+  const formatModel = (m: ModelSummary) =>
+    (nameCounts.get(m.name) ?? 0) > 1 ? `${m.name} (${m.id})` : m.name;
+
+  const subs = current.credentials.filter(
+    c =>
+      c.authKind === 'claude-subscription' ||
+      c.authKind === 'chatgpt-subscription',
   );
+
+  const lines = [
+    `model           ${model ? `${model.name} (${model.id})` : 'none'}`,
+    `effort          ${model?.effort ?? '-'}`,
+    `context-limit   ${model?.contextLimit ?? model?.contextWindow ?? '-'}`,
+    `policy          ${current.policy}`,
+    `network         ${current.network}`,
+    `maxSteps        ${current.maxSteps}`,
+    `memoryAskFirst  ${current.memoryAskFirst}`,
+    `models          ${current.models.map(formatModel).join(', ') || 'none'}`,
+  ];
+
+  if (subs.length > 0) {
+    const formatted = subs.map(c => {
+      const label = c.authKind === 'claude-subscription' ? 'claude' : 'chatgpt';
+
+      const detail = [c.accountEmail, c.accountPlan].filter(Boolean).join(' ');
+      const state = c.hasKey ? 'connected' : 'unavailable on this host';
+
+      return `${label}${detail ? ` (${detail})` : ''} [${state}]`;
+    });
+
+    lines.push(`subscriptions   ${formatted.join(', ')}`);
+  }
+
+  write(lines.join('\n') + '\n');
 
   return 0;
 }

@@ -11,13 +11,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, beforeEach, test} from 'node:test';
 
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 
 import type {AppContext} from '../src/app-context.ts';
 import {fileHandlers} from '../src/handlers/file-handlers.ts';
 import {UserEdits} from '../src/threads/user-edits.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'rokura-file-handlers-'));
+const dir = mkdtempSync(join(tmpdir(), 'loop-file-handlers-'));
 const root = join(dir, 'app');
 const threadsDir = join(dir, 'threads');
 
@@ -75,6 +75,8 @@ function setup() {
   const handlers = {
     saveFile: async (...args: Parameters<typeof all.saveFile>) =>
       all.saveFile(...args),
+    saveFileAsset: async (...args: Parameters<typeof all.saveFileAsset>) =>
+      all.saveFileAsset(...args),
     filePath: async (...args: Parameters<typeof all.filePath>) =>
       all.filePath(...args),
     openFile: async (...args: Parameters<typeof all.openFile>) =>
@@ -169,6 +171,44 @@ test('saving an existing file still needs it to exist', async () => {
   );
 
   assert.equal(existsSync(join(root, 'missing.ts')), false);
+});
+
+test('saveFileAsset writes image bytes, deduplicates collisions, and rejects non-images or escapes', async () => {
+  const {handlers, userEdits} = setup();
+  const png = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  ]).toString('base64');
+
+  const first = await handlers.saveFileAsset('app/assets/shot.png', png);
+  assert.deepEqual(first, {
+    path: 'assets/shot.png',
+    relative: 'assets/shot.png',
+  });
+
+  assert.equal(existsSync(join(root, 'assets/shot.png')), true);
+
+  const second = await handlers.saveFileAsset('app/assets/shot.png', png);
+  assert.deepEqual(second, {
+    path: 'assets/shot-2.png',
+    relative: 'assets/shot-2.png',
+  });
+
+  assert.equal(existsSync(join(root, 'assets/shot-2.png')), true);
+
+  assert.deepEqual(userEdits.list('t1'), [
+    {path: 'assets/shot.png', created: true},
+    {path: 'assets/shot-2.png', created: true},
+  ]);
+
+  await assert.rejects(
+    handlers.saveFileAsset('app/assets/evil.sh', png),
+    /Unsupported image type/,
+  );
+
+  await assert.rejects(
+    handlers.saveFileAsset('../../escaped.png', png),
+    /isn't in this project/,
+  );
 });
 
 test('a created file stays noted as created when saved again', async () => {

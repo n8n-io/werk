@@ -1,4 +1,4 @@
-import type {CatalogModelSummary} from '@n8n-loop/protocol/host-api/types';
+import type {CatalogModelSummary} from '@n8n-werk/protocol/host-api/types';
 import {CheckIcon, Loader2Icon, SearchIcon, XIcon} from 'lucide-react';
 import {useEffect, useId, useMemo, useRef, useState} from 'react';
 

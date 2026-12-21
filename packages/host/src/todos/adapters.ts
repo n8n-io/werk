@@ -1,14 +1,14 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 
-import type {McpService} from '@n8n-loop/mcp';
+import type {McpService} from '@n8n-werk/mcp';
 import type {
   TodoConnectionState,
   TodoSourceConfig,
   TodoSourceId,
   TodoStatusOption,
   TodoStatusType,
-} from '@n8n-loop/protocol/host-api/todos';
+} from '@n8n-werk/protocol/host-api/todos';
 
 import {asRecord, asString, parseJsonLoose} from '../mcp-results';
 

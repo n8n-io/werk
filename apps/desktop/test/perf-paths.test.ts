@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
 
 import {SessionCache} from '../src/renderer/src/app/session-cache.ts';
 import {shareStructure} from '../src/renderer/src/app/share-structure.ts';
@@ -16,6 +16,7 @@ import {
 import {
   emptyTranscript,
   reduce,
+  snapshotsOf,
 } from '../src/renderer/src/features/transcript/transcript-reducer.ts';
 
 let seq = 0;
@@ -299,7 +300,7 @@ test('switching between a long streamed reply and a short thread keeps both tran
 test('streaming evicts older transcripts while keeping the current thread available', () => {
   const events = turn('first', ['one']);
   const snapshot = reduce(emptyTranscript, {type: 'load', events});
-  const tools = Array.from({length: 12_000}, (_, i) =>
+  const tools = Array.from({length: 36_000}, (_, i) =>
     ev({type: 'tool.started', callId: `call-${i}`, tool: 'read_file'}),
   );
 
@@ -317,4 +318,136 @@ test('streaming evicts older transcripts while keeping the current thread availa
       snapshot.items.length + tools.length,
     );
   }
+});
+
+test('snapshotsOf stays stable across streamed text deltas and bumps only affected indices', () => {
+  const start = reduce(emptyTranscript, {
+    type: 'load',
+    events: turn('first', ['one']).slice(0, -1),
+  });
+
+  const s0 = snapshotsOf(start.items);
+  assert.ok(s0);
+
+  const afterDelta = reduce(start, {
+    type: 'event',
+    event: ev({type: 'assistant.delta', text: ' two'}),
+  });
+
+  assert.notEqual(afterDelta.items, start.items);
+  assert.equal(snapshotsOf(afterDelta.items), s0);
+
+  const afterBatchDelta = reduce(afterDelta, {
+    type: 'events',
+    events: [
+      ev({type: 'assistant.delta', text: ' three'}),
+      ev({type: 'tool.started', callId: 'r1', tool: 'read_file', input: {}}),
+    ],
+  });
+
+  assert.equal(snapshotsOf(afterBatchDelta.items), s0);
+
+  const afterJob = reduce(afterBatchDelta, {
+    type: 'event',
+    event: ev({
+      type: 'job.updated',
+      callId: 'r1',
+      jobId: 'job-1',
+      command: 'echo hi',
+      status: 'running',
+    }),
+  });
+
+  const sJob = snapshotsOf(afterJob.items);
+  assert.ok(sJob);
+  assert.equal(sJob.jobs, afterJob.items);
+  assert.equal(sJob.commits, s0.commits);
+  assert.equal(sJob.resolves, s0.resolves);
+  assert.equal(sJob.proposals, s0.proposals);
+  assert.equal(sJob.approvals, s0.approvals);
+});
+
+test('groupItemsCached offsets fork/rewind turn indices by finishedBefore and updates after prepend', () => {
+  const t1 = turn('first', ['one']);
+  const t2 = turn('second', ['two']);
+  const t3 = turn('third', ['three']);
+
+  const tail = reduce(emptyTranscript, {type: 'load', events: [...t2, ...t3]});
+  const cache: {current: GroupCache | null} = {current: null};
+
+  // With 1 omitted finished turn before the tail, t2 is turn index 1 (fork=2) and t3 is turn index 2 (fork=3).
+  const groupedTail = groupItemsCached(tail.items, cache, groupItems, 1);
+  const tailForks = groupedTail
+    .filter(g => g.kind === 'fork-point')
+    .map(g => g.turns);
+
+  assert.deepEqual(tailForks, [2, 3]);
+
+  // After prepending t1, omittedFinishedTurns drops to 0 and all 3 turns have exact fork indices [1, 2, 3].
+  const full = reduce(tail, {type: 'prepend', events: t1});
+  const groupedFull = groupItemsCached(full.items, cache, groupItems, 0);
+  const fullForks = groupedFull
+    .filter(g => g.kind === 'fork-point')
+    .map(g => g.turns);
+
+  assert.deepEqual(fullForks, [1, 2, 3]);
+});
+
+test('SessionCache preserves updated pagination metadata when re-saving after loading earlier events', () => {
+  const t1 = turn('first', ['one']);
+  const t2 = turn('second', ['two']);
+  const cache = new SessionCache();
+  const baseInfo = {
+    projectId: 'p1',
+    threadId: 't1',
+    modelLabel: null,
+    modelId: null,
+    contextWindow: null,
+    threadContextLimit: null,
+    threadPolicy: null,
+    threadNetwork: null,
+    threadEffort: null,
+    threadFast: null,
+    threadSubagentModelId: null,
+    threadSubagentEffort: null,
+    pricing: null,
+    spend: null,
+    sandbox: null,
+    error: null,
+    errorSource: null,
+    events: t2,
+    hasEarlierEvents: true,
+    earliestSeq: t2[0]!.seq,
+    totalEventCount: t1.length + t2.length,
+    omittedFinishedTurns: 1,
+    queued: [],
+  } as SessionInfo;
+
+  const tail = reduce(emptyTranscript, {type: 'load', events: t2});
+  cache.save(baseInfo, tail);
+
+  // Simulate loadEarlierEvents updating the cached entry.
+  const full = reduce(tail, {type: 'prepend', events: t1});
+  const cached = cache.get('t1')!;
+  cached.transcript = full;
+  cached.info = {
+    ...cached.info,
+    hasEarlierEvents: false,
+    earliestSeq: t1[0]!.seq,
+    omittedFinishedTurns: 0,
+  };
+
+  // Simulate switching back with a tail-truncated getSession response on a cache hit.
+  const merged: SessionInfo = {
+    ...baseInfo,
+    hasEarlierEvents: cached.info.hasEarlierEvents,
+    earliestSeq: cached.info.earliestSeq,
+    omittedFinishedTurns: cached.info.omittedFinishedTurns,
+  };
+
+  cache.save(merged, full);
+  const after = cache.get('t1')!;
+  assert.equal(after.info.hasEarlierEvents, false);
+  assert.equal(after.info.omittedFinishedTurns, 0);
+  assert.equal(after.info.earliestSeq, t1[0]!.seq);
 });

@@ -4,12 +4,12 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {testEnv} from './host-env.ts';
 
 // Two stores on one folder stand in for a stable build and the dev server running side by side.
-const dir = mkdtempSync(path.join(tmpdir(), 'rokura-shared-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'loop-shared-'));
 
 const env = testEnv(dir);
 

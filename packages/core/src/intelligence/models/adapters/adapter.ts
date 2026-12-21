@@ -1,7 +1,9 @@
 import type {LanguageModel} from 'ai';
 
+import type {ModelSubscription} from '../model-config.ts';
+
 /**
- * How Rokura connects to one family of provider APIs. What to send them (options, caching, tool names) is the
+ * How n8n Werk connects to one family of provider APIs. What to send them (options, caching, tool names) is the
  * model harness's job; see `harness/`.
  */
 interface AdapterOptions {
@@ -14,6 +16,8 @@ interface AdapterOptions {
   /** Google Cloud project and region for Vertex AI Application Default Credentials. */
   project?: string;
   location?: string;
+  /** Subscription transport (e.g. local Claude Code CLI or ChatGPT OAuth). */
+  subscription?: ModelSubscription;
   providerName: string;
 }
 

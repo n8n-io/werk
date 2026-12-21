@@ -3,8 +3,8 @@ import type {
   BotRequest,
   BotRequestState,
   BotsView,
-} from '@n8n-loop/protocol/host-api/bots';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/bots';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   type ReactElement,
   type ReactNode,

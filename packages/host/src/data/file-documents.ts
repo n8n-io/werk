@@ -1,17 +1,12 @@
 import {createHash} from 'node:crypto';
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  statSync,
-} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {readdirSync, readFileSync, renameSync, statSync} from 'node:fs';
+import {join} from 'node:path';
 
 import {
-  appendLinesDurable,
+  appendLinesDurableAsync,
   readLines,
-  writeFileAtomic,
+  waitForPath,
+  writeFileAtomicAsync,
 } from '../stores/durable-file';
 import type {DocumentStorage, DocumentStore, EntryLog} from './storage';
 
@@ -28,9 +23,7 @@ export class FileDocuments implements DocumentStore {
   }
 
   async write(name: string, text: string): Promise<void> {
-    const path = this.path(name);
-    mkdirSync(dirname(path), {recursive: true, mode: 0o700});
-    writeFileAtomic(path, text);
+    await writeFileAtomicAsync(this.path(name), text);
   }
 
   async version(name: string): Promise<number> {
@@ -38,6 +31,7 @@ export class FileDocuments implements DocumentStore {
       bigint: true,
       throwIfNoEntry: false,
     });
+
     if (!stat) return 0;
 
     // Atomic replacements can share an mtime but have different inodes. Include size for appended logs.
@@ -74,22 +68,24 @@ export class FileEntryLog implements EntryLog {
 
   async append(stream: string, entries: readonly unknown[]): Promise<void> {
     if (entries.length === 0) return;
-    const path = join(this.dataDir, stream);
-    mkdirSync(dirname(path), {recursive: true, mode: 0o700});
-    appendLinesDurable(
-      path,
+    await appendLinesDurableAsync(
+      join(this.dataDir, stream),
       entries.map(e => JSON.stringify(e)),
     );
   }
 
   async replace(stream: string, entries: readonly unknown[]): Promise<void> {
-    const path = join(this.dataDir, stream);
-    mkdirSync(dirname(path), {recursive: true, mode: 0o700});
-    writeFileAtomic(path, entries.map(e => `${JSON.stringify(e)}\n`).join(''));
+    await writeFileAtomicAsync(
+      join(this.dataDir, stream),
+      entries.map(e => `${JSON.stringify(e)}\n`).join(''),
+    );
   }
 
   async read<T>(stream: string): Promise<T[]> {
-    return readLines<T>(join(this.dataDir, stream));
+    const path = join(this.dataDir, stream);
+    await waitForPath(path);
+
+    return readLines<T>(path);
   }
 
   async streams(prefix: string): Promise<string[]> {

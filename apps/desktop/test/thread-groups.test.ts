@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import {
   groupContains,

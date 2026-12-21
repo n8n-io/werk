@@ -1,7 +1,7 @@
 import type {TelemetryEnvironment} from './events.ts';
 
 /**
- * Public write-only PostHog project ingestion key for n8n Loop (EU Cloud, project 393382).
+ * Public write-only PostHog project ingestion key for n8n Werk (EU Cloud, project 393382).
  * Override via POSTHOG_API_KEY / VITE_POSTHOG_KEY if pointing at a different project.
  */
 export const DEFAULT_POSTHOG_KEY =
@@ -9,16 +9,8 @@ export const DEFAULT_POSTHOG_KEY =
 
 export const DEFAULT_POSTHOG_HOST = 'https://eu.i.posthog.com';
 
-/**
- * Code-level toggle for AI observability ($ai_generation / $ai_trace / $ai_span / $ai_embedding).
- * Set to false to disable AI observability by default while keeping product analytics and error tracking on.
- * Can also be overridden per environment with AI_OBSERVABILITY_ENABLED / AI_OBSERVABILITY_DISABLED.
- */
-export const DEFAULT_AI_OBSERVABILITY_ENABLED = false;
-
 export interface ResolvedTelemetryConfig {
   enabled: boolean;
-  aiObservabilityEnabled: boolean;
   env: TelemetryEnvironment;
   posthogKey: string;
   posthogHost: string;
@@ -31,14 +23,11 @@ function isTruthy(value: string | undefined): boolean {
   return v === '1' || v === 'true' || v === 'yes';
 }
 
-function parseOptionalBoolean(value: string | undefined): boolean | undefined {
-  if (!value) return undefined;
+function isFalsy(value: string | undefined): boolean {
+  if (!value) return false;
   const v = value.trim().toLowerCase();
 
-  if (v === '1' || v === 'true' || v === 'yes') return true;
-  if (v === '0' || v === 'false' || v === 'no') return false;
-
-  return undefined;
+  return v === '0' || v === 'false' || v === 'no' || v === 'off';
 }
 
 export function resolveNodeTelemetryConfig(options: {
@@ -53,9 +42,15 @@ export function resolveNodeTelemetryConfig(options: {
   const isTest =
     envVars.NODE_ENV === 'test' ||
     isTruthy(envVars.VITEST) ||
-    isTruthy(envVars.LOOP_TEST);
+    isTruthy(envVars.WERK_TEST) ||
+    isTruthy(envVars.LOOP_TEST) ||
+    isTruthy(envVars.CI);
 
-  const disabled = isTruthy(envVars.TELEMETRY_DISABLED);
+  const disabled =
+    isTruthy(envVars.TELEMETRY_DISABLED) ||
+    isTruthy(envVars.DO_NOT_TRACK) ||
+    isFalsy(envVars.N8N_WERK_TELEMETRY || envVars.N8N_LOOP_TELEMETRY);
+
   const enableInDev =
     isTruthy(envVars.POSTHOG_ENABLE_IN_DEV) ||
     isTruthy(envVars.VITE_POSTHOG_ENABLE_IN_DEV);
@@ -78,12 +73,15 @@ export function resolveNodeTelemetryConfig(options: {
     Boolean(posthogKey) &&
     (options.isProduction || enableInDev);
 
-  const aiObservabilityEnabled =
-    !isTruthy(envVars.AI_OBSERVABILITY_DISABLED) &&
-    (parseOptionalBoolean(envVars.AI_OBSERVABILITY_ENABLED) ??
-      DEFAULT_AI_OBSERVABILITY_ENABLED);
+  return {enabled, env, posthogKey, posthogHost};
+}
 
-  return {enabled, aiObservabilityEnabled, env, posthogKey, posthogHost};
+/** True when process environment variables disable telemetry (`TELEMETRY_DISABLED`, `DO_NOT_TRACK`, `CI`, etc.). */
+export function isTelemetryDisabledByEnv(
+  envVars?: Record<string, string | undefined>,
+): boolean {
+  return !resolveNodeTelemetryConfig({isProduction: true, env: envVars})
+    .enabled;
 }
 
 export function resolveBrowserTelemetryConfig(options: {
@@ -104,10 +102,5 @@ export function resolveBrowserTelemetryConfig(options: {
   const enabled =
     !disabled && Boolean(posthogKey) && (options.isProduction || enableInDev);
 
-  const aiObservabilityEnabled =
-    !isTruthy(envVars.VITE_AI_OBSERVABILITY_DISABLED) &&
-    (parseOptionalBoolean(envVars.VITE_AI_OBSERVABILITY_ENABLED) ??
-      DEFAULT_AI_OBSERVABILITY_ENABLED);
-
-  return {enabled, aiObservabilityEnabled, env, posthogKey, posthogHost};
+  return {enabled, env, posthogKey, posthogHost};
 }

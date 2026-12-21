@@ -8,6 +8,7 @@ import {
   toldFullContext,
 } from '../context/context-block.ts';
 import {memoryNotes} from '../context/notes.ts';
+import {reduceCodingLedger, renderCodingLedger} from './coding-ledger.ts';
 import {latestResume, marksOf, turnStarts} from './marks.ts';
 import {collapseRepeatedReads} from './repeated-reads.ts';
 import type {Observation, Resume} from './types.ts';
@@ -18,23 +19,32 @@ import type {Observation, Resume} from './types.ts';
  */
 export function modelView(
   messages: readonly ModelMessage[],
+  opts?: {scriptMode?: boolean},
 ): readonly ModelMessage[] {
-  return collapseRepeatedReads(visibleHistory(messages));
+  return collapseRepeatedReads(visibleHistory(messages, opts?.scriptMode));
 }
 
 function visibleHistory(
   messages: readonly ModelMessage[],
+  scriptMode = false,
 ): readonly ModelMessage[] {
   const resume = latestResume(messages);
   if (!resume) return messages;
   const {observation} = marksOf(messages[resume.observation]);
   if (!observation) return messages;
   if (!turnStarts(messages).includes(resume.from))
-    return midTurnView(messages, resume, observation);
+    return midTurnView(messages, resume, observation, scriptMode);
   const first = messages[resume.from];
   if (first?.role !== ROLE.user) return messages;
 
-  const memory = {type: PART.text, text: renderMemory(observation, resume)};
+  const codingLedger = renderCodingLedger(
+    reduceCodingLedger(messages.slice(0, resume.from)),
+  );
+
+  const memory = {
+    type: PART.text,
+    text: renderMemory(observation, resume, false, codingLedger, scriptMode),
+  };
 
   return [
     {...first, content: [memory, ...partsOf(first)]},
@@ -50,6 +60,7 @@ function midTurnView(
   messages: readonly ModelMessage[],
   resume: Resume,
   observation: Observation,
+  scriptMode = false,
 ) {
   const start = turnStarts(messages)
     .filter(s => s < resume.from)
@@ -69,9 +80,13 @@ function midTurnView(
 
   // Once a later turn has started, the request the observations stopped partway through is finished.
   const midTurn = !turnStarts(messages).some(s => s > resume.from);
+  const codingLedger = renderCodingLedger(
+    reduceCodingLedger(messages.slice(0, resume.from)),
+  );
+
   const memory = {
     type: PART.text,
-    text: renderMemory(observation, resume, midTurn),
+    text: renderMemory(observation, resume, midTurn, codingLedger, scriptMode),
   };
 
   const context = state ? [{type: PART.text, text: renderState(state)}] : [];
@@ -93,8 +108,12 @@ function renderMemory(
   observation: Observation,
   resume: Resume,
   midTurn = false,
+  codingLedger?: string,
+  scriptMode = false,
 ): string {
-  return renderNotes(memoryNotes(observation, resume.changed, midTurn));
+  return renderNotes(
+    memoryNotes(observation, resume.changed, midTurn, codingLedger, scriptMode),
+  );
 }
 
 /**

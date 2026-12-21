@@ -1,4 +1,4 @@
-import type {AppDomain, AppProposal} from '@n8n-loop/protocol';
+import type {AppDomain, AppProposal} from '@n8n-werk/protocol';
 import {type ComponentType, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';
@@ -31,7 +31,7 @@ const CARDS: {
   board: BoardProposalCard,
 };
 
-/** A change to Rokura the agent proposed, drawn by its domain's card; it stays in place, live, once answered. */
+/** A change to n8n Werk the agent proposed, drawn by its domain's card; it stays in place, live, once answered. */
 export function ProposalCard({
   item,
   call,

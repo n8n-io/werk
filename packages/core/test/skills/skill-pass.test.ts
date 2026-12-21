@@ -6,10 +6,10 @@ import type {
   MemoryEntry,
   MemoryScope,
   MemoryStore,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 
-import {rollbackTarget, skillPass} from '../../src/intelligence/skills/pass.ts';
+import {skillPass} from '../../src/intelligence/skills/pass.ts';
 import {
   composeSkill,
   type LearnedSkills,
@@ -132,37 +132,17 @@ function memory(entries: Partial<MemoryEntry>[] = []) {
   };
 }
 
-test('a version is rolled back only with enough uses of both and a clearly lower success rate', () => {
-  const runs = (v: number, used: number, corrected: number): SkillRun[] => [
-    ...Array.from({length: used}, () => ({
-      at: 1,
-      threadId: 't',
-      version: v,
-      outcome: 'used' as const,
-    })),
-    ...Array.from({length: corrected}, () => ({
-      at: 1,
-      threadId: 't',
-      version: v,
-      outcome: 'corrected' as const,
-    })),
-  ];
+function steeredRun(): SkillRun {
+  return {
+    at: Date.now() + 1,
+    threadId: 't',
+    version: 1,
+    outcome: 'corrected',
+    steer: 'Change direction.',
+  };
+}
 
-  assert.equal(rollbackTarget([...runs(1, 4, 0), ...runs(2, 1, 4)], 2), 1);
-  // Too few uses of the new version to judge.
-  assert.equal(
-    rollbackTarget([...runs(1, 4, 0), ...runs(2, 0, 4)], 2),
-    undefined,
-  );
-
-  // Worse, but not by enough.
-  assert.equal(
-    rollbackTarget([...runs(1, 4, 1), ...runs(2, 3, 2)], 2),
-    undefined,
-  );
-});
-
-test('notes and corrections are folded into the steps, facts go to memory, when the check against real cases passes', async () => {
+test('notes are folded into the steps and facts go to memory when the check against real cases passes', async () => {
   const store = fakeStore();
   await store.writeSkill(
     'deploy',
@@ -176,12 +156,9 @@ test('notes and corrections are folded into the steps, facts go to memory, when 
     {actor: 'user'},
   );
 
-  await store.addEval('deploy', {
-    at: 1,
-    threadId: 't',
-    task: 'Deploy to staging',
-    outcome: 'used',
-  });
+  const run = steeredRun();
+  await store.logRun('deploy', run);
+  await store.addEval('deploy', {...run, task: 'Deploy to staging'});
 
   const mem = memory();
   const {m, memoryModel} = model([
@@ -209,14 +186,15 @@ test('notes and corrections are folded into the steps, facts go to memory, when 
   assert.equal(await store.notes('deploy'), '');
   assert.equal(mem.applied[0]?.kind, 'add');
   assert.equal(result.calls, 2);
-  // The notes are shown to the model as data, the steps as they are.
-  assert.match(
-    JSON.stringify(m.doGenerateCalls[0]?.prompt),
-    /smoke test after deploying/,
-  );
+  const [improve, check] = m.doGenerateCalls.map(c => JSON.stringify(c.prompt));
+  assert.ok(improve && check);
+  assert.match(improve, /smoke test after deploying/);
+  assert.doesNotMatch(improve, /Deploy to staging|Change direction|corrected/);
+  assert.match(check, /Deploy to staging/);
+  assert.doesNotMatch(check, /Change direction|corrected/);
 });
 
-test('an update that does worse on real cases is not saved', async () => {
+test('an update needs exactly one non-regressing verdict per case', async () => {
   const store = fakeStore();
   await store.writeSkill(
     'deploy',
@@ -232,22 +210,36 @@ test('an update that does worse on real cases is not saved', async () => {
     outcome: 'used',
   });
 
-  const {memoryModel} = model([
-    {
-      update: true,
-      description: '',
-      body: '1. pnpm deploy --no-build',
-      notes: '',
-      facts: [],
-      reason: 'Faster.',
-    },
-    {verdicts: [{case: 1, verdict: 'worse'}]},
-  ]);
+  await store.addEval('deploy', {
+    at: 2,
+    threadId: 't',
+    task: 'Deploy to production',
+    outcome: 'used',
+  });
 
-  await skillPass({store, model: memoryModel, runId: 'r'});
-  assert.doesNotMatch(store.texts.get('deploy')!, /no-build/);
-  // The notes stay for a later pass.
-  assert.match(await store.notes('deploy'), /Skip the build/);
+  const update = {
+    update: true,
+    description: '',
+    body: '1. pnpm deploy --no-build',
+    notes: '',
+    facts: [],
+    reason: 'Faster.',
+  };
+
+  const second = {case: 2, verdict: 'better'};
+
+  for (const verdicts of [
+    [second],
+    [second, second],
+    [second, {case: 3, verdict: 'better'}],
+    [second, {case: 1, verdict: 'worse'}],
+  ]) {
+    const {memoryModel} = model([update, {verdicts}]);
+    const result = await skillPass({store, model: memoryModel, runId: 'r'});
+    assert.equal(result.calls, 2);
+    assert.equal(await store.version('deploy'), 1);
+    assert.match(await store.notes('deploy'), /Skip the build/);
+  }
 });
 
 test('a procedure spread over memory entries becomes a skill, and the entries it replaces go stale', async () => {
@@ -295,13 +287,15 @@ test('a procedure spread over memory entries becomes a skill, and the entries it
   );
 });
 
-test('with nothing to fold and no corrections, no model is called', async () => {
+test('steering alone does not trigger improvement', async () => {
   const store = fakeStore();
   await store.writeSkill(
     'deploy',
     {description: 'Deploys.', body: '1. pnpm deploy'},
     {actor: 'user'},
   );
+
+  await store.logRun('deploy', steeredRun());
 
   const {m, memoryModel} = model([]);
   const result = await skillPass({store, model: memoryModel, runId: 'r'});

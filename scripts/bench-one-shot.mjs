@@ -1,4 +1,4 @@
-// pnpm bench:cli [trials] [micro|cold] — see docs/cli-ci-contract.md.
+// pnpm bench:cli [trials] [micro|cold] - see docs/cli-ci-contract.md.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -15,12 +15,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {createFakeModel} from '../.agents/skills/verify-loop/fake-model/server.mjs';
+import {createFakeModel} from '../.agents/skills/verify-werk/fake-model/server.mjs';
 import {readThreadBundle} from '../packages/host/src/thread-bundle/import.ts';
 
 const binary =
+  process.env.WERK_BENCH_BIN ??
   process.env.LOOP_BENCH_BIN ??
-  fileURLToPath(new URL('../apps/cli/dist/loop.mjs', import.meta.url));
+  fileURLToPath(new URL('../apps/cli/dist/werk.mjs', import.meta.url));
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const lines = Array.from({length: 10}, (_, i) => `fixture line ${i + 1}`);
@@ -203,6 +204,8 @@ async function trial({
           TMPDIR: root,
           PATH: process.env.PATH,
           DO_NOT_TRACK: '1',
+          TELEMETRY_DISABLED: '1',
+          WERK_TEST: '1',
           MOCK_URL: url,
           BIFROST_API_KEY: 'offline-only',
         },
@@ -232,7 +235,7 @@ async function trial({
     const end = performance.now();
     assert.equal(code, 0, stderr || JSON.stringify(result));
     assert.doesNotMatch(stderr, /blocked fetch:/);
-    assert.ok(!readdirSync(root).some(name => name.startsWith('loop-task-')));
+    assert.ok(!readdirSync(root).some(name => /^(werk|loop)-task-/.test(name)));
     const {requests} = await (await fetch(`${url}/__fake/requests`)).json();
     const calls = turns.length;
     assert.equal(requests.length, calls);
@@ -355,7 +358,7 @@ try {
 }
 
 function summarize(values) {
-  if (!values.length) return '—';
+  if (!values.length) return '-';
   values.sort((a, b) => a - b);
   const mid = Math.floor(values.length / 2);
   const median =

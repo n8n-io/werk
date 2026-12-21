@@ -14,7 +14,7 @@ import {offerSelection} from '@/features/comments/offer';
 import {type Edge, WithSplitMenu} from '@/features/panes';
 import {subscribeAccessibility} from '@/lib/accessibility';
 import {describeQuote} from '@/lib/comments-message';
-import {host as rokura} from '@/lib/host';
+import {host as appHost} from '@/lib/host';
 import {
   getTerminalSettings,
   subscribeTerminalSettings,
@@ -69,13 +69,18 @@ function screen(
 
 /** Where the terminal's selection is on screen, for the quote pill: its rows, and its columns when on one row. */
 function selectionRect(t: Terminal, el: HTMLElement): DOMRect {
+  if (!el.isConnected) return new DOMRect();
   const box = (el.querySelector('.xterm-screen') ?? el).getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return new DOMRect();
   const pos = t.getSelectionPosition();
-  if (!pos) return box;
+  if (!pos) return new DOMRect();
+  const viewTop = t.buffer.active.viewportY;
+  if (pos.end.y < viewTop || pos.start.y >= viewTop + t.rows)
+    return new DOMRect();
   const w = box.width / t.cols;
   const h = box.height / t.rows;
-  const top = Math.max(0, pos.start.y - t.buffer.active.viewportY);
-  const bottom = Math.min(t.rows, pos.end.y - t.buffer.active.viewportY + 1);
+  const top = Math.max(0, pos.start.y - viewTop);
+  const bottom = Math.min(t.rows, pos.end.y - viewTop + 1);
   const oneRow = pos.start.y === pos.end.y;
   const left = oneRow
     ? box.left + Math.min(pos.start.x, pos.end.x) * w
@@ -244,8 +249,8 @@ export function CommandTerminal({
     t.unicode.activeVersion = '11';
 
     const mac =
-      rokura.platform === 'darwin' ||
-      (rokura.platform === 'web' &&
+      appHost.platform === 'darwin' ||
+      (appHost.platform === 'web' &&
         /Mac|iPhone|iPad|iPod/i.test(navigator.platform));
 
     const webLinks = new WebLinksAddon((event, uri) => {
@@ -347,9 +352,10 @@ export function CommandTerminal({
       selecting = t.hasSelection();
     });
 
-    const onUp = () => {
+    const onUp = (e: MouseEvent) => {
       if (!selecting) return;
       selecting = false;
+      if (e.button !== 0 || e.ctrlKey) return;
       setTimeout(() => {
         const text = t.getSelection();
         if (!t.hasSelection() || !text.trim()) return;
@@ -357,6 +363,7 @@ export function CommandTerminal({
         const subject = cmd.split('\n')[0]!.trim();
         offerSelection({
           rect: () => selectionRect(t, el),
+          anchorEl: el,
           text,
           source: {
             kind: 'tool',
@@ -437,7 +444,12 @@ export function CommandTerminal({
       )}
     >
       {/* Padding goes around the terminal's element, not on it, so the fit measures only the space for text. */}
-      <div className={cn(padding ?? 'px-3.5 py-3', fill && 'min-h-0 flex-1')}>
+      <div
+        className={cn(
+          padding ?? (fill ? 'py-3 pr-0 pl-3.5' : 'px-3.5 py-3'),
+          fill && 'min-h-0 flex-1',
+        )}
+      >
         <div
           ref={host}
           className={fill ? 'size-full' : undefined}

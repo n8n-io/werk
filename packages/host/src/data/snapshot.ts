@@ -80,7 +80,7 @@ async function importDataDirBlobs(
         await readFile(full);
         continue;
       } catch {
-        // File does not exist yet — write it below.
+        // File does not exist yet - write it below.
       }
     }
 

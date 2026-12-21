@@ -17,6 +17,7 @@ export function MoreFewer({
   fewer,
   onMore,
   onFewer,
+  noun = 'threads',
   className,
 }: {
   /** How many the next page adds; 0 hides the chevron down. */
@@ -25,6 +26,8 @@ export function MoreFewer({
   fewer: boolean;
   onMore: () => void;
   onFewer: () => void;
+  /** Plural noun used in screen-reader labels (defaults to `"threads"`). */
+  noun?: string;
   className?: string;
 }): ReactNode {
   if (more <= 0 && !fewer) return null;
@@ -35,7 +38,7 @@ export function MoreFewer({
         <button
           type="button"
           className={BUTTON}
-          aria-label={`Show ${more} more threads`}
+          aria-label={`Show ${more} more ${noun}`}
           title={`Show ${more} more`}
           onClick={onMore}
         >
@@ -46,7 +49,7 @@ export function MoreFewer({
         <button
           type="button"
           className={BUTTON}
-          aria-label="Show fewer threads"
+          aria-label={`Show fewer ${noun}`}
           title="Show fewer"
           onClick={onFewer}
         >

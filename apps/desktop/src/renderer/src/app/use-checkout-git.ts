@@ -1,7 +1,7 @@
 import type {
   Placement,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {cachedWorktreeStatus} from '@/features/sidebar';
@@ -11,7 +11,18 @@ import {host} from '@/lib/host';
 const REFRESH_DELAY_MS = 400;
 
 /** Last loaded status per checkout so switching projects never drops git tabs while waiting to re-fetch. */
+const MAX_CHECKOUT_GIT_CACHE = 60;
 const checkoutGitCache = new Map<string, WorktreeStatus>();
+
+function setCheckoutGitCache(key: string, status: WorktreeStatus): void {
+  checkoutGitCache.delete(key);
+  checkoutGitCache.set(key, status);
+
+  if (checkoutGitCache.size > MAX_CHECKOUT_GIT_CACHE) {
+    const oldest = checkoutGitCache.keys().next().value;
+    if (oldest !== undefined) checkoutGitCache.delete(oldest);
+  }
+}
 
 /**
  * Whether a project's main checkout on one machine (this computer's, or its cloud machine's) is a git repository, and
@@ -61,7 +72,7 @@ export function useCheckoutGit(
         .getWorktreeStatus(projectId, placement)
         .then(status => {
           if (!status) return;
-          checkoutGitCache.set(key, status);
+          setCheckoutGitCache(key, status);
           if (live) setRead({key, status});
         })
         .catch(() => undefined);

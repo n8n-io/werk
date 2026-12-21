@@ -1,4 +1,4 @@
-import type {ExtraTools} from '@n8n-loop/core';
+import type {ExtraTools} from '@n8n-werk/core';
 
 /** Past this many files the list stops growing; the oldest drop off. */
 const MAX_FILES = 50;

@@ -1,4 +1,4 @@
-import {BIFROST_PROVIDER_ID} from '@n8n-loop/core';
+import {BIFROST_PROVIDER_ID} from '@n8n-werk/core';
 
 import {AppContext} from './app-context';
 import {fileStorage} from './data/file-storage';
@@ -6,6 +6,7 @@ import type {Storage} from './data/storage';
 import {Dispatcher, type Handlers} from './dispatcher';
 import type {HostEnv} from './env';
 import {HostEvents} from './events';
+import {withGitPriority} from './git/git-host';
 import {refreshRepoIdentities} from './git/repo-identity';
 import {agentSessionsHandlers} from './handlers/agent-sessions-handlers';
 import {boardHandlers} from './handlers/board-handlers';
@@ -21,6 +22,7 @@ import {issueHandlers} from './handlers/issue-handlers';
 import {linkPreviewHandlers} from './handlers/link-preview-handlers';
 import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
+import {modHandlers} from './handlers/mod-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
 import {projectHandlers} from './handlers/project-handlers';
 import {scratchpadHandlers} from './handlers/scratchpad-handlers';
@@ -53,6 +55,12 @@ function hostHandlers(ctx: AppContext) {
     ...settingsHandlers(ctx),
     ...projectHandlers(ctx),
     ...threads,
+    // A diff opened in the window goes ahead of background git, such as a project switch's refreshes. Agent reviews
+    // read theirs through the plain calls below, at normal priority.
+    getFileDiff: (...args: Parameters<typeof threads.getFileDiff>) =>
+      withGitPriority('high', async () => threads.getFileDiff(...args)),
+    getFileDiffs: (...args: Parameters<typeof threads.getFileDiffs>) =>
+      withGitPriority('high', async () => threads.getFileDiffs(...args)),
     ...reviewHandlers(ctx, threads.getFileDiffs, async (threadId, scope) => {
       const [log, pr] = await Promise.all([
         Promise.resolve(threads.getBranchLog(threadId, scope.base)).catch(
@@ -104,6 +112,7 @@ function hostHandlers(ctx: AppContext) {
     ...issueHandlers(ctx),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
+    ...modHandlers(ctx),
     ...threadRoutineHandlers(ctx),
     ...boardHandlers(ctx),
     ...todoHandlers(ctx),
@@ -281,6 +290,7 @@ export async function createHost({
         context.scratchpad.stop();
         await bounded(
           Promise.allSettled([
+            context.mods.stop(),
             context.follows?.close(),
             context.threads.shutdown(),
             context.releaseAllTurnLeases(),

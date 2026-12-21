@@ -167,7 +167,7 @@ export function renderPart(
   }
 }
 
-function resultText(output: unknown): string {
+export function resultText(output: unknown): string {
   const out = output as
     | {type?: string; value?: unknown; reason?: string}
     | undefined;
@@ -183,6 +183,6 @@ function resultText(output: unknown): string {
         .map(item => (item.type === PART.text ? (item.text ?? '') : '[image]'))
         .join('\n');
     default:
-      return JSON.stringify(out?.value ?? out);
+      return JSON.stringify(out?.value ?? out) ?? '';
   }
 }

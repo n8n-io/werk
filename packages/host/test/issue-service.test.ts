@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import type {ThreadIssueLink} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadIssueLink} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context';
 import {
@@ -46,6 +46,10 @@ function setup(
     connected?: boolean;
     state?: string;
     onPeek?: (id: string) => void;
+    getIssue?: (
+      id: string,
+    ) => {ok: boolean; text: string; error?: string} | undefined;
+    now?: () => number;
   } = {},
 ) {
   const connected = opts.connected ?? true;
@@ -118,6 +122,12 @@ function setup(
               teams: [{id: 't1', name: 'Core', key: 'CET'}],
             }),
           };
+
+        if (tool === 'get_issue') {
+          const custom = opts.getIssue?.(String(args.id ?? ''));
+          if (custom) return custom;
+        }
+
         if (tool === 'get_issue' && args.id === 'CET-1296')
           return {ok: true, text: JSON.stringify(ISSUE)};
         // An issue moved to another team: its old ID still finds it.
@@ -152,7 +162,7 @@ function setup(
   };
 
   return {
-    service: issueService(ctx),
+    service: issueService(ctx, opts.now),
     ctx,
     calls,
     thread,
@@ -274,6 +284,88 @@ describe('issue service', () => {
 
     assert.equal(t.issue, undefined);
     assert.equal(calls.length, 0);
+  });
+
+  it('skips non-existent candidates and caches not-found results', async () => {
+    const {service, thread, firstMessages, calls, broadcasts} = setup();
+    const dead = thread({id: 't1'});
+    const mixed = thread({id: 't2'});
+    firstMessages.set('t1', 'Deploy to cet-515720');
+    firstMessages.set('t2', 'Deploy to cet-515720 then fix cet-1296');
+
+    await service.getProjectIssues('p1');
+
+    assert.equal(dead.issue, undefined);
+    assert.deepEqual(mixed.issue, {id: 'CET-1296', source: 'message'});
+    assert.equal(broadcasts(), 1);
+
+    const missingCalls = () =>
+      calls.filter(c => c.tool === 'get_issue' && c.args.id === 'CET-515720')
+        .length;
+
+    assert.equal(missingCalls(), 1);
+
+    // Second poll reuses the cached miss instead of querying Linear again.
+    await service.getProjectIssues('p1');
+    assert.equal(missingCalls(), 1);
+  });
+
+  it('clears stale auto-detected links when Linear confirms not found, but keeps user and start links', async () => {
+    const {service, thread, broadcasts} = setup();
+    const stale = thread({
+      id: 't1',
+      issue: {id: 'CET-515720', source: 'message'},
+    });
+
+    const started = thread({
+      id: 't2',
+      issue: {id: 'CET-515720', source: 'start'},
+    });
+
+    const manual = thread({
+      id: 't3',
+      issue: {id: 'CET-515720', source: 'user'},
+    });
+
+    await service.getProjectIssues('p1');
+
+    assert.equal(stale.issue, undefined);
+    assert.deepEqual(started.issue, {id: 'CET-515720', source: 'start'});
+    assert.deepEqual(manual.issue, {id: 'CET-515720', source: 'user'});
+    assert.equal(broadcasts(), 1);
+  });
+
+  it('keeps an existing auto-detected link on transient Linear errors and retries later', async () => {
+    let fail = true;
+    const {service, thread, broadcasts, calls} = setup({
+      getIssue: id =>
+        fail && id === 'CET-1296'
+          ? {ok: false, text: '', error: 'Request timed out'}
+          : undefined,
+    });
+
+    const t = thread({
+      id: 't1',
+      issue: {id: 'CET-1296', source: 'message'},
+    });
+
+    const first = await service.getProjectIssues('p1');
+    assert.deepEqual(t.issue, {id: 'CET-1296', source: 'message'});
+    assert.equal(broadcasts(), 0);
+    assert.equal(first.issues['CET-1296'], undefined);
+    const callsAfterFirst = calls.filter(
+      c => c.tool === 'get_issue' && c.args.id === 'CET-1296',
+    ).length;
+
+    fail = false;
+    const second = await service.getProjectIssues('p1');
+    assert.deepEqual(t.issue, {id: 'CET-1296', source: 'message'});
+    assert.equal(second.issues['CET-1296']?.title, 'Tool node step');
+    assert.equal(
+      calls.filter(c => c.tool === 'get_issue' && c.args.id === 'CET-1296')
+        .length,
+      callsAfterFirst + 1,
+    );
   });
 
   it('sets and unlinks by hand, refusing what is not an issue', () => {

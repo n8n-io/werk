@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {
@@ -104,6 +104,30 @@ describe('RemoteStorage caching, coalescing, retries, and SSE push', () => {
     );
 
     assert.equal(rpcCount, 4);
+
+    // 5. Coalesced reads isolate mutations: if the first caller mutates its result immediately, the second caller still gets an unmutated copy.
+    await backing.threadLog.write('t-iso', {
+      history: [],
+      events: [{seq: 0, at: 1, type: 'turn.started', text: 'hi'} as never],
+    });
+
+    remote.invalidateCache('all');
+
+    const p1 = remote.threadLog.read('t-iso').then(data => {
+      data.events.push({seq: 99, at: 2, type: 'turn.finished'} as never);
+
+      return data.events.length;
+    });
+
+    const p2 = remote.threadLog.read('t-iso');
+    const [len1, data2] = await Promise.all([p1, p2]);
+
+    assert.equal(len1, 2);
+    assert.equal(
+      data2.events.length,
+      1,
+      'mutation by first coalesced caller must not leak to second caller',
+    );
 
     await remote.close();
   });

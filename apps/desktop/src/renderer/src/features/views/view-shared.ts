@@ -1,4 +1,4 @@
-import type {VIEW_ICONS, ViewSpec} from '@n8n-loop/protocol/host-api/views';
+import type {VIEW_ICONS, ViewSpec} from '@n8n-werk/protocol/host-api/views';
 // What view-kit.tsx, view-registry.tsx and view-card.tsx share that isn't a component: the icon map, tone colours,
 // and the picked/typed values a card's buttons read. Kept out of the .tsx files so fast refresh keeps working.
 import {

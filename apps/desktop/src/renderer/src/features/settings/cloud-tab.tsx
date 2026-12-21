@@ -1,8 +1,8 @@
 import type {
   CloudMachineSize,
   ThreadPlacementDefault,
-} from '@n8n-loop/protocol';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   DownloadIcon,
   HardDriveIcon,
@@ -70,7 +70,7 @@ const SIZE_OPTIONS: {
 /**
  * Desktop account + cloud settings: when running on desktop and signed out, shows only the optional Google sign-in
  * card (keeping cloud sandbox controls out of the way until signed in, unless the `cloud` flag is explicitly turned on
- * for local/self-hosted Daytona). Once signed in — or on web — shows account info and cloud sandbox defaults.
+ * for local/self-hosted Daytona). Once signed in (or on web), shows account info and cloud sandbox defaults.
  */
 export function CloudTab({
   settings,
@@ -396,7 +396,7 @@ function DesktopAccountSection() {
     const displayName =
       status.account?.name || status.account?.email || 'Signed in';
 
-    let subline = 'Signed in to n8n Loop Cloud';
+    let subline = 'Signed in to n8n Werk Cloud';
 
     if (signingOut) {
       subline = status.syncProgress

@@ -8,7 +8,7 @@ import {z} from 'zod';
  * - `mcp`: a server's tool, or all of its tools with `*`.
  * - `external`: an absolute folder outside the workspace, and everything in it, in `project` only (every project when
  *   absent). Allowed folders of a project are open to its threads from the start, shell commands included.
- * - `app`: a kind of change to Rokura's own setup. For memory, `scope` narrows it to one kind of memory, e.g. the
+ * - `app`: a kind of change to n8n Werk's own setup. For memory, `scope` narrows it to one kind of memory, e.g. the
  *   user's own, so the agent can keep personal preferences without asking while project facts still ask.
  */
 export const RuleMatch = z.discriminatedUnion('kind', [
@@ -74,7 +74,7 @@ export function describeRule(rule: PermissionRule): string {
             ? 'Remember things about this workspace'
             : 'Change long-term memory';
 
-      return `Change n8n Loop's ${m.domain} settings`;
+      return `Change n8n Werk's ${m.domain} settings`;
   }
 }
 

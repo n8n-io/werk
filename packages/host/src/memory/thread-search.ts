@@ -1,4 +1,4 @@
-import type {ThreadSearchHit} from '@n8n-loop/core';
+import type {ThreadSearchHit} from '@n8n-werk/core';
 
 import type {Storage} from '../data/storage';
 import type {WorkspaceStore} from '../stores/workspace-store';

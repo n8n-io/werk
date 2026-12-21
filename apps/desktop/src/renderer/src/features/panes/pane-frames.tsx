@@ -16,7 +16,7 @@ import {paneStyle, pct} from './pane-style';
 import type {PaneLayoutState} from './use-pane-layout';
 
 /** What a dragged tab carries, so only a tab's drag lands on a pane. */
-const TAB_TYPE = 'application/x-n8n-loop-tab';
+const TAB_TYPE = 'application/x-n8n-werk-tab';
 
 /** No pane is dragged narrower or shorter than this. */
 const MIN_PANE = 240;

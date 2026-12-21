@@ -1,8 +1,20 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {EventEmitter} from 'node:events';
-import {after, beforeEach, mock, test} from 'node:test';
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, beforeEach, mock, test, type TestContext} from 'node:test';
 
-import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
+import type {UpdateState} from '@n8n-werk/protocol/host-api/ipc';
 
 class FakeAutoUpdater extends EventEmitter {
   autoDownload = true;
@@ -36,6 +48,8 @@ process.env.LOOP_UPDATE_FEED = 'http://127.0.0.1:0';
 process.env.LOOP_UPDATE_FIRST_CHECK_MS = '600000';
 
 const fakeNativeUpdater = new EventEmitter();
+const relaunch = mock.fn();
+const quit = mock.fn();
 let inApplicationsFolder = true;
 
 mock.module('electron', {
@@ -45,6 +59,8 @@ mock.module('electron', {
       isPackaged: true,
       isInApplicationsFolder: () => inApplicationsFolder,
       exit: () => {},
+      relaunch,
+      quit,
     },
     autoUpdater: fakeNativeUpdater,
     BrowserWindow: {
@@ -109,7 +125,7 @@ test('checks again while ready and replaces a staged update when a newer release
     percent: 100,
   });
 
-  // Second check: 0.1.36 is still latest — should not flicker state or re-download.
+  // Second check: 0.1.36 is still latest; should not flicker state or re-download.
   const countBeforeSame = states.length;
   await updater.handlers().updateCheck();
   assert.equal(fakeUpdater.checkCalls, 2);
@@ -119,7 +135,7 @@ test('checks again while ready and replaces a staged update when a newer release
   assert.equal(afterSame.status, 'ready');
   assert.equal(afterSame.next, '0.1.36');
 
-  // Third check: 0.1.38 shipped — downloads and replaces the staged 0.1.36.
+  // Third check: 0.1.38 shipped; downloads and replaces the staged 0.1.36.
   fakeUpdater.onCheck = () => {
     fakeUpdater.emit('checking-for-update');
     fakeUpdater.emit('update-available', {version: '0.1.38'});
@@ -250,6 +266,110 @@ test('allows updates outside Applications when LOOP_UPDATE_FEED is set for E2E t
   await updater.handlers().updateCheck();
   assert.equal(fakeUpdater.checkCalls, 1);
 });
+
+async function appImageFixture(t: TestContext) {
+  const {Updater} = await load();
+  const dir = await mkdtemp(join(tmpdir(), 'werk-updater-'));
+  const image = join(dir, 'Werk-0.1.35.AppImage');
+  const downloadedFile = join(dir, 'new.AppImage');
+  const platform = process.platform;
+  const originalImage = process.env.APPIMAGE;
+  t.after(async () => {
+    Object.defineProperty(process, 'platform', {value: platform});
+    if (originalImage === undefined) delete process.env.APPIMAGE;
+    else process.env.APPIMAGE = originalImage;
+    relaunch.mock.resetCalls();
+    quit.mock.resetCalls();
+    await rm(dir, {recursive: true, force: true});
+  });
+
+  Object.defineProperty(process, 'platform', {value: 'linux'});
+  process.env.APPIMAGE = image;
+  await writeFile(image, 'original', {mode: 0o755});
+  await writeFile(downloadedFile, 'update');
+  const shutdown = mock.fn(async () => {});
+  const handlers = new Updater(() => {}, shutdown).handlers();
+  await handlers.updateCheck();
+  fakeUpdater.emit('update-downloaded', {
+    version: '0.1.40',
+    downloadedFile,
+    sha512: createHash('sha512').update('update').digest('base64'),
+  });
+
+  return {handlers, shutdown, image, downloadedFile, dir};
+}
+
+test(
+  'replaces a verified AppImage in place and relaunches the persistent path',
+  {skip: process.platform === 'win32'},
+  async t => {
+    const {handlers, shutdown, image, dir} = await appImageFixture(t);
+    await handlers.updateInstall();
+    assert.equal(await readFile(image, 'utf8'), 'update');
+    assert.ok((await stat(image)).mode & 0o100);
+    assert.equal((await readdir(dir)).length, 2);
+    assert.deepEqual(relaunch.mock.calls[0]?.arguments, [
+      {execPath: image, args: []},
+    ]);
+
+    assert.equal(shutdown.mock.callCount(), 1);
+    assert.equal(quit.mock.callCount(), 1);
+    assert.equal(fakeUpdater.quitCalls, 0);
+  },
+);
+
+test(
+  'AppImage in a read-only directory stays intact and the app stays open',
+  {skip: process.getuid?.() === 0 || process.platform === 'win32'},
+  async t => {
+    const {handlers, shutdown, image, dir} = await appImageFixture(t);
+    await chmod(dir, 0o555);
+
+    try {
+      await handlers.updateInstall();
+      assert.equal((await handlers.updateState()).status, 'error');
+      assert.equal(await readFile(image, 'utf8'), 'original');
+      assert.equal(shutdown.mock.callCount(), 0);
+      assert.equal(relaunch.mock.callCount(), 0);
+      assert.equal(quit.mock.callCount(), 0);
+    } finally {
+      await chmod(dir, 0o755);
+    }
+  },
+);
+
+for (const failure of [
+  'missing image',
+  'checksum mismatch',
+  'relaunch failed',
+]) {
+  test(`AppImage ${failure} surfaces before shutdown and does not force quit`, async t => {
+    const {handlers, shutdown, image, downloadedFile, dir} =
+      await appImageFixture(t);
+
+    if (failure === 'missing image')
+      process.env.APPIMAGE = join(dir, 'missing');
+    if (failure === 'checksum mismatch')
+      await writeFile(downloadedFile, 'changed');
+    if (failure === 'relaunch failed')
+      relaunch.mock.mockImplementationOnce(() => {
+        throw new Error(failure);
+      });
+    await handlers.updateInstall();
+    const state = await handlers.updateState();
+    assert.equal(state.status, 'error');
+    assert.match(
+      state.error ?? '',
+      new RegExp(failure === 'missing image' ? 'ENOENT' : failure),
+    );
+
+    assert.equal(await readFile(image, 'utf8'), 'original');
+    assert.equal((await readdir(dir)).length, 2);
+    assert.equal(shutdown.mock.callCount(), 0);
+    assert.equal(quit.mock.callCount(), 0);
+    assert.equal(fakeUpdater.quitCalls, 0);
+  });
+}
 
 after(() => {
   if (originalFeed === undefined) delete process.env.LOOP_UPDATE_FEED;

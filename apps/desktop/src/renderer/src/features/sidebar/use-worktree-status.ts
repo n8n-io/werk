@@ -3,7 +3,7 @@ import type {
   Placement,
   ThreadSummary,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {shareStructure} from '@/app/share-structure';

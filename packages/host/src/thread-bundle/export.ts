@@ -3,16 +3,16 @@ import {readFile} from 'node:fs/promises';
 import {join, relative, sep} from 'node:path';
 import {gunzipSync} from 'node:zlib';
 
-import type {Catalog} from '@n8n-loop/core';
-import type {McpView, MemoryEntry, MemoryStore} from '@n8n-loop/protocol';
+import type {Catalog} from '@n8n-werk/core';
+import type {McpView, MemoryEntry, MemoryStore} from '@n8n-werk/protocol';
 import {
   BUNDLE_FORMAT,
   type BundleApp,
   BundleManifest,
   type BundleRepo,
   type ThreadExportSummary,
-} from '@n8n-loop/protocol/host-api/thread-bundle';
-import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/thread-bundle';
+import type {ThreadContext} from '@n8n-werk/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {readJsonFile} from '../stores/json-file';

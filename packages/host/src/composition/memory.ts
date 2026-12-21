@@ -1,10 +1,11 @@
-import {scanSkills, type SkillRoot} from '@n8n-loop/core';
+import {scanSkills, type SkillRoot} from '@n8n-werk/core';
 import {
   type MemoryEntry,
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import type {AppContext} from '../app-context';
 import type {Storage} from '../data/storage';
@@ -17,6 +18,7 @@ import {Dreamer} from '../memory/dreaming';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {importLegacyMemory} from '../memory/memory-import';
 import {goneFromCode, readMemorySource} from '../memory/memory-source';
+import {buildMemorySnapshot} from '../memory/memory-stats';
 import {moveRepoMemoryToProjects} from '../memory/repo-memory-migration';
 import {SkillWatch} from '../memory/skill-watch';
 import {JsonMemoryStore} from '../stores/memory-store';
@@ -42,6 +44,8 @@ export interface MemoryDeps {
   extraSkillRoots?(): Promise<readonly SkillRoot[]>;
   /** The project's learned skills; none while its memory is off. */
   learnedFor(projectId: string): ReturnType<AppContext['learnedFor']>;
+  /** Optional telemetry client for metadata-only memory metrics. */
+  telemetry?: TelemetryClient;
 }
 
 /** Long-term memory store implemented by either `PgMemoryStore` (Postgres) or `JsonMemoryStore` (files/memory). */
@@ -116,6 +120,16 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
         return undefined;
       }
     },
+    onAdmitted: event => {
+      // Explicit agent memory tool calls are already tracked in composition/tools.ts.
+      if (event.source === 'agent') return;
+      deps.telemetry?.track('memory_updated', {
+        action: event.action,
+        source: event.source === 'observer' ? 'observer' : 'watch',
+        scope_kind: event.scopeKind,
+        auto_saved: event.autoSaved,
+      });
+    },
   });
 
   // Dreamer is invoked only on demand via `dreamer.tidy()` (the Memory → Tidy Up button);
@@ -155,6 +169,8 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
             undefined,
             undefined,
             await deps.extraSkillRoots?.(),
+            undefined,
+            settings.featureFlag('mods') ? undefined : ['mod-author'],
           )
         ).values(),
       ].map(s => ({name: s.name, description: s.description}));
@@ -182,6 +198,14 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
         return undefined;
       }
     },
+    onRunComplete: report => {
+      if (report.applied > 0 || report.proposed > 0) {
+        deps.telemetry?.track('memory_updated', {
+          action: 'dream',
+          source: 'dream',
+        });
+      }
+    },
   });
 
   // Memory an older copy kept by repository moves to its project, after anything taken in from a legacy folder.
@@ -197,7 +221,15 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     })
     .catch(error =>
       console.warn('[memory] could not move repository memory:', error),
-    );
+    )
+    .finally(() => {
+      if (!deps.telemetry || env.ephemeral || env.reviewProfile) return;
+      void buildMemorySnapshot(memory)
+        .then(snapshot => {
+          deps.telemetry?.track('memory_snapshot', snapshot);
+        })
+        .catch(() => undefined);
+    });
 
   return {
     memory,

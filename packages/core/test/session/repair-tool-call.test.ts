@@ -5,8 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {
   InvalidToolInputError,
   NoSuchToolError,
@@ -171,7 +171,7 @@ test('repairToolCall preserves model-facing (harness-renamed) tool names and fix
 });
 
 test('Session repairs malformed JSON tool calls deterministically, including harness-renamed tools', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-repair-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-repair-'));
   writeFileSync(path.join(dir, 'hello.txt'), 'hello from disk\n');
 
   const events: CoreEvent[] = [];
@@ -217,7 +217,7 @@ test('Session repairs malformed JSON tool calls deterministically, including har
 });
 
 test('Session bounds consecutive SDK-rejected invalid steps and emits balanced tool.finished events', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-invalid-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-invalid-'));
   const events: CoreEvent[] = [];
   let modelCalls = 0;
 
@@ -260,7 +260,7 @@ test('Session bounds consecutive SDK-rejected invalid steps and emits balanced t
 });
 
 test('Session drains user steers on invalid-step recovery and resets the invalid-step streak', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-invalid-steer-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-invalid-steer-'));
   const events: CoreEvent[] = [];
   let modelCalls = 0;
 
@@ -269,7 +269,7 @@ test('Session drains user steers on invalid-step recovery and resets the invalid
       doStream: async () => {
         modelCalls++;
 
-        // Steer arrives during the 3rd invalid step — should drain and reset the counter.
+        // Steer arrives during the 3rd invalid step - should drain and reset the counter.
         if (modelCalls === 3) {
           session.steer('Stop calling tools and just reply');
         }
@@ -382,7 +382,7 @@ test('createRepairToolCall rewrites direct calls to deferred catalog tools into 
 });
 
 test('Session transparently routes a direct show_page call to call_tool when deferred in display', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-deferred-repair-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-deferred-repair-'));
   const events: CoreEvent[] = [];
   const calls: Array<{title: string; html: string}> = [];
 

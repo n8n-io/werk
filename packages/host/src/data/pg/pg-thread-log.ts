@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {
   packHistory,
@@ -24,6 +24,7 @@ import {
 } from './pg-helpers';
 import {
   buildOrTsQuery,
+  computeMessageOccurredAt,
   computeMessageTurnNumbers,
   extractMessageSearchText,
   type ThreadSearchHit,
@@ -203,6 +204,297 @@ export class PgThreadLog implements ThreadLog {
     return JSON.parse(events) as CoreEvent[];
   }
 
+  async readEventTail(
+    id: string,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    omittedFinishedTurns: number;
+    hasJournal: boolean;
+    version: number;
+    size: number;
+  }> {
+    const m = await this.meta(id);
+    const {version, size} = m;
+
+    if (version === 0) {
+      const hasJournal = this.emptyJournals.has(id)
+        ? false
+        : (await this.journal(id)).length > 0;
+
+      return {
+        events: [],
+        total: 0,
+        omittedFinishedTurns: 0,
+        hasJournal,
+        version: 0,
+        size: 0,
+      };
+    }
+
+    const cached = this.cachedText(id, version);
+
+    if (cached?.events !== undefined) {
+      const all = JSON.parse(cached.events) as CoreEvent[];
+      let start = Math.max(0, all.length - limit);
+
+      while (start > 0 && all[start]!.type !== 'turn.started') {
+        start--;
+      }
+
+      let omittedFinishedTurns = 0;
+
+      for (let i = 0; i < start; i++) {
+        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+      }
+
+      const hasJournal = this.emptyJournals.has(id)
+        ? false
+        : (await this.journal(id)).length > 0;
+
+      return {
+        events: start > 0 ? all.slice(start) : all,
+        total: all.length,
+        omittedFinishedTurns,
+        hasJournal,
+        version,
+        size,
+      };
+    }
+
+    const runTail = async (q: Sql) => {
+      const [tailRows, journalRows] = await Promise.all([
+        q.query<{body: string; total: number; first_idx: number | null}>(
+          `select
+             '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
+             coalesce(max(idx) + 1, 0)::int as total,
+             min(idx)::int as first_idx
+           from (
+             select idx, body
+             from thread_events
+             where account_id = $1 and thread_id = $2
+             order by idx desc
+             limit $3
+           ) sub`,
+          [this.accountId, id, limit],
+        ),
+        !this.sharedWriter && this.emptyJournals.has(id)
+          ? Promise.resolve([{has_journal: false}])
+          : q.query<{has_journal: boolean}>(
+              `select exists (
+                 select 1 from thread_journal
+                 where account_id = $1 and thread_id = $2
+               ) as has_journal`,
+              [this.accountId, id],
+            ),
+      ]);
+
+      const row = tailRows[0];
+      const hasJournal = journalRows[0]?.has_journal ?? false;
+      if (!hasJournal && !this.sharedWriter) this.emptyJournals.add(id);
+      let events = JSON.parse(row?.body ?? '[]') as CoreEvent[];
+      let firstIdx = row?.first_idx ?? 0;
+
+      // Never cut a turn in half: if the window starts mid-turn, extend backward to its turn.started.
+      if (
+        firstIdx > 0 &&
+        events.length > 0 &&
+        events[0]!.type !== 'turn.started'
+      ) {
+        const turnRows = await q.query<{start_idx: number | null}>(
+          `select max(idx)::int as start_idx
+           from thread_events
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.started'`,
+          [this.accountId, id, firstIdx],
+        );
+
+        const alignedIdx = turnRows[0]?.start_idx ?? 0;
+
+        if (alignedIdx < firstIdx) {
+          const prefixRows = await q.query<{body: string}>(
+            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
+            [this.accountId, id, alignedIdx, firstIdx],
+          );
+
+          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
+          if (prefix.length > 0) events = [...prefix, ...events];
+          firstIdx = alignedIdx;
+        }
+      }
+
+      let omittedFinishedTurns = 0;
+
+      if (firstIdx > 0) {
+        const omittedRows = await q.query<{omitted: number}>(
+          `select count(*)::int as omitted
+           from thread_events
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.finished'`,
+          [this.accountId, id, firstIdx],
+        );
+
+        omittedFinishedTurns = omittedRows[0]?.omitted ?? 0;
+      }
+
+      return {
+        events,
+        total: row?.total ?? 0,
+        omittedFinishedTurns,
+        hasJournal,
+        version,
+        size,
+      };
+    };
+
+    return this.sharedWriter
+      ? this.sql.transaction(tx => runTail(tx))
+      : runTail(this.sql);
+  }
+
+  async readEventsBefore(
+    id: string,
+    beforeSeq: number,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    hasMore: boolean;
+    omittedFinishedTurns: number;
+  }> {
+    const version = (await this.meta(id)).version;
+    if (version === 0)
+      return {events: [], total: 0, hasMore: false, omittedFinishedTurns: 0};
+    const cached = this.cachedText(id, version);
+
+    if (cached?.events !== undefined) {
+      const all = JSON.parse(cached.events) as CoreEvent[];
+      let end = all.length;
+
+      for (let i = all.length - 1; i >= 0; i--) {
+        if (all[i]!.seq < beforeSeq) {
+          end = i + 1;
+          break;
+        }
+
+        if (i === 0) end = 0;
+      }
+
+      let start = Math.max(0, end - limit);
+
+      while (start > 0 && all[start]!.type !== 'turn.started') {
+        start--;
+      }
+
+      let omittedFinishedTurns = 0;
+
+      for (let i = 0; i < start; i++) {
+        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+      }
+
+      return {
+        events: all.slice(start, end),
+        total: all.length,
+        hasMore: start > 0,
+        omittedFinishedTurns,
+      };
+    }
+
+    const runBefore = async (q: Sql) => {
+      const [totalRows, pageRows] = await Promise.all([
+        q.query<{total: number}>(
+          `select coalesce((
+             select idx + 1 from thread_events
+             where account_id = $1 and thread_id = $2
+             order by idx desc
+             limit 1
+           ), 0)::int as total`,
+          [this.accountId, id],
+        ),
+        q.query<{body: string; first_idx: number | null; row_count: number}>(
+          `select
+             '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
+             min(idx)::int as first_idx,
+             count(*)::int as row_count
+           from (
+             select idx, body
+             from thread_events
+             where account_id = $1 and thread_id = $2
+               and ((seq is not null and seq < $3) or (seq is null and (body->>'seq')::int < $3))
+             order by idx desc
+             limit $4
+           ) sub`,
+          [this.accountId, id, beforeSeq, limit + 1],
+        ),
+      ]);
+
+      const parsed = JSON.parse(pageRows[0]?.body ?? '[]') as CoreEvent[];
+      let hasMore = parsed.length > limit;
+      let events = hasMore ? parsed.slice(parsed.length - limit) : parsed;
+      const rawFirstIdx = pageRows[0]?.first_idx ?? 0;
+      let firstIdx = hasMore ? rawFirstIdx + 1 : rawFirstIdx;
+
+      // Never cut a turn in half: if the page starts mid-turn, extend backward to its turn.started.
+      if (
+        firstIdx > 0 &&
+        events.length > 0 &&
+        events[0]!.type !== 'turn.started'
+      ) {
+        const turnRows = await q.query<{start_idx: number | null}>(
+          `select max(idx)::int as start_idx
+           from thread_events
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.started'`,
+          [this.accountId, id, firstIdx],
+        );
+
+        const alignedIdx = turnRows[0]?.start_idx ?? 0;
+
+        if (alignedIdx < firstIdx) {
+          const prefixRows = await q.query<{body: string}>(
+            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
+            [this.accountId, id, alignedIdx, firstIdx],
+          );
+
+          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
+          if (prefix.length > 0) events = [...prefix, ...events];
+          firstIdx = alignedIdx;
+          hasMore = firstIdx > 0;
+        }
+      }
+
+      let omittedFinishedTurns = 0;
+
+      if (firstIdx > 0) {
+        const omittedRows = await q.query<{omitted: number}>(
+          `select count(*)::int as omitted
+           from thread_events
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.finished'`,
+          [this.accountId, id, firstIdx],
+        );
+
+        omittedFinishedTurns = omittedRows[0]?.omitted ?? 0;
+      }
+
+      return {
+        events,
+        total: totalRows[0]?.total ?? 0,
+        hasMore,
+        omittedFinishedTurns,
+      };
+    };
+
+    return this.sharedWriter
+      ? this.sql.transaction(tx => runBefore(tx))
+      : runBefore(this.sql);
+  }
+
   async readHistory(id: string): Promise<History> {
     const version = (await this.meta(id)).version;
     if (version === 0) return [];
@@ -325,6 +617,10 @@ export class PgThreadLog implements ThreadLog {
       msgPrefix === 0 ? data.history : data.history.slice(msgPrefix);
 
     const tailSearchTexts = tailHistory.map(extractMessageSearchText);
+    const allOccurredAt = computeMessageOccurredAt(data.history);
+    const tailOccurredAt =
+      msgPrefix === 0 ? allOccurredAt : allOccurredAt.slice(msgPrefix);
+
     const tailTurnNums: number[] = [];
     const tailUserCounts: number[] = [];
     let userCount =
@@ -485,6 +781,7 @@ export class PgThreadLog implements ThreadLog {
           tailMsgRows,
           tailSearchTexts,
           tailTurnNums,
+          tailOccurredAt,
           evtPrefix,
           tailEvtRows,
           compactedTail,
@@ -619,6 +916,12 @@ export class PgThreadLog implements ThreadLog {
           [this.accountId, id, patch.msgFrom],
         );
 
+        const fallbackOccurredAts = patch.messages.some(
+          m => m.occurredAt === undefined,
+        )
+          ? computeMessageOccurredAt(patch.messages.map(m => m.body) as History)
+          : undefined;
+
         for (let i = 0; i < msgRows.length; i += UNNEST_CHUNK) {
           const chunk = msgRows.slice(i, i + UNNEST_CHUNK);
           const idxs: number[] = [];
@@ -626,6 +929,7 @@ export class PgThreadLog implements ThreadLog {
           const bodies: string[] = [];
           const searches: string[] = [];
           const turns: (number | null)[] = [];
+          const occurredAts: (number | null)[] = [];
 
           for (let j = 0; j < chunk.length; j++) {
             const r = chunk[j]!;
@@ -635,12 +939,17 @@ export class PgThreadLog implements ThreadLog {
             bodies.push(r.json);
             searches.push(src.searchText ?? '');
             turns.push(src.turnNum ?? 1);
+            occurredAts.push(
+              src.occurredAt !== undefined
+                ? src.occurredAt
+                : (fallbackOccurredAts?.[i + j] ?? null),
+            );
           }
 
           await tx.query(
-            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num)
-             select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num
-             from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[]) as u(idx, hash, body, search_text, turn_num)`,
+            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+             select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num, u.occurred_at
+             from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bigint[]) as u(idx, hash, body, search_text, turn_num, occurred_at)`,
             [
               this.accountId,
               id,
@@ -649,6 +958,7 @@ export class PgThreadLog implements ThreadLog {
               pgTextArray(bodies),
               pgTextArray(searches),
               pgIntArray(turns),
+              pgIntArray(occurredAts),
             ],
           );
         }
@@ -834,6 +1144,7 @@ export class PgThreadLog implements ThreadLog {
     const prepared = entries.map(({id, data}) => {
       const searchTexts = data.history.map(extractMessageSearchText);
       const turnNums = computeMessageTurnNumbers(data.history);
+      const occurredAts = computeMessageOccurredAt(data.history);
       const messages = rowsOf(packHistory(data.history));
       const compacted = compactEvents(data.events);
       const events = rowsOf(compacted);
@@ -842,7 +1153,16 @@ export class PgThreadLog implements ThreadLog {
         0,
       );
 
-      return {id, messages, searchTexts, turnNums, events, compacted, size};
+      return {
+        id,
+        messages,
+        searchTexts,
+        turnNums,
+        occurredAts,
+        events,
+        compacted,
+        size,
+      };
     });
 
     for (const entry of prepared) this.dropText(entry.id);
@@ -870,6 +1190,7 @@ export class PgThreadLog implements ThreadLog {
         const msgBodies: string[] = [];
         const msgSearch: string[] = [];
         const msgTurns: number[] = [];
+        const msgOccurredAts: (number | null)[] = [];
 
         const evtTids: string[] = [];
         const evtIdxs: number[] = [];
@@ -886,6 +1207,7 @@ export class PgThreadLog implements ThreadLog {
             msgBodies.push(r.json);
             msgSearch.push(entry.searchTexts[i] ?? '');
             msgTurns.push(entry.turnNums[i] ?? 1);
+            msgOccurredAts.push(entry.occurredAts[i] ?? null);
           }
 
           for (let i = 0; i < entry.events.length; i++) {
@@ -903,9 +1225,9 @@ export class PgThreadLog implements ThreadLog {
         for (let i = 0; i < msgTids.length; i += UNNEST_CHUNK) {
           const end = i + UNNEST_CHUNK;
           await tx.query(
-            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num)
-             select $1, u.tid, u.idx, u.hash, u.body::json, u.search_text, u.turn_num
-             from unnest($2::text[], $3::int[], $4::text[], $5::text[], $6::text[], $7::int[]) as u(tid, idx, hash, body, search_text, turn_num)`,
+            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+             select $1, u.tid, u.idx, u.hash, u.body::json, u.search_text, u.turn_num, u.occurred_at
+             from unnest($2::text[], $3::int[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bigint[]) as u(tid, idx, hash, body, search_text, turn_num, occurred_at)`,
             [
               this.accountId,
               pgTextArray(msgTids.slice(i, end)),
@@ -914,6 +1236,7 @@ export class PgThreadLog implements ThreadLog {
               pgTextArray(msgBodies.slice(i, end)),
               pgTextArray(msgSearch.slice(i, end)),
               pgIntArray(msgTurns.slice(i, end)),
+              pgIntArray(msgOccurredAts.slice(i, end)),
             ],
           );
         }
@@ -999,6 +1322,7 @@ export class PgThreadLog implements ThreadLog {
     tailMessages: readonly Row[],
     tailSearchTexts: readonly string[],
     tailTurnNums: readonly number[],
+    tailOccurredAt: readonly (number | null)[],
     evtPrefix: number,
     tailEvents: readonly Row[],
     compactedTail: readonly CoreEvent[],
@@ -1015,6 +1339,7 @@ export class PgThreadLog implements ThreadLog {
       i => [
         tailSearchTexts[i - msgPrefix] ?? '',
         tailTurnNums[i - msgPrefix] ?? 1,
+        tailOccurredAt[i - msgPrefix] ?? null,
       ],
     );
 
@@ -1565,6 +1890,7 @@ export class PgThreadLog implements ThreadLog {
         const bodies: string[] = [];
         const searches: string[] = [];
         const turns: (number | null)[] = [];
+        const occurredAts: (number | null)[] = [];
 
         for (let j = 0; j < chunk.length; j++) {
           const r = chunk[j]!;
@@ -1575,12 +1901,13 @@ export class PgThreadLog implements ThreadLog {
           const ext = extra(idx);
           searches.push(typeof ext[0] === 'string' ? ext[0] : '');
           turns.push(typeof ext[1] === 'number' ? ext[1] : null);
+          occurredAts.push(typeof ext[2] === 'number' ? ext[2] : null);
         }
 
         await tx.query(
-          `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num)
-           select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num
-           from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[]) as u(idx, hash, body, search_text, turn_num)`,
+          `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+           select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num, u.occurred_at
+           from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[], $8::bigint[]) as u(idx, hash, body, search_text, turn_num, occurred_at)`,
           [
             this.accountId,
             id,
@@ -1589,6 +1916,7 @@ export class PgThreadLog implements ThreadLog {
             pgTextArray(bodies),
             pgTextArray(searches),
             pgIntArray(turns),
+            pgIntArray(occurredAts),
           ],
         );
       }

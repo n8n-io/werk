@@ -9,27 +9,23 @@
  *   node --experimental-strip-types packages/host/scripts/optimize-storage.ts [--data-dir <path>] [--limit <n>] [--dry-run]
  */
 
+import {existsSync} from 'node:fs';
 import {homedir, platform} from 'node:os';
 import {join} from 'node:path';
 
 import {optimizeStorage} from '../src/data/optimize-storage.ts';
 
 function defaultDataDir(): string {
-  if (platform() === 'darwin') {
-    return join(homedir(), 'Library', 'Application Support', 'n8n Loop');
-  }
+  const base =
+    platform() === 'darwin'
+      ? join(homedir(), 'Library', 'Application Support')
+      : platform() === 'win32'
+        ? (process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'))
+        : (process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'));
 
-  if (platform() === 'win32') {
-    return join(
-      process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'),
-      'n8n Loop',
-    );
-  }
+  const werk = join(base, 'n8n Werk');
 
-  return join(
-    process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'),
-    'n8n Loop',
-  );
+  return existsSync(werk) ? werk : join(base, 'n8n Loop');
 }
 
 function formatBytes(n: number): string {

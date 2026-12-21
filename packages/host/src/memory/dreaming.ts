@@ -3,14 +3,14 @@ import {
   type LearnedSkills,
   type MemoryModel,
   skillPass,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   type MemoryEntry,
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
-} from '@n8n-loop/protocol';
-import type {StepUsage} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
+import type {StepUsage} from '@n8n-werk/protocol';
 
 import {documentStorage} from '../data/file-documents';
 import {JsonDoc} from '../data/json-doc';
@@ -92,6 +92,8 @@ export interface DreamerDeps {
       }
     | undefined
   >;
+  /** Called after a dreaming/tidy pass completes with metadata-only counts. */
+  onRunComplete?(report: DreamReport): void;
 }
 
 /** What a run changed. */
@@ -264,11 +266,16 @@ export class Dreamer {
       });
     }
 
-    if (proposed || applied || checked)
+    const report = {proposed, applied, checked};
+
+    if (proposed || applied || checked) {
       console.info(
         `[memory] dreaming checked ${checked} entries, made ${applied} changes, proposed ${proposed}`,
       );
 
-    return {proposed, applied, checked};
+      this.deps.onRunComplete?.(report);
+    }
+
+    return report;
   }
 }

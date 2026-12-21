@@ -1,10 +1,10 @@
-import type {SkillsView} from '@n8n-loop/protocol';
+import type {SkillsView} from '@n8n-werk/protocol';
 import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-const SKILLS_CHANGED_EVENT = 'n8n-loop:skills-changed';
+const SKILLS_CHANGED_EVENT = 'n8n-werk:skills-changed';
 
 /** Notify mounted useSkills hooks (e.g. composer picker) that skill sources changed. */
 export function notifySkillsChanged(): void {

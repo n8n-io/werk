@@ -1,6 +1,6 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
 
-import type {McpSignInClient} from '@n8n-loop/protocol';
+import type {McpSignInClient} from '@n8n-werk/protocol';
 
 interface McpOAuthClientSecret {
   client_id: string;
@@ -154,7 +154,7 @@ class BodyTooLargeError extends Error {
 }
 
 /**
- * Stateless OAuth token-exchange proxy for n8n Loop's built-in MCP providers (Google, Slack, GitHub).
+ * Stateless OAuth token-exchange proxy for n8n Werk's built-in MCP providers (Google, Slack, GitHub).
  * Attaches `client_secret` from server-side Secret Manager so the desktop binary never ships secrets.
  */
 export function createMcpOAuthProxy(opts: McpOAuthProxyOptions): McpOAuthProxy {

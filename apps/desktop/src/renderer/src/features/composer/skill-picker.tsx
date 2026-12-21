@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {SkillInfo} from '@n8n-werk/protocol';
 import {SparklesIcon} from 'lucide-react';
 import {useEffect, useRef} from 'react';
 

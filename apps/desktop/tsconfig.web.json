@@ -1,5 +1,5 @@
 {
-  "extends": "@n8n-loop/config/tsconfig.react.json",
+  "extends": "@n8n-werk/config/tsconfig.react.json",
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {

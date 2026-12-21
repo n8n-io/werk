@@ -1,5 +1,5 @@
-import type {MessageWhileRunning, SkillInfo} from '@n8n-loop/protocol';
-import {fileView} from '@n8n-loop/protocol/host-api/preview';
+import type {MessageWhileRunning, SkillInfo} from '@n8n-werk/protocol';
+import {fileView} from '@n8n-werk/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {
   useCallback,
@@ -28,6 +28,7 @@ import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {sendKeyLabel, useSendKey} from '@/lib/send-key';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
@@ -322,10 +323,7 @@ export function Composer({
   const sendKey = useSendKey();
   const modSubmit = sendKey === 'mod-enter';
   const submitShortcut = sendKeyLabel(sendKey);
-  const focusShortcut =
-    typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
-      ? '⇧⌘X'
-      : 'Ctrl+Shift+X';
+  const focusShortcut = shortcutHint('focus-composer');
 
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const focused = !disabled && focusKey === draftKey;
@@ -350,12 +348,7 @@ export function Composer({
       if (e.key === 'Escape' && focused) {
         e.preventDefault();
         setFocused(false);
-      } else if (
-        (e.metaKey || e.ctrlKey) &&
-        e.shiftKey &&
-        !e.altKey &&
-        e.key.toLowerCase() === 'x'
-      ) {
+      } else if (isShortcut('focus-composer', e)) {
         const target = e.target as HTMLElement | null;
         if (!focused && target?.closest?.('.xterm, [role="dialog"]')) return;
         e.preventDefault();

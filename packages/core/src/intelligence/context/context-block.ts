@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import type {ApprovalPolicy} from '@n8n-loop/protocol';
+import type {ApprovalPolicy} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {describeJobs, type Job} from '../../execution/jobs.ts';
@@ -325,7 +325,7 @@ function bulletKey(line: string): string | undefined {
   return match?.[1]?.trim() || undefined;
 }
 
-/** Notes from Rokura, in the block the system prompt says to heed without mentioning. */
+/** Notes from n8n Werk, in the block the system prompt says to heed without mentioning. */
 export function renderNotes(notes: readonly string[]): string {
   return `<system_reminder>\n${notes.join('\n\n')}\n</system_reminder>`;
 }

@@ -7,7 +7,7 @@ import type {
   SkillInfo,
   SkillScope,
   SkillsView,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 /** The folder, inside a project folder or the home folder, holding one folder per skill. */
 const SKILL_FOLDER = path.join('.agents', 'skills');
@@ -22,9 +22,9 @@ export interface SkillRoot {
 }
 
 /** What the app's own skills folder is called where the user sees it. */
-const APP_SKILLS_LABEL = 'n8n Loop';
+const APP_SKILLS_LABEL = 'n8n Werk';
 /** What the folder of the project's learned skills is called where the user sees it. */
-const LEARNED_SKILLS_LABEL = 'Learned by n8n Loop';
+const LEARNED_SKILLS_LABEL = 'Learned by n8n Werk';
 
 /**
  * Where to look for skills: the ones shipped with the app (`appDir`, when it has any), the home folder's, the ones the

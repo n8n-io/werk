@@ -1,15 +1,22 @@
 import {
   BIFROST_PROVIDER_ID,
+  claudeCliAuthSchema,
+  claudeCliRefresh,
+  configFromCatalog,
   discoverBifrostModels,
+  discoverChatGptSubscriptionModels,
+  discoverClaudeSubscriptionModels,
   listProviders,
+  type ModelConfig,
   minimalReasoning,
   resolveModel,
   testModelConnection,
-} from '@n8n-loop/core';
-import type {SettingsRequest} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {SettingsRequest} from '@n8n-werk/protocol';
 
 import type {AppContext} from './app-context';
 import {propagateBotPolicy} from './composition/bots';
+import {chatgptSubscriptionProbeModels} from './stores/settings-store';
 import {modelOwnSettings} from './threads/thread-defaults';
 
 /** What changing settings touches: the stores, the live threads that pick changes up, and the views pushed out. */
@@ -109,6 +116,7 @@ export function applySettings(
 
       ctx.telemetry?.track('provider_connected', {
         provider: req.credential.providerId,
+        billing: 'api',
         source,
       });
 
@@ -265,6 +273,177 @@ export function startCredentialCheck(
   }
 
   settings.setCredentialCheck(id, 'checking');
+
+  if (probe.keys.subscription?.kind === 'claude-cli') {
+    const stored = claudeCliAuthSchema.safeParse(
+      settings.subscriptionSecret(id),
+    ).data;
+
+    void (async () => {
+      let fingerprint = probe.fingerprint;
+      let discoveredModels:
+        | Awaited<ReturnType<typeof discoverClaudeSubscriptionModels>>
+        | undefined;
+
+      try {
+        if (stored) {
+          const refreshed = await claudeCliRefresh(stored);
+          const nextFingerprint = settings.refreshSubscriptionMetadata(
+            id,
+            {
+              accountEmail: refreshed.email,
+              accountPlan: refreshed.plan,
+              secretJson: JSON.stringify(refreshed),
+            },
+            fingerprint,
+          );
+
+          if (!nextFingerprint) {
+            settings.setCredentialCheck(id, {ok: false, fingerprint});
+            startCredentialCheck(ctx, id);
+            ctx.broadcastSettings();
+
+            return;
+          }
+
+          fingerprint = nextFingerprint;
+
+          discoveredModels = await discoverClaudeSubscriptionModels(
+            refreshed.configDir,
+            ctx.catalog,
+          );
+        }
+
+        const probeConfig =
+          discoveredModels &&
+          discoveredModels.length > 0 &&
+          !discoveredModels.some(m => m.id === probe.config.modelId)
+            ? (configFromCatalog(
+                ctx.catalog,
+                probe.config.providerId,
+                discoveredModels[0]!.id,
+              ) ?? probe.config)
+            : probe.config;
+
+        await testModelConnection(
+          resolveModel(
+            minimalReasoning({...probeConfig, baseURL: probe.config.baseURL}),
+            probe.keys,
+            {},
+          ),
+        );
+
+        settings.setCredentialCheck(id, {
+          ok: true,
+          fingerprint,
+          ...(discoveredModels ? {models: discoveredModels} : {}),
+        });
+      } catch (err: unknown) {
+        settings.setCredentialCheck(id, {
+          ok: false,
+          message: err instanceof Error ? err.message : 'The check failed.',
+          fingerprint,
+        });
+      }
+
+      ctx.broadcastSettings();
+    })();
+
+    return;
+  }
+
+  if (probe.keys.subscription?.kind === 'chatgpt-oauth') {
+    const subscription = probe.keys.subscription;
+
+    void (async () => {
+      try {
+        const discoveredModels = await discoverChatGptSubscriptionModels(
+          subscription.getAccessToken,
+          ctx.catalog,
+        );
+
+        const candidates = [
+          ...(discoveredModels?.length
+            ? discoveredModels
+                .map(model =>
+                  configFromCatalog(
+                    ctx.catalog,
+                    probe.config.providerId,
+                    model.id,
+                  ),
+                )
+                .filter((m): m is ModelConfig => Boolean(m))
+                .slice(0, 4)
+            : []),
+          probe.config,
+          ...chatgptSubscriptionProbeModels(ctx.catalog)
+            .filter(modelId => modelId !== probe.config.modelId)
+            .map(modelId =>
+              configFromCatalog(ctx.catalog, probe.config.providerId, modelId),
+            )
+            .filter((m): m is ModelConfig => Boolean(m)),
+        ];
+
+        const seen = new Set<string>();
+        const uniqueCandidates = candidates.filter(c => {
+          if (seen.has(c.modelId)) return false;
+          seen.add(c.modelId);
+
+          return true;
+        });
+
+        let lastError: unknown;
+
+        for (const candidate of uniqueCandidates) {
+          try {
+            await testModelConnection(
+              resolveModel(
+                minimalReasoning({
+                  ...candidate,
+                  baseURL: probe.config.baseURL,
+                }),
+                probe.keys,
+                {},
+              ),
+            );
+
+            settings.setCredentialCheck(id, {
+              ok: true,
+              fingerprint: probe.fingerprint,
+              ...(discoveredModels ? {models: discoveredModels} : {}),
+            });
+
+            ctx.broadcastSettings();
+
+            return;
+          } catch (err: unknown) {
+            lastError = err;
+            const message = err instanceof Error ? err.message : '';
+
+            if (
+              !/not supported|isn't available on your subscription plan/i.test(
+                message,
+              )
+            ) {
+              throw err;
+            }
+          }
+        }
+
+        throw lastError;
+      } catch (err: unknown) {
+        settings.setCredentialCheck(id, {
+          ok: false,
+          message: err instanceof Error ? err.message : 'The check failed.',
+          fingerprint: probe.fingerprint,
+        });
+      }
+
+      ctx.broadcastSettings();
+    })();
+
+    return;
+  }
 
   void testModelConnection(
     resolveModel(minimalReasoning(probe.config), probe.keys, {}),

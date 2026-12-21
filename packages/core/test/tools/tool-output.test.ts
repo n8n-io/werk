@@ -1,19 +1,28 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import {Session} from '../../src/control/loop/session.ts';
 import {REVIEW_PROFILE} from '../../src/control/review-profile.ts';
+import {Jobs} from '../../src/execution/jobs.ts';
 import {
   INLINE_CHARS,
+  isLexicalToolOutput,
   isToolOutput,
+  LEGACY_TOOL_OUTPUT_DIR,
   PREVIEW_CHARS,
   spillLargeOutput,
 } from '../../src/execution/tool-output.ts';
@@ -43,7 +52,7 @@ test('PREVIEW_CHARS is 36_000 and large spills preserve ~36k chars in both start
 });
 
 test("a command's long output is saved whole, beyond what the sandbox keeps, and the model sees its start and end", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-ws-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-ws-'));
   const sandbox = new LocalSandbox({
     root: dir,
     isolation: 'none',
@@ -101,6 +110,72 @@ test("a command's long output is saved whole, beyond what the sandbox keeps, and
   }
 });
 
+test('Bubblewrap exposes only its own spills and background job logs, never the shared folder', async t => {
+  const {dir} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const sandbox = new LocalSandbox({root: dir, isolation: 'bubblewrap'});
+  const other = new LocalSandbox({root: dir, isolation: 'bubblewrap'});
+  const files = sandbox.toolOutputFiles;
+  assert.ok(files);
+  const text = 'a'.repeat(INLINE_CHARS + 1);
+  const output = await spillLargeOutput(text, {toolOutputFiles: files});
+  const file = /saved at (.+?): page/.exec(output)?.[1];
+  assert.ok(file);
+  t.after(() => rmSync(file, {force: true}));
+  assert.ok(await isToolOutput(file, files));
+  assert.equal(await isToolOutput(file, other.toolOutputFiles), false);
+
+  t.mock.method(sandbox, 'exec', async () => ({
+    exitCode: 0,
+    output: '',
+    timedOut: false,
+    truncated: false,
+  }));
+
+  const job = new Jobs().start(sandbox, {callId: 'job', command: 'true'});
+  t.after(() => rmSync(job.logFile, {force: true}));
+  job.detach();
+  await job.done;
+  assert.deepEqual([...files], [file, job.logFile]);
+  assert.deepEqual(other.toolOutputFiles, new Set());
+  assert.ok(await isToolOutput(job.logFile, files));
+  assert.equal(await isToolOutput(job.logFile, other.toolOutputFiles), false);
+
+  const rebuilt = new LocalSandbox({
+    root: dir,
+    isolation: 'bubblewrap',
+    toolOutputFiles: files,
+  });
+
+  assert.ok(await isToolOutput(file, rebuilt.toolOutputFiles));
+  assert.equal(await rebuilt.readAbsolute(file), text);
+  assert.ok(await isToolOutput(job.logFile, rebuilt.toolOutputFiles));
+
+  const granted = t.mock.method(other, 'allowFolder');
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [
+        callsStep(['read_file', {path: job.logFile}, 'read']),
+        textStep('done'),
+      ],
+    }),
+    sandbox: other,
+    onEvent: e => events.push(e),
+    policy: 'yolo',
+    watchWorkspace: false,
+  });
+
+  await session.run('read the log');
+  assert.ok(
+    events.some(
+      e => e.type === 'tool.finished' && e.callId === 'read' && !e.ok,
+    ),
+  );
+
+  assert.equal(granted.mock.callCount(), 0);
+});
+
 test('parallel sessions use shared output limits and separate files for the same call id', async t => {
   const {sandbox, dir} = tempSandbox();
   t.after(() => rmSync(dir, {recursive: true, force: true}));
@@ -123,8 +198,11 @@ test('parallel sessions use shared output limits and separate files for the same
       policy: 'read-only',
       reviewProfile: REVIEW_PROFILE,
       onEvent(e) {
-        if (e.type === 'tool.finished' && e.output)
+        if (e.type === 'tool.finished' && e.output) {
           results.set(e.callId, e.output);
+          if (e.exitCode !== undefined)
+            results.set(`exit:${e.callId}`, String(e.exitCode));
+        }
       },
     });
 
@@ -148,6 +226,9 @@ test('parallel sessions use shared output limits and separate files for the same
   assert.ok(shell.get('inline')?.includes(lines.slice(0, 130).join('\n')));
   assert.ok(search.get('inline')?.endsWith(`sample:130:${lines[129]}`));
 
+  assert.equal(shell.get('exit:inline'), '0');
+  assert.equal(shell.get('exit:large'), '1');
+  assert.equal(search.has('exit:large'), false);
   const cmd = shell.get('large') ?? '';
   const hits = search.get('large') ?? '';
 
@@ -204,6 +285,7 @@ test('reviewProfile caps default read_file lines and search matches when script 
     results.get('read') ?? '',
     /1 more lines; continue with offset=201/,
   );
+
   assert.match(results.get('search') ?? '', /Clamped context from 25 to 20/);
   assert.match(
     results.get('search') ?? '',
@@ -240,7 +322,7 @@ test('a large output is saved pretty-printed, and the model gets its start and w
 
   // read_file pages through it even though it's outside the workspace; other outside files stay off limits.
   const sandbox = new LocalSandbox({
-    root: mkdtempSync(path.join(tmpdir(), 'rokura-ws-')),
+    root: mkdtempSync(path.join(tmpdir(), 'loop-ws-')),
     isolation: 'none',
   });
 
@@ -259,7 +341,7 @@ test('a large output is saved pretty-printed, and the model gets its start and w
   assert.match(read.output, /^3\|\s+"id": 0,/);
 
   const other = path.join(
-    mkdtempSync(path.join(tmpdir(), 'rokura-other-')),
+    mkdtempSync(path.join(tmpdir(), 'loop-other-')),
     'secret.txt',
   );
 
@@ -327,4 +409,21 @@ test('maxChars overrides the inline spilling threshold', async () => {
   assert.ok(file);
   assert.equal(readFileSync(file, 'utf8'), text);
   rmSync(file, {force: true});
+});
+
+test('isToolOutput and isLexicalToolOutput recognize legacy n8n-loop-tool-output files', async () => {
+  mkdirSync(LEGACY_TOOL_OUTPUT_DIR, {recursive: true});
+  const legacyFile = path.join(
+    LEGACY_TOOL_OUTPUT_DIR,
+    `legacy-compat-${Date.now()}.txt`,
+  );
+
+  writeFileSync(legacyFile, 'hello');
+
+  try {
+    assert.equal(isLexicalToolOutput(legacyFile), true);
+    assert.equal(await isToolOutput(legacyFile), true);
+  } finally {
+    rmSync(legacyFile, {force: true});
+  }
 });

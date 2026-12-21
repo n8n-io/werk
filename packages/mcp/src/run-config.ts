@@ -1,7 +1,7 @@
 import {readFile, stat} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
 
-import {type McpServerConfig, McpServerName} from '@n8n-loop/protocol';
+import {type McpServerConfig, McpServerName} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 export interface RunServer {
@@ -16,7 +16,7 @@ export interface RunServer {
 }
 
 const safeKey = (key: string) => !(key in Object.prototype);
-const ref = /^\$\{LOOP_MCP_[A-Z][A-Z0-9_]*\}$/;
+const ref = /^\$\{(?:WERK|LOOP)_MCP_[A-Z][A-Z0-9_]*\}$/;
 const reference = z.string().regex(ref);
 const header = z
   .string()

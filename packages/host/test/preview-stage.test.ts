@@ -7,7 +7,7 @@ import {test} from 'node:test';
 import {previewHandler, PreviewStage, stagedDir} from '../src/index.ts';
 
 function setup() {
-  const data = mkdtempSync(join(tmpdir(), 'rokura-stage-'));
+  const data = mkdtempSync(join(tmpdir(), 'loop-stage-'));
   const stage = new PreviewStage(stagedDir(data));
   // Served by a handler that shares nothing with the stage but the folder, as Electron's main will once the host runs
   // in a process of its own.

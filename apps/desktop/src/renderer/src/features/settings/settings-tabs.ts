@@ -1,5 +1,6 @@
 import {
   AccessibilityIcon,
+  BlocksIcon,
   CloudIcon,
   DownloadIcon,
   FlaskConicalIcon,
@@ -26,7 +27,7 @@ export const SETTINGS_TABS = [
     id: 'editor',
     label: 'Editor',
     icon: MonitorIcon,
-    blurb: 'Set how n8n Loop looks and reads on this device.',
+    blurb: 'Set how n8n Werk looks and reads on this device.',
     keywords:
       'appearance theme dark mode light workspace names rail sidebar overview composer send enter cmd shortcut transcript web links browser privacy telemetry analytics crash reports',
   },
@@ -35,7 +36,7 @@ export const SETTINGS_TABS = [
     label: 'Accessibility',
     icon: AccessibilityIcon,
     blurb:
-      'Choose how Loop shows activity and supports screen readers on this device.',
+      'Choose how n8n Werk shows activity and supports screen readers on this device.',
     keywords:
       'a11y reduced reduce motion animation animations flashing spinner thinking working status words plain off transcript contrast visibility screen reader voiceover terminal announcements progress',
   },
@@ -51,8 +52,7 @@ export const SETTINGS_TABS = [
     id: 'shortcuts',
     label: 'Shortcuts',
     icon: KeyboardIcon,
-    blurb:
-      'Hover or click a highlighted key — or press a key on your keyboard — to see what it does.',
+    blurb: 'Press any key or click a keycap to filter shortcuts.',
     keywords:
       'keyboard shortcuts hotkeys keybindings keys cmd ctrl palette panel terminal tabs find composer',
   },
@@ -62,13 +62,13 @@ export const SETTINGS_TABS = [
     icon: SparkIcon,
     blurb: 'Manage your providers and model settings.',
     keywords:
-      'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama reasoning effort context window',
+      'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama reasoning effort context window voice mic microphone realtime speech',
   },
   {
     id: 'agent',
     label: 'Agent',
     icon: ShieldIcon,
-    blurb: 'Control how n8n Loop works on your behalf.',
+    blurb: 'Control how n8n Werk works on your behalf.',
     keywords:
       'approval approve ask first auto permissions sandbox seatbelt network access worktrees subagents bots teams hierarchy depth steps time limit archive retention',
   },
@@ -86,9 +86,18 @@ export const SETTINGS_TABS = [
     label: 'Skills',
     icon: SparklesIcon,
     blurb:
-      'Connect Git repositories or local folders to give n8n Loop reusable instructions and workflows.',
+      'Connect Git repositories or local folders to give n8n Werk reusable instructions and workflows.',
     keywords:
       'skills plugins marketplace git repo repository folder claude codex cursor instructions workflows',
+  },
+  {
+    id: 'mods',
+    label: 'Mods',
+    icon: BlocksIcon,
+    blurb: 'Add-ons you ask n8n Werk to build.',
+    keywords:
+      'mods plugins extensions add-ons hooks telegram notifications custom',
+    flag: 'mods' satisfies FeatureFlagId,
   },
   {
     id: 'cloud',

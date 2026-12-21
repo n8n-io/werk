@@ -1,7 +1,7 @@
 import type {
   FindEditorCommand,
   FindResult,
-} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/protocol/host-api/ipc';
 
 /**
  * Find in a code editor, driven by the app's find bar: Monaco's own find (its search over the whole file, highlights

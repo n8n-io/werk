@@ -1,4 +1,4 @@
-import type {ApprovalPolicy} from '@n8n-loop/protocol';
+import type {ApprovalPolicy} from '@n8n-werk/protocol';
 
 import {scanCommand, shellWords} from './shell-scan.ts';
 
@@ -119,7 +119,7 @@ export function decideExec(policy: ApprovalPolicy, command: string): Decision {
   const cmd = command.trim();
   if (policy === 'yolo') return 'allow';
   if (policy === 'read-only') return isSafe(cmd) ? 'allow' : 'deny';
-  if (DANGEROUS_COMMANDS.some(re => re.test(cmd))) return 'ask';
+  if (isDangerous(cmd)) return 'ask';
   if (policy === 'auto') return 'allow';
 
   return isSafe(cmd) ? 'allow' : 'ask';
@@ -157,7 +157,7 @@ export function decideOutsideSandbox(policy: ApprovalPolicy): Decision {
 
 /**
  * MCP tools can't be inspected, so only the server's own read-only hint lets them skip a question. That hint is the
- * server's claim, not something Rokura checked, so under the "read-only" policy it isn't enough on its own: those calls
+ * server's claim, not something n8n Werk checked, so under the "read-only" policy it isn't enough on its own: those calls
  * are asked about, and the rest refused. A read-only subagent asks only when its parent would, which for read-only
  * tools is only under a read-only parent.
  */
@@ -178,7 +178,7 @@ export function decideMcp(
 }
 
 /**
- * Changes to Rokura itself are always asked about, even under "auto" and "yolo" (the card is also where the user
+ * Changes to n8n Werk itself are always asked about, even under "auto" and "yolo" (the card is also where the user
  * enters keys and signs in): a server started with a command runs outside
  * the sandbox. They don't touch the workspace, so "read-only" asks too rather than refusing.
  */
@@ -230,8 +230,68 @@ export function chainParts(cmd: string): string[] {
   return scanCommand(cmd).parts;
 }
 
+// Git global options that take a separate value argument before the subcommand.
+const GIT_GLOBAL_VALUED = new Set([
+  '-C',
+  '-c',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--super-prefix',
+  '--config-env',
+]);
+
+function isDangerousWords([rawName, ...args]: string[]): boolean {
+  if (!rawName) return false;
+  const slash = rawName.lastIndexOf('/');
+  const name = slash >= 0 ? rawName.slice(slash + 1) : rawName;
+
+  if (name === 'sudo' || name === 'mkfs' || name.startsWith('mkfs.'))
+    return true;
+
+  if (name === 'rm') {
+    let recursive = false;
+    let force = false;
+
+    for (const a of args) {
+      if (a === '--') break;
+      if (a === '--recursive' || /^-[^-]*[rR]/.test(a)) recursive = true;
+      if (a === '--force' || /^-[^-]*f/.test(a)) force = true;
+    }
+
+    return recursive && force;
+  }
+
+  if (name === 'git') {
+    let i = 0;
+
+    while (i < args.length) {
+      const a = args[i] ?? '';
+      if (!a.startsWith('-')) break;
+      i += GIT_GLOBAL_VALUED.has(a) ? 2 : 1;
+    }
+
+    const sub = args[i];
+    const rest = args.slice(i + 1);
+    if (sub === 'push') return true;
+    if (sub === 'reset') return rest.some(a => a === '--hard');
+    if (sub === 'clean')
+      return rest.some(a => a === '--force' || /^-[^-]*f/.test(a));
+
+    return false;
+  }
+
+  if (name === 'chmod')
+    return args.some(a => a === '--recursive' || /^-[^-]*R/.test(a));
+
+  if (name === 'dd') return args.some(a => a.startsWith('if='));
+
+  return false;
+}
+
 export const isDangerous = (cmd: string): boolean =>
-  DANGEROUS_COMMANDS.some(re => re.test(cmd));
+  DANGEROUS_COMMANDS.some(re => re.test(cmd)) ||
+  chainParts(cmd).some(part => isDangerousWords(shellWords(part)));
 
 /** One command (no chain) only reads: it's on the safe list, without options that write or run something. */
 export function isSafeOne(cmd: string): boolean {
@@ -433,8 +493,7 @@ function sedScriptReads(s: string): boolean {
   };
 
   const toLineEnd = (also = '') => {
-    while (i < s.length && s[i] !== '\n' && !also.includes(s[i] ?? ''))
-      i += s[i] === '\\' ? 2 : 1;
+    while (i < s.length && s[i] !== '\n' && !also.includes(s[i] ?? '')) i++;
   };
 
   while (i < s.length) {
@@ -460,13 +519,18 @@ function sedScriptReads(s: string): boolean {
         if (s[i] === 'w' || s[i] === 'e') return false;
         i++;
       }
-    } else if ('aicrR#'.includes(c)) {
-      // Text, a file to read, or a comment: up to the end of the line.
+    } else if ('rR#'.includes(c)) {
+      // A file to read or a comment: always ends at the newline (a trailing \ never escapes it).
       i++;
       toLineEnd();
+    } else if ('aic'.includes(c)) {
+      // Text commands: a trailing \ can continue onto the next line differently across BSD/GNU sed, so treat it as unsafe.
+      i++;
+      toLineEnd();
+      if (s[i] === '\n' && s[i - 1] === '\\') return false;
     } else if ('btT:v'.includes(c)) {
       i++;
-      toLineEnd(';');
+      toLineEnd(';}');
     } else {
       // w, W and e write or run something; anything else is unknown.
       return false;

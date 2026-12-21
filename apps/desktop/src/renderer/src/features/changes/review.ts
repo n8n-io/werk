@@ -1,5 +1,5 @@
-import type {ReviewAsk} from '@n8n-loop/protocol/host-api/review';
-import type {ChangeStage} from '@n8n-loop/protocol/host-api/types';
+import type {ReviewAsk} from '@n8n-werk/protocol/host-api/review';
+import type {ChangeStage} from '@n8n-werk/protocol/host-api/types';
 
 import {formatReviewMessage} from '../../lib/review-message';
 

@@ -2,7 +2,7 @@ import {
   type FeedbackCategory,
   type FeedbackReceipt,
   MAX_FEEDBACK_CHARS,
-} from '@n8n-loop/protocol/host-api/feedback';
+} from '@n8n-werk/protocol/host-api/feedback';
 import {
   BugIcon,
   CheckCircle2Icon,

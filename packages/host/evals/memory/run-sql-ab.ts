@@ -4,7 +4,7 @@
  * Seeds the Core Experience Extreme corpus (4,617 threads, ~29.6k messages, ~9.23M tokens,
  * 80 topic-targeted flood distractors, 4-step reversal chains, 350-turn mega-thread, and
  * cross-ACL private/staff threads) into isolated embedded Postgres, then runs the real
- * `@n8n-loop/core` `Session` under two arms on the same cases:
+ * `@n8n-werk/core` `Session` under two arms on the same cases:
  *
  *   Arm A (`fixed`):  `memory(action: "search" | "open")` + `read_history(thread_id, turn)`
  *   Arm B (`sql`):    `query_memory` ONLY (no `memory`, no `read_history`)
@@ -13,28 +13,34 @@
  * (and optional LLM rubric judge).
  *
  * Usage:
- *   pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts
- *   pnpm --filter @n8n-loop/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts --arms sql,fixed --concurrency 4 --save /tmp/sql-ab.json
+ *   pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts
+ *   pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs evals/memory/run-sql-ab.ts --arms sql,fixed --concurrency 4 --save /tmp/sql-ab.json
  */
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 
 import {
   memoryTools,
+  mergeProviders,
   resolveModel,
+  scriptModeProvider,
   Session,
   type ThreadHistoryReader,
-} from '@n8n-loop/core';
-import type {ApprovalPolicy, CoreEvent, MemoryScope} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/core';
+import type {ApprovalPolicy, CoreEvent, MemoryScope} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {openStorage} from '../../src/data/pg/open-storage';
 import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
 import type {PgStorage} from '../../src/data/pg/pg-storage';
 import {plainCipher} from '../../src/key-cipher';
-import {memorySqlTool} from '../../src/memory/memory-sql-tool';
+import {
+  memoryScriptNamespace,
+  memorySqlTool,
+  SCRIPT_MEMORY_GUIDANCE,
+} from '../../src/memory/memory-sql-tool';
 import {searchThreads} from '../../src/memory/thread-search';
 import {SettingsStore} from '../../src/stores/settings-store';
 import type {WorkspaceStore} from '../../src/stores/workspace-store';
@@ -44,7 +50,7 @@ import {
   type SeedThread,
 } from './fixtures/core-experience';
 
-type Arm = 'fixed' | 'sql';
+type Arm = 'fixed' | 'sql' | 'script_sql';
 
 interface AgentEvalCase {
   id: string;
@@ -275,12 +281,14 @@ function parseFlag(argv: string[], name: string): string | undefined {
 
 function defaultAppDataDir(): string {
   const home = homedir();
+  const base =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Application Support')
+      : join(home, '.config');
 
-  if (process.platform === 'darwin') {
-    return join(home, 'Library', 'Application Support', 'n8n Loop');
-  }
+  const werk = join(base, 'n8n Werk');
 
-  return join(home, '.config', 'n8n Loop');
+  return existsSync(werk) ? werk : join(base, 'n8n Loop');
 }
 
 function makeFakeStore(threads: readonly SeedThread[]): WorkspaceStore {
@@ -365,7 +373,9 @@ async function main() {
   const armsArg = parseFlag(argv, '--arms') ?? 'fixed,sql';
   const arms = armsArg
     .split(',')
-    .filter((a): a is Arm => a === 'fixed' || a === 'sql');
+    .filter(
+      (a): a is Arm => a === 'fixed' || a === 'sql' || a === 'script_sql',
+    );
 
   const concurrency = Math.max(
     1,
@@ -621,6 +631,85 @@ async function main() {
             answer = turn.text.trim();
             inputTokens = turn.usage.inputTokens;
             outputTokens = turn.usage.outputTokens;
+          } else if (arm === 'script_sql') {
+            const historyReader: ThreadHistoryReader = {
+              loadFull: async id => {
+                const vis = aclByThreadId.get(id) ?? 'org';
+                if (!c.callerAcls.includes(vis)) return null;
+                const loaded = await pgStorage.threadLog.read(id);
+
+                return loaded?.history ?? null;
+              },
+              readTurn: async (id, turn) => {
+                const vis = aclByThreadId.get(id) ?? 'org';
+                if (!c.callerAcls.includes(vis)) return null;
+
+                return pgStorage.threadLog.readTurnWindow!(id, turn);
+              },
+              listTurns: async (id, offset, limit) => {
+                const vis = aclByThreadId.get(id) ?? 'org';
+                if (!c.callerAcls.includes(vis)) return null;
+
+                return pgStorage.threadLog.listTurnSummaries!(
+                  id,
+                  offset,
+                  limit,
+                );
+              },
+            };
+
+            const memNs = memoryScriptNamespace(
+              {
+                sql: pgStorage.sql,
+                accountId: pgStorage.accountId,
+                visibilities: c.callerAcls,
+              },
+              historyReader,
+            );
+
+            const scriptProvider = mergeProviders(
+              scriptModeProvider({namespaces: [memNs]}),
+              {
+                tools: {},
+                deferred: [memNs],
+                sections: [
+                  {
+                    slot: 'memory',
+                    title: 'Querying org memory',
+                    body: SCRIPT_MEMORY_GUIDANCE,
+                  },
+                ],
+              },
+            );
+
+            const session = new Session({
+              model: resolved.model,
+              modelId: chosenModel.id,
+              providerOptions: resolved.providerOptions,
+              modelHarness: resolved.modelHarness,
+              sandbox,
+              policy: 'yolo' as ApprovalPolicy,
+              maxSteps,
+              tools: {},
+              loadTools: async () => scriptProvider,
+              loadThreadHistory: historyReader,
+              watchWorkspace: false,
+              memory: false,
+              onEvent,
+            });
+
+            const prompt = [
+              'Answer the engineering question below using ONLY the org memory and past conversations.',
+              'Use `run_script` with `mem.query({ sql })` and `mem.read_history({ thread_id, turn })` to run parallel lexical/SQL queries, dedupe/sort by `occurred_at DESC, turn_num DESC`, and verify full turns in as few tool calls as possible.',
+              'If a decision was reversed or updated across threads or turns, report the LATEST/FINAL decision. If there is no evidence in memory or past threads, clearly say there is no record of it.',
+              '',
+              `Question: ${c.question}`,
+            ].join('\n');
+
+            const turn = await session.run(prompt);
+            answer = turn.text.trim();
+            inputTokens = turn.usage.inputTokens;
+            outputTokens = turn.usage.outputTokens;
           } else {
             // Pure SQL arm: ONLY `query_memory` (no `memory`, no `read_history`).
             const sqlTool = memorySqlTool({
@@ -669,7 +758,7 @@ async function main() {
         const totalTokens = inputTokens + outputTokens;
         const badge = graded.passed ? 'PASS' : 'FAIL';
         console.log(
-          `  [${arm}] ${badge} ${c.id} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ` mem:${memoryCalls} hist:${historyCalls}`} tok:${inputTokens.toLocaleString()}in/${outputTokens.toLocaleString()}out ${(latencyMs / 1000).toFixed(1)}s)${graded.reason ? ` — ${graded.reason}` : ''}`,
+          `  [${arm}] ${badge} ${c.id} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ` mem:${memoryCalls} hist:${historyCalls}`} tok:${inputTokens.toLocaleString()}in/${outputTokens.toLocaleString()}out ${(latencyMs / 1000).toFixed(1)}s)${graded.reason ? ` - ${graded.reason}` : ''}`,
         );
 
         return {

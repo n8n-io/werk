@@ -13,7 +13,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {GitLocks} from '../src/git/git-locks.ts';
 import {
@@ -36,7 +36,7 @@ const sh = (cwd: string, ...args: string[]) =>
 
 function repo() {
   const root = path.join(
-    realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-commit-'))),
+    realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-commit-'))),
     'app',
   );
 
@@ -322,7 +322,7 @@ test('HEAD texts come back for every file git has, in folders at or below the re
   sh(root, 'add', '.');
   sh(root, 'commit', '-qm', 'more');
   writeFileSync(path.join(root, 'a.txt'), 'changed on disk\n');
-  const plain = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-plain-')));
+  const plain = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-plain-')));
   const at = (folder: string, name: string) => ({
     root: folder,
     absolute: path.join(folder, name),

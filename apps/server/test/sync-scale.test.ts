@@ -30,7 +30,7 @@ import {
   type SyncMeta,
   type SyncThreadBatch,
   writeSyncBlob,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 
 import {createCloudServer} from '../src/server.ts';
 
@@ -71,7 +71,7 @@ test(
   'chunked /api/sync/* handles 1,000 threads, incremental resume, and multi-MB blobs end to end',
   {skip: !PG_URL},
   async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'rokura-sync-scale-'));
+    const dir = mkdtempSync(join(tmpdir(), 'loop-sync-scale-'));
     const localDir = join(dir, 'local');
     const restoredDir = join(dir, 'restored');
     const serverDir = join(dir, 'server');
@@ -438,7 +438,7 @@ test(
   'GET /api/sync/manifest scales to 3,000 threads, 312,200 events, and 1,200 GCS blobs with 0 blob downloads',
   {skip: !PG_URL},
   async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'rokura-sync-heavy-'));
+    const dir = mkdtempSync(join(tmpdir(), 'loop-sync-heavy-'));
     const serverDir = join(dir, 'server');
     const dataSchema = `sync_heavy_${Date.now().toString(36)}`;
     mkdirSync(serverDir, {recursive: true});

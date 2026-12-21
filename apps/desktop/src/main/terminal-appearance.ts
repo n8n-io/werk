@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import type {
   TerminalAppearance,
   TerminalAppearanceCatalog,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {readGhosttyProfile, withGhosttyDefaults} from './ghostty-appearance';
 import {macTerminalProfile} from './mac-terminal-appearance';
@@ -124,12 +124,20 @@ export async function readTerminalAppearanceCatalog(
   readers.push(['Zed', () => readZedTerminal(config)]);
   readers.push([
     'Cursor',
-    () => readVsCodeTerminal(editorConfigDir('Cursor', home, env, platform)),
+    () =>
+      readVsCodeTerminal(
+        editorConfigDir('Cursor', home, env, platform),
+        'Cursor',
+      ),
   ]);
 
   readers.push([
     'VS Code',
-    () => readVsCodeTerminal(editorConfigDir('Code', home, env, platform)),
+    () =>
+      readVsCodeTerminal(
+        editorConfigDir('Code', home, env, platform),
+        'VS Code',
+      ),
   ]);
 
   if (platform === 'darwin') {

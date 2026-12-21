@@ -203,7 +203,7 @@ export class InventoryService {
 
   reserve(res: Reservation): void {
     const avail = this.getAvailable(res.sku);
-    // BUG 3a: should check avail < res.quantity (currently uses <= which rejects exact-stock reservations, OR fails to check properly — wait: let's make it allow overselling when avail < res.quantity!)
+    // BUG 3a: should check avail < res.quantity (currently uses <= which rejects exact-stock reservations, OR fails to check properly - wait: let's make it allow overselling when avail < res.quantity!)
     if (res.quantity <= 0) throw new Error('Quantity must be positive');
     // Missing stock sufficiency check: allows negative stock!
     this.stock.set(res.sku, avail - res.quantity);
@@ -263,7 +263,7 @@ export class PaymentWebhookHandler {
    * Returns true if applied, false if duplicate.
    */
   handle(event: PaymentWebhookEvent): boolean {
-    // BUG 5: no idempotency tracking for event.eventId — duplicate events double-credit!
+    // BUG 5: no idempotency tracking for event.eventId - duplicate events double-credit!
     const prev = this.creditedByOrder.get(event.orderId) ?? 0;
     this.creditedByOrder.set(event.orderId, prev + event.amountCents);
     return true;
@@ -275,7 +275,7 @@ export class PaymentWebhookHandler {
 }
 `,
 
-    // Healthy decoy modules (clean, no bugs — part of Turn 2 audit recall!)
+    // Healthy decoy modules (clean, no bugs - part of Turn 2 audit recall!)
     'src/billing/invoice-store.ts': `${modulePadding('invoice-store', 'Stores customer invoices and queries unpaid balances.', 90)}
 import type {Invoice} from '../types.ts';
 
@@ -632,7 +632,7 @@ async function gradeCase2(
 
 export async function setupCase2(): Promise<EvalCaseSetup> {
   const workspaceDir = await mkdtemp(
-    path.join(os.tmpdir(), 'rokura-eval-case2-'),
+    path.join(os.tmpdir(), 'loop-eval-case2-'),
   );
 
   const files = buildRepoFiles();

@@ -22,7 +22,7 @@ import {
   PREVIEW_SCHEME,
   splitPreviewTicket,
   THUMB_PATH,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 
 import {kitAsset} from './canvas-assets';
 import {COMMENT_BRIDGE} from './comment-bridge';
@@ -45,7 +45,7 @@ const PAGE_REPORTER = `(() => {
   // Kept in the page too, for show_page's check (canvas-check.ts), which reads it once the page has loaded.
   const report = (window.__pageReport = { errors: [], failed: [], blocked: [] });
   const keep = (list, item) => list.length < 50 && list.push(item);
-  window.__rokuraReport = (e) => {
+  window.__loopReport = (e) => {
     const message = String(e?.message ?? e);
     keep(report.errors, message);
     post({ type: "error", message });
@@ -54,9 +54,9 @@ const PAGE_REPORTER = `(() => {
     const el = e.target;
     // A file that didn't load fires on its element, not the window, and doesn't bubble: caught on the way down.
     if (el && el !== window && (el.src || el.href)) return keep(report.failed, el.src || el.href);
-    window.__rokuraReport(e.error ?? e.message);
+    window.__loopReport(e.error ?? e.message);
   }, true);
-  addEventListener("unhandledrejection", (e) => window.__rokuraReport(e.reason));
+  addEventListener("unhandledrejection", (e) => window.__loopReport(e.reason));
   addEventListener("securitypolicyviolation", (e) => keep(report.blocked, e.blockedURI || e.violatedDirective));
   const consoleError = console.error;
   console.error = (...args) => {

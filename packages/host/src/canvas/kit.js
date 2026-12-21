@@ -979,7 +979,7 @@
           '<b>' +
           esc(m.label || m.id) +
           '</b>' +
-          (m.note ? ' \u2014 ' + esc(m.note) : '') +
+          (m.note ? ' - ' + esc(m.note) : '') +
           (m.path ? '<span class="path">' + esc(m.path) + '</span>' : '');
     });
   }

@@ -13,7 +13,7 @@ import {copyStorage, type CopyCount} from '../copy-storage';
 import {fileStorage, FileDocuments} from '../file-storage';
 import {BindingBackend} from '../host-bindings';
 import type {Storage} from '../storage';
-import {LOCAL_PG_URL_ENV, openLocalPostgres} from './local-pg';
+import {localPgUrl, openLocalPostgres} from './local-pg';
 import {migrate} from './migrations';
 import {importLegacyScratchpadJson} from './pg-scratchpad-storage';
 import {type PgStorage, pgStorage} from './pg-storage';
@@ -69,7 +69,7 @@ export async function openDatabase(dataDir: string): Promise<PgStorage> {
   const dir = join(dataDir, DATABASE_DIR);
   mkdirSync(dir, {recursive: true, mode: 0o700});
   const pgDir = join(dir, 'pg');
-  const sharedLocalPg = Boolean(process.env[LOCAL_PG_URL_ENV]?.trim());
+  const sharedLocalPg = Boolean(localPgUrl());
   const sql = await openLocalPostgres(pgDir);
 
   try {
@@ -81,7 +81,14 @@ export async function openDatabase(dataDir: string): Promise<PgStorage> {
   }
 
   return pgStorage(sql, {
-    workspace: records => new BindingBackend(records, hostId(dataDir)),
+    workspace: records =>
+      new BindingBackend(
+        records,
+        hostId(dataDir),
+        undefined,
+        undefined,
+        dataDir,
+      ),
     mirror: {names: MIRRORED, to: new FileDocuments(dataDir)},
     canFullVacuum: !sharedLocalPg,
   });
@@ -137,7 +144,14 @@ export async function openStorage(
     const count = await db.sql.transaction(async tx => {
       await clearDatabase(db, tx);
       const txDb = pgStorage(tx, {
-        workspace: records => new BindingBackend(records, hostId(dataDir)),
+        workspace: records =>
+          new BindingBackend(
+            records,
+            hostId(dataDir),
+            undefined,
+            undefined,
+            dataDir,
+          ),
         mirror: {names: MIRRORED, to: new FileDocuments(dataDir)},
       });
 
@@ -234,7 +248,14 @@ async function openClusterStorage(
   return {
     sql,
     db: pgStorage(sql, {
-      workspace: records => new BindingBackend(records, hostId(dataDir)),
+      workspace: records =>
+        new BindingBackend(
+          records,
+          hostId(dataDir),
+          undefined,
+          undefined,
+          dataDir,
+        ),
     }),
   };
 }
@@ -328,7 +349,14 @@ async function inspectAndMergeSetAside(
 
     await sql.transaction(async tx => {
       const txDb = pgStorage(tx, {
-        workspace: records => new BindingBackend(records, hostId(dataDir)),
+        workspace: records =>
+          new BindingBackend(
+            records,
+            hostId(dataDir),
+            undefined,
+            undefined,
+            dataDir,
+          ),
       });
 
       const asideProjects = (await txDb.workspace.load(
@@ -395,7 +423,7 @@ async function inspectAndMergeSetAside(
  * `pg` untouched.
  */
 async function maybeRecoverSetAside(dataDir: string): Promise<void> {
-  if (process.env[LOCAL_PG_URL_ENV]?.trim()) return;
+  if (localPgUrl()) return;
 
   const dir = join(dataDir, DATABASE_DIR);
   const pgDir = join(dir, 'pg');

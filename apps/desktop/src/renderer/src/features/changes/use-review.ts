@@ -8,8 +8,8 @@ import {
   type ReviewQuestion,
   type ReviewState,
   type SavedQuote,
-} from '@n8n-loop/protocol/host-api/review';
-import type {DiffScope} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/review';
+import type {DiffScope} from '@n8n-werk/protocol/host-api/types';
 import {
   useCallback,
   useEffect,
@@ -21,6 +21,7 @@ import {
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {telemetry} from '@/lib/telemetry';
 
 import type {ReviewComment} from './review';
 import {
@@ -478,6 +479,7 @@ export function useReview(
 
       update(r => ({...r, comments: [...r.comments, comment]}));
       cancelDraft(key);
+      telemetry.track('comment_created', {kind: 'diff', action: 'add'});
     },
     setComments: comments =>
       update(r => {
@@ -502,6 +504,7 @@ export function useReview(
     addQuote: quote => {
       const made = {...quote, id: crypto.randomUUID(), at: Date.now()};
       update(r => ({...r, quotes: [...r.quotes, made]}));
+      telemetry.track('comment_created', {kind: 'quote', action: 'add'});
 
       return made;
     },

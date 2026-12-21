@@ -1,4 +1,4 @@
-import type {BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
+import type {BrowserTab} from '@n8n-werk/protocol/host-api/ipc';
 import {
   useCallback,
   useEffect,

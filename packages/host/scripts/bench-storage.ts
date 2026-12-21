@@ -1,9 +1,9 @@
 /**
  * Times daily work on the file backend against the database backend, on a copy of a real data folder.
  *
- *   cp -cR "$HOME/Library/Application Support/n8n Loop/"{workspace.json,settings.json,threads,memory,usage} /tmp/bench/
- *   pnpm --filter @n8n-loop/host bench:storage /tmp/bench files
- *   pnpm --filter @n8n-loop/host bench:storage /tmp/bench database   # the first run copies the files in
+ *   cp -cR "$HOME/Library/Application Support/n8n Werk/"{workspace.json,settings.json,threads,memory,usage} /tmp/bench/
+ *   pnpm --filter @n8n-werk/host bench:storage /tmp/bench files
+ *   pnpm --filter @n8n-werk/host bench:storage /tmp/bench database   # the first run copies the files in
  *
  * Run each mode in its own process so the memory figure is that backend's alone. It writes only into the folder given.
  * The app starts the server with --liftoff-only when the database is on; pass it to node to measure the same, and

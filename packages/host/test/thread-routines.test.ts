@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 
-import {MAX_THREAD_ROUTINES} from '@n8n-loop/protocol/host-api/thread-routines';
+import {MAX_THREAD_ROUTINES} from '@n8n-werk/protocol/host-api/thread-routines';
 
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
 import {threadRoutineHandlers} from '../src/handlers/thread-routine-handlers.ts';
@@ -195,7 +195,7 @@ test('run now sends at once and finishes a one-off; it refuses while the thread 
 });
 
 test('deleting a thread deletes its schedules, and only its own', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'rokura-thread-routines-'));
+  const home = mkdtempSync(join(tmpdir(), 'loop-thread-routines-'));
   tempDirs.push(home);
   const dataDir = join(home, 'data');
   const folder = join(home, 'repo');

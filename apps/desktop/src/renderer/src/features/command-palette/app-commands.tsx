@@ -1,7 +1,13 @@
 import type {
+  ModCommandContribution,
+  ModPanelContribution,
+  ModRailContribution,
+  ModRenderContext,
+} from '@n8n-werk/protocol/host-api/mods';
+import type {
   AppSettings,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -29,14 +35,18 @@ import {
   TerminalIcon,
 } from 'lucide-react';
 
+import {modIcon} from '@/features/mods';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
 } from '@/features/settings/settings-tabs';
 import {shownTabs} from '@/features/settings/shown-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
+import {host} from '@/lib/host';
 import {local} from '@/lib/host';
 import {capitalize} from '@/lib/model-format';
+import {notify} from '@/lib/notify';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import type {PaletteCommand} from './command-palette';
 import {explorerCommands, type ProjectFiles} from './explorer-commands';
@@ -78,15 +88,12 @@ const ago = (t: number) => {
 /** The palette row that lists every thread, which Cmd+E (Ctrl+E elsewhere) opens straight onto. */
 export const THREADS_PAGE = 'threads';
 
-const IS_MAC = navigator.platform.startsWith('Mac');
+const THREADS_KEY = shortcutHint('switch-thread');
+const NEW_THREAD_KEY = shortcutHint('new-thread');
+const PREV_TAB_KEY = shortcutHint('prev-tab');
+const NEXT_TAB_KEY = shortcutHint('next-tab');
 
-const THREADS_KEY = IS_MAC ? '⌘E' : 'Ctrl+E';
-const NEW_THREAD_KEY = IS_MAC ? '⌘N' : 'Ctrl+N';
-const PREV_TAB_KEY = IS_MAC ? '⇧⌘[' : 'Ctrl+Shift+[';
-const NEXT_TAB_KEY = IS_MAC ? '⇧⌘]' : 'Ctrl+Shift+]';
-const WORKSPACE_MOD = IS_MAC ? '⌘' : 'Ctrl+';
-
-export const SETTINGS_KEY = IS_MAC ? '⌘,' : 'Ctrl+,';
+export const SETTINGS_KEY = shortcutHint('settings');
 
 /** Threads listed under each project before the rest fold into a "more" row. */
 const THREADS_PER_PROJECT = 4;
@@ -118,6 +125,13 @@ export interface AppCommandsInput {
   openChanges?: () => void;
   /** Set when a terminal can open here. */
   toggleTerminal?: () => void;
+  /** Mod-contributed Command Palette commands, panels, and rail pages. */
+  modCommands?: readonly ModCommandContribution[];
+  modPanels?: readonly ModPanelContribution[];
+  modRailPages?: readonly ModRailContribution[];
+  modContext?: ModRenderContext;
+  openModPanel?: (modId: string, panelId: string) => void;
+  openModRail?: (modId: string, pageId: string) => void;
   /** Set when the open thread has more than one tab to step between. */
   cycleTab?: (step: 1 | -1) => void;
   newThread?: () => void;
@@ -193,6 +207,33 @@ function effortCommand(
   ];
 }
 
+/** Formats a single thread as a top-level search command in the palette (used for both local and host-side search). */
+export function threadSearchCommand(
+  t: ThreadSummary,
+  opts: {
+    projectName(id: string): string | undefined;
+    placeName?(thread: ThreadSummary): string | undefined;
+    openThread(id: string): void;
+  },
+): PaletteCommand {
+  const project = opts.projectName(t.projectId) ?? 'Threads';
+  const place = opts.placeName?.(t);
+  const age = ago(t.updatedAt);
+  const where = [project, place].filter(Boolean).join(' / ');
+
+  return {
+    id: `find-thread:${t.id}`,
+    group: project,
+    label: t.title || 'Untitled thread',
+    keywords: [where, statusWords(t)].filter(Boolean).join(' '),
+    icon: threadIcon(t),
+    meta: [place, age].filter(Boolean).join(' · '),
+    searchMeta: [where, age].filter(Boolean).join(' · '),
+    searchOnly: true,
+    run: () => opts.openThread(t.id),
+  };
+}
+
 /** Everything the Cmd+K palette offers, given what's open now. */
 export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const model = a.settings?.models.find(m => m.id === a.modelId);
@@ -207,9 +248,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: a.voiceActive ? 'Stop voice control' : 'Start voice control',
       icon: <MicIcon />,
       keywords: 'voice mic microphone speak realtime audio talk',
-      meta: navigator.platform.startsWith('Mac')
-        ? '⇧⌘Space'
-        : 'Ctrl+Shift+Space',
+      meta: shortcutHint('voice-global'),
       run: a.toggleVoice,
     });
 
@@ -263,7 +302,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
             p.id === current?.id
               ? 'Current'
               : i < 9
-                ? `${WORKSPACE_MOD}${i + 1}`
+                ? shortcutHint('pick-workspace', String(i + 1))
                 : undefined,
           back: true,
           run: () => {
@@ -283,7 +322,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
           p.id === current?.id
             ? 'Current workspace'
             : i < 9
-              ? `${WORKSPACE_MOD}${i + 1}`
+              ? shortcutHint('pick-workspace', String(i + 1))
               : 'Workspace',
         searchOnly: true,
         run: () => {
@@ -436,7 +475,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       group: 'Actions',
       label: 'Toggle terminal',
       icon: <TerminalIcon />,
-      meta: '⌃`',
+      meta: shortcutHint('toggle-terminal'),
       run: a.toggleTerminal,
     });
 
@@ -479,6 +518,64 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <FileInputIcon />,
       run: a.importThread,
     });
+
+  for (const cmd of a.modCommands ?? []) {
+    const Icon = modIcon(cmd.icon);
+    actions.push({
+      id: `mod-cmd:${cmd.modId}:${cmd.id}`,
+      group: cmd.group ?? 'Mods',
+      label: cmd.title,
+      meta: cmd.subtitle ?? cmd.modName,
+      keywords: `mod ${cmd.modName} ${cmd.subtitle ?? ''}`,
+      icon: <Icon />,
+      run: () => {
+        void host
+          .modsUiAction({
+            modId: cmd.modId,
+            kind: 'command',
+            itemId: cmd.id,
+            context: a.modContext,
+          })
+          .catch(err =>
+            notify(
+              err instanceof Error ? err.message : `Failed to run ${cmd.title}`,
+              'error',
+            ),
+          );
+      },
+    });
+  }
+
+  for (const panel of a.modPanels ?? []) {
+    if (!a.openModPanel) continue;
+    const Icon = modIcon(panel.icon);
+    const open = a.openModPanel;
+    actions.push({
+      id: `mod-panel:${panel.modId}:${panel.id}`,
+      group: 'Mods',
+      label: `Open ${panel.title} panel`,
+      meta: panel.modName,
+      keywords: `mod panel sidebar ${panel.modName} ${panel.title}`,
+      icon: <Icon />,
+      run: () => open(panel.modId, panel.id),
+    });
+  }
+
+  for (const page of a.modRailPages ?? []) {
+    if (!a.openModRail) continue;
+    const Icon = modIcon(page.icon);
+    const open = a.openModRail;
+    actions.push({
+      id: `mod-rail:${page.modId}:${page.id}`,
+      group: 'Mods',
+      label: `Open ${page.title}`,
+      meta: page.modName,
+      keywords: `mod page rail ${page.modName} ${page.title}`,
+      icon: <Icon />,
+      run: () => open(page.modId, page.id),
+    });
+  }
+
   actions.push({
     id: 'sidebar',
     group: 'Actions',
@@ -521,7 +618,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const sorted = open.sort(
     (x, y) =>
       rank(y.projectId) - rank(x.projectId) ||
-      x.projectId.localeCompare(y.projectId) ||
+      (x.projectId < y.projectId ? -1 : x.projectId > y.projectId ? 1 : 0) ||
       y.updatedAt - x.updatedAt,
   );
 

@@ -4,7 +4,7 @@ import type {
   ThreadSummary,
   Workspace,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /**
  * The threads a project's sidebar rows count: runs of the old automations are listed with the bot that took each over,
@@ -75,7 +75,7 @@ export type CloudSidebarView = 'none' | 'tree' | 'setup';
  * What the Cloud side of `ProjectThreads` renders:
  * - On a local host (`cloudHome === false`), a project without local git has no Cloud (`'none'`).
  * - On a cloud-only host (`cloudHome === true`), always show `'tree'` when the cloud machine is ready,
- *   or `'setup'` otherwise — never `'none'`, even before `cloudStatus?.git` is true.
+ *   or `'setup'` otherwise, never `'none'`, even before `cloudStatus?.git` is true.
  */
 export function cloudSidebarView({
   cloudHome,

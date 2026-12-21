@@ -34,52 +34,100 @@ export function todoHandlers(ctx: AppContext): TodoHandlers {
     todosSync: source => {
       requireTodos(ctx);
 
-      return ctx.todos.sync(source);
+      return Promise.resolve(ctx.todos.sync(source)).then(result => {
+        ctx.telemetry?.track('todo_action', {
+          action: 'synced',
+          ...(source ? {source} : {}),
+        });
+
+        return result;
+      });
     },
     todosCreate: input => {
       requireTodos(ctx);
 
-      return ctx.todos.create(input);
+      return Promise.resolve(ctx.todos.create(input)).then(result => {
+        ctx.telemetry?.track('todo_action', {action: 'created'});
+
+        return result;
+      });
     },
     todosUpdate: input => {
       requireTodos(ctx);
 
-      return ctx.todos.update(input);
+      return Promise.resolve(ctx.todos.update(input)).then(result => {
+        ctx.telemetry?.track('todo_action', {action: 'updated'});
+
+        return result;
+      });
     },
     todosDelete: id => {
       requireTodos(ctx);
 
-      return ctx.todos.delete(id);
+      return Promise.resolve(ctx.todos.delete(id)).then(result => {
+        ctx.telemetry?.track('todo_action', {action: 'deleted'});
+
+        return result;
+      });
     },
     todosRunInLoop: (id, projectId, forceNew) => {
       requireTodos(ctx);
 
-      return ctx.todos.runInLoop(id, projectId, forceNew);
+      return Promise.resolve(ctx.todos.runInLoop(id, projectId, forceNew)).then(
+        result => {
+          ctx.telemetry?.track('todo_action', {action: 'run_in_loop'});
+
+          return result;
+        },
+      );
     },
     todosReply: (id, text) => {
       requireTodos(ctx);
 
-      return ctx.todos.reply(id, text);
+      return Promise.resolve(ctx.todos.reply(id, text)).then(result => {
+        ctx.telemetry?.track('todo_action', {action: 'replied'});
+
+        return result;
+      });
     },
     todosMoveThread: (id, targetProjectId) => {
       requireTodos(ctx);
 
-      return ctx.todos.moveThread(id, targetProjectId);
+      return Promise.resolve(ctx.todos.moveThread(id, targetProjectId)).then(
+        result => {
+          ctx.telemetry?.track('todo_action', {action: 'moved'});
+
+          return result;
+        },
+      );
     },
     todosUnlinkThread: id => {
       requireTodos(ctx);
 
-      return ctx.todos.unlinkThread(id);
+      return Promise.resolve(ctx.todos.unlinkThread(id)).then(result => {
+        ctx.telemetry?.track('todo_action', {action: 'unlinked'});
+
+        return result;
+      });
     },
     todosPostComment: (id, body) => {
       requireTodos(ctx);
 
-      return ctx.todos.postComment(id, body);
+      return Promise.resolve(ctx.todos.postComment(id, body)).then(result => {
+        ctx.telemetry?.track('todo_action', {action: 'comment_posted'});
+
+        return result;
+      });
     },
     todosUpdateSource: input => {
       requireTodos(ctx);
+      const res = ctx.todos.updateSource(input);
+      ctx.telemetry?.track('todo_action', {
+        action: 'source_updated',
+        source: input.id,
+      });
 
-      return ctx.todos.updateSource(input);
+      return res;
     },
   };
 }

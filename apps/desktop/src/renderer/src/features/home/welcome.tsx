@@ -1,9 +1,9 @@
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {
   ImportAppId,
   ImportItem,
   ImportScan,
-} from '@n8n-loop/protocol/host-api/imports';
+} from '@n8n-werk/protocol/host-api/imports';
 import {
   BotIcon,
   BugIcon,
@@ -166,7 +166,7 @@ function WorkspacePanel({
       </div>
       <p className="mt-1 max-w-[330px] text-[13px] text-muted-soft">
         {isLocal
-          ? 'n8n Loop reads and edits only inside the folders you add. Pick a folder to start your first thread right away.'
+          ? 'n8n Werk reads and edits only inside the folders you add. Pick a folder to start your first thread right away.'
           : 'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.'}
       </p>
       <button
@@ -499,8 +499,8 @@ export function Welcome({
           </h1>
           <p className="mt-1.5 text-[14px] text-muted-soft">
             {isLocal
-              ? 'Choose how you want to begin — a local workspace, an existing setup, or an autonomous bot.'
-              : 'Choose how you want to begin — a workspace or an autonomous bot.'}
+              ? 'Choose how you want to begin: a local workspace, an existing setup, or an autonomous bot.'
+              : 'Choose how you want to begin: a workspace or an autonomous bot.'}
           </p>
         </div>
 
@@ -508,7 +508,7 @@ export function Welcome({
           <div
             role="tablist"
             tabIndex={-1}
-            aria-label="Loop features"
+            aria-label="n8n Werk features"
             aria-orientation="vertical"
             onKeyDown={moveTabFocus}
             className="flex flex-col gap-1"

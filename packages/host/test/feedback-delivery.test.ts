@@ -39,10 +39,10 @@ describe('parseFeedbackUrl', () => {
 
   it('rejects non-HTTPS, credentials, queries, fragments, and traversal', () => {
     for (const bad of [
-      'http://internal.users.n8n.cloud/webhook/loop/feedback',
-      'https://user:pass@internal.users.n8n.cloud/webhook/loop/feedback',
-      'https://internal.users.n8n.cloud/webhook/loop/feedback?foo=1',
-      'https://internal.users.n8n.cloud/webhook/loop/feedback#hash',
+      'http://internal.users.n8n.cloud/webhook/werk/feedback',
+      'https://user:pass@internal.users.n8n.cloud/webhook/werk/feedback',
+      'https://internal.users.n8n.cloud/webhook/werk/feedback?foo=1',
+      'https://internal.users.n8n.cloud/webhook/werk/feedback#hash',
       'https://internal.users.n8n.cloud/webhook/../feedback',
       'https://internal.users.n8n.cloud/webhook/%2e%2e/feedback',
     ]) {
@@ -130,7 +130,7 @@ describe('createN8nFeedback', () => {
     const receipt = await delivery.submit(envelope);
 
     assert.equal(seenUrl, DEFAULT_FEEDBACK_URL);
-    assert.equal(seenHeaders['x-loop-feedback-token'], 'secret-token');
+    assert.equal(seenHeaders['x-werk-feedback-token'], 'secret-token');
     assert.deepEqual(JSON.parse(seenBody), envelope);
     assert.deepEqual(receipt, {
       submissionId: SAMPLE_ID,
@@ -216,7 +216,7 @@ describe('createN8nFeedback', () => {
   });
 
   it('returns rejected when disabled via env', async () => {
-    const delivery = createFeedbackDelivery({LOOP_FEEDBACK_ENABLED: 'false'});
+    const delivery = createFeedbackDelivery({WERK_FEEDBACK_ENABLED: 'false'});
     assert.equal(delivery.configured, false);
     const receipt = await delivery.submit(makeEnvelope());
     assert.equal(receipt.status, 'rejected');
@@ -227,7 +227,7 @@ describe('feedbackHandlers', () => {
   it('does not throw on invalid feedback env config and returns a rejected receipt', async () => {
     const ctx = {env: {app: {version: '0.12.0'}}} as AppContext;
     const handlers = feedbackHandlers(ctx, {
-      LOOP_FEEDBACK_URL: 'http://localhost:5678/webhook/feedback',
+      WERK_FEEDBACK_URL: 'http://localhost:5678/webhook/feedback',
     });
 
     const receipt = await handlers.submitFeedback({

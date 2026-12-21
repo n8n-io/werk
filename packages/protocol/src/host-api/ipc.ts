@@ -25,6 +25,7 @@ import {
   ScratchpadUpsertEntryInput,
   ScratchpadUpsertPadInput,
   SettingsRequest,
+  SubscriptionProvider,
   AddSkillSourceInput,
   InspectSkillRepoInput,
   type InspectSkillRepoResult,
@@ -120,6 +121,23 @@ import {
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
 import {type LinkPreviewResult, LinkPreviewUrl} from './link-preview.ts';
+import {
+  ModCreateGroupInput,
+  type ModEventPayload,
+  ModGroupId,
+  ModId,
+  ModRenameGroupInput,
+  ModRpcInput,
+  ModSetEnabledInput,
+  ModSetGroupEnabledInput,
+  ModSetGroupInput,
+  ModSetSecretsInput,
+  ModUiActionInput,
+  ModUiRenderInput,
+  type ModUiRenderResult,
+  type ModUiSnapshot,
+  type ModsView,
+} from './mods.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type AgentReviewRun,
@@ -155,6 +173,7 @@ import {
 } from './todos.ts';
 import type {
   AccountStatus,
+  SubscriptionCliStatus,
   AgentStaging,
   AgentTranscript,
   AppSettings,
@@ -168,6 +187,7 @@ import type {
   CloudProgressEvent,
   ConflictState,
   DevDataState,
+  EarlierEventsPage,
   FileDiff,
   GhTokenSyncResult,
   TerminalAppearanceCatalog,
@@ -194,6 +214,7 @@ import type {
   TerminalSnapshot,
   TerminalTab,
   ThreadContext,
+  ThreadSummary,
   ToolTab,
   UnstagedChange,
   UsageHourlyReport,
@@ -237,10 +258,17 @@ const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
 
 /**
  * When the desktop app stops the computer from going to sleep on its own: never, while an agent is working (a turn is
- * running in some thread), or for as long as the app runs. The screen still turns off and locks either way.
+ * running in some thread), or for as long as the app runs.
  */
 export const KeepAwakeMode = z.enum(['off', 'agents', 'always']);
 export type KeepAwakeMode = z.infer<typeof KeepAwakeMode>;
+
+/** Partial update to the computer's keep-awake settings. */
+export const KeepAwakeUpdate = z.object({
+  mode: KeepAwakeMode.optional(),
+  keepDisplay: z.boolean().optional(),
+});
+export type KeepAwakeUpdate = z.infer<typeof KeepAwakeUpdate>;
 
 /** macOS / OS microphone permission status for realtime voice control. */
 export type VoiceMicStatus =
@@ -270,6 +298,63 @@ export interface VoiceRealtimeConnectResult {
   model: string;
 }
 
+export const VoiceRealtimeSessionInput = z.object({
+  provider: z.enum(['google', 'xai']),
+  model: z.string().min(1).max(120).optional(),
+});
+
+export type VoiceRealtimeSessionInput = z.infer<
+  typeof VoiceRealtimeSessionInput
+>;
+
+export interface VoiceRealtimeSessionResult {
+  provider: 'google' | 'xai';
+  model: string;
+  wsUrl: string;
+  protocols?: string[];
+}
+
+export interface ContextMenuRequest {
+  x: number;
+  y: number;
+  isEditable: boolean;
+  selectionText: string;
+  linkURL: string;
+  misspelledWord: string;
+  dictionarySuggestions: string[];
+  editFlags: {
+    canUndo: boolean;
+    canRedo: boolean;
+    canCut: boolean;
+    canCopy: boolean;
+    canPaste: boolean;
+    canSelectAll: boolean;
+  };
+  isDev: boolean;
+}
+
+export const ContextMenuActionInput = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.enum([
+      'undo',
+      'redo',
+      'cut',
+      'copy',
+      'paste',
+      'pasteAndMatchStyle',
+      'selectAll',
+    ]),
+  }),
+  z.object({kind: z.literal('replaceMisspelling'), word: z.string()}),
+  z.object({kind: z.literal('copyLink'), url: z.string()}),
+  z.object({
+    kind: z.literal('inspectElement'),
+    x: z.number(),
+    y: z.number(),
+  }),
+]);
+export type ContextMenuAction = z.infer<typeof ContextMenuActionInput>;
+
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
@@ -282,6 +367,16 @@ export const invokes = {
   removeCredential: returns<AppSettings>()(z.tuple([Id])),
   /** Checks a saved credential against its provider; the result arrives as its `status`. */
   testCredential: returns<AppSettings>()(z.tuple([Id])),
+  /** Checks whether a local CLI subscription session (e.g. Claude Code) is already signed in, without enabling or saving anything. */
+  subscriptionCliStatus: returns<SubscriptionCliStatus | null>()(
+    z.tuple([SubscriptionProvider]),
+  ),
+  /** Signs in with a Claude or ChatGPT subscription and saves (or reconnects) the credential. */
+  signInSubscription: returns<AppSettings>()(
+    z.tuple([SubscriptionProvider, Id.optional()]),
+  ),
+  /** Cancels an in-progress Claude or ChatGPT subscription sign-in. */
+  cancelSubscriptionSignIn: returns()(z.tuple([SubscriptionProvider])),
   /** Discovers the models a gateway credential (such as Bifrost) currently allows. */
   discoverCredentialModels: returns<CatalogProviderSummary['models']>()(
     z.tuple([Id]),
@@ -308,7 +403,7 @@ export const invokes = {
   ),
   pickFolders: returns<string[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
-  /** Opens the Personal project on ~/n8n Loop/Personal, creating the folder and the project when they don't exist. */
+  /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
   deleteProject: returns()(z.tuple([Id])),
@@ -386,6 +481,43 @@ export const invokes = {
    */
   threadEventsSince: returns<ThreadEventsSince>()(
     z.tuple([Id, z.number().int().min(-1)]),
+  ),
+  /** Pages earlier events before `beforeSeq` for a huge thread loaded tail-first. */
+  getEarlierThreadEvents: returns<EarlierEventsPage>()(
+    z.tuple([
+      Id,
+      z.number().int().min(0),
+      z.number().int().min(1).max(20_000).optional(),
+    ]),
+  ),
+  /** Searches threads on the host (across all threads even when `workspace.threads` is truncated). */
+  searchThreads: returns<ThreadSummary[]>()(
+    z.tuple([
+      z.string().max(500),
+      z
+        .object({
+          projectId: Id.optional(),
+          limit: z.number().int().min(1).max(500).optional(),
+          excludeIds: z.array(Id).max(10_000).optional(),
+        })
+        .optional(),
+    ]),
+  ),
+  /** Lists a project's threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
+  listProjectThreads: returns<{
+    threads: ThreadSummary[];
+    total: number;
+    hasMore: boolean;
+  }>()(
+    z.tuple([
+      Id,
+      z
+        .object({
+          limit: z.number().int().min(1).max(5000).optional(),
+          offset: z.number().int().min(0).optional(),
+        })
+        .optional(),
+    ]),
   ),
   /** Approvals and cancels. Messages go through `sendMessage`, which stores their attachments first. */
   send: returns()(z.tuple([ClientMsg])),
@@ -681,12 +813,12 @@ export const invokes = {
   ),
   /** Worktrees on this computer git knows for the project's repository but the sidebar doesn't have. */
   listOutsideWorktrees: returns<OutsideWorktree[]>()(z.tuple([Id])),
-  /** Adds worktrees made outside n8n Loop to the sidebar as they are, by folder; nothing opens. */
+  /** Adds worktrees made outside n8n Werk to the sidebar as they are, by folder; nothing opens. */
   importWorktrees: returns<WorktreeResult>()(
     z.tuple([Id, z.array(z.string().min(1).max(4096)).min(1).max(500)]),
   ),
   /**
-   * Deletes worktrees made outside n8n Loop from disk, by folder; only ones `listOutsideWorktrees` has. One with
+   * Deletes worktrees made outside n8n Werk from disk, by folder; only ones `listOutsideWorktrees` has. One with
    * uncommitted changes is kept, and so is its branch unless it's merged.
    */
   deleteOutsideWorktrees: returns<WorktreeResult>()(
@@ -818,7 +950,7 @@ export const invokes = {
   /** Shows the themes folder in Finder, making it with an example theme the first time. */
   openThemes: returns()(none),
   /**
-   * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Loop doesn't
+   * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Werk doesn't
    * have yet: MCP servers, project folders and skills. Reads their files; changes nothing.
    */
   scanImports: returns<ImportScan>()(none),
@@ -953,6 +1085,19 @@ export const invokes = {
         .string()
         .max(5 * 1024 * 1024)
         .nullable(),
+    ]),
+  ),
+  /**
+   * Writes a binary image asset (base64-encoded) into the open project, e.g. pasted or dropped into a Markdown
+   * document. Creates parent folders and avoids overwriting an existing file by adding a numeric suffix when needed.
+   */
+  saveFileAsset: returns<{path: string; relative: string}>()(
+    z.tuple([
+      z.string().min(1).max(4096),
+      z
+        .string()
+        .min(1)
+        .max(16 * 1024 * 1024),
     ]),
   ),
   /**
@@ -1150,8 +1295,10 @@ export const invokes = {
   openFullDiskAccessSettings: returns()(none),
   /** When this computer is kept from sleeping, and whether it is right now. */
   keepAwake: returns<KeepAwakeState>()(none),
-  /** Chooses when this computer is kept from sleeping; saved on this computer only. */
-  setKeepAwake: returns<KeepAwakeState>()(z.tuple([KeepAwakeMode])),
+  /** Chooses when this computer is kept from sleeping (and whether to keep the screen on); saved on this computer only. */
+  setKeepAwake: returns<KeepAwakeState>()(
+    z.tuple([z.union([KeepAwakeMode, KeepAwakeUpdate])]),
+  ),
   /** TCP ports in LISTEN state on this machine, for the checkout's Ports tab. */
   listPorts: returns<ListeningPort[]>()(z.tuple([Place])),
   /** Sends SIGTERM to a port's process; refused unless the host still sees it listening and owned by the place. */
@@ -1346,10 +1493,50 @@ export const invokes = {
   voiceRealtimeConnect: returns<VoiceRealtimeConnectResult>()(
     z.tuple([VoiceRealtimeConnectInput]),
   ),
+  /** Returns WebSocket connection details (or an ephemeral client secret) for Google Gemini Live or xAI Grok Voice. */
+  voiceRealtimeSession: returns<VoiceRealtimeSessionResult>()(
+    z.tuple([VoiceRealtimeSessionInput]),
+  ),
   /** Checks macOS microphone permission status without prompting. */
   voiceMicStatus: returns<VoiceMicStatus>()(none),
   /** Requests macOS microphone access (or opens Privacy settings when already denied). */
   voiceRequestMicPermission: returns<VoiceMicStatus>()(none),
+  /** Lists discovered user and workspace mods, their groups, and global pause state. */
+  modsList: returns<ModsView>()(none),
+  /** Rescans mod folders on disk and returns the updated mods view. */
+  modsRefresh: returns<ModsView>()(none),
+  /** Turns a mod on or off. */
+  modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
+  /** Approves a workspace mod (and optionally enables it). */
+  modsApprove: returns<ModsView>()(z.tuple([ModId, z.boolean().optional()])),
+  /** Moves a mod into another group. */
+  modsSetGroup: returns<ModsView>()(z.tuple([ModSetGroupInput])),
+  /** Saves encrypted secret values for a mod (empty string clears a key). */
+  modsSetSecrets: returns<ModsView>()(z.tuple([ModSetSecretsInput])),
+  /** Deletes a mod's folder from disk and unloads it. */
+  modsRemove: returns<ModsView>()(z.tuple([ModId])),
+  /** Pauses or resumes all active mods without changing their individual switches. */
+  modsSetPaused: returns<ModsView>()(z.tuple([z.boolean()])),
+  /** Creates a new mod group. */
+  modsCreateGroup: returns<ModsView>()(z.tuple([ModCreateGroupInput])),
+  /** Renames a mod group. */
+  modsRenameGroup: returns<ModsView>()(z.tuple([ModRenameGroupInput])),
+  /** Deletes a mod group, moving its mods to the default group. */
+  modsDeleteGroup: returns<ModsView>()(z.tuple([ModGroupId])),
+  /** Enables or disables every approved mod in a group. */
+  modsSetGroupEnabled: returns<ModsView>()(z.tuple([ModSetGroupEnabledInput])),
+  /** Opens a mod's folder (or the root user mods folder when omitted) in Finder / Explorer. */
+  modsOpenFolder: returns()(z.tuple([ModId.optional()])),
+  /** Calls a custom RPC method registered by an active host mod. */
+  modsRpc: returns<unknown>()(z.tuple([ModRpcInput])),
+  /** Lists UI contributions registered by active mods (panels, rail pages, commands, badges, menus, pills). */
+  modsUiList: returns<ModUiSnapshot>()(none),
+  /** Renders a mod's panel or rail page (returns a declarative ViewSpec or sandboxed HTML). */
+  modsUiRender: returns<ModUiRenderResult>()(z.tuple([ModUiRenderInput])),
+  /** Executes a mod-registered command palette or thread context-menu action. */
+  modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
+  /** Runs an action chosen from the renderer's fallback right-click context menu. */
+  contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
   /** Sends a bug report or feature idea to the configured n8n feedback webhook. */
   submitFeedback: returns<FeedbackReceipt>()(z.tuple([FeedbackSubmitInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
@@ -1398,6 +1585,12 @@ export interface Pushes {
   viewStateChanged: {key: string; value: unknown};
   /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
   botsChanged: null;
+  /** Mods, their groups, status or pause state changed; mods views should fetch again. */
+  modsChanged: null;
+  /** Mod UI contributions changed; renderer slots should fetch modsUiList again. */
+  modsUiChanged: null;
+  /** Live event emitted by an active host mod via ctx.emit(event, data). */
+  modEvent: ModEventPayload;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
@@ -1466,6 +1659,8 @@ export interface Pushes {
   threadImportRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
+  /** Electron's fallback context-menu event, rendered in the app's own menu style. */
+  contextMenu: ContextMenuRequest;
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */
@@ -1521,6 +1716,8 @@ export interface UpdateState {
 /** When the desktop app keeps this computer from sleeping (`KeepAwakeMode`), and whether it's doing so now. */
 export interface KeepAwakeState {
   mode: KeepAwakeMode;
+  /** Also keep the screen from turning off and locking while awake. */
+  keepDisplay: boolean;
   /** Kept awake right now: the mode is `always`, or it's `agents` and an agent is working. */
   active: boolean;
 }
@@ -1556,8 +1753,8 @@ export type InvokeArgs<K extends InvokeName> = z.output<Invokes[K]['args']>;
 export type InvokeResult<K extends InvokeName> =
   Invokes[K] extends InvokeDef<z.ZodTuple, infer R> ? R : never;
 
-/** The API the preload script exposes to the renderer as `window.n8nLoop`. */
-export type N8nLoopApi = {
+/** The API the preload script exposes to the renderer as `window.n8nWerk` (with `window.n8nLoop` as a legacy alias). */
+export type N8nWerkApi = {
   platform: string;
   /** What this host can do; a client hides features the host can't serve. */
   capabilities: HostCapabilities;
@@ -1567,6 +1764,8 @@ export type N8nLoopApi = {
   movingData?: boolean;
   /** Whether the desktop app is running as a packaged bundle (`app.isPackaged`). */
   isPackaged?: boolean;
+  /** Whether telemetry is disabled by process environment variables (`TELEMETRY_DISABLED`, `DO_NOT_TRACK`, `CI`, etc.). */
+  telemetryDisabled?: boolean;
 } & {
   [K in InvokeName]: (
     ...args: z.input<Invokes[K]['args']>
@@ -1582,14 +1781,17 @@ export type ViewPushes = Omit<Pushes, 'workspaceChanged'> & {
   workspaceChanged: Workspace;
 };
 
-/** The members of `N8nLoopApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
+/** @deprecated Use `N8nWerkApi`. */
+export type N8nLoopApi = N8nWerkApi;
+
+/** The members of `N8nWerkApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */
 export type LocalApiKey =
   | LocalInvokeName
   | `on${Capitalize<LocalPushName>}`
   | 'pathForFile';
 
 /** What any host serves, local or remote. */
-export type PortableApi = Omit<N8nLoopApi, LocalApiKey>;
+export type PortableApi = Omit<N8nWerkApi, LocalApiKey>;
 
 /** What only a host on the user's machine serves. */
-export type LocalApi = Pick<N8nLoopApi, LocalApiKey>;
+export type LocalApi = Pick<N8nWerkApi, LocalApiKey>;

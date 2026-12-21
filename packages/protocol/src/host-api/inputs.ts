@@ -14,6 +14,7 @@ import {
   StartThreadsIn,
   SubagentAccess,
   ThreadPlacementDefault,
+  VoiceInputMode,
 } from '../index.ts';
 import {
   MAX_PROJECT_IMAGE_CHARS,
@@ -75,6 +76,10 @@ export const SettingsUpdate = z.strictObject({
   subagentMaxConcurrent: z.number().int().min(1).max(64).optional(),
   observerModelId: Id.nullable().optional(),
   decisionModelId: Id.nullable().optional(),
+  voiceModelId: text(120).nullable().optional(),
+  voiceName: text(60).nullable().optional(),
+  voiceSpokenReplies: z.boolean().optional(),
+  voiceInputMode: VoiceInputMode.optional(),
   pushSnapshots: z.boolean().optional(),
   messageWhileRunning: MessageWhileRunning.optional(),
   memoryAskFirst: z.boolean().optional(),
@@ -83,6 +88,7 @@ export const SettingsUpdate = z.strictObject({
   startThreadsIn: StartThreadsIn.optional(),
   autoPullDefaultBranch: z.boolean().optional(),
   promptSuggestions: z.boolean().optional(),
+  commitAttribution: z.boolean().optional(),
   /** Files git ignores that new worktrees get a copy of, in every project; empty copies nothing. */
   worktreeCopy: z.array(text(200)).max(50).optional(),
   /** Days archived threads are kept before permanent deletion; 0 keeps them forever. */
@@ -207,6 +213,8 @@ export const QueueMessageInput = z
     intent: MessageIntent.optional(),
     /** Overrides `messageWhileRunning` (and the bot steer default) for this message. */
     mode: MessageWhileRunning.optional(),
+    /** Target thread to queue into; defaults to the active thread. */
+    threadId: Id.optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,
@@ -324,7 +332,7 @@ export type PostPrReviewInput = z.infer<typeof PostPrReviewInput>;
 
 export const CreateWorktreeInput = z
   .strictObject({
-    /** A new branch to cut. Omitted lets Rokura pick one. */
+    /** A new branch to cut. Omitted lets n8n Werk pick one. */
     branch: BranchName.optional(),
     /** The branch, local or remote, to cut it from; omitted starts from the one Local is on. */
     from: ExistingBranch.optional(),
@@ -337,7 +345,7 @@ export const CreateWorktreeInput = z
     name: z.string().trim().min(1).max(100).optional(),
     /** Where to make it: beside Local on this computer (default), or on the project's cloud machine. */
     placement: Placement.optional(),
-    /** The folder of a worktree made outside n8n Loop, to add to the sidebar as it is instead of making one. */
+    /** The folder of a worktree made outside n8n Werk, to add to the sidebar as it is instead of making one. */
     adopt: z.string().min(1).max(4096).optional(),
   })
   .refine(

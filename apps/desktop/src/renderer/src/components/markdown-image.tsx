@@ -124,7 +124,7 @@ export function MarkdownImage({
 
   return (
     <WorkspaceImage
-      key={cacheKey}
+      key={candidatesKey}
       {...props}
       rawPath={localRaw}
       candidatesKey={candidatesKey}
@@ -151,11 +151,15 @@ function WorkspaceImage({
 }) {
   const {openFile, canSplit} = useArtifacts();
 
-  const [state, setState] = useState<CachedImage | 'pending'>(() => {
-    if (!candidatesKey) return {status: 'error'};
-
-    return getCached(cacheKey) ?? 'pending';
-  });
+  const [state, setState] = useState<{
+    key: string;
+    result: CachedImage | 'pending';
+  }>(() => ({
+    key: cacheKey,
+    result: !candidatesKey
+      ? {status: 'error'}
+      : (getCached(cacheKey) ?? 'pending'),
+  }));
 
   const [visible, setVisible] = useState(
     () => typeof IntersectionObserver === 'undefined',
@@ -164,7 +168,7 @@ function WorkspaceImage({
   const placeholderRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    if (visible || state !== 'pending') return;
+    if (visible || state.result !== 'pending') return;
     const el = placeholderRef.current;
 
     if (!el || typeof IntersectionObserver === 'undefined') {
@@ -186,24 +190,27 @@ function WorkspaceImage({
     observer.observe(el);
 
     return () => observer.disconnect();
-  }, [visible, state]);
+  }, [visible, state.result]);
 
   useEffect(() => {
-    if (!visible || state !== 'pending' || !candidatesKey) return;
+    if (!candidatesKey) return;
+    if (state.key === cacheKey && state.result !== 'pending') return;
+    if (state.result === 'pending' && !visible) return;
     let live = true;
 
     void fetchWorkspaceImage(cacheKey, candidatesKey.split('\0')).then(res => {
-      if (live) setState(res);
+      if (live) setState({key: cacheKey, result: res});
     });
 
     return () => {
       live = false;
     };
-  }, [visible, state, cacheKey, candidatesKey]);
+  }, [visible, state.key, state.result, cacheKey, candidatesKey]);
 
   const label = alt || rawPath;
+  const imageState = state.result;
 
-  if (state === 'pending') {
+  if (imageState === 'pending') {
     return (
       <span
         ref={placeholderRef}
@@ -217,19 +224,19 @@ function WorkspaceImage({
     );
   }
 
-  if (state.status === 'error') {
+  if (imageState.status === 'error') {
     return (
       <span
         className={cn(
           'my-2 inline-flex items-center gap-1.5 rounded-[6px] border border-hairline-soft bg-surface-soft px-2.5 py-1 type-caption text-muted-ink',
           className,
         )}
-        title={state.reason ?? `Could not load ${rawPath}`}
+        title={imageState.reason ?? `Could not load ${rawPath}`}
       >
         <ImageOffIcon size={13} className="shrink-0 text-muted-soft" />
         <span>{label}</span>
-        {state.reason && (
-          <span className="text-muted-soft">({state.reason})</span>
+        {imageState.reason && (
+          <span className="text-muted-soft">({imageState.reason})</span>
         )}
       </span>
     );
@@ -238,7 +245,7 @@ function WorkspaceImage({
   const image = (
     <img
       {...props}
-      src={state.url}
+      src={imageState.url}
       alt={alt ?? ''}
       title={title}
       className={cn(
@@ -254,8 +261,8 @@ function WorkspaceImage({
   return (
     <WithSplitMenu
       openLabel="Open image in tab"
-      onOpen={() => openFile(state.path)}
-      onSplit={canSplit ? edge => openFile(state.path, edge) : undefined}
+      onOpen={() => openFile(imageState.path)}
+      onSplit={canSplit ? edge => openFile(imageState.path, edge) : undefined}
     >
       <button
         type="button"
@@ -263,7 +270,7 @@ function WorkspaceImage({
         onClick={e => {
           if (onClick) onClick(e as never);
           if (e.defaultPrevented || e.currentTarget.closest('a')) return;
-          openFile(state.path);
+          openFile(imageState.path);
         }}
         className="my-2 block max-w-full cursor-zoom-in border-0 bg-transparent p-0 text-left focus-visible:rounded-[6px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >

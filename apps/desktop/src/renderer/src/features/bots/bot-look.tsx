@@ -1,5 +1,5 @@
-import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
-import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
+import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
+import type {QueuedMessage} from '@n8n-werk/protocol/host-api/types';
 
 import type {BotLook} from '@/features/transcript';
 

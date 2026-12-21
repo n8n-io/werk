@@ -1,4 +1,8 @@
-import type {FavoriteModel, ModelSummary} from '@n8n-loop/protocol';
+import type {
+  CredentialSummary,
+  FavoriteModel,
+  ModelSummary,
+} from '@n8n-werk/protocol';
 import {CheckIcon, ChevronDownIcon, StarIcon, ZapIcon} from 'lucide-react';
 import {
   type KeyboardEvent,
@@ -9,6 +13,7 @@ import {
 } from 'react';
 
 import {EffortIcon} from '@/components/icons';
+import {ModelAuthBadge} from '@/components/model-auth-badge';
 import {Button} from '@/components/ui/button';
 import {
   CommandFooter,
@@ -24,10 +29,15 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {MobileSheet} from '@/features/mobile/mobile-sheet';
 import {
+  modelAuthBadge,
+  modelGroupLabel,
+} from '@/features/settings/credential-state';
+import {
   capitalize,
   effectiveEffort,
   effortBars,
   formatTokens,
+  matchesModelSearch,
 } from '@/lib/model-format';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
@@ -52,6 +62,7 @@ const effortLabel = (model: ModelSummary, level: string) =>
  */
 export function ModelEffortPicker({
   models,
+  credentials,
   defaultModelId,
   modelId,
   effort,
@@ -69,6 +80,8 @@ export function ModelEffortPicker({
   openSignal,
 }: {
   models: readonly ModelSummary[];
+  /** Saved credentials, used to show subtle plan / API key badges when relevant. */
+  credentials?: readonly CredentialSummary[];
   /** The model a null `modelId` follows. */
   defaultModelId: string | null;
   modelId: string | null;
@@ -132,13 +145,17 @@ export function ModelEffortPicker({
     })
     .filter((x): x is {fav: FavoriteModel; model: ModelSummary} => Boolean(x));
 
+  const groupOf = (m: ModelSummary) => modelGroupLabel(m, credentials);
+  const triggerAuthBadge =
+    model && credentials ? modelAuthBadge(model, credentials) : null;
+
   const hasFavorites = favoriteEntries.length > 0;
   const favoriteProviders = [
-    ...new Set(favoriteEntries.map(e => e.model.providerName)),
+    ...new Set(favoriteEntries.map(e => groupOf(e.model))),
   ];
 
   const groupedFavoriteEntries = favoriteProviders.flatMap(provider =>
-    favoriteEntries.filter(e => e.model.providerName === provider),
+    favoriteEntries.filter(e => groupOf(e.model) === provider),
   );
 
   const nonFavoriteModels = models.filter(m => !favMap.has(m.id));
@@ -163,17 +180,19 @@ export function ModelEffortPicker({
         id: m.id,
         model: m,
         label: m.name,
-        group: m.providerName,
+        group: groupOf(m),
       }),
     ),
   ];
 
-  const rows = all.filter(
-    r =>
-      !q ||
-      r.label.toLowerCase().includes(q) ||
-      (r.group ?? '').toLowerCase().includes(q) ||
-      (r.model?.providerName ?? '').toLowerCase().includes(q),
+  const rows = all.filter(r =>
+    matchesModelSearch(
+      q,
+      r.label,
+      r.group,
+      r.model?.providerName,
+      r.model?.modelId,
+    ),
   );
 
   const groups = [...new Set(rows.map(r => r.group))].map(label => ({
@@ -212,7 +231,7 @@ export function ModelEffortPicker({
       : (model?.name ?? 'A removed model');
 
   if (isMobile) {
-    const providers = [...new Set(models.map(m => m.providerName))];
+    const providers = [...new Set(models.map(groupOf))];
     const activeLevels = model?.reasoning?.levels ?? [];
     const activeEffort = model ? (effectiveEffort(model, effort) ?? '') : '';
 
@@ -239,13 +258,16 @@ export function ModelEffortPicker({
             />
           )}
           <span className="min-w-0 truncate">{triggerLabel}</span>
+          {triggerAuthBadge && (
+            <ModelAuthBadge badge={triggerAuthBadge} tooltip={false} compact />
+          )}
           <ChevronDownIcon className="shrink-0 opacity-60" />
         </Button>
         <MobileSheet
           open={sheetOpen}
           onClose={() => setSheetOpen(false)}
           title="Model & reasoning"
-          subtitle={model ? `${model.providerName} · ${model.name}` : undefined}
+          subtitle={model ? `${groupOf(model)} · ${model.name}` : undefined}
         >
           {model && (activeLevels.length > 0 || mobileExtra) && (
             <div className="flex flex-col gap-3 border-b border-hairline-soft bg-surface-soft/50 px-4 py-3">
@@ -308,9 +330,12 @@ export function ModelEffortPicker({
                   {provider}
                 </div>
                 {models
-                  .filter(m => m.providerName === provider)
+                  .filter(m => groupOf(m) === provider)
                   .map(m => {
                     const selected = m.id === modelId;
+                    const authBadge = credentials
+                      ? modelAuthBadge(m, credentials)
+                      : null;
 
                     return (
                       <button
@@ -327,7 +352,12 @@ export function ModelEffortPicker({
                             : 'text-ink hover:bg-floor-hover',
                         )}
                       >
-                        <span className="min-w-0 truncate">{m.name}</span>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 truncate">{m.name}</span>
+                          {authBadge && (
+                            <ModelAuthBadge badge={authBadge} tooltip={false} />
+                          )}
+                        </span>
                         {selected && (
                           <CheckIcon size={15} className="shrink-0 text-ink" />
                         )}
@@ -394,9 +424,14 @@ export function ModelEffortPicker({
             />
           )}
           <span className="min-w-0 truncate">{triggerLabel}</span>
+          {triggerAuthBadge && (
+            <ModelAuthBadge badge={triggerAuthBadge} tooltip={false} compact />
+          )}
           <ChevronDownIcon className="opacity-60" />
         </TooltipTrigger>
-        <TooltipContent>Model</TooltipContent>
+        <TooltipContent>
+          {triggerAuthBadge ? `Model · ${triggerAuthBadge}` : 'Model'}
+        </TooltipContent>
       </Tooltip>
       <PopoverContent
         aria-label="Model and reasoning"
@@ -429,11 +464,13 @@ export function ModelEffortPicker({
                 const isFavorites = g.label === 'Favorites';
                 const subGroups = isFavorites
                   ? [
-                      ...new Set(g.rows.map(r => r.model?.providerName ?? '')),
+                      ...new Set(
+                        g.rows.map(r => (r.model ? groupOf(r.model) : '')),
+                      ),
                     ].map(provider => ({
                       provider,
                       rows: g.rows.filter(
-                        r => (r.model?.providerName ?? '') === provider,
+                        r => (r.model ? groupOf(r.model) : '') === provider,
                       ),
                     }))
                   : [{provider: null, rows: g.rows}];
@@ -472,6 +509,10 @@ export function ModelEffortPicker({
                           const at = rows.indexOf(r);
                           const chosen = r.id === modelId;
                           const isFav = Boolean(r.id && favMap.has(r.id));
+                          const authBadge =
+                            r.model && credentials
+                              ? modelAuthBadge(r.model, credentials)
+                              : null;
 
                           return (
                             <div
@@ -494,6 +535,9 @@ export function ModelEffortPicker({
                                 <span className="min-w-0 truncate">
                                   {r.label}
                                 </span>
+                                {authBadge && (
+                                  <ModelAuthBadge badge={authBadge} />
+                                )}
                                 {chosen && (
                                   <CheckIcon className="text-attention-ink!" />
                                 )}

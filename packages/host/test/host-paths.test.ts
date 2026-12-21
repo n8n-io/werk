@@ -4,9 +4,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {invokeCapability} from '@n8n-loop/protocol/host-api/capabilities';
-import type {InvokeName} from '@n8n-loop/protocol/host-api/ipc';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {invokeCapability} from '@n8n-werk/protocol/host-api/capabilities';
+import type {InvokeName} from '@n8n-werk/protocol/host-api/ipc';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {connectInMemory, createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
@@ -34,7 +34,7 @@ function pathsIn(value: unknown, root: string, at = ''): string[] {
 }
 
 test('portable calls send and return no host paths beyond the declared project bindings', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-paths-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-paths-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
   writeFileSync(join(work, 'notes.md'), '# notes\n');

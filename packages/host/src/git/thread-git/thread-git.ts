@@ -1,7 +1,7 @@
 import type {
   PostPrReviewInput,
   SharedChoice,
-} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AgentStaging,
   BranchLog,
@@ -14,7 +14,7 @@ import type {
   SharedFile,
   StagedChange,
   UnstagedChange,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /**
  * The changes bar's git work for one thread, wherever the thread runs: in a checkout on this computer that other

@@ -1,5 +1,5 @@
-import type {ModelSummary} from '@n8n-loop/protocol';
-import type {ModelReasoning} from '@n8n-loop/protocol/host-api/types';
+import type {ModelSummary} from '@n8n-werk/protocol';
+import type {ModelReasoning} from '@n8n-werk/protocol/host-api/types';
 
 /** The level a model runs at: its own pick when the model offers it, else the model's setting. */
 export function effectiveEffort(
@@ -61,4 +61,31 @@ export function effortBars(r: ModelReasoning, effort: string): 0 | 1 | 2 | 3 {
   const last = Math.max(1, r.levels.length - 1);
 
   return (1 + Math.round((i / last) * 2)) as 1 | 2 | 3;
+}
+
+/**
+ * Matches a model search query across one or more fields, ignoring punctuation separators
+ * so queries like "gpt 6.3", "gpt-6.3", "gpt6.3", or "sonnet 4.6" all match.
+ */
+export function matchesModelSearch(
+  query: string,
+  ...fields: (string | null | undefined)[]
+): boolean {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return true;
+
+  const tokens = trimmed.split(/[\s\-_/:]+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  const haystack = fields.filter(Boolean).join(' ').toLowerCase();
+  const normalized = haystack.replace(/[-_/:]+/g, ' ');
+  const dotted = normalized.replace(/\./g, ' ');
+  const compact = haystack.replace(/[\s\-_/:]+/g, '');
+
+  return tokens.every(
+    token =>
+      normalized.includes(token) ||
+      dotted.includes(token.replace(/\./g, ' ')) ||
+      compact.includes(token),
+  );
 }

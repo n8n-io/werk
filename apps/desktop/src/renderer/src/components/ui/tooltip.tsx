@@ -4,7 +4,7 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { cn } from "cn"
 
 function TooltipProvider({
-  delay = 650,
+  delay = 150,
   ...props
 }: TooltipPrimitive.Provider.Props) {
   return (
@@ -31,13 +31,17 @@ function TooltipContent({
   align = "center",
   alignOffset = 0,
   collisionPadding = 10,
+  interactive = false,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props &
   Pick<
     TooltipPrimitive.Positioner.Props,
     "align" | "alignOffset" | "collisionPadding" | "side" | "sideOffset"
-  >) {
+  > & {
+    /** Allow moving the pointer into the tooltip to read or select its text. */
+    interactive?: boolean
+  }) {
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Positioner
@@ -46,14 +50,17 @@ function TooltipContent({
         collisionPadding={collisionPadding}
         side={side}
         sideOffset={sideOffset}
-        // A tooltip only shows text: clicks go through it, so while it slides in over its own small trigger
-        // (an icon button) a quick click still reaches the button.
-        className="pointer-events-none isolate z-50"
+        // Non-interactive tooltips let clicks pass through so a quick click on a small trigger still lands.
+        className={cn(
+          interactive ? "pointer-events-auto" : "pointer-events-none",
+          "isolate z-50"
+        )}
       >
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"
           className={cn(
             "z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-[6px] border border-hairline bg-surface px-2.5 py-1.5 text-[12px] leading-4 font-medium tracking-[-0.005em] text-ink shadow-[0_6px_20px_rgb(0_0_0/14%),inset_0_1px_0_rgb(255_255_255/7%)] dark:shadow-[0_6px_20px_rgb(0_0_0/32%),inset_0_1px_0_rgb(255_255_255/7%)] has-data-[slot=kbd]:pr-1.5 data-[side=bottom]:slide-in-from-top-1 data-[side=inline-end]:slide-in-from-left-1 data-[side=inline-start]:slide-in-from-right-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-[3px] data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            interactive && "select-text cursor-auto",
             className
           )}
           {...props}

@@ -5,7 +5,7 @@ import type {
   CoreEventInput,
   PendingAction,
   PermissionRule,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {Sandbox} from '../../execution/sandbox.ts';
 import {
@@ -300,7 +300,7 @@ export class ApprovalFlow {
         : {refused: rejection(decision)};
     }
 
-    // Tools that run only what the user approved (Rokura settings changes) take a rule's or the user's standing
+    // Tools that run only what the user approved (n8n Werk settings changes) take a rule's or the user's standing
     // approval (e.g. memory's auto-approve setting) as the user's.
     if (!gate || (gate === gated && gate.decision !== 'allow')) return {};
 
@@ -354,8 +354,21 @@ export class ApprovalFlow {
     const {opts} = this.host;
 
     for (const {path, directory} of this.rawOutsidePaths(def, input)) {
-      // Saved tool outputs are read where they are, without asking (writes still require approval).
-      if (!def.policy.writes && (await isToolOutput(path))) continue;
+      const files = opts.sandbox.toolOutputFiles;
+      if (!def.policy.writes && (await isToolOutput(path, files))) continue;
+
+      // A folder grant (automatic under yolo) would expose every thread's outputs.
+      if (
+        files &&
+        (isLexicalToolOutput(path) || isLexicalToolOutput(directory))
+      ) {
+        return {
+          summary: 'Saved output unavailable',
+          reason:
+            'Only this sandbox’s saved output files can be read, and they are read-only.',
+        };
+      }
+
       const action: PendingAction = {kind: 'external', path, directory};
       const ruled = opts.permissions
         ? checkRules(opts.permissions.rules(), action)

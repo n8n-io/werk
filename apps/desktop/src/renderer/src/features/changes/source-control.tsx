@@ -1,11 +1,11 @@
-import type {Checkout, Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Checkout, Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchLog,
   ChangeStage,
   Project,
   StagedChange,
   UnstagedChange,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -73,6 +73,7 @@ import {
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
@@ -629,13 +630,13 @@ export const SourceControl = memo(function SourceControl({
   /** Runs a branch-level git action (merge/rebase) and refreshes both the panel and place status. */
   const runPlaceAction = async (
     fn: () => Promise<
-      import('@n8n-loop/protocol/host-api/types').WorktreeResult
+      import('@n8n-werk/protocol/host-api/types').WorktreeResult
     >,
     options: {
       worktreeId?: string | null;
       inLocal?: boolean;
       again?: Notice['again'];
-      placement?: import('@n8n-loop/protocol/host-api/types').Placement;
+      placement?: import('@n8n-werk/protocol/host-api/types').Placement;
     },
   ) => {
     setActionBusy(true);
@@ -1216,7 +1217,7 @@ export const SourceControl = memo(function SourceControl({
               value={message}
               onChange={e => setMessage(e.target.value)}
               onKeyDown={e => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                if (isShortcut('submit-field', e)) {
                   e.preventDefault();
                   if (canCommit) void commit();
                 }
@@ -1862,7 +1863,7 @@ function formatAheadBehind(log: BranchLog): {
     log.upstream.behind === log.behind
   ) {
     if (log.upstream.ahead > 0 && log.upstream.behind > 0) {
-      detail = 'Diverged from remote — sync to reconcile';
+      detail = 'Diverged from remote. Sync to reconcile';
     } else if (log.upstream.ahead > 0) {
       detail = 'Not yet pushed to remote';
     } else {

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import {INLINE_CHARS} from '../../src/execution/tool-output.ts';
@@ -12,7 +12,7 @@ import {INLINE_CHARS} from '../../src/execution/tool-output.ts';
 const PNG_HEADER = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 function workspace(files: Record<string, string | Uint8Array>) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-ws-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-ws-'));
   for (const [name, data] of Object.entries(files))
     writeFileSync(path.join(dir, name), data);
 

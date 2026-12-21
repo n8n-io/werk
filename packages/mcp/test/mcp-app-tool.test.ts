@@ -7,7 +7,7 @@ import path from 'node:path';
 import {after, test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {appTools, mergeProviders, Session} from '@n8n-loop/core';
+import {appTools, mergeProviders, Session} from '@n8n-werk/core';
 import type {
   ApprovalPolicy,
   ClientMsg,
@@ -15,8 +15,8 @@ import type {
   McpCatalogEntry,
   McpRequest,
   PendingAction,
-} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -50,8 +50,8 @@ const call = (input: object, id = 'c1') =>
       toolCallId: id,
       toolName: 'call_tool',
       input: JSON.stringify({
-        namespace: 'loop',
-        tool: 'loop_mcp',
+        namespace: 'werk',
+        tool: 'werk_mcp',
         arguments: input,
       }),
     },
@@ -68,7 +68,7 @@ const lookup = (id = 'lookup1') =>
       type: 'tool-call',
       toolCallId: id,
       toolName: 'find_tools',
-      input: JSON.stringify({namespace: 'loop', tools: ['loop_mcp']}),
+      input: JSON.stringify({namespace: 'werk', tools: ['werk_mcp']}),
     },
     {
       type: 'finish',
@@ -97,7 +97,7 @@ function setup(
   registry?: McpServiceOptions['registry'],
   follows?: McpAppToolOptions['follows'],
 ) {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-app-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-app-'));
   const dir = path.join(base, 'api');
   mkdirSync(dir);
   const saved = new Map<string, string>();
@@ -178,7 +178,7 @@ test('approved unfollow without a match reports an error, not a success summary'
   assert.match(result.summary, /No matching follow/);
 });
 
-test('reads run without asking, and the prompt tells the agent to manage n8n Loop through the tool', async () => {
+test('reads run without asking, and the prompt tells the agent to manage n8n Werk through the tool', async () => {
   const {session, events, model} = setup(
     [call({action: 'list'}), done()],
     () => ({decision: 'reject'}),
@@ -189,14 +189,14 @@ test('reads run without asking, and the prompt tells the agent to manage n8n Loo
   assert.match(finished(events)[0]?.output ?? '', /No MCP servers/);
   assert.match(
     JSON.stringify(model.doStreamCalls[0]?.prompt),
-    /n8n Loop's own setup.*loop_mcp.*loop namespace/,
+    /n8n Werk's own setup.*werk_mcp.*werk namespace/,
   );
 
-  // `loop_mcp` lives in the deferred `loop` namespace, not in the direct tool set.
-  assert.ok(!model.doStreamCalls[0]?.tools?.some(t => t.name === 'loop_mcp'));
+  // `werk_mcp` lives in the deferred `werk` namespace, not in the direct tool set.
+  assert.ok(!model.doStreamCalls[0]?.tools?.some(t => t.name === 'werk_mcp'));
   assert.match(
     JSON.stringify(model.doStreamCalls[0]?.prompt),
-    /- loop \([^)]*\): .*loop_mcp/,
+    /- werk \([^)]*\): .*werk_mcp/,
   );
 });
 
@@ -206,7 +206,7 @@ test('adding a server is a proposal; the user saves its secret and it connects',
     name: 'fx',
     command: process.execPath,
     args: [fixture],
-    env: {FIXTURE_PREFIX: '${ROKURA_APP_TEST_PREFIX}'},
+    env: {FIXTURE_PREFIX: '${LOOP_APP_TEST_PREFIX}'},
   };
 
   const {session, events, changes, globalFile} = setup(
@@ -218,7 +218,7 @@ test('adding a server is a proposal; the user saves its secret and it connects',
       // The card saves secrets straight to the host, never through the session.
       void service.handle({
         type: 'mcp.setSecret',
-        name: 'ROKURA_APP_TEST_PREFIX',
+        name: 'LOOP_APP_TEST_PREFIX',
         value: '> ',
       });
 
@@ -239,7 +239,7 @@ test('adding a server is a proposal; the user saves its secret and it connects',
         name: 'fx',
         config: {command: add.command, args: add.args, env: add.env},
       },
-      missingSecrets: ['ROKURA_APP_TEST_PREFIX'],
+      missingSecrets: ['LOOP_APP_TEST_PREFIX'],
     },
   } satisfies PendingAction);
 
@@ -254,7 +254,7 @@ test('adding a server is a proposal; the user saves its secret and it connects',
   assert.match(result?.output ?? '', /Added fx/);
   assert.match(
     result?.output ?? '',
-    /saved ROKURA_APP_TEST_PREFIX on this computer.*\$\{ROKURA_APP_TEST_PREFIX\}/,
+    /saved LOOP_APP_TEST_PREFIX on this computer.*\$\{LOOP_APP_TEST_PREFIX\}/,
   );
 
   assert.match(
@@ -334,7 +334,7 @@ test("the catalog is searched without asking, and adding from it proposes the en
 
   assert.match(
     search?.output ?? '',
-    /- linear: Linear — .*\n {2}verified; the user signs in from the card; https:\/\/mcp\.linear\.app\/mcp/,
+    /- linear: Linear - .*\n {2}verified; the user signs in from the card; https:\/\/mcp\.linear\.app\/mcp/,
   );
 
   assert.match(search?.output ?? '', /from_catalog/);
@@ -362,6 +362,74 @@ test("the catalog is searched without asking, and adding from it proposes the en
   } satisfies PendingAction);
 });
 
+test('adding n8n proposes only OAuth and the instance URL even with a stored token', async () => {
+  const {session, service, events, changes} = setup(
+    [
+      call({action: 'search_catalog', query: 'n8n'}),
+      call({action: 'add', from_catalog: 'n8n'}, 'c2'),
+      done(),
+    ],
+    () => ({decision: 'reject'}),
+    'auto',
+  );
+
+  await service.handle({
+    type: 'mcp.setSecret',
+    name: 'N8N_MCP_TOKEN',
+    value: 'stored-token',
+  });
+
+  await session.handle({type: 'session.message', text: 'connect n8n'});
+
+  assert.match(
+    finished(events)[0]?.output ?? '',
+    /instance URL.*OAuth by default.*MCP token tab/,
+  );
+
+  const action = approvals(events)[0]?.action;
+  assert.ok(action?.kind === 'app' && action.proposal.domain === 'mcp');
+  const {request, catalog, missingSecrets} = action.proposal;
+  const config = {url: '${N8N_INSTANCE_URL}/mcp-server/http'};
+  assert.deepEqual(request, {type: 'mcp.save', name: 'n8n', config});
+  assert.equal(catalog?.auth, 'oauth');
+  assert.deepEqual(
+    catalog?.secrets.map(s => s.name),
+    ['N8N_INSTANCE_URL'],
+  );
+
+  assert.deepEqual(missingSecrets ?? [], service.missingSecrets(config));
+  assert.deepEqual(changes, []);
+  assert.equal(service.server('n8n'), undefined);
+  assert.doesNotMatch(JSON.stringify(events), /stored-token/);
+});
+
+test('the user can approve the advanced n8n token template as a revised save', async () => {
+  const {session, service, changes} = setup(
+    [call({action: 'add', from_catalog: 'n8n'}), done()],
+    (_, host) => {
+      const token = host.catalogEntry('n8n')?.tokenAuth;
+      assert.ok(token);
+      // Keep this test offline even if the credentials are set in the environment.
+      const request: McpRequest = {
+        type: 'mcp.save',
+        name: 'n8n',
+        config: {...token.config, disabled: true},
+      };
+
+      return {
+        decision: 'approve',
+        revised: {kind: 'app', proposal: {domain: 'mcp', request}},
+      };
+    },
+  );
+
+  await session.handle({type: 'session.message', text: 'connect n8n'});
+  assert.equal(changes.length, 1);
+  assert.deepEqual(service.server('n8n')?.config.headers, {
+    Authorization: 'Bearer ${N8N_MCP_TOKEN}',
+  });
+});
+
 test('a registry entry found by a search can be added, its secrets asked for on the card', async () => {
   const entry: McpCatalogEntry = {
     id: 'registry:com.acme/weather',
@@ -370,10 +438,10 @@ test('a registry entry found by a search can be added, its secrets asked for on 
     description: 'Forecasts.',
     source: 'registry',
     auth: 'secret',
-    secrets: [{name: 'ROKURA_CATALOG_TEST_TOKEN', label: 'Acme API key'}],
+    secrets: [{name: 'LOOP_CATALOG_TEST_TOKEN', label: 'Acme API key'}],
     config: {
       url: 'https://acme.test/mcp',
-      headers: {Authorization: 'Bearer ${ROKURA_CATALOG_TEST_TOKEN}'},
+      headers: {Authorization: 'Bearer ${LOOP_CATALOG_TEST_TOKEN}'},
     },
   };
 
@@ -403,7 +471,7 @@ test('a registry entry found by a search can be added, its secrets asked for on 
 
   assert.match(
     search?.output ?? '',
-    /unverified, from the MCP registry; needs \$\{ROKURA_CATALOG_TEST_TOKEN\} \(Acme API key\)/,
+    /unverified, from the MCP registry; needs \$\{LOOP_CATALOG_TEST_TOKEN\} \(Acme API key\)/,
   );
 
   const [request] = approvals(events);
@@ -419,7 +487,7 @@ test('a registry entry found by a search can be added, its secrets asked for on 
     config: entry.config,
   });
 
-  assert.deepEqual(proposal.missingSecrets, ['ROKURA_CATALOG_TEST_TOKEN']);
+  assert.deepEqual(proposal.missingSecrets, ['LOOP_CATALOG_TEST_TOKEN']);
   assert.equal(proposal.catalog?.source, 'registry');
 });
 
@@ -448,7 +516,7 @@ async function brokenSlack(
   await t.service.handle({
     type: 'mcp.save',
     name: 'slack',
-    config: {command: 'rokura-no-such-command-xyz'},
+    config: {command: 'loop-no-such-command-xyz'},
   });
 
   const status = await t.service.settle('slack', 10_000);
@@ -619,7 +687,7 @@ test('a server that connects via sign_in mid-turn is immediately usable in the s
   const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
 
   try {
-    const base = mkdtempSync(path.join(tmpdir(), 'rokura-reauth-'));
+    const base = mkdtempSync(path.join(tmpdir(), 'loop-reauth-'));
     const dir = path.join(base, 'api');
     mkdirSync(dir);
     const service = new McpService({

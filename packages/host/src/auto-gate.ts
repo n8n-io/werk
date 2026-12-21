@@ -4,7 +4,7 @@ import {
   type Middleware,
   classifyAutoAction,
   isSafe,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 
 import type {AppContext} from './app-context';
 import {botForThread} from './composition/bots';

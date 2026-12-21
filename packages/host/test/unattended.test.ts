@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent, MessageIntent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent, MessageIntent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import type {StoredBot} from '../src/bots/bots.ts';
 import {
@@ -16,8 +16,8 @@ import {
 } from '../src/bots/unattended.ts';
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(path.join(tmpdir(), 'rokura-unattended-'));
-const work = mkdtempSync(path.join(tmpdir(), 'rokura-unattended-work-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'loop-unattended-'));
+const work = mkdtempSync(path.join(tmpdir(), 'loop-unattended-work-'));
 writeFileSync(path.join(work, 'a.txt'), 'alpha\n');
 const env = testEnv(dir);
 
@@ -71,7 +71,7 @@ async function askingThread(expireMs: number) {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
   const {ThreadRegistry} = await import('../src/threads/thread-registry.ts');
-  const {askUserTools} = await import('@n8n-loop/core');
+  const {askUserTools} = await import('@n8n-werk/core');
   const store = await WorkspaceStore.open(null, dir);
   const project =
     store.projects[0] ??

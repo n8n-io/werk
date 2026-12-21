@@ -1,10 +1,10 @@
-import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
   BotQueuePauseReason,
   Project,
   QueuedMessage,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowUpIcon,
   BotIcon,
@@ -150,7 +150,7 @@ function BotQueueHeader({
   onToggle?: () => void;
 }) {
   return (
-    <div className="flex items-center gap-2 py-1.5 pr-2 pl-4">
+    <div className="flex min-h-8 items-center gap-1.5 py-1 pr-2 pl-4">
       <BotIcon
         size={12}
         className={cn(
@@ -451,6 +451,17 @@ function QueueRow({
               <CornerDownRightIcon size={13} />
             </TabIconAction>
           )}
+          <TabIconAction
+            label={
+              m.steering
+                ? 'Stop steering: it waits for the turn to finish'
+                : 'Remove from the queue'
+            }
+            className={held ? TAB_ICON_ACTION_LAST : undefined}
+            onClick={() => onAction(m.id, m.steering ? 'unsteer' : 'remove')}
+          >
+            <XIcon size={13} />
+          </TabIconAction>
           {/* The main action: the same shape as the others, picked out by its brighter icon. */}
           {!held && (
             <TabIconAction
@@ -459,23 +470,12 @@ function QueueRow({
                   ? 'Send now: stop the agent and send this instead'
                   : 'Send now'
               }
-              className="text-ink"
+              className={cn('text-ink', TAB_ICON_ACTION_LAST)}
               onClick={() => onAction(m.id, 'send')}
             >
               <ArrowUpIcon size={13} />
             </TabIconAction>
           )}
-          <TabIconAction
-            label={
-              m.steering
-                ? 'Stop steering: it waits for the turn to finish'
-                : 'Remove from the queue'
-            }
-            className={TAB_ICON_ACTION_LAST}
-            onClick={() => onAction(m.id, m.steering ? 'unsteer' : 'remove')}
-          >
-            <XIcon size={13} />
-          </TabIconAction>
         </>
       )}
     </div>

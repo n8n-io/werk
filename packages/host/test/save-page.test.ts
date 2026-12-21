@@ -10,14 +10,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 
 import type {AppContext} from '../src/app-context.ts';
 import {canvasDocument} from '../src/canvas/canvas-kit.ts';
 import {standalonePage} from '../src/canvas/save-page.ts';
 import {fileHandlers} from '../src/handlers/file-handlers.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'rokura-save-page-'));
+const dir = mkdtempSync(join(tmpdir(), 'loop-save-page-'));
 after(() => rmSync(dir, {recursive: true, force: true}));
 
 test('a built page takes in its scripts, stylesheets, images and their fonts, and leaves the web alone', async () => {

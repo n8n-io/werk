@@ -1,7 +1,7 @@
 import {join} from 'node:path';
 
-import type {BrowserControl, DesktopShell, ImageCodec} from '@n8n-loop/host';
-import {RpcPeer} from '@n8n-loop/protocol/host-api/port-rpc';
+import type {BrowserControl, DesktopShell, ImageCodec} from '@n8n-werk/host';
+import {RpcPeer} from '@n8n-werk/protocol/host-api/port-rpc';
 import {
   MessageChannelMain,
   utilityProcess,
@@ -18,7 +18,7 @@ import {
   type ServerStart,
 } from '../shared/bridge';
 import {HOST_PORT_CHANNEL} from '../shared/main-calls';
-import {getMainTelemetry} from './telemetry';
+import {setMainTelemetryEnabled} from './telemetry';
 
 /** Built next to main's own bundle by electron-vite (see electron.vite.config.ts). */
 const SERVER_ENTRY = join(__dirname, 'server.js');
@@ -78,7 +78,7 @@ export class ServerProcess {
     this.lastStartError = undefined;
 
     const child = utilityProcess.fork(SERVER_ENTRY, [], {
-      serviceName: 'n8n Loop Server',
+      serviceName: 'n8n Werk Server',
       stdio: 'inherit',
       env: process.env,
     });
@@ -272,7 +272,7 @@ export class ServerProcess {
 
         return;
       case 'telemetryEnabled':
-        getMainTelemetry().setEnabled(Boolean(payload));
+        setMainTelemetryEnabled(Boolean(payload));
     }
   }
 

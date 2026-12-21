@@ -8,7 +8,7 @@ import {withUsage} from './usage/meter.ts';
 /** What the model answers when it has no guess, because the user said they're done. */
 export const NO_PREDICTION = 'NO_PREDICTION';
 
-/** The instruction that asks for the guess, word for word as Orca sends it to Codex. */
+/** The instruction that asks the model to predict the user's next message. */
 export const PROMPT_SUGGESTION_INSTRUCTION =
   'Do not call any tools and do not continue the task. Write the message the user is most likely to send you next, ' +
   'worded the way they write to you: a short, direct request of at most 20 words. Prefer a concrete next step that ' +

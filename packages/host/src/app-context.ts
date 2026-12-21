@@ -1,15 +1,16 @@
-import {randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {
   type Catalog,
+  CommitAttributionTracker,
+  formatAttributionLabel,
   loadCatalog,
   type SettingsHost,
   snapshotCatalog,
   suggestNextPrompt,
   withUsage,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   DocumentMcpConfig,
   emptyMcpRuntime,
@@ -21,16 +22,16 @@ import {
   type McpRuntime,
   McpService,
   parseMcpFile,
-} from '@n8n-loop/mcp';
-import type {MemoryStore} from '@n8n-loop/protocol';
-import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
+} from '@n8n-werk/mcp';
+import type {MemoryStore} from '@n8n-werk/protocol';
+import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   ModelPricing,
   Placement,
   SessionInfo,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
-import {noopTelemetry, type TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/protocol/host-api/types';
+import {noopTelemetry, type TelemetryClient} from '@n8n-werk/telemetry';
 
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
@@ -53,6 +54,7 @@ import {
   moveOldAutomations,
 } from './composition/bots';
 import {composeMemory} from './composition/memory';
+import {composeMods} from './composition/mods';
 import {composeThreadRoutines} from './composition/thread-routines';
 import {sessionTools} from './composition/tools';
 import {composeUsage, createTelemetryAiObserver} from './composition/usage';
@@ -79,13 +81,15 @@ import {
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
 import {modelPrice} from './model-price';
+import type {ModManager} from './mods/mod-manager';
 import {resolveRuntime} from './runtime';
+import {threadEffort} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
 import {SkillSourcesService} from './skills/skill-sources';
 import {sandboxMounts, type StoredWorktree} from './sources';
 import {ScratchpadStore} from './stores/scratchpad-store';
-import type {SettingsStore} from './stores/settings-store';
+import {isPlanModelId, type SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
 import {HostTerminals} from './terminals/host-terminals';
@@ -153,6 +157,8 @@ export class AppContext {
   private agentsWorking = false;
   /** Messages sent while a thread's agent was working. */
   readonly queue: MessageQueue;
+  /** Per-thread commit attribution: which models' subagents assisted work not yet committed. */
+  private readonly commitTrackers = new Map<string, CommitAttributionTracker>();
   /** Git changes waiting for their places' threads to finish their turns. */
   readonly gitQueue: GitQueue;
   /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
@@ -202,12 +208,14 @@ export class AppContext {
   readonly threadRoutines!: ThreadRoutines;
   /** Unified Tasks across Loop Local and connected apps. */
   readonly todos!: TodoService;
+  /** User and workspace host mods. */
+  readonly mods!: ModManager;
   /** Where the events bots' triggers wait for come from; they go to the bots. */
   readonly triggers: TriggerHub = new TriggerHub(event =>
     this.bots.onTrigger(event),
   );
 
-  /** n8n Loop's own happenings, fed as they happen, for bots' triggers. */
+  /** n8n Werk's own happenings, fed as they happen, for bots' triggers. */
   readonly loopEvents: LoopTriggerSource;
   /** Watches local project git repositories for new commits when any bot has a `git.committed` trigger. */
   readonly commitWatch: GitCommitWatcher;
@@ -224,29 +232,27 @@ export class AppContext {
     string,
     ReturnType<typeof setInterval>
   >();
+  /** Monotonic token for active turn cleanup. */
+  private nextTurnToken = 0;
   /** Turn start timestamps, TTFT, cost, and tool-call counts keyed by thread id, for duration & usage telemetry. */
   private readonly activeTurns = new Map<
     string,
     {
-      traceId: string;
+      turnToken: number;
       startedAt: number;
       firstTokenAt?: number;
       toolCalls: number;
       costUsd: number;
       modelId?: string;
       isBot: boolean;
-      inputText?: string;
     }
   >();
-  /** Pending trace IDs seeded right before `session.handle` so `turn.started` joins the same trace. */
-  private readonly pendingTurnTraces = new Map<
-    string,
-    {traceId: string; inputText?: string}
-  >();
-  /** In-flight tool call metadata keyed by `callId`, for approval, span, and failure telemetry. */
+  /** Pending turn token seeded right before `session.handle` so `turn.started` pairs with `finally`. */
+  private readonly pendingTurnTokens = new Map<string, number>();
+  /** In-flight tool call metadata keyed by `callId`, for approval and failure telemetry. */
   private readonly activeToolCalls = new Map<
     string,
-    {tool: string; startedAt: number; traceId?: string}
+    {tool: string; turnToken?: number}
   >();
   /** Pending approval metadata keyed by `requestId`, for `approval_responded` and denial filtering. */
   private readonly pendingApprovals = new Map<
@@ -255,6 +261,31 @@ export class AppContext {
   >();
   /** Tool `callId`s whose approval was rejected, so they aren't counted as `tool_failed`. */
   private readonly deniedToolCalls = new Set<string>();
+
+  /** The commit-attribution tracker for a thread, created on first use. */
+  commitAttributionFor(threadId: string): CommitAttributionTracker {
+    let tracker = this.commitTrackers.get(threadId);
+
+    if (!tracker) {
+      tracker = new CommitAttributionTracker({
+        enabled: () => this.settings.commitAttribution,
+        selfLabel: () => {
+          const thread = this.store.thread(threadId);
+          const model = this.settings.modelFor(thread?.modelId);
+          if (!model) return null;
+
+          return formatAttributionLabel(
+            model.name,
+            threadEffort(model, thread?.effort),
+          );
+        },
+      });
+
+      this.commitTrackers.set(threadId, tracker);
+    }
+
+    return tracker;
+  }
 
   /** Resolves the tool or action name for a pending approval request, for telemetry. */
   approvalToolName(requestId: string): string {
@@ -326,7 +357,16 @@ export class AppContext {
       join(env.dataDir, 'canvas-themes.json'),
     );
 
-    this.skillSources = new SkillSourcesService(env.dataDir, env.homeDir);
+    const linuxSkills =
+      process.platform === 'linux' &&
+      env.globalSkills !== false &&
+      !env.cloudOnly;
+
+    this.skillSources = new SkillSourcesService(
+      env.dataDir,
+      env.homeDir,
+      linuxSkills ? () => this.threads.invalidateAll() : undefined,
+    );
 
     this.attention = new ThreadAttention(
       store,
@@ -402,6 +442,7 @@ export class AppContext {
     store.onDeleted = id => {
       this.threadRoutines?.removeThread(id);
       this.follows?.removeThread(id);
+      this.commitTrackers.delete(id);
     };
 
     store.onArchived = ids => {
@@ -431,7 +472,7 @@ export class AppContext {
           void this.scripts.runHooksForTrigger(
             effectivePlace,
             'thread:archive',
-            {LOOP_THREAD_ID: id},
+            {WERK_THREAD_ID: id, LOOP_THREAD_ID: id},
           );
         }
       }
@@ -505,10 +546,16 @@ export class AppContext {
             },
             'git:commit',
             {
+              WERK_COMMIT_HASH: info.hash,
+              WERK_COMMIT_BRANCH: info.branch,
+              WERK_COMMIT_SUBJECT: info.subject,
               LOOP_COMMIT_HASH: info.hash,
               LOOP_COMMIT_BRANCH: info.branch,
               LOOP_COMMIT_SUBJECT: info.subject,
-              ...(threadId && {LOOP_THREAD_ID: threadId}),
+              ...(threadId && {
+                WERK_THREAD_ID: threadId,
+                LOOP_THREAD_ID: threadId,
+              }),
             },
           );
         }
@@ -575,7 +622,14 @@ export class AppContext {
       ephemeral: this.env.ephemeral,
       reviewProfile: this.env.reviewProfile,
       store,
-      runtime: (projectId, threadId) => this.runtime(projectId, threadId),
+      runtime: (projectId, threadId, skillDirs, toolOutputFiles) =>
+        this.runtime(projectId, threadId, skillDirs, toolOutputFiles),
+      globalSkillDirs: linuxSkills
+        ? threadId =>
+            this.settings.sandbox && !this.isCloudThread(threadId)
+              ? this.skillSources.globalSkillDirs()
+              : undefined
+        : undefined,
       images: this.env.images,
       longTerm: {
         render: async projectId =>
@@ -656,6 +710,8 @@ export class AppContext {
 
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
+        if (this.settings.featureFlag('mods'))
+          this.mods?.onThreadEvent(threadId, event);
         this.botNotices.onThreadEvent(threadId, event);
         this.loopEvents.threadEvent(threadId, event);
 
@@ -684,8 +740,7 @@ export class AppContext {
 
           this.activeToolCalls.set(event.callId, {
             tool: event.tool,
-            startedAt: Date.now(),
-            traceId: active?.traceId,
+            turnToken: active?.turnToken,
           });
         }
 
@@ -715,24 +770,6 @@ export class AppContext {
           const toolName = toolEntry?.tool ?? 'unknown';
           this.activeToolCalls.delete(event.callId);
           const wasDenied = this.deniedToolCalls.delete(event.callId);
-          const traceId =
-            toolEntry?.traceId ?? this.activeTurns.get(threadId)?.traceId;
-
-          if (traceId) {
-            this.telemetry.captureAiSpan({
-              traceId,
-              sessionId: threadId,
-              spanId: event.callId,
-              spanName: `tool:${toolName}`,
-              latencySeconds: toolEntry
-                ? Math.max(0, (Date.now() - toolEntry.startedAt) / 1000)
-                : undefined,
-              isError: !event.ok && !wasDenied,
-              ...(!event.ok && !wasDenied ? {error: event.summary} : {}),
-              outputState: {ok: event.ok, summary: event.summary},
-              properties: {tool_name: toolName, denied: wasDenied},
-            });
-          }
 
           if (!event.ok && !wasDenied) {
             const parts = toolName.startsWith('mcp__')
@@ -779,7 +816,7 @@ export class AppContext {
 
           if (activeTurn) {
             this.activeTurns.delete(threadId);
-            this.cleanupTraceToolCalls(activeTurn.traceId);
+            this.cleanupTurnToolCalls(activeTurn.turnToken);
             const meta = store.thread(threadId);
             const modelCfg = settings.modelFor(
               activeTurn.modelId ?? meta?.modelId,
@@ -816,27 +853,11 @@ export class AppContext {
               ...(activeTurn.costUsd > 0
                 ? {cost_usd: Number(activeTurn.costUsd.toFixed(6))}
                 : {}),
+              // The model the turn started on: `modelFor` falls back to another model once a plan is signed out.
+              billing: isPlanModelId(activeTurn.modelId ?? modelCfg?.id)
+                ? 'plan'
+                : 'api',
               is_bot: activeTurn.isBot,
-            });
-
-            this.telemetry.captureAiTrace({
-              traceId: activeTurn.traceId,
-              sessionId: threadId,
-              spanName: activeTurn.isBot ? 'bot_turn' : 'agent_turn',
-              ...(activeTurn.inputText !== undefined
-                ? {inputState: [{role: 'user', content: activeTurn.inputText}]}
-                : {}),
-              outputState: {
-                outcome,
-                tool_call_count: activeTurn.toolCalls,
-              },
-              latencySeconds: durationMs / 1000,
-              isError: outcome === 'error',
-              properties: {
-                provider: modelCfg?.providerId ?? 'unknown',
-                model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
-                is_bot: activeTurn.isBot,
-              },
             });
           }
         }
@@ -846,16 +867,17 @@ export class AppContext {
           const meta = store.thread(threadId);
           const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
           const modelCfg = settings.modelFor(meta?.modelId);
-          const pending = this.pendingTurnTraces.get(threadId);
-          this.pendingTurnTraces.delete(threadId);
+          const turnToken =
+            this.pendingTurnTokens.get(threadId) ?? ++this.nextTurnToken;
+
+          this.pendingTurnTokens.delete(threadId);
           this.activeTurns.set(threadId, {
-            traceId: pending?.traceId ?? randomUUID(),
+            turnToken,
             startedAt: Date.now(),
             toolCalls: 0,
             costUsd: 0,
             modelId: modelCfg?.id ?? meta?.modelId,
             isBot,
-            inputText: pending?.inputText,
           });
 
           this.telemetry.track('turn_started', {
@@ -885,11 +907,13 @@ export class AppContext {
 
             if (turns <= 1) {
               void this.scripts.runHooksForTrigger(place, 'thread:create', {
+                WERK_THREAD_ID: threadId,
                 LOOP_THREAD_ID: threadId,
               });
             }
 
             void this.scripts.runHooksForTrigger(place, 'agent:start', {
+              WERK_THREAD_ID: threadId,
               LOOP_THREAD_ID: threadId,
             });
           }
@@ -914,6 +938,8 @@ export class AppContext {
           );
         // A bot that finished work another bot handed it sends the answer back.
         void this.bots.onTurnFinished(threadId);
+        if (this.settings.featureFlag('mods'))
+          this.mods?.onTurnFinished(threadId);
         void this.botNotices.onTurnFinished(threadId);
         this.loopEvents.turnFinished(threadId);
         void boardService(this)
@@ -939,7 +965,7 @@ export class AppContext {
               placement: 'local',
             },
             'agent:finished',
-            {LOOP_THREAD_ID: threadId},
+            {WERK_THREAD_ID: threadId, LOOP_THREAD_ID: threadId},
           );
         }
       },
@@ -1096,6 +1122,7 @@ export class AppContext {
       skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
       extraSkillRoots: () => ctx.skillSources.extraRoots(),
       learnedFor: projectId => ctx.learnedFor(projectId),
+      telemetry: ctx.telemetry,
     });
 
     (ctx as {memory: MemoryStore}).memory = mem.memory;
@@ -1106,6 +1133,7 @@ export class AppContext {
     (ctx as {memoryWatch: MemoryWatch}).memoryWatch = mem.memoryWatch;
 
     (ctx as {bots: Bots}).bots = await composeBots(ctx);
+    (ctx as {mods: ModManager}).mods = await composeMods(ctx);
     const todos = new TodoService(ctx);
     await todos.open();
     (ctx as {todos: TodoService}).todos = todos;
@@ -1127,6 +1155,13 @@ export class AppContext {
 
     ctx.threadRoutines.start();
     ctx.todos.start();
+
+    if (ctx.settings.featureFlag('mods')) {
+      void ctx.mods.start().catch(err => {
+        console.error('[mods] failed to start during boot:', err);
+      });
+    }
+
     ctx.triggers.start();
     ctx.commitWatch.start();
     ctx.scratchpad.start();
@@ -1171,7 +1206,7 @@ export class AppContext {
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
-    {text, attachments, intent, edited, firstTurn}: OutgoingMessage,
+    {text, attachments, intent, external, edited, firstTurn}: OutgoingMessage,
   ): Promise<void> {
     if (this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
@@ -1229,12 +1264,11 @@ export class AppContext {
     renewTimer.unref?.();
     this.turnLeases.set(threadId, renewTimer);
 
-    const traceId = randomUUID();
-    this.pendingTurnTraces.set(threadId, {traceId, inputText: text});
+    const turnToken = ++this.nextTurnToken;
+    this.pendingTurnTokens.set(threadId, turnToken);
 
     withUsage(
       {
-        traceId,
         threadId,
         observer: createTelemetryAiObserver(this.telemetry),
       },
@@ -1245,6 +1279,7 @@ export class AppContext {
             text,
             attachments,
             ...(intent ? {intent} : {}),
+            ...(external ? {external} : {}),
             ...(edited ? {edited: true} : {}),
           },
           firstTurn,
@@ -1259,20 +1294,20 @@ export class AppContext {
         });
       })
       .finally(() => {
-        this.pendingTurnTraces.delete(threadId);
+        this.pendingTurnTokens.delete(threadId);
 
-        if (this.activeTurns.get(threadId)?.traceId === traceId) {
+        if (this.activeTurns.get(threadId)?.turnToken === turnToken) {
           this.activeTurns.delete(threadId);
         }
 
-        this.cleanupTraceToolCalls(traceId);
+        this.cleanupTurnToolCalls(turnToken);
         void this.releaseTurnLease(threadId);
       });
   }
 
-  private cleanupTraceToolCalls(traceId: string): void {
+  private cleanupTurnToolCalls(turnToken: number): void {
     for (const [callId, entry] of this.activeToolCalls) {
-      if (entry.traceId === traceId) {
+      if (entry.turnToken === turnToken) {
         this.activeToolCalls.delete(callId);
       }
     }
@@ -1307,18 +1342,27 @@ export class AppContext {
     this.env.desktop?.agentsWorking?.(working);
   }
 
-  runtime(projectId: string, threadId: string | null) {
+  runtime(
+    projectId: string,
+    threadId: string | null,
+    skillDirs: readonly string[] = [],
+    toolOutputFiles?: Set<string>,
+  ) {
     const learned = this.learnedFor(projectId);
     let writable: string[] = [];
+    const readOnly = [...skillDirs];
 
     // Opened when the sandbox is made, not when a skill is loaded: a sandbox made again later must still reach it.
-    if (learned)
+    if (learned) {
+      readOnly.push(learned.dir);
+
       try {
         mkdirSync(learned.stateRoot, {recursive: true});
         writable = [learned.stateRoot];
       } catch {
         // Scripts can't keep state; skills still load.
       }
+    }
 
     const bot = this.bots.ofProject(projectId);
     const botRules = bot?.rules ?? [];
@@ -1333,13 +1377,14 @@ export class AppContext {
       this.settings,
       this.store,
       this.catalog,
-      this.env.sandboxes,
+      request => this.env.sandboxes({...request, toolOutputFiles}),
       projectId,
       threadId,
       this.cloud,
       writable,
       botRules,
       botDir,
+      readOnly,
     );
 
     return {

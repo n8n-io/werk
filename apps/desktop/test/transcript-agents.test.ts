@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {threadUsage} from '@n8n-loop/host';
-import type {CoreEvent} from '@n8n-loop/protocol';
+import {threadUsage} from '@n8n-werk/host';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {
   activityLabel,
@@ -171,7 +171,7 @@ const start = (id: string, ok = true) => [
   ev({
     type: 'tool.started',
     callId: id,
-    tool: 'loop_threads',
+    tool: 'werk_threads',
     input: {title: id},
   }),
   ev({

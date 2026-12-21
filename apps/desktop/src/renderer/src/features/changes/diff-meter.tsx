@@ -1,4 +1,4 @@
-import type {LineCount} from '@n8n-loop/protocol/host-api/types';
+import type {LineCount} from '@n8n-werk/protocol/host-api/types';
 import type {ReactNode} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -133,7 +133,7 @@ export function DiffMeter({
     return (
       <span
         className="inline-flex shrink-0 items-center py-0.5"
-        title={detail ? `${label} — ${detail}` : label}
+        title={detail ? `${label} - ${detail}` : label}
         aria-label={label}
       >
         <DiffBar

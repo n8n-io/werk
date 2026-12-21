@@ -1,7 +1,7 @@
 import type {
   LinearIssue,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {CircleDashedIcon} from 'lucide-react';
 import type {PointerEvent as ReactPointerEvent, ReactNode} from 'react';
 

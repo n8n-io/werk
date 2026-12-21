@@ -1,4 +1,9 @@
-import {CopyIcon, ExternalLinkIcon, MessageSquareIcon} from 'lucide-react';
+import {
+  CopyIcon,
+  ExternalLinkIcon,
+  GlobeIcon,
+  MessageSquareIcon,
+} from 'lucide-react';
 import type {ReactElement} from 'react';
 
 import {
@@ -10,6 +15,8 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {useArtifacts} from '@/features/artifacts/context';
+import {SplitContextSubmenu} from '@/features/panes';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -18,7 +25,8 @@ import {linkTarget} from './link-target';
 
 /**
  * Right-clicking `children` (a link) opens a menu to open it or copy its address. Without it, macOS selects the
- * link's text on right-click and the only Copy on offer (the selection's) copies that text, not where it goes.
+ * link's text on right-click and the only Copy on offer (the selection's) copies that text, not where it goes. A web
+ * page can open in a browser tab of the thread, in a split beside it, or in the default browser, as FileLink's menu does.
  */
 export function LinkMenu({
   href,
@@ -27,6 +35,7 @@ export function LinkMenu({
   href: string | undefined;
   children: ReactElement;
 }): ReactElement {
+  const {openUrl, canSplit} = useArtifacts();
   const target = linkTarget(href);
   if (!target) return children;
   const {open} = target;
@@ -51,13 +60,26 @@ export function LinkMenu({
           <ContextMenuLabel className="truncate font-mono">
             {target.copy}
           </ContextMenuLabel>
+          {open?.kind === 'web' && openUrl && (
+            <>
+              <ContextMenuItem onClick={() => openUrl(open.url)}>
+                <GlobeIcon />
+                Open in browser
+              </ContextMenuItem>
+              {canSplit && (
+                <SplitContextSubmenu
+                  onSplit={edge => openUrl(open.url, edge)}
+                />
+              )}
+            </>
+          )}
           {open?.kind === 'web' && (
-            // Opened as a click on the link is: the main process hands it to the system browser.
+            // The main process hands a new window to the system browser.
             <ContextMenuItem
               onClick={() => void window.open(open.url, '_blank', 'noreferrer')}
             >
               <ExternalLinkIcon />
-              Open link
+              {openUrl ? 'Open in default browser' : 'Open link'}
             </ContextMenuItem>
           )}
           {open?.kind === 'thread' && (

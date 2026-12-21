@@ -10,15 +10,15 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {Tool} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {Tool} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {z} from 'zod';
 
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(path.join(tmpdir(), 'rokura-durable-'));
-const work = mkdtempSync(path.join(tmpdir(), 'rokura-work-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'loop-durable-'));
+const work = mkdtempSync(path.join(tmpdir(), 'loop-work-'));
 writeFileSync(path.join(work, 'a.txt'), 'alpha\n');
 
 const env = testEnv(dir);
@@ -239,7 +239,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 
   assert.match(
     results,
-    /Interrupted: n8n Loop stopped while this call was running/,
+    /Interrupted: n8n Werk stopped while this call was running/,
   );
 
   const last = after.events.at(-1);
@@ -270,7 +270,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 
 test('a thread stays waiting while its card is open, whatever else the turn emits', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
-  const {askUserTools} = await import('@n8n-loop/core');
+  const {askUserTools} = await import('@n8n-werk/core');
   const store = await WorkspaceStore.open(null, dir);
   const project =
     store.projects[0] ??
@@ -410,7 +410,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
   assert.equal(data.history.length, 3);
   assert.match(
     JSON.stringify(data.history[2]),
-    /Not run: n8n Loop stopped before this call ran/,
+    /Not run: n8n Werk stopped before this call ran/,
   );
 
   assert.deepEqual(
@@ -448,6 +448,7 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
     events: [events[0]!],
   });
 
+  await store.flush();
   const reopened = await WorkspaceStore.open(null, dir);
   assert.equal(
     reopened.thread(thread.id)?.interrupted ?? false,
@@ -654,4 +655,37 @@ test('subagent records are kept per thread under safe names', async () => {
   store.deleteThread(thread.id);
   await new Promise(r => setTimeout(r, 50));
   assert.equal(store.agentStore(thread.id).load('toolu_01'), undefined);
+});
+
+test('writeFileAtomicAsync and appendLinesDurableAsync serialize concurrent writes per path', async () => {
+  const {appendLinesDurableAsync, readLines, writeFileAtomicAsync} =
+    await import('../src/stores/durable-file.ts');
+
+  const tmpDir = mkdtempSync(path.join(tmpdir(), 'loop-async-durable-'));
+  const file = path.join(tmpDir, 'nested', 'doc.json');
+
+  await Promise.all(
+    Array.from({length: 20}, (_, i) =>
+      writeFileAtomicAsync(file, JSON.stringify({seq: i})),
+    ),
+  );
+
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {seq: 19});
+  assert.ok(
+    !readdirSync(path.join(tmpDir, 'nested')).some(f => f.endsWith('.tmp')),
+  );
+
+  const logFile = path.join(tmpDir, 'nested', 'events.jsonl');
+  await Promise.all(
+    Array.from({length: 20}, (_, i) =>
+      appendLinesDurableAsync(logFile, [JSON.stringify({i})], {
+        sync: i % 5 === 0,
+      }),
+    ),
+  );
+
+  assert.deepEqual(
+    readLines<{i: number}>(logFile),
+    Array.from({length: 20}, (_, i) => ({i})),
+  );
 });

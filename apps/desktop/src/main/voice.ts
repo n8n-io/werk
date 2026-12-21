@@ -1,11 +1,33 @@
-import type {Handlers} from '@n8n-loop/host';
-import type {VoiceMicStatus} from '@n8n-loop/protocol/host-api/ipc';
+import type {Handlers} from '@n8n-werk/host';
+import type {VoiceMicStatus} from '@n8n-werk/protocol/host-api/ipc';
 import {globalShortcut, shell, systemPreferences} from 'electron';
+
+import {type ShortcutModifier, shortcutChords} from '../shared/shortcuts';
 
 export const MICROPHONE_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone';
 
-export const VOICE_GLOBAL_SHORTCUT = 'CommandOrControl+Shift+Space';
+/**
+ * The voice shortcut's keys as the accelerator Electron registers, e.g. `'Command+Shift+Space'` on macOS and
+ * `'Control+Shift+Space'` elsewhere.
+ */
+export function voiceAccelerator(platform: string = process.platform): string {
+  const mac = platform === 'darwin';
+  const [chord] = shortcutChords('voice-global', {mac});
+  const key =
+    chord?.codes?.[0]?.replace(/^(Key|Digit)/, '') ??
+    chord?.chars?.[0]?.toUpperCase();
+
+  if (!chord || !key) throw new Error('The voice shortcut has no keys');
+  const names: Record<ShortcutModifier, string> = {
+    meta: mac ? 'Command' : 'Super',
+    ctrl: 'Control',
+    alt: 'Alt',
+    shift: 'Shift',
+  };
+
+  return [...chord.mods.map(mod => names[mod]), key].join('+');
+}
 
 type VoiceMainHandlers = Pick<
   Handlers,
@@ -53,11 +75,12 @@ export function voiceHandlers(): VoiceMainHandlers {
  */
 export function registerVoiceShortcut(onTrigger: () => void): () => void {
   try {
-    const ok = globalShortcut.register(VOICE_GLOBAL_SHORTCUT, onTrigger);
+    const accelerator = voiceAccelerator();
+    const ok = globalShortcut.register(accelerator, onTrigger);
 
     if (!ok) {
       console.warn(
-        `Voice global shortcut (${VOICE_GLOBAL_SHORTCUT}) could not be registered.`,
+        `Voice global shortcut (${accelerator}) could not be registered.`,
       );
 
       return () => {};
@@ -65,7 +88,7 @@ export function registerVoiceShortcut(onTrigger: () => void): () => void {
 
     return () => {
       try {
-        globalShortcut.unregister(VOICE_GLOBAL_SHORTCUT);
+        globalShortcut.unregister(accelerator);
       } catch {
         // Ignore teardown errors on quit.
       }

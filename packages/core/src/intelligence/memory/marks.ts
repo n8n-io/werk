@@ -3,14 +3,14 @@ import {
   memoryMarks,
   type Observation,
   type Resume,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {ROLE} from '../../shared/constants.ts';
 
 /**
  * The memory lives in the history, as marks under `providerOptions.rokura` of its messages (their shapes are in
- * @n8n-loop/protocol, so apps can show them), so it's saved and restored with them and never sent to a provider:
+ * @n8n-werk/protocol, so apps can show them), so it's saved and restored with them and never sent to a provider:
  * - `at` on user messages: when they were sent, so observations can be dated.
  * - `observation` on the last message of a turn: the memory as of the end of that turn.
  * - `resume` on a turn's user message: that turn and the ones after it continue from an observation.

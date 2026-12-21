@@ -1,8 +1,8 @@
-import type {ModelUpdate} from '@n8n-loop/protocol/host-api/inputs';
+import type {ModelUpdate} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CredentialSummary,
   ModelSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import {useState} from 'react';
 

@@ -1,4 +1,4 @@
-import type {ChangeStage} from '@n8n-loop/protocol/host-api/types';
+import type {ChangeStage} from '@n8n-werk/protocol/host-api/types';
 
 /**
  * A project file the user opened from the transcript or right panel as an artifact, in its own tab. Unlike the agent's

@@ -13,7 +13,7 @@ import {
 } from '../src/stores/workspace/migrations.ts';
 
 const fresh = () => {
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-ws-'));
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loop-ws-'));
   const folder = path.join(dataDir, 'repo');
   mkdirSync(folder);
 
@@ -294,6 +294,7 @@ test('migrating v5 -> v6 upgrades unmodified preset stage prompts and preserves 
     stages[0]!.prompt,
     /Judge whether an issue is user-facing by its symptom/,
   );
+
   assert.equal(stages[1]!.prompt, 'custom build');
   assert.match(stages[2]!.prompt, /Never fabricate synthetic UI mockups/);
   assert.match(stages[3]!.prompt, /Publish evidence:/);
@@ -301,4 +302,78 @@ test('migrating v5 -> v6 upgrades unmodified preset stage prompts and preserves 
     migrated.projects[1]!.board!.stages[0]!.prompt,
     'my custom proof',
   );
+});
+
+test('migrateWorkspace v6 -> v7 updates unmodified loop_board prompts to werk_board while keeping custom prompts', () => {
+  const v6Build = [
+    'Build the fix or feature end to end using the baseline evidence and approach from Prepare. Fix the underlying invariant rather than adding call-site band-aids, reuse existing codebase patterns instead of duplicating logic, remove superseded or dead code paths, and avoid speculative abstractions or unrelated edits.',
+    '',
+    'Review your full git diff before finishing to catch leftovers or drift, add or update tests, and verify checks pass. Explain what you changed and verified in short, clear, readable terms without unnecessary prose. Address any relevant challenges raised by stage bots, then move this thread to Proof with loop_board.',
+  ].join('\n');
+
+  const migrated = migrateWorkspace({
+    version: 6,
+    projects: [
+      {
+        id: 'p1',
+        name: 'App',
+        sources: [],
+        createdAt: 1,
+        board: {
+          stages: [
+            {id: 'build', name: 'Build', prompt: v6Build, gate: 'auto'},
+            {id: 'proof', name: 'Proof', prompt: 'custom proof', gate: 'you'},
+          ],
+        },
+      },
+    ],
+    threads: [],
+    activeProjectId: 'p1',
+    activeThreadId: null,
+  });
+
+  assert.equal(migrated.version, WORKSPACE_VERSION);
+  assert.match(migrated.projects[0]!.board!.stages[0]!.prompt, /werk_board/);
+  assert.doesNotMatch(
+    migrated.projects[0]!.board!.stages[0]!.prompt,
+    /loop_board/,
+  );
+
+  assert.equal(migrated.projects[0]!.board!.stages[1]!.prompt, 'custom proof');
+});
+
+test('migrateWorkspace v7 -> v8 deduplicates folder sources on projects and preserves bound paths', () => {
+  const migrated = migrateWorkspace({
+    version: 7,
+    projects: [
+      {
+        id: 'p-bot',
+        name: 'Helper',
+        sources: [
+          {id: 's1', kind: 'folder', name: 'bot-1', path: ''},
+          {
+            id: 's2',
+            kind: 'folder',
+            name: 'bot-1',
+            path: '/Users/me/bots/bot-1',
+          },
+          {
+            id: 's3',
+            kind: 'folder',
+            name: 'bot-1',
+            path: '/Users/me/bots/bot-1',
+          },
+        ],
+        createdAt: 1,
+      },
+    ],
+    threads: [],
+    activeProjectId: 'p-bot',
+    activeThreadId: null,
+  });
+
+  assert.equal(migrated.version, WORKSPACE_VERSION);
+  assert.deepEqual(migrated.projects[0]!.sources, [
+    {id: 's1', kind: 'folder', name: 'bot-1', path: '/Users/me/bots/bot-1'},
+  ]);
 });

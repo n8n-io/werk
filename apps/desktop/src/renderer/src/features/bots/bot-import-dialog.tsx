@@ -1,5 +1,5 @@
-import {parseBotShare} from '@n8n-loop/protocol/host-api/bot-share';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import {parseBotShare} from '@n8n-werk/protocol/host-api/bot-share';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import {AlertCircleIcon, UploadIcon} from 'lucide-react';
 import {type ChangeEvent, useRef, useState} from 'react';
 
@@ -103,7 +103,7 @@ export function BotImportDialog({
               setText(e.target.value);
               if (error) setError(null);
             }}
-            placeholder='{"format": "n8n-loop-bot", "version": 1, "bot": { ... }}'
+            placeholder='{"format": "n8n-werk-bot", "version": 1, "bot": { ... }}'
             className="min-h-44 font-mono text-xs"
             spellCheck={false}
           />

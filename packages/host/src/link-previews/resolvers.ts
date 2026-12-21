@@ -1,8 +1,8 @@
-import type {McpService, RawToolResult} from '@n8n-loop/mcp';
+import type {McpService, RawToolResult} from '@n8n-werk/mcp';
 import type {
   LinkPreview,
   LinkPreviewMatch,
-} from '@n8n-loop/protocol/host-api/link-preview';
+} from '@n8n-werk/protocol/host-api/link-preview';
 
 import {parseJsonLoose} from '../mcp-results';
 

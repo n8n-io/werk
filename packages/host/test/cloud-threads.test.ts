@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {CloudSandbox, localBoxes} from '@n8n-loop/sandbox';
+import {CloudSandbox, localBoxes} from '@n8n-werk/sandbox';
 
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {createHost} from '../src/index.ts';
@@ -31,7 +31,7 @@ function checkout(dir: string) {
 }
 
 test('a cloud thread works, commits and pushes in its box, never in the laptop checkout', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-'));
   const {origin, work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
   const host = await createHost({
@@ -125,7 +125,7 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
 });
 
 test('without a cloud sandbox set up, new threads stay on this computer', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-'));
   const {work} = checkout(dir);
   const host = await createHost({
     env: {...testEnv(join(dir, 'data')), featureFlags: {cloud: true}},
@@ -150,7 +150,7 @@ test('without a cloud sandbox set up, new threads stay on this computer', async 
 });
 
 test('without a GitHub token, nothing touches a cloud machine: no placement, thread, setup, sandbox or project', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-'));
   const {work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
   const host = await createHost({
@@ -210,7 +210,7 @@ test('without a GitHub token, nothing touches a cloud machine: no placement, thr
 });
 
 test('with the cloud flag off, cloud stays hidden even with a sandbox set up, until the flag is turned on', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-'));
   const {work} = checkout(dir);
   const host = await createHost({
     env: {
@@ -247,7 +247,7 @@ test('with the cloud flag off, cloud stays hidden even with a sandbox set up, un
 });
 
 test('turning the cloud flag off stops the machine and hides cloud threads everywhere, until it is on again', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-'));
   const {work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
   const host = await createHost({
@@ -314,7 +314,7 @@ test('turning the cloud flag off stops the machine and hides cloud threads every
 });
 
 test('quitting stops the cloud machines', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-'));
   const {work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
   const host = await createHost({
@@ -342,7 +342,7 @@ test('quitting stops the cloud machines', async () => {
 });
 
 test('a repository known only by URL is a project for cloud threads', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-'));
   const {origin} = checkout(dir);
   const host = await createHost({
     env: {
@@ -383,7 +383,7 @@ test('a repository known only by URL is a project for cloud threads', async () =
 });
 
 test('project with legacy stuck setting-up box (no setupThreadId) self-heals to ready in public workspace', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-heal-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-heal-'));
   const {origin} = checkout(dir);
   const host = await createHost({
     env: {
@@ -415,7 +415,7 @@ test('project with legacy stuck setting-up box (no setupThreadId) self-heals to 
 });
 
 test('cloud sandbox progress does not leak to an active local thread on the same project', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-progress-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-progress-'));
   const {work} = checkout(dir);
   const host = await createHost({
     env: {
@@ -468,7 +468,7 @@ test('cloud sandbox progress does not leak to an active local thread on the same
 });
 
 test('cloud-only claim clears local-only worktreeId, blocks active remote lease, and desktop can reclaim ownership', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-claim-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-claim-'));
   const {work} = checkout(dir);
   const sharedStorage = memoryStorage();
 
@@ -562,7 +562,7 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
 });
 
 test('a synced non-git folder project like Personal runs in a cloud scratch folder without git errors', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-personal-cloud-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-personal-cloud-'));
   const personalDir = join(dir, 'Personal');
   mkdirSync(personalDir);
   const sharedStorage = memoryStorage();

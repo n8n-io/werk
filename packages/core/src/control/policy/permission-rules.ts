@@ -2,8 +2,8 @@ import type {
   PendingAction,
   PermissionRule,
   RuleMatch,
-} from '@n8n-loop/protocol';
-import {MAX_REMEMBERED_RULES} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
+import {MAX_REMEMBERED_RULES} from '@n8n-werk/protocol';
 
 import {
   chainParts,
@@ -11,6 +11,7 @@ import {
   isDangerous,
   isSafeOne,
 } from './approval-policy.ts';
+import {shellWords} from './shell-scan.ts';
 
 /** Saved rules, read on every check so a rule saved in one thread applies in the others at once. */
 export interface Permissions {
@@ -42,8 +43,14 @@ export function checkRules(
 
   if (action.kind === 'exec') {
     const cmd = action.command.trim();
-    // Deny rules look at every command in the chain, even one whose shell features keep it from being allowed.
-    const all = [cmd.replace(/\s+/g, ' '), ...chainParts(cmd)];
+    // Deny rules look at every command in the chain (both raw and unquoted words), even with shell features.
+    const chain = chainParts(cmd);
+    const all = [
+      cmd.replace(/\s+/g, ' '),
+      ...chain,
+      ...chain.map(part => shellWords(part).join(' ')),
+    ];
+
     if (all.some(part => deny.some(m => execMatches(m, part)))) return 'deny';
     const parts = commandParts(cmd);
     if (!parts) return null;

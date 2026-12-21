@@ -1,7 +1,8 @@
-import type {Observation, RecalledEntry} from '@n8n-loop/protocol';
+import type {Observation, RecalledEntry} from '@n8n-werk/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import {OUTPUT, PART} from '../../shared/constants.ts';
+import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {renderNotes} from './context-block.ts';
 
 /**
@@ -18,6 +19,9 @@ export type NoteMoment = 'turn' | 'step' | 'pre-step';
 export interface NoteCall {
   tool: string;
   input: unknown;
+  /** False when the call ended in an error or was denied; omitted when not tracked. */
+  ok?: boolean;
+  meta?: ToolResultMeta;
 }
 
 /**
@@ -248,6 +252,8 @@ export function memoryNotes(
   }: Observation & {compactionOnly?: boolean},
   changed: readonly string[],
   midTurn: boolean,
+  codingLedger?: string,
+  scriptMode = false,
 ): string[] {
   return [
     'The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.',
@@ -255,7 +261,14 @@ export function memoryNotes(
     "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened." +
       (compactionOnly
         ? ''
-        : ' Call read_history to see a turn or tool result in full when you need details the observations left out.'),
+        : scriptMode
+          ? ' Use history.* inside run_script (history.search / history.list / history.read) to see a turn or tool result in full when you need details the observations left out.'
+          : ' Call read_history to see a turn or tool result in full when you need details the observations left out.'),
+    ...(codingLedger
+      ? [
+          `File and command ledger from the compacted history (deterministic record of model-visible tool calls; verify current file state on disk if needed):\n<coding-ledger>\n${codingLedger}\n</coding-ledger>`,
+        ]
+      : []),
     ...(workingSet
       ? [
           `The plan you are carrying out and the commands found to work, as of the observations:\n<working-set>\n${workingSet}\n</working-set>`,

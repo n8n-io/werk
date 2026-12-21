@@ -72,7 +72,7 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
               <Logo size={22} animated />
             </div>
             <h1 className="mt-4 text-[21px] font-semibold tracking-[-0.025em] text-ink">
-              n8n Loop
+              n8n Werk
             </h1>
             <p className="mt-1 text-[13px] leading-relaxed text-muted-soft">
               Your daily workspace for agentic work
@@ -82,13 +82,13 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
           <div className="my-3.5 border-t border-hairline-soft" />
 
           <p className="mb-2 px-3 text-[12px] text-muted-soft">
-            Here is what you can do with Loop
+            Here is what you can do with n8n Werk
           </p>
 
           <div
             role="tablist"
             aria-orientation="vertical"
-            aria-label="Loop features"
+            aria-label="n8n Werk features"
             className="flex flex-col gap-1"
           >
             {SHOWCASE_FEATURES.map(f => {

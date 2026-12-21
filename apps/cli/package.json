@@ -1,27 +1,28 @@
 {
-  "name": "@n8n-loop/cli",
+  "name": "@n8n-werk/cli",
   "version": "0.0.0",
   "private": true,
   "bin": {
-    "loop": "./dist/loop.mjs"
+    "loop": "./dist/werk.mjs",
+    "werk": "./dist/werk.mjs"
   },
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "node --import tsx --import @n8n-loop/host/raw-loader --test test/*.test.ts",
+    "test": "node --import tsx --import @n8n-werk/host/raw-loader --test test/*.test.ts",
     "build": "node scripts/build.mjs",
     "package": "node scripts/package.mjs"
   },
   "dependencies": {
-    "@n8n-loop/host": "workspace:*",
-    "@n8n-loop/protocol": "workspace:*",
+    "@n8n-werk/host": "workspace:*",
+    "@n8n-werk/protocol": "workspace:*",
     "@vscode/ripgrep": "^1.18.0",
     "embedded-postgres": "17.12.0-beta.19",
     "playwright-core": "^1.66.0",
     "sharp": "^0.35.6"
   },
   "devDependencies": {
-    "@n8n-loop/config": "workspace:*",
+    "@n8n-werk/config": "workspace:*",
     "esbuild": "^0.28.2",
     "fflate": "^0.8.3"
   }

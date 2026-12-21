@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {MESSAGE_BOT} from '@n8n-loop/protocol/host-api/bots';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {MESSAGE_BOT} from '@n8n-werk/protocol/host-api/bots';
 
 import {
   MAX_CHAIN,
@@ -139,7 +139,7 @@ test('with no other bots yet, message_bot says so and how to get one', async () 
   assert.equal(r.ok, false);
   assert.equal(sent.length, 0);
   assert.match(text(r), /no other bots yet/);
-  assert.match(text(r), /loop_bots/);
+  assert.match(text(r), /werk_bots/);
   // And the note has nothing to say until there is one.
   assert.equal(await rosterCheck(deps)(), undefined);
 });
@@ -187,7 +187,7 @@ test('a bot makes another bot, then hands it work in the same turn', async () =>
     apps: () => [],
     knownModel: () => true,
     rebuild() {},
-  }).tools.loop_bots!;
+  }).tools.werk_bots!;
 
   const roster = handoff.notes!.find(n => n.id === 'bot-roster')!;
   assert.equal(await roster.check({moment: 'turn'}), undefined);

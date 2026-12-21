@@ -1,4 +1,4 @@
-import type {Placement} from '@n8n-loop/protocol/host-api/types';
+import type {Placement} from '@n8n-werk/protocol/host-api/types';
 import {
   AlertCircleIcon,
   ArrowDownToLineIcon,
@@ -32,7 +32,7 @@ import {
 
 const CONFIRM_HOLD_MS = 1500;
 const EXIT_ANIM_MS = 260;
-const SNOOZE_STORAGE_KEY = 'n8n-loop:stale-branch-snooze';
+const SNOOZE_STORAGE_KEY = 'n8n-werk:stale-branch-snooze';
 
 interface BannerFeedback {
   key: string;
@@ -42,7 +42,19 @@ interface BannerFeedback {
 
 function readSnoozes(): Record<string, number> {
   try {
-    const raw = localStorage.getItem(SNOOZE_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(SNOOZE_STORAGE_KEY) ??
+      (() => {
+        const legacy = localStorage.getItem('n8n-loop:stale-branch-snooze');
+
+        if (legacy !== null) {
+          localStorage.setItem(SNOOZE_STORAGE_KEY, legacy);
+          localStorage.removeItem('n8n-loop:stale-branch-snooze');
+        }
+
+        return legacy;
+      })();
+
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
 
@@ -91,7 +103,7 @@ function StaleBranchIcon({
 }) {
   if (pulling) {
     return (
-      <LoaderIcon size={12} className="shrink-0 animate-spin text-muted-soft" />
+      <LoaderIcon size={12} className="shrink-0 animate-spin text-muted-ink" />
     );
   }
 
@@ -99,7 +111,7 @@ function StaleBranchIcon({
     return <AlertCircleIcon size={12} className="shrink-0 text-danger" />;
   }
 
-  return <ArrowDownToLineIcon size={12} className="shrink-0 text-muted-soft" />;
+  return <ArrowDownToLineIcon size={12} className="shrink-0 text-muted-ink" />;
 }
 
 function StaleBranchSummary({

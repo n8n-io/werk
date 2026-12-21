@@ -8,7 +8,7 @@ import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
 test('stale project focus-burst RPCs reject without reporting telemetry errors', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'rokura-stale-project-rpc-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'loop-stale-project-rpc-'));
   const projectDir = join(dataDir, 'project');
   mkdirSync(projectDir);
 

@@ -2,9 +2,9 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, rmSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
-import type {AgentStore} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {AgentStore} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CreateHookInput,
   CreateScriptInput,
@@ -13,8 +13,8 @@ import type {
   ProjectScript,
   UpdateHookInput,
   UpdateScriptInput,
-} from '@n8n-loop/protocol/host-api/scripts';
-import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/scripts';
+import type {Project, RepoIdentity} from '@n8n-werk/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
@@ -642,6 +642,32 @@ export class WorkspaceStore {
       data => this.saveThread(id, data),
       () => this.prepareRecover(id),
     );
+  }
+
+  async loadThreadEventTail(
+    id: string,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    omittedFinishedTurns: number;
+    version?: number;
+    size?: number;
+  } | null> {
+    return this.files.loadEventTail(id, limit);
+  }
+
+  async loadThreadEventsBefore(
+    id: string,
+    beforeSeq: number,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    hasMore: boolean;
+    omittedFinishedTurns: number;
+  } | null> {
+    return this.files.loadEventsBefore(id, beforeSeq, limit);
   }
 
   async peekEvents(id: string): Promise<CoreEvent[]> {

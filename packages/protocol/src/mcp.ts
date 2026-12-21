@@ -8,6 +8,46 @@ export const McpServerName = z
   );
 
 const field = z.string().min(1).max(256);
+
+/** Only web destinations are safe to open from a passive update. */
+export function isFollowUrl(value: string): boolean {
+  if (!/^https?:\/\//i.test(value) || /[\s\\]/.test(value)) return false;
+
+  try {
+    const url = new URL(value);
+
+    return !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+/** Keep connection URLs and links into the instance on the same base path. */
+export function n8nInstanceUrl(value: string): string {
+  const base = value
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/mcp-server\/http$/, '');
+
+  if (/^[a-z0-9-]+\.app\.n8n\.cloud(?:\/|$)/i.test(base))
+    return 'https://' + base;
+  const local = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i;
+
+  return local.test(base) ? 'http://' + base : base;
+}
+
+export function n8nMcpSettingsUrl(input: string): string | undefined {
+  const base = n8nInstanceUrl(input);
+  if (!isFollowUrl(base) || /[?#]/.test(base)) return undefined;
+
+  return base + '/settings/mcp';
+}
+
+const webUrl = z
+  .string()
+  .max(2048)
+  .refine(isFollowUrl, 'Expected a web URL without credentials.');
+
 const equals = z.record(
   field,
   z.union([z.string(), z.number(), z.boolean(), z.null()]),
@@ -24,6 +64,12 @@ const noticeRule = z.strictObject({
       'How to group this notice on the follow card. Omit for general updates.',
     ),
   detail: field.optional().describe('One scalar field to show.'),
+  link: z
+    .strictObject({field, label: field})
+    .optional()
+    .describe(
+      'A web URL field and short action label, e.g. Review PR. Separate from the text detail.',
+    ),
   key: field
     .optional()
     .describe(
@@ -33,6 +79,12 @@ const noticeRule = z.strictObject({
     .strictObject({
       tool: field,
       arguments: z.record(z.string(), z.unknown()).optional(),
+      onMissingDetail: z
+        .boolean()
+        .optional()
+        .describe(
+          'Also read on a push missing detail. Requires a matching event key. Set snapshot.key if the row field differs.',
+        ),
       rows: field.describe('Array field of the structured result.'),
       where: equals
         .optional()
@@ -72,9 +124,24 @@ export const McpFollow = z.object({
     .describe(
       'Short plain-language name of the exact item being followed, including its identifier.',
     ),
+  subjectUrl: webUrl
+    .optional()
+    .describe('Known web URL of the followed item, shown on every update.'),
   notices: z.array(noticeRule).min(1).max(24).optional(),
 });
 export type McpFollow = z.infer<typeof McpFollow>;
+
+/** Presentation only. No remote fields beyond the approved projection. */
+export const McpUpdateCard = z.object({
+  server: McpServerName,
+  subject: z.string(),
+  subjectUrl: webUrl.optional(),
+  label: field,
+  category: noticeRule.shape.category,
+  detail: z.string().optional(),
+  link: z.object({label: field, url: webUrl}).optional(),
+});
+export type McpUpdateCard = z.infer<typeof McpUpdateCard>;
 
 /** Older follows and raw subscriptions need no presentation metadata. */
 export function followSubject(f: McpFollow): string {
@@ -109,7 +176,7 @@ export const McpServerConfig = z
   .refine(c => c.command || c.url, 'A server needs a command or a url.');
 export type McpServerConfig = z.infer<typeof McpServerConfig>;
 
-/** The contents of an `mcp.json` file. Unknown top-level keys are kept when Rokura rewrites it. */
+/** The contents of an `mcp.json` file. Unknown top-level keys are kept when n8n Werk rewrites it. */
 export const McpConfigFile = z.looseObject({
   mcpServers: z.record(z.string(), z.unknown()).default({}),
 });
@@ -131,7 +198,7 @@ export const McpServerState = z.enum([
 export type McpServerState = z.infer<typeof McpServerState>;
 
 /**
- * A service whose servers sign in with an OAuth client n8n made for its colleagues, rather than registering n8n Loop
+ * A service whose servers sign in with an OAuth client n8n made for its colleagues, rather than registering n8n Werk
  * with the server. The client comes from the n8n sign-in file the user imports once.
  */
 export const McpSignInClient = z.enum(['google', 'slack', 'github']);
@@ -147,6 +214,8 @@ export const McpServerStatus = z.object({
   /** The config as written, before `${NAME}` values are filled in. */
   config: McpServerConfig,
   state: McpServerState,
+  /** The saved n8n base URL for Edit, never a resolved arbitrary template or token. */
+  n8nInstanceUrl: z.string().optional(),
   /** The logo of the site behind a URL server, as a data URL, once the host has found it. */
   icon: z.string().optional(),
   /** Signed in to the server with OAuth; the tokens stay on the host. */
@@ -256,13 +325,17 @@ export const McpCatalogSecret = z.object({
   name: McpSecretName,
   /** What it is, in plain words, e.g. "GitHub personal access token". */
   label: z.string().min(1).max(200),
+  /** Example value shown when the field is empty, e.g. "https://you.app.n8n.cloud". */
+  placeholder: z.string().min(1).max(200).optional(),
+  /** Input kind: defaults to a masked secret; 'url' renders a visible URL input. */
+  kind: z.enum(['secret', 'url']).optional(),
   /** The page where the user creates or finds it. */
   help: z.url().optional(),
 });
 export type McpCatalogSecret = z.infer<typeof McpCatalogSecret>;
 
 /**
- * `oauth`: a remote server the user signs in to, no secrets. `secret`: needs the values in `secrets`.
+ * `oauth`: sign in after supplying any instance URL. `secret`: needs the values in `secrets`.
  * `none`: works as it is.
  */
 export const McpCatalogAuth = z.enum(['oauth', 'secret', 'none']);
@@ -277,11 +350,11 @@ export const McpCatalogInfo = z.object({
   description: z.string().max(300),
   /** The vendor's docs for the server. */
   homepage: z.url().optional(),
-  /** `curated`: checked by Rokura against the vendor's docs. `registry`: as published to the MCP registry, unverified. */
+  /** `curated`: checked by n8n Werk against the vendor's docs. `registry`: as published to the MCP registry, unverified. */
   source: z.enum(['curated', 'registry']),
   auth: McpCatalogAuth,
   secrets: z.array(McpCatalogSecret),
-  /** Signs in with this client from the n8n sign-in file instead of registering n8n Loop with the server. */
+  /** Signs in with this client from the n8n sign-in file instead of registering n8n Werk with the server. */
   client: McpSignInClient.optional(),
 });
 export type McpCatalogInfo = z.infer<typeof McpCatalogInfo>;
@@ -291,6 +364,13 @@ export const McpCatalogEntry = McpCatalogInfo.extend({
   /** The name it's saved under unless the user picks another. */
   server: McpServerName,
   config: McpServerConfig,
+  /** Optional manual alternative to the default OAuth flow. */
+  tokenAuth: z
+    .object({config: McpServerConfig, secrets: z.array(McpCatalogSecret)})
+    .refine(
+      e => mcpSecretRefs(e.config).join() === e.secrets.map(s => s.name).join(),
+    )
+    .optional(),
   /** The vendor's logo as a data URL, once the host has found it. */
   icon: z.string().optional(),
 }).refine(
@@ -304,6 +384,8 @@ export type McpCatalogEntry = z.infer<typeof McpCatalogEntry>;
  * `url` asks for the logo of a server added by hand, returned as `icon`.
  */
 export const McpCatalogQuery = z.object({
+  /** Optional OAuth setup check for a user-entered loopback instance. */
+  discoverN8n: z.string().max(2000).optional(),
   query: z.string().max(200).optional(),
   id: z.string().max(200).optional(),
   url: z.string().max(2000).optional(),
@@ -315,6 +397,8 @@ export type McpCatalogQuery = z.infer<typeof McpCatalogQuery>;
  * `searching` means more results may follow (the host signals a change, as for the view).
  */
 export const McpCatalog = z.object({
+  /** Suggested HTTPS base URL. The user must confirm it before use. */
+  detectedN8nUrl: z.string().optional(),
   entries: z.array(McpCatalogEntry),
   registry: z.enum(['off', 'searching', 'done', 'unavailable']),
   /** The logo for the queried `url`, once the host has found it. */
@@ -356,7 +440,7 @@ export function mcpSecretRefs(config: McpServerConfig): string[] {
 }
 
 /**
- * The tools through which the agent reaches deferred tools (every MCP server's, and some of Rokura's own): one looks
+ * The tools through which the agent reaches deferred tools (every MCP server's, and some of n8n Werk's own): one looks
  * tools up (descriptions and input schemas), the other calls one. Deferred tools aren't offered to the model one by
  * one, so they cost a line of the tool catalog rather than their full schemas, and the tool list never changes.
  */

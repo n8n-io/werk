@@ -1,6 +1,5 @@
 import {
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -9,14 +8,19 @@ import {
 } from 'node:fs';
 import {join} from 'node:path';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import type {
   ThreadSearchHit,
   ThreadSearchOptions,
 } from '../../data/pg/search-text';
 import type {JournalEntry} from '../../threads/thread-recovery';
-import {appendLineDurable, readLines, writeFileAtomic} from '../durable-file';
+import {
+  appendLinesDurableAsync,
+  readLines,
+  waitForPath,
+  writeFileAtomicAsync,
+} from '../durable-file';
 import {fileVersion} from '../file-version';
 import {packHistory, unpackHistory} from '../thread-packing';
 import type {History, ThreadData} from './types';
@@ -24,14 +28,22 @@ import type {History, ThreadData} from './types';
 /** How recently another copy of the app must have written a turn's journal for the turn to count as still running. */
 const LIVE_JOURNAL_MS = 30 * 60_000;
 
+/** Minimum interval between `fdatasync` calls for rapid non-checkpoint journal appends on the same thread. */
+const JOURNAL_SYNC_INTERVAL_MS = 250;
+
 /** Incremental write payload for `ThreadLog.writePatch`: replaces rows from `msgFrom` / `evtFrom` onward. */
 export interface ThreadLogPatch {
   /** Expected server version before applying; omitted means unconditional replace (typically from 0). */
   baseVersion?: number;
   /** Number of unchanged prefix rows in `thread_messages`; rows at `idx >= msgFrom` are replaced. */
   msgFrom: number;
-  /** Packed messages starting at `msgFrom`, with precomputed search text and 1-based turn number. */
-  messages: readonly {body: unknown; searchText: string; turnNum: number}[];
+  /** Packed messages starting at `msgFrom`, with precomputed search text, 1-based turn number, and optional ms timestamp. */
+  messages: readonly {
+    body: unknown;
+    searchText: string;
+    turnNum: number;
+    occurredAt?: number | null;
+  }[];
   /** Number of unchanged prefix rows in `thread_events`; rows at `idx >= evtFrom` are replaced. */
   evtFrom: number;
   /** Compacted events starting at `evtFrom`. */
@@ -59,6 +71,29 @@ export interface ThreadLog {
   read(id: string): Promise<ThreadData>;
   /** Only the saved events, without reading or unpacking history. */
   readEvents?(id: string): Promise<CoreEvent[]>;
+  /** Reads the last `limit` saved events (ascending by idx) plus total count, without loading the whole log. */
+  readEventTail?(
+    id: string,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    omittedFinishedTurns?: number;
+    hasJournal?: boolean;
+    version?: number;
+    size?: number;
+  }>;
+  /** Reads up to `limit` saved events with `seq < beforeSeq` (ascending by idx) plus total count. */
+  readEventsBefore?(
+    id: string,
+    beforeSeq: number,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    hasMore: boolean;
+    omittedFinishedTurns?: number;
+  }>;
   /** Only the saved history, without reading events. */
   readHistory?(id: string): Promise<History>;
   /** Saves the whole thread; backends that can keep only what's new do. */
@@ -148,10 +183,13 @@ export interface ThreadLog {
 
 /** Each thread's log as `<id>.json`, rewritten whole at the end of a turn, and `<id>.journal.jsonl` while one runs. */
 export class FileThreadLog implements ThreadLog {
+  private readonly lastJournalSync = new Map<string, number>();
+
   constructor(readonly dir: string) {}
 
   async read(id: string): Promise<ThreadData> {
     const path = this.threadFile(id);
+    await waitForPath(path);
     let text: string;
 
     try {
@@ -181,8 +219,7 @@ export class FileThreadLog implements ThreadLog {
   }
 
   async write(id: string, data: ThreadData): Promise<void> {
-    mkdirSync(this.dir, {recursive: true});
-    writeFileAtomic(
+    await writeFileAtomicAsync(
       this.threadFile(id),
       JSON.stringify({
         history: packHistory(data.history),
@@ -191,22 +228,55 @@ export class FileThreadLog implements ThreadLog {
     );
   }
 
-  async journal(id: string): Promise<JournalEntry[]> {
-    if (!existsSync(this.journalFile(id))) return [];
+  async journalIds(): Promise<string[]> {
+    let entries: string[];
 
-    return readLines<JournalEntry>(this.journalFile(id));
+    try {
+      entries = readdirSync(this.dir);
+    } catch {
+      return [];
+    }
+
+    const suffix = '.journal.jsonl';
+    const ids: string[] = [];
+
+    for (let i = 0; i < entries.length; i++) {
+      const name = entries[i]!;
+      if (name.endsWith(suffix)) ids.push(name.slice(0, -suffix.length));
+    }
+
+    return ids;
+  }
+
+  async journal(id: string): Promise<JournalEntry[]> {
+    const path = this.journalFile(id);
+    await waitForPath(path);
+    if (!existsSync(path)) return [];
+
+    return readLines<JournalEntry>(path);
   }
 
   async appendJournal(id: string, entry: JournalEntry): Promise<void> {
-    mkdirSync(this.dir, {recursive: true});
-    appendLineDurable(
+    const now = Date.now();
+    const lastSync = this.lastJournalSync.get(id) ?? 0;
+    const sync =
+      entry.checkpoint !== undefined ||
+      now - lastSync >= JOURNAL_SYNC_INTERVAL_MS;
+
+    await appendLinesDurableAsync(
       this.journalFile(id),
-      JSON.stringify({...entry, pid: process.pid}),
+      [JSON.stringify({...entry, pid: process.pid})],
+      {sync},
     );
+
+    if (sync) this.lastJournalSync.set(id, now);
   }
 
   async clearJournal(id: string): Promise<void> {
-    rmSync(this.journalFile(id), {force: true});
+    this.lastJournalSync.delete(id);
+    const path = this.journalFile(id);
+    await waitForPath(path);
+    rmSync(path, {force: true});
   }
 
   async writtenElsewhere(
@@ -262,8 +332,12 @@ export class FileThreadLog implements ThreadLog {
   }
 
   async remove(id: string): Promise<void> {
-    rmSync(this.threadFile(id), {force: true});
-    rmSync(this.journalFile(id), {force: true});
+    this.lastJournalSync.delete(id);
+    const threadPath = this.threadFile(id);
+    const journalPath = this.journalFile(id);
+    await Promise.all([waitForPath(threadPath), waitForPath(journalPath)]);
+    rmSync(threadPath, {force: true});
+    rmSync(journalPath, {force: true});
   }
 
   private threadFile(id: string): string {

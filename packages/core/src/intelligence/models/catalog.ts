@@ -1,11 +1,13 @@
 import {mkdir, readFile, stat, utimes, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
-import type {AdapterId, ModelPrice} from '@n8n-loop/protocol';
+import type {AdapterId, ModelPrice} from '@n8n-werk/protocol';
 
 import snapshot from './catalog-snapshot.json' with {type: 'json'};
 
 export type {AdapterId};
+
+export const OPENCODE_GO_PROVIDER_ID = 'opencode-go';
 
 /** Maps a models.dev `npm` package to the adapter that speaks to it. */
 const ADAPTER_BY_NPM: Record<string, AdapterId> = {
@@ -64,7 +66,7 @@ export interface CatalogModel {
   contextWindow: number;
   /** Maximum output tokens, 0 when unknown. */
   maxOutput: number;
-  /** Null when the model has no reasoning control Rokura can drive. */
+  /** Null when the model has no reasoning control n8n Werk can drive. */
   reasoning: ReasoningControl | null;
   /** USD per million tokens. Cache prices are absent when the catalog doesn't list them. */
   cost?: ModelPrice;
@@ -383,7 +385,7 @@ const isLab = (id: string) => (LABS as readonly string[]).includes(id);
 const DATED_SUFFIX = /-\d{8}$|-\d{4}-\d{2}-\d{2}$/;
 
 /**
- * Normalizes a models.dev `api.json` payload. Providers Rokura has no adapter for are dropped,
+ * Normalizes a models.dev `api.json` payload. Providers n8n Werk has no adapter for are dropped,
  * as are models that can't call tools or produce text, and deprecated ones.
  */
 export function parseCatalog(raw: unknown): Catalog {
@@ -575,7 +577,7 @@ export async function loadCatalog(
   return cached && Object.keys(cached).length > 0 ? cached : snapshotCatalog();
 }
 
-/** The providers Rokura can connect to, without their model lists. */
+/** The providers n8n Werk can connect to, without their model lists. */
 export interface ProviderInfo {
   id: string;
   name: string;

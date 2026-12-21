@@ -1,4 +1,4 @@
-import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {CreateWorktreeInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchPr,
   GitJob,
@@ -8,7 +8,7 @@ import type {
   ThreadSummary,
   Worktree,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronRightIcon,
   CloudIcon,
@@ -35,11 +35,16 @@ import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {type Activity, ActivityLine} from './activity-line';
 import {BranchPicker} from './branch-picker';
 import {IssueHeading} from './issue-heading';
+import {MoreFewer} from './more-fewer';
+
+/** How many worktrees show per page in active and closed lists before expanding with MoreFewer. */
+const WORKTREE_PAGE = 25;
 import {mainActions, worktreeActions} from './place-actions';
 import {PlaceActionsPicker} from './place-actions-picker';
 import {usePlaceFolds} from './place-folds';
@@ -283,10 +288,12 @@ export function PlaceTree({
       !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
   );
 
-  // Grouped, the project has worktrees somewhere, so main keeps its header like it does among them.
-  const showMainHeader =
-    group !== undefined ||
-    showMainPlaceHeader(status, worktrees.length, pendingCreating.length);
+  // Show the main checkout header only when git or worktrees exist on this placement; non-git status groups list threads directly.
+  const showMainHeader = showMainPlaceHeader(
+    status,
+    worktrees.length,
+    pendingCreating.length,
+  );
 
   const mainDrafting = ownsMain && shared.draftPlace === pl;
   // Elsewhere the main checkout's row only holds threads linked to the group's issue status; No issue shows the rest.
@@ -545,11 +552,11 @@ export function PlaceTree({
               shortName={issue?.title}
               alias={alias}
               // The branch's own PR, whenever `gh` can read it; kept on a closed worktree, where it links the merged PR.
-              trailing={pr && <PrMark pr={pr} className="-mr-0.5" />}
+              trailing={pr && <PrMark pr={pr} />}
               tooltip={[
                 `${w.name} · ${isBoardWorktree ? 'board worktree' : 'worktree'}`,
                 finishedLine ??
-                  'A separate folder n8n Loop keeps for its threads.',
+                  'A separate folder n8n Werk keeps for its threads.',
                 ...(ws?.repos
                   ? ws.repos.map(
                       r =>
@@ -687,6 +694,9 @@ export function PlaceTree({
     );
   };
 
+  const [activeLimit, setActiveLimit] = useState(WORKTREE_PAGE);
+  const [finishedLimit, setFinishedLimit] = useState(WORKTREE_PAGE);
+
   const classified = worktrees
     .filter(w => !listed || listed.has(w.id))
     .map(w => ({w, info: classify(w)}));
@@ -813,57 +823,104 @@ export function PlaceTree({
     );
   };
 
+  const isPinnedWorktree = (w: Worktree, info: ReturnType<typeof classify>) =>
+    shared.draftPlace === w.id ||
+    (shared.activeThreadId !== null &&
+      info.own.some(t => t.id === shared.activeThreadId));
+
+  const visibleActiveKeys =
+    sort.order.length <= activeLimit
+      ? sort.order
+      : sort.order.filter((key, index) => {
+          if (index < activeLimit) return true;
+          const item = itemByKey.get(key);
+          if (!item) return false;
+
+          if (item.kind === 'worktree') {
+            const entry = activeById.get(item.worktree.id);
+
+            return entry ? isPinnedWorktree(entry.w, entry.info) : false;
+          }
+
+          return item.worktrees.some(w => {
+            const entry = activeById.get(w.id);
+
+            return entry ? isPinnedWorktree(entry.w, entry.info) : false;
+          });
+        });
+
   const activeWorktreeGroups =
     sort.order.length > 0 ? (
-      <div
-        className={cn(
-          'relative',
-          sort.dragging && 'select-none [&_*]:pointer-events-none',
-        )}
-      >
-        {sort.order.map(key => {
-          const item = itemByKey.get(key);
-          if (!item) return null;
-          const entry =
-            item.kind === 'worktree' ? activeById.get(item.worktree.id) : null;
+      <>
+        <div
+          className={cn(
+            'relative',
+            sort.dragging && 'select-none [&_*]:pointer-events-none',
+          )}
+        >
+          {visibleActiveKeys.map(key => {
+            const item = itemByKey.get(key);
+            if (!item) return null;
+            const entry =
+              item.kind === 'worktree'
+                ? activeById.get(item.worktree.id)
+                : null;
 
-          if (item.kind === 'worktree' && !entry) return null;
-          const sortable = {
-            dragging: sort.dragging === key,
-            onPointerDown: canReorder
-              ? (e: React.PointerEvent) => sort.onPointerDown(key, e)
-              : undefined,
-          };
+            if (item.kind === 'worktree' && !entry) return null;
+            const sortable = {
+              dragging: sort.dragging === key,
+              onPointerDown: canReorder
+                ? (e: React.PointerEvent) => sort.onPointerDown(key, e)
+                : undefined,
+            };
 
-          const isRenaming =
-            item.kind === 'worktree'
-              ? renaming === item.worktree.id
-              : item.worktrees.some(w => w.id === renaming);
+            const isRenaming =
+              item.kind === 'worktree'
+                ? renaming === item.worktree.id
+                : item.worktrees.some(w => w.id === renaming);
 
-          return (
-            <div
-              key={key}
-              ref={sort.ref(key)}
-              style={sort.styleFor(key)}
-              role="presentation"
-              className="relative"
-              onKeyDown={e => {
-                if (!canReorder || isRenaming || !e.altKey || !e.shiftKey)
-                  return;
-
-                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            return (
+              <div
+                key={key}
+                ref={sort.ref(key)}
+                style={sort.styleFor(key)}
+                role="presentation"
+                className="relative"
+                onKeyDown={e => {
+                  if (
+                    !canReorder ||
+                    isRenaming ||
+                    !isShortcut('reorder-item', e)
+                  )
+                    return;
                   e.preventDefault();
                   sort.moveBy(key, e.key === 'ArrowUp' ? -1 : 1);
-                }
-              }}
-            >
-              {item.kind === 'worktree'
-                ? entry && renderWorktree(item.worktree, entry.info, sortable)
-                : renderIssueGroup(key, item.issueId, item.worktrees, sortable)}
-            </div>
-          );
-        })}
-      </div>
+                }}
+              >
+                {item.kind === 'worktree'
+                  ? entry && renderWorktree(item.worktree, entry.info, sortable)
+                  : renderIssueGroup(
+                      key,
+                      item.issueId,
+                      item.worktrees,
+                      sortable,
+                    )}
+              </div>
+            );
+          })}
+        </div>
+        <MoreFewer
+          more={Math.min(
+            WORKTREE_PAGE,
+            sort.order.length - visibleActiveKeys.length,
+          )}
+          fewer={activeLimit > WORKTREE_PAGE}
+          onMore={() => setActiveLimit(n => n + WORKTREE_PAGE)}
+          onFewer={() => setActiveLimit(WORKTREE_PAGE)}
+          noun="worktrees"
+          className="mt-px px-2"
+        />
+      </>
     ) : null;
 
   const finishedEntries = classified.filter(
@@ -871,13 +928,13 @@ export function PlaceTree({
   );
 
   const shownFinishedEntries = finishedOpen
-    ? finishedEntries
-    : finishedEntries.filter(
-        ({w, info}) =>
-          shared.draftPlace === w.id ||
-          (shared.activeThreadId !== null &&
-            info.own.some(t => t.id === shared.activeThreadId)),
-      );
+    ? finishedEntries.length <= finishedLimit
+      ? finishedEntries
+      : finishedEntries.filter(
+          ({w, info}, index) =>
+            index < finishedLimit || isPinnedWorktree(w, info),
+        )
+    : finishedEntries.filter(({w, info}) => isPinnedWorktree(w, info));
 
   const cleanupAllFinished = () => {
     const dirtyCount = finishedEntries.filter(
@@ -944,7 +1001,7 @@ export function PlaceTree({
         <button
           type="button"
           onClick={shared.onImportWorktrees}
-          title="Worktrees of this repository made outside n8n Loop"
+          title="Worktrees of this repository made outside n8n Werk"
           className="group flex h-[26px] w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 text-left type-caption text-muted-soft outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
         >
           <span className="flex h-5 w-4 shrink-0 items-center justify-center text-muted-soft/80 transition-colors duration-(--duration-fast) group-hover:text-ink">
@@ -952,7 +1009,8 @@ export function PlaceTree({
           </span>
           <span className="min-w-0 truncate">
             {shared.outsideCount}{' '}
-            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside Loop
+            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside n8n
+            Werk
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-soft/75 transition-colors duration-(--duration-fast) group-hover:text-ink">
             Manage
@@ -1005,6 +1063,19 @@ export function PlaceTree({
                   renderWorktree(w, info),
                 )}
               </div>
+            )}
+            {finishedOpen && (
+              <MoreFewer
+                more={Math.min(
+                  WORKTREE_PAGE,
+                  finishedEntries.length - shownFinishedEntries.length,
+                )}
+                fewer={finishedLimit > WORKTREE_PAGE}
+                onMore={() => setFinishedLimit(n => n + WORKTREE_PAGE)}
+                onFewer={() => setFinishedLimit(WORKTREE_PAGE)}
+                noun="worktrees"
+                className="mt-px px-2"
+              />
             )}
           </div>
         </div>

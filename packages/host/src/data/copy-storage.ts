@@ -7,6 +7,8 @@ export const DOCUMENT_NAMES = [
   'auth.json',
   'view-state.json',
   'bots.json',
+  'mods.json',
+  'mod-secrets.json',
   'thread-routines.json',
   'todos.json',
   'mcp/servers.json',

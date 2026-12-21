@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {MAX_PROJECT_IMAGE_CHARS} from '@n8n-loop/protocol/host-api/types';
+import {MAX_PROJECT_IMAGE_CHARS} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';

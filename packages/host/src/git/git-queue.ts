@@ -5,7 +5,7 @@ import type {
   GitJobOutcome,
   Placement,
   WorktreeResult,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** A checkout git changes run in: a worktree, or a machine's main checkout (`worktreeId` null). */
 export interface GitPlace {

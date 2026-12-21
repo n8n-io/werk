@@ -3,10 +3,10 @@ import {createHash, randomUUID} from 'node:crypto';
 import type {
   FeedbackCategory,
   FeedbackReceipt,
-} from '@n8n-loop/protocol/host-api/feedback';
+} from '@n8n-werk/protocol/host-api/feedback';
 
 export const DEFAULT_FEEDBACK_URL =
-  'https://internal.users.n8n.cloud/webhook/loop/feedback';
+  'https://internal.users.n8n.cloud/webhook/werk/feedback';
 
 const MAX_RECEIPT_BYTES = 8192;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -266,7 +266,7 @@ export function createN8nFeedback(
         redirect: 'error',
         headers: {
           'content-type': 'application/json',
-          ...(options.token ? {'x-loop-feedback-token': options.token} : {}),
+          ...(options.token ? {'x-werk-feedback-token': options.token} : {}),
         },
         body: JSON.stringify(envelope),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -384,22 +384,22 @@ export function createN8nFeedback(
   };
 }
 
-/** Creates feedback delivery from environment variables, defaulting to n8n's internal Loop webhook. */
+/** Creates feedback delivery from environment variables, defaulting to n8n's internal Werk webhook. */
 export function createFeedbackDelivery(
   env: Record<string, string | undefined> = process.env,
   request?: typeof fetch,
 ): FeedbackDelivery {
-  const feedbackUrl = env.LOOP_FEEDBACK_URL ?? DEFAULT_FEEDBACK_URL;
-  const feedbackEnabled = env.LOOP_FEEDBACK_ENABLED !== 'false';
+  const feedbackUrl = env.WERK_FEEDBACK_URL ?? DEFAULT_FEEDBACK_URL;
+  const feedbackEnabled = env.WERK_FEEDBACK_ENABLED !== 'false';
 
   return createN8nFeedback({
     enabled: feedbackEnabled,
     url: feedbackUrl,
-    token: env.LOOP_FEEDBACK_TOKEN,
+    token: env.WERK_FEEDBACK_TOKEN,
     receiptUrlPrefix:
       feedbackUrl === DEFAULT_FEEDBACK_URL
         ? undefined
-        : env.LOOP_FEEDBACK_RECEIPT_URL_PREFIX,
+        : env.WERK_FEEDBACK_RECEIPT_URL_PREFIX,
     request,
   });
 }

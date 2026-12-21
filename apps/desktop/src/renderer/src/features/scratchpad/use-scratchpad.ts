@@ -5,7 +5,7 @@ import {
   type ScratchpadEntry,
   type ScratchpadPad,
   type ScratchpadUpsertPadInput,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {useEffect, useMemo, useReducer, useState} from 'react';
 
 import {host} from '@/lib/host';

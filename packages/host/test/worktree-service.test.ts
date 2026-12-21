@@ -28,7 +28,7 @@ const commit = (cwd: string, file: string, text: string, msg = file) => {
 
 /** A host with one project on a git checkout that tracks a bare origin. */
 async function setup() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-wts-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-wts-')));
   const origin = join(dir, 'origin.git');
   const work = join(dir, 'app');
   mkdirSync(work);
@@ -794,7 +794,7 @@ test('repeated pullCurrent calls while a thread is working reuse the single queu
   host.dispose();
 });
 
-test('worktrees made outside n8n Loop are listed and imported together, and can be removed without deleting them', async () => {
+test('worktrees made outside n8n Werk are listed and imported together, and can be removed without deleting them', async () => {
   const {dir, h, work, worktree, host, projectId, stored} = await setup();
   await worktree('ours');
   const a = join(work, '.claude', 'worktrees', 'a');
@@ -828,7 +828,7 @@ test('worktrees made outside n8n Loop are listed and imported together, and can 
   host.dispose();
 });
 
-test('worktrees made outside n8n Loop can be deleted from disk, keeping dirty ones and unmerged branches', async () => {
+test('worktrees made outside n8n Werk can be deleted from disk, keeping dirty ones and unmerged branches', async () => {
   const {dir, h, work, host, projectId} = await setup();
   const merged = join(dir, 'out', 'merged');
   const ahead = join(dir, 'out', 'ahead');

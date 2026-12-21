@@ -1,0 +1,35 @@
+{
+  "turns": [
+    {
+      "expect": "sidebar designs",
+      "say": "On it, I'll have a thread explore a few sidebar designs.",
+      "tools": [
+        {
+          "name": "call_tool",
+          "args": {
+            "namespace": "werk",
+            "tool": "werk_threads",
+            "arguments": {
+              "action": "start",
+              "title": "Explore sidebar designs",
+              "prompt": "Sketch three alternative sidebar designs and say which you'd pick."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "expect": "Message from",
+      "say": "I've handed it off. I'll tell you when it's back."
+    },
+    {
+      "expect": "Sketch three alternative",
+      "say": "Three designs: contact list, compact rows, cards. I'd pick the contact list.",
+      "firstTokenDelayMs": 4000
+    },
+    {
+      "expect": "/\\[Message from Explore sidebar designs\\]/",
+      "say": "The sidebar designs are back: contact list, compact rows and cards. It recommends the contact list; open the thread to see all three."
+    }
+  ]
+}

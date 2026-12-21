@@ -1,8 +1,9 @@
-import type {Project, Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {Project, Workspace} from '@n8n-werk/protocol/host-api/types';
 import type {ReactNode} from 'react';
 import {useMemo} from 'react';
 
 import {ChevronLeftIcon} from '@/components/icons';
+import {ModStatusPills} from '@/features/mods';
 import {
   ProjectGlyph,
   type ProjectTabId,
@@ -70,8 +71,8 @@ export function Sidebar({
   onSettingsTab: (tab: SettingsTabId) => void;
   /** Non-null while the Tasks page is open; the sidebar then shows its views and sources. */
   todosNav?: ReactNode;
-  /** Navigation shared with the mobile sheet for Memory and Scratchpad. */
-  railNav?: {title: string; content: ReactNode} | null;
+  /** Navigation shared with the mobile sheet for Bots, Memory and Scratchpad. */
+  railNav?: {title: string; content: ReactNode; back?: boolean} | null;
   /** Leaves the open rail page (Tasks, Memory, Scratchpad, Settings) back to what's under it. */
   onCloseRail?: () => void;
   /** The collapsible, resizable Bots section rendered at the bottom of the sidebar. */
@@ -185,7 +186,9 @@ export function Sidebar({
                       <i className="size-1.5 rounded-full border border-[#3c8f55]/80 bg-surface-soft" />
                     </span>
                     <span className="min-w-0 flex-1 truncate">
-                      {t.observations.first ? 'Memory' : 'Memory saved'}
+                      {t.observations.first
+                        ? 'Observations'
+                        : 'Observations updated'}
                     </span>
                     {t.observations.tokens && (
                       <span className="dark:text-[#3c8f55]/70">
@@ -205,10 +208,16 @@ export function Sidebar({
                     }
                   >
                     <span className="relative flex w-3 shrink-0 justify-center">
-                      <i className="size-1.5 rounded-full bg-muted-soft/60" />
+                      <i
+                        className={
+                          contextView.selected === i
+                            ? 'size-1.5 rounded-full bg-ink'
+                            : 'size-1.5 rounded-full bg-muted-soft/60'
+                        }
+                      />
                     </span>
                     <SidebarLabel>{t.text || '(empty message)'}</SidebarLabel>
-                    <SidebarMeta>{t.window ?? '—'}</SidebarMeta>
+                    <SidebarMeta>{t.window ?? '-'}</SidebarMeta>
                   </SidebarRowMain>
                 </SidebarRow>
               </div>
@@ -242,7 +251,7 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title={railNav.title} />
-        {railBack}
+        {railNav.back !== false && railBack}
         <SidebarScroll>{railNav.content}</SidebarScroll>
       </SidebarFrame>
     );
@@ -355,6 +364,10 @@ export function Sidebar({
         )}
       </div>
       {botsSection}
+      <ModStatusPills
+        slot="sidebar-footer"
+        className="shrink-0 border-t border-hairline-soft"
+      />
       {footer}
     </SidebarFrame>
   );

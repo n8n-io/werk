@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {
+  lstat,
   mkdir,
   readdir,
   readFile,
@@ -14,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 
-import {parseSkill, type SkillRoot} from '@n8n-loop/core';
+import {parseSkill, scanSkills, type SkillRoot} from '@n8n-werk/core';
 import type {
   AddSkillSourceInput,
   DetectedSkillSource,
@@ -24,7 +25,7 @@ import type {
   SkillSourceSkill,
   SkillSourcesView,
   UpdateSkillSourceInput,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {JsonFile} from '../stores/json-file';
@@ -505,6 +506,7 @@ export class SkillSourcesService {
   constructor(
     readonly dataDir: string,
     readonly homeDir = os.homedir(),
+    private readonly onChange?: () => void,
   ) {
     this.file = new JsonFile<StoredConfig>(
       path.join(dataDir, 'skill-sources.json'),
@@ -518,6 +520,7 @@ export class SkillSourcesService {
 
   private save(): void {
     this.file.write(this.config, 2);
+    this.onChange?.();
   }
 
   private repoDir(id: string): string {
@@ -774,6 +777,41 @@ export class SkillSourcesService {
     }
 
     return roots;
+  }
+
+  /** Bind exactly the directories load_skill reports, never a source root (which can even be home or /tmp). */
+  async globalSkillDirs(): Promise<string[]> {
+    const skills = await scanSkills(
+      [],
+      this.homeDir,
+      undefined,
+      undefined,
+      undefined,
+      await this.extraRoots(),
+    );
+
+    const dirs = new Set<string>();
+    const protectedPaths = await Promise.all(
+      [this.homeDir, this.dataDir, os.tmpdir(), '/tmp'].map(canonicalPath),
+    );
+
+    for (const skill of skills.values()) {
+      try {
+        // Resolve the directory, not SKILL.md: a linked manifest must not grant its target's parent.
+        const dir = await realpath(path.dirname(skill.file));
+
+        if (
+          dir === '/' ||
+          protectedPaths.some(p => p === dir || p.startsWith(dir + path.sep))
+        )
+          continue;
+        if ((await lstat(path.join(dir, 'SKILL.md'))).isFile()) dirs.add(dir);
+      } catch {
+        // A source may have disappeared since discovery. Never bind an unresolved fallback.
+      }
+    }
+
+    return [...dirs];
   }
 
   /** Full UI view of configured sources (plus built-in ~/.agents/skills) and auto-detected local setups. */

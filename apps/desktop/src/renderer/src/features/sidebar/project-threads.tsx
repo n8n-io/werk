@@ -1,4 +1,4 @@
-import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {CreateWorktreeInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   OutsideWorktree,
   Placement,
@@ -6,7 +6,7 @@ import type {
   ThreadSummary,
   Workspace,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {shareStructure} from '@/app/share-structure';
@@ -22,7 +22,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import type {Place} from '@/lib/places';
-import {useThreadGroupBy} from '@/lib/thread-group-by';
+import {effectiveThreadGroupBy, useThreadGroupBy} from '@/lib/thread-group-by';
 
 import {GitNotice} from './git-notice';
 import {setSwitchable, useMachineSide} from './machine-side';
@@ -524,10 +524,17 @@ export function ProjectThreads({
     onImportWorktrees: () => setManaging('outside'),
   };
 
-  // Grouped by issue status (only while connected, else falls back to Worktree) or by PR status.
+  // Grouped by issue status (only while connected) or by PR status (only on git placements), else falls back to default.
   const treeFor = (pl: Placement) => {
-    if (groupBy === 'pr') return PrGroupedTree;
-    if (groupBy === 'status' && issues[pl]?.connected) return StatusGroupedTree;
+    const status = pl === 'local' ? localStatus : cloudStatus;
+    const hasWorktrees = pl === 'local' ? hasLocalWorktrees : hasCloudWorktrees;
+    const effective = effectiveThreadGroupBy(groupBy, {
+      isGit: status?.git === true || hasWorktrees,
+      issuesConnected: issues[pl]?.connected === true,
+    });
+
+    if (effective === 'pr') return PrGroupedTree;
+    if (effective === 'status') return StatusGroupedTree;
 
     return PlaceTree;
   };

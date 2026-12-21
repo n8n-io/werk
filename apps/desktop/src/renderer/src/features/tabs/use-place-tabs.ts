@@ -1,4 +1,4 @@
-import type {Placement, ToolTab} from '@n8n-loop/protocol/host-api/types';
+import type {Placement, ToolTab} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
 import {terminals} from '@/lib/host';

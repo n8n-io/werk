@@ -53,6 +53,7 @@ export interface LoadedAccountState {
 }
 
 export const DEFAULT_SERVER_URL =
+  process.env.N8N_WERK_ACCOUNT_SERVER ??
   process.env.N8N_LOOP_ACCOUNT_SERVER ??
   'https://n8n-loop-804240560056.europe-west1.run.app';
 
@@ -110,7 +111,7 @@ export function loadAccountState(dataDir: string): LoadedAccountState {
     state.session = null;
     state.hasUnreadableSession = true;
     state.loadError =
-      'Your saved session could not be unlocked from the system keychain. Sign in again to reconnect.';
+      'Your saved session could not be unlocked from the system keychain (for example, after upgrading from n8n Loop to n8n Werk). Sign in once to reconnect your cloud account.';
   }
 
   return state;

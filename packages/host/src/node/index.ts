@@ -2,7 +2,7 @@
  * What a host running in plain Node (`loop`, a server) can use in place of the desktop app's Electron features: image
  * resizing with sharp, and a Playwright browser for the browser tools and page checks.
  */
-export {localSandboxes} from '@n8n-loop/sandbox';
+export {localSandboxes} from '@n8n-werk/sandbox';
 export {memoryStorage} from '../data/memory-storage';
 export {sharpImages} from './images';
 export {

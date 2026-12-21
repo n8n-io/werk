@@ -12,7 +12,7 @@ The Observer and the memory watch's reviews find candidates, the watch decides w
 Recent commits reshape where things go:
 
 - **Core planes** (`e2373f1`, `a1767dc`): a tool is now `{spec, policy, run}`. Spec is what the model sees, policy is the control plane's approval/display (gets `PolicyContext`), run is execution (gets `RunContext`: the sandbox, no policy). Memory tools must follow this split.
-- **Host layer** (`4b3f31b`): `@n8n-loop/host` with `HostEnv` (`dataDir`, `cipher`, `sandboxes`, optional `desktop`), a `Dispatcher` serving the host API contract over any transport, and every call marked `portable` or `local-only` (`packages/protocol/src/host-api/capabilities.ts`). This replaces "main process owns storage": the **host** owns it, and memory calls are `portable`, so a remote client gets them for free.
+- **Host layer** (`4b3f31b`): `@n8n-werk/host` with `HostEnv` (`dataDir`, `cipher`, `sandboxes`, optional `desktop`), a `Dispatcher` serving the host API contract over any transport, and every call marked `portable` or `local-only` (`packages/protocol/src/host-api/capabilities.ts`). This replaces "main process owns storage": the **host** owns it, and memory calls are `portable`, so a remote client gets them for free.
 - **Repo identity** (`repo-identity.ts`): each folder records its canonical remote (`github.com/acme/api`). Project memory is keyed on that, so the same repo shares memory across clones, worktrees and machines.
 - **Owner lease and sync cursor** on threads, and **snapshot push** (`pushSnapshots`): patterns to reuse for "one host writes memory at a time" and for syncing it.
 - **Saved permission rules** (`control/policy/permission-rules.ts`): auto-approve becomes a permission rule, not a new mechanism.
@@ -169,6 +169,6 @@ Embeddings: not added. The misses left are entries without cues, which tidying f
 ## Open questions
 
 - How the approval card's answer travels back to the session under the new `{spec, policy, run}` split (not traced).
-- Naming: `@n8n-loop/host` already has `memory-transport.ts` (in-memory transport). Pick names that don't collide, e.g. `MemoryStore` → `RecallStore`, or keep and document.
+- Naming: `@n8n-werk/host` already has `memory-transport.ts` (in-memory transport). Pick names that don't collide, e.g. `MemoryStore` → `RecallStore`, or keep and document.
 - Rail icon and label.
 - Local backend: `node:sqlite` (built in, needs Node 22.5+ in Electron and headless hosts) vs a dependency like `better-sqlite3`. Nothing in the repo uses SQLite yet.

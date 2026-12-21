@@ -1,4 +1,4 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';

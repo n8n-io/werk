@@ -4,26 +4,6 @@
  * drops forbidden property keys as defense-in-depth.
  */
 
-import type {
-  AiEmbeddingEvent,
-  AiGenerationEvent,
-  AiMessage,
-  AiSpanEvent,
-  AiTraceEvent,
-} from './ai.ts';
-
-const SECRET_KEYS = new Set([
-  'apikey',
-  'api_key',
-  'token',
-  'access_token',
-  'refresh_token',
-  'secret',
-  'password',
-  'authorization',
-  'cookie',
-]);
-
 const FORBIDDEN_KEYS = new Set([
   'prompt',
   'prompts',
@@ -53,12 +33,40 @@ const FORBIDDEN_KEYS = new Set([
   'args',
   'arguments',
   'body',
+  'email',
+  'name',
+  'username',
+  'user_name',
+  'fullname',
+  'full_name',
+  'displayname',
+  'display_name',
+  'phone',
+  'phone_number',
+  'ip',
+  'ip_address',
+  '$ip',
+  '$set',
+  '$set_once',
 ]);
+
+function isForbiddenKey(key: string): boolean {
+  const lower = key.toLowerCase();
+
+  return (
+    FORBIDDEN_KEYS.has(lower) ||
+    (lower.startsWith('$geoip_') && lower !== '$geoip_disable')
+  );
+}
 
 const HOME_PATH_PATTERNS: Array<[RegExp, string]> = [
   [/\/Users\/[^/\s:'"]+/g, '<home>'],
   [/\/home\/[^/\s:'"]+/g, '<home>'],
   [/[A-Za-z]:\\Users\\[^\\\s:'"]+/g, '<home>'],
+];
+
+const PII_PATTERNS: Array<[RegExp, string]> = [
+  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '<email>'],
 ];
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
@@ -80,6 +88,10 @@ export function scrubString(value: string): string {
   }
 
   for (const [pattern, replacement] of SECRET_PATTERNS) {
+    out = out.replace(pattern, replacement);
+  }
+
+  for (const [pattern, replacement] of PII_PATTERNS) {
     out = out.replace(pattern, replacement);
   }
 
@@ -135,7 +147,7 @@ function scrubValue(
 
     for (const [k, v] of Object.entries(value)) {
       if (v === undefined) continue;
-      if (FORBIDDEN_KEYS.has(k.toLowerCase())) continue;
+      if (isForbiddenKey(k)) continue;
       const scrubbed = scrubValue(v, seen, depth + 1);
       if (scrubbed !== undefined) out[k] = scrubbed;
     }
@@ -155,7 +167,7 @@ export function scrubProperties(
 
   for (const [key, value] of Object.entries(properties)) {
     if (value === undefined) continue;
-    if (FORBIDDEN_KEYS.has(key.toLowerCase())) continue;
+    if (isForbiddenKey(key)) continue;
     const scrubbed = scrubValue(value, seen, 1);
 
     if (scrubbed !== undefined) {
@@ -187,149 +199,4 @@ export function scrubError(error: unknown): Error {
   safe.name = 'Error';
 
   return safe;
-}
-
-const MAX_AI_STRING_CHARS = 32_768;
-const MAX_AI_DEPTH = 12;
-
-function truncateAiString(value: string): string {
-  const scrubbed = scrubString(value);
-  if (scrubbed.length <= MAX_AI_STRING_CHARS) return scrubbed;
-
-  return `${scrubbed.slice(0, MAX_AI_STRING_CHARS)}… [truncated]`;
-}
-
-/**
- * Scrubs AI observability payloads (prompts, outputs, tool I/O):
- * - Redacts home directory paths and secret tokens in all strings
- * - Drops secret-named keys (api_key, token, password, authorization, etc.)
- * - Preserves message structure (`role`, `content`, `arguments`, etc.)
- * - Truncates oversized strings so events stay within ingestion limits
- */
-export function scrubAiValue(
-  value: unknown,
-  seen: WeakSet<object> = new WeakSet(),
-  depth = 0,
-): unknown {
-  if (typeof value === 'string') return truncateAiString(value);
-
-  if (
-    typeof value === 'number' ||
-    typeof value === 'boolean' ||
-    value === null
-  ) {
-    return value;
-  }
-
-  if (value === undefined || depth >= MAX_AI_DEPTH) return undefined;
-
-  if (Array.isArray(value)) {
-    if (seen.has(value)) return undefined;
-    seen.add(value);
-    const out: unknown[] = [];
-
-    for (const item of value) {
-      const scrubbed = scrubAiValue(item, seen, depth + 1);
-      if (scrubbed !== undefined) out.push(scrubbed);
-    }
-
-    return out;
-  }
-
-  if (isPlainObject(value)) {
-    if (seen.has(value)) return undefined;
-    seen.add(value);
-    const out: Record<string, unknown> = {};
-
-    for (const [k, v] of Object.entries(value)) {
-      if (v === undefined) continue;
-
-      if (SECRET_KEYS.has(k.toLowerCase())) {
-        out[k] = '<redacted>';
-        continue;
-      }
-
-      const scrubbed = scrubAiValue(v, seen, depth + 1);
-      if (scrubbed !== undefined) out[k] = scrubbed;
-    }
-
-    return out;
-  }
-
-  return undefined;
-}
-
-function scrubAiMessages(
-  messages: AiMessage[] | undefined,
-): AiMessage[] | undefined {
-  if (!messages) return undefined;
-
-  return scrubAiValue(messages) as AiMessage[] | undefined;
-}
-
-export function scrubAiGeneration(event: AiGenerationEvent): AiGenerationEvent {
-  return {
-    ...event,
-    ...(event.input ? {input: scrubAiMessages(event.input)} : {}),
-    ...(event.output ? {output: scrubAiMessages(event.output)} : {}),
-    ...(event.error !== undefined ? {error: scrubString(event.error)} : {}),
-    ...(event.baseUrl !== undefined
-      ? {baseUrl: scrubString(event.baseUrl)}
-      : {}),
-    ...(event.properties
-      ? {properties: scrubProperties(event.properties)}
-      : {}),
-  };
-}
-
-export function scrubAiTrace(event: AiTraceEvent): AiTraceEvent {
-  return {
-    ...event,
-    ...(event.inputState !== undefined
-      ? {inputState: scrubAiValue(event.inputState)}
-      : {}),
-    ...(event.outputState !== undefined
-      ? {outputState: scrubAiValue(event.outputState)}
-      : {}),
-    ...(event.error !== undefined ? {error: scrubString(event.error)} : {}),
-    ...(event.properties
-      ? {properties: scrubProperties(event.properties)}
-      : {}),
-  };
-}
-
-export function scrubAiSpan(event: AiSpanEvent): AiSpanEvent {
-  return {
-    ...event,
-    ...(event.inputState !== undefined
-      ? {inputState: scrubAiValue(event.inputState)}
-      : {}),
-    ...(event.outputState !== undefined
-      ? {outputState: scrubAiValue(event.outputState)}
-      : {}),
-    ...(event.error !== undefined ? {error: scrubString(event.error)} : {}),
-    ...(event.properties
-      ? {properties: scrubProperties(event.properties)}
-      : {}),
-  };
-}
-
-export function scrubAiEmbedding(event: AiEmbeddingEvent): AiEmbeddingEvent {
-  return {
-    ...event,
-    ...(event.input !== undefined
-      ? {
-          input: Array.isArray(event.input)
-            ? event.input.map(truncateAiString)
-            : truncateAiString(event.input),
-        }
-      : {}),
-    ...(event.error !== undefined ? {error: scrubString(event.error)} : {}),
-    ...(event.baseUrl !== undefined
-      ? {baseUrl: scrubString(event.baseUrl)}
-      : {}),
-    ...(event.properties
-      ? {properties: scrubProperties(event.properties)}
-      : {}),
-  };
 }

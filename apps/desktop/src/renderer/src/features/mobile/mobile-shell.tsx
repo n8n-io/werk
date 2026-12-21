@@ -1,9 +1,9 @@
-import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
 import type {
   Project,
   ThreadSummary,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   AlertTriangleIcon,
   BotIcon,
@@ -38,6 +38,7 @@ import {
 } from '@/features/artifacts';
 import {BotFace} from '@/features/bots/bot-face';
 import {moodOf} from '@/features/bots/bot-palette';
+import {useModUiContext} from '@/features/mods';
 import {type ProjectTabId, useProjectTabs} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
@@ -213,6 +214,7 @@ export function MobileShell({
   const [origin, setOrigin] = useState<ThreadOrigin>('cloud');
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
 
+  const {snapshot: modUi} = useModUiContext();
   const [gitSheetOpen, setGitSheetOpen] = useState(false);
   const [uncontrolledToolsSheetOpen, setUncontrolledToolsSheetOpen] =
     useState(false);
@@ -1068,11 +1070,17 @@ export function MobileShell({
                   aria-label={
                     railNav.title === 'Memory'
                       ? 'Memory topics'
-                      : 'Scratchpad pads'
+                      : railNav.title === 'Bots'
+                        ? 'Bots navigation'
+                        : 'Scratchpad pads'
                   }
                   className="flex h-9 items-center gap-1 rounded-full bg-floor px-3 text-[12px] font-medium text-ink ring-1 ring-inset ring-hairline-soft"
                 >
-                  {railNav.title === 'Memory' ? 'Topics' : 'Pads'}
+                  {railNav.title === 'Memory'
+                    ? 'Topics'
+                    : railNav.title === 'Bots'
+                      ? 'Bots'
+                      : 'Pads'}
                 </button>
               )}
 
@@ -1207,7 +1215,12 @@ export function MobileShell({
                         : 'bg-floor text-muted-ink hover:bg-floor-hover hover:text-ink',
                     )}
                   >
-                    <span>{PANEL_TAB_LABELS[t]}</span>
+                    <span>
+                      {PANEL_TAB_LABELS[t as keyof typeof PANEL_TAB_LABELS] ??
+                        modUi.panels.find(p => `mod:${p.modId}:${p.id}` === t)
+                          ?.title ??
+                        t}
+                    </span>
                     {t === 'changes' && changesCount > 0 && (
                       <span className="tabular-nums opacity-75">
                         {changesCount}

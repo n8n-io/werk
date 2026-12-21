@@ -1,4 +1,4 @@
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+import type {Project} from '@n8n-werk/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import {type ReactNode, useEffect, useLayoutEffect, useRef} from 'react';
 
@@ -98,6 +98,7 @@ export function DraftItem({
     ?.trim();
 
   const row = useRef<HTMLLIElement>(null);
+  const mainRef = useRef<HTMLButtonElement>(null);
 
   // Listed only while it has text/chips or pending attachments.
   const listed =
@@ -210,9 +211,15 @@ export function DraftItem({
     // Drafts share the one-line anatomy of `ThreadListRow`: optional project icon on Home, title, quiet "Draft"
     // note (hidden on hover/focus so the archive action doesn't squeeze the title), and the draft's age at the end.
     <li ref={row} data-archive-row={key} className="scroll-mt-10">
-      <SidebarRow active={active} className="h-[28px]">
+      <SidebarRow
+        active={active}
+        className="h-[28px] has-[[data-thread-row]:focus-visible]:ring-1 has-[[data-thread-row]:focus-visible]:ring-inset has-[[data-thread-row]:focus-visible]:ring-focus-ring/50"
+      >
         <SidebarRowMain
-          className="gap-2 pr-1"
+          ref={mainRef}
+          data-thread-row=""
+          aria-current={active ? 'page' : undefined}
+          className="gap-2 pr-1 focus-visible:outline-none"
           title={rowTitle}
           aria-label={`Draft: ${title}`}
           onClick={open}
@@ -242,7 +249,7 @@ export function DraftItem({
             </span>
           )}
           <SidebarLabel className="text-[12.5px]">{title}</SidebarLabel>
-          <span className="shrink-0 rounded bg-hairline-soft px-1 py-px text-[10px] font-medium text-muted-ink group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
+          <span className="shrink-0 rounded bg-hairline-soft px-1 py-px text-[10px] font-medium text-muted-ink group-hover/row:hidden group-has-[[data-row-actions]_:focus-visible]/row:hidden">
             Draft
           </span>
         </SidebarRowMain>
@@ -261,7 +268,10 @@ export function DraftItem({
           <span
             role="presentation"
             className="flex h-full shrink-0 cursor-pointer items-center pr-2 pl-1"
-            onClick={open}
+            onClick={() => {
+              mainRef.current?.focus({preventScroll: true});
+              open();
+            }}
           >
             <SidebarMeta>{relativeTime(draftedAt)}</SidebarMeta>
           </span>

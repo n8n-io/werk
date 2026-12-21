@@ -1,5 +1,5 @@
-import {COMMENT_FRAME_SOURCE} from '@n8n-loop/protocol/host-api/comments';
-import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
+import {COMMENT_FRAME_SOURCE} from '@n8n-werk/protocol/host-api/comments';
+import {PREVIEW_SCHEME} from '@n8n-werk/protocol/host-api/preview';
 
 /**
  * The page's side of comments, added to every page with the reporter. In comment mode a click pins a comment instead

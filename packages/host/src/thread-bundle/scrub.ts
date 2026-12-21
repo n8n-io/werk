@@ -2,7 +2,7 @@ import {
   HOME_PLACEHOLDER,
   PROJECT_PLACEHOLDER,
   REDACTED_SECRET,
-} from '@n8n-loop/protocol/host-api/thread-bundle';
+} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import {findPersonalData} from '../pii-scan';
 import {redactSecrets} from '../secret-scan';

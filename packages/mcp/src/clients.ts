@@ -1,5 +1,5 @@
-import type {McpSignInClient} from '@n8n-loop/protocol';
-import {DEFAULT_OAUTH_BROKER_URL} from '@n8n-loop/protocol/constants';
+import type {McpSignInClient} from '@n8n-werk/protocol';
+import {DEFAULT_OAUTH_BROKER_URL} from '@n8n-werk/protocol/constants';
 import {z} from 'zod';
 
 import type {AuthStore, PresetClient} from './oauth.ts';
@@ -136,7 +136,7 @@ export const BUILTIN_CLIENTS: Record<McpSignInClient, BuiltinClient> = {
 export function oauthBrokerUrl(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
-  const raw = env.N8N_LOOP_OAUTH_BROKER_URL;
+  const raw = env.N8N_WERK_OAUTH_BROKER_URL ?? env.N8N_LOOP_OAUTH_BROKER_URL;
 
   if (raw !== undefined) {
     const trimmed = raw.trim();

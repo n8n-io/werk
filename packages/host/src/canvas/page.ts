@@ -9,9 +9,9 @@ import {
   type ToolImage,
   type ToolResult,
   toolFromDef,
-} from '@n8n-loop/core';
-import {displayText} from '@n8n-loop/protocol';
-import {SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
+} from '@n8n-werk/core';
+import {displayText} from '@n8n-werk/protocol';
+import {SHOW_PAGE} from '@n8n-werk/protocol/host-api/canvas';
 import {
   DESKTOP_WIDTH,
   INLINE_WIDTH,
@@ -20,8 +20,8 @@ import {
   type PreviewPage,
   previewKey,
   previewUrl,
-} from '@n8n-loop/protocol/host-api/preview';
-import {CloudSandbox, type Mount, type Sandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol/host-api/preview';
+import {CloudSandbox, type Mount, type Sandbox} from '@n8n-werk/sandbox';
 import {z} from 'zod';
 
 import type {BlobStore} from '../data/blob-store';
@@ -45,6 +45,7 @@ import {
   ensurePagesIgnored,
   isInside,
   PAGES_DIR,
+  projectPagesDir,
   PAGES_GITIGNORE,
   realish,
   snapshotFolder,
@@ -258,7 +259,7 @@ export function pageTools({
     : isInside;
 
   const folder = projectDir
-    ? `${workspacePath(mounts, remote ? posix.join(PAGES_DIR, threadId) : join(PAGES_DIR, threadId))}/`
+    ? `${workspacePath(mounts, remote ? posix.join(PAGES_DIR, threadId) : join(projectPagesDir(projectDir), threadId))}/`
     : undefined;
 
   const check = (
@@ -514,7 +515,7 @@ export function pageTools({
       );
     else if (images.length > 0)
       lines.push(
-        'It was loaded and checked: no errors. Inspect the attached screenshot(s) to make sure the layout, theme, proportions and copy look like the real app — if anything looks off, clipped or fake, fix it and call show_page again with the same group.',
+        'It was loaded and checked: no errors. Inspect the attached screenshot(s) to make sure the layout, theme, proportions and copy look like the real app - if anything looks off, clipped or fake, fix it and call show_page again with the same group.',
       );
     else
       lines.push(

@@ -3,7 +3,7 @@ import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {after, test} from 'node:test';
 
-import {DESKTOP_OAUTH_REDIRECT_URI} from '@n8n-loop/protocol/constants';
+import {DESKTOP_OAUTH_REDIRECT_URI} from '@n8n-werk/protocol/constants';
 
 import {
   createMcpOAuthProxy,

@@ -1,4 +1,4 @@
-import type {FeedbackCategory} from '@n8n-loop/protocol/host-api/feedback';
+import type {FeedbackCategory} from '@n8n-werk/protocol/host-api/feedback';
 import {useSyncExternalStore} from 'react';
 
 interface FeedbackState {

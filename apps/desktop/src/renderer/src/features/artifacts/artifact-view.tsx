@@ -7,7 +7,7 @@ import {
   type PreviewPage,
   previewThumbUrl,
   previewUrl,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {cn} from 'cn';
 import {
   CheckIcon,
@@ -68,6 +68,12 @@ import {
   notify,
   showNotice,
 } from '@/lib/notify';
+import {
+  type PreviewErrorFrame as FrameOf,
+  previewErrorKey as fixKey,
+  previewErrorMessage as fixText,
+} from '@/lib/preview-error-message';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {useIsMobile} from '@/lib/use-is-mobile';
 
 import {CodeGuideView} from './code-guide-view';
@@ -86,24 +92,6 @@ import {
 import {useColorMode, usePageMessages} from './page-frame';
 import {ArtifactIcon, IconButton, KindTag, Thumb} from './parts';
 import {usePageComments} from './use-page-comments';
-
-/** Which artifact a frame shows, for naming it in a fix. */
-interface FrameOf {
-  title: string;
-  n: number;
-  /** The page's label, when the version has several. */
-  label?: string;
-}
-
-/** Names an artifact's version in a fix; a queued fix with it is the one a newer error replaces. */
-function fixKey(of: FrameOf): string {
-  return `"${of.title}"${of.label ? ` (${of.label})` : ''} v${of.n}`;
-}
-
-/** The message Fix it sends. */
-function fixText(of: FrameOf, error: string): string {
-  return `The preview ${fixKey(of)} throws an error:\n\n\`\`\`\n${error}\n\`\`\`\n\nFix it and show the preview again.`;
-}
 
 let errorNotices = 0;
 
@@ -1196,7 +1184,7 @@ function ViewportMenu({
             >
               <span>Reset</span>
               <span className="type-caption text-muted-soft">
-                {MAC ? '⌘0' : 'Ctrl+0'}
+                {shortcutHint('zoom-reset')}
               </span>
             </button>
           </>
@@ -1415,27 +1403,25 @@ function PageArtifactView({
   const flip = (d: number) => go((index + d + v.pages.length) % v.pages.length);
 
   const handleModKey = (e: React.KeyboardEvent): boolean => {
-    if (e.altKey) return false;
-
-    if (e.code === 'KeyS' && !e.shiftKey) {
+    if (isShortcut('save-file', e)) {
       if (save) void save();
 
       return true;
     }
 
-    if (e.key === '=' || e.key === '+') {
+    if (isShortcut('zoom-in', e)) {
       stepZoom(1);
 
       return true;
     }
 
-    if (e.key === '-' || e.key === '_') {
+    if (isShortcut('zoom-out', e)) {
       stepZoom(-1);
 
       return true;
     }
 
-    if (e.key === '0') {
+    if (isShortcut('zoom-reset', e)) {
       resetView();
 
       return true;
@@ -1451,25 +1437,19 @@ function PageArtifactView({
       e.target.closest('[role="listbox"],[role="option"],[role="combobox"]')
     )
       return;
-    const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
 
-    if (mod && handleModKey(e)) {
+    if (handleModKey(e)) {
       e.preventDefault();
 
       return;
     }
 
     if (e.key === 'Escape') escape();
-    else if (
-      (e.key === 'c' || e.key === 'C') &&
-      !mod &&
-      !e.altKey &&
-      comments.canComment
-    )
+    else if (isShortcut('artefact-comment', e) && comments.canComment)
       comments.toggleCommenting();
-    else if (e.key === 'ArrowRight' && several) flip(1);
-    else if (e.key === 'ArrowLeft' && several) flip(-1);
-    else if (/^[1-9]$/.test(e.key) && Number(e.key) <= v.pages.length)
+    else if (isShortcut('artefact-next-page', e) && several) flip(1);
+    else if (isShortcut('artefact-prev-page', e) && several) flip(-1);
+    else if (isShortcut('artefact-page', e) && Number(e.key) <= v.pages.length)
       go(Number(e.key) - 1);
     else return;
     e.preventDefault();
@@ -1720,8 +1700,6 @@ function PageArtifactView({
   );
 }
 
-const MAC = navigator.platform.startsWith('Mac');
-
 /** Right-clicking the page, or around it, offers to save it; the page's own right-clicks arrive from its frame. */
 function SaveMenu({
   save,
@@ -1740,7 +1718,7 @@ function SaveMenu({
           <DownloadIcon />
           Save page as…
           <span className="ml-auto pl-4 text-xs tracking-widest text-muted-ink">
-            {MAC ? '⌘' : 'Ctrl+'}S
+            {shortcutHint('save-file')}
           </span>
         </ContextMenuItem>
       </ContextMenuContent>

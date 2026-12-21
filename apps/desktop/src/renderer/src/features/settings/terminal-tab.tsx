@@ -2,7 +2,7 @@ import type {
   InstalledFont,
   TerminalShellConfig,
   TerminalShellEnvVar,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {PlusIcon, RotateCcwIcon, XIcon} from 'lucide-react';
 import {
   type ReactElement,
@@ -41,6 +41,7 @@ import {
   TerminalAdvanced,
   TerminalClipboardEssentials,
 } from './terminal-controls';
+import {TerminalKeyBindings} from './terminal-key-bindings';
 import {TerminalThemes} from './terminal-themes';
 
 const DEFAULT_SHELL_CONFIG: TerminalShellConfig = {
@@ -512,7 +513,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
       {localApi && shellLoaded && (
         <SettingsSection
           title="Shell"
-          hint="Used when opening new local tabs. Shells always receive TERM_PROGRAM=n8n Loop."
+          hint="Used when opening new local tabs. Shells always receive TERM_PROGRAM=n8n Werk."
         >
           <SettingsCard>
             <SettingsRow
@@ -582,7 +583,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
                   setStartupCommand(next);
                   updateShellConfig({startupCommand: next});
                 }}
-                placeholder="source ~/.config/loop.zsh"
+                placeholder="source ~/.config/werk.zsh"
                 className="w-60 font-mono text-xs"
               />
             </SettingsRow>
@@ -715,6 +716,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+      <TerminalKeyBindings />
       <TerminalAdvanced />
     </>
   );

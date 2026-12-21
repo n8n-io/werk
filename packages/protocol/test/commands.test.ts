@@ -6,7 +6,7 @@ import {shortCommand} from '../src/commands.ts';
 test('a command is named the way people say it', () => {
   const cases: [string, string][] = [
     ['pnpm release:mac', 'pnpm release:mac'],
-    ['pnpm --filter @n8n-loop/desktop dev', 'pnpm dev'],
+    ['pnpm --filter @n8n-werk/desktop dev', 'pnpm dev'],
     ['zsh .n8n-loop/previews/abc/demo/fake-build.sh', 'fake-build.sh'],
     ['FOO=1 BAR=2 node scripts/a.mjs --watch', 'a.mjs'],
     ['cd apps/desktop && pnpm dev', 'pnpm dev'],

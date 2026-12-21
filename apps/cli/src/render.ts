@@ -1,7 +1,7 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
-import {SHOW_CODE_GUIDE} from '@n8n-loop/protocol/host-api/code-guide';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {SHOW_PAGE} from '@n8n-werk/protocol/host-api/canvas';
+import {SHOW_CODE_GUIDE} from '@n8n-werk/protocol/host-api/code-guide';
+import {SHOW_VIEW} from '@n8n-werk/protocol/host-api/view-tool';
 
 import {
   ARTIFACT_TOOLS,

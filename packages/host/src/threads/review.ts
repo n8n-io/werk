@@ -1,15 +1,15 @@
 import {mkdir, rename, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {answerReviewQuestion, generateReviewGuideSteps} from '@n8n-loop/core';
+import {answerReviewQuestion, generateReviewGuideSteps} from '@n8n-werk/core';
 import {
   EMPTY_REVIEW,
   type ReviewFindings,
   type ReviewGuide,
   type ReviewQuestion,
   ReviewState,
-} from '@n8n-loop/protocol/host-api/review';
-import type {DiffScope, FileDiff} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/review';
+import type {DiffScope, FileDiff} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {eventsTranscript} from '../memory-watch/transcript';

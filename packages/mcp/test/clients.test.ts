@@ -33,7 +33,7 @@ const services: McpService[] = [];
 after(() => Promise.all(services.map(s => s.close())));
 
 function setup(opts: {oauthBrokerUrl?: string | null} = {}) {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-clients-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-clients-'));
   const globalFile = path.join(base, 'home', 'mcp.json');
   mkdirSync(path.dirname(globalFile), {recursive: true});
   writeFileSync(
@@ -151,7 +151,7 @@ test("Google, Slack and GitHub servers don't connect before the sign-in, since G
 });
 
 test('a GitHub server with an explicit Authorization header keeps using its token instead of requiring the sign-in file', () => {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-clients-pat-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-clients-pat-'));
   const globalFile = path.join(base, 'home', 'mcp.json');
   mkdirSync(path.dirname(globalFile), {recursive: true});
   writeFileSync(
@@ -479,4 +479,39 @@ test('tokenProxyFetch only rewrites POST requests to the provider token URL', as
     {url: 'https://github.com/login/oauth/access_token', method: 'GET'},
     {url: 'https://api.githubcopilot.com/mcp/', method: 'POST'},
   ]);
+});
+
+test('oauthBrokerUrl respects an explicit empty N8N_WERK_OAUTH_BROKER_URL over legacy env', () => {
+  assert.equal(
+    oauthBrokerUrl({
+      N8N_WERK_OAUTH_BROKER_URL: '',
+      N8N_LOOP_OAUTH_BROKER_URL: 'https://legacy.example/oauth/mcp',
+    }),
+    undefined,
+  );
+});
+
+test('OAuthProvider exposes CIMD clientMetadataUrl on both Werk and Loop cloud origins', () => {
+  const {auth} = setup();
+  const werkCustom = new OAuthProvider(
+    auth,
+    'https://mcp.example/v1',
+    'https://werk.n8n.io/oauth/mcp/callback',
+  );
+
+  assert.equal(
+    werkCustom.clientMetadataUrl,
+    'https://werk.n8n.io/oauth/mcp/client-metadata.json',
+  );
+
+  const werkRun = new OAuthProvider(
+    auth,
+    'https://mcp.example/v1',
+    'https://n8n-werk-804240560056.europe-west1.run.app/oauth/mcp/callback',
+  );
+
+  assert.equal(
+    werkRun.clientMetadataUrl,
+    'https://n8n-werk-804240560056.europe-west1.run.app/oauth/mcp/client-metadata.json',
+  );
 });

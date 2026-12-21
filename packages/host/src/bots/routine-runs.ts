@@ -1,4 +1,4 @@
-import {type Schedule, nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
+import {type Schedule, nextRunAt} from '@n8n-werk/protocol/host-api/schedule';
 
 /** What a scheduled routine needs for the timing shared by bots' routines and threads' own schedules. */
 export interface Timed {

@@ -1,6 +1,6 @@
 import {dirname, extname, join, normalize, relative, sep} from 'node:path';
 
-import {kitUrl} from '@n8n-loop/protocol/host-api/preview';
+import {kitUrl} from '@n8n-werk/protocol/host-api/preview';
 
 import {kitAsset} from './canvas-assets';
 import {readPreviewFileBytes} from './preview-cas';

@@ -1,13 +1,14 @@
-import type {MemoryLabel, MemoryModel} from '@n8n-loop/core';
+import type {MemoryLabel, MemoryModel} from '@n8n-werk/core';
 import type {
   CoreEvent,
   MemoryArtifact,
   MemoryDetail,
   MemoryEntry,
   MemoryProposal,
+  MemoryScope,
   MemoryStore,
   PermissionRule,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {DocumentStorage} from '../data/storage';
 import type {ProjectMemoryScopes} from '../memory/long-term-memory';
@@ -139,8 +140,8 @@ export interface Detector<S = unknown> {
   reviewed?(state: S): void;
 }
 
-export type ReviewFn = typeof import('@n8n-loop/core').reviewThread;
-export type ClassifyFn = typeof import('@n8n-loop/core').classifyCandidates;
+export type ReviewFn = typeof import('@n8n-werk/core').reviewThread;
+export type ClassifyFn = typeof import('@n8n-werk/core').classifyCandidates;
 
 export interface MemoryWatchDeps {
   dataDir: string;
@@ -158,6 +159,13 @@ export interface MemoryWatchDeps {
   projectOf(threadId: string): string | undefined;
   /** The user lets the agent's memory writes save without asking (the memory tool's setting). */
   agentSavesFreely?(): boolean;
+  /** Called after a non-shadow proposal is written (auto-saved or queued in inbox). */
+  onAdmitted?(event: {
+    source: WatchSource;
+    action: 'remember' | 'update' | 'forget';
+    scopeKind: MemoryScope['kind'];
+    autoSaved: boolean;
+  }): void;
   /** Replace the model calls in tests. */
   review?: ReviewFn;
   classify?: ClassifyFn;

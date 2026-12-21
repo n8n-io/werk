@@ -35,7 +35,7 @@ test(
   {skip: !live && 'no real values in .env.cloud-test', timeout: 15 * 60_000},
   async () => {
     const env = live!;
-    const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-live-'));
+    const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-live-'));
     const work = join(dir, 'app');
     const authed = env.CLOUD_TEST_REPO!.replace(
       'https://',
@@ -91,7 +91,7 @@ test(
 
       // A cloud worktree is made on the machine.
       const cw = await h.createWorktree(projectId, {
-        branch: `rokura-live-${Date.now()}`,
+        branch: `loop-live-${Date.now()}`,
         placement: 'cloud',
       });
 
@@ -100,7 +100,7 @@ test(
 
       // A local worktree with an unpushed commit and a draft file goes to the machine intact.
       const lw = await h.createWorktree(projectId, {
-        branch: `rokura-live-fix-${Date.now()}`,
+        branch: `loop-live-fix-${Date.now()}`,
       });
 
       const lwPath = ctx.store
@@ -109,10 +109,10 @@ test(
 
       git(lwPath, 'config', 'user.email', 't@t');
       git(lwPath, 'config', 'user.name', 't');
-      writeFileSync(join(lwPath, 'rokura-live.txt'), 'from laptop\n');
+      writeFileSync(join(lwPath, 'loop-live.txt'), 'from laptop\n');
       git(lwPath, 'add', '.');
       git(lwPath, 'commit', '-m', 'live: local commit');
-      writeFileSync(join(lwPath, 'rokura-draft.txt'), 'draft\n');
+      writeFileSync(join(lwPath, 'loop-draft.txt'), 'draft\n');
 
       const sent = await h.sendWorktreeToCloud(projectId, lw.worktreeId!);
       assert.match(sent.message, /1 unpushed commit/);
@@ -127,7 +127,7 @@ test(
       );
 
       assert.equal(
-        await g.host.readFile(join(cloudPath, 'rokura-draft.txt')),
+        await g.host.readFile(join(cloudPath, 'loop-draft.txt')),
         'draft\n',
       );
 

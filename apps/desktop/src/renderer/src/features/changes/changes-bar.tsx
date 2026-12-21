@@ -1,4 +1,4 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
+import type {MessageIntent} from '@n8n-werk/protocol';
 import {
   ArchiveIcon,
   ArrowUpIcon,
@@ -180,7 +180,7 @@ export function ChangesBar({
 
   return (
     <ComposerTab>
-      <div className="flex items-center gap-1.5 py-1 pr-2 pl-4">
+      <div className="flex min-h-8 items-center gap-1.5 py-1 pr-2 pl-4">
         {changes.length > 0 ? (
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
@@ -203,11 +203,14 @@ export function ChangesBar({
           </div>
         ) : (
           // Everything is committed; all that's left is pushing it.
-          // Same height as the changes row, so the bar doesn't jump between states.
-          <span className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 text-muted-ink">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-ink">
             <CheckIcon size={12} className="shrink-0" />
-            {state?.unpushed} {state?.unpushed === 1 ? 'commit' : 'commits'} to
-            push
+            <span className="truncate">
+              <span className="font-medium text-ink">
+                {state?.unpushed} {state?.unpushed === 1 ? 'commit' : 'commits'}
+              </span>{' '}
+              to push
+            </span>
           </span>
         )}
         {changes.length > 0 && (
@@ -239,7 +242,7 @@ export function ChangesBar({
         {canPush && (
           <TabIconAction
             label={`Push ${state.unpushed} ${state.unpushed === 1 ? 'commit' : 'commits'}`}
-            className={TAB_ICON_ACTION_LAST}
+            className={cn(!canCommit && 'text-ink', TAB_ICON_ACTION_LAST)}
             disabled={busy !== null}
             onClick={() => void git.push()}
           >
