@@ -251,9 +251,9 @@ export class MainWindow {
       void win.loadURL(process.env.ELECTRON_RENDERER_URL);
     else loadRendererPage(win.webContents, 'index.html');
 
-    rememberWindowBounds(win);
     win.once('ready-to-show', () => {
       if (saved?.maximized) win.maximize();
+      rememberWindowBounds(win);
       if (isDev) win.showInactive();
       else win.show();
     });

@@ -5,6 +5,38 @@ import {app, type BrowserWindow, type Rectangle, screen} from 'electron';
 
 const file = () => join(app.getPath('userData'), 'window-bounds.json');
 
+/** Split at work area edges so a gap between displays can't hide inside the window. */
+function fullyVisible({x, y, width, height}: Rectangle): boolean {
+  const areas = screen.getAllDisplays().map(display => display.workArea);
+  const xs = new Set([x]);
+  const ys = new Set([y]);
+
+  for (const area of areas) {
+    for (const edge of [area.x, area.x + area.width])
+      if (edge > x && edge < x + width) xs.add(edge);
+    for (const edge of [area.y, area.y + area.height])
+      if (edge > y && edge < y + height) ys.add(edge);
+  }
+
+  // Coverage is constant in each cell, so only check its top-left corner.
+  for (const left of xs) {
+    for (const top of ys) {
+      if (
+        !areas.some(
+          a =>
+            left >= a.x &&
+            left < a.x + a.width &&
+            top >= a.y &&
+            top < a.y + a.height,
+        )
+      )
+        return false;
+    }
+  }
+
+  return true;
+}
+
 /** A display may have been unplugged or its available space changed since the last launch. */
 export function savedWindowBounds():
   | {bounds: Rectangle; maximized: boolean}
@@ -21,7 +53,10 @@ export function savedWindowBounds():
     )
       return;
 
-    const area = screen.getDisplayMatching({x, y, width, height}).workArea;
+    const bounds = {x, y, width, height};
+    if (fullyVisible(bounds)) return {bounds, maximized: maximized === true};
+
+    const area = screen.getDisplayMatching(bounds).workArea;
 
     return {
       bounds: {
@@ -40,13 +75,15 @@ export function savedWindowBounds():
 
 export function rememberWindowBounds(win: BrowserWindow): void {
   let timer: NodeJS.Timeout | undefined;
+  // On Windows isMaximized() returns false while minimized.
+  let maximized = win.isMaximized();
 
   function save() {
     clearTimeout(timer);
     if (win.isDestroyed()) return;
 
     try {
-      const state = {...win.getNormalBounds(), maximized: win.isMaximized()};
+      const state = {...win.getNormalBounds(), maximized};
       writeFileSync(file(), JSON.stringify(state));
     } catch {
       // A read-only profile must not prevent closing the window.
@@ -57,6 +94,17 @@ export function rememberWindowBounds(win: BrowserWindow): void {
     clearTimeout(timer);
     timer = setTimeout(save, 250);
   }
+
+  win.on('maximize', () => {
+    maximized = true;
+    schedule();
+  });
+
+  win.on('unmaximize', () => {
+    if (win.isMinimized()) return;
+    maximized = false;
+    schedule();
+  });
 
   win.on('move', schedule);
   win.on('resize', schedule);
