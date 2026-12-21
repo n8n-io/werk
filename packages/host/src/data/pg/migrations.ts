@@ -10,60 +10,126 @@ interface Migration {
   before?: (tx: Sql) => Promise<void>;
 }
 
-const NUL_BODY_TABLES = [
-  {name: 'thread_events', hasHash: true},
-  {name: 'thread_messages', hasHash: true},
-  {name: 'thread_journal', hasHash: false},
-] as const;
+interface NulScrubTarget {
+  name: string;
+  jsonCol: 'body' | 'data';
+  pkCols: readonly string[];
+  hasHash: boolean;
+}
+
+const THREAD_EVENTS_TARGET: NulScrubTarget = {
+  name: 'thread_events',
+  jsonCol: 'body',
+  pkCols: ['account_id', 'thread_id', 'idx'],
+  hasHash: true,
+};
 
 /**
- * Scrubs legacy `\u0000` escapes from JSON `body` columns before Postgres evaluates `body->>'...'`
+ * Tables scrubbed in migration 17. `thread_events` is already scrubbed by migration 15 before its partial indexes
+ * are built (which reject new `\u0000` inserts thereafter), so it does not need a second scan here.
+ */
+const REMAINING_NUL_TARGETS: readonly NulScrubTarget[] = [
+  {
+    name: 'thread_messages',
+    jsonCol: 'body',
+    pkCols: ['account_id', 'thread_id', 'idx'],
+    hasHash: true,
+  },
+  {
+    name: 'thread_journal',
+    jsonCol: 'body',
+    pkCols: ['account_id', 'thread_id', 'idx'],
+    hasHash: false,
+  },
+  {
+    name: 'records',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'kind', 'id'],
+    hasHash: false,
+  },
+  {
+    name: 'memories',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+];
+
+const SCRUB_BATCH = 500;
+
+/**
+ * Scrubs legacy `\u0000` escapes from JSON columns in bounded batches before Postgres evaluates `->>`
  * (e.g. partial index builds or `memory_api` views). Runs inside the caller's migration transaction so
  * temporarily relaxing FORCE RLS is invisible to other sessions and rolls back automatically on error.
  */
 async function scrubNulBodies(
   tx: Sql,
-  tables: readonly {name: string; hasHash: boolean}[],
+  targets: readonly NulScrubTarget[],
 ): Promise<void> {
-  for (const {name} of tables) {
+  for (const {name} of targets) {
     await tx.exec(`alter table ${name} no force row level security`);
   }
 
-  for (const {name, hasHash} of tables) {
-    const rows = await tx.query<{
-      account_id: string;
-      thread_id: string;
-      idx: string | number;
-      body: string;
-    }>(
-      `select account_id, thread_id, idx, body::text as body
-       from ${name}
-       where strpos(body::text, $1) > 0`,
-      ['\\u0000'],
-    );
+  for (const {name, jsonCol, pkCols, hasHash} of targets) {
+    const pkList = pkCols.join(', ');
+    let cursor: (string | number)[] | null = null;
 
-    for (const row of rows) {
-      const cleaned = scrubNulJson(row.body);
-      if (cleaned === row.body) continue;
+    for (;;) {
+      const params: (string | number)[] = ['\\u0000'];
+      let cursorClause = '';
 
-      if (hasHash) {
-        const hash = createHash('sha1').update(cleaned).digest('base64');
-        await tx.query(
-          `update ${name} set body = $1::json, hash = $2
-           where account_id = $3 and thread_id = $4 and idx = $5`,
-          [cleaned, hash, row.account_id, row.thread_id, row.idx],
-        );
-      } else {
-        await tx.query(
-          `update ${name} set body = $1::json
-           where account_id = $2 and thread_id = $3 and idx = $4`,
-          [cleaned, row.account_id, row.thread_id, row.idx],
-        );
+      if (cursor) {
+        const placeholders = cursor.map(v => {
+          params.push(v);
+
+          return `$${params.length}`;
+        });
+
+        cursorClause = `and (${pkList}) > (${placeholders.join(', ')})`;
       }
+
+      const rows = await tx.query<Record<string, string | number>>(
+        `select ${pkList}, ${jsonCol}::text as raw_json
+         from ${name}
+         where strpos(${jsonCol}::text, $1) > 0
+           ${cursorClause}
+         order by ${pkList}
+         limit ${SCRUB_BATCH}`,
+        params,
+      );
+
+      if (rows.length === 0) break;
+
+      for (const row of rows) {
+        const raw = String(row.raw_json);
+        const cleaned = scrubNulJson(raw);
+        if (cleaned === raw) continue;
+
+        const pkValues = pkCols.map(c => row[c]!);
+
+        if (hasHash) {
+          const hash = createHash('sha1').update(cleaned).digest('base64');
+          const where = pkCols.map((c, i) => `${c} = $${i + 3}`).join(' and ');
+          await tx.query(
+            `update ${name} set ${jsonCol} = $1::json, hash = $2 where ${where}`,
+            [cleaned, hash, ...pkValues],
+          );
+        } else {
+          const where = pkCols.map((c, i) => `${c} = $${i + 2}`).join(' and ');
+          await tx.query(
+            `update ${name} set ${jsonCol} = $1::json where ${where}`,
+            [cleaned, ...pkValues],
+          );
+        }
+      }
+
+      if (rows.length < SCRUB_BATCH) break;
+      const last = rows[rows.length - 1]!;
+      cursor = pkCols.map(c => last[c]!);
     }
   }
 
-  for (const {name} of tables) {
+  for (const {name} of targets) {
     await tx.exec(`alter table ${name} force row level security`);
   }
 }
@@ -1885,7 +1951,7 @@ const MIGRATIONS: readonly Migration[] = [
   {
     id: 15,
     name: 'thread_events_turn_finished_idx',
-    before: tx => scrubNulBodies(tx, [{name: 'thread_events', hasHash: true}]),
+    before: tx => scrubNulBodies(tx, [THREAD_EVENTS_TARGET]),
     sql: `
       -- Partial index over turn.finished events so tail-only thread opens and earlier-event paging can count
       -- omittedFinishedTurns in O(turns) via Index-Only Scan instead of scanning all 200k+ thread_events rows.
@@ -1908,7 +1974,7 @@ const MIGRATIONS: readonly Migration[] = [
   {
     id: 17,
     name: 'scrub_nul_in_thread_bodies',
-    before: tx => scrubNulBodies(tx, NUL_BODY_TABLES),
+    before: tx => scrubNulBodies(tx, REMAINING_NUL_TARGETS),
   },
 ];
 

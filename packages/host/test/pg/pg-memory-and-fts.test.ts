@@ -345,6 +345,29 @@ test('migrate() scrubs legacy \\u0000 escapes before building thread_events part
       [pg.accountId, '{"type":"tool.output","chunk":"j\\u0000k"}'],
     );
 
+    // Seed a second tenant's legacy rows + records.data and memories.data with \u0000 to verify
+    // cross-tenant scrubbing under FORCE RLS and coverage of records/memories.
+    const otherRaw =
+      '{"type":"tool.finished","seq":1,"output":"tenant2\\u0000nul"}';
+
+    await pg.sql.query(
+      `insert into thread_events (account_id, thread_id, idx, seq, hash, body)
+       values ('acct-2', 't-other', 0, 1, $1, $2::json)`,
+      [createHash('sha1').update(otherRaw).digest('base64'), otherRaw],
+    );
+
+    await pg.sql.query(
+      `insert into records (account_id, kind, id, rev, pos, data)
+       values ($1, 'notes', 'n-nul', 1, 1, $2::json)`,
+      [pg.accountId, '{"id":"n-nul","title":"rec\\u0000title"}'],
+    );
+
+    await pg.sql.query(
+      `insert into memories (account_id, id, scope_key, topic, status, updated_at, data, search_text)
+       values ($1, 'm-nul', 'user', 'general', 'active', 1, $2::json, 'mem text')`,
+      [pg.accountId, '{"id":"m-nul","text":"mem\\u0000text"}'],
+    );
+
     // Re-running migrate() must scrub \u0000 before creating migrations 15 & 16 partial indexes.
     const ran = await migrate(pg.sql);
     assert.deepEqual(ran, [15, 16, 17]);
@@ -407,6 +430,53 @@ test('migrate() scrubs legacy \\u0000 escapes before building thread_events part
       type: 'tool.output',
       chunk: 'j\uFFFDk',
     });
+
+    // Second tenant's event, records.data, and memories.data were all scrubbed too.
+    const otherEvents = await pg.sql.query<{body: string}>(
+      `select body::text as body from thread_events where account_id = 'acct-2' and thread_id = 't-other'`,
+    );
+
+    assert.deepEqual(JSON.parse(otherEvents[0]!.body), {
+      type: 'tool.finished',
+      seq: 1,
+      output: 'tenant2\uFFFDnul',
+    });
+
+    const recRows = await pg.sql.query<{data: string}>(
+      `select data::text as data from records where account_id = $1 and kind = 'notes' and id = 'n-nul'`,
+      [pg.accountId],
+    );
+
+    assert.deepEqual(JSON.parse(recRows[0]!.data), {
+      id: 'n-nul',
+      title: 'rec\uFFFDtitle',
+    });
+
+    const memDataRows = await pg.sql.query<{data: string}>(
+      `select data::text as data from memories where account_id = $1 and id = 'm-nul'`,
+      [pg.accountId],
+    );
+
+    assert.deepEqual(JSON.parse(memDataRows[0]!.data), {
+      id: 'm-nul',
+      text: 'mem\uFFFDtext',
+    });
+
+    // FORCE ROW LEVEL SECURITY must still be enabled on every scrubbed table after migrate().
+    const rlsRows = await pg.sql.query<{
+      relname: string;
+      relforcerowsecurity: boolean;
+    }>(
+      `select c.relname, c.relforcerowsecurity
+       from pg_class c
+       join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = current_schema()
+         and c.relname in ('thread_events', 'thread_messages', 'thread_journal', 'records', 'memories')
+       order by c.relname`,
+    );
+
+    assert.equal(rlsRows.length, 5);
+    assert.ok(rlsRows.every(r => r.relforcerowsecurity === true));
 
     // Tail read exercises the partial indexes over (body->>'type').
     const tail = await storage.threadLog.readEventTail!('t-legacy', 2);

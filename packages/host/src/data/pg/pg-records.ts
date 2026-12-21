@@ -2,6 +2,7 @@ import type {Batch, DataBackend} from '../backend';
 import {RevConflict} from '../record';
 import type {DocumentStore, EntryLog} from '../storage';
 import {
+  bodyJson,
   insertRows,
   LOCAL_ACCOUNT_ID,
   nextVersion,
@@ -100,14 +101,7 @@ export class PgRecords implements DataBackend {
             write.put.map(row => {
               const r = row as {id: string; rev?: number};
 
-              return [
-                acct,
-                kind,
-                r.id,
-                r.rev ?? null,
-                pos++,
-                JSON.stringify(row),
-              ];
+              return [acct, kind, r.id, r.rev ?? null, pos++, bodyJson(row)];
             }),
             `on conflict (account_id, kind, id) do update set data = excluded.data, rev = excluded.rev,
              updated_at = now()`,
@@ -309,7 +303,7 @@ export class PgEntryLog implements EntryLog {
         tx,
         'log_entries',
         ['account_id', 'stream', 'entry'],
-        entries.map(e => [acct, stream, JSON.stringify(e)]),
+        entries.map(e => [acct, stream, bodyJson(e)]),
       ),
     );
   }
@@ -327,7 +321,7 @@ export class PgEntryLog implements EntryLog {
           tx,
           'log_entries',
           ['account_id', 'stream', 'entry'],
-          entries.map(e => [acct, stream, JSON.stringify(e)]),
+          entries.map(e => [acct, stream, bodyJson(e)]),
         );
       }
     });
