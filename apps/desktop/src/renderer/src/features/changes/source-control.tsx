@@ -78,6 +78,7 @@ import {moveTabFocus} from '@/lib/tab-keys';
 import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
+import {checkoutKeyOf, sourceControlBaseKey} from './checkout-key';
 import {CommitTimeline, CompareBase, SectionHeading} from './commit-timeline';
 import {DiffMeter, LineStat} from './diff-meter';
 
@@ -282,17 +283,11 @@ export const SourceControl = memo(function SourceControl({
   const [filter, setFilter] = useState('');
   const [stagedMenuPath, setStagedMenuPath] = useState<string | null>(null);
   const [workingMenuPath, setWorkingMenuPath] = useState<string | null>(null);
-  const checkoutKey = place
-    ? `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
-    : at
-      ? typeof at === 'string'
-        ? at
-        : `${at.projectId}:${at.worktreeId ?? ''}`
-      : null;
+  const checkoutKey = checkoutKeyOf(place, at);
 
   // Per checkout, so a base picked on one branch or worktree doesn't apply to the others.
   const [base, setBase] = useStoredState<string | null>(
-    `sourceControlBase:${checkoutKey ?? ''}`,
+    sourceControlBaseKey(checkoutKey),
     null,
     isNullableString,
   );
