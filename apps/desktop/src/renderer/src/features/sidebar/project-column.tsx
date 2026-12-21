@@ -1,4 +1,5 @@
 import type {
+  BranchPr,
   Placement,
   Project,
   ThreadSummary,
@@ -331,6 +332,7 @@ export const ProjectColumn = memo(function ProjectColumn({
   onEditProject,
   onOpenThread,
   onOpenConflicts,
+  onOpenPr,
   onOpenTerminal,
   onOpenCloudSettings,
 }: {
@@ -341,6 +343,7 @@ export const ProjectColumn = memo(function ProjectColumn({
   onEditProject: (project: Project, tab?: ProjectTabId) => void;
   onOpenThread?: () => void;
   onOpenConflicts?: (place: Place) => void;
+  onOpenPr?: (target: {place: Place; pr: BranchPr; branch: string}) => void;
   onOpenTerminal?: (place: Place) => void;
   onOpenCloudSettings?: () => void;
 }): ReactNode {
@@ -789,6 +792,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             home={local}
             onOpenThread={onOpenThread}
             onOpenConflicts={onOpenConflicts}
+            onOpenPr={onOpenPr}
             onOpenCloudSettings={onOpenCloudSettings}
           />
         )}

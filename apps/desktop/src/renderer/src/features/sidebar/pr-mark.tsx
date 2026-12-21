@@ -49,31 +49,49 @@ export function PrStateIcon({
  */
 export function PrMark({
   pr,
+  onOpen,
   className,
 }: {
   pr: BranchPr;
+  /** Opens the PR inside the app when provided; otherwise links directly to GitHub. */
+  onOpen?: () => void;
   className?: string;
 }): ReactNode {
   const {dot, approved, changes} = prSignals(pr);
   const lines = prTooltipLines(pr);
+  const triggerClass = cn(
+    'flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 hover:bg-hairline-soft',
+    className,
+  );
 
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <a
-            href={pr.url}
-            target="_blank"
-            rel="noreferrer"
-            // The row folds or starts a drag on its own clicks; this one only opens the PR.
-            onClick={e => e.stopPropagation()}
-            onPointerDown={e => e.stopPropagation()}
-            aria-label={`Open pull request: ${lines.join(', ')}`}
-            className={cn(
-              'flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 hover:bg-hairline-soft',
-              className,
-            )}
-          />
+          onOpen ? (
+            <button
+              type="button"
+              // The row folds or starts a drag on its own clicks; this one only opens the PR diff viewer.
+              onClick={e => {
+                e.stopPropagation();
+                onOpen();
+              }}
+              onPointerDown={e => e.stopPropagation()}
+              aria-label={`Open pull request diff: ${lines.join(', ')}`}
+              className={triggerClass}
+            />
+          ) : (
+            <a
+              href={pr.url}
+              target="_blank"
+              rel="noreferrer"
+              // The row folds or starts a drag on its own clicks; this one only opens the PR.
+              onClick={e => e.stopPropagation()}
+              onPointerDown={e => e.stopPropagation()}
+              aria-label={`Open pull request: ${lines.join(', ')}`}
+              className={triggerClass}
+            />
+          )
         }
       >
         <span className="relative flex">

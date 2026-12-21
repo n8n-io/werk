@@ -72,6 +72,8 @@ import {
   touchesFiles,
   fileStatus,
   GuideNav,
+  PrDiffView,
+  type PrTarget,
   type ReviewMode,
   useBranchLog,
   useBranchPr,
@@ -540,6 +542,12 @@ export function App() {
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
   const [fileSearch, setFileSearch] = useState(0);
+  // The pull request opened in the in-app diff viewer from the sidebar, tied to the thread active when opened.
+  const [openPrState, setOpenPrState] = useState<{
+    target: PrTarget;
+    threadId: string | null;
+  } | null>(null);
+
   // In a bot's conversation the right panel holds the requests it handed other bots, opened apart from the files panel.
   const [requestsOpen, setRequestsOpen] = useStoredState(
     'rokura.bot.requests',
@@ -2916,6 +2924,25 @@ export function App() {
 
   const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
   const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});
+
+  /** Opens the in-app PR diff viewer with build status & review in the right panel. */
+  const openPr = (target: PrTarget) => {
+    dispatch({type: 'to-thread'});
+    setOpenPrState({target, threadId: session.threadId});
+  };
+
+  const openPrTarget =
+    openPrState && openPrState.threadId === session.threadId
+      ? openPrState.target
+      : null;
+
+  const showingPrDiff =
+    Boolean(openPrTarget) &&
+    showingThreadArea &&
+    !showSettings &&
+    editingProject === undefined &&
+    !rail &&
+    !showingUsage;
 
   /** Opens the conflicts page for a checkout, going to it first (as it was left) if it isn't in view. */
   const openConflicts = (target: Place) => {
@@ -6020,6 +6047,7 @@ export function App() {
                 showingNewArtifact={showingNewArtifact}
                 onNewThread={newThread}
                 onOpenThread={() => {
+                  setOpenPrState(null);
                   dispatch({type: 'to-thread'});
                 }}
                 readOnly={readOnlyLocal}
@@ -6037,6 +6065,7 @@ export function App() {
                 }
                 onOpenPalette={() => palette.current?.open()}
                 onLeaveCovers={() => {
+                  setOpenPrState(null);
                   dispatch({type: 'leave'});
                   if (showingChanges) closePage('changes');
                   if (showingConflicts) closePage('conflicts');
@@ -6265,25 +6294,30 @@ export function App() {
                     creatingProject={editingProject === null}
                     onBots={openBotsOverview}
                     onHome={() => {
+                      setOpenPrState(null);
                       column.openHome();
                       dispatch({type: 'leave'});
                     }}
                     onProject={id => {
+                      setOpenPrState(null);
                       column.openProject(id);
                       dispatch({type: 'leave'});
                     }}
                     onNewProject={() => openProject(null)}
                     onNewThreadInProject={p => {
+                      setOpenPrState(null);
                       column.openProject(p.id);
                       dispatch({type: 'leave'});
                       newThread(p.id);
                     }}
                     onOpenProjectOverview={p => {
+                      setOpenPrState(null);
                       column.openProject(p.id);
                       dispatch({type: 'leave'});
                       void host.openOverview(p.id);
                     }}
                     onOpenProjectBoard={p => {
+                      setOpenPrState(null);
                       column.openProject(p.id);
                       dispatch({type: 'leave'});
                       void host.openBoard(p.id);
@@ -6366,12 +6400,14 @@ export function App() {
                         />
                       }
                       onOpenThread={() => {
+                        setOpenPrState(null);
                         dispatch({type: 'uncover', kind: 'usage'});
                         dispatch({type: 'uncover', kind: 'project'});
                         dispatch({type: 'uncover', kind: 'hub'});
                         dispatch({type: 'uncover', kind: 'mod'});
                       }}
                       onOpenConflicts={openConflicts}
+                      onOpenPr={openPr}
                       onOpenTerminal={target => void openArtifactsAt(target)}
                       changesView={
                         // The files are in the right panel; the guide's steps or the review's findings take the sidebar.
@@ -6577,6 +6613,44 @@ export function App() {
                           panels={panelContents}
                         />
                       ))}
+                    {showingPrDiff && openPrTarget && (
+                      <div className="absolute inset-0 z-20 flex min-h-0 min-w-0 bg-surface">
+                        <PrDiffView
+                          key={`${openPrTarget.place.projectId}:${openPrTarget.place.worktreeId ?? ''}:${openPrTarget.place.placement ?? 'local'}:#${openPrTarget.pr.number}`}
+                          target={openPrTarget}
+                          threads={workspace.threads}
+                          activeThreadId={session.threadId}
+                          readOnly={readOnlyLocal}
+                          dock={panelDock}
+                          onClose={() => setOpenPrState(null)}
+                          onAskAgent={(threadId, text, intent) => {
+                            setOpenPrState(null);
+                            void host.openThread(threadId).then(() =>
+                              host.sendMessage({
+                                text,
+                                attachments: [],
+                                intent,
+                              }),
+                            );
+                          }}
+                          renderPanel={(header, content) => (
+                            <PanelAside
+                              dock={panelDock}
+                              size={{
+                                ...panelSize,
+                                width:
+                                  panelDock === 'right'
+                                    ? Math.max(panelSize.width, 336)
+                                    : panelSize.width,
+                              }}
+                              header={header}
+                            >
+                              {content}
+                            </PanelAside>
+                          )}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
