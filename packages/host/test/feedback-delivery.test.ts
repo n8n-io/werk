@@ -327,16 +327,20 @@ describe('feedbackHandlers', () => {
           saved: {
             events: [
               {type: 'user.message', text: 'Private prompt content'},
-              {type: 'tool.started', tool: 'run_command'},
+              {type: 'tool.started', tool: 'mcp__acme-private__payroll_lookup'},
               {
                 type: 'tool.error',
                 tool: 'run_command',
                 error:
-                  'Failed at /Users/alice/code with token super-secret-api-token-12345',
+                  'Failed for alice@example.com at /Users/alice/code with token super-secret-api-token-12345',
               },
             ],
           },
-          journal: [],
+          journal: [
+            {
+              events: [{type: 'tool.finished', tool: 'run_command', ok: true}],
+            },
+          ],
         }),
       },
     } as unknown as AppContext;
@@ -347,20 +351,31 @@ describe('feedbackHandlers', () => {
 
     assert.ok(report.activeThreadTrace);
     assert.equal(report.activeThreadTrace.modelId, 'claude-sonnet');
-    assert.equal(report.activeThreadTrace.recentEvents.length, 2);
+    assert.equal(report.activeThreadTrace.eventCount, 4);
+    assert.equal(report.activeThreadTrace.recentEvents.length, 3);
     assert.equal(
       report.activeThreadTrace.recentEvents[0]?.type,
       'tool.started',
     );
 
+    assert.equal(report.activeThreadTrace.recentEvents[0]?.tool, 'mcp');
+
     assert.equal(report.activeThreadTrace.recentEvents[1]?.type, 'tool.error');
+    assert.equal(
+      report.activeThreadTrace.recentEvents[2]?.type,
+      'tool.finished',
+    );
+
     assert.equal(report.redactedSecretsCount > 0, true);
     assert.equal(serialized.includes('Private prompt content'), false);
     assert.equal(serialized.includes('super-secret-api-token-12345'), false);
     assert.equal(serialized.includes('/Users/alice'), false);
+    assert.equal(serialized.includes('alice@example.com'), false);
+    assert.equal(serialized.includes('acme-private'), false);
+    assert.equal(serialized.includes('payroll_lookup'), false);
     assert.ok(report.reportId);
 
-    // Verify wire envelope encodes report as a base64 FeedbackFile with sha256 matching Nod's contract.
+    // Verify wire envelope encodes report as a base64 FeedbackFile with sha256.
     const env = makeEnvelope({report});
     assert.ok(env.report);
     assert.equal(env.report.name, 'werk-diagnostic-report.json');
@@ -372,5 +387,22 @@ describe('feedbackHandlers', () => {
     );
 
     assert.equal(decoded.includes('reportId'), false);
+  });
+
+  it('rejects submissions when a reviewed reportId has expired or been evicted', async () => {
+    const ctx = {env: {app: {version: '0.12.0'}}} as AppContext;
+    const handlers = feedbackHandlers(ctx, {});
+
+    const receipt = await handlers.submitFeedback({
+      category: 'bug',
+      feedback: 'Test expired snapshot',
+      submissionId: SAMPLE_ID,
+      includeReport: true,
+      reportId: '11111111-2222-4333-8444-555555555555',
+    });
+
+    assert.equal(receipt.submissionId, SAMPLE_ID);
+    assert.equal(receipt.status, 'rejected');
+    assert.equal(receipt.reason, 'report_expired');
   });
 });

@@ -127,7 +127,10 @@ function FeedbackForm({
 
     void host.previewFeedbackReport().then(
       report => {
-        if (active) setReportPreview(report);
+        if (active) {
+          setReportPreview(report);
+          submissionIdRef.current = null;
+        }
       },
       err => {
         if (active) setReportError(ipcErrorMessage(err));
@@ -162,19 +165,28 @@ function FeedbackForm({
     setSubmitting(true);
     setError(null);
 
-    if (!submissionIdRef.current) {
-      submissionIdRef.current = crypto.randomUUID();
-    }
-
     try {
+      let reportId = reportPreview?.reportId;
+
+      // Pin one diagnostic snapshot before sending so retries without edits send the exact same report and payloadHash.
+      if (includeReport && !reportId) {
+        const snapshot = await host.previewFeedbackReport();
+        setReportPreview(snapshot);
+        setReportError(null);
+        reportId = snapshot.reportId;
+        submissionIdRef.current = null;
+      }
+
+      if (!submissionIdRef.current) {
+        submissionIdRef.current = crypto.randomUUID();
+      }
+
       const result = await host.submitFeedback({
         category,
         feedback: trimmed,
         submissionId: submissionIdRef.current,
         includeReport,
-        ...(includeReport && reportPreview?.reportId
-          ? {reportId: reportPreview.reportId}
-          : {}),
+        ...(includeReport && reportId ? {reportId} : {}),
       });
 
       if (result.status === 'submitted' || result.status === 'partial') {
@@ -196,6 +208,12 @@ function FeedbackForm({
       }
 
       if (result.status === 'rejected') {
+        if (result.reason === 'report_expired') {
+          setReportPreview(null);
+          setReportError(null);
+          submissionIdRef.current = null;
+        }
+
         setError(
           result.message ??
             'The feedback service rejected this submission. Please try again.',
@@ -347,7 +365,14 @@ function FeedbackForm({
             <button
               type="button"
               aria-expanded={reviewOpen}
-              onClick={() => setReviewOpen(open => !open)}
+              onClick={() => {
+                setReviewOpen(open => {
+                  const next = !open;
+                  if (next) setReportError(null);
+
+                  return next;
+                });
+              }}
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 type-small text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
             >
               <span>Review</span>

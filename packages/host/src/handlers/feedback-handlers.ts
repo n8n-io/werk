@@ -14,6 +14,7 @@ import {
   createFeedbackDelivery,
   type FeedbackDelivery,
 } from '../feedback/feedback-delivery';
+import {redactPersonalData} from '../pii-scan';
 import {Scrubber} from '../thread-bundle/scrub';
 
 /** Cap startup.log tail at 16 KB so feedback webhook payloads stay small and fast. */
@@ -54,6 +55,14 @@ function readLogTail(path: string): string | null {
   }
 }
 
+function scrubDiagnosticText(
+  scrub: Scrubber,
+  value: string,
+  where: string,
+): string {
+  return redactPersonalData(scrub.text(value, where));
+}
+
 function summarizeTraceEvents(
   rawEvents: readonly unknown[],
   scrub: Scrubber,
@@ -74,7 +83,11 @@ function summarizeTraceEvents(
           ? ev.toolName
           : undefined;
 
-    if (tool) entry.tool = tool;
+    if (tool) {
+      // Never leak user-configured MCP server names through mcp__<server>__<tool> names.
+      entry.tool = tool.startsWith('mcp__') ? 'mcp' : tool;
+    }
+
     if (typeof ev.status === 'string') entry.status = ev.status;
     if (typeof ev.ok === 'boolean') entry.ok = ev.ok;
 
@@ -86,7 +99,7 @@ function summarizeTraceEvents(
           : undefined;
 
     if (rawErr) {
-      entry.error = scrub.text(rawErr, 'trace').slice(0, 300);
+      entry.error = scrubDiagnosticText(scrub, rawErr, 'trace').slice(0, 300);
     }
 
     entries.push(entry);
@@ -149,7 +162,7 @@ export async function collectDiagnosticReport(
       if (sources) {
         const allEvents = [
           ...(sources.saved?.events ?? []),
-          ...(sources.journal ?? []),
+          ...(sources.journal ?? []).flatMap(entry => entry.events ?? []),
         ];
 
         activeThreadTrace = {
@@ -165,7 +178,9 @@ export async function collectDiagnosticReport(
     ? readLogTail(join(ctx.env.dataDir, 'startup.log'))
     : null;
 
-  const startupLogTail = rawLog ? scrub.text(rawLog, 'logs/startup.log') : null;
+  const startupLogTail = rawLog
+    ? scrubDiagnosticText(scrub, rawLog, 'logs/startup.log')
+    : null;
 
   return {
     generatedAt: new Date().toISOString(),
@@ -249,8 +264,23 @@ export function feedbackHandlers(
       let report: FeedbackDiagnosticReport | null = null;
 
       if (input.includeReport) {
-        const cached = input.reportId ? snapshots.get(input.reportId) : null;
-        report = cached ? cached.report : await collectDiagnosticReport(ctx);
+        if (input.reportId) {
+          const cached = snapshots.get(input.reportId);
+
+          if (!cached) {
+            return {
+              submissionId: input.submissionId ?? randomUUID(),
+              status: 'rejected',
+              reason: 'report_expired',
+              message:
+                'The reviewed diagnostic report expired. Open Review again to inspect the latest report before sending.',
+            };
+          }
+
+          report = cached.report;
+        } else {
+          report = await collectDiagnosticReport(ctx);
+        }
       }
 
       const envelope = buildFeedbackEnvelope({
