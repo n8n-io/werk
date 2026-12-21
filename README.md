@@ -72,7 +72,7 @@ It's very easy to get started with n8n Werk:
 
 ## Reviews
 
-<img width="2320" height="3600" alt="n8n-werk-reviews" src="docs/assets/readme-reviews.png" />
+<img width="2320" height="3339" alt="n8n-werk-reviews" src="docs/assets/readme-reviews.png" />
 
 
 ## Feedback and contributing
