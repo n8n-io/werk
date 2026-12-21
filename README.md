@@ -74,7 +74,6 @@ It's very easy to get started with n8n Werk:
 
 <img width="2320" height="3358" alt="readme-reviews" src="https://github.com/user-attachments/assets/fe6af48c-9bc6-42de-81f9-6d9d9ccf37eb" />
 
-
 ## Feedback and contributing
 
 Try it and tell us what you think. Our community lives on Discord, where you can share feedback, ask questions and talk with the team. Open an issue for bugs, ideas and anything that gets in your way.
