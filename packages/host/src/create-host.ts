@@ -43,6 +43,7 @@ import {ticketPlan, validateProjectTicket} from './issues/issue-service';
 import {projectLinear} from './issues/linear-cache';
 import {projectCatchUpHandlers} from './issues/project-catch-up';
 import {projectLauncher} from './issues/project-launch';
+import {projectMemoryDiscoveryHandlers} from './issues/project-memory-discovery';
 import {requireProjects} from './issues/projects-flag';
 import {startCredentialCheck} from './settings-apply';
 import {SettingsStore} from './stores/settings-store';
@@ -136,6 +137,7 @@ function hostHandlers(ctx: AppContext) {
     ...worktreeHandlers(ctx, worktrees),
     ...issueHandlers(ctx),
     ...projectCatchUpHandlers(ctx),
+    ...projectMemoryDiscoveryHandlers(ctx),
     projectTicketPlan,
     validateProjectTicket: validate,
     launchProjectTickets: projectLauncher(

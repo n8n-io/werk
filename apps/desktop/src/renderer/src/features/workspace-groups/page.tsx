@@ -42,7 +42,6 @@ import {
 import {Input} from '@/components/ui/input';
 import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
-import {ScopeMemory} from '@/features/memory';
 import {requestNewWorktree} from '@/features/sidebar/new-worktree-request';
 import {
   groupPlaces,
@@ -59,6 +58,7 @@ import {cn} from '@/lib/utils';
 
 import {CatchUp} from './catch-up';
 import {DeleteProject} from './delete-project';
+import {ProjectMemory} from './discover-memory';
 import {ProjectPRs} from './project-prs';
 import {ProjectTasks} from './project-tasks';
 import {startPlainTask} from './start-plain-task';
@@ -477,11 +477,12 @@ function Details({
             </TabsContent>
             {hasMemory && (
               <TabsContent value="Memory" className="flex flex-col gap-4">
-                <ScopeMemory
+                <ProjectMemory
                   project={project}
                   group={group}
                   projects={workspace.projects}
                   threads={workspace.threads}
+                  threadCount={threads.length}
                 />
               </TabsContent>
             )}

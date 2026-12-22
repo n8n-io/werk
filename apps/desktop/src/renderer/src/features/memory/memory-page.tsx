@@ -196,26 +196,34 @@ function MemoryEmptyState({
   title,
   detail,
   action,
+  extra,
 }: {
   icon: ReactNode;
   title: string;
   detail: string;
   action?: {label: string; onClick: () => void} | null;
+  /** More to offer beside the action, e.g. a second button with its own line of help. */
+  extra?: ReactNode;
 }) {
   return (
     <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-line px-6 py-10 text-center">
       {icon}
       <p className="text-[13px] font-medium text-ink">{title}</p>
       <p className="mt-1 max-w-[320px] text-[12px] text-muted-ink">{detail}</p>
-      {action && (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={action.onClick}
-          className="mt-3.5 h-7 px-3 text-[12px]"
-        >
-          {action.label}
-        </Button>
+      {(action || extra) && (
+        <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+          {action && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={action.onClick}
+              className="h-7 px-3 text-[12px]"
+            >
+              {action.label}
+            </Button>
+          )}
+          {extra}
+        </div>
       )}
     </div>
   );
@@ -282,6 +290,7 @@ export function ScopeMemory({
   group,
   projects,
   threads,
+  actions,
 }: {
   /** The workspace the project is in. */
   project: Project;
@@ -290,6 +299,8 @@ export function ScopeMemory({
   projects: readonly Project[];
   /** To name the thread a memory came from. */
   threads: readonly ThreadSummary[];
+  /** More the page offers for this memory, in the toolbar left of "Add memory" and in the empty state. */
+  actions?: ScopeActions;
 }): ReactNode {
   const {id: groupId, name} = group;
   const place = useMemo(
@@ -337,10 +348,18 @@ export function ScopeMemory({
         pending={pending}
         places={places}
       />
-      <PlaceView place={stable} onOpenThread={openThread} embedded />
+      <PlaceView
+        place={stable}
+        onOpenThread={openThread}
+        embedded
+        actions={actions}
+      />
     </ThreadsContext.Provider>
   );
 }
+
+/** What a page adds to a place's memory, drawn for the toolbar or for the empty state. */
+export type ScopeActions = (where: 'toolbar' | 'empty') => ReactNode;
 
 /* ------------------------------------------------------ Where it came from */
 
@@ -498,16 +517,20 @@ function PlaceView({
   place,
   onOpenThread,
   embedded = false,
+  actions,
 }: {
   place: MemoryPlace;
   onOpenThread: (threadId: string) => void;
   /** Shown inside another page that already names the place: no header of its own. */
   embedded?: boolean;
+  actions?: ScopeActions;
 }) {
   const [query, setQuery] = useState('');
   const [archived, setArchived] = useState(false);
   const [adding, setAdding] = useState(false);
   const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
+  // How many active entries the place has, whatever the search shows: a tidy-up needs two.
+  const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -516,6 +539,7 @@ function PlaceView({
       void findAll([place.scope], {text: query, all: archived})
         .then(found => {
           if (!live) return;
+          if (!archived && !query.trim()) setTotal(found.length);
           setEntries(
             archived ? found.filter(e => isArchived(e, Date.now())) : found,
           );
@@ -618,6 +642,14 @@ function PlaceView({
             {value: 'archived', label: 'Archived'},
           ]}
         />
+        {embedded && place.group && place.project && total >= 2 && (
+          <TidyGroup
+            projectId={place.project.id}
+            groupId={place.group.id}
+            onError={setError}
+          />
+        )}
+        {embedded && actions?.('toolbar')}
         {embedded && addButton}
       </div>
 
@@ -660,6 +692,7 @@ function PlaceView({
                 ? null
                 : {label: 'Add memory', onClick: () => setAdding(true)}
             }
+            extra={actions?.('empty')}
           />
         )
       ) : (
@@ -686,6 +719,70 @@ function PlaceView({
         ))
       )}
     </>
+  );
+}
+
+/**
+ * Tidies one named project's memory, from its Memory tab: merges and outdated entries come back as suggestions in
+ * "Needs your review" above the list; rewordings are made directly and can be undone from an entry's history.
+ */
+function TidyGroup({
+  projectId,
+  groupId,
+  onError,
+}: {
+  projectId: string;
+  groupId: string;
+  /** Shown with the list's own errors. */
+  onError: (error: string | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  const tidy = async () => {
+    setBusy(true);
+    onError(null);
+
+    try {
+      const r = await host.memoryCleanup(projectId, groupId);
+      const tidied = r.tidied
+        ? ` Tidied ${r.tidied} (undo from each memory's history).`
+        : '';
+
+      notify(
+        r.proposed
+          ? `Checked ${r.checked} memories; ${r.proposed} suggestions to review.${tidied}`
+          : r.tidied
+            ? `Checked ${r.checked} memories.${tidied}`
+            : `Checked ${r.checked} memories; nothing to change.`,
+      );
+    } catch (err) {
+      onError(ipcErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            className="h-7 px-2.5 text-[12px] text-muted-ink"
+            onClick={() => void tidy()}
+          />
+        }
+      >
+        {busy ? 'Tidying…' : 'Tidy up'}
+      </TooltipTrigger>
+      <TooltipContent>
+        Merge duplicates and flag what's outdated in this project's memory, for
+        your review.
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
