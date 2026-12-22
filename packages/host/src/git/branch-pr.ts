@@ -21,15 +21,30 @@ const cache = new Map<string, {at: number; pr: Lookup}>();
 const orNull = (lookup: Lookup): Promise<BranchPr | null> =>
   lookup.then(pr => pr ?? null);
 
+/** The last answer GitHub gave per branch, kept through failed lookups so a dropped connection doesn't lose the PR. */
+const told = new Map<string, BranchPr | null>();
+
+const orLastTold = async (
+  key: string,
+  lookup: Lookup,
+): Promise<BranchPr | null> => {
+  const pr = await lookup;
+  if (pr === undefined) return told.get(key) ?? null;
+  told.set(key, pr);
+
+  return pr;
+};
+
 /**
  * The pull request opened from `branch` in the repository at `root`, the newest when there were several, as the GitHub
- * CLI finds it. Null when there is none, and whenever it can't be told: no `gh`, not signed in, not a GitHub remote.
+ * CLI finds it. Null when there is none. When it can't be told (offline, no `gh`, not signed in, not a GitHub remote),
+ * the last answer GitHub did give, else null.
  */
 export function branchPr(
   root: string,
   branch: string,
 ): Promise<BranchPr | null> {
-  return orNull(lookUpBranchPr(root, branch));
+  return orLastTold(localKey(root, branch), lookUpBranchPr(root, branch));
 }
 
 /**
@@ -129,7 +144,10 @@ export function branchPrFromGitHub(
   branch: string,
   token: string,
 ): Promise<BranchPr | null> {
-  return orNull(lookUpBranchPrFromGitHub(slug, branch, token));
+  return orLastTold(
+    gitHubKey(slug, branch),
+    lookUpBranchPrFromGitHub(slug, branch, token),
+  );
 }
 
 /** Like `branchPrFromGitHub`, but undefined when GitHub couldn't be asked, as `lookUpBranchPr` is. */

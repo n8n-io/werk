@@ -148,6 +148,13 @@ export class HostRuntime {
     ]);
   }
 
+  /** The user's workspaces, once the local host has started; fails when it couldn't. */
+  async projectCount(): Promise<number | undefined> {
+    return this.deps.server
+      ? this.deps.server.call<number>('projectCount')
+      : this.host?.context.projectCount();
+  }
+
   /** Connects to the signed-in user's remote cloud account server (works in both server and in-process modes). */
   connectRemote(
     session: StoredAccountSession,

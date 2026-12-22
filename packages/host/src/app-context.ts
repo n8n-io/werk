@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {
   type Catalog,
   CommitAttributionTracker,
+  effectiveContextWindow,
   formatAttributionLabel,
   loadCatalog,
   type SettingsHost,
@@ -24,7 +25,6 @@ import {
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
-import type {MemoryStore} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   ModelPricing,
@@ -55,7 +55,7 @@ import {
   composeBots,
   moveOldAutomations,
 } from './composition/bots';
-import {composeMemory} from './composition/memory';
+import {composeMemory, type HostMemoryStore} from './composition/memory';
 import {composeMods} from './composition/mods';
 import {composeThreadRoutines} from './composition/thread-routines';
 import {sessionTools} from './composition/tools';
@@ -78,6 +78,8 @@ import {readThemes, themesDir} from './handlers/theme-handlers';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
 import {reportChildOutcome} from './issues/orchestrator-context';
+import {isPastOrchestrator} from './issues/project-members';
+import {projectsEnabled} from './issues/projects-flag';
 import {createThreadOutcomes} from './issues/thread-outcomes';
 import type {MemoryWatch} from './memory-watch';
 import type {MemoryCallLog} from './memory-watch/call-log';
@@ -86,6 +88,7 @@ import {
   longTermForObserver,
   memoryOn,
   projectMemoryScopes,
+  threadMemoryScopes,
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
 import {modelPrice} from './model-price';
@@ -186,7 +189,7 @@ export class AppContext {
   /** Durable threads only: a Git ref and turn history would outlive an ephemeral host. */
   readonly snapshots?: ThreadSnapshots;
   /** Long-term memory: facts every thread of every project can use, kept by the host. */
-  readonly memory!: MemoryStore;
+  readonly memory!: HostMemoryStore;
   /** Tidies long-term memory once a day, as proposals the user approves. */
   readonly dreamer!: Dreamer;
   /** Skills the agent learned for each project, kept in the data folder rather than the repository. */
@@ -463,6 +466,13 @@ export class AppContext {
       this.commitTrackers.delete(id);
     };
 
+    store.onCreated = (thread, source) =>
+      this.telemetry.track('thread_created', {
+        source,
+        has_worktree: Boolean(thread.worktreeId),
+        is_cloud_sandbox: thread.placement === 'cloud',
+      });
+
     store.onArchived = ids => {
       this.loopEvents.archived(ids);
 
@@ -655,12 +665,17 @@ export class AppContext {
         : undefined,
       images: this.env.images,
       longTerm: {
-        render: async projectId =>
+        render: async (projectId, threadId) =>
           !memoryOn(store, projectId)
             ? ''
             : longTermForObserver(
                 this.memory,
-                projectMemoryScopes(store, projectId),
+                threadMemoryScopes(
+                  store,
+                  projectId,
+                  threadId,
+                  projectsEnabled(this),
+                ),
               ),
         durable: () => {},
         sessionSummary: (projectId, threadId, title, observations) => {
@@ -708,8 +723,14 @@ export class AppContext {
           fullAccessGate(this, threadId),
           createGithubWriteGate({
             isBot: () => Boolean(owner()),
-            isGithub: server =>
-              this.mcpService?.signInClientOf(server) === 'github',
+            isGithub: (server, client) =>
+              client === 'github' ||
+              this.mcpService?.signInClientOf(
+                server,
+                this.isCloudThread(threadId)
+                  ? null
+                  : (this.mcpProject(projectId, threadId) ?? null),
+              ) === 'github',
           }),
         ];
 
@@ -935,6 +956,15 @@ export class AppContext {
             provider: modelCfg?.providerId ?? 'unknown',
             model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
             ...(meta?.effort ? {effort: meta.effort} : {}),
+            ...(modelCfg
+              ? {
+                  context_limit: effectiveContextWindow(
+                    modelCfg,
+                    meta?.contextLimit,
+                  ),
+                  context_window: modelCfg.contextWindow,
+                }
+              : {}),
             has_attachments: (event.attachments?.length ?? 0) > 0,
             is_bot: isBot,
             source: isBot ? 'bot' : 'user',
@@ -1181,7 +1211,7 @@ export class AppContext {
       telemetry: ctx.telemetry,
     });
 
-    (ctx as {memory: MemoryStore}).memory = mem.memory;
+    (ctx as {memory: HostMemoryStore}).memory = mem.memory;
     (ctx as {memoryCalls: MemoryCallLog}).memoryCalls = mem.memoryCalls;
     (ctx as {learnedSkills: SkillStores}).learnedSkills = mem.learnedSkills;
     (ctx as {skillWatch: SkillWatch}).skillWatch = mem.skillWatch;
@@ -1287,6 +1317,11 @@ export class AppContext {
           ?.groups?.some(g => g.id === meta.orchestratorGroupId)
       )
         throw new Error('This project orchestrator is no longer active.');
+      // A turn would bring it back beside the current one.
+      if (isPastOrchestrator(this.store, meta))
+        throw new Error(
+          'This Orchestrator conversation is archived. Continue in the project’s current one.',
+        );
       const previous = this.orchestratorTurns.get(threadId);
 
       if (previous) {
@@ -1357,7 +1392,7 @@ export class AppContext {
         throw new Error('The agent is still working.');
       }
 
-      // A group may have disappeared while the session was loading. Its archived orchestrator is history only.
+      // A group may have disappeared or rotated to a newer conversation while the session was loading.
       const meta = this.store.thread(threadId);
       if (
         meta?.orchestratorGroupId &&
@@ -1366,6 +1401,10 @@ export class AppContext {
           ?.groups?.some(g => g.id === meta.orchestratorGroupId)
       )
         throw new Error('This project orchestrator is no longer active.');
+      if (isPastOrchestrator(this.store, meta))
+        throw new Error(
+          'This Orchestrator conversation is archived. Continue in the project’s current one.',
+        );
 
       if (canStart && !canStart())
         throw new Error('This delivery is no longer ready.');
@@ -1565,7 +1604,7 @@ export class AppContext {
     );
   }
 
-  /** The project's folders, where its skills folders live; in a thread's worktree when given one. */
+  /** The project's folders, where skills and `.mcp.json` live; in a thread's worktree when given one. */
   mcpProject(projectId: string, threadId?: string): McpProject | undefined {
     const worktree = threadId
       ? this.store.worktreeOf(projectId, threadId)
@@ -1591,6 +1630,7 @@ export class AppContext {
     return (
       project && {
         id: project.id,
+        ...(worktree && {worktreeId: worktree.id}),
         dirs: sandboxMounts(project.sources, worktree)
           .map(m => m.path)
           .filter(Boolean),
@@ -1741,6 +1781,7 @@ export class AppContext {
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
     parentId: string | null = null,
+    groupId?: string,
   ): void {
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.
     let release!: () => void;
@@ -1756,6 +1797,7 @@ export class AppContext {
           worktreeId,
           placement,
           parentId,
+          groupId,
         );
 
         this.attention.seen(threadId);
@@ -1825,6 +1867,8 @@ export class AppContext {
           null,
           store.draftWorktreeId,
           'cloud',
+          null,
+          store.draftGroupId,
         );
 
         return true;
@@ -1841,7 +1885,14 @@ export class AppContext {
 
     if (store.draftPlacement !== 'cloud' && worktree?.placement !== 'cloud')
       return moved;
-    store.setActive(store.activeProjectId, null, null, 'local');
+    store.setActive(
+      store.activeProjectId,
+      null,
+      null,
+      'local',
+      null,
+      store.draftGroupId,
+    );
 
     return true;
   }
@@ -1895,6 +1946,11 @@ export class AppContext {
     this.activate(meta.projectId, threadId);
     // In front of any page, e.g. a bot's card the user was told about while in settings.
     this.events.push('showThread', {threadId});
+  }
+
+  /** How many workspaces the user has; a bot's own folder isn't one. */
+  projectCount(): number {
+    return this.store.projects.filter(p => !this.bots.ofProject(p.id)).length;
   }
 
   /** A checkout's folders, for a terminal opened in it: a worktree's copies of git folders, if it is one. */
