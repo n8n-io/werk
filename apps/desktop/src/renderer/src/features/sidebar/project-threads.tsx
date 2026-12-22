@@ -690,7 +690,6 @@ export function ProjectThreads({
             <ProjectFolders
               project={project}
               sections={sections}
-              group={group}
               folders={folders}
               orchestratorGroupId={activeThread?.orchestratorGroupId}
               onOpenThread={onOpenThread}

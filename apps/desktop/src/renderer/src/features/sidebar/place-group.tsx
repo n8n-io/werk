@@ -24,7 +24,8 @@ const EASE =
   'duration-180 ease-(--ease-sidebar) motion-reduce:transition-none';
 
 /** Under a place's row, its threads hang on a quiet guide line, so the groups read apart without rules between them. */
-const GUIDE = 'ml-[15px] border-l border-hairline-soft pl-1';
+const GUIDE =
+  'ml-[15px] border-l border-hairline-soft pl-1 in-[[data-project-group]]:ml-2 in-[[data-project-group]]:pl-2.5';
 
 /**
  * A place and its threads, newest first, under its row. Every place starts open; folding one is remembered (see

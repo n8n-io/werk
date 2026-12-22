@@ -754,7 +754,6 @@ export const ProjectColumn = memo(function ProjectColumn({
               <ProjectFolders
                 project={project}
                 sections={sections}
-                group={group}
                 folders={{folds, setFolded, reveal}}
                 orchestratorGroupId={activeThread?.orchestratorGroupId}
                 onOpenThread={onOpenThread}

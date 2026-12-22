@@ -1,8 +1,6 @@
 import type {Project, WorkspaceGroup} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronDownIcon,
-  FolderIcon,
-  FolderOpenIcon,
   FolderPlusIcon,
   GitBranchPlusIcon,
   InfoIcon,
@@ -45,7 +43,6 @@ export interface FolderState {
 export function ProjectFolders({
   project,
   sections,
-  group,
   folders,
   orchestratorGroupId,
   onOpenThread,
@@ -56,7 +53,6 @@ export function ProjectFolders({
 }: {
   project: Project;
   sections: FolderSection[];
-  group: WorkspaceGroup;
   folders: FolderState;
   orchestratorGroupId?: string | null;
   onOpenThread?: () => void;
@@ -81,7 +77,6 @@ export function ProjectFolders({
             key={id}
             project={project}
             section={section}
-            active={group.id === id}
             orchestrating={orchestratorGroupId === id}
             onOpenThread={onOpenThread}
             open={open}
@@ -111,7 +106,6 @@ function ProjectFolder({
   onNewThread,
   project,
   section,
-  active,
   orchestrating,
   onOpenThread,
   open,
@@ -124,7 +118,6 @@ function ProjectFolder({
   project: Project;
   onNewThread?: (group: WorkspaceGroup) => void;
   section: FolderSection;
-  active: boolean;
   orchestrating: boolean;
   onOpenThread?: () => void;
   open: boolean;
@@ -137,7 +130,6 @@ function ProjectFolder({
   const [deleting, setDeleting] = useState(false);
   const {group, visibleWorktrees, visibleThreads} = section;
   const count = onNewThread ? visibleThreads.length : visibleWorktrees.length;
-  const unit = onNewThread ? 'thread' : 'worktree';
   const action = onNewThread ? 'New thread' : 'New worktree';
   const waiting = visibleThreads.filter(t => t.status === 'waiting').length;
 
@@ -164,16 +156,9 @@ function ProjectFolder({
     else requestNewWorktree(project.id, group);
   };
 
-  const Folder = open ? FolderOpenIcon : FolderIcon;
-
   return (
-    <section data-project-group={group.id} className="rounded-md">
-      <div
-        className={cn(
-          'group/head flex items-center gap-0.5 pr-1 rounded-(--radius-sm) transition-colors duration-(--duration-fast) hover:bg-floor-hover has-data-popup-open:bg-floor-hover h-7',
-          active && 'bg-selected/60 text-ink',
-        )}
-      >
+    <section data-project-group={group.id} className="my-[3px] rounded-md">
+      <div className="group/head flex h-8 items-center gap-0.5 rounded-(--radius-sm) pr-1 transition-colors duration-(--duration-fast) hover:bg-floor-hover has-data-popup-open:bg-floor-hover">
         <button
           type="button"
           aria-label={(open ? 'Collapse ' : 'Expand ') + group.name}
@@ -192,16 +177,10 @@ function ProjectFolder({
         <button
           type="button"
           onClick={details}
-          className="flex flex-1 items-center min-w-0 h-full gap-1.5 type-small font-medium text-body-strong hover:text-ink cursor-pointer"
+          title={group.name}
+          className="flex flex-1 items-center min-w-0 h-full gap-1.5 type-small font-[560] tracking-[-0.012em] text-body-strong hover:text-ink cursor-pointer"
         >
-          <Folder className="shrink-0" size={14} />
           <span className="truncate">{group.name}</span>
-          <span
-            title={`${count} ${unit}${count === 1 ? '' : 's'}`}
-            className="shrink-0 text-muted-soft font-normal tabular-nums type-caption"
-          >
-            {count}
-          </span>
           {!open && visibleThreads.some(t => t.unread) && (
             <span
               aria-label="Unread threads"
@@ -225,6 +204,7 @@ function ProjectFolder({
               <SidebarAction
                 aria-label={'Actions for ' + group.name}
                 title="Project actions"
+                className="sr-only group-hover/head:not-sr-only group-has-[:focus-visible]/head:not-sr-only data-popup-open:not-sr-only [@media(hover:none)]:not-sr-only"
               />
             }
           >
@@ -259,7 +239,7 @@ function ProjectFolder({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div hidden={!open} className="ml-3 border-l border-hairline-soft pl-1">
+      <div hidden={!open} className="ml-1.5 pb-1">
         {open && group.id !== 'default' && (
           <button
             type="button"
@@ -267,13 +247,13 @@ function ProjectFolder({
             aria-current={orchestrating ? 'page' : undefined}
             onClick={openOrchestrator}
             className={cn(
-              'flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
+              'mt-0.5 mb-1 flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 type-small font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
               orchestrating
                 ? 'bg-selected text-ink'
                 : 'text-body-strong hover:bg-floor-hover hover:text-ink',
             )}
           >
-            <WorkflowIcon size={14} />
+            <WorkflowIcon size={14} className="text-accent-3" />
             Orchestrator
             {waiting > 0 && (
               <span
