@@ -142,7 +142,9 @@ export function PrGroupedTree(
                 : shown.some(w => w.id === t.worktreeId),
             );
 
-        const count = g.worktrees.length;
+        const count =
+          g.worktrees.length +
+          (shared.groupId === 'default' ? 0 : g.mainThreadIds.length);
 
         return (
           <div

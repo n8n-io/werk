@@ -37,6 +37,7 @@ export function PlaceGroup({
   place,
   threads,
   activeThreadId,
+  threadsOnly = false,
   drafting = false,
   draftParentId = null,
   defaultFolded = false,
@@ -50,6 +51,8 @@ export function PlaceGroup({
   /** The place's threads. */
   threads: ThreadSummary[];
   activeThreadId: string | null;
+  /** A named folder lists existing main threads without the checkout's draft or new-thread action. */
+  threadsOnly?: boolean;
   /** The place's new thread page is the one open. */
   drafting?: boolean;
   /** While `drafting`, the thread the open page drafts a sub-thread of, if it does. */
@@ -220,7 +223,7 @@ export function PlaceGroup({
           inert={folded}
         >
           {/* A new thread being shaped here, above the threads already started. */}
-          {!peekingDraft && (
+          {!threadsOnly && !peekingDraft && (
             <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
               <DraftItem
                 project={project}
@@ -231,7 +234,7 @@ export function PlaceGroup({
             </ul>
           )}
           {/* Open with nothing under it, it says so and offers a quiet inline trigger to start the first thread here. */}
-          {own.length === 0 && !hasDraft && (
+          {!threadsOnly && own.length === 0 && !hasDraft && (
             <p className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft">
               <span>No threads yet ·</span>
               <button

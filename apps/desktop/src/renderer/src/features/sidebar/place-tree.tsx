@@ -206,7 +206,8 @@ export function PlaceTree({
   /** Drawn as part of a status group, or a folded No issue: only some places, no new or outside worktrees. */
   const inStatus = group === 'status' || group === 'no-issue-folded';
   /** The main checkout's own group, where its draft, highlight and git activity show. */
-  const ownsMain = group !== 'status';
+  const isDefault = shared.groupId === 'default';
+  const ownsMain = isDefault && group !== 'status';
   const boardOn = useFeatureFlag('board');
   const projectsOn = useFeatureFlag('projects');
   const issues = useContext(ProjectIssuesContext);
@@ -331,12 +332,13 @@ export function PlaceTree({
       project={project}
       place={pl}
       threads={mainThreads}
+      threadsOnly={!isDefault}
       activeThreadId={shared.activeThreadId}
       drafting={mainDrafting}
       draftParentId={shared.draftParentId ?? null}
       onOpenThread={shared.onOpenThread}
       header={
-        showMainHeader
+        isDefault && showMainHeader
           ? fold => (
               <PlaceHeader
                 fold={fold}
@@ -1040,10 +1042,9 @@ export function PlaceTree({
 
   return (
     <>
-      {shared.groupId !== 'default' ||
-      (inStatus && mainThreads.length === 0 && !mainDrafting)
-        ? null
-        : localGroup}
+      {/* Threads assigned before git was initialized stay in their folder. Only Default owns the checkout. */}
+      {(mainThreads.length > 0 || mainDrafting || (isDefault && !inStatus)) &&
+        localGroup}
       {activeWorktreeGroups}
       {pending}
       {pl === 'local' &&

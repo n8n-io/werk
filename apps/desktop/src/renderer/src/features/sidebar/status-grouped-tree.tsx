@@ -107,7 +107,9 @@ export function StatusGroupedTree(
 
         const count =
           g.worktrees.length +
-          (g.status || !isGit ? g.mainThreadIds.length : 0);
+          (g.status || !isGit || shared.groupId !== 'default'
+            ? g.mainThreadIds.length
+            : 0);
 
         return (
           // Each group starts like the sidebar's other sections: a full-strength hairline, 4px and a caption row.
