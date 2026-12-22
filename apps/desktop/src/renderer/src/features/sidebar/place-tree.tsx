@@ -45,6 +45,7 @@ import {IssueChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {latestThreadIn} from '@/lib/places';
 import {relativeTime} from '@/lib/relative-time';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
@@ -590,7 +591,17 @@ export function PlaceTree({
                     <PrMark
                       pr={pr}
                       onOpen={
-                        openPr ? () => openPr(w.id, pr, branch, pl) : undefined
+                        openPr &&
+                        (pl !== 'cloud' ||
+                          Boolean(
+                            latestThreadIn(threads, {
+                              projectId: project.id,
+                              worktreeId: w.id,
+                              placement: pl,
+                            }),
+                          ))
+                          ? () => openPr(w.id, pr, branch, pl)
+                          : undefined
                       }
                     />
                   )}

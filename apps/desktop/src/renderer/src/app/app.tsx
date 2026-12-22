@@ -271,6 +271,7 @@ import {
 import {showNotice} from '@/lib/notify';
 import {
   newThreadKey,
+  openPlace,
   type Place,
   placeKey,
   resolveConflictsRequest,
@@ -2945,6 +2946,7 @@ export function App() {
     pr: BranchPr;
     branch: string;
   }) => {
+    const needsThread = target.place.placement === 'cloud';
     dispatch({type: 'to-thread'});
     setSavedChangesScope('branch');
     setChangesCompareBase(null);
@@ -2952,12 +2954,15 @@ export function App() {
     showPanelForReview();
     setPrTabSignal(n => n + 1);
 
-    if (place && samePlace(place, target.place)) return;
+    if (place && samePlace(place, target.place) && (!needsThread || threadId))
+      return;
 
     prReviewAfterSwitch.current = target.place.projectId;
 
     try {
-      await returnToPlace(workspace.threads, target.place);
+      await (needsThread
+        ? openPlace(workspace.threads, target.place)
+        : returnToPlace(workspace.threads, target.place));
     } catch (err) {
       console.error(err);
     } finally {
