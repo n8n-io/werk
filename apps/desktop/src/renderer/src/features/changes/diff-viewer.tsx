@@ -324,10 +324,18 @@ export function DiffViewer(props: Props) {
       }
     }
 
+    let laidOutWidth = 0;
+    let laidOutHeight = 0;
+    // Resized while offscreen: laid out when it comes near instead.
+    let stale = false;
+
     const layout = () => {
       if (!host.current) return;
       const {clientWidth: width, clientHeight: height} = host.current;
       if (width === 0 || height === 0) return;
+      laidOutWidth = width;
+      laidOutHeight = height;
+      stale = false;
       (diff ?? side).layout({width, height});
     };
 
@@ -367,11 +375,19 @@ export function DiffViewer(props: Props) {
       if (folded) latest.current.onHeightChange?.(next);
     };
 
-    // Resized while offscreen: laid out when it comes near instead.
-    let stale = false;
-
     const resized = () => {
       if (!host.current || host.current.clientWidth === 0) return;
+      const {clientWidth: width, clientHeight: height} = host.current;
+
+      if (
+        width === laidOutWidth &&
+        height === laidOutHeight &&
+        (revealed || revealFrame !== 0)
+      ) {
+        stale = false;
+
+        return;
+      }
 
       if (latest.current.offscreen) {
         stale = true;

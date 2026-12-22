@@ -381,11 +381,11 @@ describe('DiffMounts', () => {
     const page = fakePage();
     const mounts = new DiffMounts(page.env, budget(10_000, {maxEditors: 2}));
     const ids = ['a', 'b', 'c'];
-    const cards = ids.map(() => card(0, 100));
-    ids.forEach((id, i) => mounts.set(id, {...cards[i]!.target(), near: true}));
+    const entries = ids.map(id => [id, card(0, 100)] as const);
+    for (const [id, c] of entries) mounts.set(id, {...c.target(), near: true});
 
-    cards.forEach((c, i) => (c.box.top = -2000 * (i + 1)));
-    ids.forEach((id, i) => mounts.set(id, cards[i]!.target()));
+    entries.forEach(([, c], i) => (c.box.top = -2000 * (i + 1)));
+    for (const [id, c] of entries) mounts.set(id, c.target());
     page.settle();
     assert.deepEqual(built(mounts, ids), ['a', 'b']);
 
@@ -454,5 +454,43 @@ describe('DiffMounts', () => {
     page.hide(false);
     page.settle(() => mounts.settled('later'));
     assert.equal(mounts.isBuilt('later'), true);
+  });
+
+  it('clears settling when the building card is dropped by a content update', () => {
+    const page = fakePage();
+    const mounts = new DiffMounts(page.env, budget(10_000));
+    const a = card(1500);
+    const b = card(2500);
+    mounts.set('a', a.target());
+    mounts.set('b', b.target());
+
+    // Start building `a`; it has not settled yet.
+    page.idle();
+    assert.deepEqual(built(mounts, ['a', 'b']), ['a']);
+
+    // `a`'s content changes before it settles: it drops and clears `settling`, so the next idle turn rebuilds
+    // immediately without waiting SETTLE_MS.
+    mounts.set('a', {...a.target(), content: 1});
+    assert.equal(mounts.isBuilt('a', 1), false);
+
+    page.idle();
+    assert.equal(mounts.isBuilt('a', 1), true);
+  });
+
+  it('resets settling and hidden state on stop()', () => {
+    const page = fakePage();
+    const mounts = new DiffMounts(page.env, budget(10_000));
+    const a = card(1500);
+    const b = card(2500);
+    mounts.set('a', a.target());
+    mounts.set('b', b.target());
+    page.idle();
+    assert.deepEqual(built(mounts, ['a', 'b']), ['a']);
+
+    // Stop while `a` is still settling, then resume on a new `set`: `b` builds without waiting SETTLE_MS.
+    mounts.stop();
+    mounts.set('b', b.target());
+    page.idle();
+    assert.deepEqual(built(mounts, ['a', 'b']), ['a', 'b']);
   });
 });

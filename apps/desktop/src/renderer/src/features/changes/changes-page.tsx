@@ -29,6 +29,7 @@ import {
   type FormEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -752,9 +753,14 @@ function useDiffMount(
 ): {built: boolean; settled: () => void} {
   const id = useId();
   const cost = height ?? 0;
-  const kept = useSyncExternalStore(
-    listener => mounts.subscribe(id, listener),
-    () => mounts.isBuilt(id, content),
+  const subscribe = useCallback(
+    (listener: () => void) => mounts.subscribe(id, listener),
+    [mounts, id],
+  );
+
+  const settled = useCallback(() => mounts.settled(id), [mounts, id]);
+  const kept = useSyncExternalStore(subscribe, () =>
+    mounts.isBuilt(id, content),
   );
 
   useEffect(() => {
@@ -768,7 +774,7 @@ function useDiffMount(
       mounts.set(id, {el: ref.current, cost, near, pinned, content});
   }, [mounts, id, ref, active, cost, near, pinned, content]);
 
-  return {built: near || pinned || kept, settled: () => mounts.settled(id)};
+  return {built: near || pinned || kept, settled};
 }
 
 /** Roughly the height a diff will take, from its changed lines and the context shown around them. */

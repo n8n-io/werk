@@ -165,19 +165,20 @@ export class DiffMounts {
     if (!slot) {
       slot = {...target, built: false};
       this.slots.set(id, slot);
-      this.watcher ??= this.env.watch(target.el, {
-        scrolled: () => {
-          this.lastScroll = this.env.now();
-          // Scrolling inside one tall diff changes no card, so nothing else would look again once it stops.
-          this.wait(QUIET_MS);
-        },
-        toggled: () => this.toggled(),
-      });
     } else {
       const stale = slot.content !== target.content;
       Object.assign(slot, target);
       if (stale && !slot.near && !slot.pinned) this.mark(id, false);
     }
+
+    this.watcher ??= this.env.watch(target.el, {
+      scrolled: () => {
+        this.lastScroll = this.env.now();
+        // Scrolling inside one tall diff changes no card, so nothing else would look again once it stops.
+        this.wait(QUIET_MS);
+      },
+      toggled: () => this.toggled(),
+    });
 
     // Near or holding a draft, the card shows its diff anyway; marking it built keeps it once it's away.
     if ((slot.near || slot.pinned) && !slot.built) this.mark(id, true);
@@ -207,6 +208,8 @@ export class DiffMounts {
   stop(): void {
     this.cancel?.();
     this.cancel = null;
+    this.settling = null;
+    this.hiddenSince = null;
     this.watcher?.stop();
     this.watcher = null;
   }
@@ -240,6 +243,7 @@ export class DiffMounts {
     const slot = this.slots.get(id);
     if (!slot || slot.built === built) return;
     slot.built = built;
+    if (!built && this.settling?.id === id) this.settling = null;
     for (const listener of this.listeners.get(id) ?? []) listener();
   }
 
@@ -267,19 +271,8 @@ export class DiffMounts {
     this.hiddenSince = null;
 
     // What's built, from the slots alone: ranking measures every card, so it waits until there's work and time.
-    const {budget, maxEditors, reach} = this.limits;
-    let kept = 0;
-    let count = 0;
-    let unbuilt = false;
-
-    for (const slot of this.slots.values()) {
-      if (!slot.built) unbuilt = true;
-      else {
-        kept += slot.cost;
-        count++;
-      }
-    }
-
+    const {kept, count, unbuilt} = this.usage();
+    const {budget, maxEditors} = this.limits;
     const over = kept > budget || count > maxEditors;
     const farOver =
       kept > budget * HARD_CAP || count > Math.floor(maxEditors * HARD_CAP);
@@ -309,6 +302,34 @@ export class DiffMounts {
 
     if (!quiet) return this.wait(QUIET_MS - sinceScroll);
     if (settle > 0) return this.wait(settle);
+
+    this.buildNext(ranked, droppable, kept, count, now);
+  }
+
+  private usage() {
+    let kept = 0;
+    let count = 0;
+    let unbuilt = false;
+
+    for (const slot of this.slots.values()) {
+      if (!slot.built) unbuilt = true;
+      else {
+        kept += slot.cost;
+        count++;
+      }
+    }
+
+    return {kept, count, unbuilt};
+  }
+
+  private buildNext(
+    ranked: Ranked[],
+    droppable: Ranked[],
+    kept: number,
+    count: number,
+    now: number,
+  ) {
+    const {budget, maxEditors, reach} = this.limits;
 
     for (const next of ranked) {
       if (next.distance > reach) return;
