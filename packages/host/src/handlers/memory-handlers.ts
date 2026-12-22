@@ -14,6 +14,7 @@ type MemoryHandlers = Pick<
   | 'memoryFind'
   | 'memoryScopes'
   | 'memoryProposals'
+  | 'memoryProposal'
   | 'memoryApprove'
   | 'memoryReject'
   | 'memoryApply'
@@ -47,6 +48,38 @@ export function memoryHandlers(
     memoryFind: query => memory.find(query),
     memoryScopes: () => memory.scopes(),
     memoryProposals: scopes => memory.proposals(scopes),
+    memoryProposal: async id => {
+      const proposal = await memory.proposal(id);
+      if (!proposal) return null;
+      const {scope, change} = proposal;
+      // Asked for what is decided too, so a card can say why one was turned down for the user.
+      const stale =
+        proposal.status === 'approved'
+          ? undefined
+          : (proposal.rejectedBecause ??
+            (proposal.status === 'pending'
+              ? staleGroupProposal(ctx.store, proposal, projectsEnabled(ctx))
+              : undefined));
+
+      const projectName =
+        scope.kind === 'group'
+          ? ctx.store
+              .project(scope.projectId)
+              ?.groups?.find(g => g.id === scope.groupId)?.name
+          : undefined;
+
+      const current =
+        change.kind === 'add'
+          ? undefined
+          : (await memory.get(change.entryId))?.text;
+
+      return {
+        proposal,
+        ...(projectName && {projectName}),
+        ...(stale && {stale}),
+        ...(current && {current}),
+      };
+    },
     memoryApprove: async (id, revised) => {
       // A change to a named project's memory may have waited while its thread moved on, or the project was deleted.
       const proposal = (await memory.proposals()).find(p => p.id === id);
@@ -55,7 +88,7 @@ export function memoryHandlers(
         staleGroupProposal(ctx.store, proposal, projectsEnabled(ctx));
 
       if (stale) {
-        await memory.reject(id);
+        await memory.reject(id, stale);
 
         throw new Error(`Not saved: ${stale}`);
       }

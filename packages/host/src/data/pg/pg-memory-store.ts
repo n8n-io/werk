@@ -347,7 +347,10 @@ export class PgMemoryStore implements MemoryStore {
     return proposal;
   }
 
-  async proposals(scopes?: MemoryScope[]): Promise<MemoryProposal[]> {
+  async proposals(
+    scopes?: MemoryScope[],
+    status: MemoryProposal['status'] = 'pending',
+  ): Promise<MemoryProposal[]> {
     await this.ensureMigrated();
     await this.expirePending();
 
@@ -356,9 +359,9 @@ export class PgMemoryStore implements MemoryStore {
       if (keys.length === 0) return [];
       const rows = await this.sql.query<{data: MemoryProposal}>(
         `select data from memory_proposals
-         where account_id = $1 and status = 'pending' and scope_key = any($2::text[])
+         where account_id = $1 and status = $3 and scope_key = any($2::text[])
          order by created_at asc`,
-        [this.accountId, pgTextArray(keys)],
+        [this.accountId, pgTextArray(keys), status],
       );
 
       return rows.map(r => r.data);
@@ -366,12 +369,23 @@ export class PgMemoryStore implements MemoryStore {
 
     const rows = await this.sql.query<{data: MemoryProposal}>(
       `select data from memory_proposals
-       where account_id = $1 and status = 'pending'
+       where account_id = $1 and status = $2
        order by created_at asc`,
-      [this.accountId],
+      [this.accountId, status],
     );
 
     return rows.map(r => r.data);
+  }
+
+  async proposal(proposalId: string): Promise<MemoryProposal | undefined> {
+    await this.ensureMigrated();
+    await this.expirePending();
+    const rows = await this.sql.query<{data: MemoryProposal}>(
+      'select data from memory_proposals where account_id = $1 and id = $2',
+      [this.accountId, proposalId],
+    );
+
+    return rows[0]?.data;
   }
 
   async approve(
@@ -405,13 +419,14 @@ export class PgMemoryStore implements MemoryStore {
     return entry;
   }
 
-  async reject(proposalId: string): Promise<void> {
+  async reject(proposalId: string, because?: string): Promise<void> {
     await this.ensureMigrated();
     const proposal = await this.pendingProposal(proposalId);
     const updated: MemoryProposal = {
       ...proposal,
       status: 'rejected',
       decidedAt: Date.now(),
+      ...(because && {rejectedBecause: because}),
     };
 
     await this.upsertProposal(updated);

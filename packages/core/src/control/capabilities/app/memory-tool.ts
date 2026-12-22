@@ -15,6 +15,7 @@ import {
   type MemoryStore,
   isOutsideSource,
   memoryScopeKey,
+  sameMemoryProposal,
   systemName,
 } from '@n8n-werk/protocol';
 import {z} from 'zod';
@@ -926,18 +927,48 @@ export async function memoryTools(
             'Not saved: this thread is no longer in the named project the change was for.',
           );
 
-        await store.propose({
-          scope: proposal.scope,
-          change: proposal.change as MemoryChange,
-          source: `thread:${threadId}`,
-          origin: proposal.origin,
-          ...(proposal.reason && {reason: proposal.reason}),
-        });
+        const change = proposal.change as MemoryChange;
+        const waiting =
+          "Not saved yet: a named project's memory only changes with the user's approval. It waits for their review on a card in this thread and in their memory inbox; the turn goes on without it. Don't assume it is saved, and don't propose it again.";
 
-        const output =
-          "Not saved yet: a named project's memory only changes with the user's approval, so it waits in their memory inbox. Don't propose it again.";
+        // What the user dismissed for this project isn't put to them again, and what already waits isn't doubled.
+        const dismissed = sameMemoryProposal(
+          (await store.proposals([proposal.scope], 'rejected')).filter(
+            p => p.status === 'rejected' && !p.rejectedBecause,
+          ),
+          change,
+        );
 
-        return {ok: true, output, summary: 'Waiting for approval'};
+        if (dismissed) {
+          const output =
+            "Not proposed: the user already dismissed this for the named project's memory. Don't propose it again, reworded or not; if they want it now, they can add it in the project's Memory tab.";
+
+          return {ok: false, output, summary: 'Dismissed before'};
+        }
+
+        const pending = sameMemoryProposal(
+          (await store.proposals([proposal.scope])).filter(
+            p => p.status === 'pending',
+          ),
+          change,
+        );
+
+        const made =
+          pending ??
+          (await store.propose({
+            scope: proposal.scope,
+            change,
+            source: `thread:${threadId}`,
+            origin: proposal.origin,
+            ...(proposal.reason && {reason: proposal.reason}),
+          }));
+
+        return {
+          ok: true,
+          output: waiting,
+          summary: 'Waiting for approval',
+          meta: {memoryProposal: {id: made.id}},
+        };
       }
 
       const gated = await gateWrite(proposal);

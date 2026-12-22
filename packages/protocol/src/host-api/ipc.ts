@@ -13,6 +13,7 @@ import {
   type MemoryEntry,
   type MemoryLearned,
   type MemoryProposal,
+  type MemoryProposalView,
   MemoryQuery,
   type MemoryRevision,
   MemoryScope,
@@ -1092,6 +1093,11 @@ export const invokes = {
   memoryProposals: returns<MemoryProposal[]>()(
     z.tuple([z.array(MemoryScope).max(10).optional()]),
   ),
+  /**
+   * One proposal as its card in a thread shows it, whatever its state: pending, approved, rejected or expired, and
+   * whether it can still be approved. Null once the store no longer holds it (too old, or its project was deleted).
+   */
+  memoryProposal: returns<MemoryProposalView | null>()(z.tuple([Id])),
   /** Approves a proposal, as proposed or as the user changed it; returns the entry, or null when it removed one. */
   memoryApprove: returns<MemoryEntry | null>()(
     z.tuple([Id, MemoryChange.optional()]),

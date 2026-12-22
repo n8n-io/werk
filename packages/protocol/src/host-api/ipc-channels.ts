@@ -200,6 +200,7 @@ export const invokeChannels = {
   memoryFind: 'memory:find',
   memoryScopes: 'memory:scopes',
   memoryProposals: 'memory:proposals',
+  memoryProposal: 'memory:proposal',
   memoryApprove: 'memory:approve',
   memoryReject: 'memory:reject',
   memoryApply: 'memory:apply',

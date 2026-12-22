@@ -281,6 +281,9 @@ export class ToolRunner {
         ...(finalResult.meta?.scriptSteps?.length
           ? {scriptSteps: finalResult.meta.scriptSteps}
           : {}),
+        ...(finalResult.meta?.memoryProposal && {
+          memoryProposal: finalResult.meta.memoryProposal,
+        }),
       });
 
       const result = reply(

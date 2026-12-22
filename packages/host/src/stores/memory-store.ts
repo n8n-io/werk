@@ -178,15 +178,24 @@ export class JsonMemoryStore implements MemoryStore {
     return proposal;
   }
 
-  async proposals(scopes?: MemoryScope[]): Promise<MemoryProposal[]> {
+  async proposals(
+    scopes?: MemoryScope[],
+    status: MemoryProposal['status'] = 'pending',
+  ): Promise<MemoryProposal[]> {
     await this.refresh();
     if (this.expire()) await this.save();
     const keys = scopes && new Set(scopes.map(memoryScopeKey));
 
     return this.data.proposals.filter(
-      p =>
-        p.status === 'pending' && (!keys || keys.has(memoryScopeKey(p.scope))),
+      p => p.status === status && (!keys || keys.has(memoryScopeKey(p.scope))),
     );
+  }
+
+  async proposal(proposalId: string): Promise<MemoryProposal | undefined> {
+    await this.refresh();
+    if (this.expire()) await this.save();
+
+    return this.data.proposals.find(p => p.id === proposalId);
   }
 
   async approve(
@@ -214,11 +223,12 @@ export class JsonMemoryStore implements MemoryStore {
     return entry;
   }
 
-  async reject(proposalId: string): Promise<void> {
+  async reject(proposalId: string, because?: string): Promise<void> {
     await this.refresh();
     const proposal = this.pending(proposalId);
     proposal.status = 'rejected';
     proposal.decidedAt = Date.now();
+    if (because) proposal.rejectedBecause = because;
     await this.save();
   }
 

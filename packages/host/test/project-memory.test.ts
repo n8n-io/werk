@@ -242,6 +242,192 @@ test("a write to the named project's memory always waits for the user, and only 
   );
 });
 
+test('a proposal comes back at once with its id, and its card state follows the store', async () => {
+  const {store, id, memory, scope, ctx, tools} = await fixture();
+  const thread = store.createThread(id, 'In A');
+  store.moveThreadToGroup(id, 'a', thread.id);
+  const tool = (await tools(thread.id, true)).tools.memory!;
+  const handlers = memoryHandlers(ctx);
+  const input = {
+    action: 'remember',
+    scope: 'named-project',
+    text: 'Launch A ships in March',
+    topic: 'launch',
+    reason: 'The user set the date.',
+  };
+
+  // No card that holds the turn, even with "ask first" on: the call is allowed and returns.
+  const approval = await tool.policy.approval!(input, {} as never);
+  assert.equal(approval!.decision, 'allow');
+  assert.ok(!approval!.needsUser);
+  const out = await tool.run(input, {approved: approval!.action} as never);
+  assert.equal(out.ok, true);
+  assert.match(out.output, /Don't assume it is saved/);
+  const proposalId = out.meta?.memoryProposal?.id;
+  assert.ok(proposalId);
+
+  const pending = await handlers.memoryProposal(proposalId);
+  assert.equal(pending?.proposal.status, 'pending');
+  assert.equal(pending?.proposal.reason, 'The user set the date.');
+  assert.equal(pending?.projectName, 'A');
+  assert.equal(pending?.stale, undefined);
+
+  // The same text again doesn't queue a second card.
+  const again = await tool.run({...input, text: 'launch A ships in  March.'}, {
+    approved: approval!.action,
+  } as never);
+
+  assert.equal(again.meta?.memoryProposal?.id, proposalId);
+  assert.equal((await memory.proposals()).length, 1);
+
+  // Approved as the user edited it on the card.
+  const entry = await handlers.memoryApprove(proposalId, {
+    kind: 'add',
+    fields: {
+      text: 'Launch A ships on March 3',
+      topic: 'launch',
+      confidence: 'observed',
+    },
+  });
+
+  assert.equal(entry?.text, 'Launch A ships on March 3');
+  assert.deepEqual(entry?.scope, scope('a'));
+  const approved = await handlers.memoryProposal(proposalId);
+  assert.equal(approved?.proposal.status, 'approved');
+  assert.equal(
+    approved?.proposal.change.kind === 'add' &&
+      approved.proposal.change.fields.text,
+    'Launch A ships on March 3',
+  );
+
+  assert.equal(await handlers.memoryProposal('mp_missing'), null);
+});
+
+test('what the user dismissed is not proposed again for that project', async () => {
+  const {store, id, memory, scope, ctx, tools} = await fixture();
+  const thread = store.createThread(id, 'In A');
+  const other = store.createThread(id, 'Also in A');
+  const inB = store.createThread(id, 'In B');
+  store.moveThreadToGroup(id, 'a', thread.id);
+  store.moveThreadToGroup(id, 'a', other.id);
+  store.moveThreadToGroup(id, 'b', inB.id);
+  const handlers = memoryHandlers(ctx);
+
+  const remember = async (threadId: string, text: string) => {
+    const tool = (await tools(threadId)).tools.memory!;
+    const input = {action: 'remember', scope: 'named-project', text};
+    const approval = await tool.policy.approval!(input, {} as never);
+
+    return tool.run(input, {approved: approval!.action} as never);
+  };
+
+  const first = await remember(thread.id, 'Deploys go out on Fridays');
+  await handlers.memoryReject(first.meta!.memoryProposal!.id);
+  const view = await handlers.memoryProposal(first.meta!.memoryProposal!.id);
+  assert.equal(view?.proposal.status, 'rejected');
+  assert.equal(view?.stale, undefined);
+
+  // Case, spacing and closing punctuation don't make it new, in this thread or another of the project.
+  for (const threadId of [thread.id, other.id]) {
+    const refused = await remember(threadId, '  deploys go out on  fridays. ');
+    assert.equal(refused.ok, false);
+    assert.match(refused.output, /already dismissed/);
+    assert.equal(refused.meta?.memoryProposal, undefined);
+  }
+
+  assert.deepEqual(await memory.proposals(), []);
+
+  // Other text, and the same text for another project, are still proposed.
+  assert.ok((await remember(thread.id, 'Deploys need a green build')).ok);
+  assert.ok((await remember(inB.id, 'Deploys go out on Fridays')).ok);
+  assert.deepEqual(
+    (await memory.proposals()).map(p => memoryScopeKey(p.scope)),
+    [memoryScopeKey(scope('a')), memoryScopeKey(scope('b'))],
+  );
+});
+
+test('a stale approval fails with the reason, which the card keeps, and is not a dismissal', async () => {
+  const {store, id, memory, ctx, tools} = await fixture();
+  const thread = store.createThread(id, 'In A');
+  store.moveThreadToGroup(id, 'a', thread.id);
+  const handlers = memoryHandlers(ctx);
+  const tool = (await tools(thread.id)).tools.memory!;
+  const input = {
+    action: 'remember',
+    scope: 'named-project',
+    text: 'Legal signs off on launches',
+  };
+
+  const approval = await tool.policy.approval!(input, {} as never);
+  const out = await tool.run(input, {approved: approval!.action} as never);
+  const proposalId = out.meta!.memoryProposal!.id;
+
+  store.moveThreadToGroup(id, 'b', thread.id);
+  // Seen on the card before anyone clicks.
+  assert.match(
+    (await handlers.memoryProposal(proposalId))?.stale ?? '',
+    /no longer in that project/,
+  );
+
+  await assert.rejects(
+    async () => handlers.memoryApprove(proposalId),
+    /Not saved: the thread that proposed it is no longer in that project/,
+  );
+
+  const view = await handlers.memoryProposal(proposalId);
+  assert.equal(view?.proposal.status, 'rejected');
+  assert.match(view?.stale ?? '', /no longer in that project/);
+
+  // Back in the project, the same text can be proposed again: the user never dismissed it.
+  store.moveThreadToGroup(id, 'a', thread.id);
+  const retry = await tool.run(input, {approved: approval!.action} as never);
+  assert.equal(retry.ok, true);
+  assert.equal((await memory.proposals()).length, 1);
+});
+
+test('nobody reads a pending proposal: not the context, a search, or another thread', async () => {
+  const {store, id, memory, scope, tools} = await fixture();
+  const thread = store.createThread(id, 'In A');
+  const other = store.createThread(id, 'Also in A');
+  store.moveThreadToGroup(id, 'a', thread.id);
+  store.moveThreadToGroup(id, 'a', other.id);
+  const provider = await tools(thread.id);
+  const tool = provider.tools.memory!;
+  const input = {
+    action: 'remember',
+    scope: 'named-project',
+    text: 'Zebra rollout is paused until audit',
+    reason: 'Zebra audit pending',
+  };
+
+  const approval = await tool.policy.approval!(input, {} as never);
+  await tool.run(input, {approved: approval!.action} as never);
+  assert.equal((await memory.proposals([scope('a')])).length, 1);
+
+  assert.deepEqual(
+    await memory.find({scopes: [scope('a')], text: 'zebra', all: true}),
+    [],
+  );
+
+  assert.deepEqual(await memory.scopes(), []);
+
+  // The proposing thread, a session opened after it, and one in the same project.
+  for (const p of [provider, await tools(thread.id), await tools(other.id)]) {
+    assert.doesNotMatch(await p.sections![0]!.refreshContext!(), /[Zz]ebra/);
+
+    for (const search of [
+      {action: 'search', query: 'zebra rollout audit'},
+      {action: 'search', query: 'zebra', scope: 'named-project'},
+      {action: 'search'},
+      {action: 'open', topic: 'general'},
+    ])
+      assert.doesNotMatch(
+        (await p.tools.memory!.run(search, {} as never)).output,
+        /[Zz]ebra/,
+      );
+  }
+});
+
 test('deleting a named project deletes its memory and pending proposals, and nothing else', async () => {
   const {store, id, memory, scope, ctx} = await fixture();
   const workspace: MemoryScope = {kind: 'project', projectId: id};

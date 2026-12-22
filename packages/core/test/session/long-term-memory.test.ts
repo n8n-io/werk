@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+  type MemoryChange,
   type MemoryEntry,
+  type MemoryProposal,
+  type MemoryProposalInput,
   type MemoryStore,
   memoryScopeKey,
   memoryWriter,
+  normalizeMemoryText,
+  sameMemoryProposal,
 } from '@n8n-werk/protocol';
 
 import {
@@ -615,4 +620,139 @@ test('writes saved without a card go through the gate; the store is left to it',
   await run(true);
   assert.equal(writes.length, 1);
   assert.equal(applied.length, 1);
+});
+
+test("a change to the named project's memory is proposed without holding the turn, and not twice or after a dismissal", async () => {
+  const group = {kind: 'group', projectId: 'p', groupId: 'g'} as const;
+  const held: MemoryProposal[] = [];
+  const store = {
+    find: async () => [],
+    scopes: async () => [],
+    apply: async () => {
+      throw new Error('never saved directly');
+    },
+    proposals: async (_scopes: unknown, status = 'pending') =>
+      held.filter(p => p.status === status),
+    propose: async (input: MemoryProposalInput) => {
+      const made: MemoryProposal = {
+        ...input,
+        id: `mp_${held.length}`,
+        createdAt: 1,
+        status: 'pending',
+      };
+
+      held.push(made);
+
+      return made;
+    },
+    watch: () => () => {},
+  } as unknown as MemoryStore;
+
+  const tool = (
+    await memoryTools({
+      store,
+      threadId: 't1',
+      project: {kind: 'project', projectId: 'p'},
+      group: () => group,
+      // Even with "ask first" on.
+      askFirst: () => true,
+    })
+  ).tools.memory!;
+
+  const propose = async (text: string) => {
+    const input = {action: 'remember', scope: 'named-project', text};
+    const approval = await tool.policy.approval!(input, {} as never);
+    assert.equal(approval!.decision, 'allow');
+    assert.ok(!approval!.needsUser);
+
+    return tool.run(input, {approved: approval!.action} as never);
+  };
+
+  const first = await propose('Ship behind a flag');
+  assert.equal(first.ok, true);
+  assert.match(first.output, /Not saved yet/);
+  assert.deepEqual(first.meta, {memoryProposal: {id: 'mp_0'}});
+  assert.deepEqual(held[0]?.scope, group);
+  assert.equal(held[0]?.source, 'thread:t1');
+
+  assert.deepEqual((await propose('ship behind a  flag!')).meta, {
+    memoryProposal: {id: 'mp_0'},
+  });
+
+  assert.equal(held.length, 1);
+
+  held[0]!.status = 'rejected';
+  const refused = await propose('Ship behind a flag.');
+  assert.equal(refused.ok, false);
+  assert.match(refused.output, /already dismissed/);
+  assert.equal(refused.meta, undefined);
+  assert.equal(held.length, 1);
+
+  // Turned down for the user (the thread had left the project) is not their dismissal.
+  held[0]!.rejectedBecause =
+    'the thread that proposed it is no longer in that project.';
+
+  assert.deepEqual((await propose('Ship behind a flag')).meta, {
+    memoryProposal: {id: 'mp_1'},
+  });
+});
+
+test('proposals match on normalized text and on the entry they change', () => {
+  assert.equal(
+    normalizeMemoryText('  Use  PNPM\n for installs.  '),
+    'use pnpm for installs',
+  );
+
+  const base = {
+    scope: {kind: 'user'},
+    source: 'thread:t',
+    origin: 'agent',
+    createdAt: 1,
+    status: 'rejected',
+  } as const;
+
+  const proposals: MemoryProposal[] = [
+    {
+      ...base,
+      id: 'add',
+      change: {kind: 'add', fields: {text: 'Use pnpm', confidence: 'observed'}},
+    },
+    {
+      ...base,
+      id: 'update',
+      change: {kind: 'update', entryId: 'e1', fields: {text: 'Use bun'}},
+    },
+    {...base, id: 'remove', change: {kind: 'remove', entryId: 'e2'}},
+  ];
+
+  const same = (change: MemoryChange) =>
+    sameMemoryProposal(proposals, change)?.id;
+
+  assert.equal(
+    same({kind: 'add', fields: {text: 'use PNPM.', confidence: 'inferred'}}),
+    'add',
+  );
+
+  assert.equal(
+    same({kind: 'add', fields: {text: 'Use pnpm 9', confidence: 'observed'}}),
+    undefined,
+  );
+
+  assert.equal(
+    same({kind: 'update', entryId: 'e1', fields: {text: 'use bun'}}),
+    'update',
+  );
+
+  assert.equal(
+    same({kind: 'update', entryId: 'e9', fields: {text: 'use bun'}}),
+    undefined,
+  );
+
+  assert.equal(
+    same({kind: 'update', entryId: 'e1', fields: {topic: 'tools'}}),
+    undefined,
+  );
+
+  assert.equal(same({kind: 'remove', entryId: 'e2'}), 'remove');
+  assert.equal(same({kind: 'remove', entryId: 'e1'}), undefined);
 });

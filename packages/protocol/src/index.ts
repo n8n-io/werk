@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 import {AppProposal} from './app.ts';
-import {RecalledEntry} from './long-term-memory.ts';
+import {MemoryProposalRef, RecalledEntry} from './long-term-memory.ts';
 import {McpUpdateCard} from './mcp.ts';
 import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
@@ -652,6 +652,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     /** File edits made inside a compound tool such as `run_script` or `spawn_agent`, in order. */
     fileEdits: z.array(ToolFileEdit).optional(),
     scriptSteps: z.array(ScriptStep).optional(),
+    /** The memory proposal the call made, waiting for the user on a card that outlasts the turn. */
+    memoryProposal: MemoryProposalRef.optional(),
   }),
   /**
    * A command that runs in the background changed state: it started (the call returned while it kept running), the agent

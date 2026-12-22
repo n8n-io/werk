@@ -1,5 +1,11 @@
 import {fail, ok, toolFromDef, type ToolProvider} from '@n8n-werk/core';
-import {type CoreEvent, memoryScopeKey} from '@n8n-werk/protocol';
+import {
+  type CoreEvent,
+  MEMORY_SUMMARY_CHARS,
+  type MemoryChange,
+  memoryScopeKey,
+  sameMemoryProposal,
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
@@ -120,6 +126,106 @@ export function orchestratorHistoryTools(
             return ok(JSON.stringify(results), 'Searched workspace memory');
           } catch {
             return fail(unavailable);
+          }
+        },
+      }),
+      propose_project_memory: toolFromDef({
+        description:
+          'Propose one lasting fact or decision for this project\'s memory, which every thread in the project reads. It is never saved directly: the user sees a card in this chat and decides. Use from "user" when the user stated it in their latest message. One subject per call. Never secrets or personal data.',
+        schema: z.strictObject({
+          text: z.string().trim().min(1).max(MEMORY_SUMMARY_CHARS),
+          topic: z
+            .string()
+            .trim()
+            .regex(/^[a-z0-9][a-z0-9-]*$/)
+            .max(60)
+            .optional(),
+          reason: z.string().trim().max(1000).optional(),
+          from: z.enum(['user']).optional(),
+        }),
+        async run({text, topic, reason, from}) {
+          const unavailable = 'Project memory unavailable.';
+
+          try {
+            const scope =
+              projectId &&
+              groupId &&
+              host.orchestration?.()?.groupId === groupId &&
+              ctx.store.thread(threadId)?.projectId === projectId
+                ? threadMemoryScopes(
+                    ctx.store,
+                    projectId,
+                    threadId,
+                    projectsEnabled(ctx),
+                  ).group
+                : undefined;
+
+            if (!scope) return fail(unavailable);
+
+            // "The user said it" is kept only when the turn was started by a message of theirs, not by a child's
+            // report or the app. Whether the text follows from that message isn't checked: the user's card is.
+            const started = ctx.threads
+              .cachedEvents(threadId)
+              .findLast(e => e.type === 'turn.started');
+
+            const userSaid =
+              from === 'user' &&
+              started?.type === 'turn.started' &&
+              !started.intent &&
+              Boolean(started.text.trim());
+
+            const change: MemoryChange = {
+              kind: 'add',
+              fields: {
+                text,
+                ...(topic && {topic}),
+                confidence: userSaid ? 'observed' : 'inferred',
+                ...(userSaid && {evidence: {kind: 'user-said', from: 'user'}}),
+              },
+            };
+
+            const dismissed = sameMemoryProposal(
+              (await ctx.memory.proposals([scope], 'rejected')).filter(
+                p => p.status === 'rejected' && !p.rejectedBecause,
+              ),
+              change,
+            );
+
+            if (dismissed)
+              return fail(
+                "Not proposed: the user already dismissed this for the project's memory. Don't propose it again, reworded or not.",
+              );
+
+            const made =
+              sameMemoryProposal(
+                (await ctx.memory.proposals([scope])).filter(
+                  p => p.status === 'pending',
+                ),
+                change,
+              ) ??
+              (await ctx.memory.propose({
+                scope,
+                change,
+                source: `thread:${threadId}`,
+                // The Orchestrator worded it, whoever said it first.
+                origin: 'agent',
+                ...(reason && {reason}),
+              }));
+
+            return {
+              ...ok(
+                "Not saved yet: it waits for the user's review on a card in this chat. Don't assume it is saved, and don't propose it again.",
+                'Waiting for approval',
+              ),
+              meta: {memoryProposal: {id: made.id}},
+            };
+          } catch (error) {
+            // A refused secret says so; anything else stays vague, as the other project tools do.
+            return fail(
+              error instanceof Error && error.name === 'MemorySecretError'
+                ? error.message
+                : unavailable,
+            );
           }
         },
       }),

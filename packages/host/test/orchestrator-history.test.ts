@@ -40,6 +40,11 @@ function fixture() {
   ];
 
   const reads: string[] = [];
+  // The Orchestrator's own running turn, as the write tool reads it.
+  const turn: {events: object[]} = {
+    events: [{type: 'turn.started', text: 'We ship on Fridays.'}],
+  };
+
   const events = [
     {type: 'turn.started', text: 'Question', attachments: [{text: 'hidden'}]},
     {type: 'tool.started', input: 'hidden'},
@@ -93,6 +98,20 @@ function fixture() {
     },
   } as unknown as AppContext;
 
+  const proposed: {id: string; status: string; change: unknown}[] = [];
+  Object.assign(ctx.memory, {
+    proposals: async (_scopes: unknown, status = 'pending') =>
+      proposed.filter(p => p.status === status),
+    propose: async (input: {change: unknown}) => {
+      const made = {...input, id: `mp_${proposed.length}`, status: 'pending'};
+      proposed.push(made);
+
+      return made;
+    },
+  });
+
+  Object.assign(ctx.threads, {cachedEvents: () => turn.events});
+
   const {tools} = orchestratorHistoryTools(ctx, 'parent');
   const {project_threads: list, read_project_thread: read} = tools;
   assert.ok(list && read);
@@ -106,6 +125,9 @@ function fixture() {
     existing,
     group,
     memory: tools.search_workspace_memory,
+    propose: tools.propose_project_memory,
+    proposed,
+    turn,
   };
 }
 
@@ -121,6 +143,61 @@ test('workspace search filters scope and loses access with the project', async (
 
   parent.archivedAt = 1;
   assert.equal((await memory.run({query: 'find'}, runCtx)).ok, false);
+});
+
+test('an orchestrator write is always a proposal for its own project, never a save', async () => {
+  const {propose, proposed, turn, parent} = fixture();
+  assert.ok(propose);
+  const said = await propose.run(
+    {text: 'Releases ship on Fridays', from: 'user'},
+    runCtx,
+  );
+
+  assert.equal(said.ok, true);
+  assert.match(said.output, /Not saved yet/);
+  assert.equal(said.meta?.memoryProposal?.id, 'mp_0');
+  assert.deepEqual(proposed[0], {
+    scope: {kind: 'group', projectId: 'p', groupId: 'g'},
+    change: {
+      kind: 'add',
+      fields: {
+        text: 'Releases ship on Fridays',
+        confidence: 'observed',
+        evidence: {kind: 'user-said', from: 'user'},
+      },
+    },
+    source: 'thread:parent',
+    origin: 'agent',
+    id: 'mp_0',
+    status: 'pending',
+  });
+
+  // The same text while it waits is the same card.
+  const twice = await propose.run({text: 'releases ship on fridays.'}, runCtx);
+  assert.equal(twice.meta?.memoryProposal?.id, 'mp_0');
+  assert.equal(proposed.length, 1);
+
+  // "The user said it" doesn't hold in a turn a child's report started.
+  turn.events = [
+    {type: 'turn.started', text: 'Child outcome', intent: {kind: 'thread'}},
+  ];
+
+  await propose.run({text: 'Children finish by noon', from: 'user'}, runCtx);
+  assert.deepEqual(proposed[1]?.change, {
+    kind: 'add',
+    fields: {text: 'Children finish by noon', confidence: 'inferred'},
+  });
+
+  // Dismissed text is refused.
+  proposed[0]!.status = 'rejected';
+  const refused = await propose.run({text: 'Releases ship on Fridays'}, runCtx);
+  assert.equal(refused.ok, false);
+  assert.match(refused.output, /already dismissed/);
+  assert.equal(proposed.length, 2);
+
+  parent.archivedAt = 1;
+  assert.equal((await propose.run({text: 'Anything'}, runCtx)).ok, false);
+  assert.equal(proposed.length, 2);
 });
 
 test('list and search use the same scope as reads, including existing non-child threads', async () => {
