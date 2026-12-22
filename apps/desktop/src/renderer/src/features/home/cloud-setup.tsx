@@ -1,7 +1,7 @@
 import type {
   Project,
   SecretFileChoice,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CloudIcon,
   KeyRoundIcon,

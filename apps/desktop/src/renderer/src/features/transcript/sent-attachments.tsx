@@ -1,5 +1,5 @@
-import type {Attachment} from '@n8n-loop/protocol';
-import {attachmentUrl, fileView} from '@n8n-loop/protocol/host-api/preview';
+import type {Attachment} from '@n8n-werk/protocol';
+import {attachmentUrl, fileView} from '@n8n-werk/protocol/host-api/preview';
 import {useCallback, useEffect, useState} from 'react';
 
 import {

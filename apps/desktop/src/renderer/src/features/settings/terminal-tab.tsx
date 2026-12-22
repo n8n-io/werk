@@ -2,7 +2,7 @@ import type {
   InstalledFont,
   TerminalShellConfig,
   TerminalShellEnvVar,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {PlusIcon, RotateCcwIcon, XIcon} from 'lucide-react';
 import {
   type ReactElement,
@@ -24,6 +24,7 @@ import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {useReducedMotion} from '@/lib/accessibility';
 import {deferred} from '@/lib/deferred';
 import {local} from '@/lib/host';
 import {refreshTerminalDefaults} from '@/lib/terminal-defaults';
@@ -40,6 +41,7 @@ import {
   TerminalAdvanced,
   TerminalClipboardEssentials,
 } from './terminal-controls';
+import {TerminalKeyBindings} from './terminal-key-bindings';
 import {TerminalThemes} from './terminal-themes';
 
 const DEFAULT_SHELL_CONFIG: TerminalShellConfig = {
@@ -143,6 +145,7 @@ const TerminalSample = deferred(() =>
 
 export function TerminalTab({blurb}: {blurb: string}): ReactElement {
   const settings = useTerminalSettings();
+  const reduced = useReducedMotion();
   useEffect(() => {
     void refreshTerminalDefaults();
   }, []);
@@ -464,7 +467,11 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
 
           <SettingsRow
             title="Cursor"
-            description="Style and blink in active tabs."
+            description={
+              reduced
+                ? 'Reduced motion keeps the cursor still.'
+                : 'Style and blink in active tabs.'
+            }
           >
             <div className="flex items-center gap-4">
               <SettingsSelect
@@ -489,7 +496,8 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
                 <Switch
                   id="terminal-cursor-blink"
                   aria-label="Cursor blink"
-                  checked={settings.cursorBlink}
+                  disabled={reduced}
+                  checked={!reduced && settings.cursorBlink}
                   onCheckedChange={checked =>
                     setTerminalSettings({cursorBlink: checked})
                   }
@@ -505,7 +513,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
       {localApi && shellLoaded && (
         <SettingsSection
           title="Shell"
-          hint="Used when opening new local tabs. Shells always receive TERM_PROGRAM=n8n Loop."
+          hint="Used when opening new local tabs. Shells always receive TERM_PROGRAM=n8n Werk."
         >
           <SettingsCard>
             <SettingsRow
@@ -575,7 +583,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
                   setStartupCommand(next);
                   updateShellConfig({startupCommand: next});
                 }}
-                placeholder="source ~/.config/loop.zsh"
+                placeholder="source ~/.config/werk.zsh"
                 className="w-60 font-mono text-xs"
               />
             </SettingsRow>
@@ -708,6 +716,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+      <TerminalKeyBindings />
       <TerminalAdvanced />
     </>
   );

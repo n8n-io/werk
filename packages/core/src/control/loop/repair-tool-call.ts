@@ -1,4 +1,4 @@
-import {CALL_TOOL} from '@n8n-loop/protocol';
+import {CALL_TOOL} from '@n8n-werk/protocol';
 import {
   InvalidToolInputError,
   NoSuchToolError,
@@ -119,7 +119,7 @@ function repairJsonSyntax(text: string): string {
         continue;
       }
 
-      // Invalid escape (e.g. `\s` or `\'` in a regex) — escape the backslash itself.
+      // Invalid escape (e.g. `\s` or `\'` in a regex) - escape the backslash itself.
       out += '\\\\';
       continue;
     }
@@ -225,6 +225,20 @@ interface RepairToolCallOptions {
  * Resolves a direct tool name (bare like `show_page`, or qualified like `display.show_page` / `display/show_page` /
  * `display:show_page`) against deferred namespaces. Returns null when zero or multiple namespaces match.
  */
+function lookupToolAlias(
+  aliases: Readonly<Record<string, string>> | undefined,
+  lowerWanted: string,
+): string | undefined {
+  if (!aliases) return undefined;
+  if (lowerWanted in aliases) return aliases[lowerWanted];
+
+  for (const [k, v] of Object.entries(aliases)) {
+    if (k.toLowerCase() === lowerWanted) return v;
+  }
+
+  return undefined;
+}
+
 function resolveDeferredTool(
   rawName: string,
   namespaces: readonly ToolNamespace[],
@@ -237,11 +251,17 @@ function resolveDeferredTool(
   if (sep && sep.index > 0 && sep.index < trimmed.length - 1) {
     const nsWanted = trimmed.slice(0, sep.index).toLowerCase();
     const toolWanted = trimmed.slice(sep.index + 1).toLowerCase();
-    const ns = namespaces.find(n => n.name.toLowerCase() === nsWanted);
+    const ns = namespaces.find(
+      n =>
+        n.name.toLowerCase() === nsWanted ||
+        n.aliases?.some(a => a.toLowerCase() === nsWanted),
+    );
 
     if (ns) {
+      const aliased = lookupToolAlias(ns.toolAliases, toolWanted);
+      const targetTool = (aliased ?? toolWanted).toLowerCase();
       const matchedTool = Object.keys(ns.tools).find(
-        t => t.toLowerCase() === toolWanted,
+        t => t.toLowerCase() === targetTool,
       );
 
       if (matchedTool) return {namespace: ns.name, tool: matchedTool};
@@ -252,8 +272,10 @@ function resolveDeferredTool(
   const matches: Array<{namespace: string; tool: string}> = [];
 
   for (const ns of namespaces) {
+    const aliased = lookupToolAlias(ns.toolAliases, wanted);
+    const target = (aliased ?? wanted).toLowerCase();
     const matchedTool = Object.keys(ns.tools).find(
-      t => t.toLowerCase() === wanted,
+      t => t.toLowerCase() === target,
     );
 
     if (matchedTool) matches.push({namespace: ns.name, tool: matchedTool});
@@ -273,8 +295,14 @@ export function createRepairToolCall(
   return async ({toolCall, tools, error}) => {
     if (NoSuchToolError.isInstance(error)) {
       const wanted = toolCall.toolName.trim().toLowerCase();
+      const legacyDirect = wanted.startsWith('loop_')
+        ? `werk_${wanted.slice('loop_'.length)}`
+        : undefined;
+
       const matched = Object.keys(tools).find(
-        name => name.toLowerCase() === wanted,
+        name =>
+          name.toLowerCase() === wanted ||
+          (legacyDirect !== undefined && name.toLowerCase() === legacyDirect),
       );
 
       if (matched && matched !== toolCall.toolName) {

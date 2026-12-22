@@ -1,15 +1,20 @@
-import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
+import type {
+  PostPrReviewInput,
+  SharedChoice,
+} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AgentStaging,
   BranchLog,
   BranchPr,
   ChangeStage,
+  DiffScope,
   FileDiff,
   GitState,
+  PostPrReviewResult,
   SharedFile,
   StagedChange,
   UnstagedChange,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /**
  * The changes bar's git work for one thread, wherever the thread runs: in a checkout on this computer that other
@@ -43,6 +48,8 @@ export interface ThreadGit {
   branchLog(base?: string): Promise<BranchLog | null>;
   /** The pull request opened from that branch; null when there's none or it can't be told. */
   branchPr(): Promise<BranchPr | null>;
+  /** Posts a pull request review (summary + inline comments) to GitHub. */
+  postPrReview(input: PostPrReviewInput): Promise<PostPrReviewResult>;
   /** What's in the real index of each repository, the thread's own files named as `paths` names them. */
   staged(paths: string[]): Promise<StagedChange[]>;
   /** What git hasn't staged, untracked files included, named like {@link staged}. */
@@ -56,7 +63,10 @@ export interface ThreadGit {
   /** A file against HEAD; with a stage, its staged change (HEAD to the index), the rest (the index to disk), or with 'branch' what the branch committed since it left `base`. */
   diff(path: string, stage?: ChangeStage, base?: string): Promise<FileDiff>;
   /** {@link diff} for many files, in order; a file that fails gets its error instead. */
-  diffs(paths: string[]): Promise<(FileDiff | {error: string})[]>;
+  diffs(
+    paths: string[],
+    scope?: DiffScope,
+  ): Promise<(FileDiff | {error: string})[]>;
 }
 
 /** How many files' diffs are worked out at once. */

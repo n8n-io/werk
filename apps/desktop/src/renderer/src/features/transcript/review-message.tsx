@@ -2,6 +2,7 @@ import {MessageSquareIcon} from 'lucide-react';
 
 import {CodeBlock} from '@/components/code-block';
 import {languageFor} from '@/components/code-languages';
+import {CommentPin} from '@/features/comments/comment-pin';
 import type {ReviewMessage, ReviewMessageComment} from '@/lib/review-message';
 
 export function ReviewMessageCard({review}: {review: ReviewMessage}) {
@@ -13,21 +14,19 @@ export function ReviewMessageCard({review}: {review: ReviewMessage}) {
         <MessageSquareIcon size={14} className="text-muted-ink" />
         Code review
         {n > 0 && (
-          <span className="type-caption font-normal text-muted-ink">
-            · {n} {n === 1 ? 'comment' : 'comments'}
-          </span>
+          <span className="type-caption font-normal text-muted-ink">· {n}</span>
         )}
       </div>
       {review.summary && (
-        <p className="px-4 pb-3 type-body whitespace-pre-wrap wrap-break-word text-ink">
+        <p className="px-4 pb-2.5 type-body whitespace-pre-wrap wrap-break-word text-ink">
           {review.summary}
         </p>
       )}
       {n > 0 && (
-        <ul className="flex flex-col gap-2 px-2 pb-2">
+        <ul className="mx-2 mb-2 divide-y divide-hairline-soft overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
           {review.comments.map((c, i) => (
             // A sent review never changes
-            <DiffCommentItem key={i} comment={c} />
+            <DiffCommentItem key={i} index={i + 1} comment={c} />
           ))}
         </ul>
       )}
@@ -35,33 +34,47 @@ export function ReviewMessageCard({review}: {review: ReviewMessage}) {
   );
 }
 
-/** A sent comment on diff lines: the file, the lines with their numbers, and what was said. */
-export function DiffCommentItem({comment: c}: {comment: ReviewMessageComment}) {
+/** A sent comment on diff lines: numbered pin, what was said, then the file and lines. */
+export function DiffCommentItem({
+  index = 1,
+  comment: c,
+}: {
+  index?: number;
+  comment: ReviewMessageComment;
+}) {
   const slash = c.path.lastIndexOf('/');
 
   return (
-    <li className="overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
-      <div className="flex min-w-0 items-baseline gap-2 px-3 pt-2.5 pb-2">
-        <span className="min-w-0 truncate font-mono text-[12px]" title={c.path}>
-          <span className="text-muted-ink">{c.path.slice(0, slash + 1)}</span>
-          <span className="font-semibold text-ink">
-            {c.path.slice(slash + 1)}
-          </span>
-        </span>
-        <span className="ml-auto shrink-0 type-caption text-muted-soft">
-          {c.lines}
-        </span>
+    <li className="flex items-start gap-2.5 px-3 py-2.5">
+      <div className="mt-[1px]">
+        <CommentPin n={index} />
       </div>
-      <CodeBlock
-        code={c.code}
-        language={languageFor(c.path)}
-        startingLineNumber={c.startLine}
-        wrap
-        className="mx-3 max-h-[160px] py-2 text-[12px]"
-      />
-      <p className="px-3 pt-2 pb-3 type-small whitespace-pre-wrap wrap-break-word text-ink">
-        {c.text}
-      </p>
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <p className="type-small leading-snug whitespace-pre-wrap wrap-break-word text-ink">
+          {c.text}
+        </p>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span
+            className="min-w-0 truncate font-mono text-[11.5px]"
+            title={c.path}
+          >
+            <span className="text-muted-ink">{c.path.slice(0, slash + 1)}</span>
+            <span className="font-medium text-ink">
+              {c.path.slice(slash + 1)}
+            </span>
+          </span>
+          <span className="ml-auto shrink-0 type-caption text-muted-soft">
+            {c.lines}
+          </span>
+        </div>
+        <CodeBlock
+          code={c.code}
+          language={languageFor(c.path)}
+          startingLineNumber={c.startLine}
+          wrap
+          className="max-h-[160px] py-2 text-[12px]"
+        />
+      </div>
     </li>
   );
 }

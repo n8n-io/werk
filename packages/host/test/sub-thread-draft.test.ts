@@ -8,7 +8,7 @@ import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
 test('a sub-thread is drafted where its parent works, and only while its page is open', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-subdraft-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-subdraft-'));
   const work = join(dir, 'app');
   mkdirSync(work);
   const host = await createHost({

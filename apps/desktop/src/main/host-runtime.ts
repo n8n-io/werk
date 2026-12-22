@@ -1,6 +1,6 @@
 import {join} from 'node:path';
 
-import type {createHost} from '@n8n-loop/host';
+import type {createHost} from '@n8n-werk/host';
 import {
   bootHost,
   type Handlers,
@@ -9,8 +9,8 @@ import {
   type HostSocket,
   type Place,
   serveHostSocket,
-} from '@n8n-loop/host/desktop';
-import {invokes, type InvokeName} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/host/desktop';
+import {invokes, type InvokeName} from '@n8n-werk/protocol/host-api/ipc';
 import type {WebContents} from 'electron';
 
 import {MAIN_CALLS} from '../shared/main-calls';
@@ -121,6 +121,12 @@ export class HostRuntime {
     return this.host?.context.placeFolders(place) ?? [];
   }
 
+  resume(): void {
+    if (this.remote) return;
+    if (this.deps.server) this.deps.server.push('resume', null);
+    else this.host?.context.resume();
+  }
+
   windowFocus(focused: boolean): void {
     if (this.remote) return;
     if (this.deps.server) this.deps.server.push('windowFocus', focused);
@@ -219,6 +225,7 @@ export class HostRuntime {
         ...this.deps.buildInProcessEnv(threadId =>
           this.host?.context.notificationClicked(threadId),
         ),
+        mcpEvents: true,
         ...(this.deps.leftBehind && {legacyDataDirs: [this.deps.leftBehind]}),
       },
       events: this.deps.events,

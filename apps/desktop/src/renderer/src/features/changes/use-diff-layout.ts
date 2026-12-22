@@ -1,13 +1,15 @@
 import {useCallback, useSyncExternalStore} from 'react';
 
+import {readMigratedStorage} from '../../app/use-stored-state';
+
 export type DiffLayout = 'inline' | 'split';
 
-const KEY = 'n8n-loop:diff-layout';
+const KEY = 'n8n-werk:diff-layout';
 const listeners = new Set<() => void>();
 
 function read(): DiffLayout {
   try {
-    return localStorage.getItem(KEY) === 'split' ? 'split' : 'inline';
+    return readMigratedStorage(KEY) === 'split' ? 'split' : 'inline';
   } catch {
     return 'inline';
   }

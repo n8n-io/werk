@@ -1,6 +1,7 @@
-import type {ThreadSummary, Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadSummary, Workspace} from '@n8n-werk/protocol/host-api/types';
 import {useEffect} from 'react';
 
+import {reducedMotion} from '@/lib/accessibility';
 import {host} from '@/lib/host';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import {remeasureGlide} from '@/lib/use-glide';
@@ -97,8 +98,7 @@ const ROW_MOTION_DURATION = 90;
  * right after a newly opened draft row mounts; with reduced motion on, does nothing.
  */
 export function openRow(row: HTMLElement): () => void {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-    return () => {};
+  if (reducedMotion()) return () => {};
 
   const height = row.offsetHeight;
 
@@ -141,7 +141,7 @@ export function openRow(row: HTMLElement): () => void {
  * at once. They stay shut until the list drops them.
  */
 export async function closeRows(ids: readonly string[]): Promise<void> {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (reducedMotion()) return;
   const matched = ids
     .flatMap(id => [
       ...document.querySelectorAll<HTMLElement>(

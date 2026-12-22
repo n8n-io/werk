@@ -8,7 +8,7 @@ export const WRITE_SKILL = 'skill';
 
 /**
  * Where a skill was found: shipped with the app, in the user's home (for every project), learned by the agent for this
- * project (kept by n8n Loop, not in the repository), in one of a project's folders, or staged by the runner. A skill of the same name found
+ * project (kept by n8n Werk, not in the repository), in one of a project's folders, or staged by the runner. A skill of the same name found
  * later in that order replaces it.
  */
 export const SkillScope = z.enum([
@@ -17,6 +17,7 @@ export const SkillScope = z.enum([
   'learned',
   'project',
   'runner',
+  'mcp',
 ]);
 export type SkillScope = z.infer<typeof SkillScope>;
 
@@ -34,6 +35,11 @@ export const SkillInfo = z.object({
 });
 export type SkillInfo = z.infer<typeof SkillInfo>;
 
+/** A skill name without its plugin: `code-review` for `eng:code-review`. */
+export function bareSkillName(name: string): string {
+  return name.slice(name.lastIndexOf(':') + 1);
+}
+
 /** The skills a client shows for one project, or for no project (global settings). */
 export const SkillsView = z.object({
   projectId: z.string().nullable(),
@@ -50,6 +56,7 @@ export type SkillsView = z.infer<typeof SkillsView>;
 export const SkillsQuery = z.object({
   projectId: z.string().optional(),
   worktreeId: z.string().optional(),
+  threadId: z.string().optional(),
 });
 export type SkillsQuery = z.infer<typeof SkillsQuery>;
 

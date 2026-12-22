@@ -1,7 +1,7 @@
 import {
   PREVIEW_SCHEME,
   type PreviewMessage,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {
   type RefObject,
   useEffect,

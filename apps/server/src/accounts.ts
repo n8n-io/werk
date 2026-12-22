@@ -1,6 +1,6 @@
 import {createHash, randomBytes} from 'node:crypto';
 
-import type {Sql} from '@n8n-loop/host';
+import type {Sql} from '@n8n-werk/host';
 
 /** Someone with data on this server. The id is ours, not the sign-in provider's, so leaving a provider rewrites nothing. */
 export interface Account {

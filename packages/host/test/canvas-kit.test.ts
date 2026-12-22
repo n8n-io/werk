@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {kitUrl} from '@n8n-loop/protocol/host-api/preview';
+import {kitUrl} from '@n8n-werk/protocol/host-api/preview';
 
 import {canvasDocument} from '../src/canvas/canvas-kit';
 

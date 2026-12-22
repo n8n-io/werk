@@ -7,6 +7,7 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useId,
   useRef,
   useState,
 } from 'react';
@@ -20,6 +21,8 @@ import {
   CommandSearch,
 } from '@/components/ui/command';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
+import {keyHint} from '@/lib/shortcut-labels';
+import {telemetry} from '@/lib/telemetry';
 
 /** One row of the palette. Give `items` instead of `run` to open a nested list (e.g. the model picker). */
 export interface PaletteCommand {
@@ -108,9 +111,12 @@ export interface PaletteHandle {
 export function CommandPalette({
   ref,
   commands,
+  search,
 }: {
   ref: Ref<PaletteHandle>;
   commands: () => PaletteCommand[];
+  /** Optional host-side search merged into top-level results when the workspace thread list is truncated. */
+  search?: (query: string) => Promise<PaletteCommand[]>;
 }) {
   const [open, setOpen] = useState(false);
   const [startAt, setStartAt] = useState<string>();
@@ -146,8 +152,35 @@ export function CommandPalette({
   // Whether the palette is still open, read when its search takes focus back: while it closes, a row's run may have
   // given focus to something of its own (the file tree's name field).
   const isOpen = useRef(open);
+  const lastFocused = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
+    if (open && !isOpen.current) {
+      telemetry.track('command_palette_used', {mode: 'commands'});
+    }
+
     isOpen.current = open;
+  }, [open]);
+
+  // Remember the last focused control outside the palette while it is closed, so closing it returns focus there.
+  useEffect(() => {
+    if (open) return;
+
+    const remember = (el: Element | null) => {
+      if (
+        el instanceof HTMLElement &&
+        el !== document.body &&
+        !el.closest('[data-command-palette]')
+      ) {
+        lastFocused.current = el;
+      }
+    };
+
+    remember(document.activeElement);
+    const onFocusIn = (e: FocusEvent) => remember(e.target as Element | null);
+    document.addEventListener('focusin', onFocusIn, true);
+
+    return () => document.removeEventListener('focusin', onFocusIn, true);
   }, [open]);
 
   // Where each level of the stack was left: its search, the row that was opened and how far the list was scrolled,
@@ -220,12 +253,23 @@ export function CommandPalette({
   }>();
 
   const term = query.trim();
-  const searchKey = parent?.search && term.length >= 2 ? term : '';
+  const activeSearch = parent ? parent.search : search;
+  const activeSearchRef = useRef(activeSearch);
   useEffect(() => {
-    if (!searchKey || !parent?.search) return;
+    activeSearchRef.current = activeSearch;
+  }, [activeSearch]);
+
+  const hasSearch = Boolean(activeSearch);
+  const minLen = parent ? 2 : 1;
+  const debounceMs = parent ? 200 : 120;
+  const searchKey = hasSearch && term.length >= minLen ? term : '';
+  useEffect(() => {
+    if (!searchKey || !hasSearch) return;
     let live = true;
     const timer = setTimeout(() => {
-      parent.search!(searchKey).then(
+      const fn = activeSearchRef.current;
+      if (!fn) return;
+      fn(searchKey).then(
         items => live && setFound({for: searchKey, items}),
         (err: unknown) =>
           live &&
@@ -236,33 +280,64 @@ export function CommandPalette({
             },
           }),
       );
-    }, 200);
+    }, debounceMs);
 
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [parent, searchKey]);
+  }, [hasSearch, parent, debounceMs, searchKey]);
 
   const results =
     searchKey && found?.for === searchKey ? found.items : undefined;
 
   const searching = Boolean(searchKey) && !results;
 
-  const shown = useMemo(() => {
-    if (!term) return source.filter(c => !c.searchOnly);
+  const MAX_SHOWN = 120;
+
+  const {shown, truncatedCount} = useMemo(() => {
+    if (!term) {
+      const visible: PaletteCommand[] = [];
+      let total = 0;
+
+      for (let i = 0; i < source.length; i++) {
+        const c = source[i]!;
+        if (c.searchOnly) continue;
+        total++;
+        if (visible.length < MAX_SHOWN) visible.push(c);
+      }
+
+      return {
+        shown: visible,
+        truncatedCount: Math.max(0, total - visible.length),
+      };
+    }
 
     const needle = term.toLowerCase();
-    const ranked = source
-      .map(c => ({
-        c,
-        s: score(needle, `${c.label} ${c.keywords ?? ''}`, c.wholeWords),
-      }))
-      .filter(x => x.s >= 0)
-      .sort((a, b) => b.s - a.s)
-      .map(x => x.c);
+    const matches: {c: PaletteCommand; s: number}[] = [];
 
-    return Array.isArray(results) ? [...ranked, ...results] : ranked;
+    for (let i = 0; i < source.length; i++) {
+      const c = source[i]!;
+      const s = score(needle, `${c.label} ${c.keywords ?? ''}`, c.wholeWords);
+      if (s >= 0) matches.push({c, s});
+    }
+
+    matches.sort((a, b) => b.s - a.s);
+    const ranked = matches.slice(0, MAX_SHOWN).map(x => x.c);
+    const truncated = Math.max(0, matches.length - ranked.length);
+
+    let merged = ranked;
+
+    if (Array.isArray(results) && results.length > 0) {
+      const seen = new Set(ranked.map(c => c.id));
+      const extra = results.filter(c => !seen.has(c.id));
+      if (extra.length > 0) merged = [...ranked, ...extra];
+    }
+
+    return {
+      shown: merged,
+      truncatedCount: truncated,
+    };
   }, [source, term, results]);
 
   const searchGroups = new Set(
@@ -360,7 +435,11 @@ export function CommandPalette({
     );
   };
 
+  const listId = useId();
+
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement))
+      return;
     const n = shown.length;
 
     if (e.key === 'Tab' && e.shiftKey && stack.length) {
@@ -396,8 +475,19 @@ export function CommandPalette({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
+        aria-label="Command palette"
+        data-command-palette=""
         flush
         showCloseButton={false}
+        finalFocus={() => {
+          const prev = lastFocused.current;
+          if (prev?.isConnected) return prev;
+
+          return (
+            document.querySelector<HTMLElement>('[data-composer-input]') ??
+            false
+          );
+        }}
         overlayClassName={paletteOverlayClass}
         className={paletteContentClass}
         onKeyDown={onKeyDown}
@@ -413,6 +503,13 @@ export function CommandPalette({
           </div>
         )}
         <CommandSearch
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={shown.length > 0}
+          aria-controls={shown.length > 0 ? listId : undefined}
+          aria-activedescendant={
+            shown[active] ? `${listId}-${active}` : undefined
+          }
           autoFocus
           // A row that keeps the palette open (`back`) may open something that grabs focus, like a new thread's
           // composer; take it back so the keys keep working here.
@@ -436,6 +533,9 @@ export function CommandPalette({
         {/* No scrollbar track: the app's is 10px and invisible until scrolling, which left the rows lopsided. */}
         <div
           ref={list}
+          role={shown.length > 0 ? 'listbox' : 'status'}
+          aria-label="Command palette results"
+          id={listId}
           className="max-h-90 overflow-y-auto p-1 [&::-webkit-scrollbar]:w-0"
         >
           {shown.length === 0 && !searching && (
@@ -452,17 +552,35 @@ export function CommandPalette({
 
             const item = (
               <CommandItem
+                role="option"
+                id={`${listId}-${i}`}
+                aria-selected={i === active}
+                tabIndex={-1}
                 data-index={i}
                 active={i === active}
                 className={cn(
                   paletteItemClass,
                   c.detail && 'h-auto py-1.5',
-                  c.expand && 'pr-9',
+                  c.expand && 'relative pr-9',
                 )}
                 onMouseMove={() => setActive(i)}
                 // Focus stays in the search box, so typing still filters after a click opens or leaves a list.
                 onMouseDown={e => e.preventDefault()}
-                onClick={() => choose(c)}
+                title={
+                  c.expand
+                    ? expanded.has(c.id)
+                      ? 'Press Tab to collapse.'
+                      : 'Press Tab to expand.'
+                    : undefined
+                }
+                onClick={event => {
+                  if (
+                    event.target instanceof Element &&
+                    event.target.closest('[data-expand]')
+                  )
+                    toggle(c);
+                  else choose(c);
+                }}
               >
                 {c.icon}
                 {c.detail ? (
@@ -485,34 +603,27 @@ export function CommandPalette({
                 {c.items && (
                   <ChevronRightIcon className="size-3.5 text-muted-ink" />
                 )}
+                {c.expand && (
+                  <span
+                    aria-hidden="true"
+                    data-expand=""
+                    className="absolute top-1.5 right-1.5 rounded-(--radius-xs) p-1.5 text-muted-ink hover:bg-ink/10 hover:text-ink"
+                  >
+                    <ChevronDownIcon
+                      className={cn(
+                        'size-3.5 transition-transform',
+                        !expanded.has(c.id) && '-rotate-90',
+                      )}
+                    />
+                  </span>
+                )}
               </CommandItem>
             );
 
             return (
               <Fragment key={c.id}>
                 {header && <CommandLabel>{header}</CommandLabel>}
-                {c.expand ? (
-                  <div className="relative">
-                    {item}
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={expanded.has(c.id) ? 'Collapse' : 'Expand'}
-                      className="absolute top-1.5 right-1.5 cursor-pointer rounded-(--radius-xs) p-1.5 text-muted-ink hover:bg-ink/10 hover:text-ink"
-                      onMouseMove={() => setActive(i)}
-                      onClick={() => toggle(c)}
-                    >
-                      <ChevronDownIcon
-                        className={cn(
-                          'size-3.5 transition-transform',
-                          !expanded.has(c.id) && '-rotate-90',
-                        )}
-                      />
-                    </button>
-                  </div>
-                ) : (
-                  item
-                )}
+                {item}
                 {expanded.has(c.id) && (
                   // Edge to edge: out past the list's padding to the palette's sides.
                   <div className="-mx-1 mt-1 mb-1">
@@ -522,6 +633,12 @@ export function CommandPalette({
               </Fragment>
             );
           })}
+          {truncatedCount > 0 && (
+            <CommandNote>
+              Showing top {MAX_SHOWN} of {MAX_SHOWN + truncatedCount} matches —
+              type more to narrow.
+            </CommandNote>
+          )}
           {searching && <CommandNote>Searching files…</CommandNote>}
           {results && !Array.isArray(results) && (
             <CommandNote>{results.error}</CommandNote>
@@ -538,7 +655,14 @@ export function CommandPalette({
             ...(shown[active]?.expand && !shown[active]?.items
               ? [['tab', 'Expand'] as [string, string]]
               : []),
-            ...(stack.length ? [['⇧ tab', 'Back'] as [string, string]] : []),
+            ...(stack.length
+              ? [
+                  [keyHint('tab', ['shift'], {spaced: true}), 'Back'] as [
+                    string,
+                    string,
+                  ],
+                ]
+              : []),
             ['esc', stack.length ? 'Back' : 'Close'],
           ]}
         />

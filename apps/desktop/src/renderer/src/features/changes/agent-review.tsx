@@ -9,6 +9,7 @@ import {
 import {useState} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -29,10 +30,13 @@ const STEPS_SHOWN = 6;
 export function AgentReview({
   review,
   disabled,
+  target,
   className,
 }: {
   review: ReviewApi;
   disabled: boolean;
+  /** What the agent will review, e.g. "PR #95" or "branch". Omit for uncommitted changes. */
+  target?: string;
   /** For its button, e.g. to sit in the toolbar's group of actions. */
   className?: string;
 }) {
@@ -52,22 +56,38 @@ export function AgentReview({
     review.runReview();
   };
 
-  // Never run: one quiet action.
+  const actionLabel = target
+    ? target.startsWith('PR ')
+      ? 'Review PR with agent'
+      : `Review ${target} with agent`
+    : 'Review with agent';
+
+  const actionHint =
+    review.reviewError ??
+    `Have the agent review ${target ? (target.startsWith('PR ') ? target : `this ${target}`) : 'these changes'} and leave findings on the diff`;
+
+  // Never run: one clear action naming what the agent will review.
   if (!run && !reviewing)
     return (
-      <Button
-        variant="ghost"
-        size="sm"
-        className={cn('shrink-0 text-muted-ink', className)}
-        disabled={disabled}
-        title={review.reviewError ?? 'Agent review'}
-        aria-label="Agent review"
-        onClick={start}
-      >
-        <SparklesIcon size={14} />
-        {/* In a short toolbar, the icon alone. */}
-        <span className="hidden @4xl/toolbar:inline">Agent review</span>
-      </Button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn('shrink-0 text-muted-ink', className)}
+              disabled={disabled}
+              aria-label={actionLabel}
+              onClick={start}
+            />
+          }
+        >
+          <SparklesIcon size={14} />
+          {/* In a short toolbar, the icon alone. */}
+          <span className="hidden @5xl/toolbar:inline">{actionLabel}</span>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{actionHint}</TooltipContent>
+      </Tooltip>
     );
 
   const label = reviewing
@@ -86,7 +106,7 @@ export function AgentReview({
   const steps = run?.activity.slice(-STEPS_SHOWN) ?? [];
 
   return (
-    <div className="relative shrink-0">
+    <div className="relative h-full shrink-0">
       <Button
         variant="ghost"
         size="sm"
@@ -112,7 +132,7 @@ export function AgentReview({
           />
         )}
         {/* In a short toolbar, the dot or spinner alone; the label stays in the title. */}
-        <span className="hidden @3xl/toolbar:inline">{label}</span>
+        <span className="hidden @5xl/toolbar:inline">{label}</span>
         <ChevronDownIcon size={14} />
       </Button>
       {open && (
@@ -126,7 +146,9 @@ export function AgentReview({
           <div className={POPOVER}>
             <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
               <SparklesIcon size={14} className="text-accent-3" />
-              <span className="type-body-strong text-ink">Agent review</span>
+              <span className="type-body-strong text-ink">
+                {target ? `Agent review · ${target}` : 'Agent review'}
+              </span>
             </div>
             <div className="p-3 type-small text-body">
               {reviewing ? (

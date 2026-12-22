@@ -20,7 +20,7 @@ const BTW_SYSTEM = `You are answering a quick side question (/btw) from the user
 - Keep your answer focused and easy to scan.`;
 
 const BTW_USER_PREFIX =
-  '[Side question (/btw) — ephemeral, not part of the main conversation. Answer concisely from context only; you have no tools.]\n\n';
+  '[Side question (/btw) - ephemeral, not part of the main conversation. Answer concisely from context only; you have no tools.]\n\n';
 
 /**
  * Prepares a read-only snapshot of a thread's conversation history for a single-shot `/btw` call:
@@ -65,6 +65,7 @@ export async function streamBtwAnswer(opts: {
     sessionId: opts.cacheKey ?? 'btw',
     cacheKey: opts.cacheKey ?? 'btw',
     step: 0,
+    oneShot: true,
   };
 
   const transformed = opts.harness

@@ -1,4 +1,4 @@
-import type {Attachment} from '@n8n-loop/protocol';
+import type {Attachment} from '@n8n-werk/protocol';
 import type {
   FilePart,
   ImagePart,

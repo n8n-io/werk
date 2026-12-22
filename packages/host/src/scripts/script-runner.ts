@@ -1,10 +1,10 @@
 import {type ChildProcess, spawn} from 'node:child_process';
 
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   HookTrigger,
   ScriptRunState,
-} from '@n8n-loop/protocol/host-api/scripts';
+} from '@n8n-werk/protocol/host-api/scripts';
 
 import type {WorkspaceStore} from '../stores/workspace-store';
 
@@ -231,6 +231,7 @@ export class ScriptRunner {
 
     const dones: Promise<void>[] = [];
     const hookEnv: Record<string, string> = {
+      WERK_HOOK_TRIGGER: trigger,
       LOOP_HOOK_TRIGGER: trigger,
       ...extraEnv,
     };
@@ -393,9 +394,16 @@ export class ScriptRunner {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
+        WERK_WORKSPACE_PATH: cwd,
         LOOP_WORKSPACE_PATH: cwd,
-        ...(rootFolder && {LOOP_PROJECT_PATH: rootFolder}),
-        ...(place.worktreeId && {LOOP_WORKTREE_ID: place.worktreeId}),
+        ...(rootFolder && {
+          WERK_PROJECT_PATH: rootFolder,
+          LOOP_PROJECT_PATH: rootFolder,
+        }),
+        ...(place.worktreeId && {
+          WERK_WORKTREE_ID: place.worktreeId,
+          LOOP_WORKTREE_ID: place.worktreeId,
+        }),
         ...extraEnv,
       },
     });

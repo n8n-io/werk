@@ -8,7 +8,8 @@ import {
   type ReviewQuestion,
   type ReviewState,
   type SavedQuote,
-} from '@n8n-loop/protocol/host-api/review';
+} from '@n8n-werk/protocol/host-api/review';
+import type {DiffScope} from '@n8n-werk/protocol/host-api/types';
 import {
   useCallback,
   useEffect,
@@ -20,6 +21,7 @@ import {
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {telemetry} from '@/lib/telemetry';
 
 import type {ReviewComment} from './review';
 import {
@@ -91,12 +93,17 @@ export interface ReviewApi {
 }
 
 /** A short fingerprint of the diffs, so a saved guide knows when the files moved on. */
-function diffFingerprint(diffs: Map<string, LoadedDiff>): string {
+function diffFingerprint(
+  diffs: Map<string, LoadedDiff>,
+  scope?: DiffScope,
+): string {
   let h = 5381;
 
   const feed = (s: string) => {
     for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   };
+
+  if (scope) feed(`scope:branch:${scope.base}\0`);
 
   for (const path of [...diffs.keys()].sort()) {
     const d = diffs.get(path)!;
@@ -116,6 +123,7 @@ export function useReview(
   threadId: string | null,
   diffs: Map<string, LoadedDiff>,
   paths: string[],
+  scope?: DiffScope,
 ): ReviewApi {
   // All mounted tabs share the same drafts. Typing stays local to the editor.
   const [, refreshDrafts] = useState(0);
@@ -262,8 +270,8 @@ export function useReview(
   const fingerprint = useMemo(() => {
     let hash: string | undefined;
 
-    return () => (hash ??= diffFingerprint(diffs));
-  }, [diffs]);
+    return () => (hash ??= diffFingerprint(diffs, scope));
+  }, [diffs, scope]);
 
   const loaded = paths.length > 0 && paths.every(p => diffs.has(p));
 
@@ -271,7 +279,7 @@ export function useReview(
     if (!threadId || generating || paths.length === 0) return;
     patchStatus(threadId, {generating: true, guideError: null});
     host
-      .generateReviewGuide(threadId, paths, fingerprint())
+      .generateReviewGuide(threadId, paths, fingerprint(), scope)
       .then(guide =>
         setState(prev =>
           prev.threadId === threadId
@@ -295,7 +303,7 @@ export function useReview(
     patchStatus(threadId, {starting: true, startError: null});
     const started = fingerprint();
     host
-      .startAgentReview(threadId, paths, started)
+      .startAgentReview(threadId, paths, started, scope)
       .then(run =>
         setState(prev =>
           prev.threadId === threadId &&
@@ -346,7 +354,11 @@ export function useReview(
       };
 
       if (decision === 'added') {
-        const comment = findingComment(f, diffs.get(f.path));
+        const base = findingComment(f, diffs.get(f.path));
+        const comment = scope
+          ? {...base, stage: 'branch' as const, base: scope.base}
+          : base;
+
         comments = [...comments, comment];
         next = {...next, commentId: comment.id};
       }
@@ -372,7 +384,7 @@ export function useReview(
     if (!threadId) return;
     setAsking(prev => new Set(prev).add(id));
     host
-      .askReview(threadId, question)
+      .askReview(threadId, scope ? {...question, scope} : question)
       .then(
         answer => ({answer}),
         (err: unknown) => ({error: ipcErrorMessage(err)}),
@@ -456,10 +468,18 @@ export function useReview(
       const target = getReviewDrafts(threadId).find(d => d.key === key);
       if (!target) return;
       const {key: _key, ...where} = target;
-      const comment = {...where, id: crypto.randomUUID(), at: Date.now(), text};
+      const comment = {
+        ...where,
+        ...(scope &&
+          !where.stage && {stage: 'branch' as const, base: scope.base}),
+        id: crypto.randomUUID(),
+        at: Date.now(),
+        text,
+      };
 
       update(r => ({...r, comments: [...r.comments, comment]}));
       cancelDraft(key);
+      telemetry.track('comment_created', {kind: 'diff', action: 'add'});
     },
     setComments: comments =>
       update(r => {
@@ -484,6 +504,7 @@ export function useReview(
     addQuote: quote => {
       const made = {...quote, id: crypto.randomUUID(), at: Date.now()};
       update(r => ({...r, quotes: [...r.quotes, made]}));
+      telemetry.track('comment_created', {kind: 'quote', action: 'add'});
 
       return made;
     },

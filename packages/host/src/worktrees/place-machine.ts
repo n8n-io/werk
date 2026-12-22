@@ -6,7 +6,7 @@ import {
   type Placement,
   type WorktreeRepo,
   worktreeCopyPatterns,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {gitRoots} from '../git/branch-sync';
@@ -66,7 +66,7 @@ export function placeMachine(
 
       return checks.filter((r): r is string => r !== null);
     },
-    // The machine is n8n Loop's own, so its worktrees always go where the rest of its checkouts are.
+    // The machine is n8n Werk's own, so its worktrees always go where the rest of its checkouts are.
     placeFor: id => posix.join(c.worktreesDir, id),
     copy,
     label: 'Cloud',
@@ -99,10 +99,10 @@ function localPlace(
   };
 }
 
-/** A branch as one folder name: `feat/x` becomes `feat-x`; n8n Loop's own `rokura/` prefix is left off. */
+/** A branch as one folder name: `feat/x` becomes `feat-x`; n8n Werk's own `rokura/` prefix is left off. */
 function branchFolder(branch: string): string {
   const name = branch
-    .replace(/^rokura\//, '')
+    .replace(/^(?:loop|rokura)\//, '')
     .replace(/[^\w.-]+/g, '-')
     .replace(/^[-.]+|-+$/g, '');
 

@@ -3,7 +3,9 @@ import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
+import type {ModelMessage} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -16,6 +18,7 @@ import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-cata
 import {Session} from '../../src/control/loop/session.ts';
 import {decideMcp} from '../../src/control/policy/approval-policy.ts';
 import {Jobs} from '../../src/execution/jobs.ts';
+import {scriptModeProvider} from '../../src/harness/script-mode.ts';
 import {harnessTools} from '../../src/harness/tools.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
@@ -511,7 +514,8 @@ test('a read-only file tool still needs session authorization in a script', asyn
 });
 
 test('run_script returns partial logs on timeout, spills large outputs, and supports background scripts', async () => {
-  const {dir, sandbox} = tempSandbox();
+  const {dir} = tempSandbox();
+  const sandbox = new LocalSandbox({root: dir, isolation: 'bubblewrap'});
   const ns = makeNamespace(() => {});
   ns.ready = () => new Promise<void>(() => {});
   const tool = runScriptTool({namespaces: [ns]});
@@ -577,7 +581,11 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     );
 
     assert.equal(bgStart.ok, true);
-    const {scriptId} = JSON.parse(bgStart.output) as {scriptId: string};
+    const {scriptId, logFile} = JSON.parse(bgStart.output) as {
+      scriptId: string;
+      logFile: string;
+    };
+
     assert.ok(scriptId.startsWith('scr_'));
 
     const bgWait = await tool.run(
@@ -596,6 +604,8 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     assert.equal(waited.result.status, 'completed');
     assert.equal(waited.result.result.answer, 42);
     assert.deepEqual(waited.result.logs, ['working']);
+    assert.deepEqual(sandbox.toolOutputFiles, new Set([logFile]));
+    rmSync(logFile, {force: true});
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
@@ -983,6 +993,18 @@ test('run_script traces parallel calls in start order without exposing file or c
     assert.equal(res.meta?.fileEdits?.length, 2);
     assert.doesNotMatch(res.output, /scriptSteps|private|boom/);
 
+    const misleading = await tool.run(
+      {
+        title: 'Check structured exit status',
+        code: `return await sh('echo "[exit code 0]"; exit 3', {cwd: '.'});`,
+      },
+      ctx,
+    );
+
+    const step = misleading.meta?.scriptSteps?.[0];
+    assert.equal(step?.exitCode, 3);
+    assert.equal(step?.status, 'error');
+
     const failure = await tool.run(
       {
         title: 'partial failure',
@@ -1263,7 +1285,7 @@ test('run_script receives intact large JSON from sh(), catalog/MCP call(), and f
         "  const a = Array.from({length: 300}, (_, i) => ({id: i, title: 'item ' + i, body: 'b'.repeat(160)}));",
         '  process.stdout.write(JSON.stringify(a));',
         "} else if (kind === '250k') {",
-        '  const a = Array.from({length: 800}, (_, i) => ({id: i, text: "line1\\nline2 \\"q\\" — " + "u".repeat(260)}));',
+        '  const a = Array.from({length: 800}, (_, i) => ({id: i, text: "line1\\nline2 \\"q\\" - " + "u".repeat(260)}));',
         '  process.stdout.write(JSON.stringify(a));',
         "} else if (kind === '1.2m') {",
         "  const a = Array.from({length: 4000}, (_, i) => ({id: i, payload: 'p'.repeat(280)}));",
@@ -1676,6 +1698,547 @@ test('run_script fs.batchEdit isolates per-file failures and sequential errors r
     assert.equal(ergoParsed.result.head, 'ALPHA');
     assert.equal(ergoParsed.result.camelOk, true);
     assert.equal(await sandbox.readFile('b.txt'), 'ONE\nTWO\n');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script exposes history.{list, search, read} with newest-first search, cross-realm RegExp, tail steps, and raw toolCall reads', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const messages = [
+      {role: 'user' as const, content: 'Run checks and dump records'},
+      {
+        role: 'assistant' as const,
+        content: [
+          {
+            type: 'tool-call' as const,
+            toolCallId: 'c_early',
+            toolName: 'run_script',
+            input: {title: 'Early fixture check', code: 'return 1'},
+          },
+        ],
+      },
+      {
+        role: 'tool' as const,
+        content: [
+          {
+            type: 'tool-result' as const,
+            toolCallId: 'c_early',
+            toolName: 'run_script',
+            output: {type: 'text' as const, value: 'ERROR old fixture noise'},
+          },
+        ],
+      },
+      {
+        role: 'assistant' as const,
+        content: [
+          {
+            type: 'tool-call' as const,
+            toolCallId: 'c_late',
+            toolName: 'run_script',
+            input: {title: 'Auth test run', code: 'return 2'},
+          },
+        ],
+      },
+      {
+        role: 'tool' as const,
+        content: [
+          {
+            type: 'tool-result' as const,
+            toolCallId: 'c_late',
+            toolName: 'run_script',
+            output: {
+              type: 'text' as const,
+              value: JSON.stringify({
+                code: 'ERR_CLOCK_SKEW_417',
+                seed: '0x8f4c',
+              }),
+            },
+          },
+        ],
+      },
+    ];
+
+    const otherThread = [
+      {role: 'user' as const, content: 'Migration thread'},
+      {role: 'assistant' as const, content: 'Cutoff is 2026-10-15.'},
+    ];
+
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'Inspect history via history.*',
+        code: `
+          const turns = await history.list();
+          const tail = await history.list({turn: 1, tail: 1});
+          // Cross-realm RegExp + role: "all" + newestFirst default
+          const hits = await history.search(/ERR_CLOCK_SKEW|ERROR/i, {role: 'all', limit: 5});
+          const raw = await history.read(hits[0].toolCallId);
+          const parsed = JSON.parse(raw.output);
+          const other = await history.search('2026-10-15', {threadId: 't_other'});
+          return {
+            totalTurns: turns.totalTurns,
+            tailTitle: tail.steps[0].title,
+            firstHitCallId: hits[0].toolCallId,
+            code: parsed.code,
+            otherTurn: other[0].turn,
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {
+          messages: () => messages,
+          reader: {
+            loadFull: async id => (id === 't_other' ? otherThread : null),
+          },
+        },
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const out = JSON.parse(res.output) as {
+      result: {
+        totalTurns: number;
+        tailTitle: string;
+        firstHitCallId: string;
+        code: string;
+        otherTurn: number;
+      };
+    };
+
+    assert.equal(out.result.totalTurns, 1);
+    assert.equal(out.result.tailTitle, 'Auth test run');
+    assert.equal(out.result.firstHitCallId, 'c_late');
+    assert.equal(out.result.code, 'ERR_CLOCK_SKEW_417');
+    assert.equal(out.result.otherTurn, 1);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('Session omits standalone read_history in script mode while exposing history.* inside run_script', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        callsStep([
+          'run_script',
+          {
+            title: 'Check history availability',
+            code: 'const t = await history.list(); return {hasHistory: Boolean(history), turns: t.totalTurns};',
+          },
+          'c1',
+        ]),
+        textStep('Done.'),
+      ],
+    });
+
+    const session = new Session({
+      model,
+      policy: 'yolo',
+      contextWindow: 200_000,
+      sandbox,
+      loadTools: async () => scriptModeProvider(),
+      memory: {
+        model: {model},
+        observeOnFinish: false,
+      },
+      onEvent: () => {},
+    });
+
+    await session.handle({type: 'session.message', text: 'check history'});
+    await session.settled();
+
+    const offeredTools = model.doStreamCalls[0]?.tools?.map(t => t.name) ?? [];
+    assert.ok(offeredTools.includes('run_script'));
+    assert.ok(!offeredTools.includes('read_history'));
+
+    const toolResult = JSON.stringify(model.doStreamCalls[1]?.prompt);
+    assert.match(toolResult, /\\"hasHistory\\":true/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('history.search searches compacted AND uncompacted prior turns while skipping only the active turn', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const {withObservation, withResume} =
+      await import('../../src/intelligence/memory/marks.ts');
+
+    const {modelView} = await import('../../src/intelligence/memory/view.ts');
+
+    const messages: ModelMessage[] = [
+      {role: 'user', content: 'turn 1: set TOKEN=alpha_v1'},
+      withObservation({role: 'assistant', content: 'Set TOKEN=alpha_v1.'}, {
+        observations: 'obs',
+        tokens: 10,
+        at: 1,
+        files: {},
+      } as never),
+      withResume(
+        {role: 'user', content: 'turn 2 (uncompacted): change TOKEN=beta_v2'},
+        {from: 2, observation: 1, changed: []},
+      ),
+      {role: 'assistant', content: 'Updated TOKEN=beta_v2.'},
+      {role: 'user' as const, content: 'turn 3 (active): what is TOKEN?'},
+    ];
+
+    // Verify modelView in scriptMode references history.* inside run_script rather than read_history
+    const viewStr = JSON.stringify(modelView(messages, {scriptMode: true}));
+    assert.match(viewStr, /history\.\* inside run_script/);
+    assert.doesNotMatch(viewStr, /Call read_history/);
+
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'Search across compacted and uncompacted turns',
+        code: `
+          const prior = await history.search(/TOKEN/);
+          const withActive = await history.search(/TOKEN/, {includeCurrentTurn: true});
+          return {
+            priorTurns: [...new Set(prior.map(h => h.turn))].sort(),
+            activeTurns: [...new Set(withActive.map(h => h.turn))].sort(),
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {messages: () => messages},
+      },
+    );
+
+    assert.equal(res.ok, true);
+    const out = JSON.parse(res.output);
+    assert.deepEqual(out.result.priorTurns, [1, 2]);
+    assert.deepEqual(out.result.activeTurns, [1, 2, 3]);
+    assert.ok(
+      res.meta?.scriptSteps?.every(
+        s => s.tool === 'read_history' && s.subject === 'TOKEN',
+      ),
+      'traced history.search should record pattern as subject',
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('history.read validates inputs, supports include_tool_results alias, and uses scriptMode hint', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const bigOutput = 'X'.repeat(500);
+    const messages: ModelMessage[] = [
+      {role: 'user', content: 'run dump'},
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'c_big',
+            toolName: 'sh',
+            input: {command: 'dump'},
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c_big',
+            toolName: 'sh',
+            output: {type: 'text', value: bigOutput},
+          },
+        ],
+      },
+      {role: 'assistant' as const, content: 'done'},
+    ];
+
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'Test history.read edge cases',
+        code: `
+          const collapsed = await history.read({turn: 1});
+          const expandedSnake = await history.read({turn: 1, include_tool_results: true});
+          const reversedSteps = await history.read({turn: 1, steps: [2, 1]});
+          const singleStep = await history.read({turn: 1, steps: [1]});
+          let badStepsErr = '';
+          try { await history.read({turn: 1, steps: 'bad'}); } catch (e) { badStepsErr = e.message; }
+          let emptyErr = '';
+          try { await history.read(); } catch (e) { emptyErr = e.message; }
+          return {
+            hasCamelHint: collapsed.includes('includeToolResults: true'),
+            hasBigInSnake: expandedSnake.includes('X'.repeat(100)),
+            hasUserInReversed: reversedSteps.includes('run dump'),
+            hasSingleStep: singleStep.includes('run dump'),
+            badStepsErr,
+            emptyErr,
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {messages: () => messages},
+      },
+    );
+
+    assert.equal(res.ok, true);
+    const out = JSON.parse(res.output);
+    assert.equal(out.result.hasCamelHint, true);
+    assert.equal(out.result.hasBigInSnake, true);
+    assert.equal(out.result.hasUserInReversed, true);
+    assert.equal(out.result.hasSingleStep, true);
+    assert.match(out.result.badStepsErr, /fromStep, toStep/);
+    assert.match(out.result.emptyErr, /Pass turn or toolCallId/);
+    assert.equal(res.meta?.scriptSteps?.[0]?.subject, 'turn 1');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('history.* isolates message mutation, handles tail turns, case-sensitive regex, object search, steps:0, NaN limits, and undefined tool outputs', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const liveInput = {title: '', sql: 'SELECT 1'};
+    const messages: ModelMessage[] = [
+      {role: 'user', content: 'Turn 1: Foo lowercase foo'},
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'c_mut',
+            toolName: 'sh',
+            input: liveInput,
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c_mut',
+            toolName: 'sh',
+            output: undefined as never,
+          },
+        ],
+      },
+      {role: 'user', content: 'Turn 2: second'},
+      {role: 'assistant', content: 'done 2'},
+      {role: 'user', content: 'Turn 3: third'},
+      {role: 'assistant', content: 'done 3'},
+      {role: 'user', content: 'Turn 4: fourth'},
+      {role: 'assistant', content: 'done 4'},
+      {role: 'user', content: 'Turn 5: active'},
+    ];
+
+    const tool = runScriptTool();
+    const res = await tool.run(
+      {
+        title: 'Test history hardening',
+        code: `
+          const rec = await history.read({tool_call_id: 'c_mut'});
+          rec.input.sql = 'MUTATED';
+          const tailTurns = await history.list({tail: 2});
+          const turn1Steps = await history.list({turn: 1, tail: Number.NaN});
+          const sensitive = await history.search(/Foo/, {limit: Number.NaN});
+          const objSearch = await history.search({pattern: 'second'});
+          const zeroStep = await history.read({turn: 1, steps: 0});
+          return {
+            tailTurnNums: tailTurns.turns.map(t => t.turn),
+            stepPreview: turn1Steps.steps[1].preview,
+            sensitiveCount: sensitive.length,
+            sensitiveLine: sensitive[0]?.line,
+            objSearchTurns: objSearch.map(h => h.turn),
+            zeroStep,
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {messages: () => messages},
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const out = JSON.parse(res.output);
+    // Live session message input must NOT be mutated by VM script.
+    assert.equal(liveInput.sql, 'SELECT 1');
+    // history.list({tail: 2}) returns last 2 turns (4 and 5), not turns 1 and 2.
+    assert.deepEqual(out.result.tailTurnNums, [4, 5]);
+    // Empty title falls back to JSON preview instead of empty string.
+    assert.match(out.result.stepPreview, /SELECT 1/);
+    // Case-sensitive /Foo/ matches only "Turn 1: Foo lowercase foo" (1 line, not case-folded) and respects cap.
+    assert.equal(out.result.sensitiveCount, 1);
+    assert.match(out.result.sensitiveLine, /Foo/);
+    // Object-arg history.search({pattern}) unwraps cleanly.
+    assert.deepEqual(out.result.objSearchTurns, [2]);
+    // steps: 0 does not silently return the whole turn.
+    assert.equal(out.result.zeroStep, '');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('history.search includes mid-turn compacted messages of the current turn and history.list pages parallel calls by step', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const tool = runScriptTool();
+    const {withObservation, withResume} =
+      await import('../../src/intelligence/memory/marks.ts');
+
+    const m0: ModelMessage = {role: 'user', content: 'Turn 1 question'};
+    const m1: ModelMessage = {role: 'assistant', content: 'Turn 1 answer'};
+    const m2: ModelMessage = {role: 'user', content: 'Turn 2 long task'};
+    // Step 2 of turn 2: assistant makes TWO parallel tool calls (must share step 2, not inflate totalSteps).
+    const m3: ModelMessage = {
+      role: 'assistant',
+      content: [
+        {
+          type: 'tool-call',
+          toolCallId: 'p1',
+          toolName: 'sh',
+          input: {command: 'cmd1'},
+        },
+        {
+          type: 'tool-call',
+          toolCallId: 'p2',
+          toolName: 'sh',
+          input: {command: 'cmd2'},
+        },
+      ],
+    };
+
+    const m4: ModelMessage = withObservation(
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'p1',
+            toolName: 'sh',
+            output: {type: 'text', value: 'MIDTURN_COMPACTED_NEEDLE_999'},
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'p2',
+            toolName: 'sh',
+            output: {type: 'text', value: 'second parallel result'},
+          },
+        ],
+      },
+      {
+        text: 'Observed mid-turn',
+        tokens: 10,
+        at: Date.now(),
+        files: {},
+      } as never,
+    );
+
+    // Mid-turn resume starts at index 5 (uncompacted tail of turn 2).
+    const m5: ModelMessage = withResume(
+      {role: 'assistant', content: 'UNCOMPACTED_TAIL_SHOULD_SKIP'},
+      {from: 5, observation: 4, changed: []},
+    );
+
+    const messages: ModelMessage[] = [m0, m1, m2, m3, m4, m5];
+
+    const res = await tool.run(
+      {
+        title: 'Test mid-turn compacted search and parallel step paging',
+        code: `
+          const compactedHits = await history.search('MIDTURN_COMPACTED_NEEDLE_999');
+          const tailHits = await history.search('UNCOMPACTED_TAIL_SHOULD_SKIP');
+          const listed = await history.list({turn: 2});
+          const lastStep = await history.list({turn: 2, tail: 1});
+          const lastRead = await history.read({turn: 2, steps: listed.totalSteps});
+          return {
+            compactedHitCount: compactedHits.length,
+            compactedToolCallId: compactedHits[0]?.toolCallId,
+            tailHitCount: tailHits.length,
+            totalSteps: listed.totalSteps,
+            lastStepTools: lastStep.steps.map(s => s.toolCallId ?? s.role),
+            lastReadHasTail: lastRead.includes('UNCOMPACTED_TAIL_SHOULD_SKIP'),
+            step2Tail: (await history.list({turn: 2, offset: 1, limit: 1})).steps.map(s => s.toolCallId),
+          };
+        `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        history: {messages: () => messages},
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const out = JSON.parse(res.output);
+    assert.equal(out.result.compactedHitCount, 1);
+    assert.equal(out.result.compactedToolCallId, 'p1');
+    assert.equal(out.result.tailHitCount, 0);
+    // Turn 2 has 3 steps: user (1), parallel tool-call assistant (2), assistant tail (3).
+    assert.equal(out.result.totalSteps, 3);
+    assert.deepEqual(out.result.step2Tail, ['p1', 'p2']);
+    assert.deepEqual(out.result.lastStepTools, ['assistant']);
+    assert.equal(out.result.lastReadHasTail, true);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script binds namespace aliases as shorthand globals (e.g. loop.loop_mcp -> werk.werk_mcp)', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const ns: ToolNamespace = {
+    ...makeNamespace(() => {}),
+    name: 'werk',
+    aliases: ['loop'],
+    toolAliases: {loop_read_item: 'read_item'},
+  };
+
+  try {
+    const res = await runScriptTool({namespaces: [ns]}).run(
+      {
+        title: 'alias shorthand',
+        code: [
+          "const a = await loop.loop_read_item({id: 'legacy'});",
+          "const b = await werk.read_item({id: 'canonical'});",
+          'return {a, b};',
+        ].join('\n'),
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const out = JSON.parse(res.output) as {
+      result: {a: {id: string; ok: boolean}; b: {id: string; ok: boolean}};
+    };
+
+    assert.deepEqual(out.result, {
+      a: {id: 'legacy', ok: true},
+      b: {id: 'canonical', ok: true},
+    });
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

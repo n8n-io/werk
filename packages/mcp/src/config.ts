@@ -1,49 +1,90 @@
 import {createHash} from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
   statSync,
+  symlinkSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import {writeFileAtomic} from '@n8n-loop/core';
+import {writeFileAtomic} from '@n8n-werk/core';
 import {
   McpConfigFile,
   McpServerConfig,
   McpServerName,
-} from '@n8n-loop/protocol';
-import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
+  n8nInstanceUrl,
+} from '@n8n-werk/protocol';
+import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
 
 let migrated = false;
 
+function isRealDir(p: string): boolean {
+  try {
+    const s = lstatSync(p);
+
+    return s.isDirectory() && !s.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Where n8n Loop keeps user-wide files, `~/.n8n-loop`. `N8N_LOOP_HOME` (or the older `ROKURA_HOME`) moves it, e.g.
- * for tests. The folder from when the app was called Rokura, `~/.rokura`, moves there once.
+ * Where n8n Werk keeps user-wide files: `~/.n8n-werk`. An existing `~/.n8n-loop` moves there once and leaves a
+ * backward symlink `~/.n8n-loop -> ~/.n8n-werk` so external scripts never break; if the rename fails, `~/.n8n-loop`
+ * keeps being used. `N8N_WERK_HOME` / `N8N_LOOP_HOME` / `ROKURA_HOME` moves it, e.g. for tests. A legacy `~/.rokura`
+ * folder moves to `~/.n8n-werk` once when neither newer folder exists.
  */
 export function loopHome(): string {
-  const set = process.env.N8N_LOOP_HOME || process.env.ROKURA_HOME;
+  const set =
+    process.env.N8N_WERK_HOME ||
+    process.env.N8N_LOOP_HOME ||
+    process.env.ROKURA_HOME;
+
   if (set) return set;
-  const dir = path.join(os.homedir(), APP_DATA_DIR);
+  const home = os.homedir();
+  const werkDir = path.join(home, APP_DATA_DIR);
+  if (existsSync(werkDir)) return werkDir;
+
+  const loopDir = path.join(home, LEGACY_APP_DATA_DIR);
+  const rokuraDir = path.join(home, '.rokura');
 
   if (!migrated) {
     migrated = true;
-    const legacy = path.join(os.homedir(), '.rokura');
 
-    if (!existsSync(dir) && existsSync(legacy)) {
+    if (isRealDir(loopDir)) {
       try {
-        renameSync(legacy, dir);
+        renameSync(loopDir, werkDir);
+
+        try {
+          symlinkSync(werkDir, loopDir);
+        } catch {
+          // Best-effort backward symlink.
+        }
+
+        return werkDir;
       } catch {
-        return legacy;
+        return loopDir;
+      }
+    }
+
+    if (isRealDir(rokuraDir)) {
+      try {
+        renameSync(rokuraDir, werkDir);
+
+        return werkDir;
+      } catch {
+        return rokuraDir;
       }
     }
   }
 
-  return !existsSync(dir) && existsSync(path.join(os.homedir(), '.rokura'))
-    ? path.join(os.homedir(), '.rokura')
-    : dir;
+  if (existsSync(loopDir)) return loopDir;
+
+  return !existsSync(werkDir) && existsSync(rokuraDir) ? rokuraDir : werkDir;
 }
 
 export function globalMcpFile(): string {
@@ -157,10 +198,14 @@ export function expandConfig(
   lookup: (name: string) => string | undefined,
 ): {config: McpServerConfig; missing: string[]} {
   const missing = new Set<string>();
-  const fill = (s: string) =>
+  const fill = (s: string, isUrl = false) =>
     s.replace(VAR, (_, name: string) => {
       const value = lookup(name);
       if (value === undefined) missing.add(name);
+
+      if (isUrl && name === 'N8N_INSTANCE_URL' && value) {
+        return n8nInstanceUrl(value);
+      }
 
       return value ?? '';
     });
@@ -172,9 +217,9 @@ export function expandConfig(
   const expanded: McpServerConfig = {
     ...config,
     command: config.command && fill(config.command),
-    args: config.args?.map(fill),
+    args: config.args?.map(arg => fill(arg)),
     env: fillAll(config.env),
-    url: config.url && fill(config.url),
+    url: config.url && fill(config.url, true),
     headers: fillAll(config.headers),
   };
 

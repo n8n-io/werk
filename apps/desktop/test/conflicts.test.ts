@@ -17,7 +17,7 @@ import {
   conflictState,
   finishConflicts,
   resolveConflict,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 
 import {
   choose,
@@ -31,7 +31,7 @@ const sh = (cwd: string, ...args: string[]) =>
 /** A repository on `feat` mid-merge of `main`, with a.txt conflicting and gone.txt deleted on main but changed here. */
 function conflicted() {
   const root = path.join(
-    realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-cf-'))),
+    realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-cf-'))),
     'app',
   );
 

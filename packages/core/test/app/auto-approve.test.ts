@@ -10,7 +10,11 @@ import {
   type WorktreePlan,
   worktreeAppTool,
 } from '../../src/control/capabilities/app/worktree-tool.ts';
-import type {PolicyContext} from '../../src/control/capabilities/tools/define-tool.ts';
+import type {
+  PolicyContext,
+  RunContext,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import {ApprovalFlow} from '../../src/control/policy/approval-flow.ts';
 
 const ctx = {} as PolicyContext;
 
@@ -119,12 +123,20 @@ test('worktree moves run without a card when the user allows it', async () => {
   assert.equal(await decide(tool, move), 'allow');
 });
 
-test('worktree moves with uncommitted changes still ask, so the user decides whether to bring them', async () => {
+test('worktree moves with uncommitted changes run too when allowed, and leave the changes behind', async () => {
   const tool = worktreeAppTool(worktreeHost(['a.ts']), {
     autoApprove: () => true,
   });
 
-  assert.equal(await decide(tool, move), 'ask');
+  const gate = await tool.policy.approval?.(move, ctx);
+  assert.equal(gate?.decision, 'allow');
+  assert.ok(
+    gate.action.kind === 'app' &&
+      gate.action.proposal.domain === 'worktree' &&
+      gate.action.proposal.action !== 'move_to_project',
+  );
+
+  assert.equal(gate.action.proposal.carry, false);
 });
 
 test('new threads ask by default and start without a card when allowed', async () => {
@@ -404,4 +416,171 @@ test('a schedule approved on a card is saved as the card showed it, not counted 
   assert.deepEqual(saved, [
     {threadId: 't1', prompt: 'Look again', schedule: at},
   ]);
+});
+
+const orchestrator = (started: string[]): ThreadStarterHost => ({
+  ...threadHost,
+  orchestration: () => ({groupId: 'release', askBeforeStart: true}),
+  async plan(input) {
+    return {
+      ...(await threadHost.plan(input)),
+      orchestratorGroupId: 'release',
+      places: [],
+    };
+  },
+  async planMessage(id, text) {
+    return {
+      ...(await threadHost.planMessage!(id, text)),
+      orchestratorGroupId: 'release',
+    };
+  },
+  start(p) {
+    started.push(p.title);
+
+    return p.title;
+  },
+});
+
+test('project permissions apply only to delegated starts and live direct replies', async () => {
+  let askBeforeStart = true;
+  let replies = true;
+  const sent: string[] = [];
+  const tool = threadAppTool(
+    {
+      ...orchestrator([]),
+      orchestration: () => ({groupId: 'release', askBeforeStart}),
+      autoReplyGroup: id => (id === 'child' && replies ? 'release' : undefined),
+      message: id => {
+        sent.push(id);
+
+        return id;
+      },
+    },
+    {autoApprove: () => true, autoApproveWorktree: () => true},
+  );
+
+  assert.equal(await decide(tool, {...start, branch: 'fix'}), 'ask');
+  askBeforeStart = false;
+  assert.equal(await decide(tool, {...start, branch: 'fix'}), 'allow');
+  const msg = {action: 'message', thread: 'child', message: 'Status?'};
+  assert.equal(await decide(tool, {...msg, thread: 'sibling'}), 'ask');
+  const gate = await tool.policy.approval?.(msg, ctx);
+  assert.equal(gate?.decision, 'allow');
+  replies = false;
+  assert.equal(
+    (await tool.run(msg, {approved: gate?.action} as RunContext)).ok,
+    false,
+  );
+
+  assert.deepEqual(sent, []);
+});
+
+test('project starts and replies that ask keep their card with Full access', async () => {
+  const needsUser = async (host: ThreadStarterHost, input: object) =>
+    Boolean(
+      (await threadAppTool(host).policy.approval?.(input, ctx))?.needsUser,
+    );
+
+  const message = {action: 'message', thread: 'child', message: 'Status?'};
+  const inWorktree = {...start, branch: 'fix'};
+
+  assert.equal(await needsUser(orchestrator([]), inWorktree), true);
+  assert.equal(await needsUser(orchestrator([]), message), true);
+  assert.equal(await needsUser(threadHost, inWorktree), false);
+  assert.equal(await needsUser(threadHost, message), false);
+});
+
+test('a plan uses the multiple choice card and launches only explicit selections', async () => {
+  const started: string[] = [];
+  const tool = threadAppTool(orchestrator(started));
+  const items = ['A', 'B', 'C'].map(title => ({
+    title,
+    branch: 'fix/' + title,
+    prompt: 'Fix ' + title,
+  }));
+
+  const input = {action: 'plan', items};
+  let skip = true;
+  let decision: 'allow' | 'deny' = 'allow';
+  const cards: string[] = [];
+  const signal = new AbortController().signal;
+  const flow = new ApprovalFlow({
+    opts: {
+      policy: 'auto',
+      sandbox: {} as RunContext['sandbox'],
+      permissions: {
+        rules: () => [{decision, match: {kind: 'app', domain: 'thread'}}],
+        remember: () => {},
+      },
+      askApproval: async gate => {
+        cards.push(gate.action.kind);
+
+        if (gate.action.kind === 'app') {
+          assert.equal(gate.noRemember, true);
+
+          return {approved: false};
+        }
+
+        assert.equal(gate.action.kind, 'question');
+        const q = gate.action.questions[0]!;
+        assert.equal(q.multiple, true);
+        assert.equal(q.threadPlan, true);
+        assert.equal(q.options?.[1]?.description, 'fix/B: Fix B');
+
+        return {
+          approved: true,
+          action: gate.revise!({
+            ...gate.action,
+            ...(skip
+              ? {skipped: true}
+              : {answers: [{choices: ['2. B', '3. C']}]}),
+          }),
+        };
+      },
+    },
+    emit: () => {},
+    signal: () => signal,
+  });
+
+  const authorizeTool: NonNullable<RunContext['authorizeTool']> = (
+    def,
+    input,
+    toolName,
+  ) =>
+    flow.authorize(def, input, {
+      sessionId: 'session',
+      callId: 'call',
+      input,
+      toolName,
+      signal,
+    });
+
+  const run = {signal, authorizeTool} as RunContext;
+
+  // Even a saved app:thread allow cannot stand in for either project-specific permission.
+  for (const call of [
+    {...start, branch: 'fix'},
+    {action: 'message', thread: 'child', message: 'Status?'},
+  ]) {
+    assert.ok('refused' in (await authorizeTool(tool, call, 'werk_threads')));
+  }
+
+  assert.deepEqual(cards, ['app', 'app']);
+
+  assert.equal(
+    tool.spec.parse({...input, items: [...items, ...items]}).ok,
+    false,
+  );
+
+  assert.equal((await threadAppTool(threadHost).run(input, run)).ok, false);
+  assert.equal((await tool.run(input, run)).ok, true);
+  assert.deepEqual(started, []);
+  skip = false;
+  assert.equal((await tool.run(input, run)).ok, true);
+  assert.deepEqual(started, ['B', 'C']);
+  assert.deepEqual(cards, ['app', 'app', 'question', 'question']);
+  decision = 'deny';
+  assert.equal((await tool.run(input, run)).ok, false);
+  assert.deepEqual(started, ['B', 'C']);
+  assert.deepEqual(cards, ['app', 'app', 'question', 'question', 'question']);
 });

@@ -14,11 +14,12 @@ import {PassThrough, Writable} from 'node:stream';
 import {after, before, test} from 'node:test';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-import type {HostClient} from '@n8n-loop/host';
+import type {HostClient} from '@n8n-werk/host';
 
 import {parseCliArgs} from '../src/args.ts';
 import {chat} from '../src/commands/chat.ts';
 import {connectHost, type HostConnection} from '../src/host/connect.ts';
+import {modelForRun} from '../src/host/run-model.ts';
 import {main} from '../src/main.ts';
 
 // Hosts booted here must not read the user's home: MCP servers, themes, the Personal folder.
@@ -26,10 +27,10 @@ const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-cli-home-')));
 process.env.HOME = home;
 process.env.N8N_LOOP_HOME = join(home, '.n8n-loop');
 
-/** The scripted OpenAI-compatible model the app's verify-loop skill uses. */
+/** The scripted OpenAI-compatible model the app's verify-werk skill uses. */
 const FAKE_SERVER = fileURLToPath(
   new URL(
-    '../../../.agents/skills/verify-loop/fake-model/server.mjs',
+    '../../../.agents/skills/verify-werk/fake-model/server.mjs',
     import.meta.url,
   ),
 );
@@ -138,10 +139,13 @@ async function loop(
 
 before(async () => {
   const {createFakeModel} = (await import(FAKE_SERVER)) as {
-    createFakeModel: () => Server;
+    createFakeModel: (opts?: {models?: string[]}) => Server;
   };
 
-  fake = createFakeModel();
+  fake = createFakeModel({
+    models: ['vertex/claude-opus-5-5', 'vertex/unlisted-route'],
+  });
+
   await new Promise<void>(resolve => fake.listen(0, '127.0.0.1', resolve));
   const address = fake.address();
   assert.ok(address && typeof address !== 'string');
@@ -180,7 +184,15 @@ test('loop -p answers cards by --policy: refused unless yolo', async () => {
   const writeTurns = (file: string) => [
     {
       expect: `write ${file}`,
-      tools: [{name: 'write_file', args: {path: file, content: 'hi\n'}}],
+      tools: [
+        {
+          name: 'run_script',
+          args: {
+            title: `write ${file}`,
+            code: `await fs.write(${JSON.stringify(file)}, 'hi\\n');`,
+          },
+        },
+      ],
     },
     {say: 'Done.'},
   ];
@@ -440,6 +452,28 @@ test('invalid run flags return a single JSON result before starting a thread', a
   });
 });
 
+test('a failed --enable-model registration stops before the first model call', async () => {
+  const before = await fakeRequests();
+  const {code, stdout} = await loop([
+    '-p',
+    'delegate',
+    '--ephemeral',
+    '--model',
+    'custom/fake-main',
+    '--enable-model',
+    'unknown-provider/unavailable',
+    '--output',
+    'json',
+  ]);
+
+  assert.equal(code, 2);
+  const result = JSON.parse(stdout);
+  assert.equal(result.status, 'invalid-config');
+  assert.equal(result.sessionId, null);
+  assert.match(result.error, /--enable-model unknown-provider\/unavailable/);
+  assert.equal((await fakeRequests()).length, before.length);
+});
+
 test('run-only flags without a prompt on a TTY return JSON invalid-config', async () => {
   const stdout = capture();
   const stderr = capture();
@@ -460,6 +494,180 @@ test('run-only flags without a prompt on a TTY return JSON invalid-config', asyn
   });
 });
 
+/** Exercise the CLI's own ephemeral host, not the shared host with a configured subagent model. */
+async function ephemeral(prompt: string, usage: string, ...args: string[]) {
+  const stdout = capture();
+  const stderr = capture();
+  const code = await main(
+    [
+      '-p',
+      prompt,
+      '--ephemeral',
+      '--model',
+      'custom/fake-compaction',
+      '--base-url',
+      fakeUrl,
+      '--output',
+      'json',
+      '--usage-file',
+      usage,
+      ...args,
+    ],
+    {
+      stdin: new PassThrough(),
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+      env,
+      cwd: work,
+    },
+  );
+
+  assert.equal(code, 0, stderr.text || stdout.text);
+  const rows = readFileSync(usage, 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+
+  return {result: JSON.parse(stdout.text), rows};
+}
+
+test('werk reuses a saved loop --base-url connection and its model', async () => {
+  const host = await connectHost({ephemeral: true, env, loadCatalog: false});
+
+  try {
+    const saved = await host.client.invoke('addCredential', {
+      name: `loop --base-url ${fakeUrl}`,
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: fakeUrl,
+      apiKey: 'test',
+    });
+
+    const options = {model: 'custom/fake-main', baseUrl: fakeUrl, env};
+    const id = await modelForRun(host.client, options);
+    assert.equal(await modelForRun(host.client, options), id);
+    const settings = await host.client.invoke('getSettings');
+    assert.equal(settings.credentials.length, 1);
+    assert.equal(settings.credentials[0]?.id, saved.credentials[0]?.id);
+    assert.equal(settings.credentials[0]?.name, `loop --base-url ${fakeUrl}`);
+    assert.equal(settings.models.length, 1);
+    assert.equal(settings.models[0]?.credentialId, saved.credentials[0]?.id);
+  } finally {
+    await host.close();
+  }
+});
+
+test('ephemeral Bifrost models share one connection without changing the parent or child default', async () => {
+  const opus = 'bifrost/anthropic/claude-opus-5-5';
+  const astra = 'bifrost/openai/gpt-6.3-astra';
+
+  for (const [parent, extra] of [
+    [opus, astra],
+    [astra, opus],
+  ] as const) {
+    const host = await connectHost({ephemeral: true, env, loadCatalog: false});
+
+    try {
+      const model = await modelForRun(host.client, {
+        model: parent,
+        enableModels: [extra, parent, extra],
+        baseUrl: fakeUrl,
+        env,
+      });
+
+      const settings = await host.client.invoke('getSettings');
+      assert.equal(model, parent);
+      assert.equal(settings.subagentModelId, null);
+      assert.equal(settings.credentials.length, 1);
+      assert.deepEqual(
+        settings.models.map(m => [m.id, m.credentialId]),
+        [
+          [parent, settings.credentials[0]?.id],
+          [extra, settings.credentials[0]?.id],
+        ],
+      );
+    } finally {
+      await host.close();
+    }
+  }
+});
+
+test('spawn_agent can pick an extra model on the first turn and return to the parent', async () => {
+  await script([
+    {
+      tools: [
+        {
+          name: 'spawn_agent',
+          args: {
+            description: 'Check files',
+            task: 'List files.',
+            model: 'custom/route/child',
+          },
+        },
+      ],
+    },
+    {say: 'Checked.'},
+    {say: 'Done.'},
+  ]);
+
+  const {rows} = await ephemeral(
+    'delegate',
+    join(dataDir, 'enabled-models.jsonl'),
+    '--enable-model',
+    'custom/route/child',
+    '--enable-model',
+    'custom/another',
+    '--policy',
+    'read-only',
+  );
+
+  assert.deepEqual(
+    rows.map(r => [r.feature, r.apiModel]),
+    [
+      ['agent', 'fake-compaction'],
+      ['subagent', 'route/child'],
+      ['agent', 'fake-compaction'],
+    ],
+  );
+});
+
+test('a default ephemeral read-only child compacts in its own 200k window', async () => {
+  await script([
+    {
+      tools: [
+        {
+          name: 'spawn_agent',
+          args: {description: 'List files', task: 'Check the folder.'},
+        },
+      ],
+    },
+    {
+      tools: [{name: 'list_files', args: {}}],
+      usage: {input: 165_000, output: 100},
+    },
+    {say: '<observations>Private child summary.</observations>'},
+    {expect: 'Private child summary.', say: 'Folder checked.'},
+    {expect: 'Folder checked.', say: 'Done.'},
+  ]);
+
+  const {result, rows} = await ephemeral(
+    'delegate',
+    join(dataDir, 'child-compacted.jsonl'),
+    '--policy',
+    'read-only',
+  );
+
+  assert.equal(result.text, 'Done.');
+  assert.doesNotMatch(JSON.stringify(result), /Private child summary/);
+  assert.deepEqual(
+    rows.map(r => r.feature),
+    ['agent', 'subagent', 'memory.observer', 'subagent', 'agent'],
+  );
+
+  assert.ok(rows[1].agentId);
+  assert.equal(rows[2].agentId, rows[1].agentId);
+});
+
 test('ephemeral runs compact mid-turn and record observer usage and session export', async () => {
   const sessionFile = join(dataDir, 'ephemeral-compacted.loopthread');
   const usageFile = join(dataDir, 'ephemeral-compacted.jsonl');
@@ -475,39 +683,17 @@ test('ephemeral runs compact mid-turn and record observer usage and session expo
     {say: 'Compacted answer.', usage: {input: 8_000, output: 60}},
   ]);
 
-  const stdout = capture();
-  const stderr = capture();
-  const code = await main(
-    [
-      '-p',
-      'list files',
-      '--ephemeral',
-      '--model',
-      'custom/fake-compaction',
-      '--base-url',
-      fakeUrl,
-      '--context-limit',
-      '50000',
-      '--policy',
-      'yolo',
-      '--output',
-      'json',
-      '--export-session',
-      sessionFile,
-      '--usage-file',
-      usageFile,
-    ],
-    {
-      stdin: new PassThrough(),
-      stdout: stdout.stream,
-      stderr: stderr.stream,
-      env,
-      cwd: work,
-    },
+  const {result, rows} = await ephemeral(
+    'list files',
+    usageFile,
+    '--context-limit',
+    '50000',
+    '--policy',
+    'yolo',
+    '--export-session',
+    sessionFile,
   );
 
-  assert.equal(code, 0, stderr.text || stdout.text);
-  const result = JSON.parse(stdout.text);
   assert.equal(result.status, 'completed');
   assert.equal(result.text, 'Compacted answer.');
   assert.deepEqual(result.artifacts, {session: sessionFile, usage: usageFile});
@@ -518,13 +704,8 @@ test('ephemeral runs compact mid-turn and record observer usage and session expo
     ),
   );
 
-  const rows = readFileSync(usageFile, 'utf8')
-    .trim()
-    .split('\n')
-    .map(line => JSON.parse(line));
-
   assert.deepEqual(
-    rows.map((r: {feature: string}) => r.feature),
+    rows.map(r => r.feature),
     ['agent', 'memory.observer', 'agent'],
   );
 
@@ -745,7 +926,7 @@ test('local one-shot uses bundled Bifrost rates, keeps cached prices and looks u
   assert.equal(attempts, 1);
 });
 
-test('loop -p on a fresh --data-dir runs --model <provider>/<model> at --base-url, as Terminal-Bench calls it', async () => {
+test('werk -p on a fresh --data-dir runs --model <provider>/<model> at --base-url, as Terminal-Bench calls it', async () => {
   const fresh = realpathSync(mkdtempSync(join(tmpdir(), 'loop-cli-tb-')));
   // Sessions the old harness left: pointed to once.
   mkdirSync(join(home, '.n8n-loop', 'cli', 'sessions'), {recursive: true});
@@ -819,6 +1000,11 @@ test('loop -p on a fresh --data-dir runs --model <provider>/<model> at --base-ur
   try {
     const settings = await again.client.invoke('getSettings');
     assert.equal(settings.credentials.length, 1);
+    assert.equal(
+      settings.credentials[0]?.name,
+      `werk --base-url ${fakeUrl}/v1`,
+    );
+
     assert.deepEqual(
       settings.models.map(m => m.modelId),
       ['fake-main'],

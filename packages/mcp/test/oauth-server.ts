@@ -20,6 +20,9 @@ function gate(): Gate {
 export interface OAuthTestServerOptions {
   /** Advertise client metadata documents instead of dynamic registration. */
   cimdOnly?: boolean;
+  resourcePath?: string;
+  /** Require the issuer in the authorization response (RFC 9207). */
+  issuerParameter?: boolean;
   /** Rotate refresh tokens on each refresh and revoke the whole family on reuse. */
   rotateRefreshTokens?: boolean;
   /** Keep the same refresh token across refreshes while still rotating access tokens. */
@@ -103,13 +106,14 @@ export async function startOAuthServer(
 
       if (pathname.startsWith('/.well-known/oauth-protected-resource'))
         return json(res, 200, {
-          resource: `${base}/mcp`,
+          resource: state.url,
           authorization_servers: [base],
         });
 
       if (pathname.startsWith('/.well-known/oauth-authorization-server'))
         return json(res, 200, {
           issuer: base,
+          authorization_response_iss_parameter_supported: opts.issuerParameter,
           authorization_endpoint: `${base}/authorize`,
           token_endpoint: `${base}/token`,
           ...(opts.cimdOnly
@@ -203,7 +207,7 @@ export async function startOAuthServer(
         });
       }
 
-      if (pathname === '/mcp') {
+      if (pathname === (opts.resourcePath ?? '/mcp')) {
         if (
           !activeAccessToken ||
           req.headers.authorization !== `Bearer ${activeAccessToken}`
@@ -248,7 +252,7 @@ export async function startOAuthServer(
 
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
-  state.url = `${base}/mcp`;
+  state.url = base + (opts.resourcePath ?? '/mcp');
 
   return state;
 }

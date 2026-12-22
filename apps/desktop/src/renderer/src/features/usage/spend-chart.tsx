@@ -7,8 +7,10 @@ import {
   useState,
 } from 'react';
 
+import {SubscriptionCostHint} from '@/components/cost-tag';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {usd, usdCents} from '@/lib/cost';
+import {subscriptionCostNote, usd, usdCents} from '@/lib/cost';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 import {
@@ -268,12 +270,18 @@ export function SpendChart({
       ? selectedBucket[metric]
       : null;
 
+  const selectedPlanNote = selectedBucket
+    ? subscriptionCostNote(selectedBucket.cost, selectedBucket.planCost)
+    : null;
+
   return (
     <div data-usage-chart className="flex min-w-0 flex-col gap-2.5">
       {onMetricChange && (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <div
             role="tablist"
+            tabIndex={-1}
+            onKeyDown={moveTabFocus}
             aria-label="Chart metric"
             data-usage-metric-group
             className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline-soft bg-surface-card p-0.5"
@@ -286,6 +294,7 @@ export function SpendChart({
                   key={opt.value}
                   type="button"
                   role="tab"
+                  tabIndex={active ? 0 : -1}
                   aria-selected={active}
                   data-usage-metric-pill={active ? 'active' : undefined}
                   onClick={() => onMetricChange(opt.value)}
@@ -430,6 +439,11 @@ export function SpendChart({
                         {t.calls > 0 &&
                           ` · ${t.calls} ${t.calls === 1 ? 'call' : 'calls'}`}
                       </span>
+                      {t.planCost > 0 && (
+                        <span className="opacity-75">
+                          · Included in subscription
+                        </span>
+                      )}
                     </>
                   )}
                 </TooltipContent>
@@ -475,14 +489,17 @@ export function SpendChart({
                 </>
               ) : (
                 <>
-                  <span className="font-semibold text-ink tabular-nums">—</span>
+                  <span className="font-semibold text-ink tabular-nums">-</span>
                   <span className="text-muted-ink">No active {unitWord}s</span>
                 </>
               )
             ) : (
               <>
-                <span className="font-semibold text-ink tabular-nums">
-                  {formatChartMoney(selectedBucket.cost)}
+                <span className="inline-flex items-center gap-1 font-semibold text-ink tabular-nums">
+                  <span>{formatChartMoney(selectedBucket.cost)}</span>
+                  {selectedPlanNote && (
+                    <SubscriptionCostHint size={12} note={selectedPlanNote} />
+                  )}
                 </span>
                 <span className="text-muted-ink tabular-nums">
                   {selectedBucket.tokens > 0

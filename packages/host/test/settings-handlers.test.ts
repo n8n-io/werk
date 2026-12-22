@@ -4,15 +4,16 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, mock, test} from 'node:test';
 
-import {listProviders, snapshotCatalog} from '@n8n-loop/core';
+import {listProviders, snapshotCatalog} from '@n8n-werk/core';
 
 import type {AppContext} from '../src/app-context.ts';
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'rokura-key-test-'));
-const env = testEnv(dir);
+const dirs: string[] = [];
 
-after(() => rmSync(dir, {recursive: true, force: true}));
+after(() => {
+  for (const d of dirs) rmSync(d, {recursive: true, force: true});
+});
 
 const catalog = snapshotCatalog();
 
@@ -21,7 +22,9 @@ async function setup(credential = true, custom = false) {
   const {settingsHandlers} =
     await import('../src/handlers/settings-handlers.ts');
 
-  rmSync(join(dir, 'settings.json'), {force: true});
+  const dir = mkdtempSync(join(tmpdir(), 'loop-key-test-'));
+  dirs.push(dir);
+  const env = testEnv(dir);
   const settings = await SettingsStore.open(env);
   const credentialId = credential
     ? settings.addCredential(
@@ -64,6 +67,7 @@ async function setup(credential = true, custom = false) {
   const invalidateAll = mock.fn();
   const broadcastSettings = mock.fn();
   const broadcastSession = mock.fn();
+  const track = mock.fn();
   // Any attempt to start a turn, emit a transcript event or touch history fails: the probe needs none of these.
   const ctx = {
     settings,
@@ -71,15 +75,18 @@ async function setup(credential = true, custom = false) {
     threads: {invalidateAll},
     broadcastSettings,
     broadcastSession,
+    telemetry: {track},
   } as unknown as AppContext;
 
   return {
+    dir,
     settings,
     modelId: modelId!,
     credentialId,
     invalidateAll,
     broadcastSettings,
     broadcastSession,
+    track,
     handler: settingsHandlers(ctx),
   };
 }
@@ -147,7 +154,7 @@ test('Retry tests the candidate on the saved endpoint, then saves without reload
 
 test('a failed Retry leaves the saved credential and transcript untouched', async t => {
   const state = await setup();
-  const before = readFileSync(join(dir, 'settings.json'), 'utf8');
+  const before = readFileSync(join(state.dir, 'settings.json'), 'utf8');
   const fetch = t.mock.method(globalThis, 'fetch', async () =>
     Response.json(
       {
@@ -167,7 +174,7 @@ test('a failed Retry leaves the saved credential and transcript untouched', asyn
   );
 
   assert.equal(fetch.mock.callCount(), 1);
-  assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
+  assert.equal(readFileSync(join(state.dir, 'settings.json'), 'utf8'), before);
   assert.equal(state.invalidateAll.mock.callCount(), 0);
   assert.equal(state.broadcastSettings.mock.callCount(), 0);
   assert.equal(state.broadcastSession.mock.callCount(), 0);
@@ -188,6 +195,26 @@ test('an uncredentialed model gets a credential only after a successful test', a
     state.settings.connection(state.modelId)!.keys.model,
     'replacement-key',
   );
+
+  assert.deepEqual(state.track.mock.calls[0]?.arguments, [
+    'provider_connected',
+    {provider: 'anthropic', billing: 'api', source: 'user'},
+  ]);
+});
+
+test('addCredential tracks provider_connected with billing api', async () => {
+  const state = await setup(false);
+  state.handler.addCredential({
+    name: 'Anthropic key',
+    providerId: 'anthropic',
+    adapter: 'anthropic',
+    apiKey: 'sk-ant-test',
+  });
+
+  assert.deepEqual(state.track.mock.calls[0]?.arguments, [
+    'provider_connected',
+    {provider: 'anthropic', billing: 'api', source: 'user'},
+  ]);
 });
 
 test('custom models keep their own credential and endpoint', async t => {
@@ -258,8 +285,9 @@ test('getCatalog exposes each provider adapter', async () => {
   const {settingsHandlers} =
     await import('../src/handlers/settings-handlers.ts');
 
-  rmSync(join(dir, 'settings.json'), {force: true});
-  const settings = await SettingsStore.open(env);
+  const dir = mkdtempSync(join(tmpdir(), 'loop-key-test-'));
+  dirs.push(dir);
+  const settings = await SettingsStore.open(testEnv(dir));
   const ctx = {
     settings,
     catalog,
@@ -272,3 +300,190 @@ test('getCatalog exposes each provider adapter', async () => {
   assert.equal(anthropic?.adapter, 'anthropic');
   assert.equal(openai?.adapter, 'openai');
 });
+
+test('updateSettings tracks voice_mode_toggled (enable/disable) and voice_model_changed', async () => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-voice-telemetry-test-'));
+  dirs.push(dir);
+  const settings = await SettingsStore.open(testEnv(dir));
+  const tracked: Array<{event: string; props: Record<string, unknown>}> = [];
+  const ctx = {
+    settings,
+    catalog,
+    threads: {invalidateAll: mock.fn()},
+    cloudChanged: () => false,
+    broadcastSession: mock.fn(),
+    broadcastWorkspace: mock.fn(),
+    broadcastSettings: mock.fn(),
+    telemetry: {
+      track: (event: string, props: Record<string, unknown>) => {
+        tracked.push({event, props});
+      },
+      setSuperProperties: mock.fn(),
+    },
+  } as unknown as AppContext;
+
+  const handler = settingsHandlers(ctx);
+
+  // Enable voiceControl with default model
+  handler.updateSettings({featureFlags: {voiceControl: true}});
+  assert.deepEqual(tracked.find(e => e.event === 'voice_mode_toggled')?.props, {
+    enabled: true,
+    provider: 'openai',
+    model: 'gpt-realtime-2.1',
+    is_default_model: true,
+    input_mode: 'live',
+    spoken_replies: false,
+  });
+
+  // Switch voice model
+  tracked.length = 0;
+  handler.updateSettings({voiceModelId: 'google/gemini-live-1'});
+  assert.deepEqual(tracked, [
+    {
+      event: 'voice_model_changed',
+      props: {
+        provider: 'google',
+        model: 'gemini-live-1',
+        previous_provider: 'openai',
+        previous_model: 'gpt-realtime-2.1',
+      },
+    },
+  ]);
+
+  // Disable voiceControl after changing model
+  tracked.length = 0;
+  handler.updateSettings({featureFlags: {voiceControl: false}});
+  assert.deepEqual(tracked.find(e => e.event === 'voice_mode_toggled')?.props, {
+    enabled: false,
+    provider: 'google',
+    model: 'gemini-live-1',
+    is_default_model: false,
+    input_mode: 'live',
+    spoken_replies: false,
+  });
+
+  await settings.flush();
+});
+
+test('addCredential skips the background live inference probe in ephemeral hosts', async () => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-ephemeral-cred-'));
+  dirs.push(dir);
+  const env = {...testEnv(dir), ephemeral: true};
+  const settings = await SettingsStore.open(env);
+  const fetchMock = mock.method(globalThis, 'fetch', () => {
+    throw new Error('Unexpected network probe during ephemeral addCredential');
+  });
+
+  try {
+    const ctx = {
+      settings,
+      catalog,
+      env,
+      threads: {invalidateAll: mock.fn()},
+      broadcastSettings: mock.fn(),
+      broadcastSession: mock.fn(),
+      telemetry: {track: mock.fn()},
+    } as unknown as AppContext;
+
+    const handler = settingsHandlers(ctx);
+    const view = await handler.addCredential({
+      name: 'werk --base-url http://127.0.0.1:9999/v1',
+      providerId: 'openai',
+      baseURL: 'http://127.0.0.1:9999/v1',
+      apiKey: 'none',
+    });
+
+    const added = view.credentials.find(
+      c => c.name === 'werk --base-url http://127.0.0.1:9999/v1',
+    );
+
+    assert.ok(added);
+    assert.equal(added.status, 'untested');
+    assert.equal(fetchMock.mock.callCount(), 0);
+  } finally {
+    fetchMock.mock.restore();
+    await settings.flush();
+  }
+});
+
+for (const renewal of ['expired', 'rejected'] as const)
+  test(`discovery saves a ChatGPT subscription's new models when its ${renewal} token is renewed`, async t => {
+    const {SettingsStore} = await import('../src/stores/settings-store.ts');
+    const {settingsHandlers} =
+      await import('../src/handlers/settings-handlers.ts');
+
+    const dir = mkdtempSync(join(tmpdir(), 'loop-chatgpt-discovery-'));
+    dirs.push(dir);
+    const settings = await SettingsStore.open(testEnv(dir));
+    settings.setCatalog(catalog);
+    const offered = catalog.openai!.models.slice(0, 2).map(m => m.id);
+
+    const id = settings.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'a@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'old-access',
+        refresh: 'old-refresh',
+        expires: Date.now() + (renewal === 'expired' ? -1000 : 3_600_000),
+        accountId: 'acc',
+        clientId: 'client',
+        idToken: 'old-id',
+        email: 'a@example.com',
+      }),
+    });
+
+    let renewals = 0;
+    t.mock.method(
+      globalThis,
+      'fetch',
+      async (...[input, init]: Parameters<typeof globalThis.fetch>) => {
+        const request = new Request(input, init);
+
+        if (request.url.endsWith('/oauth/token')) {
+          renewals++;
+
+          return Response.json({
+            access_token: 'new-access',
+            refresh_token: 'new-refresh',
+            id_token: 'new-id',
+            expires_in: 3600,
+            token_type: 'Bearer',
+          });
+        }
+
+        assert.equal(request.url, 'https://api.openai.com/v1/models');
+        if (request.headers.get('authorization') !== 'Bearer new-access')
+          return new Response('expired', {status: 401});
+
+        return Response.json({data: offered.map(model => ({id: model}))});
+      },
+    );
+
+    const ctx = {
+      settings,
+      catalog,
+      env: testEnv(dir),
+      refreshCatalog: async () => catalog,
+      broadcastSettings: mock.fn(),
+      broadcastSession: mock.fn(),
+    } as unknown as AppContext;
+
+    await settingsHandlers(ctx).discoverCredentialModels(id);
+    assert.equal(renewals, 1);
+    assert.deepEqual(
+      [...(settings.subscriptionModelIds(id) ?? [])].sort(),
+      [...offered].sort(),
+    );
+
+    await settings.flush();
+  });

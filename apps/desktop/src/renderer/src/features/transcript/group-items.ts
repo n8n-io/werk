@@ -1,15 +1,15 @@
-import type {RecalledEntry, StepUsage} from '@n8n-loop/protocol';
+import type {RecalledEntry, StepUsage} from '@n8n-werk/protocol';
 import {
   APP_TOOLS,
   FIND_TOOLS,
   LOAD_SKILL,
   parseMcpToolName,
   SPAWN_AGENT,
-} from '@n8n-loop/protocol';
-import {ARTIFACT_TOOLS} from '@n8n-loop/protocol/host-api/artifacts';
-import {SHOW_CANVAS, SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
-import {SHOW_PREVIEW} from '@n8n-loop/protocol/host-api/preview';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
+} from '@n8n-werk/protocol';
+import {ARTIFACT_TOOLS} from '@n8n-werk/protocol/host-api/artifacts';
+import {SHOW_CANVAS, SHOW_PAGE} from '@n8n-werk/protocol/host-api/canvas';
+import {SHOW_PREVIEW} from '@n8n-werk/protocol/host-api/preview';
+import {SHOW_VIEW} from '@n8n-werk/protocol/host-api/view-tool';
 
 import {JOB_TOOLS, jobOfCall} from './job-refs';
 import type {Item} from './transcript-reducer';
@@ -52,7 +52,7 @@ export type Grouped =
       answered?: true;
       reply?: true;
     }
-  /** A change to Rokura the agent proposed, with the tool call applying it. */
+  /** A change to n8n Werk the agent proposed, with the tool call applying it. */
   | {kind: 'proposal'; id: string; approval: ApprovalItem; call?: ToolItem}
   /** Questions the agent asked, standing in for the `ask_user` call; they stay in place once answered. */
   | {kind: 'question'; id: string; approval: ApprovalItem}
@@ -108,6 +108,7 @@ export const startsTurn = (i: Item) => i.kind === 'user' && !i.steered;
 
 export interface GroupCache {
   group: typeof groupItems;
+  finishedBefore: number;
   prefix: Item[];
   grouped: Grouped[];
   finished: number;
@@ -118,6 +119,14 @@ const byTranscript = new WeakMap<
   {prefix: GroupCache; rows: Grouped[]}
 >();
 
+/** Maps a cached `groupItemsCached` output to its unchanged prefix array so downstream passes can reuse prefix work. */
+const groupedPrefix = new WeakMap<Grouped[], Grouped[]>();
+
+/** The stable grouped prefix reused to build `rows`, if `rows` came from `groupItemsCached`. */
+export function groupedPrefixOf(rows: Grouped[]): Grouped[] | undefined {
+  return groupedPrefix.get(rows);
+}
+
 /**
  * Groups `items` like groupItems, but reuses the groups of every turn before the last one when those items haven't
  * changed. A streamed reply changes only the last turn, so each frame regroups that turn instead of the whole thread,
@@ -127,10 +136,14 @@ export function groupItemsCached(
   items: Item[],
   cache: {current: GroupCache | null},
   group: (items: Item[], finishedBefore?: number) => Grouped[] = groupItems,
+  finishedBefore = 0,
 ): Grouped[] {
   const hit = byTranscript.get(items);
 
-  if (hit?.prefix.group === group) {
+  if (
+    hit?.prefix.group === group &&
+    hit.prefix.finishedBefore === finishedBefore
+  ) {
     cache.current = hit.prefix;
 
     return hit.rows;
@@ -141,11 +154,15 @@ export function groupItemsCached(
   if (start <= 0) {
     cache.current = null;
 
-    return group(items);
+    return group(items, finishedBefore);
   }
 
   const prev = cache.current;
-  let reuse = prev?.group === group && prev.prefix.length === start;
+  let reuse =
+    prev?.group === group &&
+    prev.finishedBefore === finishedBefore &&
+    prev.prefix.length === start;
+
   for (let i = 0; reuse && i < start; i++)
     if (prev!.prefix[i] !== items[i]) reuse = false;
 
@@ -153,12 +170,14 @@ export function groupItemsCached(
     const prefix = items.slice(0, start);
     cache.current = {
       group,
+      finishedBefore,
       prefix,
       // Turns after each prefix turn are counted from the whole thread: the prefix is followed by one more.
-      grouped: group(prefix).map(g =>
+      grouped: group(prefix, finishedBefore).map(g =>
         g.kind === 'worked' ? {...g, turnsAfter: g.turnsAfter + 1} : g,
       ),
-      finished: prefix.filter(i => i.kind === 'turn-end').length,
+      finished:
+        finishedBefore + prefix.filter(i => i.kind === 'turn-end').length,
     };
   }
 
@@ -166,6 +185,7 @@ export function groupItemsCached(
 
   const rows = [...c.grouped, ...group(items.slice(start), c.finished)];
   byTranscript.set(items, {prefix: c, rows});
+  groupedPrefix.set(rows, c.grouped);
 
   return rows;
 }
@@ -482,9 +502,9 @@ export function progressLabel(tool: string, input?: unknown): string {
 }
 
 /**
- * How reads by the tools that manage Rokura are summed up; their changes show as cards instead. Lookups in the tool
+ * How reads by the tools that manage n8n Werk are summed up; their changes show as cards instead. Lookups in the tool
  * catalog read the same way. (Calls through the catalog arrive named after the tool they ran: an MCP server's shows
- * with its logo, Rokura's own as that tool.)
+ * with its logo, n8n Werk's own as that tool.)
  */
 export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.mcp]: 'checked MCP servers',
@@ -492,7 +512,12 @@ export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.worktree]: 'checked worktrees',
   [APP_TOOLS.project]: 'checked workspaces',
   [APP_TOOLS.thread]: 'checked threads',
-  // Their names before the rename, so older threads still read the same.
+  // Their names before the renames, so older threads still read the same.
+  loop_mcp: 'checked MCP servers',
+  loop_settings: 'checked settings',
+  loop_worktree: 'checked worktrees',
+  loop_workspace: 'checked workspaces',
+  loop_threads: 'checked threads',
   rokura_mcp: 'checked MCP servers',
   rokura_settings: 'checked settings',
   loop_project: 'checked workspaces',

@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import {Id} from './inputs.ts';
+import {WorkflowStatusType} from './workflow-status.ts';
 
 export const TodoSourceId = z.enum([
   'local',
@@ -19,14 +20,8 @@ export type TodoArchetype = z.infer<typeof TodoArchetype>;
 export const TodoCompletionMode = z.enum(['checkbox', 'workflow', 'dismiss']);
 export type TodoCompletionMode = z.infer<typeof TodoCompletionMode>;
 
-export const TodoStatusType = z.enum([
-  'backlog',
-  'unstarted',
-  'started',
-  'completed',
-  'canceled',
-]);
-export type TodoStatusType = z.infer<typeof TodoStatusType>;
+export const TodoStatusType = WorkflowStatusType;
+export type TodoStatusType = WorkflowStatusType;
 
 export interface TodoStatusOption {
   id: string;
@@ -89,6 +84,10 @@ export interface TodoItem {
   /** 'today' | 'tomorrow' | YYYY-MM-DD | null */
   plannedFor: string | null;
   remoteDue?: string | null;
+  assignee?: string | null;
+  priority?: string | null;
+  team?: string | null;
+  labels?: string[];
   projectId?: string | null;
   checklist: TodoChecklistItem[];
   linkedThreadId?: string | null;

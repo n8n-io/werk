@@ -1,4 +1,4 @@
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {PencilIcon} from 'lucide-react';
 import {useState} from 'react';
 import {createPortal} from 'react-dom';

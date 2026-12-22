@@ -129,7 +129,7 @@ test(
   },
 );
 
-test('rank by launch env first, then customized recency — never hardcoding Ghostty first', async t => {
+test('rank by launch env first, then customized recency, never hardcoding Ghostty first', async t => {
   const {write, read, catalog} = fixture(t);
   assert.equal(await read(), null);
 

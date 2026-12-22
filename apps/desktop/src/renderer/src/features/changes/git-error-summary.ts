@@ -131,3 +131,21 @@ export function fixGitErrorPrompt(error: GitError): string {
 
   return `${title}. Please fix the underlying issue so this git ${error.action} succeeds:\n\n\`\`\`\n${error.message.trim()}\n\`\`\``;
 }
+
+const FIX_PROMPT_RE =
+  /^([^\n]+)\. Please fix the underlying issue so this git (commit|push|pull|agent|discard|stage) succeeds:\n\n```\n([\s\S]*)\n```$/;
+
+/**
+ * Parses a message produced by `fixGitErrorPrompt` back into its `GitError`
+ * so the transcript can render it as a structured card instead of raw Markdown.
+ */
+export function parseGitErrorFixPrompt(text: string): GitError | null {
+  const match = text.trim().match(FIX_PROMPT_RE);
+  if (!match) return null;
+
+  const action = match[2] as GitErrorAction;
+  const message = (match[3] ?? '').trim();
+  if (!message) return null;
+
+  return {action, message};
+}

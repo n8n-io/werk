@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {SkillInfo} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {errorMessage} from '../../../shared/errors.ts';
@@ -284,7 +284,7 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
   return actionTool({
     needs: NEEDS,
     description:
-      "Create, update or delete this project's learned skills, kept by n8n Loop rather than in the repository, and note lessons on any listed skill. Saved straight away; every change can be undone.",
+      "Create, update or delete this project's learned skills, kept by n8n Werk rather than in the repository, and note lessons on any listed skill. Saved straight away; every change can be undone.",
     schema: Input,
     async run(input) {
       try {

@@ -1,7 +1,6 @@
 import {setTimeout as wait} from 'node:timers/promises';
 
-import type {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {StreamableHTTPError} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type {Client} from '@modelcontextprotocol/client';
 
 import type {Connection} from './manager.ts';
 
@@ -14,13 +13,13 @@ const MAX_EXTRA_READS = 3;
 // parallel calls cannot each spend the last retry.
 const retries = new WeakMap<AbortSignal, number>();
 
-export class TemporaryToolError extends StreamableHTTPError {
+export class TemporaryToolError extends Error {
   constructor(
-    status: number,
+    readonly status: number,
     message: string,
     readonly retryAfter: string | null,
   ) {
-    super(status, `Error POSTing to endpoint: ${message}`);
+    super(`Error POSTing to endpoint: ${message}`);
   }
 }
 
@@ -54,7 +53,7 @@ function delayFor(
   backoff: number,
 ): number | undefined {
   const value = error.retryAfter;
-  if (value === null) return error.code === 429 ? undefined : backoff;
+  if (value === null) return error.status === 429 ? undefined : backoff;
   // Accept whole seconds or a UTC HTTP date. Never shorten a long delay.
   let delay: number;
   if (/^\d+$/.test(value)) delay = Number(value) * 1000;

@@ -25,12 +25,12 @@ export interface TelemetrySuperProperties {
   feature_flags?: Record<string, boolean>;
   /** Renderer only: the sidebar view in front, Recent (Home), a project's threads, or Bots. */
   sidebar_view?: 'recent' | 'project' | 'bots';
-}
-
-export interface TelemetryUserTraits {
-  email?: string;
-  name?: string;
-  provider?: string;
+  /**
+   * Desktop only: the persistent install id (`host_<uuid>`). Sent on every event because
+   * `identify()` moves the distinct id to the cloud account, and this is what keeps a signed-in
+   * machine's events tied to its install.
+   */
+  install_id?: string;
 }
 
 export interface TelemetryErrorContext {
@@ -63,8 +63,25 @@ export interface TelemetryEventMap {
     project_count?: number;
     startup_ms?: number;
   };
+  onboarding_started: {
+    initial_step: string;
+    step_count: number;
+  };
+  onboarding_step_viewed: {
+    step: string;
+    step_index: number;
+  };
   onboarding_step_completed: {
     step: string;
+    skipped?: boolean;
+    provider?: string;
+    auth_mode?: string;
+  };
+  onboarding_skipped: {
+    at_step: string;
+    step_index: number;
+    providers_configured_count: number;
+    mcp_servers_count: number;
   };
   onboarding_completed: {
     imported_from: string;
@@ -73,6 +90,8 @@ export interface TelemetryEventMap {
   };
   provider_connected: {
     provider: string;
+    /** Whether the credential is a subscription plan (Claude / ChatGPT) or an API key. */
+    billing: 'plan' | 'api';
     source: 'user' | 'onboarding' | 'import' | 'agent';
   };
   mcp_server_connected: {
@@ -121,7 +140,10 @@ export interface TelemetryEventMap {
     tool_call_count: number;
     input_tokens?: number;
     output_tokens?: number;
+    /** At API rates; for `billing: 'plan'` it's what the turn would have cost, not a charge. */
     cost_usd?: number;
+    /** Whether the turn ran on a subscription plan (Claude / ChatGPT) or an API key. */
+    billing: 'plan' | 'api';
     is_bot: boolean;
   };
   /** A message the user typed and sent from the composer (renderer). */
@@ -205,8 +227,39 @@ export interface TelemetryEventMap {
     source: 'user' | 'agent' | 'skill_pass';
   };
   memory_updated: {
-    action: 'remember' | 'update' | 'forget' | 'dream';
-    source: 'user' | 'agent' | 'dream' | 'observer';
+    action: 'remember' | 'update' | 'forget' | 'dream' | 'cleanup';
+    source: 'user' | 'agent' | 'dream' | 'observer' | 'watch';
+    scope_kind?: 'user' | 'project' | 'repo' | 'system' | 'team' | 'org';
+    auto_saved?: boolean;
+  };
+  memory_searched: {
+    action: 'search' | 'open' | 'sql';
+    scope_kind?: 'all' | 'user' | 'project' | 'system';
+    result_count: number;
+    thread_hit_count?: number;
+  };
+  memory_proposal_responded: {
+    decision: 'approve' | 'reject' | 'undo' | 'revert' | 'not_relevant';
+  };
+  memory_page_viewed: {
+    view: 'pending' | 'user' | 'project' | 'repo' | 'system' | 'team' | 'org';
+  };
+  /** Periodic/startup metadata-only count of memory entries and creators (no entry text, topics, or names). */
+  memory_snapshot: {
+    active_count: number;
+    stale_count: number;
+    pending_proposals: number;
+    by_scope_user: number;
+    by_scope_project: number;
+    by_scope_system: number;
+    by_scope_other: number;
+    created_by_user: number;
+    created_by_agent: number;
+    created_by_tool: number;
+    created_by_dream: number;
+    created_by_other: number;
+    core_count: number;
+    goal_count: number;
   };
   command_palette_used: {
     mode: 'commands' | 'files';
@@ -214,6 +267,115 @@ export interface TelemetryEventMap {
   feature_flag_changed: {
     flag: string;
     enabled: boolean;
+  };
+
+  // Voice control
+  voice_mode_toggled: {
+    enabled: boolean;
+    provider: string;
+    model: string;
+    is_default_model: boolean;
+    input_mode: 'live' | 'ptt';
+    spoken_replies: boolean;
+  };
+  voice_model_changed: {
+    provider: string;
+    model: string;
+    previous_provider?: string;
+    previous_model?: string;
+  };
+  voice_session_started: {
+    provider: 'openai' | 'google' | 'xai';
+    model: string;
+    input_mode: 'vad' | 'ptt';
+    spoken_replies: boolean;
+  };
+  voice_session_ended: {
+    provider: 'openai' | 'google' | 'xai';
+    model: string;
+    input_mode: 'vad' | 'ptt';
+    spoken_replies: boolean;
+    duration_ms: number;
+    turn_count: number;
+    tool_call_count: number;
+    outcome: 'completed' | 'error' | 'mic_denied';
+  };
+
+  // Todos, mods, comments, scripts, issues, scratchpad, sessions/bundles, bots, pages
+  todo_action: {
+    action:
+      | 'created'
+      | 'updated'
+      | 'deleted'
+      | 'synced'
+      | 'run_in_loop'
+      | 'replied'
+      | 'comment_posted'
+      | 'moved'
+      | 'unlinked'
+      | 'source_updated';
+    source?: string;
+  };
+  mod_action: {
+    action:
+      | 'enabled'
+      | 'disabled'
+      | 'approved'
+      | 'removed'
+      | 'paused'
+      | 'resumed'
+      | 'group_created'
+      | 'group_toggled'
+      | 'group_deleted'
+      | 'ui_action'
+      | 'rpc';
+  };
+  comment_created: {
+    kind: 'page' | 'quote' | 'diff';
+    action: 'add' | 'reply' | 'resolve' | 'reopen';
+  };
+  workspace_script_used: {
+    kind: 'script' | 'hook';
+    action: 'created' | 'updated' | 'deleted' | 'run' | 'stopped';
+  };
+  linear_issue_used: {
+    action: 'list_project' | 'list_recent' | 'linked' | 'unlinked';
+  };
+  scratchpad_used: {
+    action:
+      | 'list_pads'
+      | 'create_pad'
+      | 'delete_pad'
+      | 'list_keys'
+      | 'read'
+      | 'write'
+      | 'upsert'
+      | 'append'
+      | 'delete';
+    source: 'user' | 'agent';
+  };
+  agent_session_imported: {
+    agent: string;
+  };
+  thread_bundle_used: {
+    action: 'exported' | 'imported';
+    source?: 'file' | 'devhub';
+  };
+  bot_interacted: {
+    action:
+      | 'message_sent'
+      | 'handoff'
+      | 'handoff_reply'
+      | 'trigger_fired'
+      | 'drafted'
+      | 'deleted'
+      | 'muted'
+      | 'unmuted';
+    trigger_kind?: string;
+  };
+  usage_page_viewed: Record<string, never>;
+  context_page_viewed: {
+    turn_count: number;
   };
 
   // Auto-updater

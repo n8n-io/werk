@@ -1,4 +1,4 @@
-import type {ConflictState} from '@n8n-loop/protocol/host-api/types';
+import type {ConflictState} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {host} from '@/lib/host';

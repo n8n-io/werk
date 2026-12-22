@@ -2,7 +2,7 @@ import {
   type AppProposal,
   describeProposal,
   type MemoryScope,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {useState} from 'react';
 
 import {

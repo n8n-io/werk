@@ -1,4 +1,4 @@
-import type {ToolTab} from '@n8n-loop/protocol/host-api/types';
+import type {ToolTab} from '@n8n-werk/protocol/host-api/types';
 import {RotateCcwIcon} from 'lucide-react';
 
 import {Button} from '@/components/ui/button';

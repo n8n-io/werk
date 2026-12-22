@@ -12,7 +12,7 @@ import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const outfile = resolve(root, 'dist/loop.mjs');
+const outfile = resolve(root, 'dist/werk.mjs');
 
 mkdirSync(dirname(outfile), {recursive: true});
 
@@ -35,7 +35,7 @@ const raw = {
 };
 
 /** The host package, whose files the bundle copies beside itself. */
-const hostPackage = createRequire(import.meta.url).resolve('@n8n-loop/host');
+const hostPackage = createRequire(import.meta.url).resolve('@n8n-werk/host');
 
 /**
  * Packages that find files next to themselves (ripgrep's binary, Postgres', sharp's native module,
@@ -70,6 +70,20 @@ await build({
 });
 
 chmodSync(outfile, 0o755);
+
+/**
+ * The folder watcher's thread (packages/host/src/dir-watch.ts), which the host starts from a file of its own: built
+ * beside the bundle, where src/host/connect.ts finds it.
+ */
+await build({
+  entryPoints: [resolve(dirname(hostPackage), 'dir-watch-thread.ts')],
+  outfile: resolve(root, 'dist/dir-watch-thread.mjs'),
+  bundle: true,
+  platform: 'node',
+  target: 'node24',
+  format: 'esm',
+  logLevel: 'info',
+});
 
 /**
  * The canvas kit's files (packages/host/src/canvas/canvas-assets.ts), which the bundle can't find from where it is:

@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import type {MessageIntent} from '@n8n-loop/protocol';
+import type {MessageIntent} from '@n8n-werk/protocol';
 import {
   type ApproveBoardCardInput,
   type BoardPresetBot,
@@ -22,12 +22,12 @@ import {
   type SendToBoardResult,
   type ThreadBoardState,
   type UpdateBoardConfigInput,
-} from '@n8n-loop/protocol/host-api/board';
-import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/board';
+import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import {
   type TriggerEvent,
   triggerMatches,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 
 import type {AppContext} from '../app-context';
 import type {StoredWorktree} from '../sources';
@@ -198,7 +198,7 @@ function stageTurnMessage(
 
   if (opts.hasStageBots) {
     parts.push(
-      `When you finish your work for ${stage.name}, end your turn without calling loop_board move yet so the stage bots can review it. After all stage bots check in, you will receive their feedback (if any) and can move to the next stage.`,
+      `When you finish your work for ${stage.name}, end your turn without calling werk_board move yet so the stage bots can review it. After all stage bots check in, you will receive their feedback (if any) and can move to the next stage.`,
     );
   }
 
@@ -225,7 +225,7 @@ function reviewedCardIdsFromLastTurn(
   const ids = new Set<string>();
   if (start < 0) return ids;
 
-  const pattern = /loop:\/\/thread\/([^\s)\]]+)/g;
+  const pattern = /(?:werk|loop):\/\/thread\/([^\s)\]]+)/g;
 
   for (let i = start; i < events.length; i++) {
     const ev = events[i];
@@ -462,6 +462,8 @@ export function boardService(ctx: AppContext) {
   function requireThread(threadId: string): ThreadMeta {
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
+    if (t.orchestratorGroupId)
+      throw new Error('A project orchestrator cannot move to a checkout.');
 
     return t;
   }
@@ -1413,9 +1415,9 @@ export function boardService(ctx: AppContext) {
 
         const nextStep = nextStage
           ? currentStage.gate === 'you'
-            ? `call loop_board (action: "move") to request approval to advance to ${nextStage.name} and end your turn immediately`
-            : `call loop_board (action: "move") to advance to ${nextStage.name} and end your turn immediately so the ${nextStage.name} turn can start`
-          : `call loop_board (action: "move") to mark ${currentStage.name} done`;
+            ? `call werk_board (action: "move") to request approval to advance to ${nextStage.name} and end your turn immediately`
+            : `call werk_board (action: "move") to advance to ${nextStage.name} and end your turn immediately so the ${nextStage.name} turn can start`
+          : `call werk_board (action: "move") to mark ${currentStage.name} done`;
 
         const heldFeedback =
           ctx.queue.takeBotMessages?.(card.id, activeBotIds) ?? [];

@@ -2,7 +2,7 @@ import {existsSync} from 'node:fs';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
-import {DESKTOP_HEIGHT} from '@n8n-loop/protocol/host-api/preview';
+import {DESKTOP_HEIGHT} from '@n8n-werk/protocol/host-api/preview';
 import {BrowserWindow} from 'electron';
 
 /** How long a page gets to load, and then to settle (fonts, first data) before it's captured. */

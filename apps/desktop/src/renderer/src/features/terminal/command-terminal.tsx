@@ -1,4 +1,5 @@
 import {FitAddon} from '@xterm/addon-fit';
+import {LigaturesAddon} from '@xterm/addon-ligatures';
 import {Unicode11Addon} from '@xterm/addon-unicode11';
 import {WebLinksAddon} from '@xterm/addon-web-links';
 import {Terminal} from '@xterm/xterm';
@@ -11,14 +12,18 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useArtifacts} from '@/features/artifacts/context';
 import {offerSelection} from '@/features/comments/offer';
 import {type Edge, WithSplitMenu} from '@/features/panes';
+import {subscribeAccessibility} from '@/lib/accessibility';
 import {describeQuote} from '@/lib/comments-message';
-import {host as rokura} from '@/lib/host';
-import {subscribeTerminalSettings} from '@/lib/terminal-settings';
+import {host as appHost} from '@/lib/host';
+import {
+  getTerminalSettings,
+  subscribeTerminalSettings,
+} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 
 import {continueLive, type Live, liveAfter, statusOf} from './live-output';
 import {createFileLinkProvider, openTerminalUrl} from './terminal-links';
-import {terminalLook} from './xterm-style';
+import {terminalOptions} from './xterm-style';
 
 /** Taller output scrolls inside the terminal, showing its latest lines; shorter output is shown whole. */
 const MAX_ROWS = 12;
@@ -64,13 +69,18 @@ function screen(
 
 /** Where the terminal's selection is on screen, for the quote pill: its rows, and its columns when on one row. */
 function selectionRect(t: Terminal, el: HTMLElement): DOMRect {
+  if (!el.isConnected) return new DOMRect();
   const box = (el.querySelector('.xterm-screen') ?? el).getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return new DOMRect();
   const pos = t.getSelectionPosition();
-  if (!pos) return box;
+  if (!pos) return new DOMRect();
+  const viewTop = t.buffer.active.viewportY;
+  if (pos.end.y < viewTop || pos.start.y >= viewTop + t.rows)
+    return new DOMRect();
   const w = box.width / t.cols;
   const h = box.height / t.rows;
-  const top = Math.max(0, pos.start.y - t.buffer.active.viewportY);
-  const bottom = Math.min(t.rows, pos.end.y - t.buffer.active.viewportY + 1);
+  const top = Math.max(0, pos.start.y - viewTop);
+  const bottom = Math.min(t.rows, pos.end.y - viewTop + 1);
   const oneRow = pos.start.y === pos.end.y;
   const left = oneRow
     ? box.left + Math.min(pos.start.x, pos.end.x) * w
@@ -150,6 +160,8 @@ export function CommandTerminal({
   running,
   failed,
   fill = false,
+  flush = false,
+  padding,
   onOpenTab,
   onSplitTab,
   quoteItem,
@@ -170,10 +182,15 @@ export function CommandTerminal({
   failed?: boolean;
   /** Takes the whole area it's in, for the command's own tab, instead of at most MAX_ROWS in the transcript. */
   fill?: boolean;
+  /** Drops its own frame, for a terminal shown inside another card that already has one. */
+  flush?: boolean;
+  /** Replaces the default padding around the text, e.g. to line it up with the card it sits in. */
+  padding?: string;
   /** Opens the output full size in its own tab; absent hides Open in tab. */
   onOpenTab?: () => void;
   onSplitTab?: (edge: Edge) => void;
 }) {
+  const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const state = useRef<{
     t: Terminal;
@@ -211,8 +228,11 @@ export function CommandTerminal({
 
   useEffect(() => {
     const el = host.current!;
+    const frameEl = frame.current;
+    const look = terminalOptions();
+    if (frameEl) frameEl.style.backgroundColor = look.theme.background ?? '';
     const t = new Terminal({
-      ...terminalLook(),
+      ...look,
       rows: MAX_ROWS,
       disableStdin: true,
       convertEol: true,
@@ -229,8 +249,8 @@ export function CommandTerminal({
     t.unicode.activeVersion = '11';
 
     const mac =
-      rokura.platform === 'darwin' ||
-      (rokura.platform === 'web' &&
+      appHost.platform === 'darwin' ||
+      (appHost.platform === 'web' &&
         /Mac|iPhone|iPad|iPod/i.test(navigator.platform));
 
     const webLinks = new WebLinksAddon((event, uri) => {
@@ -240,6 +260,25 @@ export function CommandTerminal({
     t.loadAddon(webLinks);
 
     t.open(el);
+
+    let ligatures: LigaturesAddon | undefined;
+
+    const syncLigatures = (enabled: boolean) => {
+      if (enabled && !ligatures) {
+        try {
+          const addon = new LigaturesAddon();
+          t.loadAddon(addon);
+          ligatures = addon;
+        } catch {
+          // The font can still display separate characters.
+        }
+      } else if (!enabled && ligatures) {
+        ligatures.dispose();
+        ligatures = undefined;
+      }
+    };
+
+    syncLigatures(getTerminalSettings().ligatures);
 
     const fileLinkDisposable = t.registerLinkProvider(
       createFileLinkProvider(t, mac, path => openFileRef.current?.(path)),
@@ -259,18 +298,36 @@ export function CommandTerminal({
     }
 
     const applyLook = () => {
-      const next = terminalLook();
+      const next = terminalOptions();
+      if (frameEl) frameEl.style.backgroundColor = next.theme.background ?? '';
       const metricsChanged =
         t.options.fontFamily !== next.fontFamily ||
         t.options.fontSize !== next.fontSize ||
+        t.options.fontWeight !== next.fontWeight ||
+        t.options.fontWeightBold !== next.fontWeightBold ||
         t.options.lineHeight !== next.lineHeight;
 
       t.options.theme = next.theme;
       t.options.fontFamily = next.fontFamily;
       t.options.fontSize = next.fontSize;
+      t.options.fontWeight = next.fontWeight;
+      t.options.fontWeightBold = next.fontWeightBold;
+      t.options.drawBoldTextInBrightColors = next.drawBoldTextInBrightColors;
       t.options.lineHeight = next.lineHeight;
+      t.options.minimumContrastRatio = next.minimumContrastRatio;
+      t.options.screenReaderMode = next.screenReaderMode;
+      t.options.scrollSensitivity = next.scrollSensitivity;
+      t.options.fastScrollSensitivity = next.fastScrollSensitivity;
+      t.options.macOptionIsMeta = next.macOptionIsMeta;
+      t.options.macOptionClickForcesSelection =
+        next.macOptionClickForcesSelection;
+
+      syncLigatures(getTerminalSettings().ligatures);
+
       if (metricsChanged) refit(t, fit);
     };
+
+    const offAccessibility = subscribeAccessibility(applyLook);
 
     const offTheme = subscribeTheme(applyLook);
     const offSettings = subscribeTerminalSettings(applyLook);
@@ -295,9 +352,10 @@ export function CommandTerminal({
       selecting = t.hasSelection();
     });
 
-    const onUp = () => {
+    const onUp = (e: MouseEvent) => {
       if (!selecting) return;
       selecting = false;
+      if (e.button !== 0 || e.ctrlKey) return;
       setTimeout(() => {
         const text = t.getSelection();
         if (!t.hasSelection() || !text.trim()) return;
@@ -305,6 +363,7 @@ export function CommandTerminal({
         const subject = cmd.split('\n')[0]!.trim();
         offerSelection({
           rect: () => selectionRect(t, el),
+          anchorEl: el,
           text,
           source: {
             kind: 'tool',
@@ -332,8 +391,10 @@ export function CommandTerminal({
       document.removeEventListener('mouseup', onUp);
       offSelection.dispose();
       observer.disconnect();
+      offAccessibility();
       offTheme();
       offSettings();
+      ligatures?.dispose();
       t.dispose();
       state.current = null;
     };
@@ -375,13 +436,20 @@ export function CommandTerminal({
 
   return (
     <div
+      ref={frame}
       className={cn(
-        'overflow-hidden rounded-(--radius-card) border border-hairline bg-code-bg',
+        'overflow-hidden bg-code-bg',
+        !flush && 'rounded-(--radius-card) border border-hairline',
         fill && 'flex size-full flex-col',
       )}
     >
       {/* Padding goes around the terminal's element, not on it, so the fit measures only the space for text. */}
-      <div className={cn('px-3.5 py-3', fill && 'min-h-0 flex-1')}>
+      <div
+        className={cn(
+          padding ?? (fill ? 'py-3 pr-0 pl-3.5' : 'px-3.5 py-3'),
+          fill && 'min-h-0 flex-1',
+        )}
+      >
         <div
           ref={host}
           className={fill ? 'size-full' : undefined}

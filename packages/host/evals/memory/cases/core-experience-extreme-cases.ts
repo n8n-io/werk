@@ -8,14 +8,14 @@ import type {RetrievalEvalCase} from './core-experience-cases';
  * with 5 decoy turns, and cross-ACL confidential twins).
  *
  * Categories tested under extreme flood & ambiguity:
- * 1. Flooded single-fact & reversal  — Authoritative decision buried under 8 NEWER near-duplicate
+ * 1. Flooded single-fact & reversal  - Authoritative decision buried under 8 NEWER near-duplicate
  *    standups/Slack digests/PR nits sharing the exact same project IDs & flags
- * 2. 4-step reversal chain           — Final decision (v4) must outrank v1, v2, and v3
- * 3. 350-turn mega-thread needle     — Final turn 318 must beat 5 earlier decoy turns (40/90/150/210/270)
- * 4. Strict zero-lexical-overlap     — Conversational/conceptual queries with 0 exact identifiers
- * 5. False-premise / abstention      — Plausible org queries combining real terms into non-existent facts
- * 6. Cross-ACL leakage under flood   — Private/staff threads must never leak to org callers
- * 7. Multi-hop synthesis under flood — 2–3 distinct authoritative threads all in top-5 despite 80 flood clones
+ * 2. 4-step reversal chain           - Final decision (v4) must outrank v1, v2, and v3
+ * 3. 350-turn mega-thread needle     - Final turn 318 must beat 5 earlier decoy turns (40/90/150/210/270)
+ * 4. Strict zero-lexical-overlap     - Conversational/conceptual queries with 0 exact identifiers
+ * 5. False-premise / abstention      - Plausible org queries combining real terms into non-existent facts
+ * 6. Cross-ACL leakage under flood   - Private/staff threads must never leak to org callers
+ * 7. Multi-hop synthesis under flood - 2–3 distinct authoritative threads all in top-5 despite 80 flood clones
  */
 export const CORE_EXPERIENCE_EXTREME_CASES: readonly RetrievalEvalCase[] = [
   // --- 1. Flooded authoritative threads vs 8 newer near-duplicate clones each ---

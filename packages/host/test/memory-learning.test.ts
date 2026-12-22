@@ -5,8 +5,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {MemoryKind, MemoryModel} from '@n8n-loop/core';
-import type {MemoryEntry, MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryKind, MemoryModel} from '@n8n-werk/core';
+import type {MemoryEntry, MemoryScope} from '@n8n-werk/protocol';
 
 import {strengthOf} from '../src/memory-watch/evidence.ts';
 import {
@@ -62,7 +62,7 @@ function classifier(
 async function fresh(
   opts: {classify?: ClassifyFn; savesFreely?: boolean; now?: () => number} = {},
 ) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-learning-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-learning-'));
   const memory = new JsonMemoryStore(testEnv(dir));
   const watch = await MemoryWatch.open({
     dataDir: dir,
@@ -213,7 +213,7 @@ test('code an entry names is found by how it is written, and looked up in the pr
     {symbols: [], paths: []},
   );
 
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-gone-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-gone-'));
   mkdirSync(path.join(dir, 'src'));
   writeFileSync(
     path.join(dir, 'src', 'memory.ts'),
@@ -246,10 +246,13 @@ test('code an entry names is found by how it is written, and looked up in the pr
     {id: 'c', text: 'The old filter lived in `src/filters/durable.ts`'},
   ];
 
-  assert.deepEqual(await goneFromCode(store, repo, entries), {
-    a: ['pickLastingFacts'],
-    c: ['src/filters/durable.ts'],
-  });
+  assert.deepEqual(
+    await goneFromCode(store, {kind: 'project', projectId: 'p1'}, entries),
+    {
+      a: ['pickLastingFacts'],
+      c: ['src/filters/durable.ts'],
+    },
+  );
 
   // The user's own memory has no folders to look in, so nothing is concluded.
   assert.deepEqual(await goneFromCode(store, user, entries), {});
@@ -497,7 +500,7 @@ const entry = (id: string, scope: MemoryScope, text: string): MemoryEntry => ({
 });
 
 test('memory an earlier data folder left behind is taken in once, following a renamed repository', async () => {
-  const legacyDir = mkdtempSync(path.join(tmpdir(), 'rokura-legacy-'));
+  const legacyDir = mkdtempSync(path.join(tmpdir(), 'loop-legacy-'));
   const oldRepo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/old'};
   mkdirSync(path.join(legacyDir, 'memory'));
   writeFileSync(

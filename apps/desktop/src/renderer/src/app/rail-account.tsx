@@ -155,6 +155,7 @@ export function RailAccountButton({
       </Tooltip>
 
       <PopoverContent
+        aria-label="Account"
         side="right"
         align="end"
         sideOffset={12}

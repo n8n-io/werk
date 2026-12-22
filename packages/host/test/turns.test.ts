@@ -17,7 +17,7 @@ const git = (dir: string, ...args: string[]) =>
   execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8'}).trim();
 
 function repo(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-turns-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-turns-'));
   git(dir, 'init', '--quiet', '-b', 'main');
   git(dir, 'config', 'user.email', 't@t');
   git(dir, 'config', 'user.name', 't');
@@ -59,7 +59,7 @@ test('per-turn diffs rebuild the thread exactly, whatever made the changes', asy
   assert.deepEqual(d1.files.sort(), ['a.txt', 'new.txt']);
   assert.deepEqual(d2.files.sort(), ['bin.dat', 'new.txt']);
 
-  const target = join(mkdtempSync(join(tmpdir(), 'rokura-rebuild-')), 'w');
+  const target = join(mkdtempSync(join(tmpdir(), 'loop-rebuild-')), 'w');
   const result = await rebuildWorkspace({
     repoDir: dir,
     target,
@@ -111,7 +111,7 @@ test('big files are named, not carried, and a conflicting patch stops the rebuil
   git(dir, 'commit', '--quiet', '-am', 'theirs');
   const moved = git(dir, 'rev-parse', 'HEAD');
 
-  const target = join(mkdtempSync(join(tmpdir(), 'rokura-rebuild-')), 'w');
+  const target = join(mkdtempSync(join(tmpdir(), 'loop-rebuild-')), 'w');
   const result = await rebuildWorkspace({
     repoDir: dir,
     target,

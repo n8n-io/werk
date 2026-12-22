@@ -2,7 +2,7 @@ import type {
   BranchChoice,
   BranchLog,
   LogCommit,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -407,6 +407,7 @@ export function CompareBase({
         </PopoverTrigger>
       )}
       <PopoverContent
+        aria-label="Choose a branch"
         align="start"
         sideOffset={4}
         className={commandPanelClass}
@@ -486,7 +487,10 @@ export function CompareBase({
                       </span>
                     )}
                     {isSelected && (
-                      <CheckIcon size={14} className="shrink-0 text-primary!" />
+                      <CheckIcon
+                        size={14}
+                        className="shrink-0 text-attention-ink!"
+                      />
                     )}
                   </button>
                 );

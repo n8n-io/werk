@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {FileInputIcon} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
@@ -15,6 +15,7 @@ import {hasMark} from '@/features/sidebar/thread-needs';
 import {threadPlace} from '@/features/sidebar/thread-place';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
+import {importedSourceLabel} from '@/features/thread-bundle/compare';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
@@ -59,16 +60,6 @@ function threadStatus(thread: ThreadSummary): {label: string; tone: string} {
     label: 'Idle',
     tone: 'text-muted-soft dark:text-[color-mix(in_oklch,var(--color-muted-soft)_86%,var(--color-floor))]',
   };
-}
-
-function importedSourceLabel(thread: ThreadSummary): string | null {
-  const imported = thread.imported;
-  if (!imported) return null;
-
-  if (imported.source?.kind === 'agent-session')
-    return imported.source.agent === 'claude' ? 'Claude Code' : 'Codex';
-
-  return 'Imported';
 }
 
 /**
@@ -158,6 +149,7 @@ export function ExistingThreadPicker({
         Existing thread
       </PopoverTrigger>
       <PopoverContent
+        aria-label="Choose a thread"
         align="end"
         sideOffset={6}
         className={cn(commandPanelClass, 'w-[380px]')}
@@ -205,7 +197,7 @@ export function ExistingThreadPicker({
                 const mark = hasMark(thread);
                 const needsYou = mark && thread.status !== 'running';
                 const status = threadStatus(thread);
-                const importedFrom = importedSourceLabel(thread);
+                const importedFrom = importedSourceLabel(thread.imported);
 
                 return (
                   <li key={thread.id}>

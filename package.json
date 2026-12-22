@@ -1,29 +1,33 @@
 {
-  "name": "n8n-loop",
+  "name": "n8n-werk",
   "version": "1.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "desktop": "pnpm --filter @n8n-loop/desktop dev",
-    "desktop:stable": "pnpm --filter @n8n-loop/desktop stable",
-    "desktop:build": "turbo run build --filter=@n8n-loop/desktop",
-    "cli:package": "pnpm --filter @n8n-loop/cli package",
+    "desktop": "pnpm --filter @n8n-werk/desktop dev",
+    "desktop:stable": "pnpm --filter @n8n-werk/desktop stable",
+    "desktop:build": "turbo run build --filter=@n8n-werk/desktop",
+    "cli:package": "pnpm --filter @n8n-werk/cli package",
+    "bench:cli": "pnpm --filter @n8n-werk/cli build && node --import tsx scripts/bench-one-shot.mjs",
     "release": "node scripts/release.mjs",
-    "release:cloud": "node apps/server/scripts/release-cloud.mjs",
-    "release:mac": "pnpm --filter @n8n-loop/desktop release:mac",
+    "release:cloud": "node scripts/release-cloud.mjs",
+    "release:mac": "pnpm --filter @n8n-werk/desktop release:mac",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "lint": "oxlint && oxfmt --check",
     "format": "oxfmt && oxlint --fix",
     "boundaries": "turbo boundaries",
     "knip": "knip",
-    "loopctl": "node .agents/skills/verify-loop/loopctl.mjs",
+    "werkctl": "node .agents/skills/verify-werk/werkctl.mjs",
+    "loopctl": "node .agents/skills/verify-werk/werkctl.mjs",
     "check": "pnpm lint && pnpm knip && pnpm boundaries && turbo run typecheck test",
     "prepare": "simple-git-hooks"
   },
   "devDependencies": {
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "^24.19.0",
+    "axe-core": "4.14.1",
     "knip": "^6.44.1",
     "lint-staged": "^17.6.0",
     "oxfmt": "^0.75.0",
@@ -31,7 +35,8 @@
     "simple-git-hooks": "^2.14.0",
     "tsx": "^4.23.15",
     "turbo": "^2.11.5",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "yaml": "2.9.1"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"
@@ -46,20 +51,5 @@
   "engines": {
     "node": ">=20"
   },
-  "packageManager": "pnpm@10.34.6",
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "@embedded-postgres/darwin-arm64",
-      "@embedded-postgres/darwin-x64",
-      "@embedded-postgres/linux-arm",
-      "@embedded-postgres/linux-arm64",
-      "@embedded-postgres/linux-ia32",
-      "@embedded-postgres/linux-ppc64",
-      "@embedded-postgres/linux-x64",
-      "@embedded-postgres/windows-x64",
-      "electron",
-      "esbuild",
-      "node-pty"
-    ]
-  }
+  "packageManager": "pnpm@12.4.2"
 }

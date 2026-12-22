@@ -626,7 +626,7 @@ export function daytona(opts: DaytonaOptions): CloudProvider {
       }
 
       // The toolbox gives stdout and stderr as one; stderr goes to a file and comes back after a marker.
-      const marker = `__rokura_stderr_${randomUUID()}__`;
+      const marker = `__loop_stderr_${randomUUID()}__`;
       const err = `/tmp/${marker}`;
       const run = o.shell
         ? `if command -v ${shq(o.shell)} >/dev/null 2>&1; then ${shq(o.shell)} -c ${shq(command)}; else sh -c ${shq(command)}; fi`

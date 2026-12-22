@@ -1,8 +1,8 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {HOST_FLAG_DEFAULTS} from '@n8n-loop/host/desktop';
-import type {FeatureFlagId} from '@n8n-loop/protocol';
+import {HOST_FLAG_DEFAULTS} from '@n8n-werk/host/desktop';
+import type {FeatureFlagId} from '@n8n-werk/protocol';
 
 /**
  * A feature flag as saved in the data folder's settings, else `fallback`. Main reads `server` before any host
@@ -53,7 +53,7 @@ export function savedFeatureFlags(
  */
 export function serverFlag(
   dataDir: string,
-  forced = process.env.N8N_LOOP_SERVER,
+  forced = process.env.N8N_WERK_SERVER ?? process.env.N8N_LOOP_SERVER,
 ): boolean {
   return savedFlag(dataDir, 'server', true, forced);
 }

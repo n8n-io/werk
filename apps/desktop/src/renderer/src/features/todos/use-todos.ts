@@ -7,12 +7,18 @@ import type {
   TodoSourceUpdateInput,
   TodosSnapshot,
   TodoUpdateInput,
-} from '@n8n-loop/protocol/host-api/todos';
+} from '@n8n-werk/protocol/host-api/todos';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 
-export type TodosView = 'today' | 'all' | `source:${TodoSourceId}`;
+import {
+  matchesDateView,
+  taskNeedsAttention,
+  type TodoDateView,
+} from './date-filters';
+
+export type TodosView = TodoDateView | 'all' | `source:${TodoSourceId}`;
 
 export interface TodosState {
   snapshot: TodosSnapshot | null;
@@ -20,6 +26,10 @@ export interface TodosState {
   error: string | null;
   view: TodosView;
   setView: (view: TodosView) => void;
+  selectedId: string | null;
+  inspectorOpen: boolean;
+  setInspectorOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
+  selectTask: (id: string | null, open?: boolean) => void;
   sourcesOpen: boolean;
   setSourcesOpen: (open: boolean) => void;
   needsCount: number;
@@ -47,7 +57,14 @@ export function useTodos(enabled: boolean): TodosState {
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<TodosView>('today');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+
+  const selectTask = useCallback((id: string | null, open = Boolean(id)) => {
+    setSelectedId(id);
+    setInspectorOpen(open);
+  }, []);
 
   // Every fetch takes a ticket; only the latest one may land. A mutation's own refresh and the host's
   // todosChanged push often race, and an older snapshot landing last flashes the previous state back.
@@ -114,6 +131,7 @@ export function useTodos(enabled: boolean): TodosState {
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      throw err;
     }
   }, []);
 
@@ -127,11 +145,15 @@ export function useTodos(enabled: boolean): TodosState {
   const create = useCallback(
     async (input: TodoCreateInput) => {
       const item = await host.todosCreate(input);
+      patchTasks(tasks =>
+        tasks.some(t => t.id === item.id) ? tasks : [item, ...tasks],
+      );
+
       void refresh();
 
       return item;
     },
-    [refresh],
+    [patchTasks, refresh],
   );
 
   const update = useCallback(
@@ -216,23 +238,19 @@ export function useTodos(enabled: boolean): TodosState {
     [refresh],
   );
 
+  // Derive effective selection so removed tasks don't stay selected.
+  const selectedExists =
+    selectedId !== null &&
+    (!snapshot || snapshot.tasks.some(t => t.id === selectedId));
+
+  const effectiveSelectedId = selectedExists ? selectedId : null;
+  const effectiveInspectorOpen = selectedExists && inspectorOpen;
+
   const {needsCount, todayCount, allCount} = useMemo(() => {
     const tasks = snapshot?.tasks ?? [];
     const open = tasks.filter(t => !t.completed && !t.dismissed);
-    const needs = open.filter(
-      t =>
-        t.thread?.state === 'needs-input' ||
-        t.thread?.state === 'review' ||
-        t.thread?.state === 'failed',
-    ).length;
-
-    const today = open.filter(
-      t =>
-        t.plannedFor === 'today' ||
-        t.thread?.state === 'needs-input' ||
-        t.thread?.state === 'review' ||
-        t.thread?.state === 'running',
-    ).length;
+    const needs = open.filter(taskNeedsAttention).length;
+    const today = open.filter(t => matchesDateView(t, 'today')).length;
 
     return {needsCount: needs, todayCount: today, allCount: open.length};
   }, [snapshot]);
@@ -243,6 +261,10 @@ export function useTodos(enabled: boolean): TodosState {
     error,
     view,
     setView,
+    selectedId: effectiveSelectedId,
+    inspectorOpen: effectiveInspectorOpen,
+    setInspectorOpen,
+    selectTask,
     sourcesOpen,
     setSourcesOpen,
     needsCount,

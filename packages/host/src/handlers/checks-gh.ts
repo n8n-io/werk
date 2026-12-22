@@ -4,7 +4,7 @@ import {
   type PrStack,
   type PrThread,
   PullRequestInfo,
-} from '@n8n-loop/protocol/host-api/checks';
+} from '@n8n-werk/protocol/host-api/checks';
 import {z} from 'zod';
 
 /** What went wrong running `gh`, from its exit code and stderr. */
@@ -224,6 +224,23 @@ export function parsePrComments(json: string): PrComment[] {
     createdAt: c.createdAt,
     url: c.url,
   }));
+}
+
+/** Subtle footer appended to GitHub pull request descriptions created from n8n Werk. */
+export const PR_FOOTER =
+  '<sub><img src="https://guidelines.n8n.design/downloads/logo/symbol/n8n-symbol-accent.svg" height="10" alt="n8n Werk" />&nbsp; Made with [**n8n Werk**](https://github.com/n8n-io/werk)</sub>';
+
+/** Appends the n8n Werk footer to a PR description unless it is already present. */
+export function appendPrFooter(body: string): string {
+  if (
+    body.includes('Made with [**n8n Werk**]') ||
+    body.includes('Made with **n8n Werk**') ||
+    body.includes('Made with **n8n Loop**')
+  )
+    return body;
+  const trimmed = body.trimEnd();
+
+  return trimmed ? `${trimmed}\n\n---\n${PR_FOOTER}` : PR_FOOTER;
 }
 
 /** Arguments for `gh pr comment`, posting a top-level comment on the pull request at this URL. */

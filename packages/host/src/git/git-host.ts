@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
@@ -32,24 +33,47 @@ const gitEnv = (
 
 /** Caps concurrent local `git` child processes so a multi-hook refresh burst cannot saturate CPU/I/O on large repos. */
 export const MAX_CONCURRENT_GIT = 8;
+/** Extra slots reserved for user-initiated git operations so background status/commit polling cannot starve them. */
+const HIGH_PRIORITY_EXTRA = 2;
+const gitPriority = new AsyncLocalStorage<'high' | 'normal'>();
+
+/** Runs `work` with interactive git priority (reserved slots + queued ahead of background git calls). */
+export function withGitPriority<T>(
+  priority: 'high' | 'normal',
+  work: () => Promise<T>,
+): Promise<T> {
+  return gitPriority.run(priority, work);
+}
+
 let activeGit = 0;
-const gitWaiters: (() => void)[] = [];
+const highGitWaiters: (() => void)[] = [];
+const normalGitWaiters: (() => void)[] = [];
 
 export async function withGitSlot<T>(work: () => Promise<T>): Promise<T> {
-  if (activeGit < MAX_CONCURRENT_GIT) {
+  const high = gitPriority.getStore() === 'high';
+  const limit = high
+    ? MAX_CONCURRENT_GIT + HIGH_PRIORITY_EXTRA
+    : MAX_CONCURRENT_GIT;
+
+  if (activeGit < limit) {
     activeGit++;
   } else {
-    await new Promise<void>(resolve => gitWaiters.push(resolve));
+    await new Promise<void>(resolve =>
+      (high ? highGitWaiters : normalGitWaiters).push(resolve),
+    );
   }
 
   try {
     return await work();
   } finally {
-    const next = gitWaiters.shift();
+    // High-priority waiters can take any freed slot; normal waiters only take slots within MAX_CONCURRENT_GIT.
+    const next =
+      highGitWaiters.shift() ??
+      (activeGit <= MAX_CONCURRENT_GIT ? normalGitWaiters.shift() : undefined);
 
     if (next) {
       // Hand the slot directly to the next waiter without decrementing `activeGit`, so a synchronous
-      // caller arriving in the microtask gap cannot steal the slot and exceed MAX_CONCURRENT_GIT.
+      // caller arriving in the microtask gap cannot steal the slot and exceed the cap.
       next();
     } else {
       activeGit--;
@@ -93,12 +117,66 @@ export interface GitHost {
   remove(abs: string): Promise<void>;
 }
 
+/**
+ * Short read-only git subcommands that are safe to bound with a timeout.
+ * Commands that run user hooks (commit, push, rebase, merge, checkout) or transfer large
+ * amounts of data (fetch, pull, clone) are intentionally left unbounded.
+ */
+const READONLY_GIT_CMDS = new Set([
+  'status',
+  'rev-parse',
+  'symbolic-ref',
+  'show-ref',
+  'for-each-ref',
+  'diff',
+  'diff-index',
+  'diff-tree',
+  'log',
+  'show',
+  'ls-files',
+  'ls-tree',
+  'branch',
+  'tag',
+  'config',
+  'merge-base',
+  'rev-list',
+  'cat-file',
+  'check-ignore',
+  'remote',
+  'describe',
+  'shortlog',
+]);
+
+const READONLY_GIT_TIMEOUT_MS = 60_000;
+
+function gitTimeoutMs(args: readonly string[]): number | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+
+    if (a === '-c' || a === '-C' || a === '--git-dir' || a === '--work-tree') {
+      i++;
+      continue;
+    }
+
+    if (!a.startsWith('-')) {
+      if (a === 'worktree') {
+        return args[i + 1] === 'list' ? READONLY_GIT_TIMEOUT_MS : undefined;
+      }
+
+      return READONLY_GIT_CMDS.has(a) ? READONLY_GIT_TIMEOUT_MS : undefined;
+    }
+  }
+
+  return undefined;
+}
+
 export const localGit: GitHost = {
   async git(cwd, args, env = {}) {
     return withGitSlot(async () => {
       const {stdout} = await run('git', ['-C', cwd, ...args], {
         env: gitEnv(args, env),
         maxBuffer: 256 * 1024 * 1024,
+        timeout: gitTimeoutMs(args),
       });
 
       return stdout.trim();
@@ -111,6 +189,7 @@ export const localGit: GitHost = {
           cwd,
           maxBuffer: 20 * 1024 * 1024,
           env: gitEnv(args, env),
+          timeout: gitTimeoutMs(args),
         });
 
         return stdout;
@@ -154,7 +233,7 @@ export const localGit: GitHost = {
       return undefined;
     }
   },
-  tempPath: () => join(tmpdir(), `rokura-${randomUUID()}`),
+  tempPath: () => join(tmpdir(), `n8n-werk-${randomUUID()}`),
   async writeFile(abs, data) {
     mkdirSync(dirname(abs), {recursive: true});
     writeFileSync(abs, data);
@@ -175,7 +254,7 @@ export const localGit: GitHost = {
 
 /*
  * The few git calls GitHost's string-in, string-out shape can't carry, all on this computer. With localGit they are
- * the only places Rokura starts git, so how it's run (environment, buffers, error wording) is decided here.
+ * the only places n8n Werk starts git, so how it's run (environment, buffers, error wording) is decided here.
  */
 
 /** git's stdout as bytes, for binary output such as bundles and binary diffs. Fails with git's stderr. */

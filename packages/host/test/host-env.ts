@@ -1,4 +1,4 @@
-import {localSandboxes} from '@n8n-loop/sandbox';
+import {localSandboxes} from '@n8n-werk/sandbox';
 
 import {type HostEnv, passthroughImages} from '../src/env.ts';
 

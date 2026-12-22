@@ -1,9 +1,15 @@
 import type {
   TerminalAppearance,
   TerminalAppearanceCatalog,
-} from '@n8n-loop/protocol/host-api/types';
+  TerminalKeyBinding,
+} from '@n8n-werk/protocol/host-api/types';
 import {useSyncExternalStore} from 'react';
 
+import {
+  NATURAL_TEXT_EDITING_BINDINGS,
+  type TerminalKeySource,
+  normalizeTerminalKeyBindings,
+} from '../../../shared/terminal-keys';
 import {
   isTerminalTheme,
   PALETTE_KEYS,
@@ -66,6 +72,12 @@ export interface TerminalSettings {
   cursorBlink: boolean;
   macOptionIsMeta: boolean;
   scrollback: number;
+  /** Where terminal key bindings come from: synced from a local terminal, a built-in preset, or custom overrides. */
+  keyBindingsSource: TerminalKeySource;
+  /** Optional terminal app name to sync key bindings from independently of appearance `syncSource`. */
+  keyBindingsSyncSource: string | null;
+  /** Active key-to-sequence bindings evaluated inside focused terminal tabs. */
+  keyBindings: TerminalKeyBinding[];
 }
 
 const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
@@ -98,6 +110,9 @@ const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
   cursorBlink: true,
   macOptionIsMeta: true,
   scrollback: 10_000,
+  keyBindingsSource: 'sync',
+  keyBindingsSyncSource: null,
+  keyBindings: [],
 };
 
 const ADVANCED_KEYS: (keyof TerminalSettings)[] = [
@@ -130,6 +145,17 @@ export function isTerminalCursorStyle(
   value: unknown,
 ): value is TerminalCursorStyle {
   return value === 'bar' || value === 'block' || value === 'underline';
+}
+
+export function isTerminalKeySource(
+  value: unknown,
+): value is TerminalKeySource {
+  return (
+    value === 'sync' ||
+    value === 'natural' ||
+    value === 'standard' ||
+    value === 'custom'
+  );
 }
 
 function appendNerdFontFallback(stack: string): string {
@@ -271,6 +297,15 @@ export function normalizeTerminalSettings(
       100_000,
       defaults.scrollback,
     ),
+    keyBindingsSource: isTerminalKeySource(raw.keyBindingsSource)
+      ? raw.keyBindingsSource
+      : defaults.keyBindingsSource,
+    keyBindingsSyncSource:
+      typeof raw.keyBindingsSyncSource === 'string' &&
+      raw.keyBindingsSyncSource.trim()
+        ? raw.keyBindingsSyncSource.trim().slice(0, 64)
+        : null,
+    keyBindings: normalizeTerminalKeyBindings(raw.keyBindings),
   };
 }
 
@@ -359,6 +394,17 @@ export function activeTerminalSource(): string | null {
   return profile?.source ?? null;
 }
 
+/** Return the normalized key bindings discovered in a specific detected terminal (or the active sync source). */
+export function syncedKeyBindingsFor(
+  source?: string | null,
+): TerminalKeyBinding[] {
+  const profile = source
+    ? (catalog.profiles.find(p => p.source === source) ?? null)
+    : resolveProfileForSource(getTerminalSettings().syncSource);
+
+  return normalizeTerminalKeyBindings(profile?.keyBindings);
+}
+
 function parseOverrides(raw: string | null): Partial<TerminalSettings> {
   if (!raw) return {};
 
@@ -408,6 +454,18 @@ function readStorage(): string | null {
   }
 }
 
+function resolveKeyBindingsForSource(
+  source: TerminalKeySource,
+  baseBindings: TerminalKeyBinding[],
+  overrideBindings?: TerminalKeyBinding[],
+): TerminalKeyBinding[] {
+  if (source === 'sync') return baseBindings;
+  if (source === 'natural') return [...NATURAL_TEXT_EDITING_BINDINGS];
+  if (source === 'standard') return [];
+
+  return overrideBindings ?? baseBindings;
+}
+
 function settingsFor(overrides: Partial<TerminalSettings>): TerminalSettings {
   const syncSource =
     typeof overrides.syncSource === 'string' && overrides.syncSource.trim()
@@ -415,11 +473,35 @@ function settingsFor(overrides: Partial<TerminalSettings>): TerminalSettings {
       : 'auto';
 
   const base = defaultsForSource(syncSource);
+  const keyBindingsSource: TerminalKeySource = isTerminalKeySource(
+    overrides.keyBindingsSource,
+  )
+    ? overrides.keyBindingsSource
+    : base.keyBindingsSource;
+
+  const keyBindingsSyncSource =
+    typeof overrides.keyBindingsSyncSource === 'string' &&
+    overrides.keyBindingsSyncSource.trim()
+      ? overrides.keyBindingsSyncSource.trim()
+      : null;
+
+  const syncedBaseBindings = keyBindingsSyncSource
+    ? syncedKeyBindingsFor(keyBindingsSyncSource)
+    : base.keyBindings;
+
+  const keyBindings = resolveKeyBindingsForSource(
+    keyBindingsSource,
+    syncedBaseBindings,
+    overrides.keyBindings,
+  );
 
   return normalizeTerminalSettings({
     ...base,
     ...overrides,
     syncSource,
+    keyBindingsSource,
+    keyBindingsSyncSource,
+    keyBindings,
     colors: base.colors,
     lightColors: base.lightColors,
   });
@@ -461,6 +543,14 @@ function changesFrom(
       continue;
     }
 
+    if (key === 'keyBindings') {
+      if (settings.keyBindingsSource === 'custom') {
+        out[key] = settings.keyBindings;
+      }
+
+      continue;
+    }
+
     if (value !== defaults[key as keyof TerminalSettings]) {
       out[key] = value;
     }
@@ -478,6 +568,10 @@ export function setTerminalSettings(patch: Partial<TerminalSettings>): void {
   // Only an edit to a setting can remove its override. A new profile can have the same value.
   for (const key of Object.keys(patch) as (keyof TerminalSettings)[]) {
     delete overrides[key];
+  }
+
+  if (next.keyBindingsSource !== 'custom') {
+    delete overrides.keyBindings;
   }
 
   commit(next, {...overrides, ...changesFrom(next, base)});

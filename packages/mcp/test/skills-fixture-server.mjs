@@ -1,13 +1,12 @@
 // Real MCP server implementing io.modelcontextprotocol/skills (SEP-2640) for end-to-end tests.
 import {createHash} from 'node:crypto';
 
-import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
-import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
-  ErrorCode,
-  McpError,
-  ReadResourceRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+  McpServer,
+  ProtocolError,
+  ProtocolErrorCode,
+} from '@modelcontextprotocol/server';
+import {StdioServerTransport} from '@modelcontextprotocol/server/stdio';
 import {z} from 'zod';
 
 const SKILLS_EXTENSION_ID = 'io.modelcontextprotocol/skills';
@@ -235,7 +234,7 @@ const ttlMs = Number(process.env.FIXTURE_SKILLS_TTL_MS ?? '60000');
 // Helper tools so the test can inspect server state and bump skill version mid-connection.
 server.registerTool(
   'bump_version',
-  {description: 'Bumps code-review skill version.', inputSchema: {}},
+  {description: 'Bumps code-review skill version.', inputSchema: z.object({})},
   async () => {
     version += 1;
 
@@ -247,7 +246,7 @@ server.registerTool(
   'get_stats',
   {
     description: 'Returns read counts and client capabilities.',
-    inputSchema: {},
+    inputSchema: z.object({}),
   },
   async () => ({
     content: [
@@ -263,59 +262,60 @@ server.registerTool(
   }),
 );
 
-const SkillsListRequestSchema = z.object({
-  method: z.literal('skills/list'),
-  params: z.object({cursor: z.string().optional()}).optional(),
-});
+server.server.setRequestHandler(
+  'skills/list',
+  {params: z.object({cursor: z.string().optional()}).optional()},
+  async params => {
+    const {listed} = makeEntries();
+    const pageSize = 2;
+    const start = Number(params?.cursor ?? '0');
+    const slice = listed.slice(start, start + pageSize);
+    const next = start + pageSize;
 
-const SkillsGetRequestSchema = z.object({
-  method: z.literal('skills/get'),
-  params: z.object({uri: z.string()}),
-});
+    return {
+      resultType: 'complete',
+      skills: slice,
+      ...(next < listed.length ? {nextCursor: String(next)} : {}),
+      ttlMs,
+      cacheScope: 'private',
+    };
+  },
+);
 
-server.server.setRequestHandler(SkillsListRequestSchema, async req => {
-  const {listed} = makeEntries();
-  const pageSize = 2;
-  const start = Number(req.params?.cursor ?? '0');
-  const slice = listed.slice(start, start + pageSize);
-  const next = start + pageSize;
+server.server.setRequestHandler(
+  'skills/get',
+  {params: z.object({uri: z.string()})},
+  async ({uri}) => {
+    const {byUri} = makeEntries();
+    const found = byUri.get(uri);
 
-  return {
-    resultType: 'complete',
-    skills: slice,
-    ...(next < listed.length ? {nextCursor: String(next)} : {}),
-    ttlMs,
-    cacheScope: 'private',
-  };
-});
+    if (!found) {
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Unknown skill: ${uri}`,
+      );
+    }
 
-server.server.setRequestHandler(SkillsGetRequestSchema, async req => {
-  const {byUri} = makeEntries();
-  const found = byUri.get(req.params.uri);
+    return {
+      resultType: 'complete',
+      skill: found,
+      ttlMs: 0,
+      cacheScope: 'private',
+    };
+  },
+);
 
-  if (!found) {
-    throw new McpError(
-      ErrorCode.InvalidParams,
-      `Unknown skill: ${req.params.uri}`,
-    );
-  }
-
-  return {
-    resultType: 'complete',
-    skill: found,
-    ttlMs: 0,
-    cacheScope: 'private',
-  };
-});
-
-server.server.setRequestHandler(ReadResourceRequestSchema, async req => {
+server.server.setRequestHandler('resources/read', async req => {
   const {contentsByUri} = makeEntries();
   const uri = req.params.uri;
   readCounts.set(uri, (readCounts.get(uri) ?? 0) + 1);
   const text = contentsByUri.get(uri);
 
   if (text === undefined) {
-    throw new McpError(ErrorCode.InvalidParams, `Resource not found: ${uri}`);
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      `Resource not found: ${uri}`,
+    );
   }
 
   return {

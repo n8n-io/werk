@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEventInput} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEventInput} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
@@ -21,7 +21,7 @@ import {jobNotes} from '../../src/intelligence/context/job-notes.ts';
 import {textStep} from '../helpers.ts';
 
 function setup() {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-jobs-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-jobs-'));
   const sandbox = new LocalSandbox({root: dir, isolation: 'none'});
   const jobs = new Jobs();
   const events: CoreEventInput[] = [];

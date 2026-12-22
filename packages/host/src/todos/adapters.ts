@@ -1,15 +1,18 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 
-import type {McpService} from '@n8n-loop/mcp';
+import type {McpService} from '@n8n-werk/mcp';
 import type {
   TodoConnectionState,
   TodoSourceConfig,
   TodoSourceId,
   TodoStatusOption,
   TodoStatusType,
-} from '@n8n-loop/protocol/host-api/todos';
+} from '@n8n-werk/protocol/host-api/todos';
 
+import {asRecord, asString, parseJsonLoose} from '../mcp-results';
+
+export {asRecord, asString, parseJsonLoose};
 import {LINEAR_DEFAULT_STATUSES, NOTION_DEFAULT_STATUSES} from './capabilities';
 
 const execFileAsync = promisify(execFile);
@@ -23,6 +26,10 @@ export interface RemoteTodoRecord {
   remoteStatus?: TodoStatusOption;
   completed: boolean;
   remoteDue?: string | null;
+  assignee?: string | null;
+  priority?: string | null;
+  team?: string | null;
+  labels?: string[];
   statusOptions?: TodoStatusOption[];
   updatedAt: number;
 }
@@ -70,7 +77,7 @@ export interface TodoAdapter {
   ): Promise<{ok: boolean; error?: string}>;
 }
 
-function mcpConnectionState(
+export function mcpConnectionState(
   mcp: McpService,
   serverName: string,
 ): TodoConnectionState {
@@ -93,40 +100,7 @@ function mcpConnectionState(
   }
 }
 
-function parseJsonLoose(text: string, structured?: unknown): unknown {
-  if (structured !== undefined) return structured;
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    // Try extracting a JSON object/array block if wrapped in prose or fences.
-    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
-
-    if (fenced?.[1]) {
-      try {
-        return JSON.parse(fenced[1]);
-      } catch {
-        // ignore
-      }
-    }
-
-    return null;
-  }
-}
-
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return v && typeof v === 'object' && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
-}
-
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' && v.trim() ? v.trim() : undefined;
-}
-
-function extractArray(parsed: unknown, keys: string[]): unknown[] {
+export function extractArray(parsed: unknown, keys: string[]): unknown[] {
   if (Array.isArray(parsed)) return parsed;
   const obj = asRecord(parsed);
   if (!obj) return [];
@@ -163,6 +137,37 @@ function pickTool(
   }
 
   return null;
+}
+
+export function extractLabels(raw: unknown): string[] | undefined {
+  const arr = Array.isArray(raw)
+    ? raw
+    : Array.isArray(asRecord(raw)?.nodes)
+      ? (asRecord(raw)!.nodes as unknown[])
+      : [];
+
+  const out = arr
+    .map(item => asString(item) ?? asString(asRecord(item)?.name))
+    .filter((v): v is string => Boolean(v));
+
+  return out.length > 0 ? out : undefined;
+}
+
+function mapLinearPriority(raw: unknown): string | undefined {
+  if (typeof raw === 'string') return asString(raw);
+
+  switch (raw) {
+    case 1:
+      return 'Urgent';
+    case 2:
+      return 'High';
+    case 3:
+      return 'Medium';
+    case 4:
+      return 'Low';
+    default:
+      return undefined;
+  }
 }
 
 function mapLinearStatusType(raw?: string): TodoStatusType {
@@ -255,6 +260,19 @@ const linearAdapter: TodoAdapter = {
 
       const completed = stateType === 'completed' || stateType === 'canceled';
       const updatedStr = asString(r.updatedAt);
+      const assigneeObj = asRecord(r.assignee);
+      const assignee =
+        asString(assigneeObj?.name) ??
+        asString(assigneeObj?.displayName) ??
+        asString(r.assignee) ??
+        null;
+
+      const priority =
+        asString(r.priorityLabel) ?? mapLinearPriority(r.priority) ?? null;
+
+      const teamObj = asRecord(r.team);
+      const team = asString(teamObj?.name) ?? asString(r.team) ?? null;
+      const labels = extractLabels(r.labels);
 
       items.push({
         externalId,
@@ -265,6 +283,10 @@ const linearAdapter: TodoAdapter = {
         remoteStatus: {id: stateId, label: stateLabel, type: stateType},
         completed,
         remoteDue: asString(r.dueDate) ?? null,
+        assignee,
+        priority,
+        team,
+        ...(labels ? {labels} : {}),
         statusOptions: LINEAR_DEFAULT_STATUSES,
         updatedAt: updatedStr ? Date.parse(updatedStr) || now : now,
       });
@@ -628,6 +650,13 @@ function githubRecord(row: unknown, now: number): RemoteTodoRecord | undefined {
 
   if (!externalId || !title) return undefined;
 
+  const assigneeObj = asRecord(r.assignee);
+  const assignee =
+    asString(assigneeObj?.login) ?? asString(asRecord(r.user)?.login) ?? null;
+
+  const labels = extractLabels(r.labels);
+  const updatedStr = asString(r.updated_at) ?? asString(r.updatedAt);
+
   return {
     externalId,
     key,
@@ -635,7 +664,10 @@ function githubRecord(row: unknown, now: number): RemoteTodoRecord | undefined {
     title,
     notes: asString(r.body),
     completed: asString(r.state) === 'closed',
-    updatedAt: now,
+    assignee,
+    team: githubRepo(r) ?? null,
+    ...(labels ? {labels} : {}),
+    updatedAt: updatedStr ? Date.parse(updatedStr) || now : now,
   };
 }
 

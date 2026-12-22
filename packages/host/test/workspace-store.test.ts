@@ -4,6 +4,11 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
+import type {AppContext} from '../src/app-context';
+import {fileStorage} from '../src/data/file-storage';
+import {MemoryBackend} from '../src/data/memory-backend';
+import {LOCAL_ACCOUNT} from '../src/data/record';
+import {projectHandlers} from '../src/handlers/project-handlers';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {
   migrateWorkspace,
@@ -11,9 +16,10 @@ import {
   threadToDisk,
   WORKSPACE_VERSION,
 } from '../src/stores/workspace/migrations.ts';
+import {WorkspaceRecords} from '../src/stores/workspace/workspace-records';
 
 const fresh = () => {
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-ws-'));
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loop-ws-'));
   const folder = path.join(dataDir, 'repo');
   mkdirSync(folder);
 
@@ -121,6 +127,336 @@ test('the store creates, reloads and deletes threads with normalized places', as
   store.deleteThread(cloud.id);
   assert.equal(store.activeThreadId, null);
   assert.equal(store.thread(cloud.id), undefined);
+});
+
+test('a project saved before Linear links existed opens with empty links', async () => {
+  const {dataDir, folder} = fresh();
+  const store = await WorkspaceStore.open(folder, dataDir);
+  const projectId = store.projects[0]?.id;
+  assert.ok(projectId);
+  store.saveWorkspaceGroup(projectId, {
+    id: 'group',
+    name: 'Group',
+    description: '',
+    notes: '',
+    issueIds: [],
+    linearProjectIds: [],
+    worktreeIds: [],
+  });
+
+  await store.flush();
+  const file = path.join(dataDir, 'workspace.json');
+  const saved = onDisk(dataDir);
+
+  for (const project of saved.projects) {
+    for (const group of project.groups as Record<string, unknown>[]) {
+      delete group.issueIds;
+      delete group.linearProjectIds;
+    }
+  }
+
+  writeFileSync(file, JSON.stringify(saved));
+  const group = (await WorkspaceStore.open(folder, dataDir)).project(projectId)
+    ?.groups?.[0];
+
+  assert.deepEqual(group?.issueIds, []);
+  assert.deepEqual(group?.linearProjectIds, []);
+});
+
+test('a project another backend kept from before Linear links existed loads and reloads with empty links', async () => {
+  const group = {
+    id: 'group',
+    name: 'Group',
+    description: '',
+    notes: '',
+    worktreeIds: [],
+  };
+
+  const project = {
+    id: 'p',
+    accountId: LOCAL_ACCOUNT,
+    name: 'P',
+    sources: [],
+    createdAt: 1,
+  };
+
+  const old = {...project, groups: [group]};
+  const backend = new MemoryBackend({projects: [old]});
+
+  const records = await WorkspaceRecords.open(backend, 'host');
+
+  const links = () => {
+    const g = records.data.projects[0]?.groups?.[0];
+
+    return [g?.name, g?.issueIds, g?.linearProjectIds];
+  };
+
+  assert.deepEqual(links(), ['Group', [], []]);
+
+  // Another host, or a sync import, writes the row as an older copy shaped it.
+  await backend.write({
+    projects: {
+      put: [{...project, rev: 1, groups: [{...group, name: 'Renamed'}]}],
+      delete: [],
+    },
+  });
+
+  await records.refreshAsync();
+  assert.deepEqual(links(), ['Renamed', [], []]);
+
+  // Filling the lists in is not a change to save.
+  const writes = backend.writes;
+  records.save();
+  await records.flush();
+  assert.equal(backend.writes, writes);
+});
+
+test('workspace groups persist, move worktrees exclusively and prune removed worktrees', async () => {
+  const {dataDir, folder} = fresh();
+  const store = await WorkspaceStore.open(folder, dataDir);
+  const projectId = store.projects[0]?.id;
+  assert.ok(projectId);
+  store.addWorktree(projectId, {id: 'w', repos: [], createdAt: 1});
+  assert.equal(store.project(projectId)?.groups, undefined);
+  const group = {
+    id: 'group',
+    name: 'Group',
+    description: 'Description',
+    notes: 'Notes',
+    issueIds: ['CET-1'],
+    linearProjectIds: ['p'],
+    worktreeIds: ['w'],
+  };
+
+  store.saveWorkspaceGroup(projectId, {
+    ...group,
+    taskIds: ['local:a', 'local:a'],
+  });
+
+  store.saveWorkspaceGroup(projectId, group); // Older client without taskIds.
+  const home = {...group, id: 'default', name: 'Home'};
+  store.saveWorkspaceGroup(projectId, {...home, worktreeIds: ['w', 'w']});
+  assert.throws(
+    () =>
+      store.saveWorkspaceGroup(projectId, {
+        ...group,
+        id: 'other',
+        worktreeIds: ['foreign'],
+      }),
+    /Worktree not found/,
+  );
+
+  await store.flush();
+  const reopened = await WorkspaceStore.open(folder, dataDir);
+  const project = reopened.project(projectId);
+  assert.ok(project);
+  assert.deepEqual(reopened.toPublicProject(project).groups, [
+    {...group, taskIds: ['local:a'], worktreeIds: []},
+    home,
+  ]);
+
+  assert.throws(
+    () => reopened.moveWorktreesToGroup(projectId, 'missing', ['w']),
+    /not found/,
+  );
+
+  assert.throws(
+    () => reopened.moveWorktreesToGroup(projectId, group.id, ['w', 'foreign']),
+    /not found/,
+  );
+
+  assert.deepEqual(reopened.project(projectId)?.groups?.[1], home);
+  reopened.saveWorkspaceGroup(projectId, {...group, taskIds: []});
+  reopened.moveWorktreesToGroup(projectId, group.id, ['w']);
+  reopened.saveWorkspaceGroup(projectId, home); // A stale save must not move w back.
+  assert.deepEqual(reopened.project(projectId)?.groups, [
+    {...group, taskIds: []},
+    {...home, worktreeIds: []},
+  ]);
+
+  reopened.saveWorkspaceGroup(projectId, {...group, name: 'Renamed'});
+  reopened.removeWorktree(projectId, 'w');
+  assert.deepEqual(reopened.project(projectId)?.groups, [
+    {...group, name: 'Renamed', taskIds: [], worktreeIds: []},
+    {...home, worktreeIds: []},
+  ]);
+});
+
+test('named project orchestrators stay unique, checkout-free and scoped across saves and restarts', async () => {
+  const {dataDir, folder} = fresh();
+  let store = await WorkspaceStore.open(folder, dataDir);
+  const id = store.projects[0]!.id;
+  const discarded: string[] = [];
+  const cleared: string[] = [];
+  const handlers = () =>
+    projectHandlers({
+      store,
+      storage: fileStorage(dataDir),
+      bots: {ofProject: () => undefined},
+      settings: {
+        featureFlag: (id: string) => id === 'projects',
+        modelFor: () => undefined,
+      },
+      activate: store.setActive.bind(store),
+      async drainOrchestrator() {},
+      threads: {discard: (id: string) => discarded.push(id)},
+      queue: {clear: (id: string) => cleared.push(id)},
+      broadcastWorkspace() {},
+    } as unknown as AppContext);
+
+  const group = {
+    id: 'g',
+    name: 'Launch',
+    description: '',
+    notes: '',
+    issueIds: [],
+    linearProjectIds: [],
+    worktreeIds: [],
+  };
+
+  const settings = {autoReplies: false, askBeforeStart: false};
+  const api = handlers();
+  await api.saveWorkspaceGroup(id, group, 'create');
+
+  for (const invalid of ['default', 'missing']) {
+    await assert.rejects(
+      async () => api.openProjectOrchestrator(id, invalid),
+      /Named project/,
+    );
+
+    await assert.rejects(
+      async () => api.setProjectOrchestration(id, invalid, settings),
+      /Named project/,
+    );
+  }
+
+  const [threadId, again] = await Promise.all([
+    api.openProjectOrchestrator(id, 'g'),
+    api.openProjectOrchestrator(id, 'g'),
+  ]);
+
+  assert.equal(threadId, again);
+  assert.equal(store.activeThreadId, threadId);
+  assert.equal(store.thread(threadId)?.worktreeId, null);
+  assert.deepEqual(store.mounts(id, threadId), []);
+  const local = store.createThread(id, 'Local');
+  assert.throws(
+    () => store.setThreadsWorktree([local.id, threadId], 'w'),
+    /orchestrator/,
+  );
+
+  assert.equal(local.worktreeId, null);
+  assert.throws(
+    () => store.setThreadProject(threadId, 'other'),
+    /orchestrator/,
+  );
+
+  await api.setProjectOrchestration(id, 'g', settings);
+  await api.saveWorkspaceGroup(id, {...group, notes: 'Changed'});
+  store.updateThread(threadId, {archivedAt: Date.now()});
+  await store.flush();
+
+  store = await WorkspaceStore.open(folder, dataDir);
+  const reopened = handlers();
+  assert.deepEqual(
+    store.toPublicProject(store.project(id)!).groups?.[0]?.orchestration,
+    settings,
+  );
+
+  assert.equal(await reopened.openProjectOrchestrator(id, 'g'), threadId);
+  assert.equal(store.thread(threadId)?.archivedAt, undefined);
+  const {revision} = await reopened.workspaceGroupImpact(id, 'g');
+  await reopened.deleteWorkspaceGroup(id, 'g', revision);
+  assert.deepEqual(discarded, [threadId]);
+  assert.deepEqual(cleared, [threadId]);
+  store = await WorkspaceStore.open(folder, dataDir);
+  assert.equal(store.activeThreadId, null);
+  assert.ok(store.thread(threadId)?.archivedAt);
+  assert.equal(store.thread(threadId)?.orchestratorGroupId, 'g');
+  assert.deepEqual(store.mounts(id, threadId), []);
+  assert.equal(store.thread(local.id)?.archivedAt, undefined);
+});
+
+test('deleting a group rejects stale confirmation and keeps the original worktree and thread after reload', async () => {
+  const {dataDir, folder} = fresh();
+  const store = await WorkspaceStore.open(folder, dataDir);
+  const id = store.projects[0]!.id;
+  const handlers = projectHandlers({
+    store,
+    storage: fileStorage(dataDir),
+    bots: {ofProject: () => undefined},
+    settings: {
+      featureFlag: (id: string) => id === 'projects',
+      modelFor: () => ({id: 'm'}),
+    },
+    threads: {discard() {}},
+    queue: {clear() {}},
+    drainOrchestrator: async () => {},
+    activate() {},
+    broadcastWorkspace() {},
+  } as unknown as AppContext);
+
+  const group = {
+    id: 'g',
+    name: 'Launch',
+    description: '',
+    notes: 'note',
+    issueIds: ['DEV-1'],
+    taskIds: ['local:a'],
+    linearProjectIds: [],
+    worktreeIds: [],
+  };
+
+  await handlers.saveWorkspaceGroup(id, group, 'create');
+  store.addWorktree(id, {id: 'w', repos: [], createdAt: 1});
+  store.moveWorktreesToGroup(id, 'g', ['w']);
+  const t = store.createThread(id, 'Keep this', undefined, 'w');
+  const orchId = await handlers.openProjectOrchestrator(id, 'g');
+  const before = await handlers.workspaceGroupImpact(id, 'g');
+  assert.equal(before.links, 2);
+  assert.equal(before.threads, 1);
+  assert.equal(before.hasOrchestrator, true);
+  assert.equal(before.worktrees, 1);
+
+  await handlers.saveWorkspaceGroup(id, {...group, name: 'Renamed'}, 'edit');
+  assert.equal(store.thread(orchId)?.title, 'Renamed orchestrator');
+
+  store.updateThread(orchId, {title: 'Custom project chat'});
+  await handlers.saveWorkspaceGroup(
+    id,
+    {...group, name: 'Renamed Again'},
+    'edit',
+  );
+
+  assert.equal(store.thread(orchId)?.title, 'Custom project chat');
+
+  await handlers.saveWorkspaceGroup(id, {
+    ...group,
+    name: 'Renamed',
+    notes: 'Updated notes',
+  });
+
+  await assert.rejects(
+    async () => handlers.deleteWorkspaceGroup(id, 'g', before.revision),
+    /changed/,
+  );
+
+  await assert.rejects(
+    async () => handlers.deleteWorkspaceGroup(id, 'default', before.revision),
+    /Default/,
+  );
+
+  const current = await handlers.workspaceGroupImpact(id, 'g');
+  await handlers.deleteWorkspaceGroup(id, 'g', current.revision);
+  await assert.rejects(
+    async () => handlers.saveWorkspaceGroup(id, group),
+    /no longer exists/,
+  );
+
+  const reopened = await WorkspaceStore.open(folder, dataDir);
+  assert.deepEqual(reopened.project(id)?.groups, []);
+  assert.equal(reopened.thread(t.id)?.worktreeId, 'w');
+  assert.equal(reopened.project(id)?.worktrees?.[0]?.id, 'w');
 });
 
 test('removing a worktree moves its threads to Local and lets go of a blank thread there', async () => {
@@ -294,6 +630,7 @@ test('migrating v5 -> v6 upgrades unmodified preset stage prompts and preserves 
     stages[0]!.prompt,
     /Judge whether an issue is user-facing by its symptom/,
   );
+
   assert.equal(stages[1]!.prompt, 'custom build');
   assert.match(stages[2]!.prompt, /Never fabricate synthetic UI mockups/);
   assert.match(stages[3]!.prompt, /Publish evidence:/);
@@ -301,4 +638,97 @@ test('migrating v5 -> v6 upgrades unmodified preset stage prompts and preserves 
     migrated.projects[1]!.board!.stages[0]!.prompt,
     'my custom proof',
   );
+});
+
+test('migrateWorkspace v6 -> v7 updates unmodified loop_board prompts to werk_board while keeping custom prompts', () => {
+  const v6Build = [
+    'Build the fix or feature end to end using the baseline evidence and approach from Prepare. Fix the underlying invariant rather than adding call-site band-aids, reuse existing codebase patterns instead of duplicating logic, remove superseded or dead code paths, and avoid speculative abstractions or unrelated edits.',
+    '',
+    'Review your full git diff before finishing to catch leftovers or drift, add or update tests, and verify checks pass. Explain what you changed and verified in short, clear, readable terms without unnecessary prose. Address any relevant challenges raised by stage bots, then move this thread to Proof with loop_board.',
+  ].join('\n');
+
+  const migrated = migrateWorkspace({
+    version: 6,
+    projects: [
+      {
+        id: 'p1',
+        name: 'App',
+        sources: [],
+        createdAt: 1,
+        board: {
+          stages: [
+            {id: 'build', name: 'Build', prompt: v6Build, gate: 'auto'},
+            {id: 'proof', name: 'Proof', prompt: 'custom proof', gate: 'you'},
+          ],
+        },
+      },
+    ],
+    threads: [],
+    activeProjectId: 'p1',
+    activeThreadId: null,
+  });
+
+  assert.equal(migrated.version, WORKSPACE_VERSION);
+  assert.match(migrated.projects[0]!.board!.stages[0]!.prompt, /werk_board/);
+  assert.doesNotMatch(
+    migrated.projects[0]!.board!.stages[0]!.prompt,
+    /loop_board/,
+  );
+
+  assert.equal(migrated.projects[0]!.board!.stages[1]!.prompt, 'custom proof');
+});
+
+test('migrateWorkspace v7 -> v8 deduplicates folder sources on projects and preserves bound paths', () => {
+  const migrated = migrateWorkspace({
+    version: 7,
+    projects: [
+      {
+        id: 'p-bot',
+        name: 'Helper',
+        sources: [
+          {id: 's1', kind: 'folder', name: 'bot-1', path: ''},
+          {
+            id: 's2',
+            kind: 'folder',
+            name: 'bot-1',
+            path: '/Users/me/bots/bot-1',
+          },
+          {
+            id: 's3',
+            kind: 'folder',
+            name: 'bot-1',
+            path: '/Users/me/bots/bot-1',
+          },
+        ],
+        createdAt: 1,
+      },
+    ],
+    threads: [],
+    activeProjectId: 'p-bot',
+    activeThreadId: null,
+  });
+
+  assert.equal(migrated.version, WORKSPACE_VERSION);
+  assert.deepEqual(migrated.projects[0]!.sources, [
+    {id: 's1', kind: 'folder', name: 'bot-1', path: '/Users/me/bots/bot-1'},
+  ]);
+});
+
+test('two WorkspaceStore writers creating projects concurrently preserve both projects on disk', async () => {
+  const {dataDir, folder} = fresh();
+  const sources = [{kind: 'folder' as const, path: folder}];
+  const writerA = await WorkspaceStore.open(null, dataDir);
+  const p1 = writerA.createProject({name: 'First', sources});
+  await writerA.flush();
+
+  const writerB = await WorkspaceStore.open(null, dataDir);
+  const p2 = writerB.createProject({name: 'From B', sources});
+  await writerB.flush();
+
+  // Writer A saves a new project without having reloaded p2; write.order must not drop p2.
+  const p3 = writerA.createProject({name: 'From A', sources});
+  await writerA.flush();
+
+  const savedIds = onDisk(dataDir).projects.map(p => p.id as string);
+  assert.deepEqual(savedIds.sort(), [p1.id, p2.id, p3.id].sort());
 });

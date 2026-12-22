@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 
 import {
   type ApprovalPolicy,
@@ -6,12 +6,13 @@ import {
   ClientMsg,
   type CoreEvent,
   type CoreEventInput,
+  type ExternalOrigin,
   type MessageIntent,
   type RecalledEntry,
   STEERED,
   type TurnStatus,
   type Usage,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
@@ -26,12 +27,12 @@ import {
   announcedContext,
   buildContext,
   type ContextSection,
-  renderContext,
   renderWorkspace,
   renderNotes,
   renderReminder,
   stateOf,
   withContextState,
+  workspaceKeyOf,
 } from '../../intelligence/context/context-block.ts';
 import {
   type PromptSizes,
@@ -53,11 +54,13 @@ import {
 import {buildSystemPrompt} from '../../intelligence/context/system-prompt.ts';
 import {workspaceWatch} from '../../intelligence/context/workspace-watch.ts';
 import {modelView, withTime} from '../../intelligence/memory/index.ts';
+import {marksOf, withoutCompaction} from '../../intelligence/memory/marks.ts';
 import type {
   CallInfo,
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
+import {withUsage} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
 import {
   DEFAULT_MODEL_INPUTS,
@@ -68,7 +71,11 @@ import {
 import {wellFormedDeep} from '../../shared/text.ts';
 import {READ_HISTORY} from '../../shared/tool-names.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
-import {historyTool} from '../capabilities/history-tool.ts';
+import {
+  type HistoryAccess,
+  historyTool,
+  type ThreadHistoryReader,
+} from '../capabilities/history-tool.ts';
 import {
   assembleTools,
   NO_PROVIDER,
@@ -87,6 +94,7 @@ import {
   classifyEmptyReply,
   decideEmptyRetry,
   emptyReplyMessage,
+  incompleteReplyFailure,
   sleepAbortable,
 } from './empty-reply.ts';
 import {
@@ -163,7 +171,7 @@ export class Session {
   private readonly historyTool: Tool;
   /** Scoped image limits cache (shared per host when provided via `opts.learnedLimits`, never process-global). */
   private readonly learnedLimits: Map<string, Partial<ImageLimits>>;
-  /** Rokura's tool names by the names the model sees, for tools the model harness renamed. */
+  /** n8n Werk's tool names by the names the model sees, for tools the model harness renamed. */
   private modelNames: Record<string, string> = {};
   private readonly budget: ContextBudget;
   private readonly memory: MemoryScheduler;
@@ -192,6 +200,7 @@ export class Session {
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
     this.learnedLimits = opts.learnedLimits ?? new Map();
+
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
     this.historyTool = historyTool(() => this.messages, opts.loadThreadHistory);
 
@@ -218,6 +227,7 @@ export class Session {
       harness: () => this.harness,
       lastCallAt: () => this.lastCallAt,
       running: () => this.running,
+      signal: () => this.abort?.signal,
       emit,
       changedFrom: index => this.changedFrom(index),
       checkpoint: () => this.checkpoint(),
@@ -239,6 +249,7 @@ export class Session {
       approvals: this.approvals,
       tools: () => this.tools,
       jobs: () => this.jobs,
+      history: () => this.historyAccess(),
       steered: () => this.steers.length > 0,
       emit,
       checkpoint: pending => this.checkpoint(pending),
@@ -309,7 +320,18 @@ export class Session {
 
   /** The conversation so far, in a form that can be passed back as `history`. */
   get history(): readonly ModelMessage[] {
-    return this.messages;
+    return this.memory.compactionOnly ? this.savedHistory(0) : this.messages;
+  }
+
+  private savedHistory(at: number): ModelMessage[] {
+    const messages = this.messages.slice(at);
+    if (!this.memory.compactionOnly) return messages;
+    // Thinking signed against a compacted prompt can't be replayed against the full transcript.
+    const first = this.messages.find(m => marksOf(m).resume);
+    const resume = marksOf(first).resume;
+    if (resume) dropSignedThinking(messages, resume.from - at);
+
+    return messages.map(withoutCompaction);
   }
 
   /** Entry point for all client messages, regardless of transport. */
@@ -324,6 +346,7 @@ export class Session {
           msg.intent,
           msg.edited,
           options,
+          msg.external,
         );
 
         return;
@@ -392,14 +415,18 @@ export class Session {
     const child = new Session({
       id: opts.id,
       model: opts.model ?? this.opts.model,
-      providerOptions: opts.providerOptions ?? this.opts.providerOptions,
+      providerOptions:
+        opts.providerOptions ??
+        (opts.model ? undefined : this.opts.providerOptions),
       // A child on another model mustn't inherit this model's quirks.
       modelHarness:
         opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
-      ...(opts.contextWindow && {contextWindow: opts.contextWindow}),
+      contextWindow: opts.contextWindow ?? this.opts.contextWindow,
       sandbox: opts.sandbox ?? this.opts.sandbox,
       ...(opts.jobs && {jobs: opts.jobs}),
       policy: narrowerPolicy(asked, this.opts.policy),
+      ephemeral: this.opts.ephemeral,
+      reviewProfile: this.opts.reviewProfile,
       maxSteps: opts.maxSteps,
       // A subagent's job is often only reading, and it has its own step and time limits; nobody is there to continue it.
       readLoopGuard: false,
@@ -407,14 +434,15 @@ export class Session {
         maxImages: this.opts.maxImages,
       }),
       tools: opts.tools,
+      memory: 'compaction-only',
       // A catalog of its own, without what else comes with extra tools: it's still a child, not a main agent.
       ...(deferred && {
         loadTools: async () => ({tools: {}, deferred}),
         watchWorkspace: false,
-        memory: false,
       }),
       role: opts.role,
       cacheKey: opts.cacheKey,
+      ...(this.opts.workspaceKey && {workspaceKey: this.opts.workspaceKey}),
       // Images its tools return are stored with this thread's; on another model, what it takes isn't known here.
       ...(!opts.model && {
         readAttachment: this.opts.readAttachment,
@@ -481,7 +509,7 @@ export class Session {
    */
   private replyQuickly(steer: Steer): void {
     const quickReply = this.opts.quickReply;
-    if (!quickReply) return;
+    if (!quickReply || steer.intent) return;
     const asking = new AbortController();
     steer.asking = asking;
     const shown = this.steers.flatMap((s): ModelMessage[] =>
@@ -573,11 +601,16 @@ export class Session {
     this.approvals.cancelAll();
   }
 
+  /** Reserves a place in the transcript for a host event without adding to the model's messages. */
+  reserveEventSeq(): number {
+    return this.seq++;
+  }
+
   private emit(event: CoreEventInput): void {
     this.opts.onEvent({
       ...event,
       sessionId: this.id,
-      seq: this.seq++,
+      seq: this.reserveEventSeq(),
     } as CoreEvent);
   }
 
@@ -587,7 +620,7 @@ export class Session {
     this.checkpointed = this.messages.length;
     this.opts.onCheckpoint({
       at,
-      messages: this.messages.slice(at),
+      messages: this.savedHistory(at),
       pending: [...pending],
     });
   }
@@ -621,6 +654,7 @@ export class Session {
     intent?: MessageIntent,
     edited?: true,
     options?: TurnOptions,
+    external?: ExternalOrigin,
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -652,11 +686,16 @@ export class Session {
       withdrawn?: boolean,
       errorSource?: 'sandbox' | 'safety',
     ): Promise<TurnResult> => {
-      // Before the turn reports finishing, which can start the next one right away.
-      await this.watch?.snapshot();
+      // Only a subsequent turn can use this baseline. Keep mid-turn change detection in ephemeral runs.
+      if (!this.opts.ephemeral) await this.watch?.snapshot();
 
-      // When post-turn observation is skipped, wait for any in-flight mid-turn observation before reporting finished.
-      if (!observeOnFinish && status !== 'failed' && !abort.signal.aborted) {
+      // One-shot threads drain a mid-turn observation. A child discards it when the run ends.
+      if (
+        !observeOnFinish &&
+        !this.memory.compactionOnly &&
+        status !== 'failed' &&
+        !abort.signal.aborted
+      ) {
         await this.memory.drain(abort.signal);
       }
 
@@ -700,6 +739,7 @@ export class Session {
       text,
       ...(attachments.length ? {attachments} : {}),
       ...(intent ? {intent} : {}),
+      ...(external ? {external} : {}),
       ...(edited ? {edited: true} : {}),
       ...(runtime ? {runtime} : {}),
     });
@@ -727,7 +767,14 @@ export class Session {
 
       // Over the window, continuing from observations is the one way to fit, whether or not the cache expired: they're
       // brought up to date first, so they cover everything before this message.
-      const over = this.budget.overLimit() > 0 || this.overflowed;
+      // A resumed child has the raw transcript but none of the previous run's private summaries.
+      const over =
+        this.budget.overLimit() > 0 ||
+        this.overflowed ||
+        (turnStart > 0 &&
+          this.memory.compactionOnly &&
+          this.memory.atWaitThreshold());
+
       this.overflowed = false;
 
       if (over) {
@@ -766,7 +813,7 @@ export class Session {
       /** Consecutive steps where every tool call was rejected by the SDK (e.g. unrepairable JSON). */
       let invalidSteps = 0;
       let retryHint: string | undefined;
-      /** One-shot in-turn recovery when the provider reports context overflow despite our budget estimate. */
+      /** Whether this step already recovered from a context overflow the provider reported despite our estimate. */
       let overflowRecovered = false;
       let rerouteNotified = false;
       const readLoop =
@@ -818,6 +865,13 @@ export class Session {
             m => m.model,
             {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
             async () => {
+              const call = () =>
+                this.modelStep(abort.signal, usage, step, false, 0, retryHint);
+
+              // After compaction the prompt includes the child's private summary.
+              const privateView =
+                this.memory.compactionOnly && this.memory.compactions() > 0;
+
               ({
                 calls,
                 answered,
@@ -826,14 +880,9 @@ export class Session {
                 finishReason,
                 servedModelId,
                 safetyMarker,
-              } = await this.modelStep(
-                abort.signal,
-                usage,
-                step,
-                false,
-                0,
-                retryHint,
-              ));
+              } = await (privateView
+                ? withUsage({privateContent: true}, call)
+                : call()));
             },
           );
         } catch (err) {
@@ -857,6 +906,7 @@ export class Session {
           this.writing = false;
         }
 
+        overflowRecovered = false;
         this.checkpoint();
 
         const requestedModelId =
@@ -950,6 +1000,31 @@ export class Session {
           // The user steered while the agent was giving its final reply: it answers that before finishing.
           if (await this.takeSteers()) continue;
 
+          // A stream that emitted partial text and then ended with an abnormal finish reason (e.g. token limit,
+          // upstream gateway error, or safety block) was cut off mid-reply: fail the turn so the user can Continue
+          // instead of silently marking a half-sentence as completed.
+          const incomplete = incompleteReplyFailure(finishReason);
+
+          if (incomplete) {
+            if (incomplete.kind === 'safety') {
+              this.emit({
+                type: 'safety.notice',
+                kind: 'blocked',
+                message: incomplete.message,
+                ...(finishReason ? {reason: finishReason} : {}),
+              });
+
+              return await finish(
+                'failed',
+                incomplete.message,
+                false,
+                'safety',
+              );
+            }
+
+            return await finish('failed', incomplete.message);
+          }
+
           if (safetyMarker) {
             this.emit({
               type: 'safety.notice',
@@ -988,7 +1063,7 @@ export class Session {
           );
 
           if (pre.notes.length) {
-            stepTold = mergeTold(stepTold, pre.told);
+            stepTold = mergeTold(stepTold, pre.told, baseTold);
 
             for (const entry of pre.recalled) {
               if (!preRecalledIds.has(entry.id)) {
@@ -1001,6 +1076,7 @@ export class Session {
               type: 'tool.started',
               callId: call.toolCallId,
               tool: call.toolName,
+              at: Date.now(),
               input: call.input,
             });
 
@@ -1052,11 +1128,21 @@ export class Session {
 
         // Things the agent should know before its next call ride on this step's results, which keeps the history's
         // shape (a user message here would read as a new turn).
-        const ranStepCalls = runnableCalls.map(c => ({
-          tool: c.toolName,
-          input: c.input,
-          ...(metas.has(c.toolCallId) ? {meta: metas.get(c.toolCallId)} : {}),
-        }));
+        const partById = new Map(pending.map(p => [p.toolCallId, p]));
+        const ranStepCalls = runnableCalls.map(c => {
+          const outType = partById.get(c.toolCallId)?.output.type;
+          const ok =
+            outType !== OUTPUT.errorText &&
+            outType !== OUTPUT.errorJson &&
+            outType !== OUTPUT.executionDenied;
+
+          return {
+            tool: c.toolName,
+            input: c.input,
+            ok,
+            ...(metas.has(c.toolCallId) ? {meta: metas.get(c.toolCallId)} : {}),
+          };
+        });
 
         const {notes, told, recalled} = await this.collectNotes(
           'step',
@@ -1098,8 +1184,13 @@ export class Session {
       return await finish('step-limit');
     } catch (err) {
       // Stopped before the agent said or did anything: take the turn back, so the user can edit and resend the message.
-      // Messages the app wrote (e.g. continuing an interrupted turn) aren't the user's to edit, so those stay.
-      if (abort.signal.aborted && !intent && this.seq === quietSeq) {
+      // App-written and external channel messages don't belong in the local composer, so those stay.
+      if (
+        abort.signal.aborted &&
+        !intent &&
+        !external &&
+        this.seq === quietSeq
+      ) {
         this.messages.length = turnStart;
         this.memory.tookBack();
         this.changedFrom(turnStart);
@@ -1149,6 +1240,8 @@ export class Session {
         errorSource(err),
       );
     } finally {
+      // An unused background summary mustn't hold up the report or write after the child returns.
+      if (this.memory.compactionOnly && this.memory.observing) abort.abort();
       this.abort = undefined;
       this.pendingResults = [];
       for (const steer of this.steers.splice(0)) steer.asking?.abort();
@@ -1172,13 +1265,32 @@ export class Session {
     );
 
     // Always offered when memory or cross-thread history reading is on, so the tool list doesn't change (and break the cache) on a resume.
-    if (this.memory.settings || this.opts.loadThreadHistory)
+    // When script mode (`run_script`) is active, thread history is exposed via `history.*` inside `run_script` instead of a redundant top-level tool.
+    if (
+      !this.memory.compactionOnly &&
+      (this.memory.settings || this.opts.loadThreadHistory) &&
+      !this.tools.run_script
+    )
       this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
     this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
-      catalog: Boolean(this.opts.loadTools),
+      catalog:
+        Boolean(this.opts.loadTools) &&
+        (!this.opts.reviewProfile || Boolean(this.extra.deferred?.length)),
     });
 
     return this.systemPrompt;
+  }
+
+  /** History access exposed to `run_script` (`history.*`). Always covers this session's messages (including subagents); adds cross-thread reader when configured. */
+  private historyAccess(): HistoryAccess {
+    const raw = this.opts.loadThreadHistory;
+    const reader: ThreadHistoryReader | undefined =
+      typeof raw === 'function' ? {loadFull: raw} : raw;
+
+    return {
+      messages: () => this.messages,
+      ...(reader ? {reader} : {}),
+    };
   }
 
   /** Deferred namespaces currently reachable via `call_tool`, with live namespaces overriding static ones. */
@@ -1233,17 +1345,33 @@ export class Session {
       ),
     ]);
 
-    // Siblings start with the same workspace and different briefs. Keep each
-    // snapshot after the shared part, even if the files changed between calls.
-    const workspace =
-      !before && this.opts.parentPolicy ? renderWorkspace(sections) : undefined;
+    const ephemeral = Boolean(this.opts.ephemeral || this.opts.reviewProfile);
+    // Siblings start with the same rules and different file lists, seconds apart, so theirs are cached too.
+    // Ephemeral runs share only rules and catalog across independent checkouts.
+    const workspace = before
+      ? undefined
+      : renderWorkspace(sections, {
+          cacheRules: Boolean(this.opts.parentPolicy),
+          ephemeral,
+        });
+
+    let ephemeralKey: string | undefined;
+
+    if (ephemeral && workspace && workspace.prefixChars > 0) {
+      // Route matching prefixes together without a thread id or absolute checkout path.
+      const hash = createHash('sha256')
+        .update(workspace.text.slice(0, workspace.prefixChars))
+        .digest('hex');
+
+      ephemeralKey = `ephemeral:${this.opts.parentPolicy ? 'child' : 'parent'}:${hash.slice(0, 24)}`;
+      this.opts.cacheKey = ephemeralKey;
+    }
 
     const block = before
       ? renderReminder(before, sections, notes)
-      : [
-          workspace?.text ?? renderContext(sections),
-          ...(notes.length ? [renderNotes(notes)] : []),
-        ].join('\n');
+      : [workspace?.text, ...(notes.length ? [renderNotes(notes)] : [])].join(
+          '\n',
+        );
 
     const message = this.messages[index];
     if (!block || message?.role !== ROLE.user) return sections;
@@ -1257,6 +1385,7 @@ export class Session {
       stateOf(sections),
       !before,
       workspace?.prefixChars,
+      ephemeral ? ephemeralKey : this.opts.workspaceKey,
     );
 
     this.messages[index] =
@@ -1375,11 +1504,17 @@ export class Session {
    * The request for a model call: the system prompt (in a message, so the harness can give it its own cache point), the
    * conversation as the model sees it, and the tools.
    */
-  private async request(step: number, retryHint?: string) {
+  private async request(
+    step: number,
+    retryHint?: string,
+    partialAssistant?: string,
+  ) {
     const harness = this.harness;
+    const workspaceKey = workspaceKeyOf(this.messages);
     const call: CallInfo = {
       sessionId: this.id,
       cacheKey: this.opts.cacheKey ?? this.id,
+      ...(workspaceKey && {workspaceKey}),
       step,
       ...(this.opts.contextWindow
         ? {contextWindow: this.opts.contextWindow}
@@ -1389,7 +1524,10 @@ export class Session {
         : {}),
     };
 
-    const view = modelView(this.messages);
+    const view = modelView(this.messages, {
+      scriptMode: Boolean(this.tools.run_script),
+    });
+
     let messages = [...view];
 
     if (this.opts.readAttachment) {
@@ -1402,6 +1540,13 @@ export class Session {
 
       messages = fitted.messages;
       this.lastSent = fitted.sent;
+    }
+
+    if (partialAssistant) {
+      messages = [
+        ...messages,
+        {role: ROLE.assistant, content: partialAssistant},
+      ];
     }
 
     if (retryHint) {
@@ -1553,7 +1698,7 @@ export class Session {
         budget: this.budget,
         promptSizes: this.promptSizes,
         emit: event => this.emit(event),
-        request: (s, hint) => this.request(s, hint),
+        request: (s, hint, partial) => this.request(s, hint, partial),
         currentDeferred: () => this.currentDeferred(),
         dropThinking: from => this.dropThinking(from),
         lowerImageLimits: err => this.lowerImageLimits(err),
@@ -1588,14 +1733,31 @@ interface Steer {
 function mergeTold(
   base: Record<string, string>,
   next: Record<string, string>,
+  original: Record<string, string>,
 ): Record<string, string> {
   const out = {...base};
 
   for (const [id, key] of Object.entries(next)) {
     const prev = out[id];
 
-    if (!prev || prev === key) {
+    if (key === original[id] || key === prev) continue;
+
+    if (!prev) {
       out[id] = key;
+    } else if (id === 'memory-recall') {
+      // Every sibling starts from the same snapshot. Apply only its changes, keeping
+      // one digest per rule so a correction followed by an undo cannot loop on retry.
+      const unchanged = new Set(original[id]?.split(','));
+      const latest = new Map(prev.split(',').map(k => [k.split(':')[0], k]));
+
+      for (const k of key.split(',')) {
+        if (unchanged.has(k)) continue;
+        const rule = k.split(':')[0];
+        latest.delete(rule);
+        latest.set(rule, k);
+      }
+
+      out[id] = [...latest.values()].slice(-80).join(',');
     } else {
       out[id] = [...new Set([...prev.split(','), ...key.split(',')])]
         .filter(Boolean)

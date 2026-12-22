@@ -3,6 +3,7 @@ import {test} from 'node:test';
 
 import {
   fixGitErrorPrompt,
+  parseGitErrorFixPrompt,
   summarizeGitError,
 } from '../src/renderer/src/features/changes/git-error-summary.ts';
 
@@ -80,4 +81,31 @@ test('fixGitErrorPrompt includes the title, action and full raw output', () => {
   assert.match(prompt, /Pre-commit hook failed/);
   assert.match(prompt, /git commit/);
   assert.match(prompt, /pre-commit failed\nerror details/);
+});
+
+test('parseGitErrorFixPrompt round-trips fixGitErrorPrompt output', () => {
+  const error = {
+    action: 'push' as const,
+    message: [
+      'To github.com:n8n-io/loop.git',
+      ' ! [rejected]        HEAD -> chore/mcp-sdk-2-6 (non-fast-forward)',
+      "error: failed to push some refs to 'github.com:n8n-io/loop.git'",
+    ].join('\n'),
+  };
+
+  assert.deepEqual(parseGitErrorFixPrompt(fixGitErrorPrompt(error)), error);
+});
+
+test('parseGitErrorFixPrompt returns null for ordinary user messages', () => {
+  assert.equal(
+    parseGitErrorFixPrompt('Push rejected. Please help me fix it.'),
+    null,
+  );
+
+  assert.equal(
+    parseGitErrorFixPrompt(
+      'Push rejected. Please fix the underlying issue so this git rebase succeeds:\n\n```\nerr\n```',
+    ),
+    null,
+  );
 });

@@ -1,5 +1,5 @@
-import type {CoreEvent, MessageIntent} from '@n8n-loop/protocol';
-import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
+import type {CoreEvent, MessageIntent} from '@n8n-werk/protocol';
+import {answerSummary, runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 
 import type {DesktopShell} from '../env';
 import {cardAsks} from './bot-handoff';
@@ -15,7 +15,9 @@ export const UNANSWERED_AFTER_MS = 30 * 60 * 1000;
 export function unansweredAfterMs(
   env: Record<string, string | undefined> = process.env,
 ): number {
-  const set = Number(env.LOOP_UNANSWERED_AFTER_MS);
+  const set = Number(
+    env.WERK_UNANSWERED_AFTER_MS ?? env.LOOP_UNANSWERED_AFTER_MS,
+  );
 
   return Number.isFinite(set) && set > 0 ? set : UNANSWERED_AFTER_MS;
 }

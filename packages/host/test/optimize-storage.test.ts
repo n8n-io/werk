@@ -257,7 +257,7 @@ test('walkBlobFiles and copyForFork skip local-only browser screenshots and prev
     ]);
 
     const files = new ThreadFiles(threadsDir);
-    files.copyForFork('t1', 't2', false);
+    await files.copyForFork('t1', 't2', false);
     assert.equal(existsSync(join(threadsDir, 't2', 'attachment.png')), true);
     assert.equal(
       existsSync(join(threadsDir, 't2', 'previews', 'p1', 'index.html')),

@@ -1,9 +1,10 @@
-import {TelemetryProvider} from '@n8n-loop/telemetry/react';
+import {TelemetryProvider} from '@n8n-werk/telemetry/react';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 
 import {Toaster} from '@/components/ui/sonner';
 import {TooltipProvider} from '@/components/ui/tooltip';
+import {applyAccessibility} from '@/lib/accessibility';
 import {host, local} from '@/lib/host';
 import {showScrollbarsWhileScrolling} from '@/lib/scrollbars';
 import {telemetry, TelemetrySync} from '@/lib/telemetry';
@@ -34,6 +35,7 @@ local()?.onFrameEscape(() => {
   );
 });
 
+applyAccessibility();
 applyTheme();
 showScrollbarsWhileScrolling();
 // Pre-warm local terminal appearance in the background so the first terminal tab opens immediately.
@@ -43,7 +45,7 @@ void loadTerminalDefaults();
 // rather than show a blank window.
 const root = document.getElementById('root')!;
 
-if (window.n8nLoop.movingData) {
+if ((window.n8nWerk ?? window.n8nLoop)?.movingData) {
   root.innerHTML =
     '<div style="height:100vh;display:grid;place-items:center;font:13px system-ui;color:GrayText;background:Canvas;color-scheme:light dark">Moving your data into the new storage. This takes a few seconds, once.</div>';
 }

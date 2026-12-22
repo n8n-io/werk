@@ -4,7 +4,7 @@
  * over several projects and their worktrees, small ones for the sidebar, and commands and outputs that have hung the
  * app before (TRAPS in heavy/content.ts). The same seed always makes the same data.
  *
- *   pnpm --filter @n8n-loop/host seed:heavy <data folder> [options]
+ *   pnpm --filter @n8n-werk/host seed:heavy <data folder> [options]
  *
  *   --heavy n        heavy threads (default 6)
  *   --mb n           the largest one's size in MB (default 15)

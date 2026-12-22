@@ -6,7 +6,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -70,7 +70,7 @@ test('parsePorcelainZ and collapseUntrackedDirs collapse untracked-only director
 });
 
 test('concurrent scanGitStatus calls share one in-flight git status invocation', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-git-share-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-git-share-'));
   git(dir, 'init', '-b', 'main');
   writeFileSync(path.join(dir, 'a.txt'), 'a\n');
   git(dir, 'add', 'a.txt');
@@ -117,7 +117,7 @@ test('concurrent scanGitStatus calls share one in-flight git status invocation',
 });
 
 test('session turn 1 runs collectNotes and buildContext in parallel and shares git status', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-turn1-par-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-turn1-par-'));
   git(dir, 'init', '-b', 'main');
   writeFileSync(path.join(dir, 'a.txt'), 'a\n');
   git(dir, 'add', 'a.txt');

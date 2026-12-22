@@ -1,6 +1,7 @@
 import {CloudIcon, LaptopIcon} from 'lucide-react';
-import {type KeyboardEvent, memo, type ReactNode} from 'react';
+import {memo, type ReactNode} from 'react';
 
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 import type {ThreadOrigin} from './mobile-types';
@@ -90,19 +91,12 @@ export const ThreadOriginFilter = memo(function ThreadOriginFilter({
   localDot: string | null;
   onChange: (origin: ThreadOrigin) => void;
 }) {
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      onChange(origin === 'cloud' ? 'local' : 'cloud');
-    }
-  };
-
   return (
     <div
       role="tablist"
       tabIndex={-1}
       aria-label="Thread location"
-      onKeyDown={onKeyDown}
+      onKeyDown={moveTabFocus}
       className="flex items-center rounded-[10px] bg-floor p-[3px]"
     >
       {(

@@ -1,4 +1,4 @@
-import {type Bot, type BotRoutine} from '@n8n-loop/protocol/host-api/bots';
+import {type Bot, type BotRoutine} from '@n8n-werk/protocol/host-api/bots';
 import {CalendarClockIcon, Settings2Icon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 

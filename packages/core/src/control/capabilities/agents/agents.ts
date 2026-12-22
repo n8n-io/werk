@@ -10,7 +10,7 @@ import {
   type TurnStatus,
   toolCallSubject,
   type Usage,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 import {z} from 'zod';
 
@@ -18,6 +18,7 @@ import {Jobs} from '../../../execution/jobs.ts';
 import type {Sandbox} from '../../../execution/sandbox.ts';
 import type {NoteSource} from '../../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
+import {withoutCompaction} from '../../../intelligence/memory/marks.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
 import {withUsage} from '../../../intelligence/models/usage/meter.ts';
@@ -75,7 +76,7 @@ const pick = (...names: ToolName[]): Tools =>
   Object.fromEntries(names.map(n => [n, tools[n]]));
 
 const SUBAGENT_INTRO =
-  "You are an n8n Loop subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
+  "You are an n8n Werk subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
 
 const GENERAL_AGENT = 'general';
 export const DEFAULT_SUBAGENT_MAX_STEPS = 200;
@@ -184,6 +185,8 @@ export interface SubagentModelRequest {
 export interface SubagentModel {
   model: LanguageModel;
   modelName: string;
+  /** Resolved reasoning effort for this subagent, when known from model config. */
+  effort?: string | null;
   providerOptions?: ProviderOptions;
   modelHarness?: ModelHarness;
   /** Its context window in tokens. */
@@ -195,9 +198,13 @@ export interface AgentToolsOptions {
   model?: LanguageModel;
   /** `model`'s name as people know it, e.g. "Claude Sonnet 4.5", for showing which model a subagent ran on. */
   modelName?: string;
+  /** Resolved reasoning effort for the default subagent model, when known from model config. */
+  effort?: string | null;
   providerOptions?: ProviderOptions;
   /** `model`'s harness, from `resolveModel`. */
   modelHarness?: ModelHarness;
+  /** The default subagent's effective window; otherwise inherited from the parent session. */
+  contextWindow?: number;
   /**
    * Resolves the model, effort or context limit the main agent asked one subagent to run on, starting from this
    * thread's; throws, saying why, when it can't. Without it, asking for them fails.
@@ -226,6 +233,8 @@ export interface AgentToolsOptions {
   timeoutMs?: number;
   /** Called when a subagent actually starts running (not for cached reports). */
   onSpawn?: (info: {customModel: boolean}) => void;
+  /** Called after a subagent finishes running (not for cached reports), with the model and effort it actually ran on. */
+  onFinish?: (info: {modelName: string; effort?: string | null}) => void;
   /** When true and the subagent has connected service namespaces, attach `run_script` for batching calls. */
   scriptMode?: boolean;
 }
@@ -628,6 +637,17 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
           report,
         );
 
+        opts.onFinish?.({
+          modelName: runOn ? runOn.modelName : (opts.modelName ?? ''),
+          effort: runOn
+            ? runOn.effort !== undefined
+              ? runOn.effort
+              : subagentEffort(runOn.providerOptions, request?.effort)
+            : opts.effort !== undefined
+              ? opts.effort
+              : subagentEffort(opts.providerOptions, request?.effort),
+        });
+
         if (!match) return result;
 
         return {
@@ -680,6 +700,41 @@ const MODEL_INPUTS = {
     ),
 };
 
+/** The effort a subagent ran at, read from its provider options (or what it was asked for): the levels the
+ * harnesses pass through, under each provider's own field name. Absent when the model reasons no other way. */
+function subagentEffort(
+  providerOptions: ProviderOptions | undefined,
+  requested?: string,
+): string | null {
+  if (requested) return requested;
+  if (!providerOptions) return null;
+
+  const options = providerOptions as Record<string, unknown>;
+
+  const nested = (name: string): Record<string, unknown> | undefined => {
+    const value = options[name];
+
+    return value && typeof value === 'object'
+      ? (value as Record<string, unknown>)
+      : undefined;
+  };
+
+  const level = (value: unknown): string | undefined =>
+    typeof value === 'string' && value ? value : undefined;
+
+  return (
+    level(nested('openai')?.reasoningEffort) ??
+    level(nested('openaiCompatible')?.reasoningEffort) ??
+    level(nested('anthropic')?.effort) ??
+    level(
+      nested('google')?.thinkingConfig &&
+        (nested('google')?.thinkingConfig as Record<string, unknown>)
+          ?.thinkingLevel,
+    ) ??
+    null
+  );
+}
+
 /** What a call asked to run on, or undefined to run as the thread's subagents do. */
 function modelRequest(input: {
   model?: string;
@@ -714,7 +769,7 @@ function servicesFor(
 }
 
 async function runAgent(
-  opts: AgentToolsOptions & {contextWindow?: number},
+  opts: AgentToolsOptions,
   type: AgentType,
   input: {description: string; task: string},
   saved: AgentRecord | undefined,
@@ -748,6 +803,7 @@ async function runAgent(
   }
 
   record.status = 'running';
+  if (saved) record.history = saved.history.map(withoutCompaction);
   // A resumed run may be on a different model than before, if the thread's model changed meanwhile.
   if (opts.modelName) record.model = opts.modelName;
 

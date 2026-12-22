@@ -6,14 +6,21 @@ import type {
   ThreadSummary,
   Worktree,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   FolderGit2Icon,
   GitBranchIcon,
   GitMergeIcon,
   PlusIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {CheckIcon} from '@/components/icons';
 import {PanelSubTabs} from '@/components/panel-header';
@@ -33,6 +40,7 @@ import {
   paletteItemClass,
   paletteOverlayClass,
 } from '@/features/command-palette/command-palette';
+import {keyHint} from '@/lib/shortcut-labels';
 import {cn} from '@/lib/utils';
 
 import {branchesOf, displayPath, worktreeFinished} from './place-format';
@@ -108,8 +116,8 @@ function StatusBadges({item}: {item: InLoopItem}): ReactNode {
 }
 
 /**
- * Manages worktrees both outside n8n Loop (found on disk) and tracked in n8n Loop, in the command palette's look:
- * Tab switches between Outside Loop and In Loop, space (or click) ticks rows, ⌘A ticks every row shown, Enter adds
+ * Manages worktrees both outside n8n Werk (found on disk) and tracked in n8n Werk, in the command palette's look:
+ * Space selects rows in the search field. ⌘A selects all results. Enter adds
  * selected outside worktrees or opens the highlighted in-Loop worktree.
  */
 export function ManageWorktreesDialog({
@@ -196,6 +204,7 @@ export function ManageWorktreesDialog({
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const listId = useId();
   const list = useRef<HTMLDivElement>(null);
 
   const switchTab = (next: 'outside' | 'in-loop') => {
@@ -324,7 +333,7 @@ export function ManageWorktreesDialog({
           ? adoptedItems[0]!.label
           : `${adoptedItems.length} worktrees`;
 
-      message = `Remove ${what} from n8n Loop?\n${threadNote}Folders and branches stay on disk.`;
+      message = `Remove ${what} from n8n Werk?\n${threadNote}Folders and branches stay on disk.`;
     } else if (adoptedItems.length === 0) {
       const what =
         ownedItems.length === 1
@@ -333,7 +342,7 @@ export function ManageWorktreesDialog({
 
       message = `Delete ${what}${placement === 'cloud' ? ' from Cloud' : ''}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`;
     } else {
-      message = `Remove ${adoptedItems.length} external ${adoptedItems.length === 1 ? 'worktree' : 'worktrees'} from n8n Loop and delete ${ownedItems.length} Loop ${ownedItems.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}External folders stay on disk; Loop folders and merged branches are deleted.`;
+      message = `Remove ${adoptedItems.length} external ${adoptedItems.length === 1 ? 'worktree' : 'worktrees'} from n8n Werk and delete ${ownedItems.length} n8n Werk ${ownedItems.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}External folders stay on disk; n8n Werk folders and merged branches are deleted.`;
     }
 
     if (!confirm(message)) return;
@@ -360,16 +369,9 @@ export function ManageWorktreesDialog({
   const onKeyDown = (e: React.KeyboardEvent) => {
     const n = rows.length;
 
-    if (
-      hasOutside &&
-      e.key === 'Tab' &&
-      !e.shiftKey &&
-      !e.metaKey &&
-      !e.ctrlKey
-    ) {
-      e.preventDefault();
-      switchTab(tab === 'outside' ? 'in-loop' : 'outside');
-    } else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
+    if (!(e.target instanceof HTMLInputElement)) return;
+
+    if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
       e.preventDefault();
       setActive(n ? (at + 1) % n : 0);
     } else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) {
@@ -392,7 +394,7 @@ export function ManageWorktreesDialog({
     if (!pickedInLoop.length) return null;
     const allAdopted = pickedInLoop.every(i => i.adopted);
     const noneAdopted = pickedInLoop.every(i => !i.adopted);
-    if (allAdopted) return `Remove ${pickedInLoop.length} from Loop`;
+    if (allAdopted) return `Remove ${pickedInLoop.length} from n8n Werk`;
     if (noneAdopted) return `Delete ${pickedInLoop.length}`;
 
     return `Remove / Delete ${pickedInLoop.length}`;
@@ -401,6 +403,7 @@ export function ManageWorktreesDialog({
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent
+        aria-label="Manage worktrees"
         flush
         showCloseButton={false}
         overlayClassName={paletteOverlayClass}
@@ -425,6 +428,7 @@ export function ManageWorktreesDialog({
             {tab === 'in-loop' && mergedCount > 0 && (
               <button
                 type="button"
+                aria-pressed={mergedOnly}
                 onClick={() => {
                   setMergedOnly(v => !v);
                   setActive(0);
@@ -452,7 +456,7 @@ export function ManageWorktreesDialog({
         <div className="flex items-center justify-between px-3.5 pt-2 text-[11.5px] text-muted-soft">
           <span>
             {tab === 'outside'
-              ? 'Worktrees of this repo created outside n8n Loop'
+              ? 'Worktrees of this repo created outside n8n Werk'
               : placement === 'cloud'
                 ? 'Cloud worktrees in this workspace'
                 : 'Worktrees in this workspace'}
@@ -464,6 +468,11 @@ export function ManageWorktreesDialog({
 
         <CommandSearch
           autoFocus
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={rows.length > 0}
+          aria-controls={rows.length > 0 ? listId : undefined}
+          aria-activedescendant={rows[at] ? `${listId}-${at}` : undefined}
           value={query}
           onChange={e => {
             setQuery(e.target.value);
@@ -478,8 +487,10 @@ export function ManageWorktreesDialog({
 
         <div
           ref={list}
-          role="listbox"
-          aria-multiselectable
+          id={listId}
+          role={rows.length > 0 ? 'listbox' : 'status'}
+          aria-label="Worktrees"
+          aria-multiselectable={rows.length > 0 || undefined}
           className="max-h-90 overflow-y-auto p-1 [&::-webkit-scrollbar]:w-0"
         >
           {rows.length === 0 && (
@@ -487,10 +498,10 @@ export function ManageWorktreesDialog({
               {tab === 'outside'
                 ? outside.length
                   ? 'No matching external worktrees'
-                  : 'No worktrees found outside n8n Loop'
+                  : 'No worktrees found outside n8n Werk'
                 : inLoop.length
-                  ? 'No matching worktrees in Loop'
-                  : 'No worktrees tracked in n8n Loop yet'}
+                  ? 'No matching worktrees in n8n Werk'
+                  : 'No worktrees tracked in n8n Werk yet'}
             </CommandNote>
           )}
           {rows.map((item, i) => {
@@ -500,10 +511,13 @@ export function ManageWorktreesDialog({
               <CommandItem
                 key={item.key}
                 role="option"
+                tabIndex={-1}
+                id={`${listId}-${i}`}
                 aria-selected={on}
                 data-index={i}
                 active={i === at}
                 className={paletteItemClass}
+                onMouseDown={e => e.preventDefault()}
                 onMouseMove={() => setActive(i)}
                 onClick={() => toggle(item.key)}
               >
@@ -535,9 +549,8 @@ export function ManageWorktreesDialog({
         <div
           className={cn(menuFooterClass, paletteFooterClass, 'items-center')}
         >
-          {hasOutside && <KeyHint k="tab">Switch tab</KeyHint>}
           <KeyHint k="space">Select</KeyHint>
-          <KeyHint k="⌘A">All</KeyHint>
+          <KeyHint k={keyHint('A')}>All</KeyHint>
           <KeyHint k="esc">Close</KeyHint>
           <div className="ml-auto flex items-center gap-1.5">
             {count > 0 && (
@@ -558,7 +571,7 @@ export function ManageWorktreesDialog({
                 disabled={!count && !row}
                 onClick={handlePrimary}
               >
-                {count ? `Add ${count} to Loop` : 'Add to Loop'}
+                {count ? `Add ${count} to n8n Werk` : 'Add to n8n Werk'}
                 <span className="opacity-60">↵</span>
               </Button>
             ) : count === 0 && row ? (

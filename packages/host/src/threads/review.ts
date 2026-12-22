@@ -1,15 +1,15 @@
 import {mkdir, rename, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {answerReviewQuestion, generateReviewGuideSteps} from '@n8n-loop/core';
+import {answerReviewQuestion, generateReviewGuideSteps} from '@n8n-werk/core';
 import {
   EMPTY_REVIEW,
   type ReviewFindings,
   type ReviewGuide,
   type ReviewQuestion,
   ReviewState,
-} from '@n8n-loop/protocol/host-api/review';
-import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/review';
+import type {DiffScope, FileDiff} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {eventsTranscript} from '../memory-watch/transcript';
@@ -83,7 +83,13 @@ function withDecisions(
 export type Diffs = (
   threadId: string,
   paths: string[],
+  scope?: DiffScope,
 ) => (FileDiff | {error: string})[] | Promise<(FileDiff | {error: string})[]>;
+
+export type ScopeContext = (
+  threadId: string,
+  scope: DiffScope,
+) => Promise<string>;
 
 /** The whole diff the model reads, capped so a huge change still fits; past the cap files are listed by name only. */
 const DIFF_BUDGET = 120_000;
@@ -264,7 +270,11 @@ export async function conversation(
   }
 }
 
-export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
+export function reviewHandlers(
+  ctx: AppContext,
+  diffs: Diffs,
+  scopeContext?: ScopeContext,
+) {
   const {store} = ctx;
 
   const dir = (threadId: string) => {
@@ -280,6 +290,22 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
     updateReview(dir(threadId), change).then(() => {});
 
   ctx.agentReviews.diffs = diffs;
+  ctx.agentReviews.scopeContext = scopeContext;
+
+  const reviewContext = async (
+    threadId: string,
+    scope: DiffScope | undefined,
+    max = 12_000,
+  ) => {
+    const [conv, branch] = await Promise.all([
+      conversation(ctx, threadId, max),
+      scope && scopeContext
+        ? scopeContext(threadId, scope).catch(() => '')
+        : '',
+    ]);
+
+    return [branch, conv].filter(Boolean).join('\n\n');
+  };
 
   return {
     getReview: async (threadId: string) =>
@@ -299,10 +325,11 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
       threadId: string,
       paths: string[],
       fingerprint: string,
+      scope?: DiffScope,
     ) => {
       ctx.telemetry.track('agent_review_started', {mode: 'review'});
 
-      return ctx.agentReviews.start(threadId, paths, fingerprint, diffs);
+      return ctx.agentReviews.start(threadId, paths, fingerprint, diffs, scope);
     },
 
     stopAgentReview: (threadId: string) => ctx.agentReviews.stop(threadId),
@@ -311,14 +338,15 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
       threadId: string,
       paths: string[],
       fingerprint: string,
+      scope?: DiffScope,
     ): Promise<ReviewGuide> {
       ctx.telemetry.track('agent_review_started', {mode: 'guide'});
-      const loaded = await diffs(threadId, paths);
+      const loaded = await diffs(threadId, paths, scope);
       const {model: m, providerOptions} = model(threadId, false);
       const proposed = await generateReviewGuideSteps({
         model: m,
         providerOptions,
-        conversation: await conversation(ctx, threadId),
+        conversation: await reviewContext(threadId, scope),
         diff: diffText(paths, loaded),
         paths,
       });
@@ -377,12 +405,12 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
         .filter(Boolean)
         .join('\n');
 
-      const loaded = paths.length ? await diffs(threadId, paths) : [];
+      const loaded = paths.length ? await diffs(threadId, paths, q.scope) : [];
       const {model: m, providerOptions} = model(threadId, true);
       const text = await answerReviewQuestion({
         model: m,
         providerOptions,
-        conversation: await conversation(ctx, threadId, 8000),
+        conversation: await reviewContext(threadId, q.scope, 8000),
         diff: diffText(paths, loaded),
         about: about || 'The change as a whole.',
         question: q.question,

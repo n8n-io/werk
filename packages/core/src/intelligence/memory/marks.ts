@@ -3,14 +3,15 @@ import {
   memoryMarks,
   type Observation,
   type Resume,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {ROLE} from '../../shared/constants.ts';
+import {withoutLeakedSections} from './sections.ts';
 
 /**
  * The memory lives in the history, as marks under `providerOptions.rokura` of its messages (their shapes are in
- * @n8n-loop/protocol, so apps can show them), so it's saved and restored with them and never sent to a provider:
+ * @n8n-werk/protocol, so apps can show them), so it's saved and restored with them and never sent to a provider:
  * - `at` on user messages: when they were sent, so observations can be dated.
  * - `observation` on the last message of a turn: the memory as of the end of that turn.
  * - `resume` on a turn's user message: that turn and the ones after it continue from an observation.
@@ -38,12 +39,21 @@ export const withObservation = (
 export const withResume = (message: ModelMessage, resume: Resume) =>
   withMarks(message, {resume});
 
+/** A resumable child keeps the original transcript, never a previous run's private summaries or pointers. */
+export function withoutCompaction(message: ModelMessage): ModelMessage {
+  const marks = message.providerOptions?.rokura;
+  if (!marks?.observation && !marks?.resume) return message;
+  const {observation: _, resume: __, ...rokura} = marks;
+
+  return {...message, providerOptions: {...message.providerOptions, rokura}};
+}
+
 /** The newest observation among `messages`, and the index of the message carrying it. */
 export function latestObservation(messages: readonly ModelMessage[]) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const observation = marksOf(messages[i]).observation;
     if (typeof observation?.observations === 'string')
-      return {observation, index: i};
+      return {observation: withoutLeakedSections(observation), index: i};
   }
 
   return undefined;

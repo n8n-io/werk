@@ -8,6 +8,7 @@ import {
 import {
   anthropic,
   base,
+  bifrostOpenaiWorkspace,
   gemini,
   google,
   googleVertex,
@@ -16,6 +17,7 @@ import {
   openaiWorkspace,
   openrouter,
   openrouterGemini,
+  openrouterWorkspace,
 } from './layers.ts';
 
 /**
@@ -28,10 +30,12 @@ const MODEL_HARNESS_LAYERS: readonly ModelHarnessLayer[] = [
   anthropic,
   openai,
   openaiWorkspace,
+  bifrostOpenaiWorkspace,
   google,
   googleVertex,
   openaiCompatible,
   openrouter,
+  openrouterWorkspace,
   gemini,
   openrouterGemini,
 ];

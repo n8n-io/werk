@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {
   emptyTranscript,
@@ -51,6 +51,7 @@ test('safety.notice(blocked) followed by turn.finished(failed, safety) produces 
     notices[0]?.kind === 'notice' && notices[0].safety?.kind,
     'blocked',
   );
+
   assert.equal(
     notices[0]?.kind === 'notice' && notices[0].turnFailed,
     undefined,
@@ -99,6 +100,7 @@ test('safety.notice(held-back) and safety.notice(rerouted) render as info notice
     notices[0]?.kind === 'notice' && notices[0].safety?.kind,
     'rerouted',
   );
+
   assert.equal(notices[1]?.kind === 'notice' && notices[1].tone, 'info');
   assert.equal(
     notices[1]?.kind === 'notice' && notices[1].safety?.kind,

@@ -4,7 +4,7 @@ import {parseArgs} from 'node:util';
 export type OutputFormat = 'text' | 'json' | 'stream-json';
 type CliPolicy = 'yolo' | 'auto' | 'ask' | 'read-only';
 
-/** What `loop` was asked to do: `run` is `-p`, `chat` the interactive prompt, the rest subcommands. */
+/** What `werk` was asked to do: `run` is `-p`, `chat` the interactive prompt, the rest subcommands. */
 type CliCommand =
   | 'run'
   | 'chat'
@@ -44,12 +44,14 @@ function positiveInt(
 export interface CliOptions {
   help: boolean;
   command: CliCommand;
-  /** What follows the subcommand, e.g. `set model x` for `loop settings set model x`. */
+  /** What follows the subcommand, e.g. `set model x` for `werk settings set model x`. */
   args: string[];
   prompt?: string;
   cwd: string;
   /** The thread's model, effort, policy and context limit; the app's when absent. */
   model?: string;
+  /** Extra models available to spawn_agent in this ephemeral host. */
+  enableModels?: string[];
   effort?: string;
   policy?: CliPolicy;
   /** Caps the thread's context window, like a thread's context limit in the app. */
@@ -57,18 +59,19 @@ export interface CliOptions {
   maxSteps?: number;
   oneShot: boolean;
   ephemeral: boolean;
+  reviewProfile?: boolean;
   mcpConfig?: string;
   skills?: {dir: string; selection?: string};
   exportSession?: string;
   usageFile?: string;
   output: OutputFormat;
-  /** The data folder; else `LOOP_DATA_DIR`, else the app's. */
+  /** The data folder; else `WERK_DATA_DIR` / `LOOP_DATA_DIR`, else the app's. */
   dataDir?: string;
   /** Keep this run's data in the data folder even when signed in. */
   local: boolean;
-  /** `loop threads --all`: every project's threads. */
+  /** `werk threads --all`: every project's threads. */
   all: boolean;
-  /** `loop login --server`: the account server; the app's when absent. */
+  /** `werk login --server`: the account server; the app's when absent. */
   server?: string;
   /** `-p`: the endpoint `--model <provider>/<model>` is reached at, e.g. a proxy (Terminal-Bench). */
   baseUrl?: string;
@@ -84,11 +87,11 @@ const VALID_EFFORTS = new Set<string>([
   'max',
 ]);
 
-export const HELP_TEXT = `Usage: loop [options]                 Chat in this folder's project
-       loop -p "<prompt>" [options]    One run, then exit with its result
-       loop <command> [options]
+export const HELP_TEXT = `Usage: werk [options]                 Chat in this folder's project
+       werk -p "<prompt>" [options]    One run, then exit with its result
+       werk <command> [options]
 
-n8n Loop in the terminal: the app's host, threads, settings and account.
+n8n Werk in the terminal: the app's host, threads, settings and account.
 
 Commands:
   threads [--all]             Recent threads in this folder's project (every project with --all)
@@ -101,20 +104,25 @@ Commands:
   settings                    Show settings
   settings set <key> <value>  Change one: model, effort, policy, context-limit, or
                               any other setting by its name (value as JSON)
-  login [--server <url>]      Sign in to your n8n Loop account
+  login [--server <url>]      Sign in to your n8n Werk account
+  login <claude|chatgpt>      Connect a Claude or ChatGPT subscription
   logout                      Sign out
 
 Options:
   -p, --prompt <text>         Prompt to run (reads stdin when omitted and piped)
   --cwd <dir>                 Project folder (default: current directory)
-  --model <name>              The thread's model, by name or id (default: LOOP_MODEL, else the app's);
+  --model <name>              The thread's model, by name or id (default: WERK_MODEL, else the app's);
                               -p adds a <provider>/<model> it doesn't have, keyed by the
                               provider's env var (e.g. ANTHROPIC_API_KEY)
+  --enable-model <provider/model>
+                              --ephemeral only: make another model available to spawn_agent
+                              (repeatable; with --base-url use the same provider as --model)
   --effort <level>            Reasoning effort: low | medium | high | xhigh | max
   --policy <mode>             Approval policy: yolo | auto | ask | read-only (default: the app's)
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
   --one-shot                  -p: skip automatic titling and final memory observation
   --ephemeral                 -p: no saved session (implies --local --one-shot)
+  --review-profile            Compact review tools and context (requires --ephemeral --policy read-only)
   --skills-dir <path>         --ephemeral only: trusted staged skill folders
   --skills <json>             Select [{name,required}] from --skills-dir (default: all)
   --mcp-config <path>         --ephemeral only: exclusive trusted MCP grants (default: none)
@@ -123,8 +131,8 @@ Options:
   --usage-file <path>         -p: save each model call as usage JSONL
   --output <format>           -p output: text | json | stream-json (default: text)
   --base-url <url>            -p: reach --model <provider>/<model> at this endpoint (a proxy);
-                              saved as a connection in the data folder, so use a fresh --data-dir
-  --data-dir <dir>            Data folder (default: LOOP_DATA_DIR, else the app's)
+                              use --ephemeral or a fresh --data-dir to avoid saving it in the app
+  --data-dir <dir>            Data folder (default: WERK_DATA_DIR, else the app's)
   --local                     Keep data in the data folder even when signed in
   -h, --help                  Show this help
 `;
@@ -144,11 +152,13 @@ export function parseCliArgs(
       prompt: {type: 'string', short: 'p'},
       cwd: {type: 'string'},
       model: {type: 'string'},
+      'enable-model': {type: 'string', multiple: true},
       effort: {type: 'string'},
       policy: {type: 'string'},
       'context-limit': {type: 'string'},
       'one-shot': {type: 'boolean', default: false},
       ephemeral: {type: 'boolean', default: false},
+      'review-profile': {type: 'boolean'},
       'skills-dir': {type: 'string', multiple: true},
       skills: {type: 'string', multiple: true},
       'mcp-config': {type: 'string', multiple: true},
@@ -212,10 +222,37 @@ export function parseCliArgs(
     return resolve(defaultCwd, paths[0]);
   };
 
+  const enableModels = values['enable-model'];
+
+  if (enableModels) {
+    if (!values.ephemeral)
+      throw new Error('--enable-model requires --ephemeral.');
+    const parent = values.model || env.WERK_MODEL || env.LOOP_MODEL;
+    const qualified = /^[\w.-]+(?:\/[^/\s]+)+$/;
+    if (!parent || !qualified.test(parent))
+      throw new Error(
+        '--enable-model needs --model or WERK_MODEL in provider/model form.',
+      );
+
+    for (const model of enableModels) {
+      if (!qualified.test(model))
+        throw new Error('Invalid --enable-model. Expected provider/model.');
+      if (values['base-url'] && model.split('/')[0] !== parent.split('/')[0])
+        throw new Error(
+          '--enable-model must use the same provider as --model with --base-url.',
+        );
+    }
+  }
+
   const mcpConfig = runPath('mcp-config');
   const dir = runPath('skills-dir');
   if (values.skills && (!dir || values.skills.length !== 1))
     throw new Error('Use --skills once with --ephemeral and --skills-dir.');
+
+  if (values['review-profile'] && (!values.ephemeral || policy !== 'read-only'))
+    throw new Error(
+      '--review-profile requires --ephemeral --policy read-only.',
+    );
 
   if (values.ephemeral) {
     if (sub) throw new Error('--ephemeral requires -p or a piped prompt.');
@@ -227,7 +264,7 @@ export function parseCliArgs(
 
   const dataDir = values.ephemeral
     ? undefined
-    : (values['data-dir'] ?? env.LOOP_DATA_DIR);
+    : (values['data-dir'] ?? env.WERK_DATA_DIR ?? env.LOOP_DATA_DIR);
 
   const maxSteps = positiveInt('--max-steps', values['max-steps']);
   if (maxSteps && maxSteps > 10_000)
@@ -253,11 +290,13 @@ export function parseCliArgs(
     ...(prompt !== undefined && {prompt}),
     cwd,
     ...(values.model && {model: values.model}),
+    ...(enableModels && {enableModels}),
     ...(effort && {effort}),
     ...(policy && {policy: policy as CliPolicy}),
     ...(contextLimit && {contextLimit}),
     oneShot: values.ephemeral || values['one-shot'],
     ephemeral: values.ephemeral,
+    ...(values['review-profile'] && {reviewProfile: true}),
     ...(dir && {skills: {dir, selection: values.skills?.[0]}}),
     ...(mcpConfig && {mcpConfig}),
     maxSteps,

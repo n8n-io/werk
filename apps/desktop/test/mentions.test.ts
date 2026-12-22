@@ -66,3 +66,19 @@ test('a path with spaces or parentheses stays one link', () => {
   const [back] = parse(mentionText(m));
   assert.equal(back?.label, 'a b.md');
 });
+
+test('loopTarget emits werk:// while legacy loop:// mentions still parse', () => {
+  assert.equal(loopTarget('thread', 't-1'), 'werk://thread/t-1');
+
+  const legacy = parse(
+    'check [@Old thread](loop://thread/t-1) and [@Bot](loop://bot/b%201)',
+  );
+
+  assert.deepEqual(legacy, [
+    {kind: 'thread', target: 'loop://thread/t-1', label: 'Old thread'},
+    {kind: 'bot', target: 'loop://bot/b%201', label: 'Bot'},
+  ]);
+
+  assert.equal(targetId('loop://thread/t-1'), 't-1');
+  assert.equal(targetId('loop://bot/b%201'), 'b 1');
+});

@@ -2,12 +2,12 @@ import {randomUUID} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {BUNDLE_EXTENSION} from '@n8n-loop/protocol/host-api/thread-bundle';
+import {BUNDLE_EXTENSION} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {requireDesktop} from '../env';
-import {currentBranch, git, isRepo} from '../git/git';
+import {type DesktopShell, requireDesktop} from '../env';
+import {currentBranch, git} from '../git/git';
 import {
   buildThreadExport,
   finishExport,
@@ -35,12 +35,20 @@ type BundleHandlers = Pick<
 /** How many prepared exports or opened imports are held at once; older ones are dropped. */
 const HELD = 4;
 
-const FILTER = {name: 'n8n Loop thread', extensions: [BUNDLE_EXTENSION]};
+const FILTER = {name: 'n8n Werk thread', extensions: [BUNDLE_EXTENSION]};
+
+async function pickBundle(desktop: DesktopShell): Promise<Uint8Array | null> {
+  if (!desktop.pickOpenFile)
+    throw new Error('Opening files needs the desktop app.');
+  const path = await desktop.pickOpenFile(FILTER);
+
+  return path ? readFile(path) : null;
+}
 
 /** Exporting a thread to a `.loopthread` file, and importing one as a new thread. */
 export function bundleHandlers(ctx: AppContext): BundleHandlers {
   const exports = new Held<PreparedExport>();
-  const imports = new Held<ReadBundle>();
+  const imports = new Held<{bundle: ReadBundle; source: 'file' | 'devhub'}>();
 
   return {
     async prepareThreadExport(threadId) {
@@ -98,6 +106,7 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       if (!path) return null;
       await writeFile(path, await finishExport(prepared, note));
       exports.drop(token);
+      ctx.telemetry?.track('thread_bundle_used', {action: 'exported'});
       desktop.showItemInFolder(path);
 
       return path;
@@ -107,26 +116,37 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       exports.drop(token);
     },
 
-    async openThreadImport() {
+    async openThreadImport(source) {
       const desktop = requireDesktop(ctx.env);
-      if (!desktop.pickOpenFile)
-        throw new Error('Opening files needs the desktop app.');
-      const path = await desktop.pickOpenFile(FILTER);
-      if (!path) return null;
-      const bundle = readThreadBundle(await readFile(path));
-      const token = imports.add(bundle);
+      const bytes =
+        source === 'devhub'
+          ? await desktop.takeDevHubImport?.()
+          : await pickBundle(desktop);
 
-      return importPreview(ctx.settings, bundle, token);
+      if (!bytes) return null;
+      const bundle = readThreadBundle(bytes, source);
+
+      return importPreview(
+        ctx.settings,
+        bundle,
+        imports.add({bundle, source: source ?? 'file'}),
+      );
     },
 
     async importThread(token, projectId) {
+      const {bundle, source} = imports.get(token);
       const meta = await importThreadBundle(
         {store: ctx.store, settings: ctx.settings, homeDir: ctx.env.homeDir},
-        imports.get(token),
+        bundle,
         projectId,
       );
 
       imports.drop(token);
+      ctx.telemetry?.track('thread_bundle_used', {
+        action: 'imported',
+        source,
+      });
+
       ctx.activate(meta.projectId, meta.id);
     },
 
@@ -168,10 +188,13 @@ class Held<T> {
 async function repoState(
   dir: string,
 ): Promise<{branch: string | null; commit: string} | null> {
-  if (!(await isRepo(dir))) return null;
-  const commit = (await git(dir, ['rev-parse', 'HEAD'])).trim();
+  // Resolving HEAD also tells us whether there's a repository with a commit to export.
+  const [commit, branch] = await Promise.all([
+    git(dir, ['rev-parse', '--verify', 'HEAD']).catch(() => null),
+    currentBranch(dir),
+  ]);
 
-  return {branch: await currentBranch(dir), commit};
+  return commit ? {branch, commit: commit.trim()} : null;
 }
 
 /** The thread's title as a file name: no separators or characters Finder or Explorer refuse. */

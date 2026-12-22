@@ -12,9 +12,9 @@ import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
-import type {LineCount, SharedFile} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {SharedChoice} from '@n8n-werk/protocol/host-api/inputs';
+import type {LineCount, SharedFile} from '@n8n-werk/protocol/host-api/types';
 
 import {locateFile} from '../locate-file';
 import {mapLimit} from '../map-limit';
@@ -273,8 +273,8 @@ export async function textNumstat(
   modified: string,
 ): Promise<{additions: number; deletions: number; binary?: true}> {
   const dir = tmpdir();
-  const a = join(dir, `rokura-${randomUUID()}-a`);
-  const b = join(dir, `rokura-${randomUUID()}-b`);
+  const a = join(dir, `n8n-werk-${randomUUID()}-a`);
+  const b = join(dir, `n8n-werk-${randomUUID()}-b`);
   writeFileSync(a, original);
   writeFileSync(b, modified);
 
@@ -502,7 +502,7 @@ export async function stage(
 
   for (const f of files) {
     if (f.content === null) continue;
-    const blob = join(tmpdir(), `rokura-blob-${randomUUID()}`);
+    const blob = join(tmpdir(), `n8n-werk-blob-${randomUUID()}`);
     writeFileSync(blob, f.content);
 
     try {
@@ -560,7 +560,7 @@ export async function commitFiles(
   files: Planned[],
   message: string,
 ): Promise<boolean> {
-  const index = join(tmpdir(), `rokura-index-${randomUUID()}`);
+  const index = join(tmpdir(), `n8n-werk-index-${randomUUID()}`);
   const env = {GIT_INDEX_FILE: index};
 
   try {
@@ -638,13 +638,16 @@ export async function discardFiles(
 }
 
 /**
- * Throws away only what isn't staged: files go back to their staged version, and ones the index lacks are deleted.
+ * Throws away only what isn't staged: files go back to their staged version, and genuinely untracked files (absent from
+ * both the index and HEAD) are deleted. Files tracked in HEAD and staged for removal (`git rm --cached`) stay on disk.
  * `rels` as for {@link discardFiles}.
  */
 export async function discardUnstaged(
   root: string,
   rels: string[],
 ): Promise<void> {
+  if (rels.length === 0) return;
+
   const indexed = new Set(
     (await git(root, [LITERAL, 'ls-files', '-z', '--', ...rels]))
       .split('\0')
@@ -653,8 +656,29 @@ export async function discardUnstaged(
 
   const kept = rels.filter(rel => indexed.has(rel));
   if (kept.length) await git(root, [LITERAL, 'checkout', '--', ...kept]);
-  for (const rel of rels)
-    if (!indexed.has(rel)) rmSync(join(root, rel), {force: true});
+
+  const unindexed = rels.filter(rel => !indexed.has(rel));
+  if (unindexed.length === 0) return;
+
+  const trackedInHead = new Set(
+    (
+      await git(root, [
+        LITERAL,
+        'ls-tree',
+        '-r',
+        '-z',
+        '--name-only',
+        'HEAD',
+        '--',
+        ...unindexed,
+      ]).catch(() => '')
+    )
+      .split('\0')
+      .filter(Boolean),
+  );
+
+  for (const rel of unindexed)
+    if (!trackedInHead.has(rel)) rmSync(join(root, rel), {force: true});
 }
 
 /**
@@ -688,7 +712,7 @@ export async function commitStagedIn(
     ])
   ).trim();
 
-  const index = join(tmpdir(), `rokura-index-${randomUUID()}`);
+  const index = join(tmpdir(), `n8n-werk-index-${randomUUID()}`);
   const env = {GIT_INDEX_FILE: index};
   const outside = [':(top)', ':(exclude).'];
   copyFileSync(real, index);
@@ -804,7 +828,7 @@ export async function stageFiles(
   const extra = await otherStaged(root, files);
 
   if (others === 'unstage' && extra.length) {
-    const specs = extra.map(name => `:(top)${name}`);
+    const specs = extra.map(name => `:(top,literal)${name}`);
     const hasHead = Boolean(
       await git(root, ['rev-parse', '-q', '--verify', 'HEAD']).catch(() => ''),
     );
@@ -834,10 +858,10 @@ async function stagedNames(root: string): Promise<string[]> {
   const args = (await git(root, ['rev-parse', '-q', '--verify', 'HEAD']).catch(
     () => '',
   ))
-    ? ['diff', '--cached', '--name-only', '--no-renames']
-    : ['ls-files', '--full-name'];
+    ? ['diff', '--cached', '--name-only', '--no-renames', '-z']
+    : ['ls-files', '--full-name', '-z'];
 
-  return (await git(root, args).catch(() => '')).split('\n').filter(Boolean);
+  return (await git(root, args).catch(() => '')).split('\0').filter(Boolean);
 }
 
 /** A `git diff --name-status` letter's status: added (staged, or intent-to-add when unstaged), deleted, or else modified. */

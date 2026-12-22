@@ -1,14 +1,14 @@
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {
+  Client,
+  StreamableHTTPClientTransport,
+  type Tool as McpToolInfo,
+  type Transport,
+} from '@modelcontextprotocol/client';
 import {
   DEFAULT_INHERITED_ENV_VARS,
   StdioClientTransport,
-} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import {
-  type CallToolResult,
-  ListToolsResultSchema,
-  type Tool as McpToolInfo,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/client/stdio';
+import {ListToolsResultSchema} from '@modelcontextprotocol/core';
 import type {
   RemoteSkillSource,
   Tool,
@@ -16,16 +16,20 @@ import type {
   ToolProvider,
   ToolResult,
   Tools,
-} from '@n8n-loop/core';
-import {mcpToolName, type McpView} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import {mcpToolName, type McpView} from '@n8n-werk/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
-import {formatResult} from './manager.ts';
+import {type BeforeCall, formatResult} from './manager.ts';
 import type {RunServer} from './run-config.ts';
 
 /** What a host needs from MCP during turns, exports and lifecycle. Both `McpService` and `RunMcp` implement it. */
 export interface McpRuntime {
-  forSession(only?: readonly string[], waitMs?: number): Promise<ToolProvider>;
+  forSession(
+    only?: readonly string[],
+    waitMs?: number,
+    beforeCall?: BeforeCall,
+  ): Promise<ToolProvider>;
   skillsForSession(only?: readonly string[]): RemoteSkillSource | undefined;
   view(): Pick<McpView, 'servers'>;
   start(): Promise<void>;
@@ -99,11 +103,10 @@ async function callRunTool(
     return fail('MCP tool not granted for this run.');
 
   try {
-    const result = (await conn.client.callTool(
+    const result = await conn.client.callTool(
       {name: tool, arguments: input},
-      undefined,
       {signal, timeout: timeoutMs},
-    )) as CallToolResult;
+    );
 
     const {text, images} = formatResult(result);
     const label = `${conn.server} › ${tool}`;
@@ -239,13 +242,13 @@ function clean(value: unknown, scrub: (text: string) => string): unknown {
 }
 
 async function discover(
-  server: RunServer,
+  transport: Transport,
   conn: RunConnection,
   signal: AbortSignal,
 ) {
   const {client, grants, scrub} = conn;
-  const options = {timeout: server.timeoutMs};
-  await client.connect(transportFor(server), options);
+  const options = {timeout: conn.timeoutMs};
+  await client.connect(transport, options);
   if (!client.getServerCapabilities()?.tools) return;
 
   // Don't compile server-provided output validators for ungranted tools.
@@ -308,7 +311,13 @@ export async function connectRunMcp(
     server: RunServer,
   ): Promise<ToolNamespace | undefined> => {
     const {name, required, requiredTools, timeoutMs} = server;
-    const client = new Client({name: 'rokura', version: '0.1.0'});
+    const client = new Client(
+      {name: 'n8n-werk', version: '0.1.0'},
+      {
+        versionNegotiation: server.config.url ? {mode: 'auto'} : undefined,
+      },
+    );
+
     const conn: RunConnection = {
       server: name,
       state: 'starting',
@@ -324,13 +333,16 @@ export async function connectRunMcp(
       conn.state = 'error';
     };
 
+    let transport: Transport | undefined;
     let closing: Promise<void> | undefined;
 
     const stop = () => {
       conn.state = 'error';
 
       return (closing ??= (async () => {
-        const transport = client.transport;
+        // During server/discover the SDK hasn't attached the transport yet.
+        if (transport && !client.transport)
+          return transport.close().catch(() => {});
         if (
           transport instanceof StreamableHTTPClientTransport &&
           transport.sessionId
@@ -352,8 +364,9 @@ export async function connectRunMcp(
       if (server.unavailable || scrub(name) !== name) {
         failure = 'configuration unavailable';
       } else {
+        transport = transportFor(server);
         await Promise.race([
-          discover(server, conn, startup),
+          discover(transport, conn, startup),
           new Promise<never>((_, reject) => {
             startup.addEventListener('abort', () => reject(new Error()), {
               once: true,

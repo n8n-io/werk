@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {STEERED} from '@n8n-loop/protocol';
+import {STEERED} from '@n8n-werk/protocol';
 import type {ModelMessage, ToolSet} from 'ai';
 
 import {modelHarnessFor} from '../../src/index.ts';
@@ -47,7 +47,7 @@ test('the base layer adds the cache key without overriding one already set', () 
   );
 });
 
-test('only supported OpenAI models get a workspace cache point', () => {
+test('only OpenAI models that take them get a workspace cache point, also through Bifrost', () => {
   const prefix = '<context>\nProject rules';
   const rest = '\n\nCurrent files\n</context>';
   const user: ModelMessage = {
@@ -58,9 +58,16 @@ test('only supported OpenAI models get a workspace cache point', () => {
   const history = [withContextState(user, {}, true, prefix.length)];
   const original = structuredClone(history);
   const openai = {adapter: 'openai', providerId: 'openai'} as const;
+  const bifrost = {adapter: 'openai', providerId: 'bifrost'} as const;
 
-  for (const modelId of ['gpt-5.6', 'gpt-5.10', 'gpt-6-mini']) {
-    const harness = modelHarnessFor({...openai, modelId});
+  for (const config of [
+    {...openai, modelId: 'gpt-5.6'},
+    {...openai, modelId: 'gpt-5.10'},
+    {...openai, modelId: 'gpt-6-mini'},
+    {...bifrost, modelId: 'openai/gpt-6.3-astra'},
+    {...bifrost, modelId: 'gpt-6-luna'},
+  ]) {
+    const harness = modelHarnessFor(config);
     const marked = harness.messages(history, call);
     assert.deepEqual(marked[0]?.content, [
       {
@@ -72,6 +79,11 @@ test('only supported OpenAI models get a workspace cache point', () => {
     ]);
 
     assert.deepEqual(harness.messages(marked, call), marked);
+    assert.deepEqual(
+      harness.messages(history, {...call, oneShot: true}),
+      original,
+    );
+
     assert.deepEqual(history, original);
   }
 
@@ -79,9 +91,155 @@ test('only supported OpenAI models get a workspace cache point', () => {
     {...openai, modelId: 'gpt-5.5'},
     {...openai, modelId: 'unknown'},
     {...openai, providerId: 'custom', modelId: 'gpt-6'},
+    {...bifrost, modelId: 'openai/gpt-5.5'},
+    {...bifrost, modelId: 'azure/gpt-6'},
     {adapter: 'openai-compatible', providerId: 'bifrost', modelId: 'gpt-6'},
   ] as const) {
     assert.deepEqual(modelHarnessFor(config).messages(history, call), original);
+  }
+});
+
+test('Anthropic gets a workspace cache point, unless the request stands alone', () => {
+  const harness = modelHarnessFor({
+    adapter: 'anthropic',
+    providerId: 'anthropic',
+    modelId: 'claude',
+  });
+
+  const prefix = '<context>\nRules';
+  const rest = '\n\nFiles\n</context>';
+  const history = [
+    withContextState(
+      {role: 'user', content: [{type: 'text', text: prefix + rest}]},
+      {},
+      true,
+      prefix.length,
+    ),
+  ];
+
+  assert.deepEqual(harness.messages(history, call)[0]?.content, [
+    {
+      type: 'text',
+      text: prefix,
+      providerOptions: {anthropic: {cacheControl: {type: 'ephemeral'}}},
+    },
+    {type: 'text', text: rest},
+  ]);
+
+  assert.deepEqual(
+    harness.messages(history, {...call, oneShot: true})[0]?.content,
+    history[0]?.content,
+  );
+});
+
+test('only OpenAI models that keep a cache per key share one across a workspace', () => {
+  const shared = {...call, workspaceKey: 'project'};
+  const openai = {adapter: 'openai', providerId: 'openai'} as const;
+  const bifrost = {adapter: 'openai', providerId: 'bifrost'} as const;
+
+  for (const config of [
+    {...openai, modelId: 'gpt-5.6'},
+    {...openai, modelId: 'gpt-6-luna'},
+    {...openai, modelId: 'gpt-6.3-astra'},
+    {...bifrost, modelId: 'openai/gpt-6.3-astra'},
+    {...bifrost, modelId: 'gpt-6-luna'},
+  ]) {
+    const harness = modelHarnessFor(config);
+    assert.deepEqual(harness.request({}, shared), {
+      openai: {promptCacheKey: 'project'},
+    });
+
+    assert.deepEqual(harness.request({}, call), {
+      openai: {promptCacheKey: 'k'},
+    });
+
+    assert.deepEqual(
+      harness.request(
+        {openai: {promptCacheKey: 'x', reasoningEffort: 'low'}},
+        shared,
+      ),
+      {openai: {promptCacheKey: 'x', reasoningEffort: 'low'}},
+    );
+  }
+
+  for (const config of [
+    {...openai, modelId: 'gpt-5.5'},
+    {...openai, modelId: 'unknown'},
+    {...openai, providerId: 'custom', modelId: 'gpt-6'},
+    {...bifrost, modelId: 'openai/gpt-5.5'},
+    {...bifrost, modelId: 'azure/gpt-6'},
+    {adapter: 'openai-compatible', providerId: 'bifrost', modelId: 'gpt-6'},
+    {adapter: 'anthropic', providerId: 'anthropic', modelId: 'claude'},
+  ] as const) {
+    assert.deepEqual(modelHarnessFor(config).request({}, shared).openai, {
+      promptCacheKey: 'k',
+    });
+  }
+});
+
+test("on OpenRouter a workspace's threads share a session and get cache points only on the upstreams that read more with them", () => {
+  const project = {...call, workspaceKey: 'project'};
+  const openrouter = {
+    adapter: 'openai-compatible',
+    providerId: 'openrouter',
+  } as const;
+
+  const prefix = '<context>\nRules';
+  const rest = '\n\nFiles\n</context>';
+  const history = [
+    withContextState(
+      {role: 'user', content: [{type: 'text', text: prefix + rest}]},
+      {},
+      true,
+      prefix.length,
+    ),
+  ];
+
+  const point = {openaiCompatible: {cache_control: {type: 'ephemeral'}}};
+
+  for (const modelId of [
+    'openai/gpt-6.3-astra',
+    'openai/gpt-6-luna:nitro',
+    'deepseek/deepseek-v4.1-flash',
+    'anthropic/claude-haiku-5.5',
+    'google/gemini-3.8-flash',
+  ]) {
+    const harness = modelHarnessFor({...openrouter, modelId});
+    assert.deepEqual(harness.request({}, project).openaiCompatible, {
+      session_id: 'project',
+    });
+
+    assert.deepEqual(harness.messages(history, project)[0]?.content, [
+      {type: 'text', text: prefix, providerOptions: point},
+      {type: 'text', text: rest},
+    ]);
+
+    assert.deepEqual(harness.request({}, call).openaiCompatible, {user: 'k'});
+    assert.equal(harness.messages(history, call), history);
+    assert.equal(
+      harness.messages(history, {...project, oneShot: true}),
+      history,
+    );
+
+    assert.deepEqual(
+      harness.request({openaiCompatible: {user: 'custom'}}, project)
+        .openaiCompatible,
+      {user: 'custom'},
+    );
+  }
+
+  for (const modelId of [
+    'openai/gpt-5.4',
+    'x-ai/grok-4.3',
+    'mistralai/mistral-small-2603',
+    'google/gemma-4-27b-it',
+  ]) {
+    const harness = modelHarnessFor({...openrouter, modelId});
+    assert.deepEqual(harness.request({}, project).openaiCompatible, {
+      user: 'k',
+    });
+
+    assert.equal(harness.messages(history, project), history);
   }
 });
 
@@ -191,6 +349,7 @@ test('openrouter-gemini wraps plain-text tool results as JSON without mutating h
     'base',
     'openai-compatible',
     'openrouter',
+    'openrouter-workspace',
     'gemini',
     'openrouter-gemini',
   ]);

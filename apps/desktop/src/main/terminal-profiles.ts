@@ -1,10 +1,18 @@
 import {readFile, realpath, stat} from 'node:fs/promises';
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 
-import {parseJsonc, parseToml} from '@n8n-loop/host/desktop';
-import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
+import {parseJsonc, parseToml} from '@n8n-werk/host/desktop';
+import type {TerminalAppearance} from '@n8n-werk/protocol/host-api/types';
 
 import {ANSI, namedTheme} from '../shared/terminal-themes';
+import {
+  parseAlacrittyKeybinds,
+  parseKittyKeybinds,
+  parseVsCodeKeybinds,
+  parseWezTermKeybinds,
+  parseWindowsTerminalKeybinds,
+  parseZedKeybinds,
+} from './terminal-key-parsers';
 
 export interface ConfigFile {
   text: string;
@@ -373,6 +381,9 @@ export async function readKitty(dir: string): Promise<DetectedProfile | null> {
   color(result, 'selectionForeground', fields.get('selection_foreground'));
   ANSI.forEach((key, i) => color(result, key, fields.get('color' + i)));
 
+  const kittyKeys = parseKittyKeybinds(expanded.text);
+  if (kittyKeys.length > 0) result.keyBindings = kittyKeys;
+
   return {
     appearance: result,
     mtimeMs: Math.max(mainFile.mtimeMs, expanded.mtimeMs),
@@ -564,6 +575,9 @@ export async function readAlacritty(
       colors.draw_bold_text_with_bright_colors;
 
   applyAlacrittyBehavior(data, result);
+
+  const alacrittyKeys = parseAlacrittyKeybinds(data);
+  if (alacrittyKeys.length > 0) result.keyBindings = alacrittyKeys;
 
   return {
     appearance: result,
@@ -821,6 +835,9 @@ export async function readWezTerm(
   const mergedColors = {...baseColors, ...inlineColors};
   if (Object.keys(mergedColors).length) result.colors = mergedColors;
 
+  const wezKeys = parseWezTermKeybinds(data);
+  if (wezKeys.length > 0) result.keyBindings = wezKeys;
+
   return {
     appearance: result,
     mtimeMs: file.mtimeMs,
@@ -928,6 +945,9 @@ export async function readWindowsTerminal(
     if (lightColors) result.lightColors = lightColors;
   }
 
+  const wtKeys = parseWindowsTerminalKeybinds(data);
+  if (wtKeys.length > 0) result.keyBindings = wtKeys;
+
   return {
     appearance: result,
     mtimeMs: file.mtimeMs,
@@ -962,6 +982,7 @@ const VSCODE_COLOR_MAP: Record<string, string> = {
 
 export async function readVsCodeTerminal(
   settingsPath: string,
+  origin: 'VS Code' | 'Cursor' = 'VS Code',
 ): Promise<DetectedProfile | null> {
   const file = await readConfigFile(settingsPath);
   if (!file) return null;
@@ -1033,12 +1054,21 @@ export async function readVsCodeTerminal(
     color(result, targetKey, customColors[vsKey]);
   }
 
+  const keybindingsFile = await readConfigFile(
+    join(dirname(settingsPath), 'keybindings.json'),
+  );
+
+  if (keybindingsFile) {
+    const vsKeys = parseVsCodeKeybinds(keybindingsFile.text, origin);
+    if (vsKeys.length > 0) result.keyBindings = vsKeys;
+  }
+
   // Only expose VS Code / Cursor when the user actually customized terminal settings.
   if (!isCustomized(result)) return null;
 
   return {
     appearance: result,
-    mtimeMs: file.mtimeMs,
+    mtimeMs: Math.max(file.mtimeMs, keybindingsFile?.mtimeMs ?? 0),
     customized: true,
   };
 }
@@ -1058,7 +1088,6 @@ export async function readZedTerminal(
   }
 
   const term = record(data.terminal);
-  if (Object.keys(term).length === 0) return null;
 
   const result = profile(
     term.font_family ?? data.buffer_font_family,
@@ -1094,11 +1123,18 @@ export async function readZedTerminal(
   )
     result.scrollback = Math.round(term.max_scroll_history_lines);
 
+  const keymapFile = await readConfigFile(join(configDir, 'zed/keymap.json'));
+
+  if (keymapFile) {
+    const zedKeys = parseZedKeybinds(keymapFile.text);
+    if (zedKeys.length > 0) result.keyBindings = zedKeys;
+  }
+
   if (!isCustomized(result)) return null;
 
   return {
     appearance: result,
-    mtimeMs: file.mtimeMs,
+    mtimeMs: Math.max(file.mtimeMs, keymapFile?.mtimeMs ?? 0),
     customized: true,
   };
 }

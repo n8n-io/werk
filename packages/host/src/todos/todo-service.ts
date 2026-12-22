@@ -14,10 +14,11 @@ import type {
   TodosSnapshot,
   TodoThreadState,
   TodoUpdateInput,
-} from '@n8n-loop/protocol/host-api/todos';
+} from '@n8n-werk/protocol/host-api/todos';
 
 import type {AppContext} from '../app-context';
 import {JsonDoc} from '../data/json-doc';
+import {parseIssueRef} from '../issues/issue-link';
 import {sandboxMounts} from '../sources';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import {type RemoteTodoRecord, TODO_ADAPTERS} from './adapters';
@@ -169,6 +170,11 @@ export class TodoService {
     await this.doc.write(this.data);
   }
 
+  /** The MCP server Linear is read through: the one the Linear source names, else `linear`. */
+  linearServer(): string {
+    return this.sourceConfig('linear').mcpServer ?? 'linear';
+  }
+
   private sourceConfig(id: TodoSourceId): TodoSourceConfig {
     return {
       ...SOURCE_META[id].defaultConfig,
@@ -297,6 +303,10 @@ export class TodoService {
       dismissed: Boolean(overlay.dismissed),
       plannedFor,
       remoteDue: rec.remoteDue ?? null,
+      assignee: rec.assignee ?? null,
+      priority: rec.priority ?? null,
+      team: rec.team ?? null,
+      ...(rec.labels?.length ? {labels: rec.labels} : {}),
       projectId: thread ? thread.projectId : (overlay.projectId ?? null),
       checklist: overlay.checklist ?? [],
       linkedThreadId: thread ? thread.id : null,
@@ -589,7 +599,7 @@ export class TodoService {
 
       if (input.projectId !== undefined && hasActiveThread) {
         throw new Error(
-          'Workspace is locked while a Loop thread is attached. Use Move thread or Start new thread instead.',
+          'Workspace is locked while an n8n Werk thread is attached. Use Move thread or Start new thread instead.',
         );
       }
 
@@ -632,7 +642,7 @@ export class TodoService {
 
     if (input.projectId !== undefined && hasActiveThread) {
       throw new Error(
-        'Workspace is locked while a Loop thread is attached. Use Move thread or Start new thread instead.',
+        'Workspace is locked while an n8n Werk thread is attached. Use Move thread or Start new thread instead.',
       );
     }
 
@@ -704,7 +714,7 @@ export class TodoService {
 
     if (!caps.canDelete) {
       throw new Error(
-        `${SOURCE_META[parsed.source].label} tasks cannot be deleted from Loop. Dismiss them instead.`,
+        `${SOURCE_META[parsed.source].label} tasks cannot be deleted from n8n Werk. Dismiss them instead.`,
       );
     }
 
@@ -778,10 +788,37 @@ export class TodoService {
     const first = projects[0];
 
     if (!first) {
-      throw new Error('Add a workspace in Loop before running a task.');
+      throw new Error('Add a workspace in n8n Werk before running a task.');
     }
 
     return first.id;
+  }
+
+  checkProjectTask(id: string, title: string): void {
+    const item = this.findItem(id);
+    if (item.source === 'linear')
+      throw new Error('Start Linear tickets from the project ticket list.');
+    if (item.title !== title || !this.sourceConfig(item.source).enabled)
+      throw new Error('Task changed. Refresh and review again.');
+    if (item.completed || item.dismissed)
+      throw new Error('Task is completed or dismissed.');
+    if (item.thread) throw new Error('Task already has a thread.');
+  }
+
+  /** Unlike Run in Loop, Start work only links an empty thread. */
+  async attachProjectThread(id: string, threadId: string): Promise<void> {
+    this.setLinkedThread(id, threadId);
+
+    try {
+      await this.save();
+    } catch (error) {
+      const local = this.data.localTasks.find(t => t.id === id);
+      const record = local ?? this.data.overlays[id];
+      if (record?.linkedThreadId === threadId) record.linkedThreadId = null;
+      throw error;
+    }
+
+    this.emitChanged();
   }
 
   async runInLoop(
@@ -809,6 +846,17 @@ export class TodoService {
       this.ctx.effectivePlacement('local'),
       threadOwnSettings(this.ctx.settings, modelId),
     );
+
+    // A thread started from a Linear issue works on it; that link outranks any found later (see issues/issue-link.ts).
+    const issueId =
+      item.source === 'linear'
+        ? parseIssueRef(item.key ?? item.externalId ?? '')
+        : null;
+
+    if (issueId)
+      this.ctx.store.updateThread(thread.id, {
+        issue: {id: issueId, source: 'start'},
+      });
 
     this.setLinkedThread(id, thread.id);
     await this.save();
@@ -838,7 +886,7 @@ export class TodoService {
     const item = this.findItem(id);
 
     if (!item.thread) {
-      throw new Error('This task does not have an active Loop thread yet.');
+      throw new Error('This task does not have an active n8n Werk thread yet.');
     }
 
     void this.ctx.queue.add(
@@ -859,7 +907,9 @@ export class TodoService {
     const item = this.findItem(id);
 
     if (!item.thread) {
-      throw new Error('This task does not have an active Loop thread to move.');
+      throw new Error(
+        'This task does not have an active n8n Werk thread to move.',
+      );
     }
 
     const threadId = item.thread.id;
@@ -943,7 +993,7 @@ export class TodoService {
     if (!adapter.postComment) {
       return {
         ok: false,
-        error: `${SOURCE_META[parsed.source].label} does not support posting comments from Loop.`,
+        error: `${SOURCE_META[parsed.source].label} does not support posting comments from n8n Werk.`,
       };
     }
 

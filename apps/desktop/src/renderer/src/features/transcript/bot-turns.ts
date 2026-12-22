@@ -1,4 +1,4 @@
-import {MESSAGE_BOT} from '@n8n-loop/protocol/host-api/bots';
+import {MESSAGE_BOT} from '@n8n-werk/protocol/host-api/bots';
 
 import {
   activityLabel,

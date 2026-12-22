@@ -6,13 +6,21 @@ export {
   type HostOptions,
 } from './create-host.ts';
 export {
+  defineHostMod,
+  type BotModEvent,
+  type BotPromptAddition,
+  type HostModContext,
+  type HostModDefinition,
+  type ModBotInfo,
+} from './mods/types.ts';
+export {
   bootHost,
   HOST_FLAG_DEFAULTS,
   type HostAccount,
   type HostEdge,
   hostTelemetry,
 } from './boot.ts';
-export {readRunSkills} from '@n8n-loop/core';
+export {readRunSkills} from '@n8n-werk/core';
 export {AppContext, type LocalPlaces, type Place} from './app-context.ts';
 export {
   abortConflicts,
@@ -51,11 +59,14 @@ export {
   ExternalOAuthCallback,
   type McpRuntime,
   type OAuthCallback,
+  oauthCallbackPage,
+  type OAuthCallbackPageOptions,
   readRunConfig,
   type RunMcp,
-} from '@n8n-loop/mcp';
+} from '@n8n-werk/mcp';
 export {
   type BrowserControl,
+  type BrowserFrame,
   type BrowserPage,
   type DesktopShell,
   type HostEnv,
@@ -160,6 +171,7 @@ export {
   type SyncThreadBatch,
   type SyncThreadBatchResult,
   transformAuthJson,
+  transformModSecretsJson,
   writeSyncBlob,
 } from './data/sync.ts';
 export {fileStorage} from './data/file-storage.ts';
@@ -175,6 +187,7 @@ export type {Storage} from './data/storage.ts';
 export {
   createRemoteStorage,
   dispatchStorageRpc,
+  JSON_ONLY_STORAGE_RPC_OPS,
   type RemoteStorage,
   type RemoteStorageOptions,
   serializeStorageRpcError,

@@ -43,15 +43,15 @@ async function fixture(t: TestContext) {
   mkdirSync(data);
   mkdirSync(work);
   const modelPath = new URL(
-    '../../../.agents/skills/verify-loop/fake-model/server.mjs',
+    '../../../.agents/skills/verify-werk/fake-model/server.mjs',
     import.meta.url,
   );
 
   const {createFakeModel} = (await import(modelPath.href)) as {
-    createFakeModel(): Server;
+    createFakeModel(opts?: {models?: string[]}): Server;
   };
 
-  const fake = createFakeModel();
+  const fake = createFakeModel({models: ['vertex/claude-opus-5-5']});
   const requests: string[] = [];
 
   // Capture complete model inputs, not just the fake's truncated last message.
@@ -166,7 +166,7 @@ async function fixture(t: TestContext) {
             '--import',
             import.meta.resolve('tsx'),
             '--import',
-            import.meta.resolve('@n8n-loop/host/raw-loader'),
+            import.meta.resolve('@n8n-werk/host/raw-loader'),
             fileURLToPath(new URL('../src/index.ts', import.meta.url)),
           ]),
       '-p',
@@ -245,6 +245,39 @@ async function fixture(t: TestContext) {
     closed,
   };
 }
+
+test('ephemeral runs export the checkout without writing thread refs', async t => {
+  const f = await fixture(t);
+  const cwd = join(f.home, 'work');
+  const env = {...process.env, HOME: f.home};
+  const git = async (...args: string[]) =>
+    (await promisify(execFile)('git', args, {cwd, env})).stdout.trim();
+
+  await git('init', '-b', 'main');
+  await git(
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.org',
+    'commit',
+    '--allow-empty',
+    '-m',
+    'base',
+  );
+
+  writeFileSync(join(cwd, 'pending.txt'), 'uncommitted');
+  await f.run(undefined, [done], 'read-only');
+  const bundle = unzipSync(readFileSync(f.session));
+  const data = bundle['manifest.json'];
+  assert.ok(data);
+  const manifest = JSON.parse(Buffer.from(data).toString());
+  assert.equal(manifest.repos[0].commit, await git('rev-parse', 'HEAD'));
+  assert.equal(manifest.repos[0].branch, 'main');
+  assert.equal(
+    await git('for-each-ref', 'refs/rokura', 'refs/rokura-turns'),
+    '',
+  );
+});
 
 function stage(root: string, name: string, marker: string) {
   const dir = join(root, name);
@@ -327,6 +360,110 @@ test('staged selection defaults to all, [] selects none, unknown skills fail bef
   assert.match(f.requests.at(-1)!, /staged-only summary/);
 });
 
+test('review profile runs in script mode for the CLI agent and its child without allowing writes', async t => {
+  const f = await fixture(t);
+  const path = 'sample.txt';
+  const file = join(f.home, 'work', path);
+  const contents = 'hit\n'.repeat(201);
+  writeFileSync(file, contents);
+  const inspect = {
+    tools: [
+      {
+        name: 'run_script',
+        args: {
+          title: 'inspect sample',
+          code: `
+            const [text, hits] = await Promise.all([
+              fs.read(${JSON.stringify(path)}, {lineNumbers: true, offset: 201, limit: 1}),
+              fs.search('hit', ${JSON.stringify(path)}),
+            ]);
+            let shErr = '';
+            try {
+              await sh(${JSON.stringify(`echo edited > ${path}`)});
+            } catch (e) {
+              shErr = String(e);
+            }
+            let writeErr = '';
+            try {
+              await fs.write(${JSON.stringify(path)}, 'edited\\n');
+            } catch (e) {
+              writeErr = String(e);
+            }
+            return {text, count: hits.length, shErr, writeErr};
+          `,
+        },
+      },
+    ],
+  };
+
+  const spawn = {
+    name: 'spawn_agent',
+    args: {description: 'Check sample', task: 'Verify sample'},
+  };
+
+  await f.run(
+    undefined,
+    [inspect, {tools: [spawn]}, inspect, done, done],
+    'read-only',
+    0,
+    ['--review-profile'],
+  );
+
+  for (const request of [f.requests[1], f.requests[3]]) {
+    assert.ok(request);
+    assert.ok(request.includes('201|hit'));
+    assert.ok(request.includes('policy runs no command with redirects'));
+    assert.match(
+      request,
+      /writeErr.*read-only|writeErr.*not allowed|writeErr.*refused/i,
+    );
+  }
+
+  assert.equal(readFileSync(file, 'utf8'), contents);
+  const first = f.requests[0]!;
+  assert.match(first, /"name":"run_script"/);
+  assert.doesNotMatch(first, /"name":"write_file"/);
+  assert.doesNotMatch(first, /"name":"edit_file"/);
+  assert.doesNotMatch(first, /"name":"ask_user"/);
+  assert.doesNotMatch(first, /"name":"scratchpad"/);
+});
+
+test('review profile with MCP keeps tool catalog guidance and staged required skills in context', async t => {
+  const f = await fixture(t);
+  const dir = join(f.home, 'bundle');
+  stage(dir, 'audit', 'review-skill');
+  await f.run(f.server, [done], 'read-only', 0, [
+    '--review-profile',
+    '--skills-dir',
+    dir,
+    '--skills',
+    JSON.stringify([{name: 'audit', required: true}]),
+  ]);
+
+  const raw = f.requests[0]!;
+  const body = JSON.parse(raw.slice(raw.indexOf('}{') + 1));
+  const system = body.messages.find(
+    (m: {role: string}) => m.role === 'system',
+  )?.content;
+
+  const user = body.messages.find(
+    (m: {role: string}) => m.role === 'user',
+  )?.content;
+
+  const userText = typeof user === 'string' ? user : JSON.stringify(user);
+  assert.match(system, /# Tool catalog/);
+  assert.match(system, /# Script mode/);
+  assert.match(system, /# Working unattended/);
+  assert.doesNotMatch(system, /unattended read-only review/);
+  assert.doesNotMatch(system, /call load_skill for audit/);
+  assert.match(
+    userText,
+    /Before starting this task, call load_skill for audit/,
+  );
+
+  assert.match(userText, /fixture \(MCP server\): lookup/);
+});
+
 test('ephemeral ignores HOME MCP without --mcp-config', async t => {
   const f = await fixture(t);
   assert.equal((await f.run()).status, 'completed');
@@ -397,7 +534,7 @@ test('read-only MCP lookup reaches the model and exported session, with usage bu
   assert.deepEqual(f.closed, ['run-fixture']);
   assert.ok(f.auth.every(header => header === `Bearer ${token}`));
   assert.match(f.requests[0] ?? '', /fixture \(MCP server\): lookup\(\)/);
-  assert.doesNotMatch(f.requests[0] ?? '', /update\(|loop_mcp\(/);
+  assert.doesNotMatch(f.requests[0] ?? '', /update\(|werk_mcp\(/);
   assert.match(f.requests.at(-1) ?? '', /lookup-confirmed/);
   assert.equal(f.requests.length, 2);
   assert.ok(result.usage.costUsd > 0);
@@ -435,7 +572,7 @@ test('yolo cannot call a server tool outside the allowlist', async t => {
 
   assert.equal(result.text, done.say);
   assert.match(f.requests[0] ?? '', /fixture \(MCP server\): lookup\(\)/);
-  assert.doesNotMatch(f.requests[0] ?? '', /update\(|loop_mcp\(/);
+  assert.doesNotMatch(f.requests[0] ?? '', /update\(|werk_mcp\(/);
   assert.match(f.requests.at(-1) ?? '', /mcp__fixture__lookup/);
   assert.deepEqual(f.calls, []);
 });
@@ -443,7 +580,18 @@ test('yolo cannot call a server tool outside the allowlist', async t => {
 test('agent shell commands cannot inherit the HTTP credential', async t => {
   const f = await fixture(t);
   const command = 'test -z "$LOOP_MCP_TOKEN" && echo isolated-"ok"';
-  const shell = {tools: [{name: 'run_command', args: {command}}]};
+  const shell = {
+    tools: [
+      {
+        name: 'run_script',
+        args: {
+          title: 'check isolated env',
+          code: `return (await sh(${JSON.stringify(command)})).output;`,
+        },
+      },
+    ],
+  };
+
   const result = await f.run(f.server, [shell, done]);
   assert.equal(result.text, done.say);
   assert.match(f.requests.at(-1) ?? '', /isolated-ok/);

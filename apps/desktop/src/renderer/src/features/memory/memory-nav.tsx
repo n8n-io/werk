@@ -1,9 +1,4 @@
-import {
-  BlocksIcon,
-  LayoutDashboardIcon,
-  MessageSquareTextIcon,
-  UserRoundIcon,
-} from 'lucide-react';
+import {BlocksIcon, LayoutDashboardIcon, UserRoundIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {ProjectGlyph} from '@/features/projects';
@@ -12,7 +7,7 @@ import {cn} from '@/lib/utils';
 
 import {type MemoryData, type MemoryView, placeView} from './use-memory';
 
-/** The Memory page's sidebar: what needs you, the open thread, then every place memory is kept. */
+/** The Memory page's sidebar: what needs you, then every place memory is kept. */
 export function MemoryNav({
   data,
   view,
@@ -62,8 +57,6 @@ export function MemoryNav({
           data.pending.length,
           true,
         )}
-        {data.threadId &&
-          item('thread', <MessageSquareTextIcon size={14} />, 'This thread')}
       </div>
 
       <SidebarSection className="mt-5">Remembered</SidebarSection>

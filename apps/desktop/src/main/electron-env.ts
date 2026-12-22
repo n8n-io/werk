@@ -9,8 +9,8 @@ import {
   type HostEnv,
   type ImageCodec,
   plainCipher,
-} from '@n8n-loop/host/desktop';
-import {localSandboxes} from '@n8n-loop/sandbox';
+} from '@n8n-werk/host/desktop';
+import {localSandboxes} from '@n8n-werk/sandbox';
 import {
   app,
   dialog,
@@ -20,6 +20,7 @@ import {
   shell,
 } from 'electron';
 
+import {takeDevHubImport} from './devhub-import';
 import {inspectPage} from './page-inspector';
 import {getMainTelemetry} from './telemetry';
 import type {MainWindow} from './window';
@@ -124,6 +125,7 @@ export function desktopShell(
 
       return result.canceled || !result.filePath ? null : result.filePath;
     },
+    takeDevHubImport,
     async pickOpenFile(filter) {
       const win = window.browserWindow;
       if (!win) return null;
@@ -140,12 +142,7 @@ export function desktopShell(
       const note = new Notification({title, body});
 
       note.on('click', () => {
-        // On macOS the window may have been closed while the app kept running.
-        if (!window.browserWindow) window.open();
-        const win = window.browserWindow;
-        if (win?.isMinimized()) win.restore();
-        win?.show();
-        win?.focus();
+        window.show();
         if (threadId) onNotificationClick(threadId);
       });
 
@@ -176,19 +173,30 @@ function appSkillsDir(): string {
 }
 
 /**
+ * The folder watcher's thread (packages/host/src/dir-watch.ts), which the build writes beside main as a program of its
+ * own (electron.vite.config.ts).
+ */
+const WATCH_THREAD = join(__dirname, 'dir-watch-thread.js');
+
+/**
  * What the host is told about where it runs that plain values can carry, so the server process gets the same as an
- * in-process host: the current userData folder (which the dev build can switch), the app and its skills. Flags start
- * from the host's defaults (`bootHost`).
+ * in-process host: the current userData folder (which the dev build can switch), the app, its skills and its watch
+ * thread. Flags start from the host's defaults (`bootHost`).
  */
 export function hostBasics(): Pick<
   HostEnv,
-  'dataDir' | 'homeDir' | 'app' | 'appSkillsDir'
-> & {app: NonNullable<HostEnv['app']>; appSkillsDir: string} {
+  'dataDir' | 'homeDir' | 'app' | 'appSkillsDir' | 'watchThread'
+> & {
+  app: NonNullable<HostEnv['app']>;
+  appSkillsDir: string;
+  watchThread: string;
+} {
   return {
     dataDir: app.getPath('userData'),
     homeDir: homedir(),
     app: {version: app.getVersion(), electron: process.versions.electron},
     appSkillsDir: appSkillsDir(),
+    watchThread: WATCH_THREAD,
   };
 }
 
@@ -204,7 +212,9 @@ export function electronEnv(
     // Secrets live in auth.json, readable only by the user; the OS keychain is never used.
     cipher: plainCipher,
     images: electronImages,
-    sandboxes: localSandboxes('auto'),
+    sandboxes: localSandboxes(
+      process.platform === 'linux' ? 'bubblewrap' : 'auto',
+    ),
     desktop: desktopShell(
       window,
       browser,

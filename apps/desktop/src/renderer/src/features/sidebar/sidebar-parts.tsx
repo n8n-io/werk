@@ -4,11 +4,13 @@ import {ChevronDownIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
+import {moveSidebarThread} from './thread-nav';
+
 /** The sidebar column. */
-function SidebarFrame({className, ...props}: ComponentProps<'aside'>) {
+function SidebarFrame({className, ...props}: ComponentProps<'div'>) {
   return (
     // The background shorthand also overrides any image layers a theme gives [data-chrome].
-    <aside
+    <div
       data-chrome="sidebar"
       className={cn(
         'flex h-full w-(--sidebar-width,250px) flex-col border-r border-hairline-soft [background:var(--color-canvas)]',
@@ -91,13 +93,21 @@ function SidebarAction({className, ...props}: ComponentProps<typeof Button>) {
  * The column's scrolling body. Its scrollbar's 8px track always stands in for the right padding, so the rows sit 8px
  * from each side whether or not the list is long enough to scroll.
  */
-function SidebarScroll({className, ...props}: ComponentProps<'nav'>) {
+function SidebarScroll({
+  className,
+  onKeyDown,
+  ...props
+}: ComponentProps<'nav'>) {
   return (
     <nav
       className={cn(
         'flex-1 overflow-y-auto pb-4 pl-2 [scrollbar-gutter:stable] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:border-2',
         className,
       )}
+      onKeyDown={e => {
+        onKeyDown?.(e);
+        moveSidebarThread(e);
+      }}
       {...props}
     />
   );
@@ -244,7 +254,10 @@ function SidebarRowActions({
     // actions up. Out of sight they're visually hidden rather than display:none, so they stay focusable: Tab blurs the
     // row before it focuses the row's first action, and in that instant nothing in the row has focus, so an action
     // hidden then can't take focus and it fell to the page instead.
-    <span className="sr-only flex shrink-0 group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only has-data-popup-open:not-sr-only">
+    <span
+      data-row-actions=""
+      className="sr-only flex shrink-0 group-hover/row:not-sr-only has-[:focus-visible]:not-sr-only has-data-popup-open:not-sr-only"
+    >
       {inline ? (
         <span
           className={cn('mr-1 flex items-center gap-px', className)}

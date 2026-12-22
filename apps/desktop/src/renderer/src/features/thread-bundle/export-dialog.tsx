@@ -1,8 +1,8 @@
-import type {ThreadExportSummary} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {ThreadExportSummary} from '@n8n-werk/protocol/host-api/thread-bundle';
 import {
+  BugIcon,
   CheckIcon,
   CircleAlertIcon,
-  SendIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import {useEffect, useState} from 'react';
@@ -20,16 +20,15 @@ import {
 } from '@/components/ui/dialog';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
+import {openFeedback} from '@/features/feedback';
 import {formatSyncBytes as formatBytes} from '@/lib/account';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 
 import {closeExport, useBundleState} from './bundle-store';
 import {Row, Rows, Section} from './parts';
-
-/** Who reports go to. */
-const REPORT_EMAIL = 'riqwan.thahamir@n8n.io';
 
 /** Report a problem: builds the file, shows what's in it, then asks where to save. */
 export function ExportDialog() {
@@ -103,15 +102,19 @@ function ExportContent({threadId}: {threadId: string}) {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-start gap-2 rounded-(--radius-control) border border-hairline-soft bg-surface-card px-2.5 py-2 type-small">
-          <SendIcon className="mt-0.5 size-3.25 shrink-0 text-muted-soft" />
-          <div className="min-w-0 text-body">
-            Send the file to{' '}
-            <span className="font-medium text-ink select-all">
-              {REPORT_EMAIL}
-            </span>{' '}
-            or to Riqwan on Slack, with anything else that helps.
-          </div>
+        <div className="flex items-center justify-between gap-2 rounded-(--radius-control) border border-hairline-soft bg-surface-card px-2.5 py-2 type-caption text-muted-ink">
+          <span>Want to send a bug report instead?</span>
+          <button
+            type="button"
+            onClick={() => {
+              closeExport();
+              openFeedback('bug');
+            }}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-ink hover:underline"
+          >
+            <BugIcon size={12} />
+            Report a bug
+          </button>
         </div>
 
         <div className="grid gap-1.5">
@@ -130,7 +133,7 @@ function ExportContent({threadId}: {threadId: string}) {
             value={note}
             onChange={e => setNote(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              if (isShortcut('submit-field', e)) {
                 e.preventDefault();
                 void save();
               }
@@ -170,6 +173,12 @@ function ExportContent({threadId}: {threadId: string}) {
           </>
         )}
 
+        <p className="type-caption text-muted-ink">
+          Your report includes this conversation, which may contain content from
+          connected services such as Gmail or Drive. The n8n team reads it to
+          fix the issue.
+        </p>
+
         {error && (
           <Alert variant="destructive">
             <CircleAlertIcon />
@@ -179,7 +188,7 @@ function ExportContent({threadId}: {threadId: string}) {
 
         <DialogFooter
           keys={[
-            ['⌘↵', 'Export'],
+            [shortcutHint('submit-field', '↵') ?? '↵', 'Export'],
             ['esc', 'Cancel'],
           ]}
         >

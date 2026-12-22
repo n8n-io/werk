@@ -1,4 +1,4 @@
-import {MEMORY_MOMENTS} from '@n8n-loop/protocol';
+import {MEMORY_MOMENTS} from '@n8n-werk/protocol';
 
 /*
  * The dreaming pass's prompt (see dreaming.ts); the verbs it lists are parsed in dream-verbs.ts.

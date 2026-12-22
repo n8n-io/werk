@@ -1,14 +1,29 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import type {
+  EarlierEventsPage,
   ModelPricing,
   QueuedMessage,
   SessionInfo,
+  ThreadSummary,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {modelPrice} from '../model-price';
 import {CloudSetupError, ProjectError} from '../runtime';
+import type {ThreadMeta} from '../stores/workspace/types';
+
+/** Max threads returned in `workspaceView()` before truncating older threads from inactive projects. */
+export const WORKSPACE_THREAD_CAP = 2000;
+
+/** Max events returned initially by `sessionView()` for huge threads; older turns are paged on demand.
+ * Saved events are already compacted (deltas merged), so 400 events covers ~20–30 complete turns (matching
+ * `TURNS_SHOWN = 20` so ordinary threads don't show a "Load earlier messages" button) while keeping huge-thread
+ * payloads small; `readEventTail` still extends backward to `turn.started` so a turn is never split. */
+export const INITIAL_EVENT_TAIL = 400;
+
+/** Default number of earlier events returned per `getEarlierThreadEvents` page. */
+export const EARLIER_EVENT_PAGE = 500;
 
 /** Where new threads can run on this host now. */
 export function placements(
@@ -17,6 +32,139 @@ export function placements(
   const cloud = ctx.cloud.available ? (['cloud'] as const) : [];
 
   return ctx.env.cloudOnly ? [...cloud] : ['local', ...cloud];
+}
+
+type ThreadSummaryItem = Workspace['threads'][number];
+interface CachedThreadSummary {
+  rev: number | undefined;
+  updatedAt: number;
+  title: string;
+  projectId: string;
+  worktreeId: string | null;
+  unread: boolean;
+  archivedAt: number | null;
+  interrupted: boolean;
+  failed: boolean;
+  status: ThreadSummaryItem['status'];
+  lastTurnStatus: ThreadSummaryItem['lastTurnStatus'];
+  view: ThreadSummaryItem;
+}
+const threadSummaryCache = new WeakMap<object, CachedThreadSummary>();
+
+type ThreadViewCtx = Pick<AppContext, 'threads' | 'queue'>;
+
+/** Builds a public `ThreadSummary` for `t`, reusing a cached view when none of its visible fields changed. */
+function toThreadSummary(ctx: ThreadViewCtx, t: ThreadMeta): ThreadSummaryItem {
+  const status = ctx.threads.status(t.id);
+  const lastTurnStatus = ctx.threads.lastTurnStatus(t.id);
+  const queued = ctx.queue.list(t.id);
+  const rev = (t as {rev?: number}).rev;
+  const unread = t.unread ?? false;
+  const archivedAt = t.archivedAt ?? null;
+  const interrupted = t.interrupted ?? false;
+  const failed = t.failed ?? false;
+
+  if (queued.length === 0) {
+    const cached = threadSummaryCache.get(t);
+
+    if (
+      cached &&
+      cached.rev === rev &&
+      cached.updatedAt === t.updatedAt &&
+      cached.title === t.title &&
+      cached.projectId === t.projectId &&
+      cached.worktreeId === t.worktreeId &&
+      cached.unread === unread &&
+      cached.archivedAt === archivedAt &&
+      cached.interrupted === interrupted &&
+      cached.failed === failed &&
+      cached.status === status &&
+      cached.lastTurnStatus === lastTurnStatus
+    ) {
+      return cached.view;
+    }
+  }
+
+  const waitingFrom = queued.length > 0 ? threadsWaiting(queued) : [];
+  const queuedBots = queued.length > 0 ? botsQueued(queued) : [];
+  const {topicsCheckedTurns: _checked, catchUp: _catchUp, topics, ...pub} = t;
+  const view: ThreadSummaryItem = {
+    ...pub,
+    status,
+    archivedAt,
+    unread,
+    interrupted,
+    failed,
+    ...(topics && topics.length >= 2 ? {topics} : {}),
+    ...(lastTurnStatus && {lastTurnStatus}),
+    ...(waitingFrom.length && {waitingFrom}),
+    ...(queuedBots.length && {queuedBots}),
+  };
+
+  if (queued.length === 0) {
+    threadSummaryCache.set(t, {
+      rev,
+      updatedAt: t.updatedAt,
+      title: t.title,
+      projectId: t.projectId,
+      worktreeId: t.worktreeId,
+      unread,
+      archivedAt,
+      interrupted,
+      failed,
+      status,
+      lastTurnStatus,
+      view,
+    });
+  }
+
+  return view;
+}
+
+/** Keeps the `k` threads with the largest `updatedAt` in O(N log k) without sorting all N items. */
+function topKRecent(items: readonly ThreadMeta[], k: number): ThreadMeta[] {
+  if (k <= 0) return [];
+  if (items.length <= k) return [...items];
+
+  const heap: ThreadMeta[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+
+    if (heap.length < k) {
+      heap.push(item);
+      let c = heap.length - 1;
+
+      while (c > 0) {
+        const p = (c - 1) >> 1;
+        if (heap[p]!.updatedAt <= heap[c]!.updatedAt) break;
+        const tmp = heap[p]!;
+        heap[p] = heap[c]!;
+        heap[c] = tmp;
+        c = p;
+      }
+    } else if (item.updatedAt > heap[0]!.updatedAt) {
+      heap[0] = item;
+      let p = 0;
+
+      while (true) {
+        const l = (p << 1) + 1;
+        const r = l + 1;
+        let smallest = p;
+        if (l < k && heap[l]!.updatedAt < heap[smallest]!.updatedAt)
+          smallest = l;
+        if (r < k && heap[r]!.updatedAt < heap[smallest]!.updatedAt)
+          smallest = r;
+        if (smallest === p) break;
+        const tmp = heap[p]!;
+        heap[p] = heap[smallest]!;
+        heap[smallest] = tmp;
+        p = smallest;
+      }
+    }
+  }
+
+  return heap;
 }
 
 /** The projects and threads as clients show them, newest thread first. */
@@ -28,6 +176,58 @@ export function workspaceView(
 ): Workspace {
   const {store} = ctx;
   const where = placements(ctx);
+  const rawThreads = store.threads;
+  const activeThreadId = store.activeThreadId;
+  const activeProjectId = store.activeProjectId;
+
+  const visible: ThreadMeta[] = [];
+
+  for (let i = 0; i < rawThreads.length; i++) {
+    const t = rawThreads[i]!;
+    if (ctx.cloudHidden(t)) continue;
+    // Agent reviews stay out of every list; one is sent only while it's open, from its thread's Files view.
+    if (t.reviewOf && t.id !== activeThreadId) continue;
+    visible.push(t);
+  }
+
+  let selected: ThreadMeta[];
+  let threadsTruncated = false;
+
+  if (visible.length <= WORKSPACE_THREAD_CAP) {
+    selected = visible;
+  } else {
+    threadsTruncated = true;
+    const priority: ThreadMeta[] = [];
+    const rest: ThreadMeta[] = [];
+
+    for (let i = 0; i < visible.length; i++) {
+      const t = visible[i]!;
+
+      if (
+        t.projectId === activeProjectId ||
+        t.id === activeThreadId ||
+        t.unread ||
+        t.interrupted ||
+        t.failed ||
+        ctx.threads.status(t.id) !== 'idle' ||
+        ctx.queue.list(t.id).length > 0
+      ) {
+        priority.push(t);
+      } else {
+        rest.push(t);
+      }
+    }
+
+    const remaining = WORKSPACE_THREAD_CAP - priority.length;
+    selected =
+      remaining > 0 ? [...priority, ...topKRecent(rest, remaining)] : priority;
+  }
+
+  const threads: ThreadSummaryItem[] = selected.map(t =>
+    toThreadSummary(ctx, t),
+  );
+
+  threads.sort((a, b) => b.updatedAt - a.updatedAt);
 
   return {
     // With the cloud flag off, Cloud's worktrees and threads aren't sent at all, so no list can offer them.
@@ -39,31 +239,7 @@ export function workspaceView(
         worktrees: pub.worktrees.filter(w => !ctx.cloudHidden(w)),
       };
     }),
-    threads: store.threads
-      .filter(t => !ctx.cloudHidden(t))
-      // Agent reviews stay out of every list; one is sent only while it's open, from its thread's Files view.
-      .filter(t => !t.reviewOf || t.id === store.activeThreadId)
-      .map(t => {
-        const lastTurnStatus = ctx.threads.lastTurnStatus(t.id);
-        const queued = ctx.queue.list(t.id);
-        const waitingFrom = threadsWaiting(queued);
-        const queuedBots = botsQueued(queued);
-        const {topicsCheckedTurns: _checked, topics, ...pub} = t;
-
-        return {
-          ...pub,
-          status: ctx.threads.status(t.id),
-          archivedAt: t.archivedAt ?? null,
-          unread: t.unread ?? false,
-          interrupted: t.interrupted ?? false,
-          failed: t.failed ?? false,
-          ...(topics && topics.length >= 2 ? {topics} : {}),
-          ...(lastTurnStatus && {lastTurnStatus}),
-          ...(waitingFrom.length && {waitingFrom}),
-          ...(queuedBots.length && {queuedBots}),
-        };
-      })
-      .sort((a, b) => b.updatedAt - a.updatedAt),
+    threads,
     activeProjectId: store.activeProjectId,
     activeThreadId: store.activeThreadId,
     overview: store.overview,
@@ -80,6 +256,165 @@ export function workspaceView(
     placements: where,
     local: !ctx.env.cloudOnly,
     gitJobs: ctx.gitQueue.list(),
+    ...(threadsTruncated && {
+      threadsTruncated: true,
+      totalThreadCount: visible.length,
+    }),
+  };
+}
+
+/** Searches threads on the host (matching title, worktree/branch, or project name), sorted newest first. */
+export function searchThreadsView(
+  ctx: Pick<AppContext, 'store' | 'threads' | 'cloudHidden' | 'queue'>,
+  query: string,
+  opts?: {projectId?: string; limit?: number; excludeIds?: string[]},
+): ThreadSummary[] {
+  const {store} = ctx;
+  const q = query.trim().toLowerCase();
+  const limit = opts?.limit ?? 50;
+  const excluded = opts?.excludeIds?.length ? new Set(opts.excludeIds) : null;
+  const activeThreadId = store.activeThreadId;
+  const candidates = opts?.projectId
+    ? store.threadIndex.inProject(opts.projectId)
+    : store.threadIndex.all;
+
+  const projectNames = new Map<string, string>();
+  const worktreeNames = new Map<string, string>();
+
+  for (const p of store.projects) {
+    projectNames.set(p.id, p.name.toLowerCase());
+
+    for (const w of p.worktrees ?? []) {
+      const branches = w.repos.map(r => r.branch).join(' ');
+      worktreeNames.set(w.id, `${w.name} ${branches}`.toLowerCase());
+    }
+  }
+
+  const matched: ThreadMeta[] = [];
+
+  for (let i = 0; i < candidates.length; i++) {
+    const t = candidates[i]!;
+    if (t.archivedAt || t.privateTo) continue;
+    if (excluded?.has(t.id)) continue;
+    if (ctx.cloudHidden(t)) continue;
+    if (t.reviewOf && t.id !== activeThreadId) continue;
+
+    if (q) {
+      const idHit = t.id.toLowerCase() === q;
+      const titleHit = !idHit && t.title.toLowerCase().includes(q);
+      const wtHit =
+        !idHit &&
+        !titleHit &&
+        t.worktreeId !== null &&
+        (worktreeNames.get(t.worktreeId)?.includes(q) ?? false);
+
+      const projHit =
+        !idHit &&
+        !titleHit &&
+        !wtHit &&
+        (projectNames.get(t.projectId)?.includes(q) ?? false);
+
+      if (!idHit && !titleHit && !wtHit && !projHit) continue;
+    }
+
+    matched.push(t);
+  }
+
+  const top = topKRecent(matched, limit);
+  top.sort((a, b) => b.updatedAt - a.updatedAt);
+
+  return top.map(t => toThreadSummary(ctx, t));
+}
+
+/** Lists a project's visible threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
+export function listProjectThreadsView(
+  ctx: Pick<AppContext, 'store' | 'threads' | 'cloudHidden' | 'queue'>,
+  projectId: string,
+  opts?: {limit?: number; offset?: number},
+): {threads: ThreadSummary[]; total: number; hasMore: boolean} {
+  const {store} = ctx;
+  const limit = opts?.limit ?? 200;
+  const offset = opts?.offset ?? 0;
+  const activeThreadId = store.activeThreadId;
+  const raw = store.threadIndex.inProject(projectId);
+  const visible: ThreadMeta[] = [];
+
+  for (let i = 0; i < raw.length; i++) {
+    const t = raw[i]!;
+    if (ctx.cloudHidden(t)) continue;
+    if (t.reviewOf && t.id !== activeThreadId) continue;
+    visible.push(t);
+  }
+
+  visible.sort((a, b) => b.updatedAt - a.updatedAt);
+  const slice = visible.slice(offset, offset + limit);
+
+  return {
+    threads: slice.map(t => toThreadSummary(ctx, t)),
+    total: visible.length,
+    hasMore: offset + slice.length < visible.length,
+  };
+}
+
+/**
+ * Finds the index of the last `turn.started` event at or before `targetStart` so a tail or earlier page never splits
+ * a turn in half. Falls back to `targetStart` if no `turn.started` precedes it, or `0` when `targetStart <= 0`.
+ */
+export function findTurnBoundaryStart(
+  events: readonly CoreEvent[],
+  targetStart: number,
+): number {
+  if (targetStart <= 0) return 0;
+
+  for (let i = Math.min(targetStart, events.length - 1); i >= 0; i--) {
+    if (events[i]?.type === 'turn.started') return i;
+  }
+
+  return targetStart;
+}
+
+/** Returns a turn-aligned page of events with `seq < beforeSeq`. */
+export function earlierEventsPage(
+  allEvents: readonly CoreEvent[],
+  beforeSeq: number,
+  limit = EARLIER_EVENT_PAGE,
+): EarlierEventsPage {
+  let end = allEvents.length;
+
+  for (let i = allEvents.length - 1; i >= 0; i--) {
+    if (allEvents[i]!.seq < beforeSeq) {
+      end = i + 1;
+      break;
+    }
+
+    if (i === 0) end = 0;
+  }
+
+  if (end <= 0) {
+    return {
+      events: [],
+      hasMore: false,
+      earliestSeq: null,
+      totalCount: allEvents.length,
+      omittedFinishedTurns: 0,
+    };
+  }
+
+  const targetStart = Math.max(0, end - limit);
+  const start = findTurnBoundaryStart(allEvents, targetStart);
+  const events = allEvents.slice(start, end);
+  let omittedFinishedTurns = 0;
+
+  for (let i = 0; i < start; i++) {
+    if (allEvents[i]!.type === 'turn.finished') omittedFinishedTurns++;
+  }
+
+  return {
+    events,
+    hasMore: start > 0,
+    earliestSeq: events.length > 0 ? events[0]!.seq : null,
+    totalCount: allEvents.length,
+    omittedFinishedTurns,
   };
 }
 
@@ -129,11 +464,54 @@ export async function sessionView(
   const threadId = store.activeThreadId;
   const own = threadId ? store.thread(threadId) : undefined;
   let events: CoreEvent[] = [];
+  let hasEarlierEvents: boolean | undefined;
+  let earliestSeq: number | undefined;
+  let totalEventCount: number | undefined;
+  let omittedFinishedTurns: number | undefined;
   let loadError: string | null = null;
 
   if (threadId && withEvents) {
     try {
-      events = await ctx.threads.events(threadId);
+      if (typeof ctx.threads.eventTail === 'function') {
+        const tail = await ctx.threads.eventTail(threadId, INITIAL_EVENT_TAIL);
+
+        if (tail.total > tail.events.length && tail.events.length > 0) {
+          events = tail.events;
+          hasEarlierEvents = true;
+          earliestSeq = events[0]!.seq;
+          totalEventCount = tail.total;
+          omittedFinishedTurns = tail.omittedFinishedTurns;
+        } else {
+          events = tail.events;
+        }
+      } else {
+        const allEvents = await ctx.threads.events(threadId);
+
+        if (allEvents.length > INITIAL_EVENT_TAIL) {
+          const start = findTurnBoundaryStart(
+            allEvents,
+            allEvents.length - INITIAL_EVENT_TAIL,
+          );
+
+          if (start > 0) {
+            events = allEvents.slice(start);
+            hasEarlierEvents = true;
+            earliestSeq = events[0]!.seq;
+            totalEventCount = allEvents.length;
+            let finished = 0;
+
+            for (let i = 0; i < start; i++) {
+              if (allEvents[i]!.type === 'turn.finished') finished++;
+            }
+
+            omittedFinishedTurns = finished;
+          } else {
+            events = allEvents;
+          }
+        } else {
+          events = allEvents;
+        }
+      }
     } catch (err) {
       console.error(`Couldn't load thread ${threadId}:`, err);
       loadError =
@@ -181,6 +559,12 @@ export async function sessionView(
     errorSource: null,
     events,
     ...(withEvents ? {} : {eventsOmitted: true}),
+    ...(hasEarlierEvents && {
+      hasEarlierEvents,
+      earliestSeq,
+      totalEventCount,
+      omittedFinishedTurns,
+    }),
     queued: threadId ? ctx.queue.list(threadId) : [],
     promptSuggestion: threadId
       ? (ctx.promptSuggestions?.get(threadId) ?? null)

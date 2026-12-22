@@ -43,6 +43,14 @@ export const BundleApp = z.object({
 });
 export type BundleApp = z.infer<typeof BundleApp>;
 
+const AgentSessionSource = z.object({
+  kind: z.literal('agent-session'),
+  agent: AgentSessionAgent,
+  sessionId: z.string(),
+  /** The source session file on this machine, when imported locally (for "Reveal source"). */
+  filePath: z.string().optional(),
+});
+
 const ManifestFields = {
   formatVersion: z.number().int().positive(),
   app: BundleApp,
@@ -62,14 +70,7 @@ const ManifestFields = {
   /** What couldn't be included, in words, e.g. "subagent a1b2 (unreadable)". */
   missing: z.array(z.string()),
   /** Present when the bundle was generated from an external coding agent session rather than Loop. */
-  source: z
-    .object({
-      kind: z.literal('agent-session'),
-      agent: AgentSessionAgent,
-      sessionId: z.string(),
-      filePath: z.string().optional(),
-    })
-    .optional(),
+  source: AgentSessionSource.optional(),
 };
 
 /** `manifest.json`. Unknown keys are kept, so an older app can still read a newer minor version. */
@@ -129,14 +130,11 @@ export const BundleRuntime = z.looseObject({
 });
 export type BundleRuntime = z.infer<typeof BundleRuntime>;
 
-/** When an imported thread came from an external coding agent session rather than another Loop export. */
-export const ImportedSource = z.object({
-  kind: z.literal('agent-session'),
-  agent: AgentSessionAgent,
-  sessionId: z.string(),
-  /** The source session file on this machine, when imported locally (for "Reveal source"). */
-  filePath: z.string().optional(),
-});
+/** Local import metadata. Only the desktop link, not a bundle manifest, can identify a Conveyor session. */
+export const ImportedSource = z.discriminatedUnion('kind', [
+  AgentSessionSource,
+  z.object({kind: z.literal('conveyor')}),
+]);
 export type ImportedSource = z.infer<typeof ImportedSource>;
 
 /** On a thread that was imported: where it came from. */
@@ -155,7 +153,7 @@ export const ImportedFrom = z.object({
   runtime: BundleRuntime.optional(),
   /** The bundle had no Context snapshot, so the Context page can't show what their model was sent. */
   noContext: z.boolean().optional(),
-  /** Present when imported from an external agent session (e.g. Claude Code). */
+  /** Present when imported from Conveyor or an external agent session. */
   source: ImportedSource.optional(),
 });
 export type ImportedFrom = z.infer<typeof ImportedFrom>;
@@ -179,6 +177,7 @@ export interface ThreadExportSummary {
 /** A bundle picked for import, before it's added: what it is and where it would run. */
 export interface ThreadImportPreview {
   token: string;
+  source?: ImportedSource;
   title: string;
   app: BundleApp;
   exportedAt: number;

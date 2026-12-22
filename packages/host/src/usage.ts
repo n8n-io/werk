@@ -1,4 +1,4 @@
-import type {CoreEvent, StepUsage} from '@n8n-loop/protocol';
+import type {CoreEvent, StepUsage} from '@n8n-werk/protocol';
 
 import type {ThreadMeta} from './stores/workspace-store';
 

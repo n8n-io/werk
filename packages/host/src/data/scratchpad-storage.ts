@@ -14,7 +14,7 @@ import {
   type ScratchpadUpsertEntryInput,
   type ScratchpadUpsertPadInput,
   WELL_KNOWN_PADS,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {DocumentStore} from './storage';
 

@@ -1,4 +1,9 @@
 import {PREVIEW_SCHEME} from '../constants/index.ts';
+import type {
+  CommentPickMessage,
+  CommentPlacesMessage,
+  CommentReadyMessage,
+} from './comments.ts';
 
 export {PREVIEW_SCHEME};
 
@@ -233,4 +238,8 @@ export type PreviewMessage =
   /** The page asks the app to show a project file, as "path" or "path:line". */
   | {source: typeof PREVIEW_SCHEME; type: 'open-file'; path: string}
   /** The page starts a question: text for the composer, which the user finishes and sends. */
-  | {source: typeof PREVIEW_SCHEME; type: 'ask'; text: string};
+  | {source: typeof PREVIEW_SCHEME; type: 'ask'; text: string}
+  /** Comment mode: the page has loaded, the user clicked it to pin a comment, or it reports where the pins are. */
+  | ({source: typeof PREVIEW_SCHEME} & CommentReadyMessage)
+  | ({source: typeof PREVIEW_SCHEME} & CommentPickMessage)
+  | ({source: typeof PREVIEW_SCHEME} & CommentPlacesMessage);

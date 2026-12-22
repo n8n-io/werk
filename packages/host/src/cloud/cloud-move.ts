@@ -2,7 +2,7 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, posix} from 'node:path';
 
-import type {CloudSandbox} from '@n8n-loop/sandbox';
+import type {CloudSandbox} from '@n8n-werk/sandbox';
 
 import {localRepos} from '../git/git';
 import {localGitBuffer} from '../git/git-host';
@@ -147,7 +147,7 @@ export async function fetchCheckout(
 
   const b64 = await machine.git.readFile(`${tmp}.b64`);
   await machine.git.remove(`${tmp}.b64`);
-  const dir = await mkdtemp(join(tmpdir(), 'rokura-bundle-'));
+  const dir = await mkdtemp(join(tmpdir(), 'n8n-werk-bundle-'));
 
   try {
     const file = join(dir, 'work.bundle');

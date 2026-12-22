@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {SkillInfo} from '@n8n-werk/protocol';
 import {SparklesIcon} from 'lucide-react';
 import {useEffect, useRef} from 'react';
 
@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/command';
 import {Popover, PopoverContent} from '@/components/ui/popover';
 import {paletteItemClass} from '@/features/command-palette/command-palette';
+import {McpLogo} from '@/features/mcp';
 
 /**
  * The skills list a `/` in the composer opens. The search is what's typed after the `/` in the composer itself, which
@@ -54,6 +55,7 @@ export function SkillPicker({
       }}
     >
       <PopoverContent
+        aria-label="Skills"
         anchor={anchor}
         side={side}
         align="start"
@@ -75,24 +77,37 @@ export function SkillPicker({
             ) : (
               <CommandLabel>Skills</CommandLabel>
             )}
-            {matches.map((s, i) => (
-              <CommandItem
-                key={`${s.scope}:${s.name}`}
-                data-item={i}
-                active={i === active}
-                onMouseMove={() => i !== active && onActive(i)}
-                onClick={() => onPick(s)}
-                title={s.file}
-                // The same highlight as the ⌘K palette and quick open, which the faint menu tint is too quiet beside.
-                className={paletteItemClass}
-              >
-                <SparklesIcon size={14} className="shrink-0 text-muted-ink" />
-                <span className="min-w-0 flex-1 truncate">{s.name}</span>
-                {s.scope === 'global' && <CommandMeta>global</CommandMeta>}
-                {s.scope === 'app' && <CommandMeta>built in</CommandMeta>}
-                {s.scope === 'learned' && <CommandMeta>learned</CommandMeta>}
-              </CommandItem>
-            ))}
+            {matches.map((s, i) => {
+              const colon = s.scope === 'mcp' ? s.name.indexOf(':') : -1;
+              const mcpServer = colon > 0 ? s.name.slice(0, colon) : null;
+              const displayName =
+                mcpServer !== null ? s.name.slice(colon + 1) : s.name;
+
+              return (
+                <CommandItem
+                  key={`${s.scope}:${s.name}`}
+                  data-item={i}
+                  active={i === active}
+                  onMouseMove={() => i !== active && onActive(i)}
+                  onClick={() => onPick(s)}
+                  title={s.file}
+                  // The same highlight as the ⌘K palette and quick open, which the faint menu tint is too quiet beside.
+                  className={paletteItemClass}
+                >
+                  <SparklesIcon size={14} className="shrink-0 text-muted-ink" />
+                  <span className="min-w-0 flex-1 truncate">{displayName}</span>
+                  {s.scope === 'global' && <CommandMeta>global</CommandMeta>}
+                  {s.scope === 'app' && <CommandMeta>built in</CommandMeta>}
+                  {s.scope === 'learned' && <CommandMeta>learned</CommandMeta>}
+                  {s.scope === 'mcp' && (
+                    <CommandMeta className="inline-flex items-center gap-1">
+                      <McpLogo server={mcpServer ?? ''} size={12} />
+                      <span>{mcpServer ?? 'mcp'}</span>
+                    </CommandMeta>
+                  )}
+                </CommandItem>
+              );
+            })}
           </div>
         </div>
         {selected && (

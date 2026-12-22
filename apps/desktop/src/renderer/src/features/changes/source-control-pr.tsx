@@ -5,9 +5,9 @@ import {
   hasConflicts,
   type PrStack,
   type PullRequestInfo,
-} from '@n8n-loop/protocol/host-api/checks';
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/checks';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
+import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckCircle2Icon,
   CheckIcon,
@@ -646,6 +646,7 @@ export function SourceControlPrTab({
   aheadCount = 0,
   onCreateBranch,
   onAskAgent,
+  onReviewBranch,
 }: {
   place: Place | undefined;
   threadId?: string | null;
@@ -658,6 +659,7 @@ export function SourceControlPrTab({
   aheadCount?: number;
   onCreateBranch?: (name: string) => Promise<void>;
   onAskAgent?: (text: string) => void;
+  onReviewBranch?: () => void;
 }) {
   const {view, loadError, error, act} = checks;
 
@@ -794,15 +796,26 @@ export function SourceControlPrTab({
               {pr.title}
             </h3>
           </div>
-          <a
-            href={pr.url}
-            target="_blank"
-            rel="noreferrer"
-            className="flex shrink-0 items-center gap-1 rounded-(--radius-sm) bg-surface px-2 py-1 text-[11px] font-medium text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
-          >
-            GitHub
-            <ExternalLinkIcon size={11} />
-          </a>
+          <div className="flex shrink-0 items-center gap-1">
+            {onReviewBranch && (
+              <button
+                type="button"
+                onClick={onReviewBranch}
+                className="flex shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-sm) bg-surface px-2 py-1 text-[11px] font-medium text-ink transition-colors hover:bg-floor-hover"
+              >
+                Review
+              </button>
+            )}
+            <a
+              href={pr.url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex shrink-0 items-center gap-1 rounded-(--radius-sm) bg-surface px-2 py-1 text-[11px] font-medium text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
+            >
+              GitHub
+              <ExternalLinkIcon size={11} />
+            </a>
+          </div>
         </div>
 
         {/* 3-up glance strip */}
@@ -828,7 +841,7 @@ export function SourceControlPrTab({
                     }
                   />
                 )}
-                {summary.total > 0 ? `${summary.passed}/${summary.total}` : '—'}
+                {summary.total > 0 ? `${summary.passed}/${summary.total}` : '-'}
               </div>
             </div>
             <div className="rounded-(--radius-sm) bg-surface px-2.5 py-2">

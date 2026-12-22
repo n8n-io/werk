@@ -1,5 +1,5 @@
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   CommandIcon,
   CornerDownLeftIcon,
@@ -7,10 +7,8 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
-  PartyPopperIcon,
   PlusIcon,
   SunIcon,
-  TypeIcon,
 } from 'lucide-react';
 import {useEffect, useState, useSyncExternalStore} from 'react';
 
@@ -25,8 +23,11 @@ import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {accountInitial} from '@/lib/account';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
+import {setRailBots, useRailBots} from '@/lib/rail-bots';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
-import {isSendKey, modEnterLabel, setSendKey, useSendKey} from '@/lib/send-key';
+import {setRailScratchpad, useRailScratchpad} from '@/lib/rail-scratchpad';
+import {isSendKey, sendKeyLabel, setSendKey, useSendKey} from '@/lib/send-key';
 import {
   BUILT_IN_THEME,
   type ColorMode,
@@ -40,15 +41,9 @@ import {
   subscribeTheme,
   themeMode,
 } from '@/lib/theme';
-import {setThreadPrStatus, useThreadPrStatus} from '@/lib/thread-pr-status';
 import {linkTarget, setLinkTarget} from '@/lib/transcript-links';
 import {cn} from '@/lib/utils';
 import {markExplicitWebSignOut} from '@/lib/web-session';
-import {
-  isWorkingWords,
-  setWorkingWords,
-  useWorkingWords,
-} from '@/lib/working-words';
 
 import type {Save} from './agent-tab';
 
@@ -60,12 +55,12 @@ const options = [
 
 const linkOptions = [
   {value: 'system', label: 'System browser'},
-  {value: 'tab', label: 'Loop — new tab'},
-  {value: 'side', label: 'Loop — side by side'},
+  {value: 'tab', label: 'n8n Werk - new tab'},
+  {value: 'side', label: 'n8n Werk - side by side'},
 ];
 
 const sendKeyOptions = () => {
-  const modLabel = modEnterLabel();
+  const modLabel = sendKeyLabel('mod-enter');
 
   return [
     {
@@ -82,22 +77,6 @@ const sendKeyOptions = () => {
     },
   ];
 };
-
-const wordOptions = [
-  {
-    value: 'plain',
-    label: 'Plain',
-    description: 'Shows “Thinking…” while the agent works.',
-    icon: <TypeIcon size={12} />,
-  },
-  {
-    value: 'playful',
-    label: 'n8n flavoured',
-    description:
-      'Rotates n8n puns like “Bribing the IF…” and “Code node cooking…”.',
-    icon: <PartyPopperIcon size={12} />,
-  },
-];
 
 /** Canvas, panel and accent of n8n's own theme, per mode, for its swatch. */
 const N8N_SWATCH: Record<ColorMode, Swatch> = {
@@ -241,7 +220,7 @@ function ThemePicker() {
         {canAdd && (
           <button
             type="button"
-            title="Opens ~/.n8n-loop/themes"
+            title="Opens ~/.n8n-werk/themes"
             onClick={() => void openThemesFolder()}
             className={cn(
               tile,
@@ -260,7 +239,7 @@ function ThemePicker() {
       {canAdd && (
         <div className="type-small text-muted-ink">
           Your themes live in{' '}
-          <code className="text-ink">~/.n8n-loop/themes</code>. Drop one in, or
+          <code className="text-ink">~/.n8n-werk/themes</code>. Drop one in, or
           ask the agent to make one.
         </div>
       )}
@@ -496,9 +475,8 @@ export function EditorTab({
   const picked = themes.find(t => t.id === themeId);
   const fixed = picked ? themeMode(picked.css) : null;
   const [links, setLinks] = useState(linkTarget);
-  const showPrStatus = useThreadPrStatus();
-  const words = useWorkingWords();
-  const chosenWords = wordOptions.find(option => option.value === words);
+  const showBots = useRailBots();
+  const showScratchpad = useRailScratchpad();
   const sendKey = useSendKey();
   const sendOptions = sendKeyOptions();
   const chosenSendKey = sendOptions.find(option => option.value === sendKey);
@@ -545,22 +523,24 @@ export function EditorTab({
       >
         <SettingsCard>
           <RailPicker />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
-        title="Thread lists"
-        hint="How threads appear in the sidebar and overview."
-      >
-        <SettingsCard>
           <SettingsRow
-            title="Show PR status in thread lists"
-            description="Showing pull request status makes rows taller. Leave this off to keep rows compact."
+            title="Show Bots in rail"
+            description="Show the Bots overview icon in the left rail for managing your bots and routines."
           >
             <Switch
-              aria-label="Show PR status in thread lists"
-              checked={showPrStatus}
-              onCheckedChange={setThreadPrStatus}
+              aria-label="Show Bots in rail"
+              checked={showBots}
+              onCheckedChange={setRailBots}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Show Scratchpad in rail"
+            description="Show the Scratchpad icon in the left rail for viewing and editing shared bot pads."
+          >
+            <Switch
+              aria-label="Show Scratchpad in rail"
+              checked={showScratchpad}
+              onCheckedChange={setRailScratchpad}
             />
           </SettingsRow>
         </SettingsCard>
@@ -591,15 +571,15 @@ export function EditorTab({
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection
-        title="Transcript"
-        hint="How messages look and behave in a thread."
-      >
-        <SettingsCard>
-          {local() && (
+      {local() && (
+        <SettingsSection
+          title="Transcript"
+          hint="How messages look and behave in a thread."
+        >
+          <SettingsCard>
             <SettingsRow
               title="Open web links in"
-              description={`Side by side keeps chat on the left and browser tabs on the right. ${navigator.platform.startsWith('Mac') ? 'Cmd' : 'Ctrl'}-click to use your default browser.`}
+              description={`Side by side keeps chat on the left and browser tabs on the right. ${IS_MAC ? 'Cmd' : 'Ctrl'}-click to use your default browser.`}
             >
               <SettingsSelect
                 aria-label="Open web links in"
@@ -616,26 +596,9 @@ export function EditorTab({
                 }}
               />
             </SettingsRow>
-          )}
-          <SettingsRow
-            title="Working status"
-            description={
-              chosenWords?.description ??
-              'What the transcript says while the agent works.'
-            }
-          >
-            <SettingsSelect
-              aria-label="Working status"
-              label={chosenWords?.label}
-              value={words}
-              options={wordOptions}
-              onValueChange={value => {
-                if (isWorkingWords(value)) setWorkingWords(value);
-              }}
-            />
-          </SettingsRow>
-        </SettingsCard>
-      </SettingsSection>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       <SettingsSection
         title="Privacy"

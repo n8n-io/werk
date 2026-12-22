@@ -18,25 +18,32 @@ const MEDIA_AS_TEXT =
 /** Raised instead of sending a request that would cost far more than the app sized it at. */
 class RequestGuardError extends Error {}
 
+/** Wraps a fetch implementation, refusing requests that carry images as text or exceed the provider size cap. */
+export function withRequestGuard(fetchFn: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const body = init?.body;
+
+    if (typeof body === 'string') {
+      if (body.length > MAX_BODY_CHARS)
+        return Promise.reject(
+          new RequestGuardError(
+            `The request was ${Math.round(body.length / 1024 / 1024)} MB, more than any model provider takes, so it wasn't sent.`,
+          ),
+        );
+
+      if (MEDIA_AS_TEXT.test(body))
+        return Promise.reject(
+          new RequestGuardError(
+            "The request carried an image as text, which the model would read as hundreds of thousands of tokens, so it wasn't sent. This adapter needs to send images as images.",
+          ),
+        );
+    }
+
+    return fetchFn(input, init);
+  };
+}
+
 /** `fetch`, refusing a request that carries images as text or is larger than any provider takes. */
-export const guardedFetch: typeof fetch = (input, init) => {
-  const body = init?.body;
-
-  if (typeof body === 'string') {
-    if (body.length > MAX_BODY_CHARS)
-      return Promise.reject(
-        new RequestGuardError(
-          `The request was ${Math.round(body.length / 1024 / 1024)} MB, more than any model provider takes, so it wasn't sent.`,
-        ),
-      );
-
-    if (MEDIA_AS_TEXT.test(body))
-      return Promise.reject(
-        new RequestGuardError(
-          "The request carried an image as text, which the model would read as hundreds of thousands of tokens, so it wasn't sent. This adapter needs to send images as images.",
-        ),
-      );
-  }
-
-  return globalThis.fetch(input, init);
-};
+export const guardedFetch: typeof fetch = withRequestGuard((...args) =>
+  globalThis.fetch(...args),
+);

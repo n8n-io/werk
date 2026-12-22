@@ -5,7 +5,7 @@ import type {
   SkillSourcePlugin,
   SkillSourcesView,
   SkillsView,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   AlertCircleIcon,
   CheckIcon,
@@ -56,6 +56,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {McpLogo} from '@/features/mcp';
 import {notifySkillsChanged} from '@/features/skills';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -149,11 +150,13 @@ export function SkillsTab({blurb}: {blurb: string}) {
     };
 
     void load();
+    const offMcp = host.onMcpChanged(() => void load());
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
 
     return () => {
       live = false;
+      offMcp();
       window.removeEventListener('focus', onFocus);
     };
   }, []);
@@ -882,43 +885,55 @@ export function SkillsTab({blurb}: {blurb: string}) {
                 : 'No skills match that filter.'}
             </div>
           ) : (
-            filteredSkills.map(skill => (
-              <ItemRow key={`${skill.scope}:${skill.file}`}>
-                <ItemMain>
-                  <ItemText>
-                    <div className="flex items-baseline gap-2">
-                      <ItemName>{skill.name}</ItemName>
-                      <span className="truncate type-caption text-muted-ink">
-                        {skill.location}
-                      </span>
-                    </div>
-                    <ItemDetail>{skill.description}</ItemDetail>
-                  </ItemText>
-                  {Boolean(local()) && (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="Open SKILL.md"
-                        className="text-muted-ink hover:text-ink"
-                        onClick={() => void handleOpenSkill(skill, 'open')}
-                      >
-                        <ExternalLinkIcon className="size-3.5" />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="Reveal in Finder"
-                        className="text-muted-ink hover:text-ink"
-                        onClick={() => void handleOpenSkill(skill, 'reveal')}
-                      >
-                        <FolderOpenIcon className="size-3.5" />
-                      </Button>
-                    </div>
-                  )}
-                </ItemMain>
-              </ItemRow>
-            ))
+            filteredSkills.map(skill => {
+              const colon =
+                skill.scope === 'mcp' ? skill.name.indexOf(':') : -1;
+
+              const mcpServer = colon > 0 ? skill.name.slice(0, colon) : null;
+              const displayName =
+                mcpServer !== null ? skill.name.slice(colon + 1) : skill.name;
+
+              return (
+                <ItemRow key={`${skill.scope}:${skill.file}`}>
+                  <ItemMain>
+                    <ItemText>
+                      <div className="flex items-center gap-2">
+                        <ItemName>{displayName}</ItemName>
+                        <span className="inline-flex min-w-0 items-center gap-1 truncate type-caption text-muted-ink">
+                          {skill.scope === 'mcp' && (
+                            <McpLogo server={mcpServer ?? ''} size={13} />
+                          )}
+                          <span className="truncate">{skill.location}</span>
+                        </span>
+                      </div>
+                      <ItemDetail>{skill.description}</ItemDetail>
+                    </ItemText>
+                    {Boolean(local()) && skill.scope !== 'mcp' && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          title="Open SKILL.md"
+                          className="text-muted-ink hover:text-ink"
+                          onClick={() => void handleOpenSkill(skill, 'open')}
+                        >
+                          <ExternalLinkIcon className="size-3.5" />
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          title="Reveal in Finder"
+                          className="text-muted-ink hover:text-ink"
+                          onClick={() => void handleOpenSkill(skill, 'reveal')}
+                        >
+                          <FolderOpenIcon className="size-3.5" />
+                        </Button>
+                      </div>
+                    )}
+                  </ItemMain>
+                </ItemRow>
+              );
+            })
           )}
         </SettingsCard>
       </SettingsSection>
@@ -1243,8 +1258,8 @@ export function SkillsTab({blurb}: {blurb: string}) {
             <DialogTitle>Remove {removeTarget?.name}?</DialogTitle>
             <DialogDescription>
               {removeTarget?.kind === 'git'
-                ? 'This removes the source and deletes its local clone from Loop. Your remote repository is not affected.'
-                : 'Loop will stop loading skills from this folder. The files on disk will not be deleted.'}
+                ? 'This removes the source and deletes its local clone from n8n Werk. Your remote repository is not affected.'
+                : 'n8n Werk will stop loading skills from this folder. The files on disk will not be deleted.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

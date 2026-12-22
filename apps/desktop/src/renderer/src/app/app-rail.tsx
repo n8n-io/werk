@@ -1,18 +1,20 @@
 import type {
   KeepAwakeMode,
   KeepAwakeState,
-} from '@n8n-loop/protocol/host-api/ipc';
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/ipc';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
+  BotIcon,
   ClockIcon,
+  MessagesSquareIcon,
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
   NotebookTextIcon,
   PanelLeftIcon,
 } from 'lucide-react';
-import type {ComponentProps, ReactNode} from 'react';
+import {type ComponentProps, memo, type ReactNode} from 'react';
 
 import {
   BrainIcon,
@@ -23,6 +25,7 @@ import {
   TrashIcon,
 } from '@/components/icons';
 import {Logo} from '@/components/logo';
+import {OptionIcon} from '@/components/settings-select';
 import {ShareLogo} from '@/components/share-logo';
 import {
   ContextMenu,
@@ -43,21 +46,33 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {Switch} from '@/components/ui/switch';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import {VirtualRows} from '@/components/virtual-rows';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
+import {ModBoundary, modIcon, useModUiContext} from '@/features/mods';
 import {ProjectTile} from '@/features/projects';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
+import {useStableCallback} from '@/lib/hooks';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 import {notify} from '@/lib/notify';
+import {useRailBots} from '@/lib/rail-bots';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
+import {useRailScratchpad} from '@/lib/rail-scratchpad';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {RailAccountButton} from './rail-account';
@@ -65,50 +80,41 @@ import {RailAccountButton} from './rail-account';
 /** What the rail marks as current: a place in the app, or the workspace in front. */
 export type RailView =
   | {kind: 'home'}
+  | {kind: 'bots'}
   | {kind: 'project'; projectId: string}
   | {kind: 'todos'}
   | {kind: 'memory'}
   | {kind: 'scratchpad'}
   | {kind: 'settings'}
+  | {kind: 'mod'; modId: string; pageId: string}
   | {kind: 'none'};
 
 const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
 
-/**
- * The app's first layer, left of the column: Home and every workspace as its icon plus a button to add one,
- * then Memory, Scratchpad and Settings at the foot. Labels show as tooltips. It stays when the column is hidden.
- */
-export function AppRail({
-  view,
-  projects,
-  threadsByProject,
-  todosPending = 0,
-  memorySuggestions,
-  creatingProject,
-  onHome,
-  onProject,
-  onNewProject,
-  onNewThreadInProject,
-  onOpenProjectOverview,
-  onOpenProjectBoard,
-  onEditProject,
-  onTodos,
-  onMemory,
-  onScratchpad,
-  onSettings,
-  onAccountSettings,
-}: {
+/** Above this many workspaces, only the icons in view (plus overscan) mount in the rail. */
+const VIRTUALIZE_RAIL_OVER = 40;
+/** `size-9` (36px) button plus `gap-1` (4px). */
+const RAIL_ROW_HEIGHT = 40;
+/** `size-9` icon + `gap-1` + up to two 13px label lines + `pb-0.5` + `gap-1`. */
+const RAIL_LABELED_ROW_HEIGHT = 72;
+
+interface AppRailProps {
   view: RailView;
   projects: readonly Project[];
   /** Each project's listed threads, for the dot that says what they need. */
   threadsByProject: ReadonlyMap<string, ThreadSummary[]>;
+  /** True when the workspace thread list is capped, so project-wide actions must query the host. */
+  threadsTruncated?: boolean;
+  /** Bots needing input or working, for the Bots button's dot. */
+  botsNeed?: {dot: string; text: string} | null;
   /** Tasks needing attention, for the Tasks button's dot. */
   todosPending?: number;
   /** Memory suggestions waiting for the user, for the Memory button's dot. */
   memorySuggestions: number;
   creatingProject: boolean;
   onHome: () => void;
+  onBots: () => void;
   onProject: (id: string) => void;
   onNewProject: () => void;
   onNewThreadInProject: (project: Project) => void;
@@ -120,9 +126,110 @@ export function AppRail({
   onScratchpad: () => void;
   onSettings: () => void;
   onAccountSettings: () => void;
-}) {
+  onOpenModRail?: (modId: string, pageId: string) => void;
+}
+
+/**
+ * The app's first layer, left of the column: Home and every workspace as its icon plus a button to add one,
+ * then Memory, Scratchpad and Settings at the foot. Labels show as tooltips. It stays when the column is hidden.
+ *
+ * The app re-renders with every update of the open thread's transcript and makes these handlers anew each time. The
+ * rail is memoized on what it shows, so each handler goes to it with one identity that calls the newest.
+ */
+export function AppRail(props: AppRailProps): ReactNode {
+  const onHome = useStableCallback(props.onHome);
+  const onBots = useStableCallback(props.onBots);
+  const onProject = useStableCallback(props.onProject);
+  const onNewProject = useStableCallback(props.onNewProject);
+  const onNewThreadInProject = useStableCallback(props.onNewThreadInProject);
+  const onOpenProjectOverview = useStableCallback(props.onOpenProjectOverview);
+  const onOpenProjectBoard = useStableCallback(props.onOpenProjectBoard);
+  const onEditProject = useStableCallback(props.onEditProject);
+  const onTodos = useStableCallback(props.onTodos);
+  const onMemory = useStableCallback(props.onMemory);
+  const onScratchpad = useStableCallback(props.onScratchpad);
+  const onSettings = useStableCallback(props.onSettings);
+  const onAccountSettings = useStableCallback(props.onAccountSettings);
+  const onOpenModRail = useStableCallback((modId: string, pageId: string) =>
+    props.onOpenModRail?.(modId, pageId),
+  );
+
+  return (
+    <Rail
+      {...props}
+      onHome={onHome}
+      onBots={onBots}
+      onProject={onProject}
+      onNewProject={onNewProject}
+      onNewThreadInProject={onNewThreadInProject}
+      onOpenProjectOverview={onOpenProjectOverview}
+      onOpenProjectBoard={onOpenProjectBoard}
+      onEditProject={onEditProject}
+      onTodos={onTodos}
+      onMemory={onMemory}
+      onScratchpad={onScratchpad}
+      onSettings={onSettings}
+      onAccountSettings={onAccountSettings}
+      onOpenModRail={onOpenModRail}
+    />
+  );
+}
+
+/** What a view marks as current, as text: the app makes the view anew on each render, so it's compared by this. */
+const viewKey = (view: RailView) =>
+  view.kind === 'project'
+    ? `project:${view.projectId}`
+    : view.kind === 'mod'
+      ? `mod:${view.modId}:${view.pageId}`
+      : view.kind;
+
+function sameRail(a: AppRailProps, b: AppRailProps): boolean {
+  const keys = Object.keys(a) as (keyof AppRailProps)[];
+
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(key => {
+      if (key === 'view') return viewKey(a.view) === viewKey(b.view);
+      if (key === 'botsNeed')
+        return (
+          a.botsNeed?.dot === b.botsNeed?.dot &&
+          a.botsNeed?.text === b.botsNeed?.text
+        );
+
+      return a[key] === b[key];
+    })
+  );
+}
+
+const Rail = memo(function Rail({
+  view,
+  projects,
+  threadsByProject,
+  threadsTruncated = false,
+  botsNeed = null,
+  todosPending = 0,
+  memorySuggestions,
+  creatingProject,
+  onHome,
+  onBots,
+  onProject,
+  onNewProject,
+  onNewThreadInProject,
+  onOpenProjectOverview,
+  onOpenProjectBoard,
+  onEditProject,
+  onTodos,
+  onMemory,
+  onScratchpad,
+  onSettings,
+  onAccountSettings,
+  onOpenModRail,
+}: AppRailProps) {
   const share = useBranding() === 'share';
+  const {snapshot: modUi} = useModUiContext();
   const showNames = useRailNames();
+  const showBots = useRailBots();
+  const showScratchpad = useRailScratchpad();
   const toggleNamesLabel = showNames
     ? 'Hide workspace names'
     : 'Show workspace names';
@@ -139,6 +246,167 @@ export function AppRail({
 
   const byId = new Map(projects.map(p => [p.id, p]));
   const fileManager = host.platform === 'darwin' ? 'Finder' : 'file manager';
+  const virtualize = sort.order.length > VIRTUALIZE_RAIL_OVER;
+  const virtualRows = virtualize
+    ? sort.order.map((id, index) => ({id, index}))
+    : null;
+
+  const renderProjectItem = (id: string, index: number) => {
+    const p = byId.get(id);
+    if (!p) return null;
+    const shortcut =
+      index < 9 ? shortcutHint('pick-workspace', String(index + 1)) : undefined;
+
+    const threads = threadsByProject.get(id) ?? [];
+    const threadIds = threads.map(t => t.id);
+    const need = sideNeed(threads);
+    const active = view.kind === 'project' && view.projectId === id;
+    const hasLocalFolder =
+      Boolean(local()) && p.sources.some(s => s.kind === 'folder');
+
+    return (
+      <div
+        key={id}
+        ref={sort.ref(id)}
+        style={sort.styleFor(id)}
+        className="relative"
+        onPointerDown={e => {
+          if (e.button === 0) sort.onPointerDown(id, e);
+        }}
+        onKeyDown={e => {
+          if (!isShortcut('reorder-item', e)) return;
+          e.preventDefault();
+          sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
+        }}
+      >
+        {active && !showNames && <ActiveBar />}
+        <ContextMenu>
+          <ContextMenuTrigger
+            render={
+              <RailButton
+                label={p.name}
+                showLabel={showNames}
+                shortcut={shortcut}
+                status={need?.text}
+                active={active}
+                tile
+                onClick={() => onProject(id)}
+                dot={need?.dot ?? null}
+              >
+                <ProjectTile icon={p.icon} size={28} active={active} />
+              </RailButton>
+            }
+          />
+          <ContextMenuContent className="min-w-48">
+            <ContextMenuGroup>
+              <ContextMenuLabel>{p.name}</ContextMenuLabel>
+              <ContextMenuItem onClick={() => onNewThreadInProject(p)}>
+                <ComposeIcon size={13} />
+                New thread
+              </ContextMenuItem>
+              <ContextMenuItem onClick={() => onOpenProjectOverview(p)}>
+                <LayoutGridIcon size={13} />
+                Open overview
+              </ContextMenuItem>
+              {boardOn && (
+                <ContextMenuItem onClick={() => onOpenProjectBoard(p)}>
+                  <Columns3Icon size={13} />
+                  Open board
+                </ContextMenuItem>
+              )}
+            </ContextMenuGroup>
+            <ContextMenuSeparator />
+            <ContextMenuGroup>
+              <ContextMenuItem onClick={toggleNames}>
+                <PanelLeftIcon size={13} />
+                {toggleNamesLabel}
+              </ContextMenuItem>
+              {hasLocalFolder && (
+                <ContextMenuItem
+                  onClick={() =>
+                    void local()
+                      ?.openPlace({projectId: p.id, worktreeId: null}, 'reveal')
+                      .catch((err: unknown) =>
+                        notify(ipcErrorMessage(err), 'error'),
+                      )
+                  }
+                >
+                  <FolderIcon size={13} />
+                  Reveal in {fileManager}
+                </ContextMenuItem>
+              )}
+              <ContextMenuItem onClick={() => onEditProject(p)}>
+                <SettingsIcon size={13} />
+                Workspace settings
+              </ContextMenuItem>
+              <ContextMenuItem
+                disabled={!threadsTruncated && threadIds.length === 0}
+                onClick={() => {
+                  void (async () => {
+                    let ids = threadIds;
+
+                    if (threadsTruncated) {
+                      const all: string[] = [];
+                      let offset = 0;
+
+                      for (;;) {
+                        const page = await host.listProjectThreads(p.id, {
+                          limit: 1000,
+                          offset,
+                        });
+
+                        for (const t of page.threads) {
+                          if (!t.archivedAt && !t.privateTo) all.push(t.id);
+                        }
+
+                        if (!page.hasMore || page.threads.length === 0) break;
+                        offset += page.threads.length;
+                      }
+
+                      ids = all;
+                    }
+
+                    if (ids.length === 0) return;
+                    const n = ids.length;
+                    const what = n === 1 ? 'its thread' : `all ${n} threads`;
+
+                    if (
+                      confirm(
+                        `Archive ${what} in "${p.name}"? Running threads are stopped.`,
+                      )
+                    ) {
+                      void archiveThreads(ids);
+                    }
+                  })().catch((err: unknown) =>
+                    notify(ipcErrorMessage(err), 'error'),
+                  );
+                }}
+              >
+                <ArchiveIcon size={13} />
+                Archive all threads
+              </ContextMenuItem>
+            </ContextMenuGroup>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              className={menuItemDangerClass}
+              onClick={() => {
+                if (
+                  confirm(
+                    `Delete "${p.name}" and all of its threads? Nothing on disk is touched.`,
+                  )
+                ) {
+                  void host.deleteProject(p.id);
+                }
+              }}
+            >
+              <TrashIcon size={13} />
+              Delete workspace
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      </div>
+    );
+  };
 
   return (
     <ContextMenu>
@@ -174,171 +442,73 @@ export function AppRail({
               : 'pb-1',
           )}
         >
+          {showBots && (
+            <div className="relative">
+              {view.kind === 'bots' && !showNames && <ActiveBar />}
+              <RailButton
+                label="Bots"
+                caption="Bots"
+                showLabel={showNames}
+                status={botsNeed?.text}
+                active={view.kind === 'bots'}
+                onClick={onBots}
+                dot={botsNeed?.dot ?? null}
+              >
+                <BotIcon size={iconSize} />
+              </RailButton>
+            </div>
+          )}
           <div className="relative">
             {view.kind === 'home' && !showNames && <ActiveBar />}
             <RailButton
-              label="Recent threads"
-              caption="Recent"
+              label={showBots ? 'Threads' : 'Recent threads'}
+              caption={showBots ? 'Threads' : 'Recent'}
               showLabel={showNames}
               active={view.kind === 'home'}
               onClick={onHome}
             >
-              <ClockIcon size={iconSize} />
+              {showBots ? (
+                <MessagesSquareIcon size={iconSize} />
+              ) : (
+                <ClockIcon size={iconSize} />
+              )}
             </RailButton>
           </div>
           <span
             aria-hidden
             className="my-1 h-px w-6 shrink-0 bg-hairline-soft"
           />
-          <div
-            className={cn(
-              'relative flex flex-col',
-              'items-center gap-1',
-              sort.dragging && '[&_*]:pointer-events-none',
-            )}
-          >
-            {sort.order.map(id => {
-              const p = byId.get(id);
-              if (!p) return null;
-              const threads = threadsByProject.get(id) ?? [];
-              const threadIds = threads.map(t => t.id);
-              const need = sideNeed(threads);
-              const active = view.kind === 'project' && view.projectId === id;
-              const hasLocalFolder =
-                Boolean(local()) && p.sources.some(s => s.kind === 'folder');
-
-              return (
-                <div
-                  key={id}
-                  ref={sort.ref(id)}
-                  style={sort.styleFor(id)}
-                  className="relative"
-                  onPointerDown={e => {
-                    if (e.button === 0) sort.onPointerDown(id, e);
-                  }}
-                  onKeyDown={e => {
-                    if (!e.altKey || !e.shiftKey) return;
-
-                    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
-                    }
-                  }}
-                >
-                  {active && !showNames && <ActiveBar />}
-                  <ContextMenu>
-                    <ContextMenuTrigger
-                      render={
-                        <RailButton
-                          label={p.name}
-                          showLabel={showNames}
-                          status={need?.text}
-                          active={active}
-                          tile
-                          onClick={() => onProject(id)}
-                          dot={need?.dot ?? null}
-                        >
-                          <ProjectTile
-                            icon={p.icon}
-                            size={28}
-                            active={active}
-                          />
-                        </RailButton>
-                      }
-                    />
-                    <ContextMenuContent className="min-w-48">
-                      <ContextMenuGroup>
-                        <ContextMenuLabel>{p.name}</ContextMenuLabel>
-                        <ContextMenuItem
-                          onClick={() => onNewThreadInProject(p)}
-                        >
-                          <ComposeIcon size={13} />
-                          New thread
-                        </ContextMenuItem>
-                        <ContextMenuItem
-                          onClick={() => onOpenProjectOverview(p)}
-                        >
-                          <LayoutGridIcon size={13} />
-                          Open overview
-                        </ContextMenuItem>
-                        {boardOn && (
-                          <ContextMenuItem
-                            onClick={() => onOpenProjectBoard(p)}
-                          >
-                            <Columns3Icon size={13} />
-                            Open board
-                          </ContextMenuItem>
-                        )}
-                      </ContextMenuGroup>
-                      <ContextMenuSeparator />
-                      <ContextMenuGroup>
-                        <ContextMenuItem onClick={toggleNames}>
-                          <PanelLeftIcon size={13} />
-                          {toggleNamesLabel}
-                        </ContextMenuItem>
-                        {hasLocalFolder && (
-                          <ContextMenuItem
-                            onClick={() =>
-                              void local()
-                                ?.openPlace(
-                                  {projectId: p.id, worktreeId: null},
-                                  'reveal',
-                                )
-                                .catch((err: unknown) =>
-                                  notify(ipcErrorMessage(err), 'error'),
-                                )
-                            }
-                          >
-                            <FolderIcon size={13} />
-                            Reveal in {fileManager}
-                          </ContextMenuItem>
-                        )}
-                        <ContextMenuItem onClick={() => onEditProject(p)}>
-                          <SettingsIcon size={13} />
-                          Workspace settings
-                        </ContextMenuItem>
-                        <ContextMenuItem
-                          disabled={threadIds.length === 0}
-                          onClick={() => {
-                            const n = threadIds.length;
-                            const what =
-                              n === 1 ? 'its thread' : `all ${n} threads`;
-
-                            if (
-                              confirm(
-                                `Archive ${what} in "${p.name}"? Running threads are stopped.`,
-                              )
-                            ) {
-                              void archiveThreads(threadIds);
-                            }
-                          }}
-                        >
-                          <ArchiveIcon size={13} />
-                          Archive all threads
-                        </ContextMenuItem>
-                      </ContextMenuGroup>
-                      <ContextMenuSeparator />
-                      <ContextMenuItem
-                        className={menuItemDangerClass}
-                        onClick={() => {
-                          if (
-                            confirm(
-                              `Delete "${p.name}" and all of its threads? Nothing on disk is touched.`,
-                            )
-                          ) {
-                            void host.deleteProject(p.id);
-                          }
-                        }}
-                      >
-                        <TrashIcon size={13} />
-                        Delete workspace
-                      </ContextMenuItem>
-                    </ContextMenuContent>
-                  </ContextMenu>
-                </div>
-              );
-            })}
-          </div>
+          {virtualRows ? (
+            <div
+              className={cn(
+                'relative w-full',
+                sort.dragging && '[&_*]:pointer-events-none',
+              )}
+            >
+              <VirtualRows
+                rows={virtualRows}
+                rowHeight={
+                  showNames ? RAIL_LABELED_ROW_HEIGHT : RAIL_ROW_HEIGHT
+                }
+                rowKey={r => r.id}
+                renderRow={r => (
+                  <div className="flex justify-center">
+                    {renderProjectItem(r.id, r.index)}
+                  </div>
+                )}
+              />
+            </div>
+          ) : (
+            <div
+              className={cn(
+                'relative flex flex-col',
+                'items-center gap-1',
+                sort.dragging && '[&_*]:pointer-events-none',
+              )}
+            >
+              {sort.order.map((id, index) => renderProjectItem(id, index))}
+            </div>
+          )}
           <RailButton
             label="New workspace"
             caption="New"
@@ -402,16 +572,49 @@ export function AppRail({
           >
             <BrainIcon size={iconSize} />
           </RailButton>
-          <RailButton
-            label="Scratchpad"
-            showLabel={showNames}
-            active={view.kind === 'scratchpad'}
-            onPointerEnter={ScratchpadPage.preload}
-            onFocus={ScratchpadPage.preload}
-            onClick={onScratchpad}
-          >
-            <NotebookTextIcon size={iconSize} />
-          </RailButton>
+          {showScratchpad && (
+            <RailButton
+              label="Scratchpad"
+              showLabel={showNames}
+              active={view.kind === 'scratchpad'}
+              onPointerEnter={ScratchpadPage.preload}
+              onFocus={ScratchpadPage.preload}
+              onClick={onScratchpad}
+            >
+              <NotebookTextIcon size={iconSize} />
+            </RailButton>
+          )}
+          {modUi.railPages.map(page => {
+            const Icon = modIcon(page.icon);
+            const isActive =
+              view.kind === 'mod' &&
+              view.modId === page.modId &&
+              view.pageId === page.id;
+
+            return (
+              <ModBoundary
+                key={`${page.modId}:${page.id}`}
+                name={page.modId}
+                resetKey={page}
+              >
+                <RailButton
+                  label={page.title}
+                  showLabel={showNames}
+                  active={isActive}
+                  dot={
+                    page.badge !== undefined &&
+                    page.badge !== '' &&
+                    page.badge !== 0
+                      ? NEED_DOT.waiting
+                      : null
+                  }
+                  onClick={() => onOpenModRail?.(page.modId, page.id)}
+                >
+                  <Icon size={iconSize} />
+                </RailButton>
+              </ModBoundary>
+            );
+          })}
           <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
           <RailButton
             label="Settings"
@@ -435,14 +638,17 @@ export function AppRail({
       </ContextMenuContent>
     </ContextMenu>
   );
-}
+}, sameRail);
 
 /** What the coffee button's tooltip says under its name. */
-function keepAwakeStatus({mode, active}: KeepAwakeState): string {
+function keepAwakeStatus({mode, keepDisplay, active}: KeepAwakeState): string {
   if (mode === 'off') return 'Off';
-  if (mode === 'always') return 'Always on';
+  const screen = keepDisplay ? ' · screen on' : '';
+  if (mode === 'always') return `Always on${screen}`;
 
-  return active ? 'Awake now: an agent is working' : 'On while agents work';
+  return active
+    ? `Awake now: an agent is working${screen}`
+    : `On while agents work${screen}`;
 }
 
 /**
@@ -479,31 +685,78 @@ function KeepAwakeButton({
         side="right"
         align="end"
         sideOffset={12}
-        className="w-72"
+        className="w-72 overflow-hidden p-0"
       >
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Keep this computer awake</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={keepAwake.mode}
-            onValueChange={(mode: KeepAwakeMode) => setKeepAwake(mode)}
-          >
-            {KEEP_AWAKE_MODES.map(m => (
-              <DropdownMenuRadioItem
-                key={m.value}
-                value={m.value}
-                closeOnClick
-                className="h-auto items-start py-1.5"
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span>{m.label}</span>
-                  <span className="type-caption text-muted-ink">
-                    {m.description}
-                  </span>
+        <div className="p-1">
+          <DropdownMenuGroup>
+            <div className="flex items-center justify-between gap-2 px-2 pt-1.5 pb-1">
+              <DropdownMenuLabel className="p-0">
+                Keep computer awake
+              </DropdownMenuLabel>
+              {keepAwake.active && (
+                <span className="inline-flex items-center gap-1.5 type-caption text-muted-ink">
+                  <span className={NEED_DOT.running} />
+                  Awake now
                 </span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
+              )}
+              {!keepAwake.active && keepAwake.mode === 'agents' && (
+                <span className="type-caption text-muted-soft">
+                  Standing by
+                </span>
+              )}
+            </div>
+            <DropdownMenuRadioGroup
+              value={keepAwake.mode}
+              onValueChange={(mode: KeepAwakeMode) => setKeepAwake(mode)}
+            >
+              {KEEP_AWAKE_MODES.map(m => (
+                <DropdownMenuRadioItem
+                  key={m.value}
+                  value={m.value}
+                  closeOnClick
+                  className="h-auto items-center gap-2.5 py-1.5"
+                >
+                  <OptionIcon>
+                    <m.icon size={12} />
+                  </OptionIcon>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate font-medium text-ink">
+                      {m.label}
+                    </span>
+                    <span className="type-caption text-muted-soft">
+                      {m.description}
+                    </span>
+                  </span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
+        </div>
+        <label
+          className={cn(
+            'flex items-center justify-between gap-3 border-t border-hairline-soft bg-surface-card px-3 py-2',
+            keepAwake.mode === 'off'
+              ? 'cursor-not-allowed opacity-55'
+              : 'cursor-pointer',
+          )}
+        >
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-[12px] leading-tight font-medium text-ink">
+              Keep screen on
+            </span>
+            <span className="type-caption text-muted-soft">
+              {keepAwake.mode !== 'off' && keepAwake.keepDisplay
+                ? 'Screen stays on and unlocked.'
+                : 'Screen still turns off and locks.'}
+            </span>
+          </span>
+          <Switch
+            checked={keepAwake.keepDisplay}
+            disabled={keepAwake.mode === 'off'}
+            onCheckedChange={keepDisplay => setKeepAwake({keepDisplay})}
+            aria-label="Keep screen on"
+          />
+        </label>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -675,11 +928,7 @@ function RailTooltip({
       {(label || shortcut) && (
         <div className="flex items-center gap-2">
           {label && <span>{label}</span>}
-          {shortcut && (
-            <kbd className="rounded-[3px] border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft">
-              {shortcut}
-            </kbd>
-          )}
+          {shortcut && <TooltipShortcut>{shortcut}</TooltipShortcut>}
         </div>
       )}
       {status && (

@@ -32,7 +32,7 @@ const rawModule = url => ({
 
 /** A CommonJS module exporting the file's text, for `require()`. */
 function requireShim(url) {
-  const dir = join(tmpdir(), 'n8n-loop-raw');
+  const dir = join(tmpdir(), 'n8n-werk-raw');
   const file = join(
     dir,
     `${createHash('sha1').update(url).digest('hex').slice(0, 16)}.cjs`,

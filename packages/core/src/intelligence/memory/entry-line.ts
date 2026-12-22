@@ -1,4 +1,4 @@
-import type {MemoryEntry} from '@n8n-loop/protocol';
+import type {MemoryEntry} from '@n8n-werk/protocol';
 
 /**
  * A memory entry on one line for a model's prompt, as "<id> | <topic> | <text> {key: value; ...}". `text` replaces the

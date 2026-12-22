@@ -1,8 +1,53 @@
 import type {ModelMessage} from 'ai';
 
+import {
+  CHARS_PER_TOKEN,
+  estimateTokens as estimate,
+} from '../../shared/units.ts';
 import {type DurableCandidate, parseDurable} from './long-term.ts';
+import {NEXT_SECTION, stripLeakedSections} from './sections.ts';
 import {formatTranscript} from './transcript.ts';
 import type {Memory} from './types.ts';
+
+/**
+ * Max tokens of `previous.observations` sent to the Observer as continuity context.
+ * The Observer only appends new observations (`append()` keeps the full log intact),
+ * so sending the entire 20k–40k observation log on every batch is pure O(n²) waste.
+ */
+export const OBSERVER_CONTEXT_TAIL_TOKENS = 4_000;
+
+/**
+ * Returns the newest blocks of `observations` fitting within `maxTokens`, preserving
+ * block (`\n\n`) boundaries. Returns `observations` unchanged when already within budget.
+ */
+export function recentObservationTail(
+  observations: string,
+  maxTokens = OBSERVER_CONTEXT_TAIL_TOKENS,
+): string {
+  if (!observations || estimate(observations.length) <= maxTokens) {
+    return observations;
+  }
+
+  const maxChars = Math.max(400, Math.floor(maxTokens * CHARS_PER_TOKEN));
+  const blocks = observations.split(/\n{2,}/);
+  const kept: string[] = [];
+  let chars = 0;
+
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i]!;
+    const added = block.length + (kept.length > 0 ? 2 : 0);
+
+    if (kept.length > 0 && chars + added > maxChars) break;
+    kept.push(block);
+    chars += added;
+  }
+
+  kept.reverse();
+  const omitted = blocks.length - kept.length;
+  if (omitted <= 0) return observations;
+
+  return `[... ${omitted} earlier observation block${omitted === 1 ? '' : 's'} omitted; only the most recent observations are shown below. Do not repeat earlier work.]\n\n${kept.join('\n\n')}`;
+}
 
 /*
  * The Observer's and the Reflector's prompts, adapted from Mastra's observational memory to a coding agent's threads.
@@ -85,26 +130,36 @@ It is not a log: nothing about what happened or what was learned, which belongs 
 - Keep it short: one line per part and per command
 - Stay within the working-set token budget (~1% of the context window, typically a few hundred to ~2,000 tokens); if it approaches the limit, tighten wording and collapse completed subtasks instead of dropping open items`;
 
-const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wants errors logged, not thrown, in the sync job". Bad: "User stated a preference"
+function guidelines(canReadHistory: boolean): string {
+  const toolDetails = canReadHistory
+    ? 'When a tool input or result is clipped (`[clipped, N chars total]`) or holds large raw details you summarize, preserve its `(turn N, toolCallId <id>)` reference so the agent can fetch the full output with `read_history`'
+    : 'The agent cannot retrieve earlier tool calls. Keep the key details of tool inputs and results inline, and note when a result was clipped';
+
+  const source = canReadHistory
+    ? 'the file path or `(turn N, toolCallId <id>)` for the full text'
+    : 'the file path and line numbers when available';
+
+  return `- Be specific enough for the agent to act on. Good: "User wants errors logged, not thrown, in the sync job". Bad: "User stated a preference"
 - Add 1 to 5 observations per exchange; use terse, dense language
 - Don't repeat what's already observed. Group repeated similar actions (reads, searches) under one parent with sub-bullets for new results
 - If the new messages only re-read or re-check what's already in the previous observations with no new findings, edits, commands, errors or user input, write <observations></observations> instead of logging "continued re-reading" or "no new findings" filler (still update <current-task> and <suggested-response>)
 - When the agent calls tools, observe what was called, why, and what was learned; keep file paths, line numbers, symbols, commands and their outcomes
-- When a tool input or result is clipped (\`[clipped, N chars total]\`) or holds large raw details you summarize, preserve its \`(turn N, toolCallId <id>)\` reference so the agent can fetch the full output with \`read_history\`
+- ${toolDetails}
 - Keep exact identifiers: file paths, function names, error messages, ids, versions, numbers
 - Capture the user's words closely: short messages near-verbatim, long ones summarized with key quotes. The user's statements are authoritative
 - When something changes or replaces an earlier state, say so: "Switched the cache to Redis (replacing the in-memory map)"
 - If the agent gave a detailed answer, observe its content so it could be given again
-- Never copy large file contents, diffs, prompts or long prose verbatim into observations: summarize what changed or was answered (key decisions, sections, symbols) and point to the file path or \`(turn N, toolCallId <id>)\` for the full text
+- Never copy large file contents, diffs, prompts or long prose verbatim into observations: summarize what changed or was answered (key decisions, sections, symbols) and point to ${source}
 - Make ✅ observations say exactly what is now done; prefer concrete outcomes over progress summaries
 - Start each observation with a priority emoji (🔴, 🟡, 🟢) or ✅`;
+}
 
-function buildObserverSystem(includeDurable: boolean): string {
+function buildObserverSystem(includeDurable: boolean, rules: string): string {
   return sections(
     'You are the memory of an AI coding agent. Your observations will be the ONLY information the agent has about earlier parts of this conversation with the user: anything you leave out is forgotten.',
     'Extract observations that will help the agent continue the work.',
     `=== OUTPUT FORMAT ===\n\nYour output MUST use these XML tags.\n\n${OUTPUT_FORMAT}`,
-    `=== GUIDELINES ===\n\n${GUIDELINES}`,
+    `=== GUIDELINES ===\n\n${rules}`,
     includeDurable && `${DURABLE_GUIDELINES}\n\n${DURABLE_FORMAT}`,
     `${WORKING_SET_GUIDELINES}\n\n${WORKING_SET_FORMAT}`,
     "Remember: these observations are the agent's ONLY memory of this conversation. Make them count.",
@@ -112,12 +167,8 @@ function buildObserverSystem(includeDurable: boolean): string {
   );
 }
 
-export const OBSERVER_SYSTEM = buildObserverSystem(true);
-
-/** Leaner Observer system prompt for blocking/emergency mid-turn compactions that skip durable fact extraction. */
-export const OBSERVER_SYSTEM_NO_DURABLE = buildObserverSystem(false);
-
-export const REFLECTOR_SYSTEM = `You are the memory of an AI coding agent, in your reflective role. Another part of you, the observer, writes observations of the conversation with these instructions:
+function buildReflectorSystem(rules: string): string {
+  return `You are the memory of an AI coding agent, in your reflective role. Another part of you, the observer, writes observations of the conversation with these instructions:
 
 <observer-instructions>
 === OUTPUT FORMAT ===
@@ -126,7 +177,7 @@ ${OUTPUT_FORMAT}
 
 === GUIDELINES ===
 
-${GUIDELINES}
+${rules}
 </observer-instructions>
 
 The observations have grown too long. Rewrite them: re-organize and streamline them, merge duplicates and related items, and draw connections and conclusions. Think about what the goal at hand is, whether the work got off track, and how to get back on track.
@@ -135,6 +186,22 @@ IMPORTANT: your reflection becomes the ENTIRE memory. Anything you leave out is 
 - Keep every concrete fact: file paths, symbols, commands, errors, decisions, the user's requests and words, dates and times. Merge duplicates, but never drop specifics
 - Condense older, completed work more aggressively than recent work
 - Keep the same output format, including <current-task> and <suggested-response>`;
+}
+
+const threadRules = guidelines(true);
+export const OBSERVER_SYSTEM = buildObserverSystem(true, threadRules);
+export const OBSERVER_SYSTEM_NO_DURABLE = buildObserverSystem(
+  false,
+  threadRules,
+);
+export const REFLECTOR_SYSTEM = buildReflectorSystem(threadRules);
+
+// Subagents cannot look up old tool results, even after the Reflector rewrites their notes.
+const childRules = guidelines(false);
+export const CHILD_SYSTEMS = {
+  observer: buildObserverSystem(false, childRules),
+  reflector: buildReflectorSystem(childRules),
+};
 
 /**
  * The Observer's request: the memory so far, then the new messages, then the task. All in one message, with the task
@@ -163,7 +230,8 @@ export function observerPrompt(
     !opts?.skipDurable &&
       longTerm &&
       `## Long-term Memory\n\nAlready remembered beyond this thread; don't list these in <durable>:\n\n${longTerm}`,
-    previous && `## Previous Observations\n\n${previous.observations}`,
+    previous &&
+      `## Previous Observations\n\n${recentObservationTail(previous.observations)}`,
     previous &&
       'Do not repeat these existing observations. Your new observations will be appended to them.',
     previous && priorHints(previous),
@@ -228,31 +296,42 @@ function sections(...parts: (string | false | undefined)[]): string {
   return parts.filter(Boolean).join('\n\n');
 }
 
-const OTHER_SECTIONS =
-  /<(current-task|suggested-response|durable|working-set)>[\s\S]*?(?:<\/\1>|$)/g;
-
-/**
- * The share of a reply that is its observations. The other sections aren't kept in the log, so they don't count
- * towards its size.
- */
-export function notesShare(text: string): number {
-  if (!text.length) return 1;
-  const other = [...text.matchAll(OTHER_SECTIONS)].reduce(
-    (sum, match) => sum + match[0].length,
-    0,
-  );
-
-  return 1 - other / text.length;
-}
-
 /** The sections of an Observer's or Reflector's reply. A reply without tags is taken as the observations. */
 export function parseOutput(
   text: string,
 ): Omit<Memory, 'tokens'> & {durable: DurableCandidate[]} {
-  const section = (tag: string) =>
-    text.match(new RegExp(`<${tag}>([\\s\\S]*?)(?:</${tag}>|$)`))?.[1]?.trim();
+  const section = (tag: string): string | undefined => {
+    // Prefer a tag at the start of a line so inline mentions like `<working-set>` or
+    // "the <working-set> parser" inside prose are never mistaken for the real section opener.
+    const lineOpen = `(?:^|\\n)[ \\t]*<${tag}>`;
+    const anyOpen = `(?<!\`)<${tag}>`;
+    const nextSection = `(?=${NEXT_SECTION}|$)`;
 
-  const observations =
+    const closedLine = text.match(
+      new RegExp(`${lineOpen}([\\s\\S]*?)</${tag}>`),
+    );
+
+    if (closedLine) return closedLine[1]!.trim();
+
+    const closed = text.match(new RegExp(`${anyOpen}([\\s\\S]*?)</${tag}>`));
+    if (closed) return closed[1]!.trim();
+
+    // Unclosed tag: prefer a line-start opener, stopping at the next known section opener
+    // so a missing closing tag never swallows subsequent sections.
+    const unclosedLine = text.match(
+      new RegExp(`${lineOpen}([\\s\\S]*?)${nextSection}`),
+    );
+
+    if (unclosedLine) return unclosedLine[1]!.trim();
+
+    const unclosed = text.match(
+      new RegExp(`${anyOpen}([\\s\\S]*?)${nextSection}`),
+    );
+
+    return unclosed?.[1]?.trim();
+  };
+
+  const rawObservations =
     section('observations') ??
     text
       .replace(
@@ -261,6 +340,7 @@ export function parseOutput(
       )
       .trim();
 
+  const observations = stripLeakedSections(rawObservations);
   const currentTask = section('current-task');
   const suggestedResponse = section('suggested-response');
   const durable = parseDurable(section('durable'));

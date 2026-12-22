@@ -183,7 +183,7 @@ test('user themes layer over n8n, fix their mode and fall back when gone', async
     {id: 'both', name: 'Both', css: ':root{--color-primary: red}'},
   ];
 
-  const n8nLoop = {
+  const n8nWerk = {
     capabilities: {local: true},
     themes: async () => themes,
     onThemesChanged: (listener: () => void) => {
@@ -205,7 +205,7 @@ test('user themes layer over n8n, fix their mode and fall back when gone', async
 
   const win = Object.assign(new EventTarget(), {
     matchMedia: () => media,
-    n8nLoop,
+    n8nWerk,
   });
 
   const dataset: Record<string, string> = {};

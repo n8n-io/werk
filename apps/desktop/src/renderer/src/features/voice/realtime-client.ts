@@ -1,5 +1,4 @@
-import {host} from '@/lib/host';
-
+import {host} from '../../lib/host';
 import {buildVoiceInstructions, VOICE_TOOLS} from './voice-tools';
 import type {
   VoiceAppSnapshot,
@@ -13,10 +12,14 @@ export interface RealtimeClientCallbacks {
   onLevel: (level: number) => void;
   onTranscript: (text: string, final: boolean) => void;
   onAssistantText: (text: string) => void;
+  onSpeechStart?: () => void;
+  onTurnEnd?: () => void;
+  onToolStart?: (name: string, args: Record<string, unknown>) => void;
   onToolCall: (
     name: string,
     args: Record<string, unknown>,
   ) => Promise<VoiceToolResult>;
+  onToolEnd?: () => void;
   onModel: (model: string) => void;
   onError: (message: string) => void;
   onClosed: () => void;
@@ -32,26 +35,72 @@ interface RealtimeServerEvent {
   error?: {message?: string; code?: string};
 }
 
+/** Runs a throttled (~20fps) RMS level meter on an AnalyserNode; returns a stop function. */
+export function startAnalyserLevelMeter(
+  analyser: AnalyserNode,
+  isActive: () => boolean,
+  onLevel: (level: number) => void,
+  gain = 4,
+): () => void {
+  const data = new Uint8Array(analyser.frequencyBinCount);
+  let raf = 0;
+  let lastAt = 0;
+  let stopped = false;
+
+  const tick = (now: number) => {
+    if (stopped) return;
+    raf = requestAnimationFrame(tick);
+    if (now - lastAt < 50) return;
+    lastAt = now;
+
+    if (!isActive()) {
+      onLevel(0);
+
+      return;
+    }
+
+    analyser.getByteTimeDomainData(data);
+    let sum = 0;
+
+    for (let i = 0; i < data.length; i++) {
+      const v = (data[i]! - 128) / 128;
+      sum += v * v;
+    }
+
+    const rms = Math.sqrt(sum / data.length);
+    onLevel(Math.min(1, rms * gain));
+  };
+
+  raf = requestAnimationFrame(tick);
+
+  return () => {
+    stopped = true;
+    if (raf) cancelAnimationFrame(raf);
+  };
+}
+
 export class OpenAIRealtimeClient {
   private pc: RTCPeerConnection | null = null;
   private dc: RTCDataChannel | null = null;
   private stream: MediaStream | null = null;
   private audioEl: HTMLAudioElement | null = null;
   private audioCtx: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
-  private levelRaf = 0;
-  private lastLevelAt = 0;
+  private stopLevelMeter: (() => void) | null = null;
 
   private mode: VoiceMode = 'vad';
   private muted = false;
   private pttHeld = false;
   private spokenReplies = false;
+  private voice = 'marin';
   private closed = false;
 
   private responseInFlight = false;
   private pendingToolOutputs = 0;
   private needsFollowupResponse = false;
+  private closeAfterResponse = false;
+  private closeTimer: number | null = null;
   private lastInstructions = '';
+  private pendingSnapshot: VoiceAppSnapshot | null = null;
   private currentTranscript = '';
   private currentAssistantText = '';
 
@@ -62,10 +111,12 @@ export class OpenAIRealtimeClient {
     mode: VoiceMode;
     spokenReplies: boolean;
     model?: string;
+    voice?: string;
   }): Promise<void> {
     this.closed = false;
     this.mode = opts.mode;
     this.spokenReplies = opts.spokenReplies;
+    this.voice = opts.voice ?? 'marin';
     this.muted = false;
     this.pttHeld = false;
     this.cb.onStatus('connecting');
@@ -109,7 +160,7 @@ export class OpenAIRealtimeClient {
 
         if (st === 'failed' || st === 'disconnected' || st === 'closed') {
           this.cb.onError('Voice connection dropped.');
-          this.disconnect();
+          this.disconnect(true);
         }
       };
 
@@ -142,13 +193,16 @@ export class OpenAIRealtimeClient {
       };
 
       const offer = await pc.createOffer();
+      if (this.closed) return;
       await pc.setLocalDescription(offer);
+      if (this.closed) return;
       if (!offer.sdp) throw new Error('Could not create WebRTC SDP offer.');
 
       const result = await host.voiceRealtimeConnect({
         sdp: offer.sdp,
         model: opts.model,
         outputModalities: this.spokenReplies ? ['audio'] : ['text'],
+        voice: opts.voice,
       });
 
       if (this.closed) return;
@@ -156,6 +210,7 @@ export class OpenAIRealtimeClient {
       this.cb.onModel(result.model);
       await pc.setRemoteDescription({type: 'answer', sdp: result.sdp});
     } catch (err) {
+      if (this.closed) return;
       const msg =
         err instanceof Error ? err.message : 'Failed to start voice control.';
 
@@ -169,10 +224,13 @@ export class OpenAIRealtimeClient {
     if (this.closed) return;
     this.closed = true;
 
-    if (this.levelRaf) {
-      cancelAnimationFrame(this.levelRaf);
-      this.levelRaf = 0;
+    if (this.closeTimer !== null) {
+      window.clearTimeout(this.closeTimer);
+      this.closeTimer = null;
     }
+
+    this.stopLevelMeter?.();
+    this.stopLevelMeter = null;
 
     this.cb.onLevel(0);
 
@@ -205,7 +263,6 @@ export class OpenAIRealtimeClient {
     if (this.audioCtx) {
       void this.audioCtx.close().catch(() => {});
       this.audioCtx = null;
-      this.analyser = null;
     }
 
     if (!keepError) this.cb.onStatus('idle');
@@ -227,11 +284,17 @@ export class OpenAIRealtimeClient {
   setSpokenReplies(enabled: boolean, snapshot: VoiceAppSnapshot): void {
     this.spokenReplies = enabled;
     if (this.audioEl) this.audioEl.muted = !enabled;
+
+    if (!enabled) {
+      this.send({type: 'output_audio_buffer.clear'});
+      this.cb.onStatus(this.responseInFlight ? 'thinking' : 'listening');
+    }
+
     this.sendSessionUpdate(snapshot, true);
   }
 
   pttStart(): void {
-    if (this.mode !== 'ptt' || this.closed) return;
+    if (this.mode !== 'ptt' || this.muted || this.closed) return;
     this.pttHeld = true;
     this.syncTrackEnabled();
     this.currentTranscript = '';
@@ -251,7 +314,29 @@ export class OpenAIRealtimeClient {
   }
 
   updateSnapshot(snapshot: VoiceAppSnapshot): void {
+    if (this.responseInFlight || this.pendingToolOutputs > 0) {
+      this.pendingSnapshot = snapshot;
+
+      return;
+    }
+
+    this.pendingSnapshot = null;
     this.sendSessionUpdate(snapshot, false);
+  }
+
+  /** Wait for the current goodbye response to finish (up to fallbackMs), then disconnect. */
+  disconnectAfterResponse(fallbackMs = 2400): void {
+    if (this.closed) return;
+    this.closeAfterResponse = true;
+
+    if (this.closeTimer !== null) {
+      window.clearTimeout(this.closeTimer);
+    }
+
+    this.closeTimer = window.setTimeout(() => {
+      this.closeTimer = null;
+      this.disconnect();
+    }, fallbackMs);
   }
 
   private syncTrackEnabled(): void {
@@ -267,32 +352,39 @@ export class OpenAIRealtimeClient {
 
   private sendSessionUpdate(snapshot: VoiceAppSnapshot, force: boolean): void {
     if (!this.dc || this.dc.readyState !== 'open') return;
-    const instructions = buildVoiceInstructions(snapshot);
+    const instructions = buildVoiceInstructions(snapshot, this.spokenReplies);
     if (!force && instructions === this.lastInstructions) return;
     this.lastInstructions = instructions;
 
-    const session: Record<string, unknown> = {
-      type: 'realtime',
-      instructions,
-      tools: VOICE_TOOLS,
-      tool_choice: 'auto',
-      output_modalities: this.spokenReplies ? ['audio'] : ['text'],
-      audio: {
-        input: {
-          transcription: {
-            model: 'gpt-4o-mini-transcribe',
+    // On incremental snapshot refreshes, send only updated instructions instead of re-sending
+    // the full 20KB tool schema and audio config on every UI change.
+    const session: Record<string, unknown> = force
+      ? {
+          type: 'realtime',
+          instructions,
+          tools: VOICE_TOOLS,
+          tool_choice: 'auto',
+          output_modalities: this.spokenReplies ? ['audio'] : ['text'],
+          audio: {
+            input: {
+              transcription: {
+                model: 'gpt-4o-mini-transcribe',
+              },
+              turn_detection:
+                this.mode === 'vad'
+                  ? {
+                      type: 'semantic_vad',
+                      eagerness: 'high',
+                    }
+                  : null,
+            },
+            ...(this.spokenReplies ? {output: {voice: this.voice}} : {}),
           },
-          turn_detection:
-            this.mode === 'vad'
-              ? {
-                  type: 'semantic_vad',
-                  eagerness: 'high',
-                }
-              : null,
-        },
-        ...(this.spokenReplies ? {output: {voice: 'marin'}} : {}),
-      },
-    };
+        }
+      : {
+          type: 'realtime',
+          instructions,
+        };
 
     this.send({type: 'session.update', session});
   }
@@ -310,6 +402,17 @@ export class OpenAIRealtimeClient {
   private handleEvent(ev: RealtimeServerEvent): void {
     switch (ev.type) {
       case 'input_audio_buffer.speech_started':
+        this.cb.onSpeechStart?.();
+
+        // Instant barge-in: cut off any in-flight spoken/text reply when the user starts speaking.
+        if (this.responseInFlight) {
+          this.send({type: 'response.cancel'});
+
+          if (this.spokenReplies) {
+            this.send({type: 'output_audio_buffer.clear'});
+          }
+        }
+
         this.currentTranscript = '';
         this.currentAssistantText = '';
         this.cb.onTranscript('', false);
@@ -347,7 +450,7 @@ export class OpenAIRealtimeClient {
         if (ev.delta) {
           this.currentAssistantText += ev.delta;
           this.cb.onAssistantText(this.currentAssistantText);
-          this.cb.onStatus('speaking');
+          if (this.spokenReplies) this.cb.onStatus('speaking');
         }
 
         break;
@@ -368,7 +471,27 @@ export class OpenAIRealtimeClient {
           this.pendingToolOutputs === 0 &&
           !this.closed
         ) {
-          this.cb.onStatus('listening');
+          if (this.closeAfterResponse && !this.needsFollowupResponse) {
+            const delay = this.spokenReplies ? 900 : 180;
+
+            if (this.closeTimer !== null) {
+              window.clearTimeout(this.closeTimer);
+            }
+
+            this.closeTimer = window.setTimeout(() => {
+              this.closeTimer = null;
+              this.disconnect();
+            }, delay);
+          } else {
+            if (this.pendingSnapshot) {
+              const next = this.pendingSnapshot;
+              this.pendingSnapshot = null;
+              this.sendSessionUpdate(next, false);
+            }
+
+            this.cb.onTurnEnd?.();
+            this.cb.onStatus('listening');
+          }
         }
 
         break;
@@ -378,6 +501,7 @@ export class OpenAIRealtimeClient {
 
         // Ignore benign "buffer too small" on accidental short PTT taps.
         if (msg && /buffer.*small|empty/i.test(msg)) {
+          this.cb.onTurnEnd?.();
           this.cb.onStatus('listening');
           break;
         }
@@ -397,6 +521,8 @@ export class OpenAIRealtimeClient {
     rawArguments: string,
   ): Promise<void> {
     this.pendingToolOutputs++;
+    this.currentAssistantText = '';
+    this.cb.onAssistantText('');
     this.cb.onStatus('thinking');
 
     let parsedArgs: Record<string, unknown> = {};
@@ -412,6 +538,7 @@ export class OpenAIRealtimeClient {
     }
 
     let result: VoiceToolResult;
+    this.cb.onToolStart?.(name, parsedArgs);
 
     try {
       result = await this.cb.onToolCall(name, parsedArgs);
@@ -420,6 +547,8 @@ export class OpenAIRealtimeClient {
         ok: false,
         summary: err instanceof Error ? err.message : `Failed to run ${name}`,
       };
+    } finally {
+      this.cb.onToolEnd?.();
     }
 
     this.pendingToolOutputs = Math.max(0, this.pendingToolOutputs - 1);
@@ -446,7 +575,15 @@ export class OpenAIRealtimeClient {
       this.pendingToolOutputs > 0
     )
       return;
+
+    if (this.pendingSnapshot) {
+      const next = this.pendingSnapshot;
+      this.pendingSnapshot = null;
+      this.sendSessionUpdate(next, false);
+    }
+
     this.needsFollowupResponse = false;
+    this.responseInFlight = true;
     this.send({type: 'response.create'});
   }
 
@@ -459,39 +596,14 @@ export class OpenAIRealtimeClient {
       analyser.smoothingTimeConstant = 0.7;
       source.connect(analyser);
       this.audioCtx = ctx;
-      this.analyser = analyser;
-
-      const data = new Uint8Array(analyser.frequencyBinCount);
-
-      const tick = (now: number) => {
-        if (this.closed || !this.analyser) return;
-        this.levelRaf = requestAnimationFrame(tick);
-        if (now - this.lastLevelAt < 50) return;
-        this.lastLevelAt = now;
-
-        const active =
+      this.stopLevelMeter = startAnalyserLevelMeter(
+        analyser,
+        () =>
           !this.muted &&
-          (this.mode === 'vad' || (this.mode === 'ptt' && this.pttHeld));
-
-        if (!active) {
-          this.cb.onLevel(0);
-
-          return;
-        }
-
-        this.analyser.getByteTimeDomainData(data);
-        let sum = 0;
-
-        for (let i = 0; i < data.length; i++) {
-          const v = (data[i]! - 128) / 128;
-          sum += v * v;
-        }
-
-        const rms = Math.sqrt(sum / data.length);
-        this.cb.onLevel(Math.min(1, rms * 4.5));
-      };
-
-      this.levelRaf = requestAnimationFrame(tick);
+          (this.mode === 'vad' || (this.mode === 'ptt' && this.pttHeld)),
+        level => this.cb.onLevel(level),
+        4.5,
+      );
     } catch {
       // Audio meter is purely visual; ignore if AudioContext is unavailable.
     }

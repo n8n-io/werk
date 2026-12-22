@@ -18,10 +18,11 @@ import {
   type MemoryStore,
   memoryWriter,
   PROPOSAL_TTL_MS,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {findSecrets} from '../../secret-scan';
 import type {DocumentStore, EntryLog} from '../storage';
+import {bodyJson} from './pg-helpers';
 import {buildOrTsQuery} from './search-text';
 import type {Sql, SqlValue} from './sql';
 
@@ -136,7 +137,7 @@ export class PgMemoryStore implements MemoryStore {
             Boolean(entry.pinned),
             entry.expires ?? null,
             entry.updatedAt ?? entry.createdAt ?? Date.now(),
-            JSON.stringify(entry),
+            bodyJson(entry),
             memorySearchText(entry),
           ],
         );
@@ -156,7 +157,7 @@ export class PgMemoryStore implements MemoryStore {
             proposal.status ?? 'pending',
             proposal.createdAt ?? Date.now(),
             proposal.decidedAt ?? null,
-            JSON.stringify(proposal),
+            bodyJson(proposal),
           ],
         );
       }
@@ -194,7 +195,7 @@ export class PgMemoryStore implements MemoryStore {
     if (hasVisFilter && visibilities.length === 0) return [];
 
     if (!text) {
-      const params: SqlValue[] = [this.accountId, JSON.stringify(keys)];
+      const params: SqlValue[] = [this.accountId, pgTextArray(keys)];
       const visClause = hasVisFilter
         ? `and visibility = any($${params.push(pgTextArray(visibilities!))}::text[])`
         : '';
@@ -203,7 +204,7 @@ export class PgMemoryStore implements MemoryStore {
       const rows = await this.sql.query<{data: MemoryEntry}>(
         `select data from memories
          where account_id = $1
-           and scope_key in (select json_array_elements_text($2::json))
+           and scope_key = any($2::text[])
            ${activeClause}
            ${visClause}
          order by pinned desc, updated_at desc
@@ -218,22 +219,21 @@ export class PgMemoryStore implements MemoryStore {
       tsExpr: string,
       tsArg: string,
     ): Promise<MemoryEntry[]> => {
-      const params: SqlValue[] = [this.accountId, JSON.stringify(keys), tsArg];
+      const params: SqlValue[] = [this.accountId, pgTextArray(keys), tsArg];
       const visClause = hasVisFilter
         ? `and m.visibility = any($${params.push(pgTextArray(visibilities!))}::text[])`
         : '';
 
       const limitParam = params.push(limit);
       const rows = await this.sql.query<{data: MemoryEntry}>(
-        `with q as (select ${tsExpr} as tsq)
-         select m.data
-         from memories m, q
+        `select m.data
+         from memories m
          where m.account_id = $1
-           and m.scope_key in (select json_array_elements_text($2::json))
+           and m.scope_key = any($2::text[])
            ${activeClause}
            ${visClause}
-           and m.search_tsv @@ q.tsq
-         order by ts_rank_cd(m.search_tsv, q.tsq) desc, m.pinned desc, m.updated_at desc
+           and m.search_tsv @@ ${tsExpr}
+         order by ts_rank_cd(m.search_tsv, ${tsExpr}) desc, m.pinned desc, m.updated_at desc
          limit $${limitParam}`,
         params,
       );
@@ -248,7 +248,7 @@ export class PgMemoryStore implements MemoryStore {
 
     if (!orQuery) {
       // Stop-word-only query: list entries like JsonMemoryStore does.
-      const params: SqlValue[] = [this.accountId, JSON.stringify(keys)];
+      const params: SqlValue[] = [this.accountId, pgTextArray(keys)];
       const visClause = hasVisFilter
         ? `and visibility = any($${params.push(pgTextArray(visibilities!))}::text[])`
         : '';
@@ -257,7 +257,7 @@ export class PgMemoryStore implements MemoryStore {
       const rows = await this.sql.query<{data: MemoryEntry}>(
         `select data from memories
          where account_id = $1
-           and scope_key in (select json_array_elements_text($2::json))
+           and scope_key = any($2::text[])
            ${activeClause}
            ${visClause}
          order by pinned desc, updated_at desc
@@ -274,24 +274,32 @@ export class PgMemoryStore implements MemoryStore {
   async scopes(): Promise<{scope: MemoryScope; count: number}[]> {
     await this.ensureMigrated();
     const now = Date.now();
-    const rows = await this.sql.query<{data: MemoryEntry}>(
-      `select data from memories
-       where account_id = $1
-         and status = 'active'
-         and (expires is null or expires > $2)`,
+    const rows = await this.sql.query<{scope: MemoryScope; cnt: number}>(
+      `select
+         g.cnt,
+         (
+           select m2.data->'scope'
+           from memories m2
+           where m2.account_id = $1
+             and m2.scope_key = g.scope_key
+             and m2.status = 'active'
+             and (m2.expires is null or m2.expires > $2)
+           limit 1
+         ) as scope
+       from (
+         select scope_key, count(*)::int as cnt
+         from memories
+         where account_id = $1
+           and status = 'active'
+           and (expires is null or expires > $2)
+         group by scope_key
+       ) g`,
       [this.accountId, now],
     );
 
-    const counts = new Map<string, {scope: MemoryScope; count: number}>();
-
-    for (const {data: e} of rows) {
-      const key = memoryScopeKey(e.scope);
-      const seen = counts.get(key) ?? {scope: e.scope, count: 0};
-      seen.count++;
-      counts.set(key, seen);
-    }
-
-    return [...counts.values()];
+    return rows
+      .filter(r => r.scope != null)
+      .map(r => ({scope: r.scope, count: r.cnt}));
   }
 
   async reads(): Promise<Record<string, {count: number; lastAt: number}>> {
@@ -561,16 +569,11 @@ export class PgMemoryStore implements MemoryStore {
       [this.accountId, fromKey],
     );
 
-    const now = Date.now();
     let moved = 0;
 
     for (const {data: e} of rows) {
-      const after: MemoryEntry = {
-        ...e,
-        scope: to,
-        updatedAt: now,
-        version: e.version + 1,
-      };
+      // A move isn't an edit: the entry keeps its date, so it stays where it was in what's shown first.
+      const after: MemoryEntry = {...e, scope: to, version: e.version + 1};
 
       await this.record(e, after, 'user', reason);
       await this.upsertEntry(after);
@@ -773,7 +776,7 @@ export class PgMemoryStore implements MemoryStore {
         Boolean(entry.pinned),
         entry.expires ?? null,
         entry.updatedAt,
-        JSON.stringify(entry),
+        bodyJson(entry),
         memorySearchText(entry),
         entry.visibility ?? defaultVisibility,
         entry.authorId ?? null,
@@ -801,7 +804,7 @@ export class PgMemoryStore implements MemoryStore {
         proposal.status,
         proposal.createdAt,
         proposal.decidedAt ?? null,
-        JSON.stringify(proposal),
+        bodyJson(proposal),
       ] as SqlValue[],
     );
   }

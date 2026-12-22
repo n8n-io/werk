@@ -1,4 +1,4 @@
-import type {Placement} from '@n8n-loop/protocol/host-api/types';
+import type {Placement} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {
@@ -265,10 +265,14 @@ export function useThreadTabs({
     commandTabs.tabs.some(t => t.id === tab) ||
     toolTabs.some(t => t.id === tab);
 
-  const selectTab = (id: string | null) => {
-    if (id) lastToolTab.current = id;
-    setActiveTabId(id);
-  };
+  // With one identity: the right panel's memoized contents are made with handlers that depend on it.
+  const selectTab = useCallback(
+    (id: string | null) => {
+      if (id) lastToolTab.current = id;
+      setActiveTabId(id);
+    },
+    [setActiveTabId],
+  );
 
   /** Opens a terminal in a tab, in front; resolves to the tab's id, or nothing when none could open. */
   const openTerminalTab = async (

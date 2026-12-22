@@ -2,7 +2,7 @@ import type {
   AgentEventInput,
   ApprovalPolicy,
   PendingAction,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {FlexibleSchema} from 'ai';
 import {toJSONSchema, type z} from 'zod';
 
@@ -13,6 +13,8 @@ import type {ToolResult} from '../../../shared/tool-result.ts';
 import type {Spawn} from '../../loop/types.ts';
 import type {Authorization} from '../../policy/approval-flow.ts';
 import type {Decision} from '../../policy/approval-policy.ts';
+import type {ReviewProfile} from '../../review-profile.ts';
+import type {HistoryAccess} from '../history-tool.ts';
 
 /**
  * What a tool's approval check gets: the policy and a read-only look at the workspace. It decides; it can't write files
@@ -32,6 +34,7 @@ export interface PolicyContext {
 /** What running a tool gets: the sandbox to act in, but never the policy. Approval has already happened. */
 export interface RunContext {
   sandbox: Sandbox;
+  reviewProfile?: ReviewProfile;
   signal: AbortSignal;
   onOutput: (chunk: string) => void;
   /** The model's id for this call. */
@@ -54,6 +57,8 @@ export interface RunContext {
   ) => Promise<Authorization>;
   /** Stable id of the top-level thread that owns the approval UI, shared across its subagents. */
   approvalScope?: string;
+  /** Access to this thread's raw history (and optional cross-thread reader) for `run_script`'s `history.*` API. */
+  history?: HistoryAccess;
 }
 
 /**
@@ -79,8 +84,10 @@ export interface Gate {
   readOnly?: boolean;
   /** Accepts a version of `action` the user changed before approving, or throws why it can't be used. Without it, changes are ignored. */
   revise?: (revised: PendingAction) => PendingAction;
-  /** When true, the approval card does not offer "Always allow" rules (e.g. content-bound MCP skill approvals). */
+  /** A one-time approval: do not use or save an "Always allow" rule. Deny rules still apply. */
   noRemember?: boolean;
+  /** The card needs something only the user can give, like an API key or a sign-in, so Full access still shows it. */
+  needsUser?: boolean;
 }
 
 /** Context available when deciding whether a tool call may run in parallel with other calls from the same reply. */

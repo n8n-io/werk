@@ -4,7 +4,7 @@ import {
   type McpCatalogQuery,
   type McpServerConfig,
   mcpSecretRefs,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {
@@ -45,17 +45,59 @@ export function curatedIcon(config: McpServerConfig): string | undefined {
   return CURATED.find(e => e.icon && e.config.url === config.url)?.icon;
 }
 
+/** The display name of the curated server a config came from, matched by its URL. */
+export function curatedName(config: McpServerConfig): string | undefined {
+  if (!config.url) return undefined;
+
+  return CURATED.find(e => e.config.url === config.url)?.name;
+}
+
+export const N8N_MCP_URL = '${N8N_INSTANCE_URL}/mcp-server/http';
+const instanceUrl = {
+  name: 'N8N_INSTANCE_URL',
+  label: 'n8n instance URL',
+  placeholder: 'https://your-instance.app.n8n.cloud',
+  kind: 'url',
+} as const;
+
 const oauth = {auth: 'oauth' as const, secrets: []};
 const none = {auth: 'none' as const, secrets: []};
 
 /**
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
- * offers dynamic client registration (Rokura signs in as its own client), or that it signs in with a client from the
+ * offers dynamic client registration (n8n Werk signs in as its own client), or that it signs in with a client from the
  * n8n sign-in file (`client`). Vercel is left out: its server only accepts clients it approved. Checked October
  * 2026. GitHub's, Slack's and Google's servers have no dynamic client registration. Figma's remote server refuses to
- * register Rokura (403), so it's listed as the Figma desktop app's local server. Checked November 2026.
+ * register n8n Werk (403), so it's listed as the Figma desktop app's local server. Checked November 2026.
  */
 export const CURATED: readonly Curated[] = [
+  {
+    id: 'n8n',
+    server: 'n8n',
+    name: 'n8n',
+    description: 'Find, run and build workflows.',
+    homepage: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
+    site: 'n8n.io',
+    tags: ['workflows', 'automation'],
+    icon: N8N_ICON,
+    config: {url: N8N_MCP_URL},
+    auth: 'oauth',
+    secrets: [instanceUrl],
+    tokenAuth: {
+      config: {
+        url: N8N_MCP_URL,
+        headers: {Authorization: 'Bearer ${N8N_MCP_TOKEN}'},
+      },
+      secrets: [
+        instanceUrl,
+        {
+          name: 'N8N_MCP_TOKEN',
+          label: 'n8n MCP access token',
+          help: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
+        },
+      ],
+    },
+  },
   {
     id: 'github',
     server: 'github',
@@ -77,7 +119,7 @@ export const CURATED: readonly Curated[] = [
     homepage: 'https://docs.slack.dev/ai/mcp-server/',
     site: 'slack.com',
     tags: ['chat', 'messages', 'channels'],
-    // Only Marketplace and internal Slack apps may use it, and it can't register n8n Loop as a client, so it signs
+    // Only Marketplace and internal Slack apps may use it, and it can't register n8n Werk as a client, so it signs
     // in with n8n's internal Slack app, from the n8n sign-in file.
     config: {url: 'https://mcp.slack.com/mcp'},
     ...oauth,
@@ -165,34 +207,6 @@ export const CURATED: readonly Curated[] = [
     tags: ['issues', 'tickets', 'project management'],
     config: {url: 'https://mcp.linear.app/mcp'},
     ...oauth,
-  },
-  {
-    id: 'n8n',
-    server: 'n8n',
-    name: 'n8n',
-    description: 'Find, run and build workflows.',
-    homepage: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
-    site: 'n8n.io',
-    tags: ['workflows', 'automation'],
-    icon: N8N_ICON,
-    // Each instance hosts its own server, enabled in Settings → MCP Access, which also gives the access token.
-    config: {
-      url: '${N8N_INSTANCE_URL}/mcp-server/http',
-      headers: {Authorization: 'Bearer ${N8N_MCP_TOKEN}'},
-    },
-    auth: 'secret',
-    secrets: [
-      {
-        name: 'N8N_INSTANCE_URL',
-        label: 'n8n instance URL, e.g. https://you.app.n8n.cloud',
-        help: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
-      },
-      {
-        name: 'N8N_MCP_TOKEN',
-        label: 'n8n MCP access token (Settings → MCP Access)',
-        help: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
-      },
-    ],
   },
   {
     id: 'notion',

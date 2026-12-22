@@ -1,11 +1,11 @@
 import {createHash} from 'node:crypto';
 import {basename, join, resolve, sep} from 'node:path';
 
-import type {ResolveConflictInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {ResolveConflictInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   ConflictCheckout,
   ConflictState,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {type Git, localRepos} from './git';
 

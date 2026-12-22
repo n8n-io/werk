@@ -1,13 +1,13 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
 
 import {
   reduce,
   type Transcript,
 } from '../features/transcript/transcript-reducer';
 
-const MAX_CACHED_SESSIONS = 6;
-const MAX_CACHED_ITEMS = 12_000;
+const MAX_CACHED_SESSIONS = 24;
+const MAX_CACHED_ITEMS = 36_000;
 
 class CachedSession {
   info: SessionInfo;

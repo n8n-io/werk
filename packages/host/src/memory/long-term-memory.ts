@@ -1,16 +1,19 @@
-import {renderMemory} from '@n8n-loop/core';
+import {renderMemory} from '@n8n-werk/core';
 import {
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {WorkspaceStore} from '../stores/workspace-store';
 
 export interface ProjectMemoryScopes {
-  /** Where facts about the project go: its first repository's, keyed on the remote, else the project's own. */
+  /**
+   * Where facts about the project go: the project's own, keyed on its id, so a renamed or moved repository (a changed
+   * remote) doesn't leave its memory behind.
+   */
   project: MemoryScope;
-  /** The project's other repositories, which its threads read too. */
+  /** Other memories its threads read too; none today. */
   alsoRead: MemoryScope[];
 }
 
@@ -20,23 +23,10 @@ export function memoryOn(store: WorkspaceStore, projectId: string): boolean {
 }
 
 export function projectMemoryScopes(
-  store: WorkspaceStore,
+  _store: WorkspaceStore,
   projectId: string,
 ): ProjectMemoryScopes {
-  const project = store.projects.find(p => p.id === projectId);
-  const repos = [
-    ...new Set(
-      (project?.sources ?? []).flatMap(s =>
-        s.repo?.remote ? [s.repo.remote] : [],
-      ),
-    ),
-  ].map((remote): MemoryScope => ({kind: 'repo', remote}));
-
-  const [first, ...rest] = repos;
-
-  return first
-    ? {project: first, alsoRead: rest}
-    : {project: {kind: 'project', projectId}, alsoRead: []};
+  return {project: {kind: 'project', projectId}, alsoRead: []};
 }
 
 /** What the Observer is shown, so it doesn't suggest keeping facts memory already has. */

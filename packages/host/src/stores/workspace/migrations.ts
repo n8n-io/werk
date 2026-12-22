@@ -1,5 +1,6 @@
-import {DEFAULT_BOARD_STAGES} from '@n8n-loop/protocol/host-api/board';
+import {DEFAULT_BOARD_STAGES} from '@n8n-werk/protocol/host-api/board';
 
+import {dedupeProjectSources} from '../../data/host-bindings';
 import {migrateLegacySources, type StoredWorktree} from '../../sources';
 import type {
   Selection,
@@ -11,9 +12,11 @@ import type {
 /**
  * 1 (absent) stored `folders` on projects; 2 stores `artifacts`; 3 drops the branch each thread was tied to;
  * 4 renames `artifacts` to `sources`; 5 adds the gated Prepare PR stage to existing 3-stage preset boards;
- * 6 upgrades unmodified preset Prepare, Proof, and Prepare PR prompts to require real proof and PR/ticket publishing.
+ * 6 upgrades unmodified preset Prepare, Proof, and Prepare PR prompts to require real proof and PR/ticket publishing;
+ * 7 updates unmodified preset board stage prompts from `loop_board` / `Loop` to `werk_board` / `n8n Werk`;
+ * 8 deduplicates folder sources on projects that accumulated duplicates across hosts.
  */
-export const WORKSPACE_VERSION = 6;
+export const WORKSPACE_VERSION = 8;
 
 const LEGACY_PREPARE_PROMPT_V5 = [
   'Before writing production code, establish high-confidence baseline evidence and a clear implementation approach for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
@@ -50,10 +53,47 @@ const LEGACY_PREPARE_PR_PROMPT_V5 = [
   '- Do not stop until CI is green on both tests and reviews. Once everything is green and ready, ping the user with the PR and ticket links and call loop_board with action "move" to mark the task done.',
 ].join('\n');
 
+const LEGACY_PREPARE_PROMPT_V6 = [
+  'Before writing production code, establish high-confidence baseline evidence and a clear implementation approach for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
+  '',
+  '- Bug fixes: reproduce the issue up to 3 ways (automated tests, standalone scripts, and the running app; stronger with all 3) and capture real baseline failure evidence. Judge whether an issue is user-facing by its symptom (anything a user sees or experiences in the app, such as error messages, run statuses, banners, or UI state), not by whether the fix touches frontend files. For any user-facing bug, boot a disposable/isolated instance of the running app and capture a real before screenshot or video (or raw HTTP/DB/runtime transcript if a live app run is genuinely impossible, stating the exact limit plainly), saving baseline assets under this thread’s pages folder (`proof/`) so Proof has authentic baseline visuals to compare against.',
+  '- New features: gather the relevant codebase context, constraints, prior decisions, and edge cases needed to design the feature.',
+  '- Approach: outline which files or abstractions should own the change, which existing patterns to reuse, and why this fixes the root cause rather than patching a symptom.',
+  '',
+  'Explain what you found and verified in short, clear, readable terms without unnecessary prose. Address any relevant gaps raised by stage bots, then move this thread to Build with loop_board.',
+].join('\n');
+
+const LEGACY_BUILD_PROMPT_V6 = [
+  'Build the fix or feature end to end using the baseline evidence and approach from Prepare. Fix the underlying invariant rather than adding call-site band-aids, reuse existing codebase patterns instead of duplicating logic, remove superseded or dead code paths, and avoid speculative abstractions or unrelated edits.',
+  '',
+  'Review your full git diff before finishing to catch leftovers or drift, add or update tests, and verify checks pass. Explain what you changed and verified in short, clear, readable terms without unnecessary prose. Address any relevant challenges raised by stage bots, then move this thread to Proof with loop_board.',
+].join('\n');
+
+const LEGACY_PROOF_PROMPT_V6 = [
+  'Collect authentic, verifiable before/after proof for human review: real running-app recordings or screenshots, exact repro commands with raw outputs, benchmarks, and test/check results. Visual proof is essential for the end user to agree that the change actually fixes their issue.',
+  '',
+  'Judge whether an issue is user-facing by its symptom (anything a user sees or experiences in the app: error messages, run history, status badges, banners, or UI flows), even when the diff only touches backend files. For any UI, visual, or user-facing behavior change, run the real app in an isolated/disposable environment to capture authentic after screenshots or videos matching the unpatched baseline from Prepare (or run the unpatched base commit if baseline captures are missing).',
+  '',
+  'Never fabricate synthetic UI mockups, canvas diagrams, or hand-coded HTML before/after cards as a substitute for real captured evidence. When using show_page, build a folder in this thread’s pages folder (`proof/`) that embeds the actual captured video/image files (and/or verbatim runtime outputs) in an index.html comparison page, plus a concise `evidence.md` summary so Prepare PR can publish it. Pair it with show_view for scannable check results, metrics, and clickable links. If a live app capture is genuinely impossible (for example, an OS-level or external-service failure), state the exact limit plainly and provide real unpatched vs. fixed runtime transcripts instead of a mockup.',
+  '',
+  'Keep accompanying text brief and clear without unnecessary prose, with easy access to links, file paths, assets, or other evidence. Address any gaps raised by stage bots, then move this thread to Prepare PR with loop_board (it will pause for user approval before PR preparation begins).',
+].join('\n');
+
+const LEGACY_PREPARE_PR_PROMPT_V6 = [
+  'Prepare the pull request, publish the proof artifacts so reviewers can inspect them outside Loop, and shepherd the PR until CI and reviews are green.',
+  '',
+  '- Ticket: create a ticket if one does not already exist for this work, and assign it to yourself.',
+  '- Branch and PR: create or rename the branch from the ticket if not already using one, push it, and open the PR.',
+  '- Publish evidence: include an `## Evidence` section in the PR description carrying over the Proof stage’s concrete before/after results (repro steps, exact observed before/after outputs, and links to any uploaded screenshots or recordings). Also post a concise verification comment on the Linear ticket (if linked) with the PR link and upload/attach captured proof files from this thread’s `proof/` folder using Linear’s file upload/attachment tools; link those uploaded assets in the PR `## Evidence` section when no public media host is configured.',
+  '- CI and reviews: keep an eye on CI checks and review comments from Devhub or Cubic, and address any valid feedback.',
+  '- Do not stop until CI is green on both tests and reviews. Once everything is green and ready, ping the user with the PR and ticket links and call loop_board with action "move" to mark the task done.',
+].join('\n');
+
 const LEGACY_STAGE_PROMPTS: Record<string, readonly string[]> = {
-  prepare: [LEGACY_PREPARE_PROMPT_V5],
-  proof: [LEGACY_PROOF_PROMPT, LEGACY_PROOF_PROMPT_V5],
-  'prepare-pr': [LEGACY_PREPARE_PR_PROMPT_V5],
+  prepare: [LEGACY_PREPARE_PROMPT_V5, LEGACY_PREPARE_PROMPT_V6],
+  build: [LEGACY_BUILD_PROMPT_V6],
+  proof: [LEGACY_PROOF_PROMPT, LEGACY_PROOF_PROMPT_V5, LEGACY_PROOF_PROMPT_V6],
+  'prepare-pr': [LEGACY_PREPARE_PR_PROMPT_V5, LEGACY_PREPARE_PR_PROMPT_V6],
 };
 
 function migrateBoardStagePrompts(
@@ -159,14 +199,16 @@ export function migrateWorkspace(data: StoredWorkspace): StoredWorkspace {
 
     let board = data.version < 5 ? migratePresetBoard(rest.board) : rest.board;
 
-    if (data.version < 6) board = migrateBoardStagePrompts(board);
+    if (data.version < 7) board = migrateBoardStagePrompts(board);
 
-    return {
+    const migrated: StoredProject = {
       ...rest,
       ...(board && {board}),
       ...(worktrees && {worktrees}),
       sources: migrateLegacySources(legacy) ?? rest.sources,
     };
+
+    return dedupeProjectSources(migrated).project;
   });
 
   // Threads used to be tied to a branch and moved between places after it; now they stay in their place.

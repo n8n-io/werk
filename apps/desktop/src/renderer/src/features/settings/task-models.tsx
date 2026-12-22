@@ -1,5 +1,6 @@
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 
+import {ModelAuthBadge} from '@/components/model-auth-badge';
 import {
   SettingsCard,
   SettingsRow,
@@ -8,6 +9,7 @@ import {
 import {SettingsSelect} from '@/components/settings-select';
 
 import type {Save} from './agent-tab';
+import {modelAuthBadge} from './credential-state';
 import {ProviderAvatar} from './provider-avatar';
 
 /** The select value for "pick automatically"; it can't be empty, since that isn't a model id. */
@@ -108,19 +110,26 @@ function TaskModelRow({
           label: provider,
           options: settings.models
             .filter(m => m.providerName === provider)
-            .map(m => ({
-              value: m.id,
-              label: m.name,
-              icon: (
-                <ProviderAvatar
-                  providerId={m.providerId}
-                  name={m.providerName}
-                  size={18}
-                  // The select draws the tile.
-                  className="border-0 bg-transparent"
-                />
-              ),
-            })),
+            .map(m => {
+              const authBadge = modelAuthBadge(m, settings.credentials);
+
+              return {
+                value: m.id,
+                label: m.name,
+                badge: authBadge ? (
+                  <ModelAuthBadge badge={authBadge} />
+                ) : undefined,
+                icon: (
+                  <ProviderAvatar
+                    providerId={m.providerId}
+                    name={m.providerName}
+                    size={18}
+                    // The select draws the tile.
+                    className="border-0 bg-transparent"
+                  />
+                ),
+              };
+            }),
         }))}
       />
     </SettingsRow>

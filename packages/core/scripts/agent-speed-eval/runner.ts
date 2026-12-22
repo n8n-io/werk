@@ -4,8 +4,8 @@ import path from 'node:path';
 import {createVertex} from '@ai-sdk/google-vertex';
 import {createVertexAnthropic} from '@ai-sdk/google-vertex/anthropic';
 import {createOpenAI} from '@ai-sdk/openai';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {runScriptTool} from '../../src/control/capabilities/tools/run-script.ts';
 import {type ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
@@ -156,28 +156,11 @@ async function runCase(
     variant === 'exp5-script-plus-catalog' ||
     isCombined;
 
-  const enableCompactCatalog =
-    isProdFlagOn ||
-    isProdFlagOff ||
-    variant === 'exp2-compact-catalog' ||
-    variant === 'exp5-script-plus-catalog' ||
-    isCombined;
-
-  const enableOutputShaping =
-    isProdFlagOn ||
-    isProdFlagOff ||
-    variant === 'exp3-output-shaping' ||
-    isCombined;
-
   const enableMemoryOpt =
     isProdFlagOn ||
     isProdFlagOff ||
     variant === 'exp4-memory-opt' ||
     isCombined;
-
-  process.env.ROKURA_COMPACT_CATALOG = enableCompactCatalog ? '1' : '0';
-  process.env.ROKURA_OUTPUT_SHAPING = enableOutputShaping ? '1' : '0';
-  process.env.ROKURA_MEMORY_OPT = enableMemoryOpt ? '1' : '0';
 
   const attachScriptTool =
     enableScriptMode &&

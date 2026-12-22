@@ -33,13 +33,15 @@ function isSmallNotice(
 export function Toaster() {
   const items = useNotices();
   const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
   const leaveTimer = useRef<number | null>(null);
   const [sizes, setSizes] = useState<
     Record<string, {height: number; width: number}>
   >({});
   const nodeMap = useRef(new Map<string, HTMLDivElement>());
 
-  const expanded = hovered && items.length > 1;
+  const expanded = paused && items.length > 1;
 
   const cancelLeave = () => {
     if (leaveTimer.current !== null) {
@@ -61,11 +63,14 @@ export function Toaster() {
   };
 
   useEffect(() => {
-    setNoticesPaused(hovered && items.length > 0);
-  }, [hovered, items.length]);
+    setNoticesPaused(paused && items.length > 0);
+  }, [paused, items.length]);
 
   useEffect(() => {
-    if (items.length === 0) setHovered(false);
+    if (items.length === 0) {
+      setHovered(false);
+      setFocused(false);
+    }
   }, [items.length]);
 
   useEffect(
@@ -130,15 +135,21 @@ export function Toaster() {
   return (
     <div
       data-sonner-toaster
+      role="region"
       aria-label="Notifications"
       className="pointer-events-none fixed top-4 right-4 z-[9999] flex flex-col items-end"
     >
       <div
+        onFocus={() => setFocused(true)}
+        onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget))
+            setFocused(false);
+        }}
         onMouseEnter={handleEnter}
         onMouseLeave={handleLeave}
         className="pointer-events-auto flex flex-col items-end select-none"
       >
-        {/* Top utility bar — visible when expanded with 2+ notifications */}
+        {/* Top utility bar: visible when expanded with 2+ notifications */}
         <div
           className={cn(
             'flex items-center justify-end gap-2 overflow-hidden transition-all duration-200 ease-out [-webkit-app-region:no-drag]',
@@ -150,6 +161,7 @@ export function Toaster() {
           </span>
           <button
             type="button"
+            tabIndex={expanded ? 0 : -1}
             onClick={dismissAllNotices}
             className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-hairline bg-surface-card px-2.5 text-[11px] font-medium text-muted-ink shadow-sm transition-colors hover:bg-floor-hover hover:text-ink"
           >
@@ -230,7 +242,7 @@ export function Toaster() {
                 >
                   <Notice
                     {...item.props}
-                    paused={hovered}
+                    paused={paused}
                     revision={item.revision}
                     onDismiss={() => dismissNotice(item.id)}
                   />

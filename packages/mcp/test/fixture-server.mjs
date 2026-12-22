@@ -1,6 +1,6 @@
 // A tiny MCP server for tests: `echo` is read-only, `shout` isn't.
-import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
-import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
+import {McpServer} from '@modelcontextprotocol/server';
+import {StdioServerTransport} from '@modelcontextprotocol/server/stdio';
 import {z} from 'zod';
 
 const server = new McpServer(
@@ -18,7 +18,7 @@ server.registerTool(
   'echo',
   {
     description: 'Echoes text back.',
-    inputSchema: {text: z.string()},
+    inputSchema: z.object({text: z.string()}),
     annotations: {readOnlyHint: true},
   },
   async ({text}) => ({
@@ -30,7 +30,7 @@ server.registerTool(
 
 server.registerTool(
   'shout',
-  {description: 'Shouts text.', inputSchema: {text: z.string()}},
+  {description: 'Shouts text.', inputSchema: z.object({text: z.string()})},
   async ({text}) => ({
     content: [{type: 'text', text: text.toUpperCase()}],
   }),

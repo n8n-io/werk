@@ -308,6 +308,21 @@
   }
 }
 
+/* A posted comment folds back into its pin, and the pin pops in. */
+@keyframes comment-collapse {
+  to {
+    opacity: 0;
+    transform: scale(0.08);
+  }
+}
+
+@keyframes comment-pin-in {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
 /* The sliver along a notice's bottom edge runs out as the notice's time does. */
 @keyframes toast-countdown {
   to {

@@ -1,3 +1,4 @@
+import {matchLinkPreview} from '@n8n-werk/protocol/host-api/link-preview';
 import {
   Children,
   createContext,
@@ -15,6 +16,7 @@ import ReactMarkdown, {
 } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import {PreviewLink} from '@/features/link-previews';
 import {kindOf, targetId} from '@/features/mentions/mention';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
@@ -30,6 +32,7 @@ import {
   openableUrl,
   resolveMarkdownPaths,
 } from './file-paths';
+import {LinkMenu} from './link-menu';
 import {
   endsInOpenFence,
   type HastNode,
@@ -70,7 +73,7 @@ const LONG_POINT = 100;
 
 /**
  * A list whose points run over a line or so gets room between them, and points opening with a bold phrase get it as
- * a line of their own, so they can be scanned by their leads. Short lists ("**Owner:** Riqwan") stay compact.
+ * a line of their own, so they can be scanned by their leads. Short lists stay compact.
  */
 function list(tag: 'ul' | 'ol', classes: string) {
   return ({
@@ -140,9 +143,11 @@ function renderCode(
     // A web address put in backticks still opens, like a bare one; the browser gets it through the main process.
     if (openableUrl(text))
       return (
-        <a className={LINK} href={text} target="_blank" rel="noreferrer">
-          {code}
-        </a>
+        <LinkMenu href={text}>
+          <a className={LINK} href={text} target="_blank" rel="noreferrer">
+            {code}
+          </a>
+        </LinkMenu>
       );
 
     // A file path the agent mentions can be opened, once it's found in the project.
@@ -183,6 +188,8 @@ const MarkdownBaseContext = createContext<MarkdownBase | undefined>(undefined);
 // Opening in a new window routes the link through the main process, which hands it to the system browser.
 // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
 // A link to a thread opens it here, even one hidden from the sidebar (a bot's own background thread).
+// A link to an item in a connected app (a Linear issue, a GitHub issue or pull request) shows its details on hover.
+// Right-clicking a web or thread link offers to open it or copy its address (LinkMenu).
 function MarkdownLink({
   node: _node,
   className,
@@ -196,16 +203,18 @@ function MarkdownLink({
 
   if (thread) {
     return (
-      <a
-        className={cn(LINK, 'cursor-pointer', className)}
-        href={props.href}
-        onClick={e => {
-          e.preventDefault();
-          void host.openThread(thread);
-        }}
-      >
-        {props.children}
-      </a>
+      <LinkMenu href={props.href}>
+        <a
+          className={cn(LINK, 'cursor-pointer', className)}
+          href={props.href}
+          onClick={e => {
+            e.preventDefault();
+            void host.openThread(thread);
+          }}
+        >
+          {props.children}
+        </a>
+      </LinkMenu>
     );
   }
 
@@ -229,13 +238,31 @@ function MarkdownLink({
     );
   }
 
+  const preview = matchLinkPreview(props.href);
+
+  if (preview && props.href)
+    return (
+      <LinkMenu href={props.href}>
+        <PreviewLink
+          className={cn(LINK, className)}
+          {...props}
+          href={props.href}
+          match={preview}
+          target="_blank"
+          rel="noreferrer"
+        />
+      </LinkMenu>
+    );
+
   return (
-    <a
-      className={cn(LINK, className)}
-      {...props}
-      target="_blank"
-      rel="noreferrer"
-    />
+    <LinkMenu href={props.href}>
+      <a
+        className={cn(LINK, className)}
+        {...props}
+        target="_blank"
+        rel="noreferrer"
+      />
+    </LinkMenu>
   );
 }
 
@@ -315,9 +342,11 @@ const plainComponents: Components = {
 
 const plugins = [remarkGfm, remarkFileLinks];
 
-/** How many parsed blocks are kept, so going back to a thread doesn't parse its replies again. */
+/** How many parsed blocks and total characters are kept, so going back to a thread doesn't parse its replies again. */
 const CACHED_BLOCKS = 3000;
+const MAX_CACHED_CHARS = 8 * 1024 * 1024;
 const parsed = new Map<string, ReactElement>();
+let parsedChars = 0;
 
 /**
  * A block's elements, parsed once. react-markdown's `Markdown` is a plain function of its text (no hooks), and the
@@ -340,9 +369,17 @@ function parsedBlock(text: string): ReactElement {
     urlTransform,
   });
 
-  parsed.set(text, element);
-  if (parsed.size > CACHED_BLOCKS)
-    parsed.delete(parsed.keys().next().value as string);
+  if (text.length <= MAX_CACHED_CHARS) {
+    parsed.set(text, element);
+    parsedChars += text.length;
+
+    while (parsed.size > CACHED_BLOCKS || parsedChars > MAX_CACHED_CHARS) {
+      const oldest = parsed.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      parsed.delete(oldest);
+      parsedChars -= oldest.length;
+    }
+  }
 
   return element;
 }

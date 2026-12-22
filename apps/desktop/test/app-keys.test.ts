@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {windowKeyPush, windowMouseNav} from '../src/main/window-keys.ts';
-import {isSettingsShortcut} from '../src/renderer/src/app/settings-shortcut.ts';
+import {
+  windowKeyPush,
+  windowMouseNav,
+  windowTabKey,
+} from '../src/main/window-keys.ts';
 
 const input = (key: string, mods: Partial<Record<string, boolean>> = {}) => ({
   type: 'keyDown',
@@ -57,41 +60,6 @@ test('main leaves other keys, extra modifiers, the wrong modifier and key-ups al
   );
 });
 
-const key = (o: object) => ({
-  key: ',',
-  metaKey: false,
-  ctrlKey: false,
-  altKey: false,
-  shiftKey: false,
-  ...o,
-});
-
-test('on the web, Cmd+, opens Settings on macOS, Ctrl+, elsewhere', () => {
-  assert.equal(isSettingsShortcut(key({metaKey: true}), true), true);
-  assert.equal(isSettingsShortcut(key({ctrlKey: true}), false), true);
-  assert.equal(isSettingsShortcut(key({ctrlKey: true}), true), false);
-  assert.equal(isSettingsShortcut(key({metaKey: true}), false), false);
-});
-
-test('on the web, the typed character counts, not the physical key, and extra modifiers miss', () => {
-  // On AZERTY the key that types "," isn't the physical Comma key, and the Comma key types ";".
-  assert.equal(isSettingsShortcut(key({metaKey: true, key: ';'}), true), false);
-  assert.equal(
-    isSettingsShortcut(key({metaKey: true, altKey: true}), true),
-    false,
-  );
-
-  assert.equal(
-    isSettingsShortcut(key({metaKey: true, shiftKey: true}), true),
-    false,
-  );
-
-  assert.equal(
-    isSettingsShortcut(key({metaKey: true, ctrlKey: true}), true),
-    false,
-  );
-});
-
 test('main maps mouse Back and Forward side buttons on press and release, and leaves other mouse events alone', () => {
   assert.equal(windowMouseNav({type: 'mouseDown', button: 'back'}), 'back');
   assert.equal(windowMouseNav({type: 'mouseUp', button: 'back'}), 'back');
@@ -108,4 +76,79 @@ test('main maps mouse Back and Forward side buttons on press and release, and le
   assert.equal(windowMouseNav({type: 'mouseMove', button: 'back'}), null);
   assert.equal(windowMouseNav({type: 'mouseWheel', button: 'back'}), null);
   assert.equal(windowMouseNav({type: 'mouseUp'}), null);
+});
+
+test('main maps Slack/Discord workspace (Cmd+1…9) and tab (Ctrl+Tab, Cmd+Shift+[ / ]) shortcuts across platforms', () => {
+  assert.deepEqual(windowTabKey(input('Tab', {control: true}), 'darwin'), {
+    kind: 'cycle',
+    step: 1,
+  });
+
+  assert.deepEqual(
+    windowTabKey(input('Tab', {control: true, shift: true}), 'darwin'),
+    {kind: 'cycle', step: -1},
+  );
+
+  assert.deepEqual(
+    windowTabKey(
+      {...input('{', {meta: true, shift: true}), code: 'BracketLeft'},
+      'darwin',
+    ),
+    {kind: 'cycle', step: -1},
+  );
+
+  assert.deepEqual(
+    windowTabKey(
+      {...input('}', {meta: true, shift: true}), code: 'BracketRight'},
+      'darwin',
+    ),
+    {kind: 'cycle', step: 1},
+  );
+
+  assert.deepEqual(
+    windowTabKey(
+      {...input('[', {control: true, shift: true}), code: 'BracketLeft'},
+      'linux',
+    ),
+    {kind: 'cycle', step: -1},
+  );
+
+  assert.deepEqual(
+    windowTabKey({...input('1', {meta: true}), code: 'Digit1'}, 'darwin'),
+    {kind: 'workspace', index: 1},
+  );
+
+  assert.deepEqual(
+    windowTabKey({...input('9', {meta: true}), code: 'Digit9'}, 'darwin'),
+    {kind: 'workspace', index: 9},
+  );
+
+  assert.deepEqual(
+    windowTabKey({...input('3', {control: true}), code: 'Digit3'}, 'win32'),
+    {kind: 'workspace', index: 3},
+  );
+
+  // Unshifted Cmd+[ / ] stays free for Back/Forward; wrong modifiers and keyUp miss.
+  assert.equal(
+    windowTabKey({...input('[', {meta: true}), code: 'BracketLeft'}, 'darwin'),
+    null,
+  );
+
+  assert.equal(
+    windowTabKey({...input(']', {meta: true}), code: 'BracketRight'}, 'darwin'),
+    null,
+  );
+
+  assert.equal(
+    windowTabKey(
+      {...input('1', {meta: true, shift: true}), code: 'Digit1'},
+      'darwin',
+    ),
+    null,
+  );
+
+  assert.equal(
+    windowTabKey({...input('Tab', {control: true}), type: 'keyUp'}, 'darwin'),
+    null,
+  );
 });

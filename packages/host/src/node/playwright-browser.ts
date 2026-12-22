@@ -3,7 +3,7 @@ import {mkdirSync} from 'node:fs';
 import {
   DESKTOP_HEIGHT,
   previewHttpUrl,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import type {
   Browser,
   BrowserContext,

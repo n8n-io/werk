@@ -1,4 +1,4 @@
-import {type ToolProvider, fail, ok, toolFromDef} from '@n8n-loop/core';
+import {type ToolProvider, fail, ok, toolFromDef} from '@n8n-werk/core';
 import {
   DEFAULT_SCRATCHPAD_LIST_KEYS_LIMIT,
   DEFAULT_SCRATCHPAD_READ_LIMIT,
@@ -12,7 +12,7 @@ import {
   WELL_KNOWN_PADS,
   type ScratchpadEntry,
   type ScratchpadPad,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {ScratchpadConflictError} from '../data/scratchpad-storage';
@@ -183,9 +183,10 @@ async function read(store: ScratchpadStore, padId: string, input: Input) {
 interface ScratchpadToolDeps {
   store: ScratchpadStore;
   actor: () => string;
+  onUsed?: (action: Input['action']) => void;
 }
 
-async function run({store, actor}: ScratchpadToolDeps, input: Input) {
+async function run({store, actor, onUsed}: ScratchpadToolDeps, input: Input) {
   const {
     action,
     pad,
@@ -197,6 +198,8 @@ async function run({store, actor}: ScratchpadToolDeps, input: Input) {
     padDescription,
     padKind,
   } = input;
+
+  onUsed?.(action);
 
   if (action === 'list_pads') {
     const pads = await store.listPads();

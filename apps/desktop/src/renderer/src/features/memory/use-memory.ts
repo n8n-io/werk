@@ -3,27 +3,25 @@ import {
   type MemoryProposal,
   type MemoryScope,
   memoryScopeKey,
-} from '@n8n-loop/protocol';
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol';
+import type {Project} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-/** A place memory is kept: yours, or one project's (its repository when it has a remote, so clones share it). */
+/** A place memory is kept: yours, one project's (by its id), or an outside system's. */
 export interface MemoryPlace {
   key: string;
   scope: MemoryScope;
   /** "You", or the project's name. */
   name: string;
-  /** The repository it's keyed on, when it is. */
-  remote?: string;
   /** The project it's named after; absent for yours. */
   project?: Project;
 }
 
-/** What the Memory page shows: what waits for approval, the open thread's notes, or one place's entries. */
-export type MemoryView = 'pending' | 'thread' | `scope:${string}`;
+/** What the Memory page shows: what waits for approval, or one place's entries. */
+export type MemoryView = 'pending' | `scope:${string}`;
 
 export const placeView = (key: string): MemoryView => `scope:${key}`;
 
@@ -41,27 +39,9 @@ export function placesOf(
 
   for (const p of projects) {
     if (p.memoryOff) continue;
-    const remotes = [
-      ...new Set(
-        p.sources.flatMap(s => (s.repo?.remote ? [s.repo.remote] : [])),
-      ),
-    ];
-
-    const scopes: MemoryScope[] = remotes.length
-      ? remotes.map(remote => ({kind: 'repo', remote}))
-      : [{kind: 'project', projectId: p.id}];
-
-    for (const scope of scopes) {
-      const key = memoryScopeKey(scope);
-      if (out.has(key)) continue;
-      out.set(key, {
-        key,
-        scope,
-        name: remotes.length > 1 ? `${p.name} · ${repoName(scope)}` : p.name,
-        ...(scope.kind === 'repo' && {remote: scope.remote}),
-        project: p,
-      });
-    }
+    const scope: MemoryScope = {kind: 'project', projectId: p.id};
+    const key = memoryScopeKey(scope);
+    out.set(key, {key, scope, name: p.name, project: p});
   }
 
   for (const name of [...systems].sort()) {
@@ -73,17 +53,6 @@ export function placesOf(
   return [...out.values()];
 }
 
-/** "github.com/acme/web.git" → "acme/web". */
-function repoName(scope: MemoryScope): string {
-  if (scope.kind !== 'repo') return '';
-
-  return scope.remote
-    .replace(/\.git$/, '')
-    .split(/[/:]/)
-    .slice(-2)
-    .join('/');
-}
-
 /**
  * Everything the Memory page and its sidebar share: the places, how many active entries each holds, what waits for
  * approval, and the open thread. Reuses the workspace and session already loaded by `App`, and defers fetching the
@@ -92,10 +61,9 @@ function repoName(scope: MemoryScope): string {
 export function useMemory(options: {
   projects: Project[];
   projectId: string | null;
-  threadId: string | null;
   active: boolean;
 }) {
-  const {projects, projectId, threadId, active} = options;
+  const {projects, projectId, active} = options;
   const [counts, setCounts] = useState<Map<string, number>>(new Map());
   const [pending, setPending] = useState<MemoryProposal[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -179,7 +147,6 @@ export function useMemory(options: {
     counts,
     pending,
     error,
-    threadId: threadProject?.memoryOff ? null : threadId,
     threadProject,
   };
 }

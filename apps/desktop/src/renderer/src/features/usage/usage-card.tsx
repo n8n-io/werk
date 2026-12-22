@@ -1,7 +1,8 @@
 import {useMemo} from 'react';
 
+import {SubscriptionCostHint} from '@/components/cost-tag';
 import {DollarIcon} from '@/components/icons';
-import {usdCents} from '@/lib/cost';
+import {subscriptionCostNote, usdCents} from '@/lib/cost';
 import {cn} from '@/lib/utils';
 
 import {dailyTotals, lastDays, type PricedEntry} from './aggregate';
@@ -28,7 +29,11 @@ export function UsageCard({
   );
 
   const today = totals.at(-1)?.cost ?? 0;
+  const todayPlan = totals.at(-1)?.planCost ?? 0;
+  const todayPlanNote = subscriptionCostNote(today, todayPlan);
   const recent = totals.reduce((n, t) => n + t.cost, 0);
+  const plan = totals.reduce((n, t) => n + t.planCost, 0);
+  const recentPlanNote = subscriptionCostNote(recent, plan);
 
   return (
     <button
@@ -37,8 +42,8 @@ export function UsageCard({
       aria-current={active ? 'page' : undefined}
       title={
         entries
-          ? `Usage: ${usdCents(today)} today, ${usdCents(recent)} in ${DAYS} days`
-          : "Usage: what n8n Loop's model calls cost, day by day"
+          ? `Usage: ${usdCents(today)} today, ${usdCents(recent)} in ${DAYS} days${recentPlanNote ? `. ${recentPlanNote}` : ''}`
+          : "Usage: what n8n Werk's model calls cost, day by day"
       }
       className={cn(
         'flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 text-left type-small font-medium text-body-strong',
@@ -58,8 +63,11 @@ export function UsageCard({
         {entries && (
           <MiniSpendChart totals={totals} className="h-3 w-[22px] shrink-0" />
         )}
-        <span className="shrink-0 type-caption font-normal text-muted-soft tabular-nums">
-          {entries ? `${usdCents(today)} today` : '—'}
+        <span className="inline-flex shrink-0 items-center gap-1 type-caption font-normal text-muted-soft tabular-nums">
+          <span>{entries ? `${usdCents(today)} today` : '-'}</span>
+          {entries && todayPlanNote && (
+            <SubscriptionCostHint asSpan size={11} note={todayPlanNote} />
+          )}
         </span>
       </span>
     </button>

@@ -1,4 +1,4 @@
-import type {LineCount} from '@n8n-loop/protocol/host-api/types';
+import type {LineCount} from '@n8n-werk/protocol/host-api/types';
 
 import {multiEditStrings} from '../transcript/edit-input';
 import type {Item} from '../transcript/transcript-reducer';
@@ -43,6 +43,12 @@ function hunksOf(item: Item, input: Record<string, unknown>): Hunk[] | null {
 
   return hunks;
 }
+
+/**
+ * The same for each edit a call reported itself (a script's, a subagent's): its item is made anew with every later
+ * event of the call, while the edits it lists stay the same objects.
+ */
+const hunkOfEdit = new WeakMap<object, Hunk>();
 
 function splitHunks(item: Item, input: Record<string, unknown>): Hunk[] | null {
   if (item.kind !== 'tool') return null;
@@ -106,11 +112,20 @@ export function fileChanges(items: Item[]): FileChange[] {
           change.additions = edit.lines;
           change.deletions = 0;
         } else {
-          const removed = lines(edit.oldString);
-          const added = lines(edit.newString);
-          change.hunks.push({removed, added});
-          change.additions += added.length;
-          change.deletions += removed.length;
+          let hunk = hunkOfEdit.get(edit);
+
+          if (!hunk) {
+            hunk = {
+              removed: lines(edit.oldString),
+              added: lines(edit.newString),
+            };
+
+            hunkOfEdit.set(edit, hunk);
+          }
+
+          change.hunks.push(hunk);
+          change.additions += hunk.added.length;
+          change.deletions += hunk.removed.length;
         }
       }
 

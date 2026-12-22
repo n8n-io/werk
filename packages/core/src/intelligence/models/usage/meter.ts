@@ -17,7 +17,7 @@ import type {
   ModelPrice,
   UsageFeature,
   UsageRecord,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {ModelConfig} from '../model-config.ts';
 import {addCallUsage, addCosts, callUsage, priceCall} from './price.ts';
@@ -61,8 +61,14 @@ export interface AiCallObservation {
   error?: unknown;
 }
 
-/** Provider-agnostic observer notified once per model call when it ends. Must not throw. */
-export type AiCallObserver = (observation: AiCallObservation) => void;
+/**
+ * Provider-agnostic observer notified once per model call when it ends. Must not throw.
+ * `wantsContent` says whether it reads a call's `input` and `output`: when it answers false as a call starts, they are
+ * left out, since writing out the whole prompt on every call costs time that grows with the conversation.
+ */
+export type AiCallObserver = ((observation: AiCallObservation) => void) & {
+  wantsContent?: () => boolean;
+};
 
 /** What a model call is for and whose it is, so the ledger can say where spend went. */
 export interface UsageTags {
@@ -77,6 +83,10 @@ export interface UsageTags {
   traceId?: string;
   /** Optional parent span ID for nested calls (e.g. subagents). */
   parentSpanId?: string;
+  /** Keep metering and timings, but never send private prompts, replies or raw errors to AI observers. */
+  privateContent?: boolean;
+  /** True when the call is covered by a subscription plan (Claude / ChatGPT): priced at the model's API rates, and marked as a plan call. */
+  subscription?: boolean;
   /** Per-scope AI call observer (overrides process-wide observer for multi-tenant hosts). */
   observer?: AiCallObserver;
 }
@@ -118,7 +128,7 @@ export function usageTags(): UsageTags {
 }
 
 /** Where the meter leaves a call's usage and cost on its result, for callers that show them. */
-const KEY = 'n8n-loop';
+const KEY = 'n8n-werk';
 
 export interface Metered {
   usage: CallUsage | null;
@@ -344,13 +354,22 @@ function emitObservation(
         : {}),
       usage: meteredResult.usage,
       cost: meteredResult.cost,
-      ...(details.input ? {input: details.input} : {}),
-      ...(details.output ? {output: details.output} : {}),
-      ...(details.error !== undefined ? {error: details.error} : {}),
+      ...(!tags.privateContent && {
+        ...(details.input ? {input: details.input} : {}),
+        ...(details.output ? {output: details.output} : {}),
+        ...(details.error !== undefined ? {error: details.error} : {}),
+      }),
     });
   } catch {
     // Observability must never break model calls.
   }
+}
+
+/** Whether the call's observer reads its prompt and reply (see `AiCallObserver`). */
+function observesContent(tags: UsageTags): boolean {
+  const observer = tags.observer ?? aiObserver;
+
+  return Boolean(observer) && (observer?.wantsContent?.() ?? true);
 }
 
 /** Records one call with the meter, priced at the model's rates now. Returns what it used and cost. */
@@ -374,6 +393,7 @@ function record(
   if (!sink) return {usage, cost: null};
   let price: ModelPrice | null = null;
 
+  // Plan calls are priced at the model's API rates too, so what they would have cost is known; `subscription` marks them.
   try {
     price = sink.priceOf(config);
   } catch {}
@@ -397,6 +417,7 @@ function record(
       usage,
       price,
       cost,
+      ...(tags.subscription ? {subscription: true} : {}),
     });
   } catch (err) {
     console.warn(`Couldn't record a model call: ${(err as Error).message}`);
@@ -423,6 +444,7 @@ export function meteringMiddleware(
       ...s,
       threadId: defaults.threadId ?? s?.threadId,
       projectId: defaults.projectId ?? s?.projectId,
+      subscription: defaults.subscription ?? s?.subscription,
     };
   };
 
@@ -433,7 +455,8 @@ export function meteringMiddleware(
       const tags = usageTags();
       const startedAt = Date.now();
       const hasObserver = Boolean(tags.observer ?? aiObserver);
-      const input = hasObserver ? serializePrompt(params.prompt) : undefined;
+      const withContent = observesContent(tags);
+      const input = withContent ? serializePrompt(params.prompt) : undefined;
 
       try {
         const result = await doGenerate();
@@ -446,7 +469,9 @@ export function meteringMiddleware(
             status: 'ok',
             stopReason: finishReasonString(result.finishReason),
             input,
-            output: serializeGenerateContent(result.content),
+            output: withContent
+              ? serializeGenerateContent(result.content)
+              : undefined,
           });
         }
 
@@ -476,7 +501,8 @@ export function meteringMiddleware(
       const tags = usageTags();
       const startedAt = Date.now();
       const hasObserver = Boolean(tags.observer ?? aiObserver);
-      const input = hasObserver ? serializePrompt(params.prompt) : undefined;
+      const withContent = observesContent(tags);
+      const input = withContent ? serializePrompt(params.prompt) : undefined;
       const signal = params.abortSignal;
       let settled = false;
       let failed = false;
@@ -487,7 +513,7 @@ export function meteringMiddleware(
       const toolCalls: AiObservedMessagePart[] = [];
 
       const buildStreamOutput = (): AiObservedMessage[] | undefined => {
-        if (!hasObserver) return undefined;
+        if (!withContent) return undefined;
         const parts: AiObservedMessagePart[] = [];
         if (reasoningBuf) parts.push({type: 'reasoning', text: reasoningBuf});
         if (textBuf) parts.push({type: 'text', text: textBuf});
@@ -571,7 +597,9 @@ export function meteringMiddleware(
               ) {
                 firstTokenAt = Date.now();
               }
+            }
 
+            if (withContent) {
               if (value.type === 'text-delta') {
                 textBuf += value.delta;
               } else if (value.type === 'reasoning-delta') {

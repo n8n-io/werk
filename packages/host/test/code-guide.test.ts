@@ -8,8 +8,8 @@ import {
   CodeGuideInput,
   MAX_GUIDE_FILE_BYTES,
   SHOW_CODE_GUIDE,
-} from '@n8n-loop/protocol/host-api/code-guide';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol/host-api/code-guide';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {codeGuideTools, readCodeGuide} from '../src/canvas/code-guide.ts';
 import {connectInMemory, createHost} from '../src/index.ts';
@@ -32,7 +32,7 @@ const input = {
 };
 
 async function setup(t: TestContext) {
-  const base = await mkdtemp(join(tmpdir(), 'rokura-guide-'));
+  const base = await mkdtemp(join(tmpdir(), 'loop-guide-'));
   t.after(() => rm(base, {recursive: true, force: true}));
   const root = join(base, 'project');
   const threadDir = join(base, 'thread');
@@ -282,64 +282,67 @@ test('a remote client can retrieve saved guides and cannot name arbitrary paths'
     loadCatalog: false,
   });
 
-  t.after(() => host.dispose(100));
   const client = connectInMemory(
     host.dispatcher(() => ({}) as never),
     host.events,
     {remote: true},
   );
 
-  t.after(() => client.close());
-  await client.invoke('createProject', {
-    name: 'demo',
-    sources: [{kind: 'folder', path: sandbox.mounts[0]!.path}],
-  });
+  try {
+    await client.invoke('createProject', {
+      name: 'demo',
+      sources: [{kind: 'folder', path: sandbox.mounts[0]!.path}],
+    });
 
-  const workspace = await client.invoke('getWorkspace');
-  const project = workspace.projects.find(p => p.name === 'demo')!;
-  const meta = host.context.store.createThread(project.id, 'Guide');
-  const tool = codeGuideTools({
-    threadDir: host.context.store.attachmentsDir(meta.id),
-  }).tools[SHOW_CODE_GUIDE]!;
+    const workspace = await client.invoke('getWorkspace');
+    const project = workspace.projects.find(p => p.name === 'demo')!;
+    const meta = host.context.store.createThread(project.id, 'Guide');
+    const tool = codeGuideTools({
+      threadDir: host.context.store.attachmentsDir(meta.id),
+    }).tools[SHOW_CODE_GUIDE]!;
 
-  const parsed = tool.spec.parse(input);
-  assert.ok(parsed.ok);
-  assert.equal(
-    (
-      await tool.run(parsed.input, {
-        sandbox,
-        callId: 'call_1',
-        signal: new AbortController().signal,
-        onOutput: () => {},
-      })
-    ).ok,
-    true,
-  );
+    const parsed = tool.spec.parse(input);
+    assert.ok(parsed.ok);
+    assert.equal(
+      (
+        await tool.run(parsed.input, {
+          sandbox,
+          callId: 'call_1',
+          signal: new AbortController().signal,
+          onOutput: () => {},
+        })
+      ).ok,
+      true,
+    );
 
-  assert.equal(
-    (await client.invoke('getCodeGuide', meta.id, 'call_1')).title,
-    input.title,
-  );
+    assert.equal(
+      (await client.invoke('getCodeGuide', meta.id, 'call_1')).title,
+      input.title,
+    );
 
-  await assert.rejects(
-    client.invoke('getCodeGuide', meta.id, '../../private'),
-    /ENOENT/,
-  );
+    await assert.rejects(
+      client.invoke('getCodeGuide', meta.id, '../../private'),
+      /ENOENT/,
+    );
 
-  await assert.rejects(
-    client.invoke('getCodeGuide', 'missing', 'call_1'),
-    /Thread not found/,
-  );
+    await assert.rejects(
+      client.invoke('getCodeGuide', 'missing', 'call_1'),
+      /Thread not found/,
+    );
 
-  const fork = await host.context.store.forkThread(meta.id, 1, () => ({
-    events: [],
-    history: [],
-  }));
+    const fork = await host.context.store.forkThread(meta.id, 1, () => ({
+      events: [],
+      history: [],
+    }));
 
-  host.context.store.deleteThread(meta.id);
-  const copied = await client.invoke('getCodeGuide', fork.id, 'call_1');
-  assert.equal(copied.title, input.title);
-  assert.match(copied.files[0]!.text, /createAgent/);
+    host.context.store.deleteThread(meta.id);
+    const copied = await client.invoke('getCodeGuide', fork.id, 'call_1');
+    assert.equal(copied.title, input.title);
+    assert.match(copied.files[0]!.text, /createAgent/);
+  } finally {
+    client.close();
+    await host.dispose(100);
+  }
 });
 
 test('cross-thread discovery lists successful guide versions, not failed calls', () => {

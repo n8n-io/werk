@@ -2,6 +2,9 @@ import {z} from 'zod';
 
 import {PermissionRule} from './permissions.ts';
 
+export const VoiceInputMode = z.enum(['live', 'ptt']);
+export type VoiceInputMode = z.infer<typeof VoiceInputMode>;
+
 export const ApprovalPolicy = z.enum(['read-only', 'ask', 'auto', 'yolo']);
 export type ApprovalPolicy = z.infer<typeof ApprovalPolicy>;
 
@@ -39,12 +42,12 @@ export const NETWORK_ACCESS: Record<
   off: {label: 'Blocked', detail: 'No internet.'},
   git: {
     label: 'Git and web only',
-    detail: 'Git, websites, package installs.',
+    detail: 'Git and web ports on macOS. Blocked in the Linux sandbox.',
   },
   full: {label: 'Allowed', detail: 'Anything on the internet.'},
 };
 
-/** The AI SDK adapters Rokura can drive a model with. */
+/** The AI SDK adapters n8n Werk can drive a model with. */
 export const AdapterId = z.enum([
   'anthropic',
   'openai',
@@ -123,6 +126,17 @@ export const CredentialStatus = z.enum([
 ]);
 export type CredentialStatus = z.infer<typeof CredentialStatus>;
 
+export const CredentialAuthKind = z.enum([
+  'api-key',
+  'vertex-adc',
+  'claude-subscription',
+  'chatgpt-subscription',
+]);
+export type CredentialAuthKind = z.infer<typeof CredentialAuthKind>;
+
+export const SubscriptionProvider = z.enum(['anthropic', 'openai']);
+export type SubscriptionProvider = z.infer<typeof SubscriptionProvider>;
+
 /** A saved key and endpoint that any number of models can point to. Never contains the key itself. */
 export const CredentialSummary = z.object({
   id: z.string(),
@@ -135,6 +149,12 @@ export const CredentialSummary = z.object({
   /** Vertex AI with Application Default Credentials: the GCP project and location. */
   project: z.string().optional(),
   location: z.string().optional(),
+  /** How this credential authenticates: API key, Vertex ADC, or a Claude/ChatGPT subscription. */
+  authKind: CredentialAuthKind.optional(),
+  /** Connected account email for subscription credentials, when available. */
+  accountEmail: z.string().optional(),
+  /** Connected plan name for subscription credentials (e.g. "pro", "max"), when available. */
+  accountPlan: z.string().optional(),
   hasKey: z.boolean(),
   /** The last connection check: "untested" until one has run against the current key and endpoint. */
   status: CredentialStatus,
@@ -167,6 +187,8 @@ export const FeatureFlagId = z.enum([
   'scriptMode',
   'todos',
   'voiceControl',
+  'mods',
+  'projects',
 ]);
 export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
 
@@ -192,12 +214,22 @@ export const FEATURE_FLAGS: Record<
   todos: {
     label: 'Tasks',
     description:
-      'Track personal tasks and synced items from Todoist, Linear, Apple Reminders, GitHub, Notion, and Gmail, and hand them off to Loop threads.',
+      'Track personal tasks and synced items from Todoist, Linear, Apple Reminders, GitHub, Notion, and Gmail, and hand them off to n8n Werk threads.',
   },
   voiceControl: {
     label: 'Voice control',
     description:
-      'Control Loop hands-free with OpenAI Realtime voice commands (requires an OpenAI API key and microphone access).',
+      'Control n8n Werk hands-free with realtime voice commands (requires an OpenAI, Google, or xAI API key and microphone access).',
+  },
+  mods: {
+    label: 'Mods',
+    description:
+      'Build and run local add-ons with custom panels, sidebar pages, commands, status indicators, and automations.',
+  },
+  projects: {
+    label: 'Projects',
+    description:
+      'Group worktrees and tasks into named projects with a project overview, Catch-up summaries, Linear ticket launches, and a project orchestrator chat.',
   },
 };
 
@@ -231,12 +263,12 @@ export const DEFAULT_BOT_TEAM_MAX_DEPTH = 4;
 export const MIN_BOT_TEAM_MAX_DEPTH = 1;
 export const MAX_BOT_TEAM_MAX_DEPTH = 10;
 
-/** Rokura's settings as every client shows them. Keys never leave the host. */
+/** n8n Werk's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
   /** Saved allow and deny rules, for every project. */
   rules: z.array(PermissionRule),
-  /** Run local shell commands inside the OS sandbox (macOS Seatbelt). Off gives commands the user's full permissions. */
+  /** Run local shell commands inside the OS sandbox (macOS Seatbelt or Linux Bubblewrap). Off gives commands the user's full permissions. */
   sandbox: z.boolean(),
   network: NetworkAccess,
   credentials: z.array(CredentialSummary),
@@ -261,6 +293,18 @@ export const SettingsView = z.object({
   observerModelId: z.string().nullable(),
   /** The model that evaluates risky actions in Auto approval mode, always at its lowest effort; null uses the small model. */
   decisionModelId: z.string().nullable(),
+  /** Realtime voice model id (e.g. 'openai/gpt-realtime-2.1', 'google/gemini-live-1', 'xai/grok-voice-2.0'); null picks automatically. */
+  voiceModelId: z.string().nullable(),
+  /** Preferred spoken voice name for the selected voice provider; null uses that provider's default. */
+  voiceName: z.string().nullable(),
+  /** Whether voice mode reads short confirmations and replies aloud by default. */
+  voiceSpokenReplies: z.boolean(),
+  /** How voice mode listens by default: hands-free ('live') or push-to-talk ('ptt'). */
+  voiceInputMode: VoiceInputMode,
+  /** Voice providers that currently have an API key available (from saved credentials or host env vars). */
+  voiceAvailableProviders: z
+    .array(z.enum(['openai', 'google', 'xai']))
+    .optional(),
   /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */
   pushSnapshots: z.boolean(),
   /** What a message sent while the agent is working does. */
@@ -283,6 +327,8 @@ export const SettingsView = z.object({
    * the box. Each guess is one extra request to the small model. On by default.
    */
   promptSuggestions: z.boolean(),
+  /** End git commit messages with Co-Authored-By and Assisted-By trailers for the model and subagents that wrote them. Off by default. */
+  commitAttribution: z.boolean(),
   /**
    * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
    * checkout, in every project; a project can add to them or replace them.

@@ -1,17 +1,24 @@
 import type {
   ConflictState,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowUpRightIcon,
+  CheckIcon,
+  EyeIcon,
   GitMergeIcon,
   LoaderIcon,
   SparklesIcon,
+  SquareIcon,
 } from 'lucide-react';
 import type {JSX, ReactNode} from 'react';
 
-import {StopIcon} from '@/components/icons';
-import {Button} from '@/components/ui/button';
+import {
+  TAB_ICON_ACTION_DANGER,
+  TAB_ICON_ACTION_LAST,
+  TabIconAction,
+} from '@/components/composer-tab';
+import {cn} from '@/lib/utils';
 
 import {ComposerDock} from './composer';
 
@@ -87,6 +94,144 @@ function gateDetail(
   return 'Finish or abort before sending another message.';
 }
 
+function ConflictGateHeading({
+  running,
+  resolving,
+  count,
+  op,
+  opText,
+}: {
+  running: boolean;
+  resolving: boolean;
+  count: number;
+  op: 'merge' | 'rebase' | null;
+  opText: string | null;
+}): JSX.Element {
+  if (running && resolving) {
+    return (
+      <>
+        {count > 0 ? 'Resolving conflicts' : `Finishing ${op ?? 'integration'}`}
+        {count > 0 && (
+          <span className="font-normal text-muted-soft">
+            {' '}
+            · {count} {count === 1 ? 'file' : 'files'} left
+          </span>
+        )}
+      </>
+    );
+  }
+
+  if (count > 0) {
+    return (
+      <>
+        {count} {count === 1 ? 'file' : 'files'} {count === 1 ? 'has' : 'have'}{' '}
+        conflicts
+        {opText && (
+          <span className="font-normal text-muted-soft">
+            {' '}
+            · {opText} paused
+          </span>
+        )}
+      </>
+    );
+  }
+
+  return <>{readySubject(op)} ready to finish</>;
+}
+
+function ConflictGateActions({
+  running,
+  otherThread,
+  count,
+  op,
+  disabled,
+  onResolve,
+  onAskAgent,
+  onStop,
+  onOpenOtherThread,
+}: {
+  running: boolean;
+  otherThread: ConflictActiveThread | null;
+  count: number;
+  op: 'merge' | 'rebase' | null;
+  disabled?: boolean;
+  onResolve: () => void;
+  onAskAgent?: () => void;
+  onStop: () => void;
+  onOpenOtherThread?: (id: string) => void;
+}): JSX.Element {
+  if (running) {
+    return (
+      <>
+        <TabIconAction
+          label={count > 0 ? 'View conflicts' : 'View'}
+          onClick={onResolve}
+        >
+          <EyeIcon size={13} />
+        </TabIconAction>
+        <TabIconAction
+          label="Stop"
+          className={cn(TAB_ICON_ACTION_LAST, TAB_ICON_ACTION_DANGER)}
+          onClick={onStop}
+        >
+          <SquareIcon size={11} />
+        </TabIconAction>
+      </>
+    );
+  }
+
+  if (otherThread) {
+    return (
+      <>
+        <TabIconAction
+          label={count > 0 ? 'View conflicts' : 'View'}
+          className={cn(!onOpenOtherThread && TAB_ICON_ACTION_LAST)}
+          onClick={onResolve}
+        >
+          <EyeIcon size={13} />
+        </TabIconAction>
+        {onOpenOtherThread && (
+          <TabIconAction
+            label="Open thread"
+            className={cn('text-ink', TAB_ICON_ACTION_LAST)}
+            onClick={() => onOpenOtherThread(otherThread.id)}
+          >
+            <ArrowUpRightIcon size={13} />
+          </TabIconAction>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {count > 0 && onAskAgent && (
+        <TabIconAction
+          label="Ask agent to resolve conflicts"
+          disabled={disabled}
+          onClick={onAskAgent}
+        >
+          <SparklesIcon size={13} />
+        </TabIconAction>
+      )}
+      <TabIconAction
+        label={count > 0 ? 'Resolve conflicts' : finishActionLabel(op)}
+        className={cn('text-ink', TAB_ICON_ACTION_LAST)}
+        onClick={onResolve}
+      >
+        {count > 0 ? (
+          <>
+            <GitMergeIcon size={13} />
+            <span className="font-mono text-[11px] tabular-nums">{count}</span>
+          </>
+        ) : (
+          <CheckIcon size={13} />
+        )}
+      </TabIconAction>
+    </>
+  );
+}
+
 /**
  * Replaces the composer while the active checkout has merge/rebase conflicts or an unfinished integration, so the
  * thread pushes the user to resolve conflicts instead of sending more messages.
@@ -134,7 +279,7 @@ export function ConflictGate({
       <div
         role="alert"
         data-conflict-gate
-        className="relative flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-hairline bg-surface px-4 py-3.5 shadow-(--shadow-md) max-md:px-3.5 max-md:py-3"
+        className="relative flex items-center justify-between gap-3 rounded-[16px] border border-hairline bg-surface py-3.5 pr-2 pl-4 shadow-(--shadow-md) max-md:py-3 max-md:pr-2 max-md:pl-3.5"
       >
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           {showSpinner ? (
@@ -150,32 +295,13 @@ export function ConflictGate({
           )}
           <div className="min-w-0 flex-1">
             <p className="type-small font-medium text-ink">
-              {running && resolving ? (
-                <>
-                  {count > 0
-                    ? 'Resolving conflicts'
-                    : `Finishing ${op ?? 'integration'}`}
-                  {count > 0 && (
-                    <span className="font-normal text-muted-soft">
-                      {' '}
-                      · {count} {count === 1 ? 'file' : 'files'} left
-                    </span>
-                  )}
-                </>
-              ) : count > 0 ? (
-                <>
-                  {count} {count === 1 ? 'file' : 'files'}{' '}
-                  {count === 1 ? 'has' : 'have'} conflicts
-                  {opText && (
-                    <span className="font-normal text-muted-soft">
-                      {' '}
-                      · {opText} paused
-                    </span>
-                  )}
-                </>
-              ) : (
-                <>{readySubject(op)} ready to finish</>
-              )}
+              <ConflictGateHeading
+                running={running}
+                resolving={resolving}
+                count={count}
+                op={op}
+                opText={opText}
+              />
             </p>
             <p className="mt-0.5 type-caption text-muted-ink">
               {gateDetail(running, resolving, otherThread, count, op)}
@@ -184,54 +310,17 @@ export function ConflictGate({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {running ? (
-            <>
-              <Button variant="outline" size="sm" onClick={onResolve}>
-                {count > 0 ? 'View conflicts' : 'View'}
-              </Button>
-              <Button
-                size="icon-sm"
-                className="rounded-full"
-                onClick={onStop}
-                title="Stop"
-                aria-label="Stop"
-              >
-                <StopIcon size={18} />
-              </Button>
-            </>
-          ) : otherThread ? (
-            <>
-              <Button variant="outline" size="sm" onClick={onResolve}>
-                {count > 0 ? 'View conflicts' : 'View'}
-              </Button>
-              {onOpenOtherThread && (
-                <Button
-                  size="sm"
-                  onClick={() => onOpenOtherThread(otherThread.id)}
-                >
-                  Open thread
-                  <ArrowUpRightIcon size={13} />
-                </Button>
-              )}
-            </>
-          ) : (
-            <>
-              {count > 0 && onAskAgent && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={disabled}
-                  onClick={onAskAgent}
-                >
-                  <SparklesIcon size={13} />
-                  Ask agent
-                </Button>
-              )}
-              <Button size="sm" onClick={onResolve}>
-                {count > 0 ? 'Resolve conflicts' : finishActionLabel(op)}
-              </Button>
-            </>
-          )}
+          <ConflictGateActions
+            running={running}
+            otherThread={otherThread}
+            count={count}
+            op={op}
+            disabled={disabled}
+            onResolve={onResolve}
+            onAskAgent={onAskAgent}
+            onStop={onStop}
+            onOpenOtherThread={onOpenOtherThread}
+          />
         </div>
       </div>
       {below}

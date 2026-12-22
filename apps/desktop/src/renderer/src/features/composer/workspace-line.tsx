@@ -3,7 +3,7 @@ import type {
   Project,
   WorktreeResult,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronDownIcon,
   CloudIcon,
@@ -17,7 +17,12 @@ import {CostTag} from '@/components/cost-tag';
 import {TerminalIcon} from '@/components/icons';
 import {PlaceMenu} from '@/components/place-menu';
 import {Button} from '@/components/ui/button';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {SourceIcon, sourceDetail} from '@/features/projects';
 import {
   BranchPicker,
@@ -28,8 +33,10 @@ import {
   PlaceActionsPicker,
   worktreeActions,
 } from '@/features/sidebar';
+import {subscriptionCostNote} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import {pickFreshWorktree, useFreshWorktree} from './fresh-worktree';
 
@@ -48,6 +55,7 @@ export function WorkspaceLine({
   onGoToWorktree,
   onOpenTerminal,
   cost,
+  planCost,
   onShowCost,
   sourceNames,
 }: {
@@ -69,6 +77,8 @@ export function WorkspaceLine({
   onOpenTerminal?: () => void;
   /** What the thread has cost so far in USD; hidden when absent. */
   cost?: number;
+  /** Of `cost`, what plan calls would have cost at API rates; they aren't charged. */
+  planCost?: number;
   /** Opens the cost breakdown, from the thread cost. */
   onShowCost?: () => void;
 }) {
@@ -560,30 +570,50 @@ export function WorkspaceLine({
         )}
         {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
       </p>
-      {cost !== undefined && (
-        <CostTag
-          usd={cost}
-          className="shrink-0 text-muted-soft"
-          onClick={onShowCost}
-        >
-          Thread cost so far
-        </CostTag>
-      )}
+      {cost !== undefined &&
+        (() => {
+          const subNote = planCost
+            ? subscriptionCostNote(cost, planCost)
+            : null;
+
+          return (
+            <CostTag
+              usd={cost}
+              subscription={Boolean(subNote)}
+              className="shrink-0 text-muted-soft"
+              onClick={onShowCost}
+            >
+              {subNote
+                ? `Thread cost so far. ${subNote}`
+                : 'Thread cost so far'}
+            </CostTag>
+          );
+        })()}
       {onOpenTerminal && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          // Pulled in vertically so the bigger button doesn't make the line taller.
-          className="-my-1.5 shrink-0 rounded-full text-muted-soft hover:text-ink"
-          title={
-            branch
-              ? `Open a terminal on ${worktree ? `${worktree.name}, ` : ''}${branch} (⌃\`)`
-              : 'Open a terminal (⌃`)'
-          }
-          onClick={onOpenTerminal}
-        >
-          <TerminalIcon size={16} />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                // Pulled in vertically so the bigger button doesn't make the line taller.
+                className="-my-1.5 shrink-0 rounded-full text-muted-soft hover:text-ink"
+                aria-label="Open terminal"
+                onClick={onOpenTerminal}
+              >
+                <TerminalIcon size={16} />
+              </Button>
+            }
+          />
+          <TooltipContent side="top" align="end" sideOffset={6}>
+            <span>
+              {branch
+                ? `Open terminal on ${worktree ? `${worktree.name}, ` : ''}${branch}`
+                : 'Open terminal'}
+            </span>
+            <TooltipShortcut>{shortcutHint('toggle-terminal')}</TooltipShortcut>
+          </TooltipContent>
+        </Tooltip>
       )}
       {notice && (
         <GitNotice

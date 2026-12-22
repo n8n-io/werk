@@ -7,7 +7,12 @@ import path from 'node:path';
 import {clip, safeSlice} from '../shared/text.ts';
 
 /** Where outputs too large to hand the model whole are saved, for it to page through with read_file. */
-export const TOOL_OUTPUT_DIR = path.join(os.tmpdir(), 'rokura-tool-output');
+export const TOOL_OUTPUT_DIR = path.join(os.tmpdir(), 'n8n-werk-tool-output');
+/** Legacy output directory from n8n Loop, still readable when resuming pre-upgrade transcripts. */
+export const LEGACY_TOOL_OUTPUT_DIR = path.join(
+  os.tmpdir(),
+  'n8n-loop-tool-output',
+);
 
 /** Outputs up to this size go to the model whole. */
 export const INLINE_CHARS = 40_000;
@@ -32,13 +37,23 @@ function safeFileStem(id?: string): string {
 
 const TOOL_OUTPUT_REAL_DIR = (() => {
   try {
-    return path.join(realpathSync(os.tmpdir()), 'rokura-tool-output');
+    return path.join(realpathSync(os.tmpdir()), 'n8n-werk-tool-output');
   } catch {
     return path.resolve(TOOL_OUTPUT_DIR);
   }
 })();
 
+const LEGACY_TOOL_OUTPUT_REAL_DIR = (() => {
+  try {
+    return path.join(realpathSync(os.tmpdir()), 'n8n-loop-tool-output');
+  } catch {
+    return path.resolve(LEGACY_TOOL_OUTPUT_DIR);
+  }
+})();
+
 export interface SpillOptions {
+  /** Register the file only after a successful, exclusive write. */
+  toolOutputFiles?: Set<string>;
   /** Names the file; a random id by default. */
   id?: string;
   /**
@@ -62,6 +77,7 @@ export async function spillLargeOutput(
 ): Promise<string> {
   const {
     id,
+    toolOutputFiles,
     preview = 'start',
     force = false,
     maxChars = INLINE_CHARS,
@@ -91,7 +107,12 @@ export async function spillLargeOutput(
 
   try {
     await mkdir(TOOL_OUTPUT_DIR, {recursive: true});
-    await writeFile(file, text, 'utf8');
+    await writeFile(file, text, {
+      flag: toolOutputFiles || !id ? 'wx' : 'w',
+      mode: 0o600,
+    });
+
+    toolOutputFiles?.add(file);
   } catch {
     return clip(output, maxChars);
   }
@@ -129,25 +150,38 @@ export async function spillLargeOutput(
 export function isLexicalToolOutput(p: string): boolean {
   if (!path.isAbsolute(p)) return false;
   const normalized = path.resolve(p);
-  const dir = path.resolve(TOOL_OUTPUT_DIR);
+  const dirs = [
+    path.resolve(TOOL_OUTPUT_DIR),
+    TOOL_OUTPUT_REAL_DIR,
+    path.resolve(LEGACY_TOOL_OUTPUT_DIR),
+    LEGACY_TOOL_OUTPUT_REAL_DIR,
+  ];
 
-  return (
-    normalized.startsWith(dir + path.sep) ||
-    normalized.startsWith(TOOL_OUTPUT_REAL_DIR + path.sep)
+  return dirs.some(
+    dir => normalized === dir || normalized.startsWith(dir + path.sep),
   );
 }
 
 /** Whether `p` is a file `spillLargeOutput` saved, which read_file may read though it's outside the workspace. */
-export async function isToolOutput(p: string): Promise<boolean> {
+export async function isToolOutput(
+  p: string,
+  files?: ReadonlySet<string>,
+): Promise<boolean> {
   if (!path.isAbsolute(p)) return false;
 
   try {
-    const [file, dir] = await Promise.all([
-      realpath(p),
-      realpath(TOOL_OUTPUT_DIR),
+    const file = await realpath(p);
+    if (files)
+      return (
+        files.has(p) &&
+        file === path.join(TOOL_OUTPUT_REAL_DIR, path.basename(p))
+      );
+    const dirs = await Promise.all([
+      realpath(TOOL_OUTPUT_DIR).catch(() => null),
+      realpath(LEGACY_TOOL_OUTPUT_DIR).catch(() => null),
     ]);
 
-    return file.startsWith(dir + path.sep);
+    return dirs.some(dir => dir !== null && file.startsWith(dir + path.sep));
   } catch {
     return false;
   }

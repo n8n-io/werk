@@ -4,7 +4,7 @@
  * (a file's path, or a `loop://` address naming a thread, bot, app or project by id) and the transcript draws as a chip
  * again.
  */
-import {LOOP_SCHEME_PREFIX} from '@n8n-loop/protocol/constants';
+import {WERK_SCHEME_PREFIX} from '@n8n-werk/protocol/constants';
 
 export type MentionKind =
   | 'file'
@@ -26,11 +26,11 @@ export interface Mention {
 const LOOP_KINDS = ['thread', 'bot', 'app', 'project'] as const;
 type LoopKind = (typeof LOOP_KINDS)[number];
 
-const LOOP_RE = /^loop:\/\/(thread|bot|app|project)\/(.+)$/;
+const LOOP_RE = /^(?:werk|loop):\/\/(thread|bot|app|project)\/(.+)$/;
 
-/** The `loop://` address of a thread, bot, app (by name) or project. */
+/** The `werk://` address of a thread, bot, app (by name) or project. */
 export const loopTarget = (kind: LoopKind, id: string) =>
-  `${LOOP_SCHEME_PREFIX}${kind}/${encodeURIComponent(id)}`;
+  `${WERK_SCHEME_PREFIX}${kind}/${encodeURIComponent(id)}`;
 
 /** The id a `loop://` target names, or undefined for a file's path. */
 export function targetId(target: string): string | undefined {
@@ -65,7 +65,7 @@ export const mentionText = (m: Mention) =>
  * user wrote to a web page stays a link.
  */
 export const MENTION_RE =
-  /\[@([^\]\n]{1,200})\]\(((?:loop:\/\/(?:thread|bot|app|project)\/[^\s()]+)|(?![a-z][a-z0-9+.-]*:)[^\s()]{1,1000})\)/g;
+  /\[@([^\]\n]{1,200})\]\(((?:(?:werk|loop):\/\/(?:thread|bot|app|project)\/[^\s()]+)|(?![a-z][a-z0-9+.-]*:)[^\s()]{1,1000})\)/g;
 
 /** The mention a match of MENTION_RE stands for. */
 export function mentionOf(match: RegExpMatchArray): Mention {

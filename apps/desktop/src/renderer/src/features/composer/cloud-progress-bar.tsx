@@ -1,4 +1,4 @@
-import type {CloudProgressStage} from '@n8n-loop/protocol/host-api/types';
+import type {CloudProgressStage} from '@n8n-werk/protocol/host-api/types';
 import {CheckIcon, CloudIcon, LoaderIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 

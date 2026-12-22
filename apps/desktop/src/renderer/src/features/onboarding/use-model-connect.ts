@@ -1,0 +1,712 @@
+import type {SubscriptionProvider} from '@n8n-werk/protocol';
+import type {HostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
+import type {
+  AppSettings,
+  CatalogModelSummary,
+  ProviderSummary,
+} from '@n8n-werk/protocol/host-api/types';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+
+import {host, local} from '@/lib/host';
+import {ipcError} from '@/lib/ipc-error';
+import {capitalize} from '@/lib/model-format';
+
+import {
+  BIFROST,
+  type ClaudeSessionInfo,
+  LOCAL,
+  type ProviderId,
+  type ProviderRow,
+} from './connect-step';
+import {defaultModel, MAJOR_PROVIDERS, providerForKey} from './default-model';
+
+/** The providers shown in the segmented picker; the rest sit behind "All providers". */
+const PINNED: readonly {
+  id: ProviderId;
+  name: string;
+  hint: string;
+  keyUrl?: string;
+}[] = [
+  {
+    id: 'anthropic',
+    name: 'Anthropic',
+    hint: 'Claude Opus, Sonnet, Haiku',
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    hint: 'GPT-6 family',
+    keyUrl: 'https://platform.openai.com/api-keys',
+  },
+  {
+    id: 'google',
+    name: 'Google',
+    hint: 'Gemini 4 & Flash',
+    keyUrl: 'https://aistudio.google.com/apikey',
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    hint: 'Hundreds of models, one key',
+    keyUrl: 'https://openrouter.ai/keys',
+  },
+  {
+    id: BIFROST,
+    name: 'Bifrost',
+    hint: 'AI gateway with virtual keys',
+  },
+];
+
+const CUSTOM_ROW: ProviderRow = {
+  id: LOCAL,
+  name: 'Custom',
+  detail: 'Ollama, LM Studio, vLLM…',
+};
+
+/** The window a custom local model gets until the user sets it in Settings. */
+const LOCAL_CONTEXT = 32_768;
+
+const isMajor = (id: ProviderId) =>
+  (MAJOR_PROVIDERS as readonly string[]).includes(id);
+
+const providerRow = (p: ProviderSummary): ProviderRow => ({
+  id: p.id,
+  name: p.name,
+  detail: `${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`,
+});
+
+/** What a successful connect leads to: done (a default model is set), or a model still to pick. */
+export type ConnectOutcome = 'done' | 'pick-model';
+
+/**
+ * Connecting an AI provider: the provider picker, subscription sign-in or key check, and setting a default model.
+ * Shared by onboarding and the in-app "Connect an AI model" screen, so both behave the same.
+ */
+export function useModelConnect({
+  settings,
+  onSettings,
+}: {
+  settings: AppSettings;
+  onSettings: (s: AppSettings) => void;
+}) {
+  const [provider, setProvider] = useState<ProviderId>('anthropic');
+  const [authMode, setAuthMode] = useState<'subscription' | 'api-key'>(
+    'subscription',
+  );
+
+  const [apiKey, setApiKey] = useState('');
+  const [localBaseURL, setLocalBaseURL] = useState('');
+  const [bifrostBaseURL, setBifrostBaseURL] = useState('');
+  const baseURL = provider === BIFROST ? bifrostBaseURL : localBaseURL;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** The code and raw detail the host sent with `error`, e.g. which Claude Code problem it is. */
+  const [errorInfo, setErrorInfo] = useState<HostErrorInfo | undefined>();
+  const [credentialId, setCredentialId] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
+  const [modelId, setModelId] = useState('');
+  const [connectedModel, setConnectedModel] = useState<string | null>(null);
+  const [connectedAccount, setConnectedAccount] =
+    useState<ClaudeSessionInfo | null>(null);
+
+  const [detectedClaudeSession, setDetectedClaudeSession] =
+    useState<ClaudeSessionInfo | null>(null);
+
+  const [catalogProviders, setCatalogProviders] = useState<ProviderSummary[]>(
+    [],
+  );
+
+  const [showOthers, setShowOthers] = useState(false);
+  /** The provider picked from the full list, kept alongside the pinned ones. */
+  const [extra, setExtra] = useState<ProviderId | null>(null);
+
+  // Track mount lifetime and active connection attempt so polling/timers cancel cleanly on unmount or reset.
+  const mountedRef = useRef(true);
+  const attemptRef = useRef(0);
+  const activeSignInRef = useRef<SubscriptionProvider | null>(null);
+  const signInCanceledRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+      attemptRef.current += 1;
+      const active = activeSignInRef.current;
+
+      if (active) {
+        signInCanceledRef.current = true;
+        activeSignInRef.current = null;
+        void local()?.cancelSubscriptionSignIn(active);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    void host
+      .getProviders()
+      .then(list => {
+        if (active) setCatalogProviders(list);
+      })
+      .catch(() => {});
+
+    const desktopApi = local();
+
+    if (desktopApi) {
+      void desktopApi
+        .subscriptionCliStatus('anthropic')
+        .then(status => {
+          if (!active) return;
+          setDetectedClaudeSession(
+            status
+              ? {
+                  email: status.email,
+                  plan: status.plan ? capitalize(status.plan) : undefined,
+                }
+              : null,
+          );
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const needsModel = !isMajor(provider);
+
+  const pinned = useMemo(
+    () =>
+      PINNED.filter(
+        p => p.id !== 'openrouter' || catalogProviders.some(c => c.id === p.id),
+      ),
+    [catalogProviders],
+  );
+
+  const providerInfo = useMemo(() => {
+    const pinnedInfo = PINNED.find(p => p.id === provider);
+
+    return {
+      name:
+        provider === LOCAL
+          ? 'Custom'
+          : (pinnedInfo?.name ??
+            catalogProviders.find(p => p.id === provider)?.name ??
+            provider),
+      keyUrl: pinnedInfo?.keyUrl,
+    };
+  }, [provider, catalogProviders]);
+
+  const pinnedRows = useMemo<ProviderRow[]>(
+    () => pinned.map(p => ({id: p.id, name: p.name, detail: p.hint})),
+    [pinned],
+  );
+
+  const shownTabs = useMemo<ProviderRow[]>(() => {
+    const extraSummary =
+      extra && extra !== LOCAL
+        ? catalogProviders.find(p => p.id === extra)
+        : undefined;
+
+    const extraRow =
+      extra === LOCAL
+        ? CUSTOM_ROW
+        : extraSummary
+          ? providerRow(extraSummary)
+          : null;
+
+    if (!extraRow) return pinnedRows;
+
+    // Keep the segmented control to the same slot count so provider names don't truncate.
+    return [
+      ...pinnedRows.slice(0, Math.max(pinnedRows.length - 1, 0)),
+      extraRow,
+    ];
+  }, [pinnedRows, extra, catalogProviders]);
+
+  const allProviders = useMemo<ProviderRow[]>(() => {
+    const others = catalogProviders.filter(
+      p => !PINNED.some(x => x.id === p.id),
+    );
+
+    return [...pinnedRows, ...others.map(providerRow), CUSTOM_ROW];
+  }, [pinnedRows, catalogProviders]);
+
+  /** Changing the provider, URL or key after connecting drops the saved credential so Connect starts over. */
+  const resetConnection = useCallback(() => {
+    attemptRef.current += 1;
+    setError(null);
+    setErrorInfo(undefined);
+    setConnectedModel(null);
+    setConnectedAccount(null);
+    if (!credentialId) return;
+    const stale = credentialId;
+    setCredentialId(null);
+    setCatalog([]);
+    setModelId('');
+    void host
+      .settings({
+        type: 'settings.removeCredential',
+        credentialId: stale,
+        keepModels: true,
+      })
+      .then(s => {
+        if (mountedRef.current) onSettings(s);
+      })
+      .catch(() => {});
+  }, [credentialId, onSettings]);
+
+  const pickProvider = useCallback(
+    (id: ProviderId, clearKey = true) => {
+      if (id === provider) return;
+      resetConnection();
+      setProvider(id);
+      if (clearKey) setApiKey('');
+      if (!PINNED.some(p => p.id === id)) setExtra(id);
+      else if (id === 'openrouter' || id === BIFROST) setExtra(null);
+    },
+    [provider, resetConnection],
+  );
+
+  const handleKeyChange = useCallback(
+    (v: string) => {
+      resetConnection();
+      setApiKey(v);
+      const detected = providerForKey(v);
+
+      if (
+        detected &&
+        detected !== provider &&
+        (detected !== 'openrouter' ||
+          catalogProviders.some(c => c.id === 'openrouter'))
+      ) {
+        pickProvider(detected, false);
+        setAuthMode('api-key');
+      }
+    },
+    [resetConnection, provider, catalogProviders, pickProvider],
+  );
+
+  const handleAuthModeChange = useCallback(
+    (next: 'subscription' | 'api-key') => {
+      if (next === authMode) return;
+      resetConnection();
+      setAuthMode(next);
+    },
+    [authMode, resetConnection],
+  );
+
+  const cancelSignIn = useCallback(() => {
+    const active = activeSignInRef.current;
+    if (!active) return;
+    signInCanceledRef.current = true;
+    activeSignInRef.current = null;
+    void local()?.cancelSubscriptionSignIn(active);
+  }, []);
+
+  const handleBaseURLChange = useCallback(
+    (v: string) => {
+      resetConnection();
+      if (provider === BIFROST) setBifrostBaseURL(v);
+      else setLocalBaseURL(v);
+    },
+    [resetConnection, provider],
+  );
+
+  const run = useCallback(async (work: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    setErrorInfo(undefined);
+
+    try {
+      await work();
+    } catch (err) {
+      if (mountedRef.current) {
+        const failed = ipcError(err);
+        setError(failed.message);
+        setErrorInfo(failed.info);
+      }
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }, []);
+
+  /** Adds a model on the new credential and makes it the default. */
+  const enableModel = useCallback(
+    async (
+      input: Parameters<typeof host.addModels>[0][number],
+      credential: string,
+    ) => {
+      let s = await host.addModels([input]);
+      const added = s.models.find(
+        m => m.credentialId === credential && m.modelId === input.modelId,
+      );
+
+      if (added) s = await host.updateSettings({defaultModelId: added.id});
+      if (mountedRef.current) onSettings(s);
+
+      return added?.name ?? input.modelId;
+    },
+    [onSettings],
+  );
+
+  /**
+   * Waits for the host's credential verification call to settle, respecting unmount and reset cancellation.
+   */
+  const waitForCheck = useCallback(
+    async (id: string, attempt: number) => {
+      const deadline = Date.now() + 40_000;
+
+      for (;;) {
+        if (!mountedRef.current || attemptRef.current !== attempt) {
+          return undefined;
+        }
+
+        const s = await host.getSettings();
+
+        if (!mountedRef.current || attemptRef.current !== attempt) {
+          return undefined;
+        }
+
+        const credential = s.credentials.find(c => c.id === id);
+
+        if (credential?.status !== 'checking' || Date.now() > deadline) {
+          onSettings(s);
+
+          return credential;
+        }
+
+        await new Promise(r => setTimeout(r, 300));
+      }
+    },
+    [onSettings],
+  );
+
+  const isSubscriptionProvider =
+    Boolean(local()) && (provider === 'anthropic' || provider === 'openai');
+
+  const useSubscription = isSubscriptionProvider && authMode === 'subscription';
+
+  /** Connects the picked provider; resolves to what comes next, or undefined when it failed or was superseded. */
+  const connect = useCallback(async (): Promise<ConnectOutcome | undefined> => {
+    let outcome: ConnectOutcome | undefined;
+
+    await run(async () => {
+      const attempt = ++attemptRef.current;
+      const before = new Set(settings.credentials.map(c => c.id));
+
+      if (
+        useSubscription &&
+        (provider === 'anthropic' || provider === 'openai')
+      ) {
+        const desktopApi = local();
+
+        if (!desktopApi) {
+          throw new Error(
+            'Subscription sign-in is only available in the desktop app.',
+          );
+        }
+
+        signInCanceledRef.current = false;
+        activeSignInRef.current = provider;
+        let s: AppSettings;
+
+        try {
+          s = await desktopApi.signInSubscription(provider);
+        } catch (err) {
+          if (signInCanceledRef.current) return;
+          throw err;
+        } finally {
+          if (activeSignInRef.current === provider) {
+            activeSignInRef.current = null;
+          }
+        }
+
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+        onSettings(s);
+
+        const expectedAuthKind =
+          provider === 'anthropic'
+            ? 'claude-subscription'
+            : 'chatgpt-subscription';
+
+        const credential =
+          s.credentials.find(c => !before.has(c.id)) ??
+          s.credentials.find(c => c.authKind === expectedAuthKind);
+
+        if (!credential) {
+          throw new Error(
+            "The subscription connected, but n8n Werk couldn't find it again. Check Settings → Models.",
+          );
+        }
+
+        setCredentialId(credential.id);
+
+        let models: CatalogModelSummary[] = [];
+
+        if (provider === 'anthropic') {
+          models = await host
+            .discoverCredentialModels(credential.id)
+            .catch(() => []);
+        }
+
+        if (models.length === 0) {
+          models =
+            (await host.getCatalog()).find(p => p.id === provider)?.models ??
+            [];
+        }
+
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+        const pick = defaultModel(provider, models);
+
+        if (!pick) {
+          throw new Error(
+            `No ${providerInfo.name} models are available yet. Add one in Settings → Models.`,
+          );
+        }
+
+        const name = await enableModel(
+          {
+            kind: 'catalog',
+            providerId: provider,
+            modelId: pick.id,
+            credentialId: credential.id,
+          },
+          credential.id,
+        );
+
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+        setConnectedModel(name);
+
+        if (provider === 'anthropic') {
+          setConnectedAccount({
+            email: credential.accountEmail ?? detectedClaudeSession?.email,
+            plan: credential.accountPlan
+              ? capitalize(credential.accountPlan)
+              : detectedClaudeSession?.plan,
+          });
+
+          // Stay on the confirmation summary so the user sees what connected and clicks Continue.
+          return;
+        }
+
+        await new Promise(r => setTimeout(r, 650));
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+        outcome = 'done';
+
+        return;
+      }
+
+      let credentialInput: Parameters<typeof host.addCredential>[0];
+
+      if (provider === LOCAL) {
+        credentialInput = {
+          name: 'Custom',
+          providerId: 'custom',
+          adapter: 'openai-compatible',
+          baseURL: baseURL.trim(),
+          // Local servers rarely check the key, but a credential needs one.
+          apiKey: apiKey.trim() || 'local',
+        };
+      } else if (provider === BIFROST) {
+        credentialInput = {
+          name: 'Bifrost',
+          providerId: BIFROST,
+          baseURL: baseURL.trim(),
+          apiKey: apiKey.trim(),
+        };
+      } else {
+        credentialInput = {
+          name: providerInfo.name,
+          providerId: provider,
+          apiKey: apiKey.trim(),
+        };
+      }
+
+      const s = await host.addCredential(credentialInput);
+
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+      onSettings(s);
+
+      const added = s.credentials.find(c => !before.has(c.id));
+      const credential = added && (await waitForCheck(added.id, attempt));
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+      if (!credential) {
+        throw new Error(
+          "The key was saved, but n8n Werk couldn't find it again. Check Settings → Models.",
+        );
+      }
+
+      // A key that doesn't work isn't kept: trying again starts clean, and skipping leaves nothing broken behind.
+      if (credential.status === 'error' || credential.status === 'checking') {
+        onSettings(
+          await host.settings({
+            type: 'settings.removeCredential',
+            credentialId: credential.id,
+            keepModels: true,
+          }),
+        );
+
+        throw new Error(
+          credential.status === 'checking'
+            ? 'The connection test timed out. Try again.'
+            : (credential.statusMessage ?? 'The connection test failed.'),
+        );
+      }
+
+      setCredentialId(credential.id);
+
+      if (provider === LOCAL) {
+        outcome = 'pick-model';
+
+        return;
+      }
+
+      const models =
+        provider === BIFROST
+          ? await host.discoverCredentialModels(credential.id)
+          : ((await host.getCatalog()).find(p => p.id === provider)?.models ??
+            []);
+
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+      if (provider === BIFROST && models.length === 0) {
+        throw new Error(
+          "No models were returned by this Bifrost gateway. Check the virtual key's permissions.",
+        );
+      }
+
+      const pick = defaultModel(provider, models);
+
+      if (needsModel) {
+        setCatalog(models);
+        setModelId(pick?.id ?? '');
+        outcome = 'pick-model';
+
+        return;
+      }
+
+      if (!pick) {
+        throw new Error(
+          `No ${providerInfo.name} models are available yet. Add one in Settings → Models.`,
+        );
+      }
+
+      const name = await enableModel(
+        {
+          kind: 'catalog',
+          providerId: provider,
+          modelId: pick.id,
+          credentialId: credential.id,
+        },
+        credential.id,
+      );
+
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+      setConnectedModel(name);
+
+      // Let "Using <model>" show for a beat, then move on by itself.
+      await new Promise(r => setTimeout(r, 650));
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+      outcome = 'done';
+    });
+
+    return outcome;
+  }, [
+    run,
+    settings.credentials,
+    useSubscription,
+    provider,
+    baseURL,
+    apiKey,
+    providerInfo.name,
+    onSettings,
+    waitForCheck,
+    needsModel,
+    enableModel,
+    detectedClaudeSession,
+  ]);
+
+  /** Enables the model picked on the model step and makes it the default. */
+  const chooseModel = useCallback(async (): Promise<boolean> => {
+    let ok = false;
+
+    await run(async () => {
+      if (!credentialId || !modelId.trim()) return;
+      await enableModel(
+        provider === LOCAL
+          ? {
+              kind: 'custom',
+              name: modelId.trim(),
+              modelId: modelId.trim(),
+              credentialId,
+              contextWindow: LOCAL_CONTEXT,
+              reasoning: [],
+            }
+          : {kind: 'catalog', providerId: provider, modelId, credentialId},
+        credentialId,
+      );
+
+      ok = true;
+    });
+
+    return ok;
+  }, [run, credentialId, modelId, enableModel, provider]);
+
+  const connected =
+    connectedModel !== null || (credentialId !== null && needsModel);
+
+  const locked = busy || connectedModel !== null;
+
+  /** Drops any connection still in flight, e.g. when leaving the screen. */
+  const abandon = useCallback(() => {
+    attemptRef.current += 1;
+  }, []);
+
+  return {
+    abandon,
+    provider,
+    providerInfo,
+    authMode,
+    effectiveAuthMode: (useSubscription ? 'subscription' : 'api-key') as
+      | 'subscription'
+      | 'api-key',
+    handleAuthModeChange,
+    cancelSignIn,
+    apiKey,
+    baseURL,
+    shownTabs,
+    allProviders,
+    showOthers,
+    setShowOthers,
+    pickProvider,
+    handleKeyChange,
+    handleBaseURLChange,
+    catalog,
+    modelId,
+    setModelId,
+    credentialId,
+    connected,
+    connectedModel,
+    connectedAccount,
+    detectedClaudeSession,
+    needsModel,
+    busy,
+    locked,
+    error,
+    errorInfo,
+    run,
+    connect,
+    chooseModel,
+  };
+}

@@ -1,7 +1,7 @@
 import type {
   ReviewAsk,
   ReviewAskReply,
-} from '@n8n-loop/protocol/host-api/review';
+} from '@n8n-werk/protocol/host-api/review';
 import {SparklesIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 

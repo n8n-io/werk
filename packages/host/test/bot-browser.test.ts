@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {tmpdir} from 'node:os';
 import {test} from 'node:test';
 
-import type {Tool, ToolNamespace} from '@n8n-loop/core';
-import type {ApprovalPolicy} from '@n8n-loop/protocol';
-import type {BotAccess} from '@n8n-loop/protocol/host-api/bots';
+import type {Tool, ToolNamespace} from '@n8n-werk/core';
+import type {ApprovalPolicy} from '@n8n-werk/protocol';
+import type {BotAccess} from '@n8n-werk/protocol/host-api/bots';
 
 import {botGate} from '../src/bots/bot-gate.ts';
 import type {StoredBot} from '../src/bots/bots.ts';

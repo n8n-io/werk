@@ -1,4 +1,4 @@
 {
-  "extends": "@n8n-loop/config/tsconfig.node.json",
+  "extends": "@n8n-werk/config/tsconfig.node.json",
   "include": ["src", "test", "scripts/*.ts"]
 }

@@ -22,13 +22,13 @@ import {
   type SecretCipher,
   serveHostSocket,
   tryLockDataDir,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 import {
   localSandboxes,
   memoryStorage,
   nodeShell,
   sharpImages,
-} from '@n8n-loop/host/node';
+} from '@n8n-werk/host/node';
 
 import type {CliOptions} from '../args.ts';
 import {resolveDataDir, signedInAccount} from './data-dir.ts';
@@ -50,6 +50,7 @@ export interface ConnectOptions {
   local?: boolean;
   /** Private in-memory host with a temporary folder for blobs. */
   ephemeral?: boolean;
+  reviewProfile?: boolean;
   mcpConfig?: string;
   skills?: CliOptions['skills'];
   mcpWrites?: boolean;
@@ -70,11 +71,17 @@ const SKILLS_BESIDE = new URL('skills', import.meta.url);
 const APP_SKILLS_DIR = fileURLToPath(
   existsSync(SKILLS_BESIDE)
     ? SKILLS_BESIDE
-    : new URL('../skills', import.meta.resolve('@n8n-loop/host')),
+    : new URL('../skills', import.meta.resolve('@n8n-werk/host')),
 );
 
 /** The canvas kit's files, copied beside the built `loop` (scripts/build.mjs); absent from source, which reads them from the packages. */
 const KIT_DIR = fileURLToPath(new URL('kit', import.meta.url));
+
+/** The folder watcher's thread, built beside the built `loop` (scripts/build.mjs); absent from source, where the host starts its own file. */
+const WATCH_THREAD_BESIDE = new URL('dir-watch-thread.mjs', import.meta.url);
+const WATCH_THREAD = existsSync(WATCH_THREAD_BESIDE)
+  ? fileURLToPath(WATCH_THREAD_BESIDE)
+  : undefined;
 
 /** Data folders this process booted a host on: a second connect attaches to it rather than taking the lock again. */
 const booted = new Set<string>();
@@ -88,6 +95,7 @@ export async function connectHost({
   dataDir: flag,
   local = false,
   ephemeral = false,
+  reviewProfile,
   mcpConfig,
   skills,
   mcpWrites = false,
@@ -100,7 +108,7 @@ export async function connectHost({
   notify,
 }: ConnectOptions = {}): Promise<HostConnection> {
   if (ephemeral) {
-    const scratch = await mkdtemp(join(tmpdir(), 'loop-task-'));
+    const scratch = await mkdtemp(join(tmpdir(), 'werk-task-'));
     let run: RunMcp | undefined;
 
     const cleanup = async () => {
@@ -112,7 +120,8 @@ export async function connectHost({
     const secrets: NodeJS.ProcessEnv = {};
 
     for (const key of Object.keys(env)) {
-      if (!key.startsWith('LOOP_MCP_')) continue;
+      if (!key.startsWith('WERK_MCP_') && !key.startsWith('LOOP_MCP_'))
+        continue;
       secrets[key] = env[key];
       delete env[key];
     }
@@ -130,6 +139,8 @@ export async function connectHost({
       const connection = await boot(scratch, undefined, {
         mcp: run ?? 'disabled',
         appTools: false,
+        ephemeral: true,
+        reviewProfile,
         ...(skills && {globalSkills: false}),
         extraSkills: runSkills,
         local: true,
@@ -173,7 +184,7 @@ export async function connectHost({
 
       if (Date.now() >= until)
         throw new Error(
-          `n8n Loop (process ${lock.heldBy}) is using ${dataDir} but doesn't answer on host.sock. Update the app, or quit it and run loop again.`,
+          `n8n Werk (process ${lock.heldBy}) is using ${dataDir} but doesn't answer on host.sock. Update the app, or quit it and run werk again.`,
         );
     }
 
@@ -183,8 +194,9 @@ export async function connectHost({
 
 /** `plainCipher` as the app on a laptop; with `LOOP_SECRET_KEY`, new secrets keyed and the app's still read. */
 function cipherFrom(env: NodeJS.ProcessEnv): SecretCipher {
-  if (!env.LOOP_SECRET_KEY) return plainCipher;
-  const keyed = new KeyCipher(env.LOOP_SECRET_KEY);
+  const secretKey = env.WERK_SECRET_KEY || env.LOOP_SECRET_KEY;
+  if (!secretKey) return plainCipher;
+  const keyed = new KeyCipher(secretKey);
 
   return {
     encrypt: value => keyed.encrypt(value),
@@ -218,7 +230,7 @@ export function cliEdge(
         ...account,
         onUnauthorized: () =>
           process.stderr.write(
-            'loop: the account server refused the saved session. Sign in again.\n',
+            'werk: the account server refused the saved session. Sign in again.\n',
           ),
       },
     }),
@@ -232,6 +244,7 @@ export function cliEdge(
       sandboxes: localSandboxes('auto'),
       desktop,
       appSkillsDir: APP_SKILLS_DIR,
+      ...(WATCH_THREAD && {watchThread: WATCH_THREAD}),
     },
     startMcpAfterMs: 1_000,
     ...(loadCatalog !== undefined && {loadCatalog}),
@@ -249,9 +262,14 @@ async function boot(
     notify,
     mcp,
     appTools,
+    ephemeral,
+    reviewProfile,
     globalSkills,
     extraSkills,
-  }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
+  }: Pick<
+    ConnectOptions,
+    'loadCatalog' | 'notify' | 'ephemeral' | 'reviewProfile'
+  > & {
     mcp?: HostEdge['env']['mcp'];
     appTools?: HostEdge['env']['appTools'];
     globalSkills?: HostEdge['env']['globalSkills'];
@@ -270,7 +288,7 @@ async function boot(
   if (process.platform === 'linux' && !toldNoIsolation) {
     toldNoIsolation = true;
     process.stderr.write(
-      'loop: on Linux, commands run without OS isolation.\n',
+      'werk: on Linux, commands run without OS isolation.\n',
     );
   }
 
@@ -291,6 +309,8 @@ async function boot(
       edge.storage = memoryStorage();
       edge.env.mcp = mcp;
       edge.env.appTools = appTools;
+      edge.env.ephemeral = ephemeral;
+      edge.env.reviewProfile = reviewProfile;
       edge.env.globalSkills = globalSkills;
       edge.env.extraSkills = extraSkills;
       edge.startMcpAfterMs = undefined;

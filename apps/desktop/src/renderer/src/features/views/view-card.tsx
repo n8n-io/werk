@@ -4,7 +4,7 @@ import {
   type ViewElement,
   type ViewSpec,
   checkView,
-} from '@n8n-loop/protocol/host-api/views';
+} from '@n8n-werk/protocol/host-api/views';
 import {Fragment, useMemo, useRef, useState} from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';
@@ -104,7 +104,19 @@ function fill(text: string, values: Map<string, string | string[]>): string {
  * Buttons send their reply as the user's next message (queued behind a running turn), or open a link: a web page, or a
  * thread by its `loop://thread/<id>`, even one hidden from the sidebar.
  */
-export function ViewCard({callId, input}: {callId: string; input: unknown}) {
+export function ViewCard({
+  callId,
+  input,
+  onRpc,
+}: {
+  callId: string;
+  input: unknown;
+  onRpc?: (
+    method: string,
+    payload: unknown,
+    values: Record<string, string | string[]>,
+  ) => void | Promise<void>;
+}) {
   const {fix, onDraft} = useArtifacts();
   const given = input as Partial<ShowViewInput> | undefined;
   const checked = useMemo(() => checkView(given?.spec), [given?.spec]);
@@ -135,8 +147,15 @@ export function ViewCard({callId, input}: {callId: string; input: unknown}) {
         else if (/^https?:\/\//.test(url))
           window.open(url, '_blank', 'noreferrer');
       },
+      rpc: (params: Record<string, unknown>) => {
+        const method = String(params.method ?? '').trim();
+        if (!method || !onRpc) return;
+        const formValues: Record<string, string | string[]> = {};
+        for (const [k, v] of store.current) formValues[k] = v;
+        void onRpc(method, params.payload, formValues);
+      },
     }),
-    [fix, onDraft, callId],
+    [fix, onDraft, callId, onRpc],
   );
 
   const rootTabs =

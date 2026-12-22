@@ -1,4 +1,4 @@
-import type {GitJob, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {GitJob, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowDownToLineIcon,
   ArrowUpIcon,
@@ -138,22 +138,6 @@ export function GitQueueBar({
           <span className="font-medium">{first.place}</span>
           <span className="text-muted-ink"> · {waitingFor}</span>
         </span>
-        {meBusy && !running && (
-          <TabIconAction
-            label={
-              others === 0
-                ? 'Stop this turn and run now'
-                : `Stop ${busy.length} threads and run now`
-            }
-            className={cn('text-ink', TAB_ICON_ACTION_DANGER)}
-            onClick={() => onAction(first.id, 'run')}
-          >
-            <ArrowUpIcon size={13} />
-            {busy.length > 1 && (
-              <span className="tabular-nums">{busy.length}</span>
-            )}
-          </TabIconAction>
-        )}
         {waiting.length > 0 && (
           <TabIconAction
             label={
@@ -161,10 +145,32 @@ export function GitQueueBar({
                 ? `Cancel all ${waiting.length} queued git operations`
                 : 'Cancel queued git operation'
             }
-            className={TAB_ICON_ACTION_LAST}
+            className={!(meBusy && !running) ? TAB_ICON_ACTION_LAST : undefined}
             onClick={() => waiting.forEach(j => onAction(j.id, 'remove'))}
           >
             <XIcon size={13} />
+          </TabIconAction>
+        )}
+        {meBusy && !running && (
+          <TabIconAction
+            label={
+              others === 0
+                ? 'Stop this turn and run now'
+                : `Stop ${busy.length} threads and run now`
+            }
+            className={cn(
+              'text-ink',
+              TAB_ICON_ACTION_DANGER,
+              TAB_ICON_ACTION_LAST,
+            )}
+            onClick={() => onAction(first.id, 'run')}
+          >
+            <ArrowUpIcon size={13} />
+            {busy.length > 1 && (
+              <span className="font-mono text-[11px] tabular-nums">
+                {busy.length}
+              </span>
+            )}
           </TabIconAction>
         )}
       </div>

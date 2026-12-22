@@ -9,9 +9,9 @@ import {
   ScratchpadReadQuery,
   ScratchpadUpsertEntryInput,
   ScratchpadUpsertPadInput,
-} from '@n8n-loop/protocol';
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+} from '@n8n-werk/protocol';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 
 import {packHistory} from '../stores/thread-packing';
 import {
@@ -26,6 +26,7 @@ import {type JournalEntry, recoverThread} from '../threads/thread-recovery';
 import type {Batch} from './backend';
 import type {BlobStore} from './blob-store';
 import {
+  computeMessageOccurredAt,
   computeMessageTurnNumbers,
   extractMessageSearchText,
   type ThreadSearchHit,
@@ -37,6 +38,19 @@ import {
   type ScratchpadStorage,
 } from './scratchpad-storage';
 import type {Storage} from './storage';
+
+/**
+ * Storage RPC read ops whose return values are pure JSON (sourced from JSONB/JSON) and never contain `Uint8Array`.
+ * Skipping `encodeWire`/`decodeWire` avoids deep-cloning megabytes of event objects on both server and client.
+ */
+export const JSON_ONLY_STORAGE_RPC_OPS = new Set<string>([
+  'threadLog.readEventTail',
+  'threadLog.readEventsBefore',
+  'threadLog.readEvents',
+  'threadLog.readEventsWithMeta',
+  'threadLog.readHistory',
+  'threadLog.read',
+]);
 
 /** Minimum JSON request size before gzip-compressing outbound storage RPCs. */
 const GZIP_REQUEST_THRESHOLD = 16 * 1024;
@@ -254,6 +268,25 @@ export async function dispatchStorageRpc(
         ? storage.threadLog.journalIds()
         : null;
 
+    case 'threadLog.readEventTail': {
+      const id = String(args[0]);
+      const limit = Number(args[1]);
+      if (storage.threadLog.readEventTail)
+        return storage.threadLog.readEventTail(id, limit);
+
+      return null;
+    }
+
+    case 'threadLog.readEventsBefore': {
+      const id = String(args[0]);
+      const beforeSeq = Number(args[1]);
+      const limit = Number(args[2]);
+      if (storage.threadLog.readEventsBefore)
+        return storage.threadLog.readEventsBefore(id, beforeSeq, limit);
+
+      return null;
+    }
+
     case 'threadLog.readEventsWithMeta': {
       const id = String(args[0]);
       if (storage.threadLog.readEventsWithMeta)
@@ -459,7 +492,11 @@ export function createRemoteStorage(
   const compress = options.compress ?? true;
   const timeoutMs = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
 
-  const inflight = new Map<string, Promise<unknown>>();
+  const inflight = new Map<
+    string,
+    {promise: Promise<unknown>; shared: boolean}
+  >();
+
   const cache = new Map<string, {value: unknown; expiresAt: number}>();
   let cacheGen = 0;
 
@@ -650,7 +687,9 @@ export function createRemoteStorage(
       throw new Error(body.error || `Cloud storage RPC ${op} failed.`);
     }
 
-    return decodeWire(body.value) as T;
+    return (
+      JSON_ONLY_STORAGE_RPC_OPS.has(op) ? body.value : decodeWire(body.value)
+    ) as T;
   };
 
   const call = <T>(op: string, ...args: unknown[]): Promise<T> =>
@@ -669,7 +708,12 @@ export function createRemoteStorage(
     }
 
     const existing = inflight.get(key);
-    if (existing) return existing.then(v => cloneValue(v as T));
+
+    if (existing) {
+      existing.shared = true;
+
+      return existing.promise.then(v => cloneValue(v as T));
+    }
 
     const startGen = cacheGen;
     const promise = (async () => {
@@ -698,9 +742,13 @@ export function createRemoteStorage(
       inflight.delete(key);
     });
 
-    inflight.set(key, promise);
+    const entry = {promise, shared: false};
+    inflight.set(key, entry);
 
-    return promise.then(v => cloneValue(v));
+    // When unshared (common case), `val` is freshly parsed and `cacheSet` stores its own clone, so no extra
+    // `structuredClone` is needed. If another caller coalesced onto this request, clone for the first caller too so
+    // synchronous mutations by the first caller cannot leak into the second caller's clone microtask.
+    return promise.then(v => (entry.shared ? cloneValue(v) : v));
   };
 
   const blobs: BlobStore | undefined =
@@ -740,6 +788,7 @@ export function createRemoteStorage(
       const packed = packHistory(data.history);
       const searchTexts = data.history.map(extractMessageSearchText);
       const turnNums = computeMessageTurnNumbers(data.history);
+      const occurredAts = computeMessageOccurredAt(data.history);
       const compacted = compactEvents(data.events);
       const messageHashes = packed.map(hashJson);
       const eventHashes = compacted.map(hashJson);
@@ -755,6 +804,7 @@ export function createRemoteStorage(
           body,
           searchText: searchTexts[msgFrom + i] ?? '',
           turnNum: turnNums[msgFrom + i] ?? 1,
+          occurredAt: occurredAts[msgFrom + i] ?? null,
         })),
         evtFrom,
         events: compacted.slice(evtFrom),
@@ -974,6 +1024,22 @@ export function createRemoteStorage(
       },
       ids: () => readCall<string[]>('threadLog.ids', true),
       journalIds: () => readCall<string[]>('threadLog.journalIds', false),
+      readEventTail: (id, limit) =>
+        readCall<{
+          events: CoreEvent[];
+          total: number;
+          omittedFinishedTurns?: number;
+          hasJournal?: boolean;
+          version?: number;
+          size?: number;
+        }>('threadLog.readEventTail', false, id, limit),
+      readEventsBefore: (id, beforeSeq, limit) =>
+        readCall<{
+          events: CoreEvent[];
+          total: number;
+          hasMore: boolean;
+          omittedFinishedTurns?: number;
+        }>('threadLog.readEventsBefore', false, id, beforeSeq, limit),
       readEventsWithMeta: id =>
         readCall<{
           events: CoreEvent[];

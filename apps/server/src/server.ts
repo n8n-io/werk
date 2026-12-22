@@ -10,13 +10,14 @@ import {
   SharedPgPool,
   stagedDir,
   threadAttachmentsDir,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 import {
+  CLOUD_OAUTH_ORIGINS,
   DESKTOP_OAUTH_REDIRECT_URI,
   MCP_OAUTH_CALLBACK_PATH,
-} from '@n8n-loop/protocol/constants';
-import type {CloudProvider} from '@n8n-loop/sandbox';
-import type {TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/protocol/constants';
+import type {CloudProvider} from '@n8n-werk/sandbox';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import {accountGate} from './account-gate';
 import {AccountHosts} from './account-hosts';
@@ -85,8 +86,13 @@ export async function createCloudServer(
     ? createMcpOAuthProxy({
         clients: config.mcpOAuthClients,
         allowedRedirectUris: [
-          DESKTOP_OAUTH_REDIRECT_URI,
-          `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
+          ...new Set([
+            DESKTOP_OAUTH_REDIRECT_URI,
+            `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
+            ...CLOUD_OAUTH_ORIGINS.map(
+              origin => `${origin}${MCP_OAUTH_CALLBACK_PATH}`,
+            ),
+          ]),
         ],
       })
     : undefined;
@@ -120,6 +126,7 @@ export async function createCloudServer(
     mcpOAuth,
     mcpOAuthProxy,
     telemetry: options.telemetry,
+    publicUrl,
   });
 
   return {
@@ -157,8 +164,13 @@ async function accountsServer(
     ? createMcpOAuthProxy({
         clients: config.mcpOAuthClients,
         allowedRedirectUris: [
-          DESKTOP_OAUTH_REDIRECT_URI,
-          `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
+          ...new Set([
+            DESKTOP_OAUTH_REDIRECT_URI,
+            `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
+            ...CLOUD_OAUTH_ORIGINS.map(
+              origin => `${origin}${MCP_OAUTH_CALLBACK_PATH}`,
+            ),
+          ]),
         ],
       })
     : undefined;
@@ -196,6 +208,7 @@ async function accountsServer(
     mcpOAuth,
     mcpOAuthProxy,
     telemetry: options.telemetry,
+    publicUrl,
     healthCheck: async () => {
       await directorySql.query('select 1');
       const mem = process.memoryUsage();

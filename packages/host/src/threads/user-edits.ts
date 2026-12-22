@@ -1,4 +1,4 @@
-import type {ExtraTools} from '@n8n-loop/core';
+import type {ExtraTools} from '@n8n-werk/core';
 
 /** Past this many files the list stops growing; the oldest drop off. */
 const MAX_FILES = 50;
@@ -37,6 +37,7 @@ export class UserEdits {
         {
           slot: 'app',
           title: 'Files the user edited',
+          own: true,
           refreshContext: async () => {
             const files = this.list(threadId);
             if (!files.length) return '';

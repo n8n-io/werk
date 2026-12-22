@@ -1,20 +1,38 @@
-import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
-import {type ReactElement, useEffect, useState} from 'react';
+import type {ScriptStep, ToolFileEdit} from '@n8n-werk/protocol';
+import {
+  Code2Icon,
+  CornerDownRightIcon,
+  FileTextIcon,
+  FolderIcon,
+  PencilIcon,
+  SearchIcon,
+  TerminalIcon,
+} from 'lucide-react';
+import {
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {CodeBlock, CodePre} from '@/components/code-block';
 import {languageFor} from '@/components/code-languages';
 import {FileTree} from '@/components/file-tree';
-import {ChevronRightIcon, InfoIcon} from '@/components/icons';
+import {ChevronRightIcon} from '@/components/icons';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
-import {ChangeCard} from '@/features/changes/change-card';
+import {LineStat} from '@/features/changes/diff-meter';
+import {DiffViewer} from '@/features/changes/lazy-viewers';
 import {WithSplitMenu} from '@/features/panes';
+import {CommandTerminal} from '@/features/terminal';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import type {Item} from './transcript-reducer';
 
 type ScriptItem = Extract<Item, {kind: 'tool'}>;
+type EditEntry = Extract<ToolFileEdit, {kind: 'edit'}>;
 
 const FILE_TOOLS = new Set([
   'read_file',
@@ -22,6 +40,29 @@ const FILE_TOOLS = new Set([
   'multi_edit',
   'write_file',
 ]);
+
+const ALIGN_CONTENT = '[&_pre]:pl-[33px] [&_.font-mono>div]:pl-[33px]';
+const CAP = 16;
+
+function plural(n: number, one: string, many = one + 's'): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function splitPath(full: string): {name: string; dir: string} {
+  const i = full.lastIndexOf('/');
+
+  return i === -1
+    ? {name: full, dir: ''}
+    : {name: full.slice(i + 1), dir: full.slice(0, i)};
+}
+
+function timing(item: ScriptItem): string | null {
+  const m = item.summary?.match(/(\d+)ms\)$/);
+  if (!m) return null;
+  const ms = Number(m[1]);
+
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+}
 
 function parseOutput(text: string): unknown {
   try {
@@ -64,14 +105,8 @@ function formatRawView(data: unknown): {isJson: boolean; text: string} {
     : {isJson: false, text: data};
 }
 
-function print(value: unknown) {
+function print(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-}
-
-function count(n: number, unit: string) {
-  const suffix = unit === 'match' ? 'es' : 's';
-
-  return n + ' ' + unit + (n === 1 ? '' : suffix);
 }
 
 function lineCount(text: string): number {
@@ -80,79 +115,278 @@ function lineCount(text: string): number {
   return (text.match(/\n/g)?.length ?? 0) + (text.endsWith('\n') ? 0 : 1);
 }
 
-function stepStatus(step: ScriptStep) {
+function isNonZeroExit(step: ScriptStep): boolean {
+  return step.status === 'error' && step.exitCode !== undefined;
+}
+
+function stepMeta(step: ScriptStep): string {
   if (step.status === 'running') return 'Unfinished';
-  if (step.exitCode !== undefined) return 'Exit ' + step.exitCode;
+  if (step.status === 'denied') return 'Denied';
+
+  if (step.exitCode !== undefined) {
+    return step.exitCode === 0 ? 'Passed' : `Exit ${step.exitCode}`;
+  }
+
   if (step.status === 'error') return 'Failed';
 
   if (step.count !== undefined) {
-    const units: Record<string, string> = {search: 'match', read_file: 'line'};
+    if (step.tool === 'search') return plural(step.count, 'match', 'matches');
+    if (step.tool === 'read_file') return plural(step.count, 'line');
 
-    return count(step.count, units[step.tool] ?? 'file');
+    return plural(step.count, 'file');
   }
+
+  if (step.tool === 'edit_file' || step.tool === 'multi_edit') return 'Edited';
 
   return 'Done';
 }
 
-function stepStatusTone(step: ScriptStep, softExit: boolean): string {
-  if (step.status !== 'error') return 'text-muted-soft';
+function stepsSummary(steps: ScriptStep[]): string {
+  const c = {edit: 0, read: 0, search: 0, list: 0, cmd: 0, other: 0, denied: 0};
 
-  return softExit ? 'text-warning-ink' : 'text-danger';
-}
+  for (const s of steps) {
+    if (s.status === 'denied') {
+      c.denied++;
+      continue;
+    }
 
-function returnSummary(value: unknown): string {
-  if (typeof value === 'string') {
-    const json = parseJsonString(value);
-    if (json.ok) return returnSummary(json.value);
-    const lines = lineCount(value);
-
-    return lines > 1 ? count(lines, 'line') : value.slice(0, 60);
+    if (s.tool === 'read_file') c.read++;
+    else if (s.tool === 'list_files') c.list++;
+    else if (s.tool === 'search') c.search++;
+    else if (s.tool === 'run_command') c.cmd++;
+    else if (FILE_TOOLS.has(s.tool)) c.edit++;
+    else c.other++;
   }
 
-  if (Array.isArray(value)) return count(value.length, 'item');
-
-  if (value && typeof value === 'object') {
-    const keys = Object.keys(value as Record<string, unknown>);
-
-    return keys.length <= 3 ? keys.join(', ') : count(keys.length, 'field');
-  }
-
-  return String(value);
+  return [
+    c.edit && `${c.edit} edited`,
+    c.read && `${c.read} read`,
+    c.search && `${c.search} searched`,
+    c.list && `${c.list} listed`,
+    c.cmd && plural(c.cmd, 'command'),
+    c.other && plural(c.other, 'call'),
+    c.denied && `${c.denied} denied`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
-function fieldMeta(value: unknown): string | null {
-  if (typeof value === 'string') {
-    const json = parseJsonString(value);
-    if (json.ok) return fieldMeta(json.value) ?? 'JSON';
-    const lines = lineCount(value);
+function editStats(edits: EditEntry[]): {additions: number; deletions: number} {
+  const ls = (t: string) => (t === '' ? [] : t.split('\n'));
+  let additions = 0;
+  let deletions = 0;
 
-    return lines > 1 ? count(lines, 'line') : null;
+  for (const e of edits) {
+    const a = ls(e.oldString ?? '');
+    const b = ls(e.newString ?? '');
+    let s = 0;
+    while (s < a.length && s < b.length && a[s] === b[s]) s++;
+    let n = 0;
+
+    while (
+      n < a.length - s &&
+      n < b.length - s &&
+      a[a.length - 1 - n] === b[b.length - 1 - n]
+    ) {
+      n++;
+    }
+
+    deletions += a.length - s - n;
+    additions += b.length - s - n;
   }
 
-  if (Array.isArray(value)) return count(value.length, 'item');
-
-  if (value && typeof value === 'object') {
-    return count(Object.keys(value as Record<string, unknown>).length, 'key');
-  }
-
-  return null;
+  return {additions, deletions};
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+function StepIcon({
+  tool,
+  className,
+}: {
+  tool: string;
+  className?: string;
+}): ReactElement {
+  const p = {size: 13, className: cn('shrink-0', className)};
+  if (tool === 'read_file') return <FileTextIcon {...p} />;
+  if (tool === 'list_files') return <FolderIcon {...p} />;
+  if (tool === 'search') return <SearchIcon {...p} />;
+  if (tool === 'run_command') return <TerminalIcon {...p} />;
+  if (FILE_TOOLS.has(tool)) return <PencilIcon {...p} />;
+
+  return <Code2Icon {...p} />;
 }
 
-function isShortPrimitive(value: unknown): boolean {
-  if (value === null || value === undefined) return true;
-  if (typeof value === 'number' || typeof value === 'boolean') return true;
+function squareColor(index: number, green: number, red: number): string {
+  if (index < green) return 'bg-diff-insert-ink';
+  if (index < green + red) return 'bg-diff-delete-ink';
 
-  if (typeof value === 'string') {
+  return 'bg-surface-strong';
+}
+
+/** Five green/red squares for an edit step, with exact +N −M counts on hover. */
+function DiffSquares({
+  additions,
+  deletions,
+}: {
+  additions: number;
+  deletions: number;
+}): ReactElement {
+  const total = additions + deletions;
+  const green = total ? Math.round((additions / total) * 5) : 0;
+  const red = total
+    ? Math.min(5 - green, Math.round((deletions / total) * 5))
+    : 0;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            className="inline-flex shrink-0 items-center gap-px py-1"
+            aria-label={`+${additions} −${deletions}`}
+          />
+        }
+      >
+        {Array.from({length: 5}, (_, i) => (
+          <span
+            key={i}
+            className={cn('size-2 rounded-[2px]', squareColor(i, green, red))}
+          />
+        ))}
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        <LineStat
+          additions={additions}
+          deletions={deletions}
+          className="text-[11px]"
+        />
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Shows the first ~16 lines with a fade and a "Show all" link; clicking enables bounded scrolling. */
+function Capped({
+  lines,
+  unit = 'lines',
+  children,
+}: {
+  lines: number;
+  unit?: string;
+  children: ReactNode;
+}): ReactElement {
+  const [all, setAll] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const overflows = lines > CAP;
+  const capped = overflows && !all;
+  const scrollable = overflows && all;
+
+  const toggle = () => {
+    setAll(prev => {
+      if (prev && bodyRef.current) bodyRef.current.scrollTop = 0;
+
+      return !prev;
+    });
+  };
+
+  return (
+    <div className="border-b border-hairline bg-code-bg">
+      <div
+        ref={bodyRef}
+        className={cn(
+          'relative',
+          capped && 'max-h-[288px] overflow-hidden',
+          scrollable &&
+            'max-h-[420px] overflow-y-auto [&::-webkit-scrollbar-thumb]:bg-surface-strong [&::-webkit-scrollbar-thumb:hover]:bg-hairline-strong',
+        )}
+      >
+        {children}
+        {capped && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-linear-to-b from-transparent to-code-bg" />
+        )}
+      </div>
+      {overflows && (
+        <button
+          type="button"
+          onClick={toggle}
+          className={cn(
+            'w-full cursor-pointer py-1.5 pl-[33px] text-left text-[11.5px] text-muted-soft transition-colors hover:text-ink',
+            scrollable && 'border-t border-hairline/70',
+          )}
+        >
+          {scrollable ? 'Show less' : `Show all ${lines} ${unit}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Row({
+  open,
+  onToggle,
+  children,
+  className,
+}: {
+  open?: boolean;
+  onToggle?: () => void;
+  children: ReactNode;
+  className?: string;
+}): ReactElement {
+  const cls = cn(
+    'group/r flex w-full items-center gap-2 px-3 py-[6px] text-left',
+    className,
+  );
+
+  if (!onToggle) {
     return (
-      !value.includes('\n') && value.length <= 80 && !parseJsonString(value).ok
+      <div className={cls}>
+        {children}
+        <span className="w-3 shrink-0" />
+      </div>
     );
   }
 
-  return false;
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className={cn(
+        cls,
+        'cursor-pointer transition-colors hover:bg-floor-hover',
+        open &&
+          'bg-code-bg shadow-[inset_0_1px_0_var(--color-hairline)] hover:bg-code-bg',
+      )}
+    >
+      {children}
+      <ChevronRightIcon
+        size={11}
+        className={cn(
+          'shrink-0 text-muted-soft transition-[rotate,opacity] duration-(--duration-fast)',
+          open
+            ? 'rotate-90 text-ink opacity-100'
+            : 'opacity-40 group-hover/r:opacity-100',
+        )}
+      />
+    </button>
+  );
+}
+
+/* ---------- return fields ---------- */
+
+type Field =
+  | {key: string; kind: 'scalar'; value: string}
+  | {
+      key: string;
+      kind: 'code';
+      summary: string;
+      code: string;
+      language?: string;
+    }
+  | {key: string; kind: 'list'; summary: string; items: string[]}
+  | {key: string; kind: 'json'; summary: string; value: unknown};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function inferFieldLanguage(
@@ -181,233 +415,290 @@ function inferFieldLanguage(
   return undefined;
 }
 
-function FormattedValue({
+function jsonSummary(value: unknown): string {
+  if (Array.isArray(value)) return plural(value.length, 'item');
+  if (isPlainObject(value)) return plural(Object.keys(value).length, 'key');
+
+  return 'JSON';
+}
+
+function fieldsFor(value: unknown, steps: ScriptStep[]): Field[] | null {
+  if (!isPlainObject(value)) return null;
+  const entries = Object.entries(value);
+  if (entries.length === 0) return null;
+
+  return entries.map(([key, v]): Field => {
+    if (
+      v === null ||
+      v === undefined ||
+      ['number', 'boolean'].includes(typeof v)
+    ) {
+      return {key, kind: 'scalar', value: String(v)};
+    }
+
+    if (typeof v === 'string') {
+      const json = parseJsonString(v);
+
+      if (json.ok) {
+        return {
+          key,
+          kind: 'json',
+          summary: jsonSummary(json.value),
+          value: json.value,
+        };
+      }
+
+      if (v.includes('\n') || v.length > 80) {
+        return {
+          key,
+          kind: 'code',
+          summary: plural(lineCount(v), 'line'),
+          code: v,
+          language: inferFieldLanguage(key, steps),
+        };
+      }
+
+      return {key, kind: 'scalar', value: JSON.stringify(v)};
+    }
+
+    if (Array.isArray(v) && v.every(x => typeof x === 'string')) {
+      return {key, kind: 'list', summary: plural(v.length, 'item'), items: v};
+    }
+
+    return {
+      key,
+      kind: 'json',
+      summary: Array.isArray(v)
+        ? plural(v.length, 'item')
+        : plural(Object.keys(v as object).length, 'key'),
+      value: v,
+    };
+  });
+}
+
+function returnSummary(value: unknown): string {
+  if (typeof value === 'string') {
+    const json = parseJsonString(value);
+    if (json.ok) return returnSummary(json.value);
+    const lines = lineCount(value);
+
+    return lines > 1 ? plural(lines, 'line') : value.slice(0, 60);
+  }
+
+  if (Array.isArray(value)) return plural(value.length, 'item');
+
+  if (isPlainObject(value)) {
+    return plural(Object.keys(value).length, 'field');
+  }
+
+  return String(value);
+}
+
+function ListBody({items}: {items: string[]}): ReactElement {
+  return (
+    <div className="py-2 font-mono text-[11.5px]">
+      {items.map((f, idx) => (
+        <div
+          key={`${idx}-${f}`}
+          className="truncate px-3 py-0.5 text-muted-ink"
+        >
+          {f}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FormattedCapped({
   value,
   language,
-  className,
 }: {
   value: unknown;
   language?: string;
-  className?: string;
 }): ReactElement {
   if (typeof value === 'string') {
     const json = parseJsonString(value);
 
     if (json.ok) {
+      const formatted = JSON.stringify(json.value, null, 2);
+
       return (
-        <CodeBlock
-          language="json"
-          code={JSON.stringify(json.value, null, 2)}
-          wrap
-          className={cn('max-h-[320px] rounded-none border-0', className)}
-        />
+        <Capped lines={lineCount(formatted)}>
+          <CodeBlock
+            language="json"
+            code={formatted}
+            wrap
+            className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3 py-2.5"
+          />
+        </Capped>
       );
     }
 
     if (language) {
       return (
-        <CodeBlock
-          language={language}
-          code={value}
-          wrap
-          className={cn('max-h-[320px] rounded-none border-0', className)}
-        />
-      );
-    }
-
-    if (value.includes('\n') || value.length > 80) {
-      return (
-        <CodePre
-          className={cn('max-h-[320px] rounded-none border-0', className)}
-        >
-          {value}
-        </CodePre>
+        <Capped lines={lineCount(value)}>
+          <CodeBlock
+            language={language}
+            code={value}
+            wrap
+            className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3 py-2.5"
+          />
+        </Capped>
       );
     }
 
     return (
-      <div
-        className={cn(
-          'bg-code-bg px-3.5 py-2.5 font-mono text-[12px] text-ink [overflow-wrap:anywhere]',
-          className,
-        )}
-      >
-        {value}
-      </div>
+      <Capped lines={lineCount(value)}>
+        <CodePre className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3 py-2.5 text-[11.5px]">
+          {value}
+        </CodePre>
+      </Capped>
     );
   }
 
   if (value !== null && typeof value === 'object') {
+    const formatted = JSON.stringify(value, null, 2);
+
     return (
-      <CodeBlock
-        language="json"
-        code={JSON.stringify(value, null, 2)}
-        wrap
-        className={cn('max-h-[320px] rounded-none border-0', className)}
-      />
+      <Capped lines={lineCount(formatted)}>
+        <CodeBlock
+          language="json"
+          code={formatted}
+          wrap
+          className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3 py-2.5"
+        />
+      </Capped>
     );
   }
 
   return (
-    <div
-      className={cn(
-        'bg-code-bg px-3.5 py-2.5 font-mono text-[12px] text-ink',
-        className,
-      )}
-    >
+    <div className="border-b border-hairline bg-code-bg py-2.5 pr-3 pl-[33px] font-mono text-[11.5px] text-ink">
       {String(value)}
     </div>
   );
 }
 
-function ReadableValue({
-  value,
-  steps,
-  topBorder = true,
-}: {
-  value: unknown;
-  steps: ScriptStep[];
-  topBorder?: boolean;
-}): ReactElement {
-  const entries = isPlainObject(value) ? Object.entries(value) : null;
-  const [selectedKey, setSelectedKey] = useState<string>(
-    () => entries?.[0]?.[0] ?? '',
-  );
-
-  if (entries && entries.length > 0) {
-    if (entries.every(([, v]) => isShortPrimitive(v))) {
+function FieldDetail({field}: {field: Field}): ReactElement | null {
+  if (field.kind === 'code') {
+    if (field.language) {
       return (
-        <div
-          className={cn(
-            'space-y-1 bg-code-bg px-3.5 py-2.5 font-mono text-[11.5px]',
-            topBorder && 'border-t border-hairline-soft',
-          )}
-        >
-          {entries.map(([k, v]) => (
-            <div key={k} className="flex items-baseline gap-3">
-              <span className="shrink-0 text-muted-soft">{k}</span>
-              <span className="min-w-0 text-ink [overflow-wrap:anywhere]">
-                {String(v)}
-              </span>
-            </div>
-          ))}
-        </div>
+        <Capped lines={lineCount(field.code)}>
+          <CodeBlock
+            className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3 py-2.5"
+            language={field.language}
+            code={field.code}
+            wrap
+          />
+        </Capped>
       );
     }
 
-    if (entries.length >= 2) {
-      const activeEntry =
-        entries.find(([k]) => k === selectedKey) ?? entries[0];
-
-      if (activeEntry) {
-        const [activeKey, activeValue] = activeEntry;
-        const meta = fieldMeta(activeValue);
-        const lang = inferFieldLanguage(activeKey, steps);
-
-        return (
-          <div className={cn(topBorder && 'border-t border-hairline-soft')}>
-            <div
-              role="tablist"
-              className="flex items-center gap-1 overflow-x-auto bg-surface-soft/50 px-2.5 py-1.5"
-            >
-              {entries.map(([k]) => {
-                const active = k === activeKey;
-
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setSelectedKey(k)}
-                    className={cn(
-                      'shrink-0 cursor-pointer rounded-(--radius-sm) px-2 py-0.5 font-mono text-[11.5px] transition-colors',
-                      active
-                        ? 'bg-selected font-medium text-on-selected'
-                        : 'text-muted-soft hover:bg-floor-hover hover:text-ink',
-                    )}
-                  >
-                    {k}
-                  </button>
-                );
-              })}
-              {meta && (
-                <span className="ml-auto shrink-0 pl-2 font-mono text-[11px] text-muted-soft">
-                  {meta}
-                </span>
-              )}
-            </div>
-            <FormattedValue
-              value={activeValue}
-              language={lang}
-              className="border-t border-hairline-soft"
-            />
-          </div>
-        );
-      }
-    }
+    return (
+      <Capped lines={lineCount(field.code)}>
+        <CodePre className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3 py-2.5 text-[11.5px]">
+          {field.code}
+        </CodePre>
+      </Capped>
+    );
   }
 
-  return (
-    <FormattedValue
-      value={value}
-      className={cn(topBorder && 'border-t border-hairline-soft')}
-    />
-  );
+  if (field.kind === 'list') {
+    return (
+      <Capped lines={field.items.length} unit="items">
+        <ListBody items={field.items} />
+      </Capped>
+    );
+  }
+
+  if (field.kind === 'json') {
+    const j = JSON.stringify(field.value, null, 2);
+
+    return (
+      <Capped lines={lineCount(j)}>
+        <CodeBlock
+          language="json"
+          code={j}
+          wrap
+          className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3 py-2.5"
+        />
+      </Capped>
+    );
+  }
+
+  return null;
 }
 
-function ReturnRow({
+function ReturnSection({
   value,
   steps,
+  defaultOpen = false,
 }: {
   value: unknown;
   steps: ScriptStep[];
+  defaultOpen?: boolean;
 }): ReactElement {
-  const [open, setOpen] = useState(false);
+  const [retOpen, setRetOpen] = useState(defaultOpen);
+  const [openField, setOpenField] = useState<Record<string, boolean>>({});
+  const fields = fieldsFor(value, steps);
 
   return (
-    <div className="border-t border-hairline">
-      <button
-        type="button"
-        aria-expanded={open}
-        className={cn(
-          'flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-muted-soft transition-colors hover:bg-floor-hover',
-          open && 'bg-floor-hover/60',
-        )}
-        onClick={() => setOpen(!open)}
-      >
-        <span className="w-3 shrink-0">
-          <ChevronRightIcon
-            size={12}
-            className={cn(
-              'transition-transform duration-(--duration-fast)',
-              open && 'rotate-90',
-            )}
-          />
+    <div className={cn(steps.length > 0 && 'border-t border-hairline')}>
+      <Row open={retOpen} onToggle={() => setRetOpen(v => !v)}>
+        <CornerDownRightIcon size={13} className="shrink-0 text-muted-soft" />
+        <span className="w-11 shrink-0 text-[11.5px] text-muted-soft">
+          Return
         </span>
-        <Tooltip>
-          <TooltipTrigger
-            render={<span />}
-            className="inline-flex min-w-10 shrink-0 items-center gap-1"
-          >
-            Result
-            <InfoIcon size={11} className="text-muted-soft/80" />
-          </TooltipTrigger>
-          <TooltipContent>
-            The data this script returned to the agent.
-          </TooltipContent>
-        </Tooltip>
-        <span className="min-w-0 flex-1 truncate text-ink">
-          {returnSummary(value)}
+        <span className="flex-1" />
+        <span className="shrink-0 text-[11.5px] text-muted-soft tabular-nums">
+          {fields ? plural(fields.length, 'field') : returnSummary(value)}
         </span>
-        <span className="shrink-0 text-[11.5px] text-muted-soft">
-          {open ? 'Hide' : 'View'}
-        </span>
-      </button>
-      {open && <ReadableValue value={value} steps={steps} />}
+      </Row>
+      {retOpen &&
+        (fields ? (
+          <div className="mb-0.5">
+            {fields.map(f => (
+              <div key={f.key}>
+                <Row
+                  className="pl-[33px]"
+                  open={openField[f.key]}
+                  onToggle={
+                    f.kind === 'scalar'
+                      ? undefined
+                      : () => setOpenField(s => ({...s, [f.key]: !s[f.key]}))
+                  }
+                >
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-ink">
+                    {f.key}
+                  </span>
+                  <span
+                    className={cn(
+                      'shrink-0 text-[11.5px] tabular-nums',
+                      f.kind === 'scalar'
+                        ? 'font-mono text-muted-ink'
+                        : 'text-muted-soft',
+                    )}
+                  >
+                    {f.kind === 'scalar' ? f.value : f.summary}
+                  </span>
+                </Row>
+                {openField[f.key] && (
+                  <div className={ALIGN_CONTENT}>
+                    <FieldDetail field={f} />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className={ALIGN_CONTENT}>
+            <FormattedCapped value={value} />
+          </div>
+        ))}
     </div>
   );
 }
+
+/* ---------- step previews ---------- */
 
 type ReadPreviewState =
   | {kind: 'loading'}
@@ -452,7 +743,7 @@ function ReadFilePreview({path}: {path: string}): ReactElement {
 
   if (state.kind === 'loading') {
     return (
-      <div className="border-t border-hairline-soft bg-code-bg px-3.5 py-2 text-[11.5px] text-muted-soft">
+      <div className="border-b border-hairline bg-code-bg py-2 pr-3 pl-[33px] text-[11.5px] text-muted-soft">
         Loading file…
       </div>
     );
@@ -460,7 +751,7 @@ function ReadFilePreview({path}: {path: string}): ReactElement {
 
   if (state.kind === 'image') {
     return (
-      <div className="border-t border-hairline-soft bg-code-bg p-3">
+      <div className="border-b border-hairline bg-code-bg py-3 pr-3 pl-[33px]">
         <img
           src={state.url}
           alt={path}
@@ -472,19 +763,21 @@ function ReadFilePreview({path}: {path: string}): ReactElement {
 
   if (state.kind === 'note') {
     return (
-      <div className="border-t border-hairline-soft bg-code-bg px-3.5 py-2 text-[11.5px] text-muted-soft">
+      <div className="border-b border-hairline bg-code-bg py-2 pr-3 pl-[33px] text-[11.5px] text-muted-soft">
         {state.message}
       </div>
     );
   }
 
   return (
-    <CodeBlock
-      language={languageFor(path)}
-      code={state.text}
-      startingLineNumber={1}
-      className="max-h-[300px] rounded-none border-0 border-t border-hairline-soft"
-    />
+    <Capped lines={lineCount(state.text)}>
+      <CodeBlock
+        language={languageFor(path)}
+        code={state.text}
+        wrap
+        className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3 py-2.5"
+      />
+    </Capped>
   );
 }
 
@@ -502,51 +795,109 @@ function SearchOutput({output}: {output: string}): ReactElement {
   });
 
   return (
-    <div className="max-h-[300px] overflow-auto border-t border-hairline-soft bg-code-bg px-3.5 py-2 font-mono text-[11.5px] leading-relaxed">
-      {parsed.map((entry, idx) =>
-        'raw' in entry ? (
-          <div
-            key={idx}
-            className="text-muted-soft [overflow-wrap:anywhere] whitespace-pre-wrap"
-          >
-            {entry.raw}
-          </div>
-        ) : (
-          <div key={idx} className="flex items-baseline gap-2 py-0.5">
-            {openFile ? (
-              <button
-                type="button"
-                onClick={() => openFile(entry.path)}
-                className="shrink-0 cursor-pointer text-muted-ink hover:text-ink hover:underline"
-              >
-                {entry.path}
-                <span className="text-muted-soft">:{entry.line}</span>
-              </button>
-            ) : (
-              <span className="shrink-0 text-muted-ink">
-                {entry.path}
-                <span className="text-muted-soft">:{entry.line}</span>
-              </span>
-            )}
-            <span className="min-w-0 flex-1 truncate text-ink">
-              {entry.text.trim()}
-            </span>
-          </div>
-        ),
-      )}
-    </div>
+    <Capped lines={parsed.length * 2}>
+      <div className="py-1.5 font-mono text-[11.5px] leading-relaxed">
+        {parsed.map((entry, idx) =>
+          'raw' in entry ? (
+            <div
+              key={idx}
+              className="py-0.5 pr-3 pl-[33px] whitespace-pre-wrap text-muted-soft [overflow-wrap:anywhere]"
+            >
+              {entry.raw}
+            </div>
+          ) : (
+            <div key={idx} className="space-y-0.5 py-1 pr-3 pl-[33px]">
+              {openFile ? (
+                <button
+                  type="button"
+                  onClick={() => openFile(entry.path)}
+                  className="block cursor-pointer text-left text-muted-soft hover:text-ink hover:underline"
+                >
+                  {entry.path}:{entry.line}
+                </button>
+              ) : (
+                <div className="text-muted-soft">
+                  {entry.path}:{entry.line}
+                </div>
+              )}
+              <div className="truncate text-ink">{entry.text.trim()}</div>
+            </div>
+          ),
+        )}
+      </div>
+    </Capped>
   );
 }
 
-function StepOutput({step}: {step: ScriptStep}): ReactElement | null {
+function StepDetail({
+  step,
+  changes,
+  canReadPreview,
+  softExit,
+}: {
+  step: ScriptStep;
+  changes: EditEntry[];
+  canReadPreview: boolean;
+  softExit: boolean;
+}): ReactElement | null {
+  if (changes.length > 0) {
+    return (
+      <div className="border-b border-hairline bg-code-bg">
+        {changes.map((e, k) => (
+          <div key={k} className={cn(k > 0 && 'border-t border-hairline')}>
+            <DiffViewer
+              path={step.subject}
+              original={e.oldString ?? ''}
+              modified={e.newString ?? ''}
+              lineNumbers={false}
+            />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (step.tool === 'run_command') {
+    const termOutput =
+      (step.output ?? '') +
+      (step.exitCode !== undefined ? `\n\n[exit code ${step.exitCode}]` : '');
+
+    return (
+      <div className="border-b border-hairline">
+        <CommandTerminal
+          command={step.subject}
+          output={termOutput}
+          running={step.status === 'running'}
+          failed={
+            (step.status === 'error' || step.status === 'denied') && !softExit
+          }
+          flush
+          padding="py-2.5 pr-3 pl-[33px]"
+        />
+      </div>
+    );
+  }
+
+  if (canReadPreview) {
+    return (
+      <div className={ALIGN_CONTENT}>
+        <ReadFilePreview key={step.subject} path={step.subject} />
+      </div>
+    );
+  }
+
   if (!step.output) return null;
 
   if (step.tool === 'list_files') {
+    const lines = step.output.split('\n').filter(Boolean);
+
     return (
-      <FileTree
-        output={step.output}
-        className="max-h-[300px] rounded-none border-0 border-t border-hairline-soft bg-code-bg px-2 py-1.5"
-      />
+      <Capped lines={lines.length} unit="items">
+        <FileTree
+          output={step.output}
+          className="max-h-none overflow-visible rounded-none border-0 bg-transparent py-1.5 pr-3 pl-[25px]"
+        />
+      </Capped>
     );
   }
 
@@ -555,10 +906,9 @@ function StepOutput({step}: {step: ScriptStep}): ReactElement | null {
   }
 
   return (
-    <FormattedValue
-      value={step.output}
-      className="max-h-[300px] border-t border-hairline-soft"
-    />
+    <div className={ALIGN_CONTENT}>
+      <FormattedCapped value={step.output} />
+    </div>
   );
 }
 
@@ -582,7 +932,7 @@ function OpenFileButton({
         onClick={() => openFile(path)}
         className={cn(
           'shrink-0 cursor-pointer rounded-(--radius-sm) px-1.5 py-px text-[11px] text-muted-soft transition-opacity hover:bg-surface-strong hover:text-ink',
-          visible ? 'opacity-100' : 'opacity-0 group-hover/step:opacity-100',
+          visible ? 'opacity-100' : 'opacity-0 group-hover/r:opacity-100',
         )}
       >
         Open
@@ -591,62 +941,149 @@ function OpenFileButton({
   );
 }
 
-function isNonZeroExit(step: ScriptStep): boolean {
-  return step.status === 'error' && step.exitCode !== undefined;
+function stepTone(step: ScriptStep, soft: boolean, boldSoft = false): string {
+  if (soft)
+    return boldSoft ? 'font-medium text-warning-ink' : 'text-warning-ink';
+  if (step.status === 'error' || step.status === 'denied') return 'text-danger';
+
+  return 'text-muted-soft';
+}
+
+function StepTrailing({
+  step,
+  changes,
+  soft,
+  expandable,
+  open,
+  onToggle,
+}: {
+  step: ScriptStep;
+  changes: EditEntry[];
+  soft: boolean;
+  expandable: boolean;
+  open: boolean;
+  onToggle: () => void;
+}): ReactElement {
+  const chevron = expandable ? (
+    <ChevronRightIcon
+      size={11}
+      className={cn(
+        'shrink-0 text-muted-soft transition-[rotate,opacity] duration-(--duration-fast)',
+        open
+          ? 'rotate-90 text-ink opacity-100'
+          : 'opacity-40 group-hover/r:opacity-100',
+      )}
+    />
+  ) : (
+    <span className="w-3 shrink-0" />
+  );
+
+  if (changes.length > 0) {
+    return (
+      <>
+        <DiffSquares {...editStats(changes)} />
+        {expandable ? (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            onClick={onToggle}
+            className="inline-flex shrink-0 cursor-pointer items-center"
+          >
+            {chevron}
+          </button>
+        ) : (
+          chevron
+        )}
+      </>
+    );
+  }
+
+  const meta = (
+    <span
+      className={cn(
+        'shrink-0 text-[11.5px] tabular-nums',
+        stepTone(step, soft, true),
+      )}
+    >
+      {stepMeta(step)}
+    </span>
+  );
+
+  if (!expandable) {
+    return (
+      <>
+        {meta}
+        {chevron}
+      </>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-hidden="true"
+      onClick={onToggle}
+      className="inline-flex shrink-0 cursor-pointer items-center gap-2"
+    >
+      {meta}
+      {chevron}
+    </button>
+  );
 }
 
 function InlineStep({
   step,
   label,
   edits,
-  single,
   scriptOk,
 }: {
   step: ScriptStep;
   label: string;
   edits: ToolFileEdit[];
-  single: boolean;
-  scriptOk?: boolean;
-}) {
-  const softExit = Boolean(scriptOk) && isNonZeroExit(step);
+  scriptOk: boolean;
+}): ReactElement {
+  const soft = scriptOk && isNonZeroExit(step);
   const canReadPreview =
     step.tool === 'read_file' &&
     step.status === 'ok' &&
     Boolean(step.subject) &&
     !step.output;
 
-  const changes = edits.filter(e => e.kind === 'edit');
-  const expandable = !!step.output || changes.length > 0 || canReadPreview;
-  const autoOpen = single && !canReadPreview;
+  const changes = edits.filter((e): e is EditEntry => e.kind === 'edit');
+  const expandable =
+    Boolean(step.output) ||
+    changes.length > 0 ||
+    canReadPreview ||
+    (step.tool === 'run_command' && step.exitCode !== undefined);
+
   const [open, setOpen] = useState(
-    autoOpen || (step.status === 'error' && !softExit),
+    (step.status === 'error' || step.status === 'denied') && !soft,
   );
 
-  const interactive = expandable && !autoOpen;
   const isFileStep = FILE_TOOLS.has(step.tool) && Boolean(step.subject);
+  const {name, dir} = isFileStep
+    ? splitPath(step.subject)
+    : {name: step.subject, dir: ''};
+
+  const toggle = () => setOpen(v => !v);
 
   const subjectContent = (
     <>
-      <span className="w-3 shrink-0">
-        {interactive && (
-          <ChevronRightIcon
-            size={12}
-            className={cn(
-              'transition-transform duration-(--duration-fast)',
-              open && 'rotate-90',
-            )}
-          />
-        )}
+      <StepIcon tool={step.tool} className={stepTone(step, soft)} />
+      <span className="w-11 shrink-0 text-[11.5px] text-muted-soft">
+        {label}
       </span>
-      <span className="min-w-10 shrink-0 text-muted-soft">{label}</span>
       <span
         className={cn(
-          'min-w-0 flex-1 text-ink',
-          open ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'truncate',
-          step.tool === 'run_command' && 'font-mono',
+          'min-w-0 flex-1 truncate text-[12px]',
+          step.tool === 'run_command' && 'font-mono text-[11.5px]',
         )}
+        title={step.subject}
       >
-        {step.subject}
+        <span className="text-ink">{name}</span>
+        {dir && <span className="ml-1.5 text-muted-soft">{dir}</span>}
       </span>
     </>
   );
@@ -655,50 +1092,44 @@ function InlineStep({
     <div>
       <div
         className={cn(
-          'group/step flex w-full items-center gap-2 px-3 py-1.5 text-muted-soft transition-colors',
-          interactive && 'hover:bg-floor-hover',
-          open && interactive && 'bg-floor-hover/60',
+          'group/r flex w-full items-center gap-2 px-3 py-[6px] text-left transition-colors',
+          expandable && 'hover:bg-floor-hover',
+          open &&
+            expandable &&
+            'bg-code-bg shadow-[inset_0_1px_0_var(--color-hairline)] hover:bg-code-bg',
         )}
       >
-        {interactive ? (
+        {expandable ? (
           <button
             type="button"
             aria-expanded={open}
+            onClick={toggle}
             className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-            onClick={() => setOpen(!open)}
           >
             {subjectContent}
           </button>
         ) : (
-          <div
-            className="flex min-w-0 flex-1 items-center gap-2"
-            title={step.subject}
-          >
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             {subjectContent}
           </div>
         )}
         {isFileStep && <OpenFileButton path={step.subject} visible={open} />}
-        <span
-          className={cn(
-            'shrink-0 font-mono text-[11.5px] tabular-nums',
-            stepStatusTone(step, softExit),
-          )}
-        >
-          {stepStatus(step)}
-        </span>
+        <StepTrailing
+          step={step}
+          changes={changes}
+          soft={soft}
+          expandable={expandable}
+          open={open}
+          onToggle={toggle}
+        />
       </div>
-      {open && (step.output || canReadPreview || changes.length > 0) && (
-        <div className="border-b border-hairline-soft">
-          {step.output && <StepOutput step={step} />}
-          {canReadPreview && (
-            <ReadFilePreview key={step.subject} path={step.subject} />
-          )}
-          {changes.length > 0 && (
-            <div className="border-t border-hairline-soft bg-code-bg p-2">
-              <ChangeCard path={step.subject} edits={changes} />
-            </div>
-          )}
-        </div>
+      {open && expandable && (
+        <StepDetail
+          step={step}
+          changes={changes}
+          canReadPreview={canReadPreview}
+          softExit={soft}
+        />
       )}
     </div>
   );
@@ -716,7 +1147,7 @@ function ScriptStepsList({
   scriptOk: boolean;
 }): ReactElement {
   return (
-    <div className="py-1">
+    <div>
       {steps.map((step, i) => {
         // Without an operation id, a repeated edit to the same file cannot be attributed reliably.
         const editable =
@@ -741,7 +1172,6 @@ function ScriptStepsList({
                 ? (fileEdits?.filter(e => e.path === step.subject) ?? [])
                 : []
             }
-            single={steps.length === 1}
             scriptOk={scriptOk}
           />
         );
@@ -749,6 +1179,8 @@ function ScriptStepsList({
     </div>
   );
 }
+
+/* ---------- decoding & summary ---------- */
 
 function shellResult(result: unknown) {
   return result &&
@@ -800,61 +1232,123 @@ function decodeResult(output: string, shown: number) {
   };
 }
 
-function scriptStatus(item: ScriptItem, timeout: boolean, steps: ScriptStep[]) {
+function footerStatus(
+  item: ScriptItem,
+  timeout: boolean,
+  exitCode: unknown,
+  steps: ScriptStep[],
+): string {
   if (timeout) return 'Timed out';
   if (item.stopped) return 'Stopped';
   if (item.status === 'error') return 'Script failed';
   if (item.status === 'running') return 'Running';
+
   if (
     item.input &&
     typeof item.input === 'object' &&
     'background' in item.input &&
     item.input.background
-  )
+  ) {
     return 'Started in background';
-  const softExits = steps.filter(isNonZeroExit).length;
-  const failures = steps.filter(
-    s => s.status === 'error' && !isNonZeroExit(s),
-  ).length;
+  }
 
-  const files = new Set(item.fileEdits?.map(e => e.path)).size;
-  const summary = [
-    files && count(files, 'file') + ' changed',
-    steps.some(s => s.status === 'running') && 'Unfinished operations',
-    failures && count(failures, 'step') + ' failed',
-    softExits && count(softExits, 'non-zero exit'),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const t = timing(item);
+  const base = t ? `Ran in ${t}` : 'Finished';
 
-  return summary || 'Completed';
+  return exitCode != null && !steps.length
+    ? `${base} · Exit ${String(exitCode)}`
+    : base;
+}
+
+function failureSummary(
+  steps: ScriptStep[],
+  failedCount: number,
+  deniedCount: number,
+  timedOut: boolean,
+): string {
+  if (timedOut) return 'Timed out';
+  if (steps.length === 1 && steps[0]) return stepMeta(steps[0]);
+  if (deniedCount === failedCount)
+    return `${plural(deniedCount, 'step')} denied`;
+
+  return `${plural(failedCount, 'step')} failed`;
+}
+
+function SourceDrawer({
+  source,
+  code,
+  rawView,
+}: {
+  source: 'script' | 'raw';
+  code: string;
+  rawView: {isJson: boolean; text: string};
+}): ReactElement {
+  if (source === 'script') {
+    return (
+      <div className="border-t border-hairline bg-code-bg">
+        <CodeBlock
+          className="max-h-none rounded-none border-0 bg-transparent px-3 py-2.5"
+          language="javascript"
+          code={code}
+          wrap
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="border-t border-hairline bg-code-bg">
+      {rawView.isJson ? (
+        <CodeBlock
+          className="max-h-none rounded-none border-0 bg-transparent px-3 py-2.5"
+          language="json"
+          code={rawView.text}
+          wrap
+        />
+      ) : (
+        <CodePre className="max-h-none rounded-none border-0 bg-transparent px-3 py-2.5 text-[11.5px]">
+          {rawView.text}
+        </CodePre>
+      )}
+    </div>
+  );
 }
 
 export function ScriptSummary({item}: {item: ScriptItem}): ReactElement | null {
   const steps = item.scriptSteps;
   if (!steps?.length) return null;
-  const failed = steps.filter(s => s.status === 'error' && !isNonZeroExit(s));
-  const timedOut = item.summary?.includes('(timed out after ');
-  const timing = item.summary?.match(/\((\d+) calls?, (\d+ms)\)$/);
-  let text = timing
-    ? count(Number(timing[1]), 'call') + ' · ' + timing[2]
-    : count(steps.length, 'call');
+  const failed = steps.filter(
+    s => (s.status === 'error' && !isNonZeroExit(s)) || s.status === 'denied',
+  );
 
-  if (failed.length)
-    text =
-      steps.length === 1 && steps[0]
-        ? stepStatus(steps[0])
-        : count(failed.length, 'step') + ' failed';
-  if (timedOut) text = 'Timed out';
+  const deniedCount = failed.filter(s => s.status === 'denied').length;
+  const softExit =
+    item.status === 'ok'
+      ? steps.find(s => s.exitCode !== undefined && s.exitCode !== 0)
+      : undefined;
+
+  const timedOut = Boolean(item.summary?.includes('(timed out after '));
+
+  if (timedOut || failed.length) {
+    return (
+      <span className="shrink-0 text-[11.5px] text-danger">
+        {failureSummary(steps, failed.length, deniedCount, timedOut)}
+      </span>
+    );
+  }
+
+  const text = stepsSummary(steps);
 
   return (
-    <span
-      className={cn(
-        'shrink-0 text-[12px]',
-        failed.length || timedOut ? 'text-danger' : 'text-muted-soft',
+    <span className="inline-flex shrink-0 items-center gap-1.5">
+      {softExit && (
+        <span className="shrink-0 rounded-(--radius-sm) bg-warning-soft px-1.5 py-px text-[11px] font-medium text-warning-ink">
+          Exit {softExit.exitCode}
+        </span>
       )}
-    >
-      {text}
+      <span className="shrink-0 text-[11.5px] text-muted-soft tabular-nums">
+        {text}
+      </span>
     </span>
   );
 }
@@ -866,7 +1360,7 @@ export function ScriptResult({
   item: ScriptItem;
   label: (tool: string) => string;
 }): ReactElement {
-  const [view, setView] = useState<'steps' | 'script' | 'raw'>('steps');
+  const [source, setSource] = useState<'' | 'script' | 'raw'>('');
   const code =
     item.input &&
     typeof item.input === 'object' &&
@@ -881,111 +1375,86 @@ export function ScriptResult({
     steps.length,
   );
 
-  const status = scriptStatus(item, timeout, steps);
+  const scriptOk = !timeout && item.status === 'ok';
   const failed =
     timeout ||
     item.status === 'error' ||
-    steps.some(s => s.status === 'error' && !isNonZeroExit(s));
+    steps.some(
+      s => (s.status === 'error' && !isNonZeroExit(s)) || s.status === 'denied',
+    );
 
   const repeated = steps.some(s => s.output === text);
   const hasReturn =
     value !== undefined && value !== null && value !== '' && !repeated;
 
-  const rawLabel = typeof data === 'string' ? 'Raw' : 'Raw JSON';
   const rawView = formatRawView(data);
-  const hasStepsView =
-    steps.length > 0 || omitted > 0 || Boolean(logs) || hasReturn;
-
-  const views: Array<{id: 'steps' | 'script' | 'raw'; label: string}> = [];
-
-  if (hasStepsView) {
-    views.push({id: 'steps', label: steps.length > 0 ? 'Steps' : 'Result'});
-  }
-
-  if (code) views.push({id: 'script', label: 'Script'});
-  if (item.output) views.push({id: 'raw', label: rawLabel});
-  const activeView = views.some(v => v.id === view)
-    ? view
-    : (views[0]?.id ?? 'steps');
+  const status = footerStatus(item, timeout, exitCode, steps);
 
   return (
     <div className="mt-1.5 mb-2 ml-1.5 overflow-hidden rounded-(--radius-card) border border-hairline bg-surface text-[12px] text-ink">
-      <div className="flex items-center gap-1 border-b border-hairline px-3 py-1.5">
-        <span className={cn('flex-1', failed && 'text-danger')}>
-          {status}
-          {exitCode != null && !steps.length
-            ? ' · Exit ' + String(exitCode)
-            : ''}
-        </span>
-        {views.length > 1 &&
-          views.map(v => {
-            const active = activeView === v.id;
-
-            return (
-              <button
-                key={v.id}
-                type="button"
-                aria-pressed={active}
-                className={cn(
-                  'cursor-pointer rounded-(--radius-sm) px-1.5 py-0.5 text-[11.5px] transition-colors',
-                  active
-                    ? 'bg-selected font-medium text-on-selected'
-                    : 'text-muted-soft hover:bg-floor-hover hover:text-ink',
-                )}
-                onClick={() => setView(v.id)}
-              >
-                {v.label}
-              </button>
-            );
-          })}
-      </div>
-      {activeView === 'script' && (
-        <CodeBlock
-          language="javascript"
-          code={code}
-          wrap
-          className="rounded-none border-0"
-        />
-      )}
-      {activeView === 'raw' &&
-        (rawView.isJson ? (
-          <CodeBlock
-            language="json"
-            code={rawView.text}
-            wrap
-            className="rounded-none border-0"
+      <div>
+        {steps.length > 0 && (
+          <ScriptStepsList
+            steps={steps}
+            fileEdits={item.fileEdits}
+            label={label}
+            scriptOk={scriptOk}
           />
-        ) : (
-          <CodePre className="rounded-none border-0">{rawView.text}</CodePre>
-        ))}
-      {activeView === 'steps' && (
-        <div>
-          {steps.length > 0 && (
-            <ScriptStepsList
-              steps={steps}
-              fileEdits={item.fileEdits}
-              label={label}
-              scriptOk={!timeout && item.status === 'ok'}
-            />
-          )}
-          {omitted > 0 && (
-            <p className="border-t border-hairline-soft px-3 py-1.5 text-muted-soft">
-              {count(omitted, 'additional call')} not shown
-            </p>
-          )}
-          {logs && (
-            <CodePre className="rounded-none border-0 border-t border-hairline-soft">
+        )}
+        {omitted > 0 && (
+          <p className="border-t border-hairline px-3 py-1.5 text-[11.5px] text-muted-soft">
+            {plural(omitted, 'additional call')} not shown
+          </p>
+        )}
+        {logs && (
+          <div className="border-t border-hairline bg-code-bg">
+            <CodePre className="max-h-[288px] rounded-none border-0 bg-transparent px-3 py-2.5 text-[11.5px]">
               {logs}
             </CodePre>
-          )}
-          {hasReturn &&
-            (steps.length > 0 ? (
-              <ReturnRow value={value} steps={steps} />
-            ) : (
-              <ReadableValue value={value} steps={steps} topBorder={false} />
-            ))}
-        </div>
-      )}
+          </div>
+        )}
+        {hasReturn && (
+          <ReturnSection
+            value={value}
+            steps={steps}
+            defaultOpen={steps.length === 0}
+          />
+        )}
+      </div>
+
+      {source && <SourceDrawer source={source} code={code} rawView={rawView} />}
+
+      <div className="flex items-center gap-3 border-t border-hairline px-3 py-1.5 text-[11px] text-muted-soft">
+        <span className={cn('flex-1 tabular-nums', failed && 'text-danger')}>
+          {status}
+        </span>
+        {code && (
+          <button
+            type="button"
+            aria-pressed={source === 'script'}
+            onClick={() => setSource(s => (s === 'script' ? '' : 'script'))}
+            className={cn(
+              'cursor-pointer transition-colors hover:text-ink',
+              source === 'script' && 'text-ink',
+            )}
+          >
+            Script
+          </button>
+        )}
+        {item.output && (
+          <button
+            type="button"
+            aria-pressed={source === 'raw'}
+            onClick={() => setSource(s => (s === 'raw' ? '' : 'raw'))}
+            className={cn(
+              'cursor-pointer transition-colors hover:text-ink',
+              source === 'raw' && 'text-ink',
+            )}
+          >
+            Raw output
+          </button>
+        )}
+      </div>
     </div>
   );
 }

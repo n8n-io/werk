@@ -25,16 +25,8 @@ body {
     'liga' 1,
     'cv11',
     'ss01';
-  text-rendering: optimizeLegibility;
-}
-
-/*
- * Light mode keeps macOS's default smoothing (as Notion and native apps do): grayscale "antialiased"
- * thins dark-on-light text until it looks uneven on scaled external displays. Light-on-dark text
- * reads better with it, so dark mode keeps it.
- */
-:root[data-color-mode='dark'] body {
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 /*
@@ -45,6 +37,7 @@ body {
  */
 :root {
   --floor-solid: var(--color-floor);
+  --focus-ring-width: 2px;
 }
 
 body[data-platform='darwin'] {
@@ -52,12 +45,6 @@ body[data-platform='darwin'] {
   --color-floor: color-mix(in srgb, var(--floor-solid) 90%, transparent);
   --color-floor-hover: rgb(0 0 0 / 5%);
   background: transparent;
-}
-
-/* EXPERIMENT: opaque light-mode window, to test whether the glass shell costs text its font smoothing. */
-:root:not([data-color-mode='dark']) body[data-platform='darwin'] {
-  --color-floor: var(--floor-solid);
-  background: var(--color-floor);
 }
 
 /* Follow the resolved app mode, including explicit choices that differ from the OS. */
@@ -74,17 +61,6 @@ textarea,
 select,
 [contenteditable] {
   touch-action: manipulation;
-}
-
-/* Prevent iOS Safari from auto-zooming into text fields when focused on mobile viewports. */
-@media (max-width: 767px) {
-  input:not([type='checkbox']):not([type='radio']):not([type='range']),
-  textarea,
-  select,
-  [contenteditable='true'],
-  [contenteditable='plaintext-only'] {
-    font-size: 16px !important;
-  }
 }
 
 button,
@@ -122,14 +98,42 @@ h3 {
   color: var(--color-ink);
 }
 
-/* Quoted ranges in a thread (features/comments/highlights.ts), painted with the CSS Custom Highlight API: a soft wash,
-   stronger while one is pointed out. */
+/* Quoted ranges in a thread (features/comments/highlights.ts), painted with the CSS Custom Highlight API: a quiet
+   neutral wash with a dotted underline at rest so it reads apart from native selection, warming softly when linked or
+   pointed out. */
 ::highlight(quote) {
-  background-color: color-mix(in oklab, var(--color-accent-3) 20%, transparent);
+  background-color: color-mix(in srgb, var(--color-ink) 7%, transparent);
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: color-mix(in srgb, var(--color-ink) 36%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+::highlight(quote-active) {
+  background-color: color-mix(in srgb, var(--color-ink) 14%, transparent);
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: color-mix(
+    in oklab,
+    var(--color-success-ink) 65%,
+    var(--color-ink)
+  );
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
 }
 
 ::highlight(quote-flash) {
-  background-color: color-mix(in oklab, var(--color-accent-3) 48%, transparent);
+  background-color: color-mix(
+    in oklab,
+    var(--color-success-ink) 18%,
+    transparent
+  );
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: var(--color-success-ink);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 /* Web in-page find matches (features/find/web-find-bar.tsx). */
@@ -142,8 +146,86 @@ h3 {
 }
 
 :focus-visible {
-  outline: 3px solid var(--color-focus-ring);
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
   outline-offset: 2px;
+}
+
+/* Reveal controls that normally appear on hover when a keyboard user reaches them. */
+.opacity-0:focus-visible,
+.opacity-0:has(:focus-visible) {
+  opacity: 1 !important;
+}
+
+/* High-visibility focus rings when Increase contrast is enabled. */
+:root[data-increased-contrast]
+  :is(
+    button,
+    a[href],
+    summary,
+    [role='button'],
+    [role='tab'],
+    [role='switch'],
+    [role='separator'],
+    [role='checkbox'],
+    [role='option'],
+    [role='menuitem'],
+    [role='menuitemradio'],
+    [role='menuitemcheckbox']
+  ):focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring) !important;
+  outline-offset: calc(var(--focus-ring-width) * -1) !important;
+}
+
+/* The composer and question card show focus on the border of the entire card. */
+:root[data-increased-contrast]
+  :is(
+    input:not([type='hidden']),
+    textarea,
+    select,
+    [contenteditable='plaintext-only']
+  ):focus-visible:not(
+    [data-composer-box] *,
+    [data-question-card] *,
+    .monaco-editor *,
+    .xterm *,
+    [data-base-ui-focus-guard]
+  ) {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring) !important;
+  outline-offset: 1px !important;
+}
+
+:root[data-increased-contrast]
+  [data-composer-box]:has([data-composer-input]:focus-visible),
+:root[data-increased-contrast]
+  [data-question-card]:has([data-question-input]:focus-visible) {
+  border-color: var(--color-focus-ring) !important;
+}
+
+@media (forced-colors: active) {
+  :focus-visible,
+  [data-composer-box]:has([data-composer-input]:focus-visible),
+  [data-question-card]:has([data-question-input]:focus-visible) {
+    outline: 2px solid Highlight !important;
+  }
+
+  [aria-selected='true'],
+  [aria-pressed='true'],
+  [data-active=''] {
+    border-bottom: 2px solid Highlight !important;
+  }
+
+  [data-slot='switch'] {
+    border: 1px solid ButtonText !important;
+  }
+
+  [data-slot='switch-thumb'] {
+    background: ButtonText !important;
+  }
+
+  .animate-shimmer {
+    background-image: none !important;
+    color: CanvasText !important;
+  }
 }
 
 ::-webkit-scrollbar {
@@ -173,9 +255,84 @@ h3 {
   background-color: var(--color-hairline-strong);
 }
 
+/* xterm 6 draws its own DOM scrollbar instead of a native one; match the 10px lane, 4px pill thumb, and palette above. */
+.xterm .xterm-scrollable-element > .scrollbar.vertical {
+  width: 10px !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  left: 0 !important;
+  width: 10px !important;
+  box-sizing: border-box;
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-strong) !important;
+  background-clip: padding-box !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+  background: var(--color-hairline-strong) !important;
+  background-clip: padding-box !important;
+}
+
+/* When a synced or preset terminal theme contrasts with the app's light/dark mode, match the thumb to the terminal surface. */
+:root[data-color-mode='dark']
+  [data-terminal-tone='light']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider {
+  background: rgb(0 0 0 / 12%) !important;
+  background-clip: padding-box !important;
+}
+
+:root[data-color-mode='dark']
+  [data-terminal-tone='light']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider:hover,
+:root[data-color-mode='dark']
+  [data-terminal-tone='light']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider.active {
+  background: rgb(0 0 0 / 22%) !important;
+  background-clip: padding-box !important;
+}
+
+:root[data-color-mode='light']
+  [data-terminal-tone='dark']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider {
+  background: rgb(255 255 255 / 14%) !important;
+  background-clip: padding-box !important;
+}
+
+:root[data-color-mode='light']
+  [data-terminal-tone='dark']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider:hover,
+:root[data-color-mode='light']
+  [data-terminal-tone='dark']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider.active {
+  background: rgb(255 255 255 / 22%) !important;
+  background-clip: padding-box !important;
+}
+
 @media (pointer: coarse) {
-  ::-webkit-scrollbar {
-    display: none;
+  ::-webkit-scrollbar,
+  .xterm .xterm-scrollable-element > .scrollbar {
+    display: none !important;
   }
 }
 
@@ -209,12 +366,30 @@ h3 {
   }
 }
 
-/* Reduced motion has to beat every component's own animation and transition, hence !important. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-  }
+/* A short duration still makes an infinite animation repeat. Stop it completely. */
+:root[data-reduced-motion],
+:root[data-reduced-motion] *,
+:root[data-reduced-motion] *::before,
+:root[data-reduced-motion] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-increased-contrast] [aria-current='page'],
+:root[data-increased-contrast] [aria-selected='true'] {
+  box-shadow: inset 0 -2px var(--color-ink);
+}
+
+:root[data-increased-contrast] ::-webkit-scrollbar-thumb {
+  background-color: var(--color-hairline);
+}
+
+:root[data-increased-contrast]
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider:not(:hover):not(.active) {
+  background: var(--color-hairline) !important;
+  background-clip: padding-box !important;
 }

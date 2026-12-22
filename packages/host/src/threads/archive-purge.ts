@@ -1,7 +1,7 @@
-import {readdir, rm, stat} from 'node:fs/promises';
+import {readdir, realpath, rm, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 
-import {DEFAULT_ARCHIVE_RETENTION_DAYS} from '@n8n-loop/protocol';
+import {DEFAULT_ARCHIVE_RETENTION_DAYS} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import {stagedDir} from '../canvas/preview';
@@ -170,10 +170,11 @@ async function forceRemoveLocalWorktreeFallback(
   const placement = worktree.placement ?? 'local';
 
   if (placement === 'local') {
-    const worktreesRoot = resolve(join(ctx.env.dataDir, 'worktrees'));
+    const rawRoot = join(ctx.env.dataDir, 'worktrees');
+    const worktreesRoot = await realpath(rawRoot).catch(() => resolve(rawRoot));
 
     for (const repo of worktree.repos) {
-      const target = resolve(repo.path);
+      const target = await realpath(repo.path).catch(() => resolve(repo.path));
 
       if (target.startsWith(worktreesRoot + sep)) {
         await rm(target, {recursive: true, force: true});

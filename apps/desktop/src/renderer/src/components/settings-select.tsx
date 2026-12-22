@@ -25,6 +25,8 @@ export interface SettingsOption {
   singleLineDescription?: boolean;
   /** Tint the row as risky, e.g. a mode with no safeguards. */
   danger?: boolean;
+  /** Short subtle badge shown on the right of the option label (e.g. "Claude plan" or "API key"). */
+  badge?: ReactNode;
   /** More about the choice, e.g. the path it means, behind an info icon; shown in mono when it's a path. */
   hint?: string;
 }
@@ -50,6 +52,7 @@ export function SettingsSelect({
   groups,
   heading,
   'aria-label': ariaLabel,
+  'aria-describedby': describedBy,
 }: {
   /** A quiet question or title at the top of the menu. */
   heading?: string;
@@ -69,6 +72,7 @@ export function SettingsSelect({
   options?: SettingsOption[];
   groups?: {label: string; options: SettingsOption[]}[];
   'aria-label'?: string;
+  'aria-describedby'?: string;
 }) {
   const chosen = [...options, ...(groups ?? []).flatMap(g => g.options)].find(
     o => o.value === value,
@@ -108,7 +112,17 @@ export function SettingsSelect({
               </span>
             </span>
           ) : (
-            <span className="min-w-0 flex-1 truncate">{o.label}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="min-w-0 truncate">{o.label}</span>
+              {o.badge &&
+                (typeof o.badge === 'string' ? (
+                  <span className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
+                    {o.badge}
+                  </span>
+                ) : (
+                  o.badge
+                ))}
+            </span>
           )}
           {o.hint && (
             <Tooltip>
@@ -143,8 +157,8 @@ export function SettingsSelect({
   const trigger = (
     <MenuPrimitive.Trigger
       disabled={disabled}
+      aria-describedby={describedBy}
       title={tooltip ? undefined : title}
-      aria-label={ariaLabel}
       className={cn(
         'group/select inline-flex max-w-56 items-center gap-2 rounded-(--radius-control) text-ink transition-colors duration-(--duration-fast) outline-none',
         'focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50',
@@ -159,7 +173,10 @@ export function SettingsSelect({
       {(chosen?.icon ?? icon) && (
         <OptionIcon>{chosen?.icon ?? icon}</OptionIcon>
       )}
-      {!iconOnly && <span className="min-w-0 truncate">{label}</span>}
+      {ariaLabel && ariaLabel !== label && (
+        <span className="sr-only">{ariaLabel}</span>
+      )}
+      <span className={iconOnly ? 'sr-only' : 'min-w-0 truncate'}>{label}</span>
       <ChevronDownIcon
         size={14}
         className="shrink-0 text-muted-ink transition-transform duration-(--duration-fast) group-data-popup-open/select:rotate-180"
@@ -205,7 +222,7 @@ export function SettingsSelect({
 }
 
 /** A small tile holding an option's icon, like a swatch. */
-function OptionIcon({children}: {children: ReactNode}) {
+export function OptionIcon({children}: {children: ReactNode}) {
   return (
     <span className="flex size-5 shrink-0 items-center justify-center rounded-(--radius-xs) border border-hairline bg-surface text-muted-ink">
       {children}

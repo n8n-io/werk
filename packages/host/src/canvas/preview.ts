@@ -22,9 +22,10 @@ import {
   PREVIEW_SCHEME,
   splitPreviewTicket,
   THUMB_PATH,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 
 import {kitAsset} from './canvas-assets';
+import {COMMENT_BRIDGE} from './comment-bridge';
 import {previewHasFile, readPreviewCasAsset} from './preview-cas';
 import {CONTENT_TYPES, injectScript, isInside} from './preview-files';
 
@@ -39,12 +40,12 @@ const HOST =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{16})$/;
 
 // Pages post their height, errors and unhandled Escape presses to the app; the frame has no other way out.
-const REPORTER = `(() => {
+const PAGE_REPORTER = `(() => {
   const post = (msg) => parent.postMessage({ source: "${PREVIEW_SCHEME}", ...msg }, "*");
   // Kept in the page too, for show_page's check (canvas-check.ts), which reads it once the page has loaded.
   const report = (window.__pageReport = { errors: [], failed: [], blocked: [] });
   const keep = (list, item) => list.length < 50 && list.push(item);
-  window.__rokuraReport = (e) => {
+  window.__loopReport = (e) => {
     const message = String(e?.message ?? e);
     keep(report.errors, message);
     post({ type: "error", message });
@@ -53,9 +54,9 @@ const REPORTER = `(() => {
     const el = e.target;
     // A file that didn't load fires on its element, not the window, and doesn't bubble: caught on the way down.
     if (el && el !== window && (el.src || el.href)) return keep(report.failed, el.src || el.href);
-    window.__rokuraReport(e.error ?? e.message);
+    window.__loopReport(e.error ?? e.message);
   }, true);
-  addEventListener("unhandledrejection", (e) => window.__rokuraReport(e.reason));
+  addEventListener("unhandledrejection", (e) => window.__loopReport(e.reason));
   addEventListener("securitypolicyviolation", (e) => keep(report.blocked, e.blockedURI || e.violatedDirective));
   const consoleError = console.error;
   console.error = (...args) => {
@@ -151,6 +152,9 @@ const REPORTER = `(() => {
     }
   }
 })();`;
+
+/** Every page gets the reporter, and the comment bridge after it. */
+const REPORTER = `${PAGE_REPORTER}\n${COMMENT_BRIDGE}`;
 
 // Pages may load what's in their own preview, and nothing from the network. When served over HTTP instead of the
 // custom scheme, `httpOrigin` restricts loads to `/_preview/` on the serving origin so a sandboxed page can't reach

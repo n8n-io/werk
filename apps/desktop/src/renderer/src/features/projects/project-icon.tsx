@@ -1,11 +1,11 @@
-import type {ProjectGlyphId} from '@n8n-loop/protocol/host-api/project-icons';
+import type {ProjectGlyphId} from '@n8n-werk/protocol/host-api/project-icons';
 import {
   MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
   PROJECT_ICON_RASTER_SIZE,
   type ProjectColor,
   type ProjectIcon,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   Anchor,
   BookOpen,
@@ -59,6 +59,8 @@ import {StackIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import {keyHint} from '@/lib/shortcut-labels';
+import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
 /** Fixed hues, like Linear's, so a project keeps its color across themes. */
@@ -75,7 +77,7 @@ const COLOR_HEX: Record<ProjectColor, string> = {
   navy: '#34489a',
   purple: '#9b6ddb',
   pink: '#d6559b',
-  /** The soft pink of the Rokura bunny's tile. */
+  /** The soft pink of the n8n Werk icon tile. */
   blush: '#f2a0b4',
   brown: '#9a6a45',
   gray: '#8a8f98',
@@ -556,6 +558,7 @@ export function ProjectIconPicker({
         <ProjectTile icon={value ?? undefined} size={32} />
       </PopoverTrigger>
       <PopoverContent
+        aria-label="Workspace icon"
         align="start"
         sideOffset={8}
         className="w-[332px] gap-0 p-0"
@@ -563,12 +566,15 @@ export function ProjectIconPicker({
         <div className="flex flex-col gap-3 p-3">
           <div
             role="tablist"
+            tabIndex={-1}
+            onKeyDown={moveTabFocus}
             aria-label="Icon type"
             className="flex items-center gap-1 rounded-lg bg-floor p-1"
           >
             <button
               type="button"
               role="tab"
+              tabIndex={tab === 'icon' ? 0 : -1}
               aria-selected={tab === 'icon'}
               onClick={() => setTab('icon')}
               className={cn(
@@ -584,6 +590,7 @@ export function ProjectIconPicker({
             <button
               type="button"
               role="tab"
+              tabIndex={tab === 'image' ? 0 : -1}
               aria-selected={tab === 'image'}
               onClick={() => setTab('image')}
               className={cn(
@@ -730,7 +737,7 @@ export function ProjectIconPicker({
                       Drop or click to replace
                     </div>
                     <div className="text-[11px] text-muted-soft">
-                      PNG, SVG, WebP, or GIF · or paste ⌘V
+                      PNG, SVG, WebP, or GIF · or paste {keyHint('V')}
                     </div>
                   </>
                 ) : (
@@ -739,10 +746,10 @@ export function ProjectIconPicker({
                       <UploadIcon size={15} />
                     </span>
                     <div className="text-[12px] font-medium text-ink">
-                      Drop an image, click to browse, or paste ⌘V
+                      Drop an image, click to browse, or paste {keyHint('V')}
                     </div>
                     <div className="text-[11px] text-balance text-muted-soft">
-                      PNG, SVG, WebP, or GIF — scaled to a crisp square tile
+                      PNG, SVG, WebP, or GIF, scaled to a crisp square tile
                     </div>
                   </>
                 )}

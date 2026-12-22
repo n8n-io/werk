@@ -39,7 +39,7 @@ test('parseShellArgs handles whitespace, quotes, and escapes', () => {
 });
 
 test('TerminalConfigStore persists and normalizes shell config', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-term-cfg-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-term-cfg-'));
   const store = new TerminalConfigStore(() => dir);
   assert.deepEqual(store.get(), DEFAULT_TERMINAL_SHELL_CONFIG);
 
@@ -145,14 +145,14 @@ test('CSS font size and line height parsers handle px, %, unitless, and reject m
 test('what is written before the shell starts is typed once it does', async () => {
   // A plain shell with no profile to read starts fast, whatever the machine's own shell loads.
   process.env.SHELL = '/bin/sh';
-  process.env.HOME = mkdtempSync(join(tmpdir(), 'rokura-home-'));
+  process.env.HOME = mkdtempSync(join(tmpdir(), 'loop-home-'));
   let out = '';
   const terminals = new Terminals({
     onData: (_id, data) => void (out += data),
     onExit: () => undefined,
   });
 
-  const id = terminals.start(mkdtempSync(join(tmpdir(), 'rokura-term-')));
+  const id = terminals.start(mkdtempSync(join(tmpdir(), 'loop-term-')));
   terminals.write(id, 'echo ran-$((40+2))\r');
   terminals.resize(id, 80, 24);
 
@@ -167,7 +167,7 @@ test('what is written before the shell starts is typed once it does', async () =
 });
 
 test('configured shell, env vars, and startup command are applied on spawn', async () => {
-  process.env.HOME = mkdtempSync(join(tmpdir(), 'rokura-home-'));
+  process.env.HOME = mkdtempSync(join(tmpdir(), 'loop-home-'));
   let out = '';
   const terminals = new Terminals(
     {
@@ -182,14 +182,14 @@ test('configured shell, env vars, and startup command are applied on spawn', asy
     }),
   );
 
-  const id = terminals.start(mkdtempSync(join(tmpdir(), 'rokura-term-')));
+  const id = terminals.start(mkdtempSync(join(tmpdir(), 'loop-term-')));
   terminals.resize(id, 80, 24);
 
   try {
     const deadline = Date.now() + 10_000;
-    while (!out.includes('boot:hello-hook:n8n Loop') && Date.now() < deadline)
+    while (!out.includes('boot:hello-hook:n8n Werk') && Date.now() < deadline)
       await new Promise(r => setTimeout(r, 50));
-    assert.match(out, /boot:hello-hook:n8n Loop/);
+    assert.match(out, /boot:hello-hook:n8n Werk/);
   } finally {
     terminals.shutdown();
   }

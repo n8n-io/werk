@@ -16,7 +16,17 @@ export {
   memoryTools,
   type ThreadSearchHit,
 } from './control/capabilities/app/memory-tool.ts';
-export {historyTool} from './control/capabilities/history-tool.ts';
+export {
+  createHistoryApi,
+  type HistoryAccess,
+  type HistoryListResult,
+  type HistoryScriptApi,
+  type HistorySearchHit,
+  type HistoryStepSummary,
+  type HistoryToolCallRecord,
+  historyTool,
+  type ThreadHistoryReader,
+} from './control/capabilities/history-tool.ts';
 export type {
   OtherPlace,
   ProjectHost,
@@ -25,10 +35,11 @@ export type {
 } from './control/capabilities/app/project-tool.ts';
 export {norm, pick} from './control/capabilities/app/pick.ts';
 export type {SettingsHost} from './control/capabilities/app/settings-tool.ts';
-export type {
-  ScheduleCall,
-  ThreadPlan,
-  ThreadStarterHost,
+export {
+  threadAppTool,
+  type ScheduleCall,
+  type ThreadPlan,
+  type ThreadStarterHost,
 } from './control/capabilities/app/thread-tool.ts';
 export type {
   WorktreeHost,
@@ -70,10 +81,41 @@ export {
   findApiKey,
   type ModelConfig,
   type ModelKeys,
+  type ModelSubscription,
+  markSubscriptionModel,
   modelFastMode,
   modelFromSpec,
   modelInputs,
+  SUBSCRIPTION_CAPABILITIES,
+  type SubscriptionCapabilities,
+  subscriptionKindOf,
 } from './intelligence/models/model-config.ts';
+export {
+  type ChatGptOAuth,
+  chatGptOAuthSchema,
+  chatgptRefresh,
+  chatgptSignIn,
+  createChatGptFetch,
+  discoverChatGptSubscriptionModels,
+  parseChatGptOAuth,
+} from './intelligence/models/subscriptions/chatgpt-oauth.ts';
+export {
+  type ClaudeCliAuth,
+  ClaudeCliError,
+  type ClaudeCliSessionInfo,
+  type ClaudePickerModel,
+  claudeChildEnv,
+  claudeCliAuthSchema,
+  claudeCliRefresh,
+  claudeInvocation,
+  claudePickerModels,
+  claudeSignIn,
+  createClaudeCodeFetch,
+  discoverClaudeSubscriptionModels,
+  inspectClaudeCliSession,
+  parseClaudeCliAuth,
+  resolveClaudeCli,
+} from './intelligence/models/subscriptions/claude-cli.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
   cleanCommitMessage,
@@ -123,6 +165,7 @@ export {
   type AutoApprovalDecision,
   classifyAutoAction,
 } from './intelligence/models/auto-approval.ts';
+export {generateThreadOutcome} from './intelligence/models/thread-outcome.ts';
 export {summarizeWork} from './intelligence/models/work-status.ts';
 export {buildBtwMessages, streamBtwAnswer} from './intelligence/models/btw.ts';
 export {
@@ -201,7 +244,16 @@ export {
   trackedCall,
 } from './intelligence/memory/index.ts';
 export {type Middleware, tokenBudget} from './control/loop/middleware.ts';
+export {
+  appendCommitTrailers,
+  assistedByTrailer,
+  coAuthoredByTrailer,
+  COMMIT_ATTRIBUTION_EMAIL,
+  CommitAttributionTracker,
+  formatAttributionLabel,
+} from './intelligence/context/commit-attribution.ts';
 export {Session, type SessionOptions} from './control/loop/session.ts';
+export {REVIEW_PROFILE} from './control/review-profile.ts';
 export type {AgentRole} from './intelligence/context/system-prompt.ts';
 export type {AskApproval} from './control/policy/approval-flow.ts';
 export type {Checkpoint} from './control/loop/types.ts';

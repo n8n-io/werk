@@ -5,8 +5,8 @@ import path from 'node:path';
 import {test, type TestContext} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -182,7 +182,7 @@ test('ReadLoopGuard resets its streak when any non-read tool runs', () => {
 });
 
 test('Session injects a warning reminder and pauses a read-only loop before maxSteps', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-read-loop-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-read-loop-'));
   writeFileSync(path.join(dir, 'app.ts'), 'export const x = 1;\n');
 
   const events: CoreEvent[] = [];
@@ -316,7 +316,7 @@ test('Script Mode lets the same script read new content at the same offset', asy
 });
 
 test('Session resets the read-loop streak after an edit and completes normally', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-read-loop-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-read-loop-'));
   writeFileSync(path.join(dir, 'app.ts'), 'export const x = 1;\n');
 
   const model = new MockLanguageModelV4({
@@ -436,7 +436,7 @@ test('ReadLoopGuard warns and pauses on consecutive no-op edits even with varyin
 });
 
 test('Session fails no-op edit_file calls and pauses if the model keeps repeating them', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-noop-loop-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-noop-loop-'));
   writeFileSync(path.join(dir, 'app.ts'), 'export const x = 1;\n');
 
   const noop = {path: 'app.ts', old_string: 'x = 1', new_string: 'x = 1'};
@@ -503,7 +503,7 @@ test('ReadLoopGuard uses actual read_file range metadata so 40k-truncated pagina
 });
 
 test('Session paginating a dense >40k file with read_file does not trigger a false-positive read loop', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-dense-read-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-dense-read-'));
   // ~400 chars per line * 400 lines = ~160k chars, so each read_file call truncates at ~100 lines (40k INLINE_CHARS).
   const denseLines = Array.from(
     {length: 400},

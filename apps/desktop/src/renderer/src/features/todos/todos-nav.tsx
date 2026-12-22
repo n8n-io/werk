@@ -1,6 +1,17 @@
+import {
+  CalendarDaysIcon,
+  CalendarIcon,
+  CalendarOffIcon,
+  ClockIcon,
+  HistoryIcon,
+  ListIcon,
+  PlusIcon,
+} from 'lucide-react';
+
+import {SourceIcon} from '@/components/source-icons';
 import {SidebarNav, SidebarSection} from '@/features/sidebar/sidebar-parts';
 
-import {SourceIcon} from './source-icons';
+import {matchesDateView} from './date-filters';
 import type {TodosState} from './use-todos';
 
 export function TodosNav({todos}: {todos: TodosState}) {
@@ -8,38 +19,39 @@ export function TodosNav({todos}: {todos: TodosState}) {
   const tasks = snapshot?.tasks ?? [];
   const sources = snapshot?.sources ?? [];
 
+  const activeTasks = tasks.filter(t => !t.completed && !t.dismissed);
   const visibleSources = sources.filter(
     s => s.id !== 'local' && s.connected && s.config.enabled,
   );
 
   const countForSource = (id: string) =>
-    tasks.filter(t => t.source === id && !t.completed && !t.dismissed).length;
+    activeTasks.filter(t => t.source === id).length;
+
+  const tomorrowCount = activeTasks.filter(t =>
+    matchesDateView(t, 'tomorrow'),
+  ).length;
+
+  const weekCount = activeTasks.filter(t => matchesDateView(t, 'week')).length;
+  const lastWeekCount = activeTasks.filter(t =>
+    matchesDateView(t, 'last-week'),
+  ).length;
+
+  const noDateCount = activeTasks.filter(t =>
+    matchesDateView(t, 'nodate'),
+  ).length;
 
   return (
     <div className="flex flex-col gap-3 px-2 py-2">
       <div className="flex flex-col gap-0.5">
         <SidebarSection>Tasks</SidebarSection>
+
         <SidebarNav
           active={view === 'today'}
           onClick={() => setView('today')}
           className="justify-between"
         >
           <span className="flex items-center gap-2">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <circle
-                cx="8"
-                cy="8"
-                r="5.5"
-                stroke="currentColor"
-                strokeWidth="1.4"
-              />
-              <path
-                d="M8 5v3.2l2.2 1.3"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
+            <ClockIcon size={14} className="shrink-0" />
             Today
           </span>
           {todayCount > 0 && (
@@ -50,19 +62,76 @@ export function TodosNav({todos}: {todos: TodosState}) {
         </SidebarNav>
 
         <SidebarNav
+          active={view === 'tomorrow'}
+          onClick={() => setView('tomorrow')}
+          className="justify-between"
+        >
+          <span className="flex items-center gap-2">
+            <CalendarIcon size={14} className="shrink-0" />
+            Tomorrow
+          </span>
+          {tomorrowCount > 0 && (
+            <span className="text-[11px] tabular-nums text-muted-soft">
+              {tomorrowCount}
+            </span>
+          )}
+        </SidebarNav>
+
+        <SidebarNav
+          active={view === 'week'}
+          onClick={() => setView('week')}
+          className="justify-between"
+        >
+          <span className="flex items-center gap-2">
+            <CalendarDaysIcon size={14} className="shrink-0" />
+            This week
+          </span>
+          {weekCount > 0 && (
+            <span className="text-[11px] tabular-nums text-muted-soft">
+              {weekCount}
+            </span>
+          )}
+        </SidebarNav>
+
+        <SidebarNav
+          active={view === 'last-week'}
+          onClick={() => setView('last-week')}
+          className="justify-between"
+        >
+          <span className="flex items-center gap-2">
+            <HistoryIcon size={14} className="shrink-0" />
+            Last week
+          </span>
+          {lastWeekCount > 0 && (
+            <span className="text-[11px] tabular-nums text-muted-soft">
+              {lastWeekCount}
+            </span>
+          )}
+        </SidebarNav>
+
+        <SidebarNav
+          active={view === 'nodate'}
+          onClick={() => setView('nodate')}
+          className="justify-between"
+        >
+          <span className="flex items-center gap-2">
+            <CalendarOffIcon size={14} className="shrink-0" />
+            No date
+          </span>
+          {noDateCount > 0 && (
+            <span className="text-[11px] tabular-nums text-muted-soft">
+              {noDateCount}
+            </span>
+          )}
+        </SidebarNav>
+
+        <SidebarNav
           active={view === 'all'}
           onClick={() => setView('all')}
           className="justify-between"
         >
           <span className="flex items-center gap-2">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M3 4.5h10M3 8h10M3 11.5h6.5"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
+            <ListIcon size={14} className="shrink-0" />
             All
           </span>
           {allCount > 0 && (
@@ -91,7 +160,7 @@ export function TodosNav({todos}: {todos: TodosState}) {
                 <span className="truncate">{src.label}</span>
                 {src.connectionState === 'needs-auth' && (
                   <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-attention"
                     title="Needs sign-in"
                   />
                 )}
@@ -110,14 +179,7 @@ export function TodosNav({todos}: {todos: TodosState}) {
           className="mt-1 text-muted-ink hover:text-ink"
         >
           <span className="flex items-center gap-2">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M8 3.5v9M3.5 8h9"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
+            <PlusIcon size={14} className="shrink-0" />
             Manage sources
           </span>
         </SidebarNav>

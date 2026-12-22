@@ -11,6 +11,7 @@ type WorktreeHandlers = Pick<
   | 'getWorktreePrs'
   | 'createWorktree'
   | 'listBranches'
+  | 'listPullRequests'
   | 'fetchBranches'
   | 'listOutsideWorktrees'
   | 'importWorktrees'
@@ -42,7 +43,15 @@ export function worktreeHandlers(
 ): WorktreeHandlers {
   return {
     getWorktreeStatus: s.status,
-    getWorktreePrs: s.prs,
+    async getWorktreePrs(...args) {
+      const prs = await s.prs(...args);
+
+      for (const [worktreeId, pr] of Object.entries(prs)) {
+        if (pr) void ctx.linearTriggers.worktreePr(args[0], worktreeId, pr);
+      }
+
+      return prs;
+    },
     createWorktree: async (projectId, opts) => {
       const result = await s.create(projectId, opts);
       ctx.telemetry.track('worktree_created', {
@@ -53,6 +62,7 @@ export function worktreeHandlers(
       return result;
     },
     listBranches: s.branches,
+    listPullRequests: s.pullRequests,
     fetchBranches: s.fetch,
     listOutsideWorktrees: s.outside,
     importWorktrees: s.importMany,

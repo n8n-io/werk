@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {HOST_FLAG_DEFAULTS} from '@n8n-loop/host/desktop';
+import {HOST_FLAG_DEFAULTS} from '@n8n-werk/host/desktop';
 
 import {savedFlag, serverFlag} from '../src/main/server-flag';
 
@@ -16,13 +16,15 @@ function save(dir: string, flags: unknown): void {
   );
 }
 
-test('the desktop starts with cloud mode, board, script mode, todos, and voice control off', () => {
+test('the desktop starts with script mode on and the other feature flags off', () => {
   assert.deepEqual(HOST_FLAG_DEFAULTS, {
     cloud: false,
     board: false,
-    scriptMode: false,
+    scriptMode: true,
     todos: false,
     voiceControl: false,
+    mods: false,
+    projects: false,
   });
 });
 

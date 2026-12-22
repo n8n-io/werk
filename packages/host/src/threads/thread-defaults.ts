@@ -1,4 +1,4 @@
-import {type ModelConfig, norm, pick} from '@n8n-loop/core';
+import {type ModelConfig, norm, pick} from '@n8n-werk/core';
 
 import type {SettingsStore} from '../stores/settings-store';
 import type {ThreadMeta} from '../stores/workspace/types';
@@ -84,20 +84,38 @@ export interface ModelChoice {
  * parent's context cap up to its own window. Throws, saying why, when a request doesn't fit what's enabled.
  */
 export function chooseModel(
-  settings: Pick<SettingsStore, 'models' | 'modelFor'>,
+  settings: Pick<SettingsStore, 'models' | 'modelFor' | 'favoriteModels'> & {
+    usableModels?: readonly ModelConfig[];
+  },
   parent: Pick<ThreadMeta, 'modelId' | 'effort' | 'contextLimit'> | undefined,
   request: ModelRequest,
   /** The model when none is asked for; the parent's by default. */
   fallbackId: string | null | undefined = parent?.modelId,
 ): ModelChoice {
-  const model = request.model?.trim()
+  const current = settings.modelFor(fallbackId);
+  const pool =
+    settings.usableModels && settings.usableModels.length > 0
+      ? settings.usableModels
+      : settings.models;
+
+  const requested = request.model?.trim();
+  // One name can cover several routes to the same model: exact ID first, then the one in use, pinned, or API-key route.
+  const model = requested
     ? pick(
-        settings.models,
-        request.model,
-        m => [m.name, m.id, m.modelId],
+        pool,
+        requested,
+        m => [m.name, m.id, m.modelId, `${m.providerId}/${m.modelId}`],
         'enabled model',
+        [
+          m => norm(m.id) === norm(requested),
+          m => m.id === current?.id,
+          m => settings.favoriteModels.some(f => f.modelId === m.id),
+          m =>
+            !m.id.startsWith('claude-subscription/') &&
+            !m.id.startsWith('chatgpt-subscription/'),
+        ],
       )
-    : settings.modelFor(fallbackId);
+    : current;
 
   if (!model) throw new Error('There is no model to run it on.');
   const parentModel = parent && settings.modelFor(parent.modelId);

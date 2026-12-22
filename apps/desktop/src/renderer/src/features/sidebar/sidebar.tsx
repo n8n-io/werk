@@ -1,10 +1,16 @@
-import type {Project, Workspace} from '@n8n-loop/protocol/host-api/types';
+import type {Project, Workspace} from '@n8n-werk/protocol/host-api/types';
 import type {ReactNode} from 'react';
 import {useMemo} from 'react';
 
 import {ChevronLeftIcon} from '@/components/icons';
-import {type ProjectTabId, useProjectTabs} from '@/features/projects';
+import {ModStatusPills} from '@/features/mods';
+import {
+  ProjectGlyph,
+  type ProjectTabId,
+  useProjectTabs,
+} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
+import {useStableCallback} from '@/lib/hooks';
 import type {Place} from '@/lib/places';
 
 import {HiddenPlaces, HomeColumn, ProjectColumn} from './project-column';
@@ -36,9 +42,11 @@ export function Sidebar({
   onSettingsTab,
   todosNav,
   railNav,
+  onCloseRail,
   botsSection,
   projectTab,
   projectName,
+  projectIcon,
   onProjectTab,
   onCloseProject,
   contextView,
@@ -63,13 +71,17 @@ export function Sidebar({
   onSettingsTab: (tab: SettingsTabId) => void;
   /** Non-null while the Tasks page is open; the sidebar then shows its views and sources. */
   todosNav?: ReactNode;
-  /** Navigation shared with the mobile sheet for Memory and Scratchpad. */
-  railNav?: {title: string; content: ReactNode} | null;
+  /** Navigation shared with the mobile sheet for Bots, Memory and Scratchpad. */
+  railNav?: {title: string; content: ReactNode; back?: boolean} | null;
+  /** Leaves the open rail page (Tasks, Memory, Scratchpad, Settings) back to what's under it. */
+  onCloseRail?: () => void;
   /** The collapsible, resizable Bots section rendered at the bottom of the sidebar. */
   botsSection?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
   projectTab: ProjectTabId | null;
   projectName: string;
+  /** The edited project's icon, shown before its name as in the project column's header. */
+  projectIcon?: Project['icon'];
   onProjectTab: (tab: ProjectTabId) => void;
   onCloseProject: () => void;
   /** Non-null while the context details page is open; the sidebar then lists the thread's user messages. */
@@ -114,6 +126,13 @@ export function Sidebar({
 
   const settingsTabs = useSettingsTabs();
   const projectTabs = useProjectTabs();
+  // The project column and the thread rows are memoized, and the app makes these anew on each render: they are handed
+  // on with one identity, so a transcript update re-renders neither.
+  const editProject = useStableCallback(onEditProject);
+  const openThread = useStableCallback(onOpenThread);
+  const openConflicts = useStableCallback(onOpenConflicts);
+  const openTerminal = useStableCallback(onOpenTerminal);
+  const openCloudSettings = useStableCallback(onOpenCloudSettings);
 
   if (changesView) {
     return (
@@ -167,7 +186,9 @@ export function Sidebar({
                       <i className="size-1.5 rounded-full border border-[#3c8f55]/80 bg-surface-soft" />
                     </span>
                     <span className="min-w-0 flex-1 truncate">
-                      {t.observations.first ? 'Memory' : 'Memory saved'}
+                      {t.observations.first
+                        ? 'Observations'
+                        : 'Observations updated'}
                     </span>
                     {t.observations.tokens && (
                       <span className="dark:text-[#3c8f55]/70">
@@ -187,10 +208,16 @@ export function Sidebar({
                     }
                   >
                     <span className="relative flex w-3 shrink-0 justify-center">
-                      <i className="size-1.5 rounded-full bg-muted-soft/60" />
+                      <i
+                        className={
+                          contextView.selected === i
+                            ? 'size-1.5 rounded-full bg-ink'
+                            : 'size-1.5 rounded-full bg-muted-soft/60'
+                        }
+                      />
                     </span>
                     <SidebarLabel>{t.text || '(empty message)'}</SidebarLabel>
-                    <SidebarMeta>{t.window ?? '—'}</SidebarMeta>
+                    <SidebarMeta>{t.window ?? '-'}</SidebarMeta>
                   </SidebarRowMain>
                 </SidebarRow>
               </div>
@@ -201,10 +228,20 @@ export function Sidebar({
     );
   }
 
+  const railBack = onCloseRail && (
+    <div className="shrink-0 px-2 pb-2">
+      <SidebarNav onClick={onCloseRail}>
+        <ChevronLeftIcon size={14} />
+        Back
+      </SidebarNav>
+    </div>
+  );
+
   if (todosNav) {
     return (
       <SidebarFrame>
         <SidebarTop title="Tasks" />
+        {railBack}
         <SidebarScroll>{todosNav}</SidebarScroll>
       </SidebarFrame>
     );
@@ -214,6 +251,7 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title={railNav.title} />
+        {railNav.back !== false && railBack}
         <SidebarScroll>{railNav.content}</SidebarScroll>
       </SidebarFrame>
     );
@@ -223,6 +261,7 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title="Settings" />
+        {railBack}
         <SidebarScroll className="pt-0.5">
           <div className="flex flex-col gap-0.5">
             {settingsTabs.map(t => (
@@ -245,7 +284,16 @@ export function Sidebar({
   if (projectTab) {
     return (
       <SidebarFrame>
-        <SidebarTop title={projectName} />
+        {/* The project column's own header (h-10, its glyph), so opening settings doesn't shift the name. */}
+        <SidebarTop
+          className="h-10"
+          title={projectName}
+          icon={
+            <span className="-mx-1 flex size-6 shrink-0 items-center justify-center">
+              <ProjectGlyph icon={projectIcon} size={15} />
+            </span>
+          }
+        />
         <div className="shrink-0 px-2 pb-2">
           <SidebarNav onClick={onCloseProject}>
             <ChevronLeftIcon size={14} />
@@ -290,11 +338,11 @@ export function Sidebar({
             key={shownProject.id}
             project={shownProject}
             workspace={workspace}
-            onEditProject={onEditProject}
-            onOpenThread={onOpenThread}
-            onOpenConflicts={onOpenConflicts}
-            onOpenTerminal={onOpenTerminal}
-            onOpenCloudSettings={onOpenCloudSettings}
+            onEditProject={editProject}
+            onOpenThread={onOpenThread && openThread}
+            onOpenConflicts={onOpenConflicts && openConflicts}
+            onOpenTerminal={onOpenTerminal && openTerminal}
+            onOpenCloudSettings={onOpenCloudSettings && openCloudSettings}
           />
         ) : (
           <>
@@ -303,7 +351,7 @@ export function Sidebar({
               projectById={projectById}
               threads={liveThreads}
               onNewThread={currentProject ? onNewThread : undefined}
-              onOpenThread={onOpenThread}
+              onOpenThread={onOpenThread && openThread}
             />
             {currentProject && (
               <HiddenPlaces
@@ -316,6 +364,10 @@ export function Sidebar({
         )}
       </div>
       {botsSection}
+      <ModStatusPills
+        slot="sidebar-footer"
+        className="shrink-0 border-t border-hairline-soft"
+      />
       {footer}
     </SidebarFrame>
   );

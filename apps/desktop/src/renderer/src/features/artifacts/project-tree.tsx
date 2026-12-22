@@ -1,4 +1,4 @@
-import type {DirEntry} from '@n8n-loop/protocol/host-api/artifacts';
+import type {DirEntry} from '@n8n-werk/protocol/host-api/artifacts';
 import {cn} from 'cn';
 import {
   ChevronRightIcon,
@@ -81,7 +81,7 @@ const POLL_MS = 4000;
 let searchSeen = 0;
 
 /** Marks a drag as one of the tree's own rows, so drop targets can tell it apart from a dragged-in file. */
-const DRAG_TYPE = 'application/x-n8n-loop-tree-path';
+const DRAG_TYPE = 'application/x-n8n-werk-tree-path';
 
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 const parentOf = (path: string) =>
@@ -188,13 +188,13 @@ export function ProjectTree({
   // Git repos default to showing dotfiles and git-ignored files; gitless folders hide dotfiles unless opted in,
   // using a separate storage key so toggling dotfiles in one doesn't flip the other.
   const [gitDotfiles, setGitDotfiles] = useStoredState(
-    'n8n-loop.explorer.show-dotfiles',
+    'n8n-werk.explorer.show-dotfiles',
     true,
     isBoolean,
   );
 
   const [gitlessDotfiles, setGitlessDotfiles] = useStoredState(
-    'n8n-loop.explorer.show-dotfiles-gitless',
+    'n8n-werk.explorer.show-dotfiles-gitless',
     false,
     isBoolean,
   );
@@ -205,7 +205,7 @@ export function ProjectTree({
   const setShowDotfiles = isGit ? setGitDotfiles : setGitlessDotfiles;
 
   const [showIgnored, setShowIgnored] = useStoredState(
-    'n8n-loop.explorer.show-ignored',
+    'n8n-werk.explorer.show-ignored',
     true,
     isBoolean,
   );
@@ -653,7 +653,12 @@ export function ProjectTree({
   };
 
   const onTreeKeyDown = (e: KeyboardEvent) => {
-    if (editing) return;
+    if (
+      editing ||
+      !(e.target instanceof HTMLElement) ||
+      !e.target.hasAttribute('data-file-row')
+    )
+      return;
     const idx = entryRows.findIndex(r => r.path === cursor);
 
     if (e.key === 'ArrowDown') {
@@ -697,6 +702,7 @@ export function ProjectTree({
   const editInput = (
     <input
       autoFocus
+      aria-label={editing?.kind === 'new-folder' ? 'Folder name' : 'File name'}
       value={draft}
       onFocus={e => e.currentTarget.select()}
       onChange={e => setDraft(e.target.value)}
@@ -781,6 +787,10 @@ export function ProjectTree({
               <button
                 type="button"
                 title={path}
+                data-file-row=""
+                aria-expanded={e.dir ? open : undefined}
+                aria-current={path === selected ? 'page' : undefined}
+                onFocus={() => setCursor(path)}
                 ref={el => {
                   if (el) rowRefs.current.set(path, el);
                   else rowRefs.current.delete(path);
@@ -1003,7 +1013,7 @@ export function ProjectTree({
         <ContextMenuTrigger
           render={
             <SidebarScroll
-              role="tree"
+              aria-label="File explorer"
               className="pt-2"
               onKeyDown={onTreeKeyDown}
               onDragOver={ev => {

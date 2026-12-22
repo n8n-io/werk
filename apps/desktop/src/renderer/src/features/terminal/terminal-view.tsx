@@ -1,5 +1,5 @@
-import {HOST_TERMINAL_PREFIX} from '@n8n-loop/protocol/host-api/capabilities';
-import type {TerminalSnapshot} from '@n8n-loop/protocol/host-api/types';
+import {HOST_TERMINAL_PREFIX} from '@n8n-werk/protocol/host-api/capabilities';
+import type {TerminalSnapshot} from '@n8n-werk/protocol/host-api/types';
 import {FitAddon} from '@xterm/addon-fit';
 import {SearchAddon} from '@xterm/addon-search';
 import {Unicode11Addon} from '@xterm/addon-unicode11';
@@ -16,11 +16,20 @@ import {
 } from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';
-import {host as rokura, terminals} from '@/lib/host';
-import {subscribeTerminalSettings} from '@/lib/terminal-settings';
+import {subscribeAccessibility} from '@/lib/accessibility';
+import {host, terminals} from '@/lib/host';
+import {
+  getTerminalSettings,
+  subscribeTerminalSettings,
+} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
+import {matchesShortcut} from '../../../../shared/shortcuts';
+import {
+  encodeTerminalKeyBinding,
+  matchTerminalKeyBinding,
+} from '../../../../shared/terminal-keys';
 import {installTerminalInteraction} from './terminal-interaction';
 import {createFileLinkProvider, openTerminalUrl} from './terminal-links';
 import {registerTerminalOscHandlers} from './terminal-osc';
@@ -30,15 +39,9 @@ import {terminalOptions} from './xterm-style';
 
 function isMacPlatform(): boolean {
   return (
-    rokura.platform === 'darwin' ||
-    (rokura.platform === 'web' &&
+    host.platform === 'darwin' ||
+    (host.platform === 'web' &&
       /Mac|iPhone|iPad|iPod/i.test(navigator.platform))
-  );
-}
-
-function isPlainEscape(e: KeyboardEvent): boolean {
-  return (
-    e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
   );
 }
 
@@ -172,6 +175,7 @@ export function TerminalView({
       }
     };
 
+    const offAccessibility = subscribeAccessibility(applyLook);
     const offTheme = subscribeTheme(applyLook);
     const offSettings = subscribeTerminalSettings(applyLook);
 
@@ -201,7 +205,39 @@ export function TerminalView({
     // - ⌘Up / ⌘Down (Ctrl+Shift+Up/Down): jump between OSC 133 shell prompts
     // - Escape (outside full-screen TUIs): blur the terminal so app shortcuts like ⌘K take over
     t.attachCustomKeyEventHandler(e => {
-      if (isPlainEscape(e) && t.buffer.active.type === 'normal') {
+      // matchesShortcut rather than isShortcut: the terminal takes macOS keys or not from the host it runs on
+      // (isMacPlatform above), as the shell does, not from the machine showing the page.
+      const env = {mac};
+
+      if (!e.isComposing && e.keyCode !== 229) {
+        const customBinding = matchTerminalKeyBinding(
+          getTerminalSettings().keyBindings,
+          e,
+          mac,
+        );
+
+        if (customBinding) {
+          const payload = encodeTerminalKeyBinding(customBinding);
+
+          if (payload !== null) {
+            if (e.type === 'keydown') {
+              e.preventDefault();
+              e.stopPropagation();
+
+              if (payload) {
+                void api.terminalWrite(id, payload).catch(() => undefined);
+              }
+            }
+
+            return false;
+          }
+        }
+      }
+
+      if (
+        matchesShortcut('terminal-blur', e, env) &&
+        t.buffer.active.type === 'normal'
+      ) {
         if (e.type === 'keydown') {
           e.preventDefault();
           t.blur();
@@ -210,11 +246,7 @@ export function TerminalView({
         return false;
       }
 
-      const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey;
-      if (!mod || e.altKey) return true;
-      const key = e.key.toLowerCase();
-
-      if (key === 'k') {
+      if (matchesShortcut('terminal-clear', e, env)) {
         if (e.type === 'keydown') {
           e.preventDefault();
           t.clear();
@@ -224,7 +256,7 @@ export function TerminalView({
         return false;
       }
 
-      if (key === 'f') {
+      if (matchesShortcut('terminal-search', e, env)) {
         if (e.type === 'keydown') {
           e.preventDefault();
           setSearchOpen(true);
@@ -234,9 +266,13 @@ export function TerminalView({
         return false;
       }
 
-      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      let step: -1 | 0 | 1 = 0;
+      if (matchesShortcut('terminal-prev-prompt', e, env)) step = -1;
+      else if (matchesShortcut('terminal-next-prompt', e, env)) step = 1;
+
+      if (step) {
         if (e.type === 'keydown') {
-          const jumped = oscHandlers.jump(e.key === 'ArrowUp' ? -1 : 1);
+          const jumped = oscHandlers.jump(step);
 
           if (jumped) {
             e.preventDefault();
@@ -261,6 +297,7 @@ export function TerminalView({
       offInteraction();
       rendering.dispose();
       observer.disconnect();
+      offAccessibility();
       offTheme();
       offSettings();
       offData();

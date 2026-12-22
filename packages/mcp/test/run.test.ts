@@ -6,9 +6,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {runScriptTool} from '@n8n-loop/core';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {Client} from '@modelcontextprotocol/client';
+import {runScriptTool} from '@n8n-werk/core';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {readRunConfig, type RunServer} from '../src/run-config.ts';
 import {
@@ -144,7 +144,7 @@ test('startup overlaps servers, aborts pending requests and enforces a discovery
     name: 'fixture',
     config: {url: `http://127.0.0.1:${address.port}`},
     required: true,
-    timeoutMs: 3000,
+    timeoutMs: 30_000,
     grants: new Map([['lookup', 'read']]),
     requiredTools: [],
     secrets: [],
@@ -152,9 +152,11 @@ test('startup overlaps servers, aborts pending requests and enforces a discovery
   };
 
   const controller = new AbortController();
-  let requests = 0;
-  http.on('request', () => {
-    if (++requests === 2) controller.abort();
+  const pending: Promise<unknown>[] = [];
+  const signal = AbortSignal.timeout(5_000);
+  http.on('request', (_, res) => {
+    pending.push(once(res, 'close', {signal}));
+    if (pending.length === 2) controller.abort();
   });
 
   await assert.rejects(
@@ -166,9 +168,125 @@ test('startup overlaps servers, aborts pending requests and enforces a discovery
     /cancelled/,
   );
 
-  assert.equal(requests, 2);
+  assert.equal(pending.length, 2);
   await assert.rejects(
     connectRunMcp([{...server, timeoutMs: 100}], undefined, assert.fail),
     /timed out/,
   );
+
+  // Cancellation and timeout must both close the in-flight HTTP probes.
+  await Promise.all(pending);
+});
+
+test('connectRunMcp negotiates 2026-07-28, paginates tools/list with grant filtering, and calls granted tools', async t => {
+  const seenMethods: string[] = [];
+  const seenVersions: Array<string | undefined> = [];
+  const http = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body || '{}');
+    if (msg.id === undefined) return res.writeHead(202).end();
+    seenMethods.push(msg.method);
+    seenVersions.push(
+      req.headers['mcp-protocol-version'] as string | undefined,
+    );
+
+    let result: object;
+
+    if (msg.method === 'server/discover') {
+      result = {
+        ttlMs: 0,
+        cacheScope: 'private',
+        supportedVersions: ['2026-07-28'],
+        capabilities: {tools: {}},
+      };
+    } else if (msg.method === 'tools/list') {
+      if (!msg.params?.cursor) {
+        result = {
+          ttlMs: 0,
+          cacheScope: 'private',
+          nextCursor: 'page-2',
+          tools: [
+            {
+              name: 'ungranted',
+              inputSchema: {type: 'object'},
+              annotations: {readOnlyHint: true},
+            },
+          ],
+        };
+      } else {
+        result = {
+          ttlMs: 0,
+          cacheScope: 'private',
+          tools: [
+            {
+              name: 'lookup',
+              inputSchema: {type: 'object'},
+              annotations: {readOnlyHint: true},
+            },
+          ],
+        };
+      }
+    } else if (msg.method === 'tools/call') {
+      result = {
+        content: [
+          {
+            type: 'text',
+            text: `result:${msg.params.name}:${msg.params.arguments?.q}`,
+          },
+        ],
+      };
+    } else {
+      return res.writeHead(400).end('Unexpected method');
+    }
+
+    res.writeHead(200, {'content-type': 'application/json'}).end(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {resultType: 'complete', ...result},
+      }),
+    );
+  });
+
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  t.after(() => {
+    http.closeAllConnections();
+    http.close();
+  });
+
+  const address = http.address();
+  assert.ok(address && typeof address === 'object');
+  const server: RunServer = {
+    name: 'modern',
+    config: {url: `http://127.0.0.1:${address.port}/mcp`},
+    required: true,
+    timeoutMs: 3000,
+    grants: new Map([['lookup', 'read']]),
+    requiredTools: ['lookup'],
+    secrets: [],
+    unavailable: false,
+  };
+
+  const runMcp = await connectRunMcp([server], undefined, assert.fail);
+  t.after(() => runMcp.close());
+
+  const [namespace] = runMcp.provider.deferred ?? [];
+  assert.ok(namespace);
+  assert.equal(namespace.name, 'modern');
+  assert.deepEqual(Object.keys(namespace.tools), ['lookup']);
+  const lookupTool = namespace.tools.lookup!;
+
+  const sandbox = new LocalSandbox({root: tmpdir(), isolation: 'none'});
+  const out = await lookupTool.run(
+    {q: 'ping'},
+    {signal: new AbortController().signal, sandbox, onOutput() {}},
+  );
+
+  assert.equal(out.ok, true);
+  assert.equal(out.output, 'result:lookup:ping');
+  assert.equal(seenMethods.includes('server/discover'), true);
+  assert.equal(seenMethods.filter(m => m === 'tools/list').length, 2);
+  assert.equal(seenVersions.includes('2026-07-28'), true);
 });

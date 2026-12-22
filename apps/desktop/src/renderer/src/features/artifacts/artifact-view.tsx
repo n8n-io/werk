@@ -7,7 +7,7 @@ import {
   type PreviewPage,
   previewThumbUrl,
   previewUrl,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {cn} from 'cn';
 import {
   CheckIcon,
@@ -68,9 +68,18 @@ import {
   notify,
   showNotice,
 } from '@/lib/notify';
+import {
+  type PreviewErrorFrame as FrameOf,
+  previewErrorKey as fixKey,
+  previewErrorMessage as fixText,
+} from '@/lib/preview-error-message';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {useIsMobile} from '@/lib/use-is-mobile';
 
 import {CodeGuideView} from './code-guide-view';
+import {CommentLayer} from './comment-layer';
+import {ThreadView} from './comment-thread';
+import {CommentsBar, CommentsMenu} from './comments-summary';
 import {useArtifacts} from './context';
 import {
   type Artifact,
@@ -82,24 +91,7 @@ import {
 } from './model';
 import {useColorMode, usePageMessages} from './page-frame';
 import {ArtifactIcon, IconButton, KindTag, Thumb} from './parts';
-
-/** Which artifact a frame shows, for naming it in a fix. */
-interface FrameOf {
-  title: string;
-  n: number;
-  /** The page's label, when the version has several. */
-  label?: string;
-}
-
-/** Names an artifact's version in a fix; a queued fix with it is the one a newer error replaces. */
-function fixKey(of: FrameOf): string {
-  return `"${of.title}"${of.label ? ` (${of.label})` : ''} v${of.n}`;
-}
-
-/** The message Fix it sends. */
-function fixText(of: FrameOf, error: string): string {
-  return `The preview ${fixKey(of)} throws an error:\n\n\`\`\`\n${error}\n\`\`\`\n\nFix it and show the preview again.`;
-}
+import {usePageComments} from './use-page-comments';
 
 let errorNotices = 0;
 
@@ -518,6 +510,7 @@ function FitFrame({
   onViewport,
   onZoom,
   onFitScale,
+  layer,
 }: {
   src: string;
   page: PreviewPage;
@@ -532,6 +525,8 @@ function FitFrame({
   onViewport?: (next: ViewportSizing) => void;
   onZoom?: (next: number | null) => void;
   onFitScale?: (scale: number) => void;
+  /** Drawn over the page at its scale, e.g. comment pins: given the scale and the page's viewport. */
+  layer?: (scale: number, width: number, height: number) => ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -675,6 +670,8 @@ function FitFrame({
                 }}
               />
             </div>
+
+            {layer?.(scale, width, height)}
 
             {canResize && (
               <ResizeHandles
@@ -1071,7 +1068,7 @@ function ViewportMenu({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        aria-label="Preview size and zoom"
+        aria-label={`Preview size and zoom ${label}${showZoom ? ' · ' + zoomPercent + '%' : ''}`}
         className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-hairline-soft bg-surface px-2.5 type-caption text-ink tabular-nums transition-colors hover:bg-floor-hover"
       >
         <span>{label}</span>
@@ -1083,7 +1080,11 @@ function ViewportMenu({
         )}
         <ChevronDownIcon size={12} className="text-muted-ink" />
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-56 gap-1 p-1.5">
+      <PopoverContent
+        aria-label="Preview size and zoom"
+        align="end"
+        className="w-56 gap-1 p-1.5"
+      >
         <div className="flex flex-col">
           <button
             type="button"
@@ -1183,7 +1184,7 @@ function ViewportMenu({
             >
               <span>Reset</span>
               <span className="type-caption text-muted-soft">
-                {MAC ? '⌘0' : 'Ctrl+0'}
+                {shortcutHint('zoom-reset')}
               </span>
             </button>
           </>
@@ -1234,6 +1235,32 @@ function PageArtifactView({
 
   const basePage = v.pages[Math.min(baseIndex, v.pages.length - 1)]!;
   const comparing = several && mode === 'compare';
+
+  // Comments pinned on this page of the artifact, whichever version they were made on.
+  const comments = usePageComments({
+    group: artifact.group,
+    page: page.file,
+    pageLabel: v.pages.length > 1 ? page.label : undefined,
+    title: v.title,
+    version: v.n,
+    enabled: !isMobile && !comparing,
+  });
+
+  // An open thread whose pin this version has no place for, or whose element is hidden now, shows in the panel.
+  const lostComment = comments.threads.find(t => {
+    const place = comments.places.get(t.id);
+
+    return (
+      t.id === comments.activeId &&
+      (place?.found === false || place?.hidden === true)
+    );
+  });
+
+  // Escape closes the open comment first, then leaves comment mode, then leaves the tab.
+  const escape = () => {
+    if (!comments.escape()) onBack();
+  };
+
   const effectiveZoom = zoom ?? fitScale;
   const stepZoom = (dir: 1 | -1) => setZoom(nextZoom(effectiveZoom, dir));
 
@@ -1294,12 +1321,9 @@ function PageArtifactView({
     : undefined;
 
   // Once the page has focus its keys stay in its frame; it passes Escape, Cmd+S, zoom keys/pinch and right-clicks on.
-  const back = useRef(onBack);
-  useLayoutEffect(() => {
-    back.current = onBack;
-  });
 
   const saveRef = useLatest(save);
+  const escapeRef = useLatest(escape);
   useEffect(() => {
     if (!active) return;
 
@@ -1310,7 +1334,7 @@ function PageArtifactView({
       const from = [...frames].find(f => f.contentWindow === e.source);
       if (!from) return;
 
-      if (msg.type === 'escape') back.current();
+      if (msg.type === 'escape') escapeRef.current();
       else if (msg.type === 'save') void saveRef.current?.();
       else if (msg.type === 'zoom') {
         if (msg.dir === 'in') stepZoomRef.current(1);
@@ -1335,7 +1359,7 @@ function PageArtifactView({
     window.addEventListener('message', onMessage);
 
     return () => window.removeEventListener('message', onMessage);
-  }, [active, resetViewRef, saveRef, stepZoomRef]);
+  }, [active, escapeRef, resetViewRef, saveRef, stepZoomRef]);
 
   // Trackpad pinch-to-zoom over the canvas area outside the iframe.
   useEffect(() => {
@@ -1379,27 +1403,25 @@ function PageArtifactView({
   const flip = (d: number) => go((index + d + v.pages.length) % v.pages.length);
 
   const handleModKey = (e: React.KeyboardEvent): boolean => {
-    if (e.altKey) return false;
-
-    if (e.code === 'KeyS' && !e.shiftKey) {
+    if (isShortcut('save-file', e)) {
       if (save) void save();
 
       return true;
     }
 
-    if (e.key === '=' || e.key === '+') {
+    if (isShortcut('zoom-in', e)) {
       stepZoom(1);
 
       return true;
     }
 
-    if (e.key === '-' || e.key === '_') {
+    if (isShortcut('zoom-out', e)) {
       stepZoom(-1);
 
       return true;
     }
 
-    if (e.key === '0') {
+    if (isShortcut('zoom-reset', e)) {
       resetView();
 
       return true;
@@ -1415,18 +1437,19 @@ function PageArtifactView({
       e.target.closest('[role="listbox"],[role="option"],[role="combobox"]')
     )
       return;
-    const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
 
-    if (mod && handleModKey(e)) {
+    if (handleModKey(e)) {
       e.preventDefault();
 
       return;
     }
 
-    if (e.key === 'Escape') onBack();
-    else if (e.key === 'ArrowRight' && several) flip(1);
-    else if (e.key === 'ArrowLeft' && several) flip(-1);
-    else if (/^[1-9]$/.test(e.key) && Number(e.key) <= v.pages.length)
+    if (e.key === 'Escape') escape();
+    else if (isShortcut('artefact-comment', e) && comments.canComment)
+      comments.toggleCommenting();
+    else if (isShortcut('artefact-next-page', e) && several) flip(1);
+    else if (isShortcut('artefact-prev-page', e) && several) flip(-1);
+    else if (isShortcut('artefact-page', e) && Number(e.key) <= v.pages.length)
       go(Number(e.key) - 1);
     else return;
     e.preventDefault();
@@ -1539,6 +1562,37 @@ function PageArtifactView({
               {several ? page.label : `v${v.n}`}
             </button>
           )}
+          {comments.canComment && (
+            <CommentsMenu
+              commenting={comments.commenting}
+              onToggleCommenting={comments.toggleCommenting}
+              threads={comments.threads}
+              places={comments.places}
+              version={v.n}
+              activeId={comments.activeId}
+              progress={comments.progress}
+              onActive={comments.show}
+              showResolved={comments.showResolved}
+              onToggleShowResolved={comments.toggleShowResolved}
+              onSendOne={t => void comments.sendOne(t)}
+              onSendAll={() => void comments.sendUnsent()}
+              detail={
+                lostComment && (
+                  <ThreadView
+                    t={lostComment}
+                    found={false}
+                    progress={comments.progress(lostComment)}
+                    onReply={(text, now) =>
+                      void comments.reply(lostComment, text, now)
+                    }
+                    onStatus={st => comments.setStatus(lostComment, st)}
+                    onDelete={() => comments.remove(lostComment)}
+                    onClose={() => comments.setActiveId(null)}
+                  />
+                )
+              }
+            />
+          )}
           <ViewportMenu
             viewport={viewport}
             page={page}
@@ -1596,11 +1650,47 @@ function PageArtifactView({
                 onViewport={setViewport}
                 onZoom={setZoom}
                 onFitScale={setFitScale}
+                layer={
+                  comments.canComment
+                    ? (scale, width, height) => (
+                        <CommentLayer
+                          scale={scale}
+                          width={width}
+                          height={height}
+                          commenting={comments.commenting}
+                          showResolved={comments.showResolved}
+                          threads={comments.threads}
+                          draft={comments.draft}
+                          activeId={comments.activeId}
+                          progress={comments.progress}
+                          reveal={comments.reveal}
+                          onPick={comments.pick}
+                          onPlaces={comments.setPlaces}
+                          onActive={comments.setActiveId}
+                          onCancelDraft={comments.cancelDraft}
+                          onAdd={(text, now) => void comments.add(text, now)}
+                          onReply={(t, text, now) =>
+                            void comments.reply(t, text, now)
+                          }
+                          onStatus={comments.setStatus}
+                          onDelete={comments.remove}
+                        />
+                      )
+                    : undefined
+                }
                 of={{
                   title: v.title,
                   n: v.n,
                   label: several ? page.label : undefined,
                 }}
+              />
+            )}
+            {comments.canComment && (
+              <CommentsBar
+                working={comments.working}
+                waiting={comments.waiting}
+                unsent={comments.unsent.length}
+                onSend={() => void comments.sendUnsent()}
               />
             )}
           </div>
@@ -1609,8 +1699,6 @@ function PageArtifactView({
     </div>
   );
 }
-
-const MAC = navigator.platform.startsWith('Mac');
 
 /** Right-clicking the page, or around it, offers to save it; the page's own right-clicks arrive from its frame. */
 function SaveMenu({
@@ -1630,7 +1718,7 @@ function SaveMenu({
           <DownloadIcon />
           Save page as…
           <span className="ml-auto pl-4 text-xs tracking-widest text-muted-ink">
-            {MAC ? '⌘' : 'Ctrl+'}S
+            {shortcutHint('save-file')}
           </span>
         </ContextMenuItem>
       </ContextMenuContent>

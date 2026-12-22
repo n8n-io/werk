@@ -8,7 +8,7 @@ import {
   type Sandbox,
   type SkillInfo,
   WRITE_SKILL,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {LearnedSkills} from '../../../skills/learned.ts';
@@ -84,6 +84,8 @@ export interface RemoteSkillContext {
  */
 export interface RemoteSkillSource {
   list(): Promise<RemoteSkillSummary[]>;
+  /** Non-blocking snapshot of currently cached remote skills, for UI listings. */
+  listCached?(): RemoteSkillSummary[];
   load(
     asked: string,
     ctx: RemoteSkillContext,
@@ -100,11 +102,11 @@ export interface RemoteSkillSource {
 }
 
 const LEARNED_BODY = [
-  `Skills you learned for this project are listed as (learned): n8n Loop keeps them, not the repository. Use ${WRITE_SKILL} to improve them as you work:`,
-  `- note: when following a skill surprised you (a step was wrong, missing, or needed a workaround), one or two sentences. Works on any listed skill.`,
-  `- update: when you had to depart from your learned skill and the new way worked; say why in reason.`,
+  `Skills you learned for this project are listed as (learned): n8n Werk keeps them, not the repository. Use ${WRITE_SKILL} to improve them as you work:`,
+  `- note: after verifying a workaround, record what failed, what worked and how you checked it in one or two sentences. Works on any listed skill.`,
+  `- update: fold a repeatable fix into a learned skill when verified across uses, or when the user asks. Say why in reason.`,
   `- create: when you finished a multi-step procedure for this project that will come up again, especially one with a script that took work to get right. A single fact goes to ${APP_TOOLS.memory} instead; a procedure goes here.`,
-  `If a skill's steps fail, finish the task, then fix the skill in the same turn. Every change is kept in its history and can be undone. A skill's scripts may keep what they need between runs in its state folder, which ${LOAD_SKILL} names.`,
+  `A failed command, an interruption or a one-off exception alone is not a lesson. Finish the task first. Every change is kept in its history and can be undone. A skill's scripts may keep what they need between runs in its state folder, which ${LOAD_SKILL} names.`,
 ].join('\n');
 
 /**
@@ -134,6 +136,7 @@ export async function skillsForSession(
   extraGlobalRoots?:
     | readonly SkillRoot[]
     | (() => readonly SkillRoot[] | Promise<readonly SkillRoot[]>),
+  excludeAppSkills?: readonly string[],
 ): Promise<ToolProvider> {
   const scanLocal = async () => {
     const extra =
@@ -149,6 +152,7 @@ export async function skillsForSession(
       sandbox,
       extra,
       extraSkills,
+      excludeAppSkills,
     );
   };
 
@@ -175,19 +179,23 @@ export async function skillsForSession(
   const approvalSetKey = (ctx: RunContext, approvalKey: string) =>
     `${ctx.approvalScope ?? ''}\0${approvalKey}`;
 
+  const required = (extraSkills ?? [])
+    .filter(s => s.required)
+    .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`);
+
   const body = [
     `The context lists skills for specific tasks. Unless a skill is explicitly required, use it only when the current task clearly matches its purpose and its instructions would materially help. Shared keywords alone aren't enough. If unsure, proceed without it.`,
     `Reuse skill instructions already in context. Otherwise, call ${LOAD_SKILL} with the skill's name before starting the relevant work and follow its instructions.`,
-    ...(extraSkills ?? [])
-      .filter(s => s.required)
-      .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`),
     ...(learned ? [LEARNED_BODY] : []),
   ].join('\n');
+
+  const context = () =>
+    [...required, renderList(byName, remoteByName)].filter(Boolean).join('\n');
 
   const refreshContext = async () => {
     ({local: byName, remote: remoteByName} = await scanAll());
 
-    return renderList(byName, remoteByName);
+    return context();
   };
 
   const loadSkill = toolFromDef({
@@ -419,7 +427,7 @@ export async function skillsForSession(
         slot: 'skills',
         title: 'Skills',
         body,
-        context: renderList(byName, remoteByName),
+        context: context(),
         refreshContext,
       },
     ],
@@ -527,9 +535,11 @@ const SCOPE_LABEL: Record<SkillInfo['scope'], string> = {
   learned: ' (learned)',
   project: ' (this project)',
   runner: ' (runner)',
+  mcp: ' (mcp)',
 };
 
 const PRECEDENCE: Record<SkillInfo['scope'], number> = {
+  mcp: -1,
   app: 0,
   global: 1,
   learned: 2,
@@ -549,6 +559,7 @@ export async function scanSkills(
   sandbox?: SkillSandbox,
   extraGlobalRoots?: readonly SkillRoot[],
   extraSkills?: readonly SkillInfo[],
+  excludeAppSkills?: readonly string[],
 ): Promise<Map<string, SkillInfo>> {
   const {skills} = await listSkills(
     null,
@@ -562,9 +573,11 @@ export async function scanSkills(
     ),
   );
 
+  const excluded = excludeAppSkills?.length ? new Set(excludeAppSkills) : null;
   const byName = new Map<string, SkillInfo>();
 
   for (const s of skills) {
+    if (excluded && s.scope === 'app' && excluded.has(s.name)) continue;
     const prev = byName.get(s.name);
     if (!prev || PRECEDENCE[s.scope] > PRECEDENCE[prev.scope])
       byName.set(s.name, s);

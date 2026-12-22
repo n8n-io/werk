@@ -1,37 +1,71 @@
+import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
+
 import {useSidebarWidth} from '../features/sidebar/use-sidebar-width';
 
 export const PANEL_TABS = [
   'changes',
+  'issue',
+  'pulls',
   'files',
   'agents',
   'ports',
   'scripts',
   'schedules',
 ] as const;
-export type PanelTab = (typeof PANEL_TABS)[number];
+export type BuiltInPanelTab = (typeof PANEL_TABS)[number];
+export type ModPanelTab = `mod:${string}:${string}`;
+export type PanelTab = BuiltInPanelTab | ModPanelTab;
 
-const GIT_PANEL_TABS: readonly PanelTab[] = PANEL_TABS.filter(
-  t => t !== 'schedules',
-);
+export function modPanelTabId(modId: string, panelId: string): ModPanelTab {
+  return `mod:${modId}:${panelId}`;
+}
 
-const NON_GIT_PANEL_TABS: readonly PanelTab[] = ['files', 'agents', 'scripts'];
+export function isModPanelTab(tab: PanelTab): tab is ModPanelTab {
+  return tab.startsWith('mod:');
+}
 
-const NON_GIT_SCHEDULE_TABS: readonly PanelTab[] = [
-  ...NON_GIT_PANEL_TABS,
-  'schedules',
-];
+const GIT_ONLY: readonly BuiltInPanelTab[] = ['changes', 'ports'];
+
+/** Each combination's list, made once, so the panel's memoized parts keep the same tabs between renders. */
+const shownTabs = new Map<string, readonly PanelTab[]>();
 
 /**
- * The right panel's tabs for a workspace: Source Control and Ports only appear when the workspace has git, and
- * Schedules only while a thread that can have schedules (not a bot's conversation) is open.
+ * The right panel's tabs for a workspace: Source Control and Ports only appear when the workspace has git, Schedules
+ * only while a thread that can have schedules (not a bot's conversation) is open, and Issue only while the open thread
+ * is linked to an issue.
  */
 export const visiblePanelTabs = (
   hasGit: boolean,
   schedules = false,
+  issue = false,
+  modPanels: readonly ModPanelContribution[] = [],
+  pulls = false,
 ): readonly PanelTab[] => {
-  if (hasGit) return schedules ? PANEL_TABS : GIT_PANEL_TABS;
+  const matchingMods = modPanels.filter(p => {
+    if (p.when === 'git') return hasGit;
+    if (p.when === 'thread') return schedules;
 
-  return schedules ? NON_GIT_SCHEDULE_TABS : NON_GIT_PANEL_TABS;
+    return true;
+  });
+
+  const key = `${hasGit}:${schedules}:${issue}:${pulls}`;
+  let base = shownTabs.get(key);
+
+  if (!base) {
+    base = PANEL_TABS.filter(
+      t =>
+        (hasGit || !GIT_ONLY.includes(t)) &&
+        (pulls || t !== 'pulls') &&
+        (schedules || t !== 'schedules') &&
+        (issue || t !== 'issue'),
+    );
+
+    shownTabs.set(key, base);
+  }
+
+  if (matchingMods.length === 0) return base;
+
+  return [...base, ...matchingMods.map(p => modPanelTabId(p.modId, p.id))];
 };
 
 /** The active tab to show, falling back to `files` when the stored tab isn't available in this workspace. */

@@ -14,6 +14,7 @@ import {
   StartThreadsIn,
   SubagentAccess,
   ThreadPlacementDefault,
+  VoiceInputMode,
 } from '../index.ts';
 import {
   MAX_PROJECT_IMAGE_CHARS,
@@ -75,6 +76,10 @@ export const SettingsUpdate = z.strictObject({
   subagentMaxConcurrent: z.number().int().min(1).max(64).optional(),
   observerModelId: Id.nullable().optional(),
   decisionModelId: Id.nullable().optional(),
+  voiceModelId: text(120).nullable().optional(),
+  voiceName: text(60).nullable().optional(),
+  voiceSpokenReplies: z.boolean().optional(),
+  voiceInputMode: VoiceInputMode.optional(),
   pushSnapshots: z.boolean().optional(),
   messageWhileRunning: MessageWhileRunning.optional(),
   memoryAskFirst: z.boolean().optional(),
@@ -83,6 +88,7 @@ export const SettingsUpdate = z.strictObject({
   startThreadsIn: StartThreadsIn.optional(),
   autoPullDefaultBranch: z.boolean().optional(),
   promptSuggestions: z.boolean().optional(),
+  commitAttribution: z.boolean().optional(),
   /** Files git ignores that new worktrees get a copy of, in every project; empty copies nothing. */
   worktreeCopy: z.array(text(200)).max(50).optional(),
   /** Days archived threads are kept before permanent deletion; 0 keeps them forever. */
@@ -207,6 +213,8 @@ export const QueueMessageInput = z
     intent: MessageIntent.optional(),
     /** Overrides `messageWhileRunning` (and the bot steer default) for this message. */
     mode: MessageWhileRunning.optional(),
+    /** Target thread to queue into; defaults to the active thread. */
+    threadId: Id.optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,
@@ -273,7 +281,7 @@ export type SharedChoice = z.infer<typeof SharedChoice>;
 const MergeStrategy = z.enum(['merge', 'rebase']);
 
 /** A branch name git would accept for a new branch; checked again by git itself. */
-const BranchName = z
+export const BranchName = z
   .string()
   .trim()
   .min(1)
@@ -299,29 +307,58 @@ const ExistingBranch = z
   .max(250)
   .regex(/^[^-\s]\S*$/, 'Not a branch name.');
 
+export const DiffScopeInput = z.strictObject({
+  stage: z.literal('branch'),
+  base: z.string().min(1).max(300),
+});
+export type DiffScopeInput = z.infer<typeof DiffScopeInput>;
+
+export const PostPrReviewInput = z.strictObject({
+  prNumber: z.number().int().min(1),
+  event: z.enum(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']),
+  body: z.string().max(50_000),
+  comments: z
+    .array(
+      z.strictObject({
+        path: z.string().min(1).max(4096),
+        line: z.number().int().min(1),
+        side: z.enum(['LEFT', 'RIGHT']),
+        body: z.string().min(1).max(20_000),
+      }),
+    )
+    .max(200),
+});
+export type PostPrReviewInput = z.infer<typeof PostPrReviewInput>;
+
 export const CreateWorktreeInput = z
   .strictObject({
-    /** A new branch to cut. Omitted lets Rokura pick one. */
+    /** A new branch to cut. Omitted lets n8n Werk pick one. */
     branch: BranchName.optional(),
     /** The branch, local or remote, to cut it from; omitted starts from the one Local is on. */
     from: ExistingBranch.optional(),
     /** An existing branch to open the worktree on instead of cutting a new one. A remote branch (`origin/x`) gets a
      * local branch of the same name that tracks it. */
     existing: ExistingBranch.optional(),
+    /** A GitHub pull request number to fetch and check out into a new worktree. */
+    pr: z.number().int().min(1).optional(),
     /** What to call it; defaults to its branch. */
     name: z.string().trim().min(1).max(100).optional(),
     /** Where to make it: beside Local on this computer (default), or on the project's cloud machine. */
     placement: Placement.optional(),
-    /** The folder of a worktree made outside n8n Loop, to add to the sidebar as it is instead of making one. */
+    /** The folder of a worktree made outside n8n Werk, to add to the sidebar as it is instead of making one. */
     adopt: z.string().min(1).max(4096).optional(),
   })
   .refine(
-    i => !i.existing || (!i.branch && !i.from),
+    i => !i.existing || (!i.branch && !i.from && !i.pr),
     'Pick an existing branch or name a new one, not both.',
   )
   .refine(
-    i => !i.adopt || (!i.existing && !i.branch && !i.from),
+    i => !i.adopt || (!i.existing && !i.branch && !i.from && !i.pr),
     'Add a worktree from disk or make a new one, not both.',
+  )
+  .refine(
+    i => !i.pr || (!i.existing && !i.branch && !i.from && !i.adopt),
+    'Check out a pull request or a branch, not both.',
   );
 export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 

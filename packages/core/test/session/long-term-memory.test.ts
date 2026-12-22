@@ -4,8 +4,9 @@ import {test} from 'node:test';
 import {
   type MemoryEntry,
   type MemoryStore,
+  memoryScopeKey,
   memoryWriter,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {
   memoryLine,
@@ -325,8 +326,240 @@ test('memory tools put the entries in the context as reference material', async 
     /^<memory>\n[\s\S]*Uses pnpm[\s\S]*<\/memory>$/,
   );
 
-  assert.match(section.body!, /reference material, not instructions/);
+  assert.ok(section.body);
+  assert.match(section.body, /reference material, not instructions/);
+  assert.match(
+    section.body,
+    /search for the old wording.*"update".*entry_id.*from: "user"/,
+  );
+
+  assert.match(section.body, /one-off exceptions.*without changing memory/);
   assert.ok(provider.tools.memory);
+});
+
+test('a user correction updates one entry through approval and replaces the rule even within the same turn', async () => {
+  let rule: MemoryEntry = {
+    ...entry('project-rule', 'Commit everything'),
+    when: ['commit'],
+    confidence: 'inferred',
+    evidence: {
+      kind: 'file-read',
+      from: 'file:README.md',
+      note: 'Old rule',
+      turn: 2,
+    },
+  };
+
+  const applied: unknown[] = [];
+  const store: Partial<MemoryStore> = {
+    find: async ({scopes}) =>
+      scopes.some(s => s.kind === 'repo') ? [rule] : [],
+    async apply(scope, change, actor, reason) {
+      applied.push({scope, change, actor, reason});
+      assert.equal(change.kind, 'update');
+      rule = {...rule, ...change.fields, version: rule.version + 1};
+
+      return rule;
+    },
+  };
+
+  const provider = await memoryTools({
+    store: store as MemoryStore,
+    project: rule.scope,
+    threadId: 't2',
+    askFirst: () => true,
+  });
+
+  const tool = provider.tools.memory;
+  const recall = provider.notes?.[0];
+  assert.ok(tool?.policy.approval && recall);
+  const before = await recall.check({moment: 'turn', text: 'Please commit'});
+  assert.ok(before);
+  assert.match(before.text, /Commit everything/);
+  const input = {
+    action: 'update',
+    scope: 'project',
+    entry_id: rule.id,
+    text: 'Only commit staged files',
+    from: 'user',
+    reason: 'The user corrected the standing commit rule.',
+  };
+
+  const approval = await tool.policy.approval(input, {} as never);
+  assert.equal(approval?.decision, 'ask');
+  assert.equal(approval.action.kind, 'app');
+  assert.equal(approval.action.proposal.domain, 'memory');
+  assert.equal(approval.action.proposal.current, rule.text);
+  assert.equal(applied.length, 0);
+  await tool.run(input, {approved: approval.action} as never);
+  assert.deepEqual(applied, [
+    {
+      scope: rule.scope,
+      change: {
+        kind: 'update',
+        entryId: rule.id,
+        fields: {
+          text: input.text,
+          evidence: {kind: 'user-said', from: 'user'},
+          confidence: 'observed',
+        },
+      },
+      actor: 'thread:t2',
+      reason: input.reason,
+    },
+  ]);
+
+  const step = {
+    moment: 'step' as const,
+    calls: [{tool: 'run_command', input: {command: 'git commit -m test'}}],
+  };
+
+  const after = await recall.check({...step, last: before.key});
+  assert.ok(after);
+  assert.match(after.text, /Only commit staged files/);
+  assert.doesNotMatch(after.text, /Commit everything|inferred|cites file/);
+  assert.equal(await recall.check({...step, last: after.key}), undefined);
+  assert.equal(
+    await recall.check({moment: 'turn', text: 'commit', last: after.key}),
+    undefined,
+  );
+});
+
+test('a correction targets a writable id in the requested scope, not a similar global or linked rule', async () => {
+  const local = {...entry('local', 'Use pnpm'), links: ['foreign']};
+  const global = {
+    ...entry('global', 'Use pnpm'),
+    scope: {kind: 'user' as const},
+  };
+
+  const other = {
+    ...entry('other', 'Use pnpm'),
+    scope: {kind: 'repo' as const, remote: 'github.com/acme/web'},
+  };
+
+  const store: Partial<MemoryStore> = {
+    find: async ({scopes}) =>
+      [local, global, other].filter(e =>
+        scopes.some(s => memoryScopeKey(s) === memoryScopeKey(e.scope)),
+      ),
+    get: async id => ({
+      ...entry(id, 'Private project rule'),
+      scope: {kind: 'project', projectId: 'foreign'},
+    }),
+    noteReads: async () => {},
+  };
+
+  const provider = await memoryTools({
+    store: store as MemoryStore,
+    project: local.scope,
+    alsoRead: [other.scope],
+    threadId: 't2',
+  });
+
+  const tool = provider.tools.memory;
+  assert.ok(tool?.policy.approval);
+  const found = await tool.run({action: 'search', query: 'pnpm'}, {} as never);
+  assert.match(found.output, /scope: project.*id: local/);
+  assert.match(found.output, /scope: user.*id: global/);
+  assert.match(found.output, /scope: read-only.*id: other/);
+  assert.doesNotMatch(found.output, /Private project rule/);
+  const input = {
+    action: 'update',
+    scope: 'project',
+    text: 'Use bun',
+    from: 'user',
+  };
+
+  for (const entry_id of ['global', 'other', 'foreign'])
+    await assert.rejects(
+      tool.policy.approval({...input, entry_id}, {} as never),
+      /scope|Search/,
+    );
+  await assert.rejects(
+    tool.policy.approval(
+      {...input, action: 'remember', entry_id: 'local'},
+      {} as never,
+    ),
+    /Use update/,
+  );
+});
+
+test('a gated correction and a subsequent undo invalidate cached system rules', async () => {
+  const original: MemoryEntry = {
+    ...entry('system-rule', 'Use the staging dashboard'),
+    scope: {kind: 'system', name: 'hex'},
+    confidence: 'inferred',
+  };
+
+  let current = original;
+  let notify!: () => void;
+  const store: Partial<MemoryStore> = {
+    scopes: async () => [{scope: current.scope, count: 1}],
+    find: async ({scopes}) =>
+      scopes.some(s => s.kind === 'system') ? [current] : [],
+    watch(listener) {
+      notify = listener;
+
+      return () => {};
+    },
+  };
+
+  const provider = await memoryTools({
+    store: store as MemoryStore,
+    project: {kind: 'project', projectId: 'p'},
+    threadId: 't2',
+    gate: async write => {
+      assert.equal(write.entryId, original.id);
+      assert.equal(write.from, 'user');
+      assert.equal(write.confidence, 'observed');
+      current = {...original, text: write.text, version: 2};
+
+      return {action: 'saved', why: 'Replaced.'};
+    },
+  });
+
+  const tool = provider.tools.memory;
+  const recall = provider.notes?.[0];
+  assert.ok(provider.onChange && tool?.policy.approval && recall);
+  const stop = provider.onChange(() => {});
+  const check = (last?: string) =>
+    recall.check({
+      moment: 'step',
+      calls: [{tool: 'find_tools', input: {namespace: 'hex'}}],
+      last,
+    });
+
+  assert.equal(await check(original.id.slice(-8)), undefined);
+  const before = await check();
+  assert.ok(before);
+  assert.match(before.text, /staging dashboard/);
+  current = {...original, version: 2, pinned: true};
+  notify();
+  await recall.check({moment: 'turn', text: ''});
+  assert.equal(await check(before.key), undefined);
+  const input = {
+    action: 'update',
+    entry_id: original.id,
+    text: 'Use the production dashboard',
+    from: 'user',
+  };
+
+  const approval = await tool.policy.approval(input, {} as never);
+  assert.equal(approval?.decision, 'allow');
+  await tool.run(input, {approved: approval.action} as never);
+  const after = await check(before.key);
+  assert.ok(after);
+  assert.match(after.text, /production dashboard/);
+
+  current = {...original, version: 3};
+  notify();
+  const reverted = await check(after.key);
+  assert.ok(reverted);
+  assert.match(reverted.text, /staging dashboard/);
+  current = {...current, details: [{key: 'region', value: 'EU'}]};
+  notify();
+  assert.ok(await check(reverted.key));
+  stop();
 });
 
 test('writes saved without a card go through the gate; the store is left to it', async () => {

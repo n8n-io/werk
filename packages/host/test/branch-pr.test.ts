@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {parsePr, prMatchesCheckout} from '../src/git/branch-pr';
+import {failedAnswer, parsePr, prMatchesCheckout} from '../src/git/branch-pr';
 
 const pr = (fields: Record<string, unknown>): string =>
   JSON.stringify({
@@ -177,6 +177,9 @@ test('reads the pull request gh reports, with draft, merged and closed told apar
     state: 'open',
   });
 
+  assert.equal(parsePr(pr({body: 'Fixes CET-12'}))?.body, 'Fixes CET-12');
+  assert.equal('body' in parsePr(pr({body: ''}))!, false);
+  assert.equal('body' in parsePr(pr({body: null}))!, false);
   assert.equal(parsePr(pr({isDraft: true}))?.state, 'draft');
   assert.equal(parsePr(pr({state: 'MERGED'}))?.state, 'merged');
   assert.equal(parsePr(pr({state: 'CLOSED', isDraft: true}))?.state, 'closed');
@@ -272,5 +275,53 @@ test('prMatchesCheckout rejects stale merged/closed PRs on reused branches or af
   assert.equal(
     prMatchesCheckout({...merged, state: 'draft'}, {worktreeCreatedAt: dec3}),
     true,
+  );
+});
+
+test('counts the latest run of each check by outcome and names the first failed ones', () => {
+  const read = parsePr(
+    pr({
+      statusCheckRollup: [
+        {name: 'unit', workflowName: 'ci', conclusion: 'FAILURE'},
+        {name: 'lint', workflowName: 'ci', conclusion: 'SUCCESS'},
+        {
+          name: 'e2e',
+          workflowName: 'ci',
+          status: 'IN_PROGRESS',
+          conclusion: '',
+        },
+        {name: 'docs', workflowName: 'ci', conclusion: 'SKIPPED'},
+        {context: 'license', state: 'ERROR'},
+        {context: 'a', state: 'FAILURE'},
+        {context: 'b', state: 'FAILURE'},
+      ],
+    }),
+  );
+
+  assert.equal(read?.checks, 'failure');
+  assert.deepEqual(read?.checkCounts, {
+    failed: 4,
+    pending: 1,
+    passed: 1,
+    skipped: 1,
+  });
+
+  assert.deepEqual(read?.failedChecks, ['unit', 'license', 'a']);
+  assert.equal(
+    parsePr(pr({statusCheckRollup: [{state: 'SUCCESS'}]}))?.failedChecks,
+    undefined,
+  );
+});
+
+test('a failed gh pr view means no PR only when gh says so; anything else could not be told', () => {
+  assert.equal(
+    failedAnswer('no pull requests found for branch "flo/x"\n'),
+    null,
+  );
+
+  assert.equal(failedAnswer('error connecting to api.github.com\n'), undefined);
+  assert.equal(
+    failedAnswer('API rate limit exceeded for user ID 1.\n'),
+    undefined,
   );
 });

@@ -3,19 +3,23 @@ import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {createServer, type Server} from 'node:http';
 import path from 'node:path';
 
-import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
+  OAuthClientProvider,
+  OAuthDiscoveryState,
   OAuthTokens,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
-import {writeFileAtomic} from '@n8n-loop/core';
+} from '@modelcontextprotocol/client';
+import {writeFileAtomic} from '@n8n-werk/core';
 import {
+  CLOUD_OAUTH_ORIGINS,
   DESKTOP_OAUTH_REDIRECT_URI,
   MCP_CLIENT_METADATA,
-} from '@n8n-loop/protocol/constants';
+  mcpClientMetadataForOrigin,
+} from '@n8n-werk/protocol/constants';
 
-import {loopHome} from './config.ts';
+import {hash, loopHome} from './config.ts';
+import {oauthCallbackPage} from './oauth-page.ts';
 
 /** Saved OAuth registrations and tokens, by server URL. Desktop encrypts them; `FileAuthStore` keeps a private file. */
 export interface AuthStore {
@@ -54,6 +58,8 @@ interface Saved {
   /** The redirect the client was registered with; another one needs a new registration. */
   redirectUrl?: string;
   tokens?: OAuthTokens;
+  /** A refresh keeps this grant, a new interactive login never does. */
+  grant?: string;
   /** The server once turned n8n Loop away for lack of a sign-in, so without tokens it's known to need one. */
   needsSignIn?: boolean;
 }
@@ -65,6 +71,13 @@ const loadSaved = (store: AuthStore, key: string): Saved => {
     return {};
   }
 };
+
+/** Older sign-ins have no grant id. Pin those to their original credentials until the next login. */
+export function grantId(store: AuthStore, key: string): string | undefined {
+  const saved = loadSaved(store, key);
+
+  return saved.tokens && (saved.grant ?? hash(saved.tokens));
+}
 
 /** Whether the server at `key` is known to want a sign-in. */
 export const needsSignIn = (store: AuthStore, key: string) =>
@@ -121,6 +134,8 @@ export interface PresetClient {
  */
 export class OAuthProvider implements OAuthClientProvider {
   private verifier = '';
+  private exchangingCode = false;
+  private discovery?: OAuthDiscoveryState;
   readonly stateValue = randomBytes(16).toString('hex');
 
   constructor(
@@ -147,20 +162,31 @@ export class OAuthProvider implements OAuthClientProvider {
   /** The SDK prefers an existing client, then CIMD if advertised, then dynamic registration. */
   get clientMetadataUrl(): string | undefined {
     if (this.preset) return undefined;
-    const {client_id, redirect_uris} = MCP_CLIENT_METADATA;
-    if (redirect_uris.includes(this.redirect)) return client_id;
+
+    for (const origin of CLOUD_OAUTH_ORIGINS) {
+      const {client_id, redirect_uris} = mcpClientMetadataForOrigin(origin);
+
+      if (redirect_uris.includes(this.redirect)) {
+        // Keep desktop loopback redirects pinned to the stable MCP_CLIENT_METADATA.client_id.
+        return this.redirect === DESKTOP_OAUTH_REDIRECT_URI
+          ? MCP_CLIENT_METADATA.client_id
+          : client_id;
+      }
+    }
 
     // RFC 8252 §7.3: only the loopback port may vary when the preferred one is busy.
     if (!URL.canParse(this.redirect)) return undefined;
     const local = new URL(DESKTOP_OAUTH_REDIRECT_URI);
     local.port = new URL(this.redirect).port;
 
-    return local.href === this.redirect ? client_id : undefined;
+    return local.href === this.redirect
+      ? MCP_CLIENT_METADATA.client_id
+      : undefined;
   }
 
   get clientMetadata(): OAuthClientMetadata {
     return {
-      client_name: 'n8n Loop',
+      client_name: 'n8n Werk',
       redirect_uris: [this.redirect],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
@@ -204,10 +230,15 @@ export class OAuthProvider implements OAuthClientProvider {
     this.signal?.throwIfAborted();
     this.save({
       ...this.load(),
+      grant: this.exchangingCode
+        ? this.stateValue
+        : (grantId(this.store, this.key) ?? this.stateValue),
       tokens,
       // A preset client registers nothing, so the tokens mark where its sign-ins land.
       ...(this.preset ? {redirectUrl: this.redirect} : {}),
     });
+
+    this.exchangingCode = false;
   }
 
   redirectToAuthorization(url: URL): void {
@@ -217,11 +248,23 @@ export class OAuthProvider implements OAuthClientProvider {
     this.onAuthorize?.(url);
   }
 
+  // Bind the callback to the issuer discovered for this sign-in, like the PKCE verifier.
+  saveDiscoveryState(state: OAuthDiscoveryState): void {
+    this.discovery = state;
+  }
+
+  discoveryState(): OAuthDiscoveryState | undefined {
+    return this.discovery;
+  }
+
   saveCodeVerifier(verifier: string): void {
     this.verifier = verifier;
   }
 
   codeVerifier(): string {
+    // Even an explicit sign-in can just refresh or stamp the issuer. Only a code exchange reads the PKCE verifier.
+    this.exchangingCode = true;
+
     return this.verifier;
   }
 
@@ -236,14 +279,16 @@ export class OAuthProvider implements OAuthClientProvider {
     }
 
     // A preset client can't be registered again: a rejected one needs a new sign-in file, not a new registration.
-    if (scope === 'client' && !this.preset) this.save({tokens: saved.tokens});
+    if (scope === 'client' && !this.preset)
+      this.save({tokens: saved.tokens, grant: saved.grant});
 
     if (scope === 'tokens') {
-      this.save({...saved, tokens: undefined});
+      this.save({...saved, tokens: undefined, grant: undefined});
       clearRefreshCache(this.store, this.key);
     }
 
-    if (scope === 'verifier') this.verifier = '';
+    if (scope === 'all' || scope === 'verifier') this.verifier = '';
+    if (scope === 'all' || scope === 'discovery') this.discovery = undefined;
   }
 
   private load(): Saved {
@@ -280,6 +325,69 @@ export const isSignedIn = (store: AuthStore, key: string) => {
     return false;
   }
 };
+
+export const savedTokens = (
+  store: AuthStore,
+  key: string,
+): OAuthTokens | undefined => loadSaved(store, key).tokens;
+
+const REVOKE_TIMEOUT_MS = 15_000;
+
+/**
+ * Revokes the user's GitHub authorization through the token broker, since GitHub wants the client secret for it.
+ * Returns whether GitHub access is gone; never throws.
+ */
+export async function revokeGithubSignIn(
+  tokenProxy: NonNullable<PresetClient['tokenProxy']>,
+  tokens: OAuthTokens,
+): Promise<boolean> {
+  try {
+    const res = await fetch(
+      tokenProxy.proxyUrl.replace(/\/token$/, '/revoke'),
+      {
+        method: 'POST',
+        body: new URLSearchParams({
+          access_token: tokens.access_token,
+          ...(tokens.refresh_token
+            ? {refresh_token: tokens.refresh_token}
+            : {}),
+        }),
+        signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
+      },
+    );
+
+    return res.status === 204;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Revokes the user's Google authorization, which needs no client secret. Returns whether Google access is gone; never
+ * throws.
+ */
+export async function revokeGoogleSignIn(
+  tokens: OAuthTokens,
+): Promise<boolean> {
+  try {
+    const res = await fetch('https://oauth2.googleapis.com/revoke', {
+      method: 'POST',
+      // Revoking the refresh token ends its access tokens too.
+      body: new URLSearchParams({
+        token: tokens.refresh_token ?? tokens.access_token,
+      }),
+      signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
+    });
+
+    if (res.ok) return true;
+    const body = (await res.json()) as {error?: string};
+
+    // Already expired or revoked.
+    return body.error === 'invalid_token';
+  } catch {
+    return false;
+  }
+}
 
 const normalizedUrl = (raw: string): string | undefined => {
   try {
@@ -638,12 +746,23 @@ export interface OAuthCallbackReservation {
   release(): void;
 }
 
+interface OAuthResponse {
+  code: string;
+  iss?: string;
+}
+
 /** Where the user's browser returns after signing in to an MCP server, carrying the authorization code. */
 export interface OAuthCallback {
   /** Reserves the redirect URI registered with the OAuth server; the callback stays available until the reservation is released. */
   reserve(): Promise<OAuthCallbackReservation>;
-  /** Resolves with the authorization code for the sign-in started with `state`. */
-  wait(state: string, timeoutMs: number, signal?: AbortSignal): Promise<string>;
+  /** Returns the code and optional RFC 9207 issuer for the sign-in started with `state`. */
+  wait(
+    state: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    label?: string,
+    icon?: string,
+  ): Promise<OAuthResponse>;
   /** Cancels any pending sign-ins and releases resources. */
   close(): void;
 }
@@ -655,7 +774,12 @@ export interface OAuthCallback {
 export class ExternalOAuthCallback implements OAuthCallback {
   private readonly waiting = new Map<
     string,
-    {resolve: (code: string) => void; reject: (err: Error) => void}
+    {
+      resolve: (response: OAuthResponse) => void;
+      reject: (err: Error) => void;
+      label?: string;
+      icon?: string;
+    }
   >();
 
   constructor(private readonly redirectUrl: string) {}
@@ -668,7 +792,9 @@ export class ExternalOAuthCallback implements OAuthCallback {
     state: string,
     timeoutMs: number,
     signal?: AbortSignal,
-  ): Promise<string> {
+    label?: string,
+    icon?: string,
+  ): Promise<OAuthResponse> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(cancelledError());
 
@@ -687,10 +813,12 @@ export class ExternalOAuthCallback implements OAuthCallback {
       signal?.addEventListener('abort', onAbort, {once: true});
 
       this.waiting.set(state, {
-        resolve: code => {
+        label,
+        icon,
+        resolve: response => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', onAbort);
-          resolve(code);
+          resolve(response);
         },
         reject: err => {
           clearTimeout(timer);
@@ -714,7 +842,7 @@ export class ExternalOAuthCallback implements OAuthCallback {
     const code = params.get('code');
     const error = params.get('error_description') ?? params.get('error');
 
-    if (code) pending.resolve(code);
+    if (code) pending.resolve({code, iss: params.get('iss') ?? undefined});
     else
       pending.reject(
         new Error(
@@ -724,11 +852,12 @@ export class ExternalOAuthCallback implements OAuthCallback {
 
     return {
       status: 200,
-      html: page(
-        code
-          ? 'Signed in. You can close this tab and go back to n8n Loop.'
-          : "Sign-in didn't finish.",
-      ),
+      html: oauthCallbackPage({
+        ok: Boolean(code),
+        service: pending.label,
+        serviceIcon: pending.icon,
+        error: error ?? undefined,
+      }),
     };
   }
 
@@ -751,7 +880,12 @@ export class OAuthCallbackServer implements OAuthCallback {
   private readonly reservations = new Set<object>();
   private readonly waiting = new Map<
     string,
-    {resolve: (code: string) => void; reject: (err: Error) => void}
+    {
+      resolve: (response: OAuthResponse) => void;
+      reject: (err: Error) => void;
+      label?: string;
+      icon?: string;
+    }
   >();
 
   /** Reserves the redirect URL, starting the server if it isn't running; it stays open until every reservation is released and no sign-in is waiting. */
@@ -782,7 +916,9 @@ export class OAuthCallbackServer implements OAuthCallback {
     state: string,
     timeoutMs: number,
     signal?: AbortSignal,
-  ): Promise<string> {
+    label?: string,
+    icon?: string,
+  ): Promise<OAuthResponse> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(cancelledError());
 
@@ -801,10 +937,12 @@ export class OAuthCallbackServer implements OAuthCallback {
       signal?.addEventListener('abort', onAbort, {once: true});
 
       this.waiting.set(state, {
-        resolve: code => {
+        label,
+        icon,
+        resolve: response => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', onAbort);
-          resolve(code);
+          resolve(response);
         },
         reject: err => {
           clearTimeout(timer);
@@ -857,18 +995,21 @@ export class OAuthCallbackServer implements OAuthCallback {
       res
         .writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
           connection: 'close',
         })
         .end(
-          page(
-            code
-              ? 'Signed in. You can close this tab and go back to n8n Loop.'
-              : "Sign-in didn't finish.",
-          ),
+          oauthCallbackPage({
+            ok: Boolean(code),
+            service: pending.label,
+            serviceIcon: pending.icon,
+            error: error ?? undefined,
+          }),
         );
 
       this.finish(state);
-      if (code) pending.resolve(code);
+      if (code)
+        pending.resolve({code, iss: url.searchParams.get('iss') ?? undefined});
       else
         pending.reject(
           new Error(
@@ -896,8 +1037,4 @@ export class OAuthCallbackServer implements OAuthCallback {
 
     return `http://${desktopCallback.hostname}:${port}${CALLBACK_PATH}`;
   }
-}
-
-function page(message: string): string {
-  return `<!doctype html><meta charset="utf-8"><title>n8n Loop</title><body style="font:16px system-ui;display:grid;place-items:center;height:90vh;color:#333"><p>${message}</p>`;
 }

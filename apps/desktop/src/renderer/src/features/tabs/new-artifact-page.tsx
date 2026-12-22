@@ -1,12 +1,13 @@
 import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
-} from '@n8n-loop/protocol/host-api/artifacts';
+} from '@n8n-werk/protocol/host-api/artifacts';
 import {SearchIcon} from 'lucide-react';
 import {type KeyboardEvent, type ReactNode, useState} from 'react';
 
 import {ComposeIcon, TerminalIcon} from '@/components/icons';
 import {ArtifactIcon} from '@/features/artifacts';
+import {shortcutHint} from '@/lib/shortcuts';
 
 /** One of the thread's artifacts, as the page lists it. */
 export interface ArtifactChoice {
@@ -23,8 +24,20 @@ export interface OpenTabChoice {
   kind: ArtifactKind | 'terminal';
 }
 
+/** A mod's side panel. */
+export interface ModPanelChoice {
+  id: string;
+  title: string;
+  modName: string;
+  icon: ReactNode;
+}
+
 /** Kinds that are coming: listed so the palette shows where it's going, but not selectable yet. */
 const SOON: {key: string; icon: ReactNode; title: string}[] = [];
+
+const NEW_THREAD_KEY = shortcutHint('new-thread');
+const TERMINAL_KEY = shortcutHint('toggle-terminal');
+const EXPLORER_KEY = shortcutHint('panel-files');
 
 const ROW =
   'flex w-full cursor-pointer items-center gap-3 rounded-(--radius-sm) px-3 py-2 text-left outline-none transition-colors duration-(--duration-fast)';
@@ -43,6 +56,8 @@ export function NewArtifactPage({
   onNewBrowser,
   onOpenArtifact,
   onOpenExplorer,
+  modPanels = [],
+  onOpenModPanel,
 }: {
   openTabs: OpenTabChoice[];
   onOpenTab: (id: string) => void;
@@ -57,6 +72,9 @@ export function NewArtifactPage({
   onOpenArtifact: (group: string) => void;
   /** Absent where the project's files aren't at hand, as in the cloud. */
   onOpenExplorer?: () => void;
+  /** Mods can't open tabs, so theirs open in the side panel. */
+  modPanels?: ModPanelChoice[];
+  onOpenModPanel?: (id: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -71,6 +89,7 @@ export function NewArtifactPage({
           icon: <ComposeIcon size={16} />,
           title: 'New thread',
           note: '',
+          shortcut: NEW_THREAD_KEY,
           run: onNewThread,
         },
       ]
@@ -84,6 +103,7 @@ export function NewArtifactPage({
         icon: <TerminalIcon size={16} />,
         title: name ? `New terminal in ${name}` : 'New terminal',
         note: '',
+        shortcut: folders.length <= 1 ? TERMINAL_KEY : undefined,
         run: () => onNewTerminal(i),
       })),
     );
@@ -102,6 +122,7 @@ export function NewArtifactPage({
       icon: <ArtifactIcon kind="explorer" size={16} />,
       title: 'File explorer',
       note: '',
+      shortcut: EXPLORER_KEY,
       run: onOpenExplorer,
     });
   const tabs: Item[] = openTabs.map(t => ({
@@ -125,13 +146,24 @@ export function NewArtifactPage({
     run: () => onOpenArtifact(a.group),
   }));
 
+  const mods: Item[] = onOpenModPanel
+    ? modPanels.map(p => ({
+        key: `mod:${p.id}`,
+        icon: p.icon,
+        title: p.title,
+        note: `${p.modName} · side panel`,
+        run: () => onOpenModPanel(p.id),
+      }))
+    : [];
+
   const found = (i: Item) => matches(i.title) || matches(i.note);
 
   const shownCreate = create.filter(i => matches(i.title));
   const shownExisting = [...tabs, ...existing].filter(found);
 
   const shownSoon = SOON.filter(s => matches(s.title));
-  const all = [...shownCreate, ...shownExisting];
+  const shownMods = mods.filter(found);
+  const all = [...shownCreate, ...shownExisting, ...shownMods];
   const current = Math.min(active, all.length - 1);
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -200,6 +232,11 @@ export function NewArtifactPage({
           )}
         </Section>
       )}
+      {shownMods.length > 0 && (
+        <Section title="From mods">
+          {render(shownMods, shownCreate.length + shownExisting.length)}
+        </Section>
+      )}
       {q && all.length + shownSoon.length === 0 && (
         <p className="px-3 py-2 text-muted-ink">Nothing matches.</p>
       )}
@@ -223,6 +260,7 @@ interface Item {
   icon: ReactNode;
   title: string;
   note: string;
+  shortcut?: string;
   run: () => void;
 }
 
@@ -246,7 +284,18 @@ function Row({
       <span className="shrink-0 text-muted-ink">{item.icon}</span>
       <span className="min-w-0 flex-1 truncate">{item.title}</span>
       {active ? (
-        <kbd className="shrink-0 font-sans text-[12px] text-muted-soft">↵</kbd>
+        <span className="flex shrink-0 items-center gap-2">
+          {item.shortcut && (
+            <kbd className="font-mono text-[11px] font-normal text-muted-soft">
+              {item.shortcut}
+            </kbd>
+          )}
+          <kbd className="font-sans text-[12px] text-muted-soft">↵</kbd>
+        </span>
+      ) : item.shortcut ? (
+        <kbd className="shrink-0 font-mono text-[11px] font-normal text-muted-soft">
+          {item.shortcut}
+        </kbd>
       ) : (
         <span className="shrink-0 text-muted-soft">{item.note}</span>
       )}

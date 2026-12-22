@@ -1,7 +1,13 @@
 import type {Batch, DataBackend} from '../backend';
 import {RevConflict} from '../record';
 import type {DocumentStore, EntryLog} from '../storage';
-import {insertRows, LOCAL_ACCOUNT_ID, nextVersion} from './pg-helpers';
+import {
+  bodyJson,
+  insertRows,
+  LOCAL_ACCOUNT_ID,
+  nextVersion,
+  pgTextArray,
+} from './pg-helpers';
 import type {Sql} from './sql';
 
 /** Records as rows of one table, by account_id, kind and id, each kind in its own order. Writes are saved before they resolve. */
@@ -47,8 +53,8 @@ export class PgRecords implements DataBackend {
 
           if (ids.length > 0) {
             const current = await tx.query<{id: string; rev: string | null}>(
-              'select id, rev::text as rev from records where account_id = $1 and kind = $2 and id in (select json_array_elements_text($3::json))',
-              [acct, kind, ids],
+              'select id, rev::text as rev from records where account_id = $1 and kind = $2 and id = any($3::text[])',
+              [acct, kind, pgTextArray(ids)],
             );
 
             const byId = new Map(
@@ -65,8 +71,8 @@ export class PgRecords implements DataBackend {
 
         if (write.delete.length > 0) {
           await tx.query(
-            'delete from records where account_id = $1 and kind = $2 and id in (select json_array_elements_text($3::json))',
-            [acct, kind, write.delete],
+            'delete from records where account_id = $1 and kind = $2 and id = any($3::text[])',
+            [acct, kind, pgTextArray(write.delete)],
           );
 
           const now = Date.now();
@@ -95,49 +101,44 @@ export class PgRecords implements DataBackend {
             write.put.map(row => {
               const r = row as {id: string; rev?: number};
 
-              return [
-                acct,
-                kind,
-                r.id,
-                r.rev ?? null,
-                pos++,
-                JSON.stringify(row),
-              ];
+              return [acct, kind, r.id, r.rev ?? null, pos++, bodyJson(row)];
             }),
             `on conflict (account_id, kind, id) do update set data = excluded.data, rev = excluded.rev,
              updated_at = now()`,
           );
 
           await tx.query(
-            'delete from sync_tombstones where account_id = $1 and kind = $2 and id in (select json_array_elements_text($3::json))',
-            [acct, kind, write.put.map(row => (row as {id: string}).id)],
+            'delete from sync_tombstones where account_id = $1 and kind = $2 and id = any($3::text[])',
+            [
+              acct,
+              kind,
+              pgTextArray(write.put.map(row => (row as {id: string}).id)),
+            ],
           );
         }
 
-        // An order names every row the collection keeps, in order; rows it leaves out are gone.
+        // Reorder rows named in `write.order` without deleting rows created concurrently by another writer.
         if (write.order) {
-          const removed = await tx.query<{id: string}>(
-            `delete from records where account_id = $1 and kind = $2
-             and id not in (select json_array_elements_text($3::json))
-             returning id`,
+          await tx.query(
+            `update records set pos = o.ord from json_array_elements_text($3::json) with ordinality as o(id, ord)
+             where records.account_id = $1 and records.kind = $2 and records.id = o.id
+               and records.pos is distinct from o.ord`,
             [acct, kind, write.order],
           );
 
-          if (removed.length > 0) {
-            const now = Date.now();
-            await insertRows(
-              tx,
-              'sync_tombstones',
-              ['account_id', 'kind', 'id', 'deleted_at'],
-              removed.map(r => [acct, kind, r.id, now]),
-              'on conflict (account_id, kind, id) do update set deleted_at = excluded.deleted_at',
-            );
-          }
-
           await tx.query(
-            `update records set pos = o.ord from json_array_elements_text($3::json) with ordinality as o(id, ord)
-             where records.account_id = $1 and records.kind = $2 and records.id = o.id`,
-            [acct, kind, write.order],
+            `with extra as (
+               select id, row_number() over (order by pos, id) as rn
+               from records
+               where account_id = $1 and kind = $2
+                 and id not in (select json_array_elements_text($3::json))
+             )
+             update records
+             set pos = $4 + extra.rn
+             from extra
+             where records.account_id = $1 and records.kind = $2 and records.id = extra.id
+               and records.pos is distinct from ($4 + extra.rn)`,
+            [acct, kind, write.order, write.order.length],
           );
         }
 
@@ -299,7 +300,7 @@ export class PgEntryLog implements EntryLog {
         tx,
         'log_entries',
         ['account_id', 'stream', 'entry'],
-        entries.map(e => [acct, stream, JSON.stringify(e)]),
+        entries.map(e => [acct, stream, bodyJson(e)]),
       ),
     );
   }
@@ -317,7 +318,7 @@ export class PgEntryLog implements EntryLog {
           tx,
           'log_entries',
           ['account_id', 'stream', 'entry'],
-          entries.map(e => [acct, stream, JSON.stringify(e)]),
+          entries.map(e => [acct, stream, bodyJson(e)]),
         );
       }
     });
@@ -334,8 +335,34 @@ export class PgEntryLog implements EntryLog {
   }
 
   async streams(prefix: string): Promise<string[]> {
+    // Recursive loose index scan (skip scan) on log_entries_pkey(account_id, stream, seq):
+    // touches one B-tree leaf per distinct stream instead of scanning all log rows.
     const rows = await this.sql.query<{stream: string}>(
-      'select distinct stream from log_entries where account_id = $1 and left(stream, length($2)) = $2 order by stream',
+      `with recursive s as (
+         (
+           select stream
+           from log_entries
+           where account_id = $1
+           order by stream asc
+           limit 1
+         )
+         union all
+         (
+           select l.stream
+           from s
+           join lateral (
+             select stream
+             from log_entries
+             where account_id = $1 and stream > s.stream
+             order by stream asc
+             limit 1
+           ) l on true
+         )
+       )
+       select stream
+       from s
+       where left(stream, length($2)) = $2
+       order by stream`,
       [this.accountId, prefix],
     );
 

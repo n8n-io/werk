@@ -25,7 +25,7 @@ import {
   minimalReasoning,
   observe,
   resolveModel,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {wrapLanguageModel, type ModelMessage} from 'ai';
 
 import {unpackHistory} from '../src/stores/thread-packing.ts';

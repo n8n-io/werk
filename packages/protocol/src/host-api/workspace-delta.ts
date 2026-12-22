@@ -164,7 +164,12 @@ export function diffWorkspace(
   const threads = diffList(prev.threads, next.threads);
   const set: Partial<Rest> = {};
 
-  for (const key of Object.keys(next) as (keyof Workspace)[]) {
+  const restKeys = new Set([
+    ...(Object.keys(prev) as (keyof Workspace)[]),
+    ...(Object.keys(next) as (keyof Workspace)[]),
+  ]);
+
+  for (const key of restKeys) {
     if (key === 'projects' || key === 'threads') continue;
     if (!same(prev[key], next[key])) Object.assign(set, {[key]: next[key]});
   }

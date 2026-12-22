@@ -5,7 +5,7 @@ import {describe, it} from 'node:test';
 import {
   createTelemetryClient,
   type TelemetryAdapter,
-} from '@n8n-loop/telemetry';
+} from '@n8n-werk/telemetry';
 
 import {createHttpServer} from '../src/http';
 
@@ -128,6 +128,49 @@ describe('HTTP server /healthz security gating', () => {
       assert.equal(captured[0]?.error.message, 'unexpected route crash');
       assert.equal(captured[0]?.properties.error_source, 'cloud_http');
       assert.equal(captured[0]?.properties.handled, true);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('redirects browser SPA GETs from legacy hosts to canonical publicUrl without redirecting API or healthz', async () => {
+    const server = createHttpServer({
+      publicUrl: 'https://n8n-werk.app',
+      gate: {
+        refusal: 'Unauthorized',
+        routes: async () => false,
+        reach: () => undefined,
+      },
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const {port} = server.address() as AddressInfo;
+
+    try {
+      const spa = await fetch(`http://127.0.0.1:${port}/threads?foo=1`, {
+        redirect: 'manual',
+        headers: {'x-forwarded-host': 'loop.n8n.io'},
+      });
+
+      assert.equal(spa.status, 302);
+      assert.equal(
+        spa.headers.get('location'),
+        'https://n8n-werk.app/threads?foo=1',
+      );
+
+      const health = await fetch(`http://127.0.0.1:${port}/healthz`, {
+        redirect: 'manual',
+        headers: {'x-forwarded-host': 'loop.n8n.io'},
+      });
+
+      assert.equal(health.status, 200);
+
+      const caps = await fetch(`http://127.0.0.1:${port}/api/capabilities`, {
+        redirect: 'manual',
+        headers: {'x-forwarded-host': 'loop.n8n.io'},
+      });
+
+      assert.equal(caps.status, 200);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

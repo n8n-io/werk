@@ -10,8 +10,8 @@ import type {
   MemoryEntry,
   MemoryScope,
   MemoryStore,
-} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -623,7 +623,7 @@ const userTexts = (history: readonly ModelMessage[]) =>
   );
 
 test('a thread’s first message carries triggered moment rules, and a later one a reminder', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-'));
   const triggered = [
     {...staged, when: ['commit' as const]},
     tables,
@@ -665,7 +665,7 @@ test('a thread’s first message carries triggered moment rules, and a later one
 });
 
 test('the thread says which entries were brought up, and a message the app wrote brings up none', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-'));
   const commitRule = {...staged, when: ['commit' as const]};
   const tools = await provider([
     commitRule,
@@ -708,7 +708,7 @@ test('the thread says which entries were brought up, and a message the app wrote
 });
 
 test('a turn stopped before the agent does anything is still taken back when memory brought something up', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-'));
   const tools = await provider([
     {...staged, when: ['commit' as const]},
     tables,
@@ -976,8 +976,43 @@ const toolCallReply = (
   }),
 });
 
+test('a corrected commit rule and its undo each pause the action exactly once within one turn', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-rule-retry-'));
+  const rule = entry('Original rule', {scope: user, when: ['commit']});
+  const tools = await provider([rule]);
+  const pauses: string[] = [];
+  let step = 0;
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: async () => {
+        step++;
+        if (step > 4) return reply('Done.');
+        rule.text = step <= 2 ? 'Revised rule' : 'Original rule';
+
+        return toolCallReply([
+          {
+            id: `c${step}`,
+            name: 'run_command',
+            input: {command: 'git commit --dry-run'},
+          },
+        ]);
+      },
+    }),
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: async () => tools,
+    onEvent(e) {
+      if (e.type === 'tool.finished' && e.summary === 'Paused for memory rules')
+        pauses.push(e.callId);
+    },
+  });
+
+  await session.handle({type: 'session.message', text: 'Please commit'});
+  assert.deepEqual(pauses, ['c1', 'c3']);
+});
+
 test('Layer 2 soft-blocks a pre-action call once before execution, preserves mixed-batch order, and runs on retry', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-pre-action-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-pre-action-'));
   writeFileSync(path.join(dir, 'note.txt'), 'hello from note\n');
 
   const commitRule = entry(
@@ -994,7 +1029,7 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
   const session = new Session({
     model: new MockLanguageModelV4({
       doStream: [
-        // Step 1: mixed batch — read_file should run, git commit should be soft-blocked once
+        // Step 1: mixed batch - read_file should run, git commit should be soft-blocked once
         toolCallReply([
           {id: 'c1', name: 'read_file', input: {path: 'note.txt'}},
           {
@@ -1003,7 +1038,7 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
             input: {command: 'git commit -m "test"'},
           },
         ]),
-        // Step 2: retry the same git commit — now rule is in `told`, so it executes normally (no second block)
+        // Step 2: retry the same git commit - now rule is in `told`, so it executes normally (no second block)
         toolCallReply([
           {
             id: 'c3',

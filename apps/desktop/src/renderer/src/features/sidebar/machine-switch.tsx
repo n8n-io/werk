@@ -1,14 +1,24 @@
-import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, LaptopIcon} from 'lucide-react';
+import type {Placement, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import {CheckIcon, ChevronDownIcon, CloudIcon, LaptopIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
-import {cn} from '@/lib/utils';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 
 import {sideNeed} from './thread-needs';
 
+const SIDES = [
+  {id: 'local', label: 'Local', Icon: LaptopIcon},
+  {id: 'cloud', label: 'Cloud', Icon: CloudIcon},
+] as const;
+
 /**
- * Switches a project between this computer's places and Cloud's: two icons beside the Worktrees heading, the one
- * shown in ink. Shown only while the `cloud` feature flag is on.
+ * Switches a project between this computer's places and Cloud's via a compact dropdown, keeping an indicator dot on the
+ * trigger when the other side has threads that need attention. Shown only while the `cloud` feature flag is on.
  */
 export function MachineSwitch({
   value,
@@ -20,51 +30,52 @@ export function MachineSwitch({
   /** The project's threads, for the other side's dot. */
   threads: ThreadSummary[];
 }): ReactNode {
-  return (
-    <span
-      role="tablist"
-      aria-label="Machine"
-      className="inline-flex shrink-0 items-center gap-0.5 rounded-(--radius-xs) bg-hairline-soft/60 p-0.5"
-    >
-      {(['local', 'cloud'] as const).map(side => {
-        const Icon = side === 'local' ? LaptopIcon : CloudIcon;
-        const name = side === 'local' ? 'Local' : 'Cloud';
-        const on = value === side;
-        const need = on
-          ? null
-          : sideNeed(
-              threads.filter(t =>
-                side === 'cloud'
-                  ? t.placement === 'cloud'
-                  : t.placement !== 'cloud',
-              ),
-            );
+  const active = value === 'cloud' ? SIDES[1] : SIDES[0];
+  const other = value === 'cloud' ? SIDES[0] : SIDES[1];
+  const otherNeed = sideNeed(
+    threads.filter(t =>
+      other.id === 'cloud' ? t.placement === 'cloud' : t.placement !== 'cloud',
+    ),
+  );
 
-        return (
+  const ActiveIcon = active.Icon;
+  const label = otherNeed
+    ? `${active.label} (${other.label}: ${otherNeed.text})`
+    : `Machine: ${active.label}`;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
           <button
-            key={side}
             type="button"
-            role="tab"
-            aria-selected={on}
-            title={need ? `Show ${name}: ${need.text}` : `Show ${name}`}
-            aria-label={need ? `${name}, ${need.text}` : name}
-            // The row folds the project on click; the switch shouldn't.
-            onClick={e => {
-              e.stopPropagation();
-              onChange(side);
-            }}
+            aria-label={label}
+            title={label}
+            onClick={e => e.stopPropagation()}
             onPointerDown={e => e.stopPropagation()}
-            className={cn(
-              'relative flex h-[18px] cursor-pointer items-center gap-1 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors duration-(--duration-fast)',
-              on ? 'bg-selected text-ink' : 'text-muted-soft hover:text-ink',
-            )}
-          >
-            <Icon size={11} />
-            <span>{name}</span>
-            {need && <span className={cn('ml-0.5', need.dot)} />}
-          </button>
-        );
-      })}
-    </span>
+            className="relative flex h-6 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-2 text-[11px] font-medium text-ink transition-colors duration-(--duration-fast) hover:bg-hairline-soft"
+          />
+        }
+      >
+        <ActiveIcon size={12} className="text-muted-ink" />
+        <span>{active.label}</span>
+        {otherNeed && <span className={otherNeed.dot} />}
+        <ChevronDownIcon size={10} className="text-muted-soft" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={6} className="min-w-40">
+        {SIDES.map(({id, label: name, Icon}) => {
+          const selected = value === id;
+
+          return (
+            <DropdownMenuItem key={id} onClick={() => onChange(id)}>
+              <Icon size={13} />
+              <span className="flex-1">{name}</span>
+              {!selected && otherNeed && <span className={otherNeed.dot} />}
+              {selected && <CheckIcon size={12} className="text-muted-soft" />}
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

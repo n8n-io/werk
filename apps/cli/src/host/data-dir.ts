@@ -1,12 +1,38 @@
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, lstatSync, readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 
+import {APP_STATE_MARKERS} from '@n8n-werk/protocol/constants';
+
+function hasAppState(dir: string): boolean {
+  try {
+    if (!lstatSync(dir).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+
+  return APP_STATE_MARKERS.some(m => existsSync(join(dir, m)));
+}
+
+function pickDataDir(werk: string, ...fallbacks: string[]): string {
+  if (hasAppState(werk)) return werk;
+
+  for (const legacy of fallbacks) {
+    if (hasAppState(legacy)) return legacy;
+  }
+
+  if (existsSync(werk)) return werk;
+
+  for (const legacy of fallbacks) {
+    if (existsSync(legacy)) return legacy;
+  }
+
+  return werk;
+}
+
 /**
- * The data folder `loop` uses: `--data-dir` (relative to `cwd`), else `LOOP_DATA_DIR`, else the desktop app's, so both
- * share threads, settings and accounts. The app's is Electron's userData: `~/Library/Application Support/n8n Loop` on
- * macOS (`Rokura` when that older folder couldn't be moved), `%APPDATA%\\n8n Loop` on Windows; on Linux
- * `$XDG_DATA_HOME/n8n-loop`. The dev build's `n8n Loop Dev` only by flag or env.
+ * The CLI shares the desktop profile. An explicit --data-dir or WERK_DATA_DIR
+ * (legacy LOOP_DATA_DIR) overrides the platform's default location.
  */
 export function resolveDataDir({
   flag,
@@ -21,20 +47,31 @@ export function resolveDataDir({
   platform?: NodeJS.Platform;
   home?: string;
 } = {}): string {
-  const given = flag ?? env.LOOP_DATA_DIR;
+  const given = flag ?? env.WERK_DATA_DIR ?? env.LOOP_DATA_DIR;
   if (given) return resolve(cwd, given);
 
-  if (platform === 'linux')
-    return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'n8n-loop');
+  if (platform === 'linux') {
+    const base = env.XDG_DATA_HOME || join(home, '.local', 'share');
+    const werk = join(base, 'n8n-werk');
+    const loop = join(base, 'n8n-loop');
 
-  if (platform === 'win32')
-    return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'n8n Loop');
+    return pickDataDir(werk, loop);
+  }
+
+  if (platform === 'win32') {
+    const base = env.APPDATA || join(home, 'AppData', 'Roaming');
+    const werk = join(base, 'n8n Werk');
+    const loop = join(base, 'n8n Loop');
+
+    return pickDataDir(werk, loop);
+  }
 
   const appData = join(home, 'Library', 'Application Support');
-  const dir = join(appData, 'n8n Loop');
+  const werk = join(appData, 'n8n Werk');
+  const loop = join(appData, 'n8n Loop');
   const legacy = join(appData, 'Rokura');
 
-  return !existsSync(dir) && existsSync(legacy) ? legacy : dir;
+  return pickDataDir(werk, loop, legacy);
 }
 
 interface Session {
@@ -57,10 +94,10 @@ const usable = (s: Session | undefined) =>
     : undefined;
 
 /**
- * The account the data folder is signed in to, if `loop` can read it. The app's `account-session.json` keeps the
+ * The account the data folder is signed in to, if `werk` can read it. The app's `account-session.json` keeps the
  * session encrypted with Electron's `safeStorage` (the OS keychain), which only the app can open; only its `plain`
  * copy (saved where safeStorage isn't available) is read, and only once its first sync is done, as the app does.
- * Otherwise `cli-session.json` (`{serverUrl, token}`), which `loop login` writes.
+ * Otherwise `cli-session.json` (`{serverUrl, token}`), which `werk login` writes.
  */
 export function signedInAccount(
   dataDir: string,

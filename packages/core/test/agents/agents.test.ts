@@ -5,7 +5,8 @@ import type {AddressInfo} from 'node:net';
 import path from 'node:path';
 import {mock, test} from 'node:test';
 
-import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, CoreEvent} from '@n8n-werk/protocol';
+import {simulateReadableStream, wrapLanguageModel} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -25,10 +26,22 @@ import {
   type AgentRecord,
   type AgentToolsOptions,
   agentTools,
+  type AiCallObservation,
+  configFromCustom,
+  meteringMiddleware,
   modelHarnessFor,
+  resolveModel,
   Session,
 } from '../../src/index.ts';
-import {callsStep, tempSandbox, textStep} from '../helpers.ts';
+import {
+  callChunks,
+  callsStep,
+  tempSandbox,
+  textChunks,
+  textStep,
+  thinkingStep,
+  usage,
+} from '../helpers.ts';
 
 function setup(
   steps: ReturnType<typeof textStep>[],
@@ -40,11 +53,14 @@ function setup(
     maxConcurrent?: number;
     fullAgents?: boolean;
     policy?: ApprovalPolicy;
+    parentWindow?: number;
     parentJobs?: Jobs;
     longRunning?: boolean;
     chooseModel?: AgentToolsOptions['chooseModel'];
     modelHarness?: AgentToolsOptions['modelHarness'];
     scriptMode?: boolean;
+    workspaceKey?: string;
+    onFinish?: AgentToolsOptions['onFinish'];
   } = {},
 ) {
   const {dir, sandbox: baseSandbox} = tempSandbox();
@@ -61,11 +77,22 @@ function setup(
   // Parent and subagent share the mock, so its replies are consumed in the order the calls happen.
   const model = new MockLanguageModelV4({doStream: steps});
   const events: CoreEvent[] = [];
-  const {policy, parentJobs, longRunning: _, ...agentExtra} = extra;
+  const {
+    policy,
+    parentWindow,
+    parentJobs,
+    longRunning: _,
+    workspaceKey,
+    onFinish,
+    ...agentExtra
+  } = extra;
+
   const session = new Session({
     id: 'thread-1',
     model,
     modelHarness: extra.modelHarness,
+    ...(workspaceKey ? {workspaceKey} : {}),
+    contextWindow: parentWindow,
     sandbox,
     ...(policy ? {policy} : {}),
     ...(parentJobs ? {jobs: parentJobs} : {}),
@@ -77,6 +104,7 @@ function setup(
         store,
         parentId: 'thread-1',
         ...(services ? {services} : {}),
+        ...(onFinish ? {onFinish} : {}),
         ...agentExtra,
       }),
     onEvent: e => events.push(e),
@@ -109,7 +137,7 @@ test('a subagent works in its own context and only its report reaches the parent
 
   // The child got the brief, its own prompt, and only read-only tools.
   const childCall = model.doStreamCalls[1]!;
-  assert.match(JSON.stringify(childCall.prompt), /n8n Loop subagent/);
+  assert.match(JSON.stringify(childCall.prompt), /n8n Werk subagent/);
   assert.match(JSON.stringify(childCall.prompt), /Where is login defined\?/);
   assert.deepEqual(childCall.tools?.map(t => t.name).sort(), [
     'list_files',
@@ -168,6 +196,118 @@ test('a subagent works in its own context and only its report reaches the parent
   assert.ok(record && record.events.length > 0 && record.history.length === 4);
 });
 
+test('child compaction uses only its own model and never saves or shares its notes', async () => {
+  const {sandbox} = tempSandbox();
+  const store = new MemoryAgentStore();
+  const saves: string[] = [];
+  const parent = new MockLanguageModelV4({
+    doStream: [
+      spawn('child', {task: 'Check files'}),
+      textStep('Done.'),
+      spawn('follow', {resume: 'child', task: 'Check again'}),
+      textStep('Done again.'),
+    ],
+  });
+
+  function list(total: number) {
+    const chunks = callChunks(['list_files', {}, `list-${total}`]);
+    const finish = chunks.at(-1);
+    assert.ok(finish?.type === 'finish');
+    finish.usage = {...usage, inputTokens: {...usage.inputTokens, total}};
+
+    return {stream: simulateReadableStream({chunks})};
+  }
+
+  const steps = [
+    list(125_000),
+    list(165_000),
+    thinkingStep('compacted-signature', ...textChunks('Child report.')),
+    textStep('Follow-up report.'),
+  ];
+
+  const child = new MockLanguageModelV4({
+    doStream: async ({tools}) => {
+      if (!tools?.length)
+        return textStep(
+          '<observations>private-summary</observations><durable>[project] private-fact</durable>',
+        );
+
+      const step = steps.shift();
+      assert.ok(step);
+
+      return step;
+    },
+  });
+
+  const telemetry: AiCallObservation[] = [];
+  const config = configFromCustom('child', {
+    name: 'Child',
+    modelId: 'child',
+    adapter: 'anthropic',
+    contextWindow: 200_000,
+    reasoning: [],
+  });
+
+  const {modelHarness} = resolveModel(
+    {...config, maxOutput: 8192},
+    {model: 'fake'},
+  );
+
+  const observer = new MockLanguageModelV4();
+  const longTerm = mock.fn(async () => 'parent-memory');
+  const onMemory = mock.fn();
+  const session = new Session({
+    model: parent,
+    sandbox,
+    contextWindow: 200_000,
+    memory: {model: {model: observer}, longTerm},
+    onMemory,
+    loadTools: async () =>
+      agentTools({
+        modelHarness,
+        model: wrapLanguageModel({
+          model: child,
+          middleware: meteringMiddleware(config, {
+            observer: event => telemetry.push(event),
+          }),
+        }),
+        parentId: 'parent',
+        store: {
+          load: id => store.load(id),
+          save(record) {
+            saves.push(JSON.stringify(record));
+            store.save(record);
+          },
+        },
+      }),
+    onEvent: () => {},
+  });
+
+  await session.run('Delegate.');
+  assert.equal(store.load('child')?.report, 'Child report.');
+  // The 60% observation covers the first step only. At 80%, keep the second step verbatim.
+  const compacted = JSON.stringify(child.doStreamCalls.at(-1)?.prompt);
+  assert.match(compacted, /private-summary/);
+  assert.match(compacted, /list-165000/);
+  assert.doesNotMatch(compacted, /private-fact|list-125000/);
+
+  await session.run('Follow up.');
+  assert.equal(store.load('child')?.report, 'Follow-up report.');
+  const resumed = JSON.stringify(child.doStreamCalls.at(-1)?.prompt);
+  assert.match(resumed, /list-125000/);
+  assert.equal(observer.doStreamCalls.length, 0);
+  assert.equal(longTerm.mock.callCount(), 0);
+  assert.equal(onMemory.mock.callCount(), 0);
+  const summary = child.doStreamCalls.find(c => !c.tools?.length);
+  assert.equal(summary?.maxOutputTokens, 8192);
+  const measured = telemetry.find(e => e.feature === 'memory.observer');
+  assert.equal(measured?.usage?.input, 10);
+  assert.doesNotMatch(
+    JSON.stringify([saves, parent.doStreamCalls, resumed, telemetry]),
+    /private-summary|private-fact|compacted-signature/,
+  );
+});
+
 test('siblings reuse workspace rules and get their own file list and task', async () => {
   const tasks = [
     'Find login',
@@ -222,18 +362,36 @@ test('siblings reuse workspace rules and get their own file list and task', asyn
     children.push({prefix, snapshot, brief});
   }
 
+  const point = {cacheControl: {type: 'ephemeral'}};
   const parent = parts(0);
-  assert.equal(parent.length, 2);
-  assert.equal(parent[0]?.providerOptions?.anthropic, undefined);
+  assert.deepEqual(
+    parent.map(part => part.providerOptions?.anthropic),
+    [point, undefined, undefined],
+  );
+
+  assert.doesNotMatch(String(parent[0]?.text), /Environment|Use the old/);
+  assert.match(
+    String(parent[1]?.text),
+    /^\n\n# Environment\n[^]*Use the old routes\.\n<\/context>$/,
+  );
+
+  assert.equal(parent[2]?.text, 'Find login');
   const [first, second, third, resumed] = children;
   assert.ok(first && second && third && resumed);
-  assert.deepEqual(first.prefix.providerOptions?.anthropic, {
-    cacheControl: {type: 'ephemeral'},
-  });
+  assert.deepEqual(first.prefix.providerOptions?.anthropic, point);
 
   assert.deepEqual(first.prefix, second.prefix);
   assert.match(first.prefix.text, /Use the old routes/);
-  assert.doesNotMatch(first.prefix.text, /Top-level entries|Find login/);
+  assert.doesNotMatch(
+    first.prefix.text,
+    /Environment|Top-level entries|Find login/,
+  );
+
+  assert.match(
+    first.snapshot.text,
+    /^\n\n# Environment\n[^]*Today's date: [^]*\n\n# Top-level entries\n/,
+  );
+
   assert.doesNotMatch(first.snapshot.text, /logout.ts/);
   assert.match(second.snapshot.text, /logout.ts/);
   assert.match(second.brief.text, /Find logout/);
@@ -254,27 +412,82 @@ test('siblings reuse workspace rules and get their own file list and task', asyn
   session.dispose();
 });
 
+test("subagents use the thread's workspace cache key on models that keep a cache for each key", async () => {
+  const keys = async (workspaceKey?: string) => {
+    const {session, model} = setup(
+      [
+        spawn('call-1', {task: 'Find login'}),
+        textStep('Report'),
+        textStep('Done'),
+      ],
+      new MemoryAgentStore(),
+      undefined,
+      {
+        modelHarness: modelHarnessFor({
+          adapter: 'openai',
+          providerId: 'openai',
+          modelId: 'gpt-6',
+        }),
+        ...(workspaceKey ? {workspaceKey} : {}),
+      },
+    );
+
+    await session.handle({type: 'session.message', text: 'Find login'});
+    session.dispose();
+
+    return model.doStreamCalls.map(
+      c => c.providerOptions?.openai?.promptCacheKey,
+    );
+  };
+
+  assert.deepEqual(await keys('project-1'), [
+    'project-1',
+    'project-1',
+    'project-1',
+  ]);
+
+  assert.deepEqual(await keys(), ['thread-1', 'thread-1:general', 'thread-1']);
+});
+
 test("a subagent asked to run on another model gets that model, effort and context window; the rest stay the thread's", async () => {
   const other = new MockLanguageModelV4({
     doStream: [textStep('Opus says auth.ts.')],
   });
 
   const asked: unknown[] = [];
+  const modelHarness = modelHarnessFor({
+    adapter: 'anthropic',
+    providerId: 'anthropic',
+    modelId: 'claude',
+  });
+
+  const requestHook = mock.method(modelHarness, 'request');
   const {model, events, session, store} = setup(
     [
-      spawn('call-1', {task: 'Where?', model: 'opus', effort: 'high'}),
+      spawn('call-1', {
+        task: 'Where?',
+        model: 'opus',
+        effort: 'high',
+        context_limit: 300_000,
+      }),
       spawn('call-2', {task: 'Where?', model: 'gemini'}),
       textStep('Done.'),
     ],
     undefined,
     undefined,
     {
+      parentWindow: 200_000,
       chooseModel: request => {
         asked.push(request);
         if (request.model === 'gemini')
           throw new Error('No enabled model matches "gemini".');
 
-        return {model: other, modelName: 'Opus', contextWindow: 300_000};
+        return {
+          model: other,
+          modelName: 'Opus',
+          contextWindow: request.contextLimit,
+          modelHarness,
+        };
       },
     },
   );
@@ -284,7 +497,12 @@ test("a subagent asked to run on another model gets that model, effort and conte
   // The parent's mock answered only the parent; the subagent ran on the model it was given.
   assert.equal(other.doStreamCalls.length, 1);
   assert.equal(model.doStreamCalls.length, 3);
-  assert.deepEqual(asked, [{model: 'opus', effort: 'high'}, {model: 'gemini'}]);
+  assert.deepEqual(asked, [
+    {model: 'opus', effort: 'high', contextLimit: 300_000},
+    {model: 'gemini'},
+  ]);
+
+  assert.equal(requestHook.mock.calls[0]?.arguments[1].contextWindow, 300_000);
   assert.equal(store.load('call-1')?.model, 'Opus');
   const started = events.find(e => e.type === 'agent.started');
   assert.equal(started?.type === 'agent.started' && started.model, 'Opus');
@@ -375,13 +593,42 @@ test('an interrupted subagent resumes from its saved history', async () => {
   const childPrompt = JSON.stringify(model.doStreamCalls[1]!.prompt);
   assert.match(
     childPrompt,
-    /Interrupted: n8n Loop stopped while this call was running/,
+    /Interrupted: n8n Werk stopped while this call was running/,
   );
 
   assert.match(childPrompt, /You were interrupted before you finished/);
   const saved = store.load('call-1');
   assert.equal(saved?.status, 'completed');
   assert.equal(saved?.report, 'auth.ts:1');
+});
+
+test('a resumed child at the wait threshold compacts before its first step', async () => {
+  const store = new MemoryAgentStore();
+  store.save(
+    record({
+      status: 'step-limit',
+      history: [
+        {role: 'user', content: 'Check files'},
+        {role: 'assistant', content: 'x'.repeat(595_000)}, // ~170k tokens
+      ],
+    }),
+  );
+
+  const {session, model} = setup(
+    [
+      spawn('follow', {resume: 'call-1', task: 'Check files'}),
+      textStep('<observations>Fresh summary</observations>'),
+      textStep('Finished.'),
+      textStep('Done.'),
+    ],
+    store,
+    [],
+    {parentWindow: 200_000},
+  );
+
+  await session.run('Continue.');
+  assert.equal(store.load('call-1')?.report, 'Finished.');
+  assert.match(JSON.stringify(model.doStreamCalls[2]?.prompt), /Fresh summary/);
 });
 
 test('a subagent that runs out of steps says how to resume it', async () => {
@@ -1467,3 +1714,35 @@ function record(patch: Partial<AgentRecord>): AgentRecord {
     ...patch,
   };
 }
+
+test('a finished subagent reports the model and effort it actually ran on, through onFinish', async () => {
+  const finished: {modelName: string; effort?: string | null}[] = [];
+  let subModel: never;
+  const {session, model} = setup(
+    [
+      spawn('call-1', {task: 'Where is login defined?', effort: 'high'}),
+      textStep('login is defined at auth.ts:1.'),
+      textStep("It's in auth.ts."),
+    ],
+    new MemoryAgentStore(),
+    undefined,
+    {
+      onFinish: info => finished.push(info),
+      chooseModel: request => {
+        assert.equal(request.effort, 'high');
+
+        subModel = model as never;
+
+        return {
+          model: subModel,
+          modelName: 'Chosen Model',
+          providerOptions: {openai: {reasoningEffort: 'high'}},
+        };
+      },
+    },
+  );
+
+  await session.handle({type: 'session.message', text: 'where is login?'});
+
+  assert.deepEqual(finished, [{modelName: 'Chosen Model', effort: 'high'}]);
+});

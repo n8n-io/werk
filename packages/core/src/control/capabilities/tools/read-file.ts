@@ -13,6 +13,8 @@ import {toolFromDef, fail, ok, type ToolResult} from './define-tool.ts';
 
 const MAX_READ_LINES = 2000;
 const MAX_LINE_CHARS = 2000;
+// Leave room for numbering and the continuation note, even for a long line in a saved result.
+const PAGE_CHARS = INLINE_CHARS - 128;
 /**
  * Largest image handed to the model. Providers take about 5 MB of base64 per image, which is this many bytes; bigger
  * ones would fail the request, not just this call.
@@ -37,15 +39,22 @@ export const readFile = toolFromDef({
     limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
   }),
   files: ({path}) => [path],
-  async run({path: p, offset = 1, limit = MAX_READ_LINES}, {sandbox}) {
+  async run({path: p, offset = 1, limit}, {sandbox, reviewProfile}) {
     // Large tool outputs are saved outside the workspace; their notes point here to page through them.
-    const read = (await isToolOutput(p))
+    const saved = await isToolOutput(p, sandbox.toolOutputFiles);
+    const read = saved
       ? {text: await sandbox.readAbsolute(p)}
       : await readWorkspaceFile(sandbox, p);
 
     if ('result' in read) return read.result;
 
-    return readLines(read.text, p, offset, limit);
+    return readLines(
+      read.text,
+      p,
+      offset,
+      limit ?? reviewProfile?.readLines ?? MAX_READ_LINES,
+      saved ? PAGE_CHARS : MAX_LINE_CHARS,
+    );
   },
 });
 
@@ -103,21 +112,28 @@ function readLines(
   p: string,
   offset: number,
   limit: number,
+  lineChars: number,
 ): ToolResult {
   const all = text.split('\n');
+  // A final newline terminates the last line; it doesn't warrant another page.
+  if (all.at(-1) === '') all.pop();
+  if (offset > all.length)
+    return ok(
+      all.length ? '(end of file)' : '(empty file)',
+      `Read ${p} (${all.length} lines)`,
+    );
+  const budget = PAGE_CHARS;
   const slice = all.slice(offset - 1, offset - 1 + limit);
   const out: string[] = [];
   let size = 0;
 
   for (const [i, line] of slice.entries()) {
     const clipped =
-      line.length > MAX_LINE_CHARS
-        ? `${safeSlice(line, 0, MAX_LINE_CHARS)}…`
-        : line;
+      line.length > lineChars ? `${safeSlice(line, 0, lineChars)}…` : line;
 
     const numbered = `${offset + i}|${clipped}`;
     // Always at least one line, so paging makes progress.
-    if (out.length && size + numbered.length + 1 > INLINE_CHARS) break;
+    if (out.length && size + numbered.length + 1 > budget) break;
     out.push(numbered);
     size += numbered.length + 1;
   }

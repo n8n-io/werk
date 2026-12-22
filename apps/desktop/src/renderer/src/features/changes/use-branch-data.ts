@@ -1,9 +1,9 @@
-import type {Checkout, Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Checkout, Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchLog,
   BranchPr,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';

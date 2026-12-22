@@ -2,12 +2,12 @@ import type {
   McpRequest,
   McpServerStatus,
   McpSignInClient,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   Placement,
   Project,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowRightIcon,
   ChevronDownIcon,
@@ -39,9 +39,7 @@ import {McpLogo} from '@/features/mcp';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
-import {ThreadPr} from '@/features/sidebar/thread-pr';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
-import {useThreadPrs} from '@/features/sidebar/use-worktree-status';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
@@ -126,22 +124,13 @@ function StartingPoints({
   onOpenThread: (threadId: string) => void;
   onOpenMcpSettings: () => void;
 }) {
-  const prs = useThreadPrs(threads);
-
   if (threads.length > 0)
     return (
       <ListSection label="Needs attention">
         {threads.map(t => (
-          <ListRow
-            key={t.id}
-            className={prs ? 'h-[46px]' : undefined}
-            onClick={() => onOpenThread(t.id)}
-          >
-            <span className="min-w-0 flex-1 text-ink">
-              <span className="block truncate leading-4">
-                {t.title || 'Untitled thread'}
-              </span>
-              {prs && t.worktreeId && <ThreadPr pr={prs[t.worktreeId]} />}
+          <ListRow key={t.id} onClick={() => onOpenThread(t.id)}>
+            <span className="flex-1 truncate text-ink">
+              {t.title || 'Untitled thread'}
             </span>
             <ThreadStatusMark thread={t} />
             <span className="shrink-0 text-muted-ink tabular-nums">

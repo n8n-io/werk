@@ -10,8 +10,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 
 import {openLocalPostgres} from '../src/data/pg/local-pg';
 import {migrate} from '../src/data/pg/migrations';
@@ -429,7 +429,7 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
         assert.equal(threads1.length, 120);
         assert.equal(threads2.length, 120);
 
-        // Mutate threads1 in place — cached copy must stay intact!
+        // Mutate threads1 in place - cached copy must stay intact!
         threads1.length = 0;
         const threads3 = await remote.workspace.load('threads');
         assert.equal(

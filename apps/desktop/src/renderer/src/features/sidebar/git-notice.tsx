@@ -2,7 +2,7 @@ import type {
   MergeBlocked,
   Placement,
   WorktreeResult,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useRef} from 'react';
 
 import {host} from '@/lib/host';

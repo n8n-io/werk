@@ -6,12 +6,12 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
 
-import {MemoryBlobStore, ServerSql, STORAGE_RPC_PATH} from '@n8n-loop/host';
+import {MemoryBlobStore, ServerSql, STORAGE_RPC_PATH} from '@n8n-werk/host';
 import {
   API_VERSION_HEADER,
   HOST_API_VERSION,
-} from '@n8n-loop/protocol/host-api/wire';
-import {localBoxes} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol/host-api/wire';
+import {localBoxes} from '@n8n-werk/sandbox';
 
 import {AccountHosts} from '../src/account-hosts';
 import {type CloudServer, createCloudServer} from '../src/server';

@@ -6,7 +6,7 @@ import {
   configFromCatalog,
   DEFAULT_SMALL_MODELS,
   snapshotCatalog,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 
 import {resolveMemoryModel} from '../src/runtime.ts';
 

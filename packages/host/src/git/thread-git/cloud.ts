@@ -7,8 +7,8 @@ import type {
   SharedFile,
   StagedChange,
   UnstagedChange,
-} from '@n8n-loop/protocol/host-api/types';
-import type {CloudSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol/host-api/types';
+import type {CloudSandbox} from '@n8n-werk/sandbox';
 
 import {CloudGit, type CloudLock} from '../../cloud/cloud-git';
 import {mapLimit} from '../../map-limit';
@@ -63,6 +63,12 @@ export class CloudThreadGit implements ThreadGit {
 
   branchPr(): Promise<BranchPr | null> {
     return this.git.branchPr();
+  }
+
+  async postPrReview(): Promise<never> {
+    throw new Error(
+      'Posting PR reviews is only supported for local checkouts.',
+    );
   }
 
   async staged(): Promise<StagedChange[]> {

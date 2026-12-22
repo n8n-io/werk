@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {LanguageModelV4Usage} from '@ai-sdk/provider';
-import type {UsageRecord} from '@n8n-loop/protocol';
+import type {UsageRecord} from '@n8n-werk/protocol';
 import {
   generateText,
   simulateReadableStream,
@@ -15,6 +15,7 @@ import type {ModelConfig} from '../../src/intelligence/models/model-config.ts';
 import {
   meteredSteps,
   type AiCallObservation,
+  type AiCallObserver,
   meteringMiddleware,
   setAiObserver,
   setUsageMeter,
@@ -387,4 +388,54 @@ test('AiCallObserver receives generate, stream, and error observations with trac
   assert.equal(observations[2]!.httpStatus, 429);
   assert.equal(observations[2]!.sessionId, null);
   assert.ok(observations[2]!.error instanceof Error);
+});
+
+test('an observer that reads no content is told of each call without its prompt and reply', async t => {
+  const observations: AiCallObservation[] = [];
+  const observer: AiCallObserver = obs => observations.push(obs);
+  observer.wantsContent = () => false;
+  setAiObserver(observer);
+  t.after(() => setAiObserver(undefined));
+
+  const streamModel = wrapLanguageModel({
+    model: new MockLanguageModelV4({
+      doStream: {
+        stream: simulateReadableStream({
+          chunks: [
+            {type: 'text-start', id: '1'},
+            {type: 'text-delta', id: '1', delta: 'hi'},
+            {type: 'text-end', id: '1'},
+            finish(reported(5, 4)),
+          ],
+        }),
+      },
+    }),
+    middleware: meteringMiddleware(config),
+  });
+
+  await streamText({model: streamModel, prompt: 'ping'}).text;
+
+  const genModel = wrapLanguageModel({
+    model: new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{type: 'text', text: 'hello back'}],
+        finishReason: {unified: 'stop', raw: 'end_turn'},
+        usage: reported(12, 8),
+        warnings: [],
+      }),
+    }),
+    middleware: meteringMiddleware(config),
+  });
+
+  await generateText({model: genModel, prompt: 'hello'});
+
+  assert.deepEqual(
+    observations.map(o => [o.status, o.usage?.input, o.input, o.output]),
+    [
+      ['ok', 5, undefined, undefined],
+      ['ok', 12, undefined, undefined],
+    ],
+  );
+
+  assert.equal(typeof observations[0]!.timeToFirstTokenSeconds, 'number');
 });

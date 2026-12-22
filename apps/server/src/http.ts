@@ -15,27 +15,31 @@ import {
   type HostEvents,
   previewHandler,
   subscribeBatched,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 import {
   API_ROUTES,
+  CLOUD_OAUTH_ORIGINS,
   MCP_CLIENT_METADATA,
   MCP_CLIENT_METADATA_PATH,
+  mcpClientMetadataForOrigin,
   MCP_OAUTH_CALLBACK_PATH,
-} from '@n8n-loop/protocol/constants';
-import {pushCapability} from '@n8n-loop/protocol/host-api/capabilities';
+} from '@n8n-werk/protocol/constants';
+import {pushCapability} from '@n8n-werk/protocol/host-api/capabilities';
+import {hostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import {
   KIT_HOST,
   PREVIEW_HTTP_PATH,
   splitPreviewTicket,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {
   API_VERSION_HEADER,
   decodeWire,
   encodeWire,
   HOST_API_VERSION,
   refuseClientVersion,
-} from '@n8n-loop/protocol/host-api/wire';
-import type {TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/protocol/host-api/wire';
+import {isTelemetryDisabledByEnv} from '@n8n-werk/telemetry';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import type {McpOAuthProxy} from './mcp-oauth-proxy';
 import {
@@ -97,9 +101,11 @@ export interface HttpOptions {
   telemetry?: TelemetryClient;
   /** Stateless OAuth token-exchange proxy for built-in MCP providers (Google, Slack, GitHub). */
   mcpOAuthProxy?: McpOAuthProxy;
+  /** Canonical public origin (e.g. `https://n8n-werk.app`). Browser SPA GETs on other hosts redirect here before PKCE sign-in. */
+  publicUrl?: string;
 }
 
-const MCP_OAUTH_TOKEN_RE = /^\/oauth\/mcp\/([a-z0-9_-]+)\/token$/;
+const MCP_OAUTH_TOKEN_RE = /^\/oauth\/mcp\/([a-z0-9_-]+)\/(token|revoke)$/;
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -134,7 +140,23 @@ export function createHttpServer({
   mcpOAuthProxy,
   healthCheck,
   telemetry,
+  publicUrl,
 }: HttpOptions): Server {
+  const canonicalOrigin = (() => {
+    if (!publicUrl) return undefined;
+
+    try {
+      const parsed = new URL(publicUrl);
+      const host = parsed.hostname.toLowerCase();
+      if (host === 'localhost' || host === '127.0.0.1' || host === '::1')
+        return undefined;
+
+      return {origin: parsed.origin, host: parsed.host.toLowerCase()};
+    } catch {
+      return undefined;
+    }
+  })();
+
   const authed = async (req: IncomingMessage) => {
     assertSameOriginMutation(req);
     const reached = await gate.reach(requestToken(req));
@@ -234,7 +256,11 @@ export function createHttpServer({
     const method = req.method ?? 'GET';
 
     if (method === 'GET' && path === API_ROUTES.capabilities)
-      return send(res, 200, {local: false, ...gate.capabilities?.()});
+      return send(res, 200, {
+        local: false,
+        ...(isTelemetryDisabledByEnv() ? {telemetryDisabled: true} : {}),
+        ...gate.capabilities?.(),
+      });
 
     if (await gate.routes(req, res, path)) return;
 
@@ -277,6 +303,7 @@ export function createHttpServer({
           {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
+            errorInfo: hostErrorInfo(err),
           },
           req,
         );
@@ -482,9 +509,27 @@ export function createHttpServer({
       res.writeHead(200, {
         'content-type': 'application/json',
         'cache-control': 'public, max-age=3600',
+        vary: 'host, x-forwarded-host',
       });
 
-      return res.end(JSON.stringify(MCP_CLIENT_METADATA));
+      const rawHost = String(
+        req.headers['x-forwarded-host'] ?? req.headers.host ?? '',
+      )
+        .split(',')[0]
+        ?.trim()
+        .toLowerCase();
+
+      const matchedOrigin = CLOUD_OAUTH_ORIGINS.find(
+        origin => new URL(origin).host === rawHost,
+      );
+
+      return res.end(
+        JSON.stringify(
+          matchedOrigin
+            ? mcpClientMetadataForOrigin(matchedOrigin)
+            : MCP_CLIENT_METADATA,
+        ),
+      );
     }
 
     const tokenProxyMatch = MCP_OAUTH_TOKEN_RE.exec(path);
@@ -495,7 +540,12 @@ export function createHttpServer({
           ? mcpCallback(req, res)
           : tokenProxyMatch
             ? mcpOAuthProxy
-              ? mcpOAuthProxy.handle(req, res, tokenProxyMatch[1]!)
+              ? mcpOAuthProxy.handle(
+                  req,
+                  res,
+                  tokenProxyMatch[1]!,
+                  tokenProxyMatch[2] as 'token' | 'revoke',
+                )
               : Promise.resolve(
                   send(res, 503, {
                     error: 'temporarily_unavailable',
@@ -507,7 +557,33 @@ export function createHttpServer({
               ? preview(req, res, path)
               : path.startsWith('/api/') || path.startsWith('/auth/')
                 ? api(req, res, path)
-                : (async () => files(res, path))();
+                : (async () => {
+                    if (
+                      canonicalOrigin &&
+                      !path.startsWith('/assets/') &&
+                      (req.method === 'GET' || req.method === 'HEAD')
+                    ) {
+                      const reqHost = String(
+                        req.headers['x-forwarded-host'] ??
+                          req.headers.host ??
+                          '',
+                      )
+                        .split(',')[0]
+                        ?.trim()
+                        .toLowerCase();
+
+                      if (reqHost && reqHost !== canonicalOrigin.host) {
+                        res.writeHead(302, {
+                          location: `${canonicalOrigin.origin}${req.url ?? path}`,
+                          'cache-control': 'no-store',
+                        });
+
+                        return res.end();
+                      }
+                    }
+
+                    return files(res, path);
+                  })();
 
     handle.catch((err: unknown) => {
       if (res.headersSent) return res.end();

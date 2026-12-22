@@ -1,7 +1,8 @@
-import type {Observation, RecalledEntry} from '@n8n-loop/protocol';
+import type {Observation, RecalledEntry} from '@n8n-werk/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import {OUTPUT, PART} from '../../shared/constants.ts';
+import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {renderNotes} from './context-block.ts';
 
 /**
@@ -18,6 +19,9 @@ export type NoteMoment = 'turn' | 'step' | 'pre-step';
 export interface NoteCall {
   tool: string;
   input: unknown;
+  /** False when the call ended in an error or was denied; omitted when not tracked. */
+  ok?: boolean;
+  meta?: ToolResultMeta;
 }
 
 /**
@@ -239,14 +243,32 @@ export function contextWindowNotes(
  * `changed` names the files the observations rely on that changed since they were written.
  */
 export function memoryNotes(
-  {observations, currentTask, suggestedResponse, workingSet}: Observation,
+  {
+    observations,
+    currentTask,
+    suggestedResponse,
+    workingSet,
+    compactionOnly,
+  }: Observation & {compactionOnly?: boolean},
   changed: readonly string[],
   midTurn: boolean,
+  codingLedger?: string,
+  scriptMode = false,
 ): string[] {
   return [
     'The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.',
     `<observations>\n${observations}\n</observations>`,
-    "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened. Call read_history to see a turn or tool result in full when you need details the observations left out.",
+    "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened." +
+      (compactionOnly
+        ? ''
+        : scriptMode
+          ? ' Use history.* inside run_script (history.search / history.list / history.read) to see a turn or tool result in full when you need details the observations left out.'
+          : ' Call read_history to see a turn or tool result in full when you need details the observations left out.'),
+    ...(codingLedger
+      ? [
+          `File and command ledger from the compacted history (deterministic record of model-visible tool calls; verify current file state on disk if needed):\n<coding-ledger>\n${codingLedger}\n</coding-ledger>`,
+        ]
+      : []),
     ...(workingSet
       ? [
           `The plan you are carrying out and the commands found to work, as of the observations:\n<working-set>\n${workingSet}\n</working-set>`,
@@ -277,6 +299,7 @@ export function stepBudgetNotes(maxSteps: number): NoteSource {
     at: ['step'],
     check({step = 0}) {
       const left = maxSteps - (step + 1);
+
       if (maxSteps < 10 && left === 1) {
         return {
           key: '1',

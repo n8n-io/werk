@@ -1,12 +1,12 @@
 import {randomUUID} from 'node:crypto';
 
-import {HOST_TERMINAL_PREFIX} from '@n8n-loop/protocol/host-api/capabilities';
+import {HOST_TERMINAL_PREFIX} from '@n8n-werk/protocol/host-api/capabilities';
 import type {
   PlaceTabs,
   TerminalSnapshot,
   TerminalTab,
   ToolTab,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {CredentialRequests, gitCredentialEnv, newNonce} from './git-credential';
 import type {Shell, ShellOpener} from './shells';
@@ -22,7 +22,7 @@ const SEND_MS = 16;
 const TERMINAL_ENV = {
   TERM: 'xterm-256color',
   COLORTERM: 'truecolor',
-  TERM_PROGRAM: 'n8n Loop',
+  TERM_PROGRAM: 'n8n Werk',
 };
 
 export interface HostPlace {

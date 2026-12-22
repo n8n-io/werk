@@ -1,6 +1,7 @@
 import {type RefObject, useEffect, useRef} from 'react';
 
 import {host} from '@/lib/host';
+import {flash} from '@/lib/motion';
 
 /** A message, for matching the same one as one conversation sent it and as the other got it. */
 const gist = (text: string): string =>
@@ -19,17 +20,6 @@ export function revealIn(threadId: string, text: string, from: Element): void {
   void host.openThread(threadId);
   // Its conversation may be open already, kept behind this one.
   window.dispatchEvent(new Event(REVEAL));
-}
-
-export function flash(el: HTMLElement): void {
-  el.scrollIntoView({block: 'center', behavior: 'smooth'});
-  el.animate(
-    [
-      {backgroundColor: 'var(--color-surface-strong)'},
-      {backgroundColor: 'transparent'},
-    ],
-    {duration: 1400, easing: 'ease-out'},
-  );
 }
 
 /**

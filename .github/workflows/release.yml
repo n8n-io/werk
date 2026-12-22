@@ -1,65 +1,252 @@
 name: Release
 
-# Push a tag like v0.1.0 (or run manually) to build installers for macOS, Windows and Linux
-# and attach them to a draft GitHub release.
+# Manually trigger a release of the cloud server (GCP Cloud Run) and signed/notarized
+# macOS desktop app, Linux AppImage and CLI tarball (published to n8n-io/werk and mirrored to
+# n8n-io/werk-releases during the updater migration), then commit the version bump back to main.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      target:
+        description: What to release (mac is an alias for desktop, including Linux)
+        type: choice
+        default: all
+        options:
+          - all
+          - cloud
+          - desktop
+          - mac
+      version:
+        description: patch (default), minor, major or an explicit x.y.z version
+        type: string
+        required: false
+        default: patch
 
 permissions:
-  contents: write
+  contents: read
+
+# Serialize releases so concurrent triggers never race on the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            builder_flag: --mac
-          - os: windows-latest
-            builder_flag: --win
-          - os: ubuntu-latest
-            builder_flag: --linux
-    runs-on: ${{ matrix.os }}
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      previous_version: ${{ steps.version.outputs.previous_version }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Require a release from main
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Dispatch Release from the main branch."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Reject stale dispatches before resolving the release version
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "::error::main has changed. Dispatch a new release from main."
+            exit 1
+          fi
+      - name: Check configuration for all selected targets
+        env:
+          TARGET: ${{ inputs.target || 'all' }}
+          HAS_MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 != '' }}
+          HAS_MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
+          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN != '' }}
+          HAS_GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
+          HAS_GCP_RELEASE_SERVICE_ACCOUNT: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT != '' }}
+        run: node scripts/release-preflight.mjs
+      - name: Resolve release version
+        id: version
+        env:
+          TARGET: ${{ inputs.target || 'all' }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASES_REPO_TOKEN: ${{ inputs.target != 'cloud' && secrets.RELEASES_REPO_TOKEN || '' }}
+        run: node scripts/prepare-release.mjs
+
+  cloud:
+    needs: prepare
+    if: ${{ inputs.target != 'desktop' && inputs.target != 'mac' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &set-version
+        name: Set release version in apps/desktop/package.json
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const p = 'apps/desktop/package.json';
+            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+            pkg.version = process.env.VERSION;
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+          "
+      # Re-running only failed jobs can reuse prepare's obsolete version and commit.
+      - &fresh-dispatch
+        name: Require a new dispatch for deployment or publication
+        if: github.run_attempt != '1'
+        run: |
+          echo "::error::Dispatch a new release from main instead of re-running an old deployment."
+          exit 1
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build and deploy cloud server
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-cloud.mjs "$VERSION"
+
+  linux:
+    needs: prepare
+    if: ${{ (inputs.target || 'all') != 'cloud' }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm --filter @n8n-loop/desktop run build
+      - *set-version
+      - uses: ./.github/actions/appimage
+
+  mac:
+    needs: prepare
+    if: ${{ (inputs.target || 'all') != 'cloud' }}
+    runs-on: blacksmith-6vcpu-macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Build, sign, notarize, and stage macOS release
         env:
-          N8N_LOOP_RELEASE_BUILD: '1'
-      - name: Upload PostHog source maps
-        shell: bash
-        env:
-          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
-          POSTHOG_CLI_PROJECT_ID: ${{ vars.POSTHOG_CLI_PROJECT_ID || '393382' }}
-          POSTHOG_CLI_HOST: ${{ vars.POSTHOG_CLI_HOST || 'https://eu.posthog.com' }}
-        run: |
-          if [ -z "$POSTHOG_CLI_API_KEY" ]; then
-            echo "POSTHOG_CLI_API_KEY not set; skipping source map upload."
-            exit 0
-          fi
-          VERSION=$(node -p "require('./apps/desktop/package.json').version")
-          for dir in apps/desktop/out/main apps/desktop/out/renderer; do
-            pnpm --filter @n8n-loop/desktop exec posthog-cli --host "$POSTHOG_CLI_HOST" sourcemap inject -d "$dir" --release-name n8n-loop --release-version "$VERSION"
-            pnpm --filter @n8n-loop/desktop exec posthog-cli --host "$POSTHOG_CLI_HOST" sourcemap upload -d "$dir" --release-name n8n-loop --release-version "$VERSION" --delete-after
-          done
-      - run: pnpm --filter @n8n-loop/desktop exec electron-builder ${{ matrix.builder_flag }}
-        env:
-          # macOS signing + notarization. Without these secrets the mac build is unsigned.
+          WERK_STAGE_DIR: ${{ runner.temp }}/desktop-mac
+          WERK_PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 != '' }}
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
+          POSTHOG_CLI_PROJECT_ID: ${{ vars.POSTHOG_CLI_PROJECT_ID || '393382' }}
+          POSTHOG_CLI_HOST: ${{ vars.POSTHOG_CLI_HOST || 'https://eu.posthog.com' }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-mac.mjs "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          draft: true
-          files: |
-            apps/desktop/dist/*.dmg
-            apps/desktop/dist/*.exe
-            apps/desktop/dist/*.AppImage
+          name: desktop-mac
+          path: ${{ runner.temp }}/desktop-mac
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  publish:
+    needs: [prepare, cloud, linux, mac]
+    # Don't consume the release tag if a combined release cannot commit its version bump.
+    if: >-
+      always() && !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.linux.result == 'success' && needs.mac.result == 'success' &&
+      (inputs.target == 'desktop' || inputs.target == 'mac' || needs.cloud.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - *fresh-dispatch
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+      - name: Publish both desktop builds and the CLI together
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          cp "n8n-Werk-$VERSION-linux-x86_64.AppImage" n8n-Werk-linux-x86_64.AppImage
+          ASSETS=(
+            "n8n-Werk-$VERSION-mac.dmg" n8n-Werk-mac.dmg Loop-mac.dmg
+            "n8n-Werk-$VERSION-mac.zip" "n8n-Werk-$VERSION-mac.zip.blockmap" latest-mac.yml
+            "werk-cli-$VERSION.tgz" "loop-cli-$VERSION.tgz"
+            "n8n-Werk-$VERSION-linux-x86_64.AppImage" n8n-Werk-linux-x86_64.AppImage latest-linux.yml
+          )
+          GH_TOKEN="$GITHUB_TOKEN" gh release create "v$VERSION" --repo n8n-io/werk --target "$GITHUB_SHA" --latest \
+            --title "n8n Werk $VERSION" --notes-file notes.md "${ASSETS[@]}"
+          # Bridge mirror so existing installs (<= v0.1.93, including loop-releases redirects) auto-update onto n8n-io/werk.
+          GH_TOKEN="$RELEASES_REPO_TOKEN" gh release create "v$VERSION" --repo n8n-io/werk-releases --latest \
+            --title "n8n Werk $VERSION" --notes-file notes.md "${ASSETS[@]}"
+
+  commit-version:
+    needs: [prepare, cloud, publish]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      needs.prepare.result == 'success' &&
+      !cancelled() &&
+      (inputs.target == 'desktop' || inputs.target == 'mac' || needs.cloud.result == 'success') &&
+      (inputs.target == 'cloud' || needs.publish.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Commit and push version bump
+        env:
+          PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          node -e "
+            const fs = require('node:fs');
+            const p = 'apps/desktop/package.json';
+            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+            if (pkg.version !== process.env.PREVIOUS_VERSION && pkg.version !== process.env.VERSION) {
+              throw new Error('Version on main changed during release; refusing to overwrite it.');
+            }
+            pkg.version = process.env.VERSION;
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+          "
+
+          git add apps/desktop/package.json
+          if git diff --cached --quiet; then
+            echo "apps/desktop/package.json already at $VERSION."
+            exit 0
+          fi
+
+          git commit -m "chore: release v$VERSION [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push failed (attempt $attempt); rebasing on origin/main..."
+            git pull --rebase origin main
+          done
+          exit 1

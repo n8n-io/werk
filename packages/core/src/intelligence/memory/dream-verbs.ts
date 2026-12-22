@@ -8,7 +8,7 @@ import {
   type MemoryScope,
   PROFILE_TOPIC,
   systemName,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {plural} from '../../shared/units.ts';
 import {cueWords} from './classify.ts';

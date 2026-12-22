@@ -1,7 +1,11 @@
 import {RotateCcwIcon} from 'lucide-react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 
-import {ComposerTab, TabIconAction} from '@/components/composer-tab';
+import {
+  ComposerTab,
+  TAB_ICON_ACTION_LAST,
+  TabIconAction,
+} from '@/components/composer-tab';
 import {ArrowUpIcon, PencilIcon, XIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -30,6 +34,8 @@ export function EditableUserMessage({
   const [draft, setDraft] = useState(text);
   const ref = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const isEditing = editing && !disabled;
 
   useEffect(() => {
@@ -66,13 +72,22 @@ export function EditableUserMessage({
   }, [isEditing]);
 
   useLayoutEffect(() => {
-    const el = area.current;
-    if (!isEditing || !el) return;
-    el.focus();
-    el.setSelectionRange(el.value.length, el.value.length);
+    if (isEditing) {
+      const el = area.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    } else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      (
+        editButton.current ??
+        document.querySelector<HTMLElement>('[data-composer-input]')
+      )?.focus();
+    }
   }, [isEditing]);
 
   const cancel = () => {
+    restoreFocus.current = true;
     setEditing(false);
     setDraft(text);
   };
@@ -90,9 +105,9 @@ export function EditableUserMessage({
     return (
       <div ref={ref} className="flex w-[38rem] max-w-full flex-col gap-2">
         <ComposerTab>
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <RotateCcwIcon className="size-3.5 shrink-0 text-muted-ink" />
+          <div className="flex min-h-8 items-center justify-between gap-1.5 py-1 pr-2 pl-4">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <RotateCcwIcon size={12} className="shrink-0 text-muted-ink" />
               <span className="truncate font-medium text-ink">
                 Later messages are removed
               </span>
@@ -100,7 +115,11 @@ export function EditableUserMessage({
                 · files stay as they are
               </span>
             </div>
-            <TabIconAction label="Cancel (Esc)" onClick={cancel}>
+            <TabIconAction
+              label="Cancel (Esc)"
+              className={TAB_ICON_ACTION_LAST}
+              onClick={cancel}
+            >
               <XIcon size={13} />
             </TabIconAction>
           </div>
@@ -155,7 +174,13 @@ export function EditableUserMessage({
         <div className="absolute right-full bottom-2 mr-2 flex">
           <Tooltip>
             <TooltipTrigger
-              render={<button type="button" aria-label="Edit message" />}
+              render={
+                <button
+                  ref={editButton}
+                  type="button"
+                  aria-label="Edit message"
+                />
+              }
               onClick={() => {
                 setDraft(text);
                 setEditing(true);

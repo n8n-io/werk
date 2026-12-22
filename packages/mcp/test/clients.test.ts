@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {after, test} from 'node:test';
 
-import {auth as authorize} from '@modelcontextprotocol/sdk/client/auth.js';
+import {auth as authorize} from '@modelcontextprotocol/client';
 
 import {
   BUILTIN_CLIENTS,
@@ -33,7 +33,7 @@ const services: McpService[] = [];
 after(() => Promise.all(services.map(s => s.close())));
 
 function setup(opts: {oauthBrokerUrl?: string | null} = {}) {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-clients-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-clients-'));
   const globalFile = path.join(base, 'home', 'mcp.json');
   mkdirSync(path.dirname(globalFile), {recursive: true});
   writeFileSync(
@@ -151,7 +151,7 @@ test("Google, Slack and GitHub servers don't connect before the sign-in, since G
 });
 
 test('a GitHub server with an explicit Authorization header keeps using its token instead of requiring the sign-in file', () => {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-clients-pat-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-clients-pat-'));
   const globalFile = path.join(base, 'home', 'mcp.json');
   mkdirSync(path.dirname(globalFile), {recursive: true});
   writeFileSync(
@@ -296,9 +296,15 @@ test("an imported client isn't registered, and the Google sign-in asks for every
   );
 
   const scopes = opened?.searchParams.get('scope')?.split(' ') ?? [];
-  assert.ok(scopes.includes('https://www.googleapis.com/auth/drive'));
-  assert.ok(scopes.includes('https://www.googleapis.com/auth/calendar'));
-  assert.ok(scopes.includes('https://www.googleapis.com/auth/gmail.modify'));
+  // Exact, so a broader scope can't slip in: Google reviews every one of these.
+  assert.deepEqual(scopes, [
+    'https://www.googleapis.com/auth/gmail.modify',
+    'https://www.googleapis.com/auth/gmail.settings.basic',
+    'https://www.googleapis.com/auth/drive',
+    'https://www.googleapis.com/auth/calendar.events',
+    'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+  ]);
+
   assert.equal(opened?.searchParams.get('access_type'), 'offline');
 
   // A rejected client keeps its tokens: a new registration can't fix it.
@@ -479,4 +485,141 @@ test('tokenProxyFetch only rewrites POST requests to the provider token URL', as
     {url: 'https://github.com/login/oauth/access_token', method: 'GET'},
     {url: 'https://api.githubcopilot.com/mcp/', method: 'POST'},
   ]);
+});
+
+test('oauthBrokerUrl respects an explicit empty N8N_WERK_OAUTH_BROKER_URL over legacy env', () => {
+  assert.equal(
+    oauthBrokerUrl({
+      N8N_WERK_OAUTH_BROKER_URL: '',
+      N8N_LOOP_OAUTH_BROKER_URL: 'https://legacy.example/oauth/mcp',
+    }),
+    undefined,
+  );
+});
+
+test('OAuthProvider exposes CIMD clientMetadataUrl on both Werk and Loop cloud origins', () => {
+  const {auth} = setup();
+  const werkCustom = new OAuthProvider(
+    auth,
+    'https://mcp.example/v1',
+    'https://n8n-werk.app/oauth/mcp/callback',
+  );
+
+  assert.equal(
+    werkCustom.clientMetadataUrl,
+    'https://n8n-werk.app/oauth/mcp/client-metadata.json',
+  );
+
+  const werkRun = new OAuthProvider(
+    auth,
+    'https://mcp.example/v1',
+    'https://n8n-werk-804240560056.europe-west1.run.app/oauth/mcp/callback',
+  );
+
+  assert.equal(
+    werkRun.clientMetadataUrl,
+    'https://n8n-werk-804240560056.europe-west1.run.app/oauth/mcp/client-metadata.json',
+  );
+});
+
+test('signing out of GitHub revokes the access at GitHub too, and says so when it could not', async t => {
+  const {auth, service} = setup({
+    oauthBrokerUrl: 'https://broker.example/oauth/mcp',
+  });
+
+  const signIn = () =>
+    auth.set(
+      clientAuthKey('github'),
+      JSON.stringify({
+        tokens: {access_token: 'a', refresh_token: 'r', token_type: 'bearer'},
+        redirectUrl: 'http://127.0.0.1:33418/oauth/callback',
+      }),
+    );
+
+  let status = 204;
+  const seen: {url: string; body: string}[] = [];
+
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string | URL | Request, init?: RequestInit) => {
+      seen.push({url: String(input), body: String(init?.body)});
+
+      return new Response(null, {status});
+    },
+  );
+
+  signIn();
+  assert.equal(service.signInClientOf('github'), 'github');
+  assert.equal(service.signInClientOf('missing'), undefined);
+  await service.handle({type: 'mcp.signOut', name: 'github'});
+  assert.deepEqual(seen, [
+    {
+      url: 'https://broker.example/oauth/mcp/github/revoke',
+      body: 'access_token=a&refresh_token=r',
+    },
+  ]);
+
+  assert.equal(signedIn(service).github, false);
+
+  status = 502;
+  signIn();
+  await assert.rejects(
+    service.handle({type: 'mcp.signOut', name: 'github'}),
+    /couldn't be revoked/,
+  );
+
+  assert.equal(signedIn(service).github, false);
+});
+
+test('signing out of Google revokes the access at Google too, and says so when it could not', async t => {
+  const {auth, service} = setup({
+    oauthBrokerUrl: 'https://broker.example/oauth/mcp',
+  });
+
+  const signIn = () =>
+    auth.set(
+      clientAuthKey('google'),
+      JSON.stringify({
+        tokens: {access_token: 'a', refresh_token: 'r', token_type: 'bearer'},
+        redirectUrl: 'http://127.0.0.1:33418/oauth/callback',
+      }),
+    );
+
+  let reply = () => new Response('{}');
+  const seen: {url: string; body: string}[] = [];
+
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string | URL | Request, init?: RequestInit) => {
+      seen.push({url: String(input), body: String(init?.body)});
+
+      return reply();
+    },
+  );
+
+  signIn();
+  await service.handle({type: 'mcp.signOut', name: 'gmail'});
+  assert.deepEqual(seen, [
+    {url: 'https://oauth2.googleapis.com/revoke', body: 'token=r'},
+  ]);
+
+  // One sign-in covers every Google server.
+  assert.equal(signedIn(service).gmail, false);
+  assert.equal(signedIn(service).drive, false);
+
+  // Access that's already gone needs no revoking.
+  reply = () => Response.json({error: 'invalid_token'}, {status: 400});
+  signIn();
+  await service.handle({type: 'mcp.signOut', name: 'gmail'});
+
+  reply = () => new Response(null, {status: 503});
+  signIn();
+  await assert.rejects(
+    service.handle({type: 'mcp.signOut', name: 'gmail'}),
+    /couldn't be revoked/,
+  );
+
+  assert.equal(signedIn(service).gmail, false);
 });

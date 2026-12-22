@@ -13,18 +13,20 @@ const appVersion = (
   }
 ).version;
 
-const isReleaseBuild = process.env.N8N_LOOP_RELEASE_BUILD === '1';
+const isReleaseBuild =
+  process.env.N8N_WERK_RELEASE_BUILD === '1' ||
+  process.env.N8N_LOOP_RELEASE_BUILD === '1';
 
 // Workspace packages ship TypeScript source, so they must be bundled rather than required at runtime. More generally,
 // only package.json `dependencies` stay external and get copied into the installer, so that list is kept to native
 // modules (node-pty); everything else is a devDependency and bundled, which keeps the installed app small.
 const bundled = [
-  '@n8n-loop/core',
-  '@n8n-loop/host',
-  '@n8n-loop/mcp',
-  '@n8n-loop/protocol',
-  '@n8n-loop/sandbox',
-  '@n8n-loop/telemetry',
+  '@n8n-werk/core',
+  '@n8n-werk/host',
+  '@n8n-werk/mcp',
+  '@n8n-werk/protocol',
+  '@n8n-werk/sandbox',
+  '@n8n-werk/telemetry',
   'posthog-node',
 ];
 
@@ -40,13 +42,18 @@ export default defineConfig({
       minify: true,
       sourcemap: true,
       rollupOptions: {
-        // `pg` is pulled in transitively via `@n8n-loop/host` (used only by the cloud server) and has an
+        // `pg` is pulled in transitively via `@n8n-werk/host` (used only by the cloud server) and has an
         // optional `pg-native` require that breaks CJS bundling when left unresolved.
         external: ['pg-native'],
         input: {
           index: path.resolve(root, 'src/main/index.ts'),
           // The local server, run as a utility process when the `server` flag is on (src/server/index.ts).
           server: path.resolve(root, 'src/server/index.ts'),
+          // The folder watcher's thread, which the host starts from a file of its own (packages/host/src/dir-watch.ts).
+          'dir-watch-thread': path.resolve(
+            root,
+            '../../packages/host/src/dir-watch-thread.ts',
+          ),
         },
       },
     },

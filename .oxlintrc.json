@@ -64,12 +64,12 @@
             "patterns": [
               {
                 "group": [
-                  "@n8n-loop/core",
-                  "@n8n-loop/core/*",
-                  "@n8n-loop/sandbox",
-                  "@n8n-loop/sandbox/*"
+                  "@n8n-werk/core",
+                  "@n8n-werk/core/*",
+                  "@n8n-werk/sandbox",
+                  "@n8n-werk/sandbox/*"
                 ],
-                "message": "loop runs agents through @n8n-loop/host only, so a second harness can't grow back (docs/plans/cli-parity.md)."
+                "message": "loop runs agents through @n8n-werk/host only, so a second harness can't grow back (docs/plans/cli-parity.md)."
               }
             ]
           }

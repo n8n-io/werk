@@ -2,6 +2,10 @@ import {useEffect, useReducer} from 'react';
 
 import {type HubView, isHubView} from '@/features/hub';
 import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
+import {useStableCallback} from '@/lib/hooks';
+import {leaveBlocked} from '@/lib/unsaved-changes';
+
+import {leavesProject} from './leaves-project';
 
 /** Which project page is open. `projectId` is null while creating one. */
 interface ProjectEditor {
@@ -24,7 +28,11 @@ export type Cover =
   | {kind: 'hub'; hub: HubView}
   | {kind: 'usage'}
   | {kind: 'project'; editor: ProjectEditor}
-  | {kind: 'rail'; page: 'settings' | 'memory' | 'scratchpad' | 'todos'};
+  | {
+      kind: 'rail';
+      page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots';
+    }
+  | {kind: 'mod'; modId: string; pageId: string};
 
 /**
  * Where the user is: the thread's page, the pages covering it (bottom to top, at most one of each kind, in the order
@@ -49,6 +57,7 @@ const RANK: Record<Cover['kind'], number> = {
   usage: 1,
   project: 2,
   rail: 3,
+  mod: 3,
 };
 
 const CONVERSATION: ThreadPage = {kind: 'conversation'};
@@ -266,8 +275,11 @@ function isCover(v: unknown): v is Cover {
         v.page === 'settings' ||
         v.page === 'memory' ||
         v.page === 'scratchpad' ||
-        v.page === 'todos'
+        v.page === 'todos' ||
+        v.page === 'bots'
       );
+    case 'mod':
+      return typeof v.modId === 'string' && typeof v.pageId === 'string';
     default:
       return false;
   }
@@ -350,5 +362,25 @@ export function useView(): [View, (action: ViewAction) => void] {
   const [view, dispatch] = useReducer(viewReducer, undefined, readView);
   useEffect(() => writeView(view), [view]);
 
-  return [view, dispatch];
+  // The one leave guard: anything that would close the project page waits for it to agree.
+  const navigate = useStableCallback((action: ViewAction) => {
+    // The thread already switched underneath, so confirming only closes the page: replaying it would
+    // reset whatever page opened under it meanwhile (artefacts, terminal) back to the conversation.
+    const shown = action.type === 'thread-shown';
+    const proceed = () => dispatch(shown ? {type: 'leave'} : action);
+
+    if (
+      leavesProject(view, viewReducer(view, action)) &&
+      leaveBlocked(proceed)
+    ) {
+      // The page stays in front until the user decides.
+      if (shown) dispatch({...action, keepCovers: true});
+
+      return;
+    }
+
+    dispatch(action);
+  });
+
+  return [view, navigate];
 }

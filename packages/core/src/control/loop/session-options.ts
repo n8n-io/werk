@@ -3,7 +3,7 @@ import type {
   CoreEvent,
   MessageIntent,
   TurnRuntime,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {LanguageModel, ModelMessage} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
@@ -24,7 +24,8 @@ import type {ToolImage} from '../capabilities/tools/define-tool.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
 import type {AskApproval} from '../policy/approval-flow.ts';
 import type {Permissions} from '../policy/permission-rules.ts';
-import type {MemoryOptions} from './memory-scheduler.ts';
+import type {ReviewProfile} from '../review-profile.ts';
+import type {MemoryMode} from './memory-scheduler.ts';
 import type {Middleware} from './middleware.ts';
 import type {ReadLoopOptions} from './read-loop-guard.ts';
 import type {Checkpoint} from './types.ts';
@@ -55,6 +56,9 @@ export interface SessionOptions {
    */
   jobs?: Jobs;
   policy?: ApprovalPolicy;
+  /** Ephemeral one-off run (no persistent project id): share prompt caches by workspace prefix hash. */
+  ephemeral?: boolean;
+  reviewProfile?: ReviewProfile;
   /** Maximum model calls per user turn. */
   maxSteps?: number;
   /**
@@ -89,6 +93,8 @@ export interface SessionOptions {
   role?: AgentRole;
   /** Groups model calls that share a prompt prefix, for providers that route on it; the session id by default. */
   cacheKey?: string;
+  /** The cache key a project's threads and their subagents share, on providers that keep a cache per key. */
+  workspaceKey?: string;
   /**
    * How the next turn runs, recorded on its `turn.started`. Asked once per turn; returns undefined when nothing changed
    * since the thread's last stamp, so unchanged turns aren't stamped again.
@@ -123,9 +129,9 @@ export interface SessionOptions {
   watchWorkspace?: boolean | {intervalMs: number};
   /**
    * Observational memory: condense long threads while their prompt cache is warm, and resume from that after the cache
-   * expires. On by default for sessions with extra tools (the main agent's), off for subagents.
+   * expires. On by default for sessions with extra tools. Subagents only compact within the current run.
    */
-  memory?: boolean | MemoryOptions;
+  memory?: MemoryMode;
   /** Sources of notes beyond the session's own, asked alongside them; e.g. a subagent's time limit. */
   notes?: readonly NoteSource[];
   /** What the memory did and what it cost, e.g. for logging. */
@@ -139,6 +145,16 @@ export interface SessionOptions {
    * `FIRST_RESPONSE_TIMEOUT_MS` (90s). Mostly overridden in tests.
    */
   firstResponseTimeoutMs?: number;
+  /**
+   * Max ms a stream may stay silent after output has started arriving before aborting and recovering. Defaults to
+   * `STREAM_STALL_TIMEOUT_MS` (120s); 0 disables. Mostly overridden in tests.
+   */
+  streamStallTimeoutMs?: number;
+  /**
+   * Backoff delays (ms) between automatic model retries when the provider does not send a Retry-After header.
+   * Mostly overridden in tests.
+   */
+  retryBackoffMs?: readonly number[];
   onEvent: (event: CoreEvent) => void;
   /**
    * Called each time the conversation moves on: the user's message, each model reply, each tool result. A host that

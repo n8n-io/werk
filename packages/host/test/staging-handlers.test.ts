@@ -23,7 +23,7 @@ const sh = (cwd: string, ...args: string[]) =>
 
 /** A project over a repository holding a.txt and b.txt, with one thread. */
 async function setup() {
-  const base = mkdtempSync(join(tmpdir(), 'rokura-staging-'));
+  const base = mkdtempSync(join(tmpdir(), 'loop-staging-'));
   const app = join(base, 'app');
   mkdirSync(app);
   sh(app, 'init', '-q', '-b', 'main');
@@ -313,7 +313,7 @@ test('staging and unstaging take names literally: [id].tsx leaves i.tsx alone', 
 
 /** A project over the `app` folder of a larger repository holding app/a.txt and outside.txt, committed unless `fresh`. */
 async function subfolder(fresh = false) {
-  const base = mkdtempSync(join(tmpdir(), 'rokura-staging-'));
+  const base = mkdtempSync(join(tmpdir(), 'loop-staging-'));
   const repo = join(base, 'repo');
   const app = join(repo, 'app');
   mkdirSync(app, {recursive: true});

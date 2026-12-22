@@ -1,8 +1,9 @@
-import {MicIcon, PanelBottomIcon} from 'lucide-react';
+import {BugIcon, MicIcon, PanelBottomIcon} from 'lucide-react';
 import {
   type ComponentProps,
   createContext,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
 } from 'react';
@@ -13,9 +14,18 @@ import {
   SidebarIcon,
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import {openFeedback} from '@/features/feedback';
+import {ModStatusPills} from '@/features/mods';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
+import {shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {panelShortcutLabel} from './panel-shortcut';
@@ -26,13 +36,19 @@ const History = createContext<ReturnType<typeof useNavHistory> | null>(null);
 
 export function Navigation({
   params,
+  historyRef,
   children,
 }: {
   params: Parameters<typeof useNavHistory>;
+  historyRef?: RefObject<ReturnType<typeof useNavHistory> | null>;
   children: ReactNode;
 }): ReactNode {
   const history = useNavHistory(...params);
   const latest = useLatest(history);
+  useEffect(() => {
+    if (historyRef) historyRef.current = history;
+  }, [historyRef, history]);
+
   useEffect(
     () => local()?.onNavHistory(direction => latest.current[direction]()),
     [latest],
@@ -40,8 +56,6 @@ export function Navigation({
 
   return <History.Provider value={history}>{children}</History.Provider>;
 }
-
-const MAC = navigator.platform.startsWith('Mac');
 
 /**
  * The draggable bar across the top of the window: the macOS window controls, the sidebar toggle, back and forward
@@ -82,7 +96,7 @@ export function WindowBar({
   const need =
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
 
-  const panelToggleShortcut = panelShortcutLabel('toggle', MAC);
+  const panelToggleShortcut = panelShortcutLabel('toggle', IS_MAC);
   const side = panelDock === 'bottom' ? 'bottom' : 'right';
   const toggleTitle = `${panelOpen ? 'Hide' : 'Show'} ${side} panel`;
   const PanelIcon = panelDock === 'bottom' ? PanelBottomIcon : SidebarIcon;
@@ -126,6 +140,8 @@ export function WindowBar({
       </div>
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
       <div className="flex h-full shrink-0 items-center gap-0.5">
+        <ModStatusPills slot="windowbar" className="mr-1" />
+        <FeedbackButton />
         {onToggleVoice ? (
           <Tooltip>
             <TooltipTrigger
@@ -152,10 +168,10 @@ export function WindowBar({
               </span>
             </TooltipTrigger>
             <TooltipContent side="bottom" align="end">
-              {voiceActive ? 'Stop voice control' : 'Voice control'}{' '}
-              <span className="ml-1 text-muted-ink">
-                {MAC ? '⇧⌘Space' : 'Ctrl+Shift+Space'}
+              <span>
+                {voiceActive ? 'Stop voice control' : 'Voice control'}
               </span>
+              <TooltipShortcut>{shortcutHint('voice-global')}</TooltipShortcut>
             </TooltipContent>
           </Tooltip>
         ) : null}
@@ -199,12 +215,7 @@ export function WindowBar({
             <div className="flex items-center gap-1.5">
               <span>{toggleTitle}</span>
               {panelToggleShortcut && (
-                <kbd
-                  data-slot="kbd"
-                  className="border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft"
-                >
-                  {panelToggleShortcut}
-                </kbd>
+                <TooltipShortcut>{panelToggleShortcut}</TooltipShortcut>
               )}
             </div>
             {toggleNote && (
@@ -216,6 +227,31 @@ export function WindowBar({
         </Tooltip>
       </div>
     </header>
+  );
+}
+
+/** Opens the Send feedback modal directly to report a bug or suggest an idea. */
+function FeedbackButton() {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => openFeedback('bug')}
+            aria-label="Send feedback"
+            className="mr-1 h-7 gap-1.5 rounded-md border border-hairline bg-surface/90 px-2.5 text-xs font-medium text-ink shadow-2xs hover:border-line hover:bg-surface-hover"
+          >
+            <BugIcon size={13} className="shrink-0 text-cta" />
+            <span>Feedback</span>
+          </Button>
+        }
+      />
+      <TooltipContent side="bottom" align="end">
+        Send feedback
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

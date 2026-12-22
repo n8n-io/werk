@@ -105,6 +105,7 @@ test('more read-only tools are allowed, without the options that write or run', 
     "printf '%s\\n' a",
     "sed '1,20p' f",
     "sed 's/^/+1 /' f",
+    "sed '# just a comment\np' f",
     'git merge-base --is-ancestor a HEAD',
     'git check-ignore -v x',
     "git for-each-ref --format='%(refname:short)' refs/tags",
@@ -131,6 +132,11 @@ test('more read-only tools are allowed, without the options that write or run', 
     "sed -n 's/a/b/w out' f",
     "sed -n 's/a/b/e' f",
     "sed -n '1e rm x' f",
+    "sed '#\\\nw out' f",
+    "sed 'r /dev/null\\\nw out' f",
+    "sed ':a\\;w out' f",
+    "sed 'b\\\nw out' f",
+    "sed 'a\\\nw out' f",
     'sed -n -f script f',
     'git branch -D x',
     'git branch -d x',
@@ -270,5 +276,27 @@ test('read-only allows GET/HEAD curl to HTTP(S) URLs and refuses writes, bodies,
     'curl -H',
   ]) {
     assert.equal(decideExec('read-only', cmd), 'deny', cmd);
+  }
+});
+
+test('auto asks for dangerous commands even with split flags, git global options, or quoting', () => {
+  for (const cmd of [
+    'rm -r -f build',
+    'rm -R -f build',
+    'rm --recursive --force build',
+    '"rm" -rf build',
+    '/bin/rm -rf build',
+    'git -C . push origin main',
+    'git --no-pager push origin main',
+    "git 'push' origin main",
+    'git -C . reset --hard',
+    'git --git-dir=.git clean --force',
+    'chmod --recursive 777 dir',
+  ]) {
+    assert.equal(decideExec('auto', cmd), 'ask', cmd);
+  }
+
+  for (const cmd of ['rm -f temp.txt', 'rm -r dir', 'git -C . status']) {
+    assert.equal(decideExec('auto', cmd), 'allow', cmd);
   }
 });

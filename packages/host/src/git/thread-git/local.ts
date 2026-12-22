@@ -2,23 +2,28 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {
+  PostPrReviewInput,
+  SharedChoice,
+} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AgentStaging,
   BranchLog,
   BranchPr,
   ChangeStage,
+  DiffScope,
   FileDiff,
   GitState,
+  PostPrReviewResult,
   SharedFile,
   StagedChange,
   UnstagedChange,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {locateFile} from '../../locate-file';
 import {mapLimit} from '../../map-limit';
-import {branchPr, prMatchesCheckout} from '../branch-pr';
+import {branchPr, postPullRequestReview, prMatchesCheckout} from '../branch-pr';
 import {
   currentBranch,
   defaultBranch as rawDefaultBranch,
@@ -333,6 +338,16 @@ export class LocalThreadGit implements ThreadGit {
     return null;
   }
 
+  async postPrReview(input: PostPrReviewInput): Promise<PostPrReviewResult> {
+    for (const f of this.folders) {
+      if (await isRepo(f.path)) {
+        return postPullRequestReview(f.path, input);
+      }
+    }
+
+    throw new Error('No git repository found for this thread.');
+  }
+
   staged(paths: string[]): Promise<StagedChange[]> {
     return this.repoFiles(paths, indexedFiles);
   }
@@ -386,7 +401,18 @@ export class LocalThreadGit implements ThreadGit {
     );
   }
 
-  async diffs(paths: string[]): Promise<(FileDiff | {error: string})[]> {
+  async diffs(
+    paths: string[],
+    scope?: DiffScope,
+  ): Promise<(FileDiff | {error: string})[]> {
+    if (scope?.stage === 'branch') {
+      return mapLimit(paths, DIFF_CONCURRENCY, async path => {
+        await nextTurn();
+
+        return this.stageDiff(path, 'branch', scope.base).catch(asError);
+      });
+    }
+
     const head = await atHead(this.folders, paths);
     let others: Promise<OtherThread[]> | undefined;
     const lazyOthers = () => (others ??= Promise.resolve(this.thread.others()));

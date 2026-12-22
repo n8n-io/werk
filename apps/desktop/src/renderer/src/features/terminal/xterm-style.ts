@@ -5,9 +5,13 @@ import {
   presetColors,
   type TerminalTheme,
 } from '../../../../shared/terminal-themes';
+import {
+  reducedMotion,
+  screenReaderEnabled,
+  increasedContrast,
+} from '../../lib/accessibility';
 import {cssColor, terminalFont} from '../../lib/code-style';
 import {
-  getExplicitTerminalSettings,
   getTerminalSettings,
   resolveTerminalFontFamily,
 } from '../../lib/terminal-settings';
@@ -72,29 +76,6 @@ type TerminalLook = Required<
     | 'theme'
   >
 >;
-
-/**
- * Command output in chat follows Loop's code theme and only honors explicit user font/size
- * overrides — never imported external terminal defaults, so opening a Terminal tab won't cause
- * chat command blocks to jump.
- */
-export function terminalLook(): TerminalLook {
-  const theme = terminalFont();
-  const explicit = getExplicitTerminalSettings();
-
-  return {
-    allowProposedApi: true,
-    fontFamily: resolveTerminalFontFamily(
-      explicit.fontFamily ?? '',
-      theme.family,
-    ),
-    fontSize: explicit.fontSize ?? theme.size,
-    fontWeight: 'normal',
-    lineHeight: explicit.lineHeight ?? theme.lineHeight / theme.size,
-    minimumContrastRatio: 4.5,
-    theme: codeTerminalTheme(),
-  };
-}
 
 function loopTabLook(): TerminalLook {
   const user = getTerminalSettings();
@@ -168,6 +149,7 @@ type TerminalOptions = TerminalLook &
       | 'fastScrollSensitivity'
       | 'cursorStyle'
       | 'cursorBlink'
+      | 'screenReaderMode'
       | 'macOptionClickForcesSelection'
       | 'macOptionIsMeta'
       | 'scrollOnUserInput'
@@ -189,10 +171,13 @@ export function terminalOptions(): TerminalOptions {
     fontWeight: user.fontWeight ?? look.fontWeight,
     fontWeightBold: user.fontWeightBold,
     drawBoldTextInBrightColors: user.drawBoldTextInBrightColors,
-    minimumContrastRatio:
+    minimumContrastRatio: Math.max(
+      increasedContrast() ? 7 : 1,
       user.minimumContrastRatio ?? look.minimumContrastRatio,
+    ),
     cursorStyle: user.cursorStyle,
-    cursorBlink: user.cursorBlink,
+    screenReaderMode: screenReaderEnabled(),
+    cursorBlink: user.cursorBlink && !reducedMotion(),
     macOptionClickForcesSelection: true,
     macOptionIsMeta: user.macOptionIsMeta,
     scrollSensitivity: user.scrollSensitivity,

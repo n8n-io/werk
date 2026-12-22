@@ -2,9 +2,17 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 import type {Batch, DataBackend} from '../../data/backend';
-import {writeFileAtomic} from '../durable-file';
+import {
+  waitForPath,
+  writeFileAtomic,
+  writeFileAtomicAsync,
+} from '../durable-file';
 import {fileVersion} from '../file-version';
-import {fromPortable, mapWorktreePaths, toPortable} from '../portable-paths';
+import {
+  mapWorktreePaths,
+  resolveStoredDataPath,
+  toPortable,
+} from '../portable-paths';
 import {
   migrateWorkspace,
   type StoredWorkspace,
@@ -55,6 +63,8 @@ export class WorkspaceFile implements DataBackend {
   }
 
   async load(kind: string): Promise<unknown[]> {
+    await waitForPath(this.path);
+    this.changedOnDisk();
     const s = this.stored;
     if (kind === 'projects') return structuredClone(s.projects);
     if (kind === 'threads') return s.threads.map(t => threadFromDisk({...t}));
@@ -99,11 +109,11 @@ export class WorkspaceFile implements DataBackend {
       Object.assign(s, rest);
     }
 
-    this.save();
+    await this.saveAsync();
   }
 
-  flush(): Promise<void> {
-    return Promise.resolve();
+  async flush(): Promise<void> {
+    await waitForPath(this.path);
   }
 
   /** Writes the file as it stands, e.g. once a migration ran. */
@@ -118,6 +128,15 @@ export class WorkspaceFile implements DataBackend {
     this.version = fileVersion(this.path);
   }
 
+  private async saveAsync(): Promise<void> {
+    const portable = mapWorktreePaths(this.stored, p =>
+      toPortable(p, this.dataDir),
+    );
+
+    await writeFileAtomicAsync(this.path, JSON.stringify(portable));
+    this.version = fileVersion(this.path);
+  }
+
   /** Reads the file, migrating what an older copy wrote; false when it can't be read. */
   private read(): boolean {
     this.version = fileVersion(this.path);
@@ -126,7 +145,7 @@ export class WorkspaceFile implements DataBackend {
     try {
       parsed = mapWorktreePaths(
         JSON.parse(readFileSync(this.path, 'utf8')) as Partial<StoredWorkspace>,
-        p => fromPortable(p, this.dataDir),
+        p => resolveStoredDataPath(p, this.dataDir),
       );
     } catch {
       return false;
@@ -135,6 +154,7 @@ export class WorkspaceFile implements DataBackend {
     let stored: StoredWorkspace = {...this.stored, version: 1, ...parsed};
     const old = stored.version < WORKSPACE_VERSION;
     if (old) stored = migrateWorkspace(stored);
+
     this.stored = stored;
     if (old) this.save();
 
@@ -156,9 +176,22 @@ function apply<T extends {id: string}>(
   for (const row of write.put) byId.set((row as T).id, toDisk(row));
   if (!write.order) return [...byId.values()];
 
-  return write.order.flatMap(id => {
+  const ordered: T[] = [];
+  const seen = new Set<string>();
+
+  for (const id of write.order) {
     const row = byId.get(id);
 
-    return row ? [row] : [];
-  });
+    if (row && !seen.has(id)) {
+      ordered.push(row);
+      seen.add(id);
+    }
+  }
+
+  // Keep rows created concurrently by another writer that weren't in this writer's order or delete list.
+  for (const [id, row] of byId) {
+    if (!seen.has(id)) ordered.push(row);
+  }
+
+  return ordered;
 }

@@ -3,21 +3,14 @@ import type {
   Placement,
   ThreadSummary,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
-import {
-  createContext,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+} from '@n8n-werk/protocol/host-api/types';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
+import {shareStructure} from '@/app/share-structure';
 import {host} from '@/lib/host';
-import {useThreadPrStatus} from '@/lib/thread-pr-status';
 
+type PrTarget = Pick<ThreadSummary, 'projectId' | 'placement' | 'worktreeId'>;
 type ThreadPrs = Record<string, BranchPr | null>;
-export const ProjectPrs = createContext<ThreadPrs>({});
 
 /** Aligned with `useGitState` and `useCheckoutGit` so turn-end bursts coalesce. */
 const REFRESH_DELAY_MS = 400;
@@ -32,13 +25,33 @@ const prCacheKeyOf = (projectId: string, placement: Placement) =>
     ? `rokura.worktreePrs.cloud.${projectId}`
     : `rokura.worktreePrs.${projectId}`;
 
-export function useThreadPrs(shown: ThreadSummary[]): ThreadPrs | null {
-  const enabled = useThreadPrStatus();
+/** What each cache key last parsed to, by its saved text. */
+const parsed = new Map<string, {raw: string; value: unknown}>();
+
+/**
+ * A cached value, or null when there is none. Lists read these on render, once per thread, so the same saved text is
+ * parsed once and gives the same object again: rows memoized on it stay as they are.
+ */
+function readCache<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const last = parsed.get(key);
+    if (last?.raw === raw) return last.value as T;
+    const value = JSON.parse(raw) as T;
+    parsed.set(key, {raw, value});
+
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+export function useThreadPrs(shown: PrTarget[]): ThreadPrs {
   const [prs, setPrs] = useState<ThreadPrs>({});
-  useRefreshThreadPrs(enabled ? shown : [], setPrs);
+  useRefreshThreadPrs(shown, setPrs);
 
   const cached = useMemo(() => {
-    if (!enabled) return {};
     const out: ThreadPrs = {};
     const seen = new Set<string>();
 
@@ -51,9 +64,9 @@ export function useThreadPrs(shown: ThreadSummary[]): ThreadPrs | null {
     }
 
     return out;
-  }, [enabled, shown]);
+  }, [shown]);
 
-  return enabled ? {...cached, ...prs} : null;
+  return {...cached, ...prs};
 }
 
 /** Slightly longer than the host's 60s per-branch cache so focus polls don't land inside the cache window. */
@@ -75,8 +88,8 @@ function watchPrs(load: () => Promise<void>, poll: boolean) {
 }
 
 /** Refresh only visible worktrees, one project at a time (the host parallelizes branches). */
-export function useRefreshThreadPrs(
-  shown: ThreadSummary[],
+function useRefreshThreadPrs(
+  shown: PrTarget[],
   setPrs: React.Dispatch<React.SetStateAction<Record<string, BranchPr | null>>>,
 ): void {
   interface Group {
@@ -138,7 +151,8 @@ export function useRefreshThreadPrs(
           ...next,
         });
 
-        setPrs(prev => ({...prev, ...next}));
+        // An answer that changed nothing keeps the object the list already drew from.
+        setPrs(prev => shareStructure(prev, {...prev, ...next}));
       }
 
       loading = false;
@@ -174,13 +188,11 @@ export function cachedWorktreePrs(
   projectId: string,
   placement: Placement,
 ): Record<string, BranchPr | null> {
-  try {
-    const saved = localStorage.getItem(prCacheKeyOf(projectId, placement));
-
-    return saved ? (JSON.parse(saved) as Record<string, BranchPr | null>) : {};
-  } catch {
-    return {};
-  }
+  return (
+    readCache<Record<string, BranchPr | null>>(
+      prCacheKeyOf(projectId, placement),
+    ) ?? {}
+  );
 }
 
 /**
@@ -192,11 +204,17 @@ export function useWorktreePrs(
   enabled: boolean,
   signature: string,
   placement: Placement,
+  /** The project's worktrees now: a failed lookup keeps a worktree's last PR, a removed worktree's is dropped. */
+  ids: readonly string[],
 ): Record<string, BranchPr | null> {
-  const showPrStatus = useThreadPrStatus();
   const [prs, setPrs] = useState<Record<string, BranchPr | null>>(() =>
     cachedWorktreePrs(projectId, placement),
   );
+
+  const worktreeIds = useRef(ids);
+  useEffect(() => {
+    worktreeIds.current = ids;
+  });
 
   const latest = useRef(0);
   const load = useCallback(async () => {
@@ -206,9 +224,22 @@ export function useWorktreePrs(
       .catch(() => undefined);
 
     if (next && id === latest.current) {
-      setPrs(next);
+      // The host leaves out worktrees whose lookup failed (offline, rate limited): keep what they showed, so a
+      // merged worktree doesn't leave Finished over a failed request. Worktrees since removed are left out for good.
+      const current = new Set(worktreeIds.current);
+      setPrs(prev => {
+        const kept = Object.fromEntries(
+          Object.entries(prev).filter(
+            ([wid]) => !(wid in next) && current.has(wid),
+          ),
+        );
 
-      saveWorktreePrs(projectId, placement, next);
+        const merged = {...kept, ...next};
+        const stable = shareStructure(prev, merged);
+        if (stable !== prev) saveWorktreePrs(projectId, placement, stable);
+
+        return stable;
+      });
     }
   }, [projectId, placement]);
 
@@ -231,8 +262,8 @@ export function useWorktreePrs(
   useEffect(() => {
     if (!enabled) return;
 
-    return watchPrs(load, showPrStatus);
-  }, [enabled, load, showPrStatus]);
+    return watchPrs(load, true);
+  }, [enabled, load]);
 
   return prs;
 }
@@ -245,13 +276,7 @@ export function cachedWorktreeStatus(
   projectId: string,
   placement: Placement,
 ): WorktreeStatus | null {
-  try {
-    const saved = localStorage.getItem(cacheKeyOf(projectId, placement));
-
-    return saved ? (JSON.parse(saved) as WorktreeStatus) : null;
-  } catch {
-    return null;
-  }
+  return readCache<WorktreeStatus>(cacheKeyOf(projectId, placement));
 }
 
 /**
@@ -285,7 +310,9 @@ export function useWorktreeStatus(
       .catch(() => undefined);
 
     if (next && id === latest.current) {
-      setStatus(next);
+      // Git is read again after each burst of changes, mostly to the same answer: that keeps the object the places
+      // already drew from, so they don't draw again.
+      setStatus(prev => shareStructure(prev, next));
 
       try {
         localStorage.setItem(cacheKey, JSON.stringify(next));

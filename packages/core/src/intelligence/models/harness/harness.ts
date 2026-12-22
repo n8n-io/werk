@@ -1,6 +1,7 @@
 import type {ModelMessage, SystemModelMessage, ToolSet} from 'ai';
 
 import type {ImageLimits} from '../../attachments.ts';
+import type {MemoryModel} from '../../memory/types.ts';
 import type {ModelConfig, ProviderOptions} from '../model-config.ts';
 
 /** Which models a harness layer applies to. Every field given must match; an empty rule matches every model. */
@@ -16,6 +17,10 @@ export interface CallInfo {
   sessionId: string;
   /** Groups calls that share a prompt prefix, for providers that route on it. */
   cacheKey: string;
+  /** Groups sessions that start from the same workspace text, for providers that keep a separate cache per key. */
+  workspaceKey?: string;
+  /** The request stands alone, as in `ModelUse.oneShot`. */
+  oneShot?: boolean;
   /** The step within the turn, from 0. */
   step: number;
   /** The model's context window in tokens, when known. */
@@ -72,14 +77,14 @@ export interface ModelUse {
   oneShot?: boolean;
 }
 
-/** The tools as the model sees them. `names` maps a name the model sees back to Rokura's own, for renamed tools. */
+/** The tools as the model sees them. `names` maps a name the model sees back to n8n Werk's own, for renamed tools. */
 interface ModelTools {
   tools: ToolSet;
   names: Record<string, string>;
 }
 
 /**
- * One layer of how Rokura talks to a model: everything that differs by provider, family or model lives here, so the
+ * One layer of how n8n Werk talks to a model: everything that differs by provider, family or model lives here, so the
  * session never checks which model it runs on. Each hook is optional and gets the previous layer's result.
  */
 export interface ModelHarnessLayer {
@@ -112,6 +117,8 @@ export interface ModelHarnessLayer {
 
 /** The layers that apply to one model, folded into one set of hooks. */
 export interface ModelHarness {
+  /** Output and thinking budgets when this model compacts its own context. */
+  compactionLimits?: Pick<MemoryModel, 'maxOutput' | 'thinkingTokens'>;
   /** The layers applied, outermost first, e.g. ["base", "anthropic"]. */
   layers: string[];
   providerOptions(config: ModelConfig, use?: ModelUse): ProviderOptions;

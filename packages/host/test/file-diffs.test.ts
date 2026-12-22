@@ -15,7 +15,7 @@ import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
 test("diffs count each file's changed lines, for a project folder inside a repository", async () => {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-diffs-')));
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'loop-diffs-')));
   const repo = join(base, 'repo');
   // The project is a subfolder, so git's paths must be read relative to it.
   const app = join(repo, 'app');

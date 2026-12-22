@@ -3,7 +3,7 @@ import type {
   UsageHourlyReport,
   UsageReport,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';

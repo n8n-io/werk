@@ -1,14 +1,18 @@
-import {hostTerminalCall} from '@n8n-loop/protocol/host-api/capabilities';
-import type {N8nLoopApi} from '@n8n-loop/protocol/host-api/ipc';
+import {hostTerminalCall} from '@n8n-werk/protocol/host-api/capabilities';
+import {
+  encodeHostError,
+  hostErrorInfo,
+} from '@n8n-werk/protocol/host-api/errors';
+import type {N8nWerkApi} from '@n8n-werk/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
-} from '@n8n-loop/protocol/host-api/ipc-channels';
-import {RpcPeer} from '@n8n-loop/protocol/host-api/port-rpc';
+} from '@n8n-werk/protocol/host-api/ipc-channels';
+import {RpcPeer} from '@n8n-werk/protocol/host-api/port-rpc';
 import {
   type WorkspaceUpdate,
   workspaceClient,
-} from '@n8n-loop/protocol/host-api/workspace-delta';
+} from '@n8n-werk/protocol/host-api/workspace-delta';
 import {
   contextBridge,
   type IpcRendererEvent,
@@ -23,6 +27,7 @@ import {
   MOVING_DATA_ARG,
   PACKAGED_ARG,
   SERVER_ARG,
+  TELEMETRY_DISABLED_ARG,
 } from '../shared/main-calls';
 
 const api: Record<string, unknown> = {
@@ -32,6 +37,7 @@ const api: Record<string, unknown> = {
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   movingData: process.argv.includes(MOVING_DATA_ARG),
   isPackaged: process.argv.includes(PACKAGED_ARG),
+  telemetryDisabled: process.argv.includes(TELEMETRY_DISABLED_ARG),
 };
 
 type Listener = (payload: unknown) => void;
@@ -107,6 +113,11 @@ if (server) {
         (name, pushPayload) => {
           for (const listener of serverListeners.get(name) ?? [])
             deliver(name, pushPayload, listener);
+
+          if (name === 'workspaceChanged') {
+            for (const listener of serverListeners.get('workspaceUpdate') ?? [])
+              listener(pushPayload);
+          }
         },
       );
 
@@ -125,7 +136,18 @@ if (server) {
   ipcRenderer.send(HOST_PORT_REQUEST);
 }
 
+/** The context bridge hands the page only an error's message, so a host error's code rides along on it. */
+function bridgeError(err: unknown): never {
+  const info = hostErrorInfo(err);
+  if (!info) throw err;
+  throw new Error(encodeHostError((err as Error).message, info));
+}
+
 function callServer(name: string, args: unknown[]): Promise<unknown> {
+  return callServerRaw(name, args).catch(bridgeError);
+}
+
+function callServerRaw(name: string, args: unknown[]): Promise<unknown> {
   if (peer) return peer.call(name, args);
   if (connectError) return Promise.reject(connectError);
 
@@ -163,6 +185,23 @@ const workspace = workspaceClient(cursor =>
 
 api.getWorkspace = () => workspace.get();
 
+// Forward raw WorkspaceUpdate deltas across contextBridge so the renderer can apply them in its own V8 world
+// without structured-cloning the full Workspace on every push.
+api.onWorkspaceUpdate = (listener: Listener) => {
+  const channel = pushChannels.workspaceChanged;
+  const handler = (_e: IpcRendererEvent, payload: unknown) => listener(payload);
+  ipcRenderer.on(channel, handler);
+  let fromServer = serverListeners.get('workspaceUpdate');
+  if (!fromServer)
+    serverListeners.set('workspaceUpdate', (fromServer = new Set()));
+  fromServer.add(listener);
+
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+    serverListeners.get('workspaceUpdate')?.delete(listener);
+  };
+};
+
 for (const [name, channel] of Object.entries(pushChannels)) {
   api[`on${name[0]!.toUpperCase()}${name.slice(1)}`] = (listener: Listener) => {
     // Main pushes what it owns (terminals, tabs, the browser, updates); with the server on, the host's come on the port.
@@ -181,4 +220,6 @@ for (const [name, channel] of Object.entries(pushChannels)) {
   };
 }
 
-contextBridge.exposeInMainWorld('n8nLoop', api as N8nLoopApi);
+contextBridge.exposeInMainWorld('n8nWerk', api as N8nWerkApi);
+// Legacy alias for older previews, scripts, and tests.
+contextBridge.exposeInMainWorld('n8nLoop', api as N8nWerkApi);

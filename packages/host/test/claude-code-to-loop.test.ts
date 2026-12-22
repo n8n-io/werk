@@ -127,7 +127,7 @@ const SAMPLE_CLAUDE_JSONL = [
     message: {
       role: 'assistant',
       usage: {input_tokens: 1800, output_tokens: 90},
-      content: [{type: 'text', text: 'Done — removed the duplicate redirect.'}],
+      content: [{type: 'text', text: 'Done - removed the duplicate redirect.'}],
     },
   }),
 ].join('\n');
@@ -161,7 +161,7 @@ test('converts a Claude Code session into a .loopthread accepted by readThreadBu
   assert.equal(bundle.manifest.turns, 2);
 
   // Must import cleanly into a real WorkspaceStore with path rewriting.
-  const bobHome = mkdtempSync(path.join(tmpdir(), 'rokura-cc-import-'));
+  const bobHome = mkdtempSync(path.join(tmpdir(), 'loop-cc-import-'));
   const bobRepo = path.join(bobHome, 'work', 'webapp');
   mkdirSync(bobRepo, {recursive: true});
 
@@ -224,7 +224,7 @@ test('converts a Claude Code session into a .loopthread accepted by readThreadBu
 
 test('CLI converts a jsonl file to a valid .loopthread file on disk', async () => {
   const {readThreadBundle} = await import('../src/thread-bundle/import.ts');
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-cc-cli-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-cc-cli-'));
   const inFile = path.join(dir, 'cc-sess-1234.jsonl');
   const outFile = path.join(dir, 'converted.loopthread');
   writeFileSync(inFile, SAMPLE_CLAUDE_JSONL, 'utf8');

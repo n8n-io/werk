@@ -1,4 +1,4 @@
-import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
+import type {DiffScope, FileDiff} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
@@ -93,13 +93,18 @@ export function useFileDiffs(
   version = 0,
   /** When false (neither ChangesPage nor SourceControl is visible), defer loading until opened. */
   enabled = true,
+  /** Absent for uncommitted changes; {stage: 'branch', base} for branch-vs-base diffs. */
+  scope?: DiffScope,
 ): Map<string, LoadedDiff> {
+  const scopeKey = scope ? `branch:${scope.base}` : 'uncommitted';
+  const cacheKey = threadId ? `${threadId}\0${scopeKey}` : null;
+
   const [entry, setEntry] = useState<{
-    threadId: string | null;
+    cacheKey: string | null;
     diffs: Map<string, LoadedDiff>;
   }>(() => ({
-    threadId,
-    diffs: (threadId && getCachedDiffs(threadId)) || EMPTY_DIFFS,
+    cacheKey,
+    diffs: (cacheKey && getCachedDiffs(cacheKey)) || EMPTY_DIFFS,
   }));
 
   // Each file's edit count: another edit to a listed file changes its hunks, not its path, and should load it again.
@@ -108,24 +113,24 @@ export function useFileDiffs(
     .map(c => `${c.hunks.length}:${c.additions}:${c.deletions}\t${c.path}`)
     .join('\n');
 
-  // Another thread's diffs may hold the same paths with different text, so they're never shown here.
+  // Another thread's (or scope's) diffs may hold the same paths with different text, so they're never shown here.
   const diffs =
-    !threadId || !signature
+    !cacheKey || !signature
       ? EMPTY_DIFFS
-      : entry.threadId === threadId
+      : entry.cacheKey === cacheKey
         ? entry.diffs
-        : getCachedDiffs(threadId) || EMPTY_DIFFS;
+        : getCachedDiffs(cacheKey) || EMPTY_DIFFS;
 
   /** What the last load covered, so the next one fetches only the files edited since. */
   const loaded = useRef<{
-    threadId: string | null;
+    cacheKey: string | null;
     version: number;
     edits: Map<string, string>;
-  }>({threadId: null, version, edits: new Map()});
+  }>({cacheKey: null, version, edits: new Map()});
 
   useEffect(() => {
-    if (!threadId || !signature) {
-      loaded.current = {threadId, version, edits: new Map()};
+    if (!threadId || !cacheKey || !signature) {
+      loaded.current = {cacheKey, version, edits: new Map()};
 
       return;
     }
@@ -141,7 +146,7 @@ export function useFileDiffs(
     );
 
     const prev = loaded.current;
-    const fresh = prev.threadId !== threadId || prev.version !== version;
+    const fresh = prev.cacheKey !== cacheKey || prev.version !== version;
     const stale = [...current].flatMap(([path, edits]) =>
       fresh || prev.edits.get(path) !== edits ? [path] : [],
     );
@@ -153,7 +158,7 @@ export function useFileDiffs(
     const timer = setTimeout(
       () => {
         host
-          .getFileDiffs(threadId, stale)
+          .getFileDiffs(threadId, stale, scope)
           .then(
             (ds): LoadedDiff[] => ds,
             (err): LoadedDiff[] =>
@@ -161,24 +166,24 @@ export function useFileDiffs(
           )
           .then(ds => {
             if (!live) return;
-            const next = new Map(getCachedDiffs(threadId) ?? []);
+            const next = new Map(getCachedDiffs(cacheKey) ?? []);
             stale.forEach((path, i) => next.set(path, ds[i]!));
             // Files the thread no longer lists drop out.
             for (const path of next.keys())
               if (!current.has(path)) next.delete(path);
-            setCachedDiffs(threadId, next);
-            loaded.current = {threadId, version, edits: current};
-            setEntry({threadId, diffs: next});
+            setCachedDiffs(cacheKey, next);
+            loaded.current = {cacheKey, version, edits: current};
+            setEntry({cacheKey, diffs: next});
           });
       },
-      fresh && prev.threadId !== threadId ? 0 : RELOAD_DELAY_MS,
+      fresh && prev.cacheKey !== cacheKey ? 0 : RELOAD_DELAY_MS,
     );
 
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [threadId, signature, version, enabled]);
+  }, [threadId, cacheKey, scope, signature, version, enabled]);
 
   return diffs;
 }

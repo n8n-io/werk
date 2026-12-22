@@ -1,5 +1,5 @@
 {
-  "name": "@n8n-loop/protocol",
+  "name": "@n8n-werk/protocol",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -18,6 +18,6 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@n8n-loop/config": "workspace:*"
+    "@n8n-werk/config": "workspace:*"
   }
 }

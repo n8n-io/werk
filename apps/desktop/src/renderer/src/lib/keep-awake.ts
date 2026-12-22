@@ -1,31 +1,45 @@
 import type {
   KeepAwakeMode,
   KeepAwakeState,
-} from '@n8n-loop/protocol/host-api/ipc';
-import {useSyncExternalStore} from 'react';
+  KeepAwakeUpdate,
+} from '@n8n-werk/protocol/host-api/ipc';
+import {ActivityIcon, MoonIcon, SunIcon} from 'lucide-react';
+import {createElement, type ReactElement, useSyncExternalStore} from 'react';
 
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+
+const KEEP_AWAKE_ICONS: Record<KeepAwakeMode, typeof MoonIcon> = {
+  off: MoonIcon,
+  agents: ActivityIcon,
+  always: SunIcon,
+};
 
 /** The choices, in the order the rail's coffee menu and Settings → Agent list them. */
 export const KEEP_AWAKE_MODES: {
   value: KeepAwakeMode;
   label: string;
   description: string;
+  icon: (props: {size?: number}) => ReactElement;
 }[] = [
-  {value: 'off', label: 'Off', description: 'It sleeps as usual.'},
+  {
+    value: 'off',
+    label: 'Off',
+    description: 'Computer sleeps as usual.',
+    icon: ({size}) => createElement(KEEP_AWAKE_ICONS.off, {size}),
+  },
   {
     value: 'agents',
     label: 'While agents work',
-    description:
-      'Awake while a turn runs in any thread. It can sleep while an agent waits on you.',
+    description: 'Awake while a turn is running.',
+    icon: ({size}) => createElement(KEEP_AWAKE_ICONS.agents, {size}),
   },
   {
     value: 'always',
     label: 'Always',
-    description:
-      'Awake for as long as the app runs, background commands included.',
+    description: 'Awake while the app is open.',
+    icon: ({size}) => createElement(KEEP_AWAKE_ICONS.always, {size}),
   },
 ];
 
@@ -82,10 +96,10 @@ export function useKeepAwake(): KeepAwakeState | null {
   return useSyncExternalStore(subscribe, snapshot);
 }
 
-export function setKeepAwake(mode: KeepAwakeMode): void {
+export function setKeepAwake(update: KeepAwakeMode | KeepAwakeUpdate): void {
   const writeId = ++latestWrite;
   void local()
-    ?.setKeepAwake(mode)
+    ?.setKeepAwake(update)
     .then(next => {
       if (writeId === latestWrite) apply(next);
     })

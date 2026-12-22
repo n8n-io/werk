@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import {rankBM25, searchWords} from '@n8n-loop/core';
+import {rankBM25, searchWords} from '@n8n-werk/core';
 import {
   type MemoryActor,
   type MemoryChange,
@@ -19,7 +19,7 @@ import {
   type MemoryStore,
   memoryWriter,
   PROPOSAL_TTL_MS,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {FileDocuments, FileEntryLog} from '../data/file-documents';
 import type {DocumentStore, EntryLog} from '../data/storage';
@@ -374,7 +374,6 @@ export class JsonMemoryStore implements MemoryStore {
     await this.refresh();
     const key = memoryScopeKey(from);
     if (key === memoryScopeKey(to)) return 0;
-    const now = Date.now();
     let moved = 0;
 
     const next: MemoryEntry[] = [];
@@ -385,7 +384,8 @@ export class JsonMemoryStore implements MemoryStore {
         continue;
       }
 
-      const after = {...e, scope: to, updatedAt: now, version: e.version + 1};
+      // A move isn't an edit: the entry keeps its date, so it stays where it was in what's shown first.
+      const after = {...e, scope: to, version: e.version + 1};
       await this.record(e, after, 'user', reason);
       moved++;
       next.push(after);

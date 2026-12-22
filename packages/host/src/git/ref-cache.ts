@@ -10,6 +10,10 @@ import {join, resolve} from 'node:path';
 
 /** How long an answer is kept even when nothing looks changed: a backstop for file systems with coarse timestamps. */
 const MAX_AGE_MS = 30_000;
+const MAX_CACHE_ENTRIES = 2_000;
+
+/** Internal snapshot ref namespaces that don't affect branches, remotes or checkouts. */
+const IGNORED_REF_DIRS = new Set(['rokura', 'rokura-turns']);
 
 const cache = new Map<string, {stamp: string; at: number; value: unknown}>();
 
@@ -42,7 +46,7 @@ function fileStamp(path: string): string {
 }
 
 /** Every loose ref under `dir`, and the folders they're in (creating or deleting one changes its folder's stamp). */
-function treeStamp(dir: string, out: string[]): void {
+function treeStamp(dir: string, out: string[], isRefsRoot = false): void {
   out.push(`${dir}=${fileStamp(dir)}`);
   let entries;
 
@@ -53,6 +57,7 @@ function treeStamp(dir: string, out: string[]): void {
   }
 
   for (const e of entries) {
+    if (isRefsRoot && e.isDirectory() && IGNORED_REF_DIRS.has(e.name)) continue;
     const path = join(dir, e.name);
     if (e.isDirectory()) treeStamp(path, out);
     else out.push(`${path}=${fileStamp(path)}`);
@@ -81,7 +86,7 @@ export function refStamp(root: string): string | null {
     ])
       out.push(fileStamp(file));
 
-    treeStamp(join(common, 'refs'), out);
+    treeStamp(join(common, 'refs'), out, true);
     const worktrees = join(common, 'worktrees');
     out.push(fileStamp(worktrees));
 
@@ -118,6 +123,12 @@ export function byRefs<T>(
 
   const value = read();
   const entry = {stamp, at: Date.now(), value};
+
+  if (cache.size >= MAX_CACHE_ENTRIES && !cache.has(key)) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+
   cache.set(key, entry);
   // A failure isn't kept: the next call tries again.
   value.catch(() => {

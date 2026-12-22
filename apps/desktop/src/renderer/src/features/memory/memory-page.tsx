@@ -5,17 +5,19 @@ import {
   type MemoryProposal,
   type MemoryRevision,
   type MemoryScope,
-} from '@n8n-loop/protocol';
-import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol';
+import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AppSettings,
   Project,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   BlocksIcon,
+  BrainIcon,
+  CheckCircle2Icon,
   HistoryIcon,
   MessageSquareTextIcon,
   PinIcon,
@@ -33,9 +35,7 @@ import {
   useState,
 } from 'react';
 
-import {EmptyState} from '@/components/empty-state';
 import {
-  CheckIcon,
   MoreIcon,
   PencilIcon,
   PlusIcon,
@@ -70,6 +70,8 @@ import {ProjectGlyph} from '@/features/projects';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
+import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
 import {
@@ -77,7 +79,6 @@ import {
   type MemoryData,
   type MemoryPlace,
   type MemoryView,
-  placesOf,
   placeView,
 } from './use-memory';
 
@@ -142,7 +143,7 @@ function Capsule({
         'inline-flex h-5 items-center gap-1 rounded-(--radius-pill) border px-1.5 type-caption text-[11px]/[14px] font-medium [&_svg]:size-3',
         tone === 'plain'
           ? 'border-hairline text-muted-ink'
-          : 'border-primary/30 bg-primary/10 text-ink',
+          : 'border-hairline bg-surface-card text-ink',
       )}
     >
       {children}
@@ -185,11 +186,40 @@ function ErrorLine({error}: {error: string | null}) {
   ) : null;
 }
 
-/** The Memory section: one page for what waits for approval, the open thread's notes, or one place's entries. */
+function MemoryEmptyState({
+  icon,
+  title,
+  detail,
+  action,
+}: {
+  icon: ReactNode;
+  title: string;
+  detail: string;
+  action?: {label: string; onClick: () => void} | null;
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-line px-6 py-10 text-center">
+      {icon}
+      <p className="text-[13px] font-medium text-ink">{title}</p>
+      <p className="mt-1 max-w-[320px] text-[12px] text-muted-ink">{detail}</p>
+      {action && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={action.onClick}
+          className="mt-3.5 h-7 px-3 text-[12px]"
+        >
+          {action.label}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The Memory section: one page for what waits for approval, or one place's entries. */
 export function MemoryPage({
   data,
   view,
-  onView,
   settings,
   onSave,
   onOpenThread,
@@ -197,7 +227,6 @@ export function MemoryPage({
 }: {
   data: MemoryData;
   view: MemoryView;
-  onView: (view: MemoryView) => void;
   settings: AppSettings;
   onSave: (update: SettingsUpdate) => Promise<void>;
   onOpenThread: (threadId: string) => void;
@@ -208,6 +237,17 @@ export function MemoryPage({
     ? data.places.find(p => placeView(p.key) === view)
     : undefined;
 
+  const lastTrackedView = useRef<string | null>(null);
+  const resolvedViewKind =
+    view === 'pending' ? 'pending' : (place?.scope.kind ?? 'user');
+
+  useEffect(() => {
+    const key = `${view}:${resolvedViewKind}`;
+    if (lastTrackedView.current === key) return;
+    lastTrackedView.current = key;
+    telemetry.track('memory_page_viewed', {view: resolvedViewKind});
+  }, [view, resolvedViewKind]);
+
   const lookup = useThreadLookup(threads, data.projects, onOpenThread);
 
   return (
@@ -216,8 +256,6 @@ export function MemoryPage({
         <PageBody key={view}>
           {view === 'pending' ? (
             <PendingView data={data} settings={settings} onSave={onSave} />
-          ) : view === 'thread' && data.threadId ? (
-            <ThreadView data={data} onView={onView} />
           ) : (
             <PlaceView
               place={place ?? data.places[0]!}
@@ -419,11 +457,12 @@ function PlaceView({
       >
         <Button
           size="sm"
-          variant="outline"
           onClick={() => setAdding(true)}
           disabled={adding}
+          className="h-7 gap-1.5 px-3 text-[12px]"
         >
-          <PlusIcon size={13} /> Add memory
+          <PlusIcon size={12} />
+          Add memory
         </Button>
       </SettingsHeader>
 
@@ -431,16 +470,26 @@ function PlaceView({
         <div className="relative flex-1">
           <SearchIcon
             size={13}
-            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
+            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-soft"
           />
           <Input
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Search"
+            placeholder="Filter memories…"
             aria-label="Search memory"
-            className="h-8 pl-8"
+            className="h-8 pr-7 pl-8 text-[12.5px]"
             spellCheck={false}
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-soft hover:text-ink"
+            >
+              <XIcon size={12} />
+            </button>
+          )}
         </div>
         <SettingsSelect
           title="Show"
@@ -462,27 +511,39 @@ function PlaceView({
       )}
 
       {entries === null ? null : topics.length === 0 ? (
-        <SettingsCard>
-          <EmptyState
-            title={
-              query
-                ? 'Nothing matches'
-                : archived
-                  ? 'Nothing archived'
-                  : 'Nothing remembered yet'
-            }
+        query.trim() ? (
+          <MemoryEmptyState
+            icon={<SearchIcon size={20} className="mb-2.5 text-muted-soft" />}
+            title={`No memories matching "${query.trim()}"`}
+            detail="Try different words, or check archived entries."
+            action={{label: 'Clear search', onClick: () => setQuery('')}}
+          />
+        ) : archived ? (
+          <MemoryEmptyState
+            icon={<ArchiveIcon size={20} className="mb-2.5 text-muted-soft" />}
+            title="Nothing archived"
+            detail="Archived or expired memories will appear here."
+            action={{label: 'Show active', onClick: () => setArchived(false)}}
+          />
+        ) : (
+          <MemoryEmptyState
+            icon={<BrainIcon size={20} className="mb-2.5 text-muted-soft" />}
+            title="Nothing remembered yet"
             detail={
-              query
-                ? 'Try other words, or look in archived entries.'
-                : isUser
-                  ? 'Tell the agent how you like to work, or add a memory here.'
-                  : 'The agent suggests facts worth keeping as it works in this workspace.'
+              isUser
+                ? 'Tell the agent how you like to work, or add a memory here.'
+                : 'The agent suggests facts worth keeping as it works in this workspace.'
+            }
+            action={
+              adding
+                ? null
+                : {label: 'Add memory', onClick: () => setAdding(true)}
             }
           />
-        </SettingsCard>
+        )
       ) : (
         topics.map(([topic, list]) => (
-          <SettingsGroup key={topic}>
+          <SettingsGroup key={topic} className="mt-0 [&+&]:mt-3">
             <SettingsGroupHead>
               <SettingsGroupTitle className="first-letter:uppercase">
                 {topic} <SettingsCount>{list.length}</SettingsCount>
@@ -544,7 +605,7 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
           onChange={e => setText(e.target.value)}
           onKeyDown={e => {
             if (e.key === 'Escape') onDone();
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void add();
+            if (isShortcut('submit-field', e)) void add();
           }}
           placeholder={
             scope.kind === 'user'
@@ -738,7 +799,7 @@ function EntryRow({
                   setEditing(false);
                 }
 
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void save();
+                if (isShortcut('submit-field', e)) void save();
               }}
               rows={2}
             />
@@ -1041,12 +1102,13 @@ function PendingView({
       </SettingsCard>
 
       {data.pending.length === 0 ? (
-        <SettingsCard>
-          <EmptyState
-            title="You're all caught up"
-            detail="New suggestions show up here as the agent works."
-          />
-        </SettingsCard>
+        <MemoryEmptyState
+          icon={
+            <CheckCircle2Icon size={20} className="mb-2.5 text-muted-soft" />
+          }
+          title="You're all caught up"
+          detail="New suggestions show up here as the agent works."
+        />
       ) : (
         <PendingList data={data} />
       )}
@@ -1192,8 +1254,7 @@ function PendingRow({
                 setEditing(false);
               }
 
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey))
-                setEditing(false);
+              if (isShortcut('submit-field', e)) setEditing(false);
             }}
             rows={2}
           />
@@ -1370,188 +1431,4 @@ function origin(text?: string): Origin | undefined {
       : known;
 
   return said ? {label: 'Agent asked', detail: said} : undefined;
-}
-
-/* ------------------------------------------------------------ This thread */
-
-/** An observation line without its bullet, priority and time: "* 🔴 (18:56) User asked…" → "User asked…". */
-function noteText(line: string): string {
-  return line
-    .replace(/^\s*[*-]\s*/, '')
-    .replace(/^(\p{Extended_Pictographic}\uFE0F?\s*)+/u, '')
-    .replace(/^\(\d{1,2}:\d{2}(?:[–-]\d{1,2}:\d{2})?\)\s*/, '')
-    .trim();
-}
-
-/**
- * The open thread's short-term memory: what the Observer wrote down so far. Read-only, as the Observer rewrites it;
- * a line worth keeping beyond the thread can be kept in long-term memory.
- */
-function ThreadView({
-  data,
-  onView,
-}: {
-  data: MemoryData;
-  onView: (view: MemoryView) => void;
-}) {
-  const threadId = data.threadId!;
-  const [notes, setNotes] = useState<{id: string; text: string | null}>({
-    id: '',
-    text: null,
-  });
-
-  const [kept, setKept] = useState<Map<string, string>>(new Map());
-  const {error, run} = useAction();
-
-  useEffect(() => {
-    let live = true;
-    const load = () =>
-      void host
-        .memoryThreadNotes(threadId)
-        .then(text => live && setNotes({id: threadId, text}))
-        .catch(() => live && setNotes({id: threadId, text: null}));
-
-    load();
-    // Observations land after turns; the workspace changes then too.
-    const off = host.onWorkspaceChanged(load);
-
-    return () => {
-      live = false;
-      off();
-    };
-  }, [threadId]);
-
-  const projectPlace = data.threadProject
-    ? placesOf([data.threadProject])[1]
-    : undefined;
-
-  const lines = (notes.id === threadId ? (notes.text ?? '') : '')
-    .split('\n')
-    .filter(l => /^\s*[*-]\s/.test(l))
-    .map(l => ({key: l, text: noteText(l), sub: /^\s{2,}/.test(l)}))
-    .filter(l => l.text);
-
-  const keep = async (key: string, text: string, place: MemoryPlace) => {
-    const ok = await run(
-      () =>
-        host.memoryApply(
-          place.scope,
-          {
-            kind: 'add',
-            fields: {
-              text: text.slice(0, 500),
-              confidence: 'observed',
-              // Where it came from, so dreaming can check it against the thread later.
-              evidence: {
-                kind: 'transcript',
-                note: 'Kept from the thread notes',
-              },
-            },
-          },
-          `thread:${threadId}`,
-        ),
-      place.scope.kind === 'user' ? 'Kept for you' : `Kept for ${place.name}`,
-    );
-
-    if (ok) setKept(new Map(kept).set(key, place.key));
-  };
-
-  const you = data.places[0]!;
-  // Outside systems a note names, e.g. "Hex input cells…": it can go to that system's shared memory.
-  const systems = data.places.filter(p => p.scope.kind === 'system');
-  const named = (text: string) =>
-    systems.filter(
-      p =>
-        p.scope.kind === 'system' &&
-        new RegExp(`\\b${p.scope.name.replace(/-/g, '[- ]?')}\\b`, 'i').test(
-          text,
-        ),
-    );
-
-  return (
-    <>
-      <SettingsHeader
-        title="This thread"
-        description="What the agent noted in the open thread so far. These notes stay with the thread. Keep a line to remember it in every thread."
-      />
-
-      <ErrorLine error={error} />
-
-      {lines.length === 0 ? (
-        <SettingsCard>
-          <EmptyState
-            title="No notes yet"
-            detail="The agent writes notes once a thread gets long. Check back after a few more turns."
-          />
-        </SettingsCard>
-      ) : (
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <SettingsGroupTitle>
-              Notes <SettingsCount>{lines.length}</SettingsCount>
-            </SettingsGroupTitle>
-          </SettingsGroupHead>
-          <SettingsCard>
-            {lines.map(l => {
-              const keptIn = kept.get(l.key);
-
-              return (
-                <div
-                  key={l.key}
-                  className={cn(
-                    'group/entry relative flex items-start gap-4 border-b border-hairline-soft py-4 last:border-b-0',
-                    l.sub && 'pl-6',
-                  )}
-                >
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <ClampedText text={l.text} muted={l.sub} />
-                  </div>
-                  {keptIn ? (
-                    <button
-                      type="button"
-                      className="flex shrink-0 cursor-pointer items-center gap-1 pt-0.5 type-caption whitespace-nowrap text-muted-ink hover:text-ink"
-                      onClick={() => onView(placeView(keptIn))}
-                    >
-                      <CheckIcon size={12} /> Kept
-                    </button>
-                  ) : (
-                    // Quiet until the row is hovered or focused, over its right edge.
-                    <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => void keep(l.key, l.text, you)}
-                      >
-                        Keep for me
-                      </Button>
-                      {projectPlace && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => void keep(l.key, l.text, projectPlace)}
-                        >
-                          Keep for {projectPlace.name}
-                        </Button>
-                      )}
-                      {named(l.text).map(p => (
-                        <Button
-                          key={p.key}
-                          size="xs"
-                          variant="outline"
-                          onClick={() => void keep(l.key, l.text, p)}
-                        >
-                          Keep for{' '}
-                          {p.scope.kind === 'system' ? p.scope.name : p.name}
-                        </Button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </SettingsCard>
-        </SettingsGroup>
-      )}
-    </>
-  );
 }

@@ -90,33 +90,51 @@ export function useProjectSort(
     if (e.button !== 0 || order.length < 2) return;
     const startY = e.clientY;
     const from = order.indexOf(id);
-    if (order.some(o => !nodes.current.has(o))) return;
+    if (from === -1 || !nodes.current.has(id)) return;
     let current: Drag | null = null;
 
     /**
-     * Where the dragged project lands, measured from the laid-out positions (offsetTop ignores the slide transforms).
-     * Measured on every move because the dragged project folds to its header once the drag starts. A project is
-     * passed once the dragged header's middle crosses its header-sized edge, so tall, unfolded projects don't need
-     * to be dragged halfway across.
+     * Where the dragged project lands, measured from the laid-out positions of mounted rows
+     * (virtualized or paginated lists may have unmounted IDs whose slots in `order` stay intact).
+     * Measured on every move because the dragged project folds to its header once the drag starts.
      */
     const measure = (dy: number) => {
-      const boxes = order.map(o => {
-        const el = nodes.current.get(o);
+      const mounted: {index: number; top: number; height: number}[] = [];
 
-        return {top: el?.offsetTop ?? 0, height: el?.offsetHeight ?? 0};
-      });
+      for (let i = 0; i < order.length; i++) {
+        const el = nodes.current.get(order[i]!);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const tf = getComputedStyle(el).transform;
+        const ty = tf && tf !== 'none' ? new DOMMatrixReadOnly(tf).m42 : 0;
 
-      const [first, second] = boxes;
-      const self = boxes[from];
-      if (!first || !second || !self) return {to: from, size: 0};
-      const size = self.height + (second.top - first.top - first.height);
+        mounted.push({
+          index: i,
+          top: rect.top - ty,
+          height: rect.height || el.offsetHeight,
+        });
+      }
+
+      const self = mounted.find(b => b.index === from);
+      if (mounted.length < 2 || !self) return {to: from, size: 0};
+      const first = mounted[0]!;
+      const second = mounted[1]!;
+      const step = second.index - first.index;
+      const gap =
+        step > 0
+          ? (second.top - first.top - first.height * step) / step
+          : second.top - first.top - first.height;
+
+      const size = self.height + Math.max(0, gap);
       const center = self.top + self.height / 2 + dy;
       let to = from;
-      boxes.forEach((b, i) => {
+
+      for (const b of mounted) {
         const edge = Math.min(b.height / 2, EDGE);
-        if (i > from && center > b.top + b.height - edge) to = i;
-        if (i < from && i < to && center < b.top + edge) to = i;
-      });
+        if (b.index > from && center > b.top + b.height - edge) to = b.index;
+        if (b.index < from && b.index < to && center < b.top + edge)
+          to = b.index;
+      }
 
       return {to, size};
     };

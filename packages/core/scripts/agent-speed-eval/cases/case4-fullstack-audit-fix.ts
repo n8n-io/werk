@@ -433,7 +433,7 @@ test('csv exporter escapes commas, quotes, and newlines per RFC-4180', () => {
 
 export async function setupCase4(): Promise<EvalCaseSetup> {
   const workspaceDir = await mkdtemp(
-    path.join(os.tmpdir(), 'rokura-eval-case4-'),
+    path.join(os.tmpdir(), 'loop-eval-case4-'),
   );
 
   const files = buildRepoFiles();

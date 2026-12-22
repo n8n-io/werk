@@ -27,7 +27,7 @@ function step(log: string[], name: string) {
 
 test('a worktree operation and a commit on the same repository never overlap', async () => {
   const locks = new GitLocks();
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-locks-')));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-locks-')));
   const log: string[] = [];
   const commit = step(log, 'commit');
   const merge = step(log, 'merge');
@@ -127,7 +127,7 @@ test('a worktree operation that waits runs after the one before it instead of be
 
 test('a failed hold lets go, and two spellings of a folder share its lock', async () => {
   const locks = new GitLocks();
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-locks-')));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-locks-')));
   const link = `${root}-link`;
   symlinkSync(root, link);
 

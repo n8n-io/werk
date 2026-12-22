@@ -62,6 +62,7 @@ export function MentionPicker({
       }}
     >
       <PopoverContent
+        aria-label="Mentions"
         anchor={anchor}
         side={side}
         align="start"
@@ -75,7 +76,7 @@ export function MentionPicker({
       >
         <div ref={listRef} className="p-1">
           {/* A fixed height whatever the query matches, so the popover doesn't jump as you type. */}
-          <div className="h-64 overflow-y-auto">
+          <div className="h-64 overflow-x-hidden overflow-y-auto">
             {flat.length === 0 && (
               <CommandNote>
                 {searching ? 'Looking…' : 'Nothing by that name'}
@@ -111,11 +112,17 @@ export function MentionPicker({
                         <span className="flex size-4 shrink-0 items-center justify-center text-muted-ink">
                           <MentionIcon m={r.mention} dir={dir} size={14} />
                         </span>
-                        <span className="max-w-[60%] shrink-0 truncate">
+                        <span
+                          className={
+                            r.meta
+                              ? 'max-w-[60%] shrink-0 truncate'
+                              : 'min-w-0 truncate'
+                          }
+                        >
                           {chipLabel(r.mention)}
                         </span>
                         {r.meta && (
-                          <CommandMeta className="ml-auto min-w-0 truncate pl-3">
+                          <CommandMeta className="ml-auto min-w-0 shrink truncate pl-3">
                             {r.meta}
                           </CommandMeta>
                         )}

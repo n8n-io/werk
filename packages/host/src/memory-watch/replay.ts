@@ -1,4 +1,4 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import type {MemoryWatch} from './index';
 

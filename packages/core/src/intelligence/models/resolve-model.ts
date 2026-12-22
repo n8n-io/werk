@@ -1,5 +1,6 @@
 import {wrapLanguageModel} from 'ai';
 
+import {memoryLimits} from '../memory/observer.ts';
 import {adapters} from './adapters/registry.ts';
 import {
   BIFROST_PROVIDER_ID,
@@ -9,12 +10,15 @@ import {
 import {validEffort} from './catalog.ts';
 import type {ModelUse} from './harness/harness.ts';
 import {modelHarnessFor} from './harness/registry.ts';
+import {providerHeadersFor} from './headers.ts';
 import {
   effectiveContextWindow,
   findApiKey,
+  markSubscriptionModel,
   type ModelConfig,
   type ModelKeys,
   type ResolvedModel,
+  SUBSCRIPTION_CAPABILITIES,
 } from './model-config.ts';
 import {meteringMiddleware, type UsageTags} from './usage/meter.ts';
 
@@ -76,7 +80,10 @@ export function resolveModel(
 
   const combinedHeaders: Record<string, string> = {
     ...modeHeaders,
-    ...(isBifrost && found.key ? {'x-bf-vk': found.key} : {}),
+    ...providerHeadersFor(effectiveConfig.providerId, {
+      apiKey: found.key,
+      tags,
+    }),
   };
 
   const headers =
@@ -100,22 +107,40 @@ export function resolveModel(
       ? effectiveConfig.fastMode.body
       : undefined;
 
+  const subscription = 'subscription' in found ? found.subscription : undefined;
+
   const model = wrapLanguageModel({
     model: adapter.create(adapterModelId, {
       apiKey: found.key,
       project: 'project' in found ? found.project : undefined,
       location: 'location' in found ? found.location : undefined,
+      subscription,
       baseURL,
       headers,
       extraBody,
       providerName: effectiveConfig.providerName,
     }),
-    middleware: meteringMiddleware(effectiveConfig, tags),
+    middleware: meteringMiddleware(effectiveConfig, {
+      ...tags,
+      ...(subscription ? {subscription: true} : {}),
+    }),
   });
+
+  if (subscription) {
+    markSubscriptionModel(model, subscription.kind);
+  }
+
+  const fastAllowed =
+    !subscription ||
+    SUBSCRIPTION_CAPABILITIES[subscription.kind].supportsFastMode;
 
   const modelHarness = modelHarnessFor(effectiveConfig);
   const options = modelHarness.providerOptions(
-    {...effectiveConfig, effort},
+    {
+      ...effectiveConfig,
+      effort,
+      ...(!fastAllowed && effectiveConfig.fast ? {fast: false} : {}),
+    },
     use,
   );
 
@@ -123,7 +148,11 @@ export function resolveModel(
     model,
     label: `${config.providerName}: ${config.name}`,
     contextWindow: effectiveContextWindow(config),
-    modelHarness,
+    modelHarness: {
+      ...modelHarness,
+      compactionLimits: memoryLimits({...effectiveConfig, effort}),
+    },
     ...(Object.keys(options).length > 0 ? {providerOptions: options} : {}),
+    ...(subscription ? {subscription: true} : {}),
   };
 }

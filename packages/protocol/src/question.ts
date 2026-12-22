@@ -57,6 +57,8 @@ export const Question = z
       .boolean()
       .optional()
       .describe('choice: the user may pick several.'),
+    /** Project orchestrator: numbered thread titles with “branch: prompt” descriptions. */
+    threadPlan: z.literal(true).optional(),
     recommended: Label.optional().describe(
       "choice: the label of the option you'd pick.",
     ),

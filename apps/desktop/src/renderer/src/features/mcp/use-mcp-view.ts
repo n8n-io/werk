@@ -1,4 +1,4 @@
-import type {McpRequest, McpView} from '@n8n-loop/protocol';
+import type {McpRequest, McpView} from '@n8n-werk/protocol';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host, local} from '@/lib/host';

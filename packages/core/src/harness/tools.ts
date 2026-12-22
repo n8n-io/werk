@@ -33,6 +33,7 @@ export interface HarnessToolsOptions {
     remote?: SkillArgs[6];
     extraSkills?: SkillArgs[7];
     extraGlobalRoots?: SkillArgs[8];
+    excludeAppSkills?: SkillArgs[9];
   };
   /** Connected services: their tools (an MCP provider), and the namespaces subagents and scripts may call. */
   services?: {
@@ -40,12 +41,14 @@ export interface HarnessToolsOptions {
     namespaces: readonly ToolNamespace[];
     live?: () => readonly ToolNamespace[];
   };
+  /** Extra catalog namespaces reachable from the parent session's `run_script` (not given to subagents), e.g. `werk`. */
+  scriptNamespaces?: readonly ToolNamespace[];
   /** `run_script` in place of the built-in file and command tools, for the agent and its subagents. */
   scriptMode: boolean;
 }
 
 /**
- * The tools every n8n Loop agent gets, whichever app runs it: subagents (with the harness's limits), skills, the
+ * The tools every n8n Werk agent gets, whichever app runs it: subagents (with the harness's limits), skills, the
  * connected services, and script mode. Apps add their own (asking the user, pages, the browser, settings) after these.
  */
 export async function harnessTools(
@@ -62,10 +65,19 @@ export async function harnessTools(
     s.remote,
     s.extraSkills,
     s.extraGlobalRoots,
+    s.excludeAppSkills,
   );
 
   const namespaces = services?.namespaces ?? [];
   const live = services?.live;
+  const extraScript = opts.scriptNamespaces ?? [];
+  const scriptNamespaces = extraScript.length
+    ? [...namespaces, ...extraScript]
+    : namespaces;
+
+  const scriptLive = live
+    ? () => (extraScript.length ? [...live(), ...extraScript] : live())
+    : undefined;
 
   return mergeProviders(
     ...(subagents
@@ -82,7 +94,12 @@ export async function harnessTools(
     skills,
     ...(services ? [services.provider] : []),
     ...(opts.scriptMode
-      ? [scriptModeProvider({namespaces, ...(live && {liveNamespaces: live})})]
+      ? [
+          scriptModeProvider({
+            namespaces: scriptNamespaces,
+            ...(scriptLive && {liveNamespaces: scriptLive}),
+          }),
+        ]
       : []),
   );
 }

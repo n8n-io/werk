@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {Session} from '@n8n-loop/core';
+import {Session} from '@n8n-werk/core';
 import {
   DEFAULT_SCRATCHPAD_LIST_KEYS_LIMIT,
   DEFAULT_SCRATCHPAD_READ_LIMIT,
@@ -13,8 +13,8 @@ import {
   MAX_SCRATCHPAD_READ_OUTPUT_CHARS,
   MAX_SCRATCHPAD_TTL_MS,
   type CoreEvent,
-} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {MemoryScratchpadStorage} from '../src/data/scratchpad-storage.ts';
 import {

@@ -1,5 +1,5 @@
 import {FileIcon, FolderIcon, GitBranchIcon, GitForkIcon} from 'lucide-react';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useId, useRef, useState} from 'react';
 
 import {
   CommandFooter,
@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/command';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
 import {host} from '@/lib/host';
+import {telemetry} from '@/lib/telemetry';
 
 import {
   paletteContentClass,
@@ -84,6 +85,10 @@ export function QuickOpen({
       setPicking(null);
     }
   }
+
+  useEffect(() => {
+    if (open) telemetry.track('command_palette_used', {mode: 'files'});
+  }, [open]);
 
   const term = query.trim();
   useEffect(() => {
@@ -168,7 +173,12 @@ export function QuickOpen({
     setActive(0);
   };
 
+  const listId = useId();
+
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement))
+      return;
+
     // Ctrl+P is the open shortcut off the Mac, so it isn't an "up" key here.
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -205,6 +215,7 @@ export function QuickOpen({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        aria-label="Open a file"
         flush
         showCloseButton={false}
         overlayClassName={paletteOverlayClass}
@@ -212,6 +223,11 @@ export function QuickOpen({
         onKeyDown={onKeyDown}
       >
         <CommandSearch
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={n > 0}
+          aria-controls={n > 0 ? listId : undefined}
+          aria-activedescendant={n > 0 ? `${listId}-${at}` : undefined}
           autoFocus
           // Switching project or worktree opens a thread whose composer grabs focus; take it back so the keys keep working.
           onBlur={e => {
@@ -229,12 +245,19 @@ export function QuickOpen({
         />
         <div
           ref={list}
+          role={n > 0 ? 'listbox' : 'status'}
+          aria-label="Open a file results"
+          id={listId}
           className="max-h-90 overflow-y-auto p-1 [&::-webkit-scrollbar]:w-0"
         >
           {actions.map((action, i) =>
             action === 'project' ? (
               <CommandItem
                 key="switch-project"
+                role="option"
+                id={`${listId}-${i}`}
+                aria-selected={i === at}
+                tabIndex={-1}
                 data-index={i}
                 active={at === i}
                 className={paletteItemClass}
@@ -251,6 +274,10 @@ export function QuickOpen({
             ) : (
               <CommandItem
                 key="switch-place"
+                role="option"
+                id={`${listId}-${i}`}
+                aria-selected={i === at}
+                tabIndex={-1}
                 data-index={i}
                 active={at === i}
                 className={paletteItemClass}
@@ -270,6 +297,10 @@ export function QuickOpen({
             projectRows.map((p, i) => (
               <CommandItem
                 key={p.id}
+                role="option"
+                id={`${listId}-${i}`}
+                aria-selected={i === at}
+                tabIndex={-1}
                 data-index={i}
                 active={i === at}
                 className={paletteItemClass}
@@ -294,6 +325,10 @@ export function QuickOpen({
               return (
                 <CommandItem
                   key={p.worktreeId ?? 'local'}
+                  role="option"
+                  id={`${listId}-${i}`}
+                  aria-selected={i === at}
+                  tabIndex={-1}
                   data-index={i}
                   active={i === at}
                   className={paletteItemClass}
@@ -336,6 +371,10 @@ export function QuickOpen({
               return (
                 <CommandItem
                   key={r.path}
+                  role="option"
+                  id={`${listId}-${idx}`}
+                  aria-selected={idx === at}
+                  tabIndex={-1}
                   data-index={idx}
                   active={idx === at}
                   className={paletteItemClass}

@@ -1,4 +1,4 @@
-import {cpSync, existsSync, mkdirSync, renameSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
@@ -20,9 +20,13 @@ import {
   type TerminalHandlers,
   subscribeBatched,
   threadAttachmentsDir,
-} from '@n8n-loop/host/desktop';
-import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
-import {app, BrowserWindow, dialog, ipcMain} from 'electron';
+} from '@n8n-werk/host/desktop';
+import {
+  API_ROUTES,
+  APP_DATA_DIR,
+  LEGACY_APP_DATA_DIR,
+} from '@n8n-werk/protocol/constants';
+import {app, BrowserWindow, dialog, ipcMain, powerMonitor} from 'electron';
 
 import {
   HOST_PORT_REQUEST,
@@ -30,16 +34,26 @@ import {
   MOVING_DATA_ARG,
   PACKAGED_ARG,
   SERVER_ARG,
+  TELEMETRY_DISABLED_ARG,
 } from '../shared/main-calls';
 import {AccountManager, type StoredAccountSession} from './account';
 import {AppBrowser} from './browser';
 import {DataInUseError, DevData} from './dev-data';
+import {registerDevHubImports} from './devhub-import';
 import {
   desktopShell,
   electronEnv,
   electronImages,
   hostBasics,
 } from './electron-env';
+import {
+  emptyTrash,
+  requestReset,
+  resetFolders,
+  resetPending,
+  wipe,
+  worktreesAtRisk,
+} from './factory-reset';
 import {AppFind} from './find';
 import {listInstalledFonts} from './fonts';
 import {fullDiskAccessHandlers} from './full-disk-access';
@@ -56,64 +70,131 @@ import {savedFeatureFlags, serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
 import {elapsedMs, finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
-import {getMainTelemetry, shutdownMainTelemetry} from './telemetry';
+import {
+  getMainTelemetry,
+  isTelemetryDisabledByEnv,
+  shutdownMainTelemetry,
+} from './telemetry';
 import {readTerminalAppearanceCatalog} from './terminal-appearance';
 import {TerminalConfigStore} from './terminal-config';
 import {Terminals} from './terminals';
 import {Updater} from './updater';
+import {
+  needsWorktreeRepair,
+  repairMigratedWorktrees,
+  resolveAndMigrateUserData,
+} from './user-data-migration';
 import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, MainWindow} from './window';
 
+// Keep all packaged Linux renderers sandboxed, even when a third-party launcher
+// supplies a Chromium sandbox override. Development and other platforms are unchanged.
+if (app.isPackaged && process.platform === 'linux') app.enableSandbox();
+
 mark('main-loaded');
 
-// The data folder is "n8n Loop"; the one from when the app was called Rokura moves there once, so threads and
-// settings carry over. If the move fails (say the folder is in use), the old folder keeps being used.
-// An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins, so a test copy never touches real data.
+// The data folder is "n8n Werk"; an existing "n8n Loop" (or legacy "Rokura") folder moves there once, leaving a
+// backward symlink for "n8n Loop" and repairing git worktree back-pointers. If the move fails (say the folder is in
+// use), the old folder keeps being used. An explicit --user-data-dir (tests, scripts/e2e-update.mjs) wins.
 /** The old folder, when it's still there next to the new one: it was never moved, so the host takes in its memory. */
 let leftBehind: string | undefined;
 
-if (!app.commandLine.hasSwitch('user-data-dir')) {
-  const appData = app.getPath('appData');
-  const dataDir = join(appData, 'n8n Loop');
-  const legacyDir = join(appData, 'Rokura');
-  let dir = dataDir;
-
-  if (!existsSync(dataDir) && existsSync(legacyDir)) {
-    try {
-      renameSync(legacyDir, dataDir);
-    } catch {
-      dir = legacyDir;
-    }
-  }
-
-  app.setPath('userData', dir);
-  if (dir === dataDir && existsSync(legacyDir)) leftBehind = legacyDir;
+if (!DevData.enabled && !app.commandLine.hasSwitch('user-data-dir')) {
+  const resolved = resolveAndMigrateUserData(app.getPath('appData'));
+  app.setPath('userData', resolved.dir);
+  leftBehind = resolved.leftBehind;
 }
 
-// The dev build has its own data folder ("n8n Loop Dev"), or the saved or fresh one last picked from the DEV pill; the
-// stable app's folder only after a manual takeover from there. A test's --user-data-dir is used as given.
+// The dev build has its own data folder ("n8n Werk Dev", or existing "n8n Loop Dev" so its Postgres schema hash and
+// saved dev profiles stay reachable), or the saved or fresh one last picked from the DEV pill; the stable app's folder
+// only after a manual takeover from there. A test's --user-data-dir is used as given.
+const appDataDir = app.getPath('appData');
+const werkDevDir = `${app.getPath('userData')} Dev`;
+const legacyDevDir = join(appDataDir, 'n8n Loop Dev');
+const useLegacyDevDir = !existsSync(werkDevDir) && existsSync(legacyDevDir);
+const werkDevProfilesDir = `${app.getPath('userData')} Dev Profiles`;
+const legacyDevProfilesDir = join(appDataDir, 'n8n Loop Dev Profiles');
+const devProfilesDir =
+  useLegacyDevDir ||
+  (!existsSync(werkDevProfilesDir) && existsSync(legacyDevProfilesDir))
+    ? legacyDevProfilesDir
+    : werkDevProfilesDir;
+
 const devData = new DevData(
   app.commandLine.hasSwitch('user-data-dir')
     ? app.getPath('userData')
-    : `${app.getPath('userData')} Dev`,
+    : useLegacyDevDir
+      ? legacyDevDir
+      : werkDevDir,
+  app.getPath('userData'),
+  devProfilesDir,
 );
 
 if (DevData.enabled) devData.apply();
 
-// The dev build keeps its own user-wide folder (`~/.n8n-loop-dev`: mcp.json, the sign-in file, themes), so adding or
-// changing MCP servers in dev never touches the stable app's `~/.n8n-loop/mcp.json`. It starts with no servers; the
-// first launch copies only the themes. An explicit N8N_LOOP_HOME (tests, loopctl) wins.
-if (DevData.enabled && !process.env.N8N_LOOP_HOME && !process.env.ROKURA_HOME) {
-  const devHome = join(homedir(), '.n8n-loop-dev');
+// Forward protocol launches before a second packaged copy tries to open the same data folder.
+if (
+  app.isPackaged &&
+  process.platform !== 'darwin' &&
+  !app.requestSingleInstanceLock()
+)
+  app.exit(0);
+
+// The dev build keeps its own user-wide folder (`~/.n8n-werk-dev`: mcp.json, the sign-in file, themes), so adding or
+// changing MCP servers in dev never touches the stable app's `~/.n8n-werk/mcp.json`. It starts with no servers; the
+// first launch copies only the themes. An explicit N8N_WERK_HOME / N8N_LOOP_HOME (tests, werkctl) wins.
+if (
+  DevData.enabled &&
+  !process.env.N8N_WERK_HOME &&
+  !process.env.N8N_LOOP_HOME &&
+  !process.env.ROKURA_HOME
+) {
+  const werkDevHome = join(homedir(), '.n8n-werk-dev');
+  const loopDevHome = join(homedir(), '.n8n-loop-dev');
+  const devHome =
+    !existsSync(werkDevHome) && existsSync(loopDevHome)
+      ? loopDevHome
+      : werkDevHome;
 
   if (!existsSync(devHome)) {
     mkdirSync(devHome, {recursive: true});
-    const themes = join(homedir(), APP_DATA_DIR, 'themes');
+    const werkThemes = join(homedir(), APP_DATA_DIR, 'themes');
+    const loopThemes = join(homedir(), LEGACY_APP_DATA_DIR, 'themes');
+    const themes = existsSync(werkThemes) ? werkThemes : loopThemes;
     if (existsSync(themes))
       cpSync(themes, join(devHome, 'themes'), {recursive: true});
   }
 
+  process.env.N8N_WERK_HOME = devHome;
   process.env.N8N_LOOP_HOME = devHome;
+}
+
+/** Whether this launch wiped the data folder, until the page has asked and shown setup. */
+let justReset = false;
+/** What the wipe couldn't delete, to tell the user. */
+let resetFailures: string[] = [];
+
+// A factory reset asked for by the last launch, before anything below reads the data folder.
+if (resetPending(app.getPath('userData'))) {
+  const dir = app.getPath('userData');
+  const lock = tryLockDataDir(dir);
+
+  // Held: a copy still quitting. Once this one has the folder, it starts again to wipe it (see `whenReady`).
+  if ('release' in lock) {
+    resetFailures = wipe(
+      dir,
+      resetFolders({
+        dataDir: dir,
+        appData:
+          DevData.enabled || app.commandLine.hasSwitch('user-data-dir')
+            ? undefined
+            : appDataDir,
+      }),
+    );
+
+    leftBehind = undefined;
+    justReset = true;
+  }
 }
 
 // Ensure bundled `rg` is always reachable even when the user has no system ripgrep.
@@ -145,6 +226,7 @@ function movingData(): boolean {
 
 const window = new MainWindow([
   ...(app.isPackaged ? [PACKAGED_ARG] : []),
+  ...(isTelemetryDisabledByEnv() ? [TELEMETRY_DISABLED_ARG] : []),
   ...(useServer
     ? [SERVER_ARG, ...(movingData() ? [MOVING_DATA_ARG] : [])]
     : []),
@@ -173,7 +255,14 @@ const updater = new Updater(
     quitting = true;
     // Always let `autoUpdater.quitAndInstall()` exit even if `shutdown()` hits the install timeout.
     quitReady = true;
-    await shutdown();
+
+    try {
+      await shutdown();
+    } finally {
+      // Release host.lock as soon as the host is stopped so the newly installed app can take the data folder
+      // even if Squirrel.Mac takes a moment to terminate this process (e.g. across a bundle rename).
+      dataLock?.release();
+    }
   },
 );
 
@@ -208,6 +297,13 @@ let tabs: Tabs | undefined;
 /** What main serves: what only the desktop can, and this computer's terminal tabs (the host has the cloud's). */
 type MainHandlers = AppHandlers & TerminalHandlers;
 let appHandlers: MainHandlers | undefined;
+
+registerDevHubImports(app, process.argv, hasImport => {
+  // During startup the window will open normally and check for a pending import on mount.
+  if (!appHandlers) return;
+  window.show();
+  if (hasImport) window.push('threadImportRequested', null);
+});
 
 /** The local server, with the `server` flag on; it asks main for what needs Electron. */
 const server = useServer
@@ -250,8 +346,6 @@ const runtime = new HostRuntime({
       ...(signedIn?.accountId && {
         account: {
           id: signedIn.accountId,
-          email: signedIn.email,
-          name: signedIn.name,
         },
       }),
     };
@@ -322,8 +416,19 @@ function bootApp(): void {
     ...devDataHandlers(devData, restart),
     ...updater.handlers(),
     ...fullDiskAccessHandlers(),
+    factoryResetWorktrees: () => worktreesAtRisk(app.getPath('userData')),
+    factoryReset,
+    takeFactoryReset: () => {
+      const reset = justReset;
+      justReset = false;
+
+      return reset;
+    },
     ...keepAwake.handlers(),
     ...voiceHandlers(),
+    contextMenuAction: action => {
+      window.runContextMenuAction(action);
+    },
     ...accountHandlers(account, {
       beforeExportLocal: async () => {
         // Flush and stop the local host before opening local storage directly to export a consistent snapshot.
@@ -336,10 +441,7 @@ function bootApp(): void {
       },
       onSignedIn: async session => {
         const telemetry = getMainTelemetry();
-        telemetry.identify(session.accountId, {
-          email: session.email,
-          name: session.name,
-        });
+        telemetry.identify(session.accountId);
 
         telemetry.track('cloud_signed_in', {
           provider: 'google',
@@ -373,6 +475,8 @@ function safeDispose(step: () => void): void {
 }
 
 async function shutdown(): Promise<void> {
+  // Let a relaunch wait for the data folder instead of forwarding it to a quitting window.
+  if (quitting && app.hasSingleInstanceLock()) app.releaseSingleInstanceLock();
   await account.stopBackgroundSync().catch(() => {});
   safeDispose(() => unregisterVoiceShortcut?.());
   safeDispose(() => terminals?.shutdown());
@@ -385,6 +489,47 @@ async function shutdown(): Promise<void> {
 
   await runtime.dispose(QUIT_SNAPSHOT_MS);
   await shutdownMainTelemetry();
+}
+
+/** Restarts the app; an AppImage has to be started from its own file, not the mount it's running from. */
+function relaunch(): void {
+  app.relaunch(
+    process.env.APPIMAGE ? {execPath: process.env.APPIMAGE} : undefined,
+  );
+}
+
+/** Quits, and has the next launch delete everything: files in use now (the database, Chromium's) are closed then. */
+async function factoryReset(): Promise<void> {
+  if (quitting) return;
+  const dir = app.getPath('userData');
+
+  // Dev on the stable app's folder: the next dev launch is back on its own, so the wipe would wait for the stable app.
+  if (DevData.enabled && devData.state().onStable)
+    throw new Error('Switch back to the dev data first.');
+  requestReset(dir);
+  quitting = true;
+  quitReady = true;
+  // The dev server stops with the app, so there's nothing to relaunch into: the next `pnpm dev` wipes.
+  if (!DevData.enabled) relaunch();
+  setTimeout(() => app.exit(0), QUIT_HARD_MS).unref();
+  const session = account.current;
+
+  try {
+    await shutdown();
+
+    // End the cloud session on the server too; the token is about to be deleted here.
+    if (session)
+      await fetch(`${session.serverUrl}${API_ROUTES.signOut}`, {
+        method: 'POST',
+        headers: {authorization: `Bearer ${session.token}`},
+        signal: AbortSignal.timeout(2000),
+      });
+  } catch {
+    // Best effort: the wipe goes ahead either way.
+  } finally {
+    dataLock?.release();
+    app.exit(0);
+  }
 }
 
 /** The data folder this copy of the app holds; no other copy may use it meanwhile. */
@@ -424,7 +569,7 @@ async function holdDataFolder(): Promise<boolean> {
 
   dialog.showMessageBoxSync({
     type: 'warning',
-    message: 'n8n Loop is already open.',
+    message: 'n8n Werk is already open.',
     detail: `Another copy of the app (process ${got.heldBy}) is using ${dir}. Quit it first, or use that one.`,
   });
 
@@ -441,6 +586,7 @@ function ensureInApplicationsFolder(): boolean {
   if (
     process.platform !== 'darwin' ||
     !app.isPackaged ||
+    process.env.WERK_UPDATE_FEED ||
     process.env.LOOP_UPDATE_FEED ||
     app.commandLine.hasSwitch('user-data-dir') ||
     app.isInApplicationsFolder()
@@ -453,9 +599,9 @@ function ensureInApplicationsFolder(): boolean {
     buttons: ['Move to Applications', 'Keep here'],
     defaultId: 0,
     cancelId: 1,
-    message: 'Move n8n Loop to Applications?',
+    message: 'Move n8n Werk to Applications?',
     detail:
-      'Running n8n Loop from Applications enables automatic updates and avoids macOS permission prompts.',
+      'Running n8n Werk from Applications enables automatic updates and avoids macOS permission prompts.',
   });
 
   if (choice === 0) {
@@ -474,12 +620,42 @@ app.whenReady().then(async () => {
   mark('electron-ready');
   if (!ensureInApplicationsFolder()) return;
   if (!(await holdDataFolder())) return;
+
+  if (resetPending(app.getPath('userData'))) {
+    relaunch();
+    dataLock?.release();
+    app.exit(0);
+
+    return;
+  }
+
+  void emptyTrash(app.getPath('userData'));
+
+  if (resetFailures.length > 0) {
+    dialog.showMessageBoxSync({
+      type: 'warning',
+      message: 'Some data couldn’t be deleted.',
+      detail: `Quit anything using these, then delete them yourself:\n${resetFailures.join('\n')}`,
+    });
+  }
+
+  if (needsWorktreeRepair(app.getPath('userData'))) {
+    void repairMigratedWorktrees(app.getPath('userData'));
+  }
+
+  // electron-builder declares the scheme in the macOS bundle and Linux desktop entry. NSIS needs this at runtime.
+  if (app.isPackaged && process.platform === 'win32') {
+    app.setAsDefaultProtocolClient('werk');
+    app.setAsDefaultProtocolClient('loop');
+  }
+
   if (process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);
 
   // The window first, so Chromium loads and parses the renderer while the host reads its files. The host is built in
   // the same tick, before any IPC call from the page can arrive.
   window.onFocusChange = focused => runtime.windowFocus(focused);
+  powerMonitor.on('resume', () => runtime.resume());
 
   // The page asks for its port when its preload runs, on every load; only the app's own window may have one.
   ipcMain.on(HOST_PORT_REQUEST, e => {
@@ -494,10 +670,7 @@ app.whenReady().then(async () => {
   const telemetry = getMainTelemetry();
 
   if (signedIn?.accountId) {
-    telemetry.identify(signedIn.accountId, {
-      email: signedIn.email,
-      name: signedIn.name,
-    });
+    telemetry.identify(signedIn.accountId);
   }
 
   telemetry.setSuperProperties({

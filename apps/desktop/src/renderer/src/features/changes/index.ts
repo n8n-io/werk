@@ -1,6 +1,13 @@
 export {ChangesBar} from './changes-bar';
 export {anchor} from './anchors';
-export {ChangesPage, ERROR_BANNER} from './changes-page';
+export {
+  ChangesPage,
+  type ChangesScopeMode,
+  type ChangesScopeProps,
+  ERROR_BANNER,
+} from './changes-page';
+export {CompareBase} from './commit-timeline';
+export {useBranchLog, useBranchPr} from './use-branch-data';
 export {
   fileChanges,
   isDotfilePath,

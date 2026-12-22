@@ -120,7 +120,7 @@ test('a skill needs a description; its name defaults to its folder', () => {
 });
 
 test('skills are listed per root, by name, once each, with broken ones as problems', async () => {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-skills-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-skills-'));
   const home = path.join(base, 'home');
   const project = path.join(base, 'project');
   process.env.N8N_LOOP_HOME = path.join(home, '.n8n-loop');
@@ -208,7 +208,7 @@ test('skills are listed per root, by name, once each, with broken ones as proble
   assert.deepEqual(
     withApp.map(r => [r.scope, r.label]),
     [
-      ['app', 'n8n Loop'],
+      ['app', 'n8n Werk'],
       ['global', '~/.agents/skills'],
       ['project', '.agents/skills'],
     ],
@@ -224,12 +224,13 @@ test('skills are listed per root, by name, once each, with broken ones as proble
 test("the skills shipped with the app parse, so they're listed", async () => {
   const shipped = path.resolve(import.meta.dirname, '../../../host/skills');
   const view = await listSkills(null, [
-    {dir: shipped, scope: 'app', label: 'n8n Loop'},
+    {dir: shipped, scope: 'app', label: 'n8n Werk'},
   ]);
 
   assert.deepEqual(view.problems, []);
   assert.deepEqual(view.skills.map(s => s.name).sort(), [
     'canvas',
+    'mod-author',
     'prototype',
   ]);
 });

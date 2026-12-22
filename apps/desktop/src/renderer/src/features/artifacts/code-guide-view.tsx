@@ -1,4 +1,4 @@
-import type {CodeGuideSnapshot} from '@n8n-loop/protocol/host-api/code-guide';
+import type {CodeGuideSnapshot} from '@n8n-werk/protocol/host-api/code-guide';
 import {cn} from 'cn';
 import {ChevronLeftIcon, FileCode2Icon, ListIcon, XIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
@@ -18,6 +18,7 @@ import {
   SidebarTop,
 } from '@/features/sidebar';
 import {host} from '@/lib/host';
+import {scrollBehavior} from '@/lib/motion';
 import {useIsMobile} from '@/lib/use-is-mobile';
 
 import {activeGuideReference, guideExcerpt} from './code-guide-model';
@@ -126,7 +127,7 @@ function GuideReference({
         aria-label={`Guidance for lines ${reference.startLine} to ${reference.endLine}`}
       >
         <div className="code-guide-comment-label">
-          Rokura{' '}
+          n8n Werk{' '}
           <span>
             · Lines {reference.startLine}–{reference.endLine}
           </span>
@@ -207,9 +208,7 @@ function CodeGuideContent({
   const jumpToStep = (i: number) => {
     if (isMobile) setStepsOpen(false);
     sections.current[i]?.scrollIntoView({
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        ? 'instant'
-        : 'smooth',
+      behavior: scrollBehavior(),
       block: 'start',
     });
   };

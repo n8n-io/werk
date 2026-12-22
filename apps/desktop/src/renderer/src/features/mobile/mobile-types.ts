@@ -1,6 +1,6 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
-import {describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
+import {describeSchedule} from '@n8n-werk/protocol/host-api/schedule';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import type {PanelTab} from '../../app/panel-state';
 
@@ -28,6 +28,8 @@ export const STATUS_LABEL: Record<ThreadStateKey, string> = {
 export const PANEL_TAB_LABELS: Record<PanelTab, string> = {
   files: 'Files',
   changes: 'Changes',
+  pulls: 'Pull requests',
+  issue: 'Issue',
   agents: 'Agents',
   ports: 'Ports',
   scripts: 'Scripts',

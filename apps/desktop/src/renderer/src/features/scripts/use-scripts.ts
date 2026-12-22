@@ -1,4 +1,4 @@
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CreateHookInput,
   CreateScriptInput,
@@ -7,7 +7,7 @@ import type {
   ScriptRunState,
   UpdateHookInput,
   UpdateScriptInput,
-} from '@n8n-loop/protocol/host-api/scripts';
+} from '@n8n-werk/protocol/host-api/scripts';
 import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {local as localApi} from '@/lib/host';

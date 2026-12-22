@@ -13,12 +13,13 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {GitLocks} from '../src/git/git-locks.ts';
 import {
   commitFiles,
   discardFiles,
+  discardUnstaged,
   editsIn,
   headTexts,
   otherStaged,
@@ -36,7 +37,7 @@ const sh = (cwd: string, ...args: string[]) =>
 
 function repo() {
   const root = path.join(
-    realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-commit-'))),
+    realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-commit-'))),
     'app',
   );
 
@@ -322,7 +323,7 @@ test('HEAD texts come back for every file git has, in folders at or below the re
   sh(root, 'add', '.');
   sh(root, 'commit', '-qm', 'more');
   writeFileSync(path.join(root, 'a.txt'), 'changed on disk\n');
-  const plain = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-plain-')));
+  const plain = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-plain-')));
   const at = (folder: string, name: string) => ({
     root: folder,
     absolute: path.join(folder, name),
@@ -427,4 +428,62 @@ test('editsIn reads fileEdits recorded on tool.finished (run_script)', () => {
     },
     {path: 'c.txt', edits: [{kind: 'write'}]},
   ]);
+});
+
+test('discardUnstaged preserves tracked files staged for removal with git rm --cached', async () => {
+  const {root: r} = repo();
+  writeFileSync(path.join(r, 'keep.txt'), 'tracked content\n');
+  writeFileSync(path.join(r, 'indexed.txt'), 'v1\n');
+  sh(r, 'add', 'keep.txt', 'indexed.txt');
+  sh(r, 'commit', '-q', '-m', 'init');
+
+  // Stage removal of keep.txt while keeping it on disk; modify indexed.txt; create a genuinely untracked file.
+  sh(r, 'rm', '--cached', '-q', 'keep.txt');
+  writeFileSync(path.join(r, 'indexed.txt'), 'v2\n');
+  writeFileSync(path.join(r, 'untracked.txt'), 'temp\n');
+
+  await discardUnstaged(r, ['keep.txt', 'indexed.txt', 'untracked.txt']);
+
+  assert.equal(
+    readFileSync(path.join(r, 'keep.txt'), 'utf8'),
+    'tracked content\n',
+    'file staged for removal with git rm --cached must not be deleted from disk',
+  );
+
+  assert.equal(
+    readFileSync(path.join(r, 'indexed.txt'), 'utf8'),
+    'v1\n',
+    'indexed file reverts to its staged version',
+  );
+
+  assert.equal(
+    existsSync(path.join(r, 'untracked.txt')),
+    false,
+    'genuinely untracked file is deleted',
+  );
+});
+
+test('stageFiles unstages non-ASCII and special filenames without leaking them into the index', async () => {
+  const {root: r} = repo();
+  const special = ['café.txt', 'note [1].txt'];
+  writeFileSync(path.join(r, 'a.txt'), 'v1\n');
+  for (const name of special) writeFileSync(path.join(r, name), 'v1\n');
+  sh(r, 'add', 'a.txt', ...special);
+  sh(r, 'commit', '-q', '-m', 'init');
+
+  writeFileSync(path.join(r, 'a.txt'), 'v2\n');
+  for (const name of special) writeFileSync(path.join(r, name), 'v2\n');
+  sh(r, 'add', ...special);
+
+  const files = [{path: 'a.txt', rel: 'a.txt', content: 'v2\n'}];
+  assert.deepEqual((await otherStaged(r, files)).sort(), [...special].sort());
+
+  const staged = await stageFiles(r, files, 'unstage');
+  assert.deepEqual(staged, ['a.txt']);
+
+  const cached = sh(r, 'diff', '--cached', '--name-only', '-z')
+    .split('\0')
+    .filter(Boolean);
+
+  assert.deepEqual(cached, ['a.txt']);
 });

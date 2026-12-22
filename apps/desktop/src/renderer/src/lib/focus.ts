@@ -67,3 +67,40 @@ export function focusArrived(
 ): void {
   if (el && !workingElsewhere(within)) el.focus({preventScroll: true});
 }
+
+let steppingSidebar = false;
+let steppedSidebarRow: Element | null = null;
+
+/**
+ * Runs `open` while marking `row` as the sidebar thread row stepped to with ArrowUp/ArrowDown, so a
+ * new-thread composer mounting for that row doesn't steal focus until the user presses Enter or acts elsewhere.
+ */
+export function stepSidebarRow(row: Element, open: () => void): void {
+  steppedSidebarRow = row;
+  steppingSidebar = true;
+
+  try {
+    open();
+  } finally {
+    steppingSidebar = false;
+  }
+}
+
+/** True synchronously while ArrowUp/ArrowDown sidebar navigation is opening a row. */
+export function isSteppingSidebarRow(): boolean {
+  return steppingSidebar;
+}
+
+/** Clears the sidebar-stepped row marker when the user leaves keyboard stepping (e.g. Enter or New thread). */
+export function clearSteppedSidebarRow(): void {
+  steppedSidebarRow = null;
+}
+
+/** True when focus is still on the sidebar row last stepped to with ArrowUp/ArrowDown. */
+export function isSteppedSidebarRowFocused(): boolean {
+  return (
+    steppedSidebarRow !== null &&
+    typeof document !== 'undefined' &&
+    document.activeElement === steppedSidebarRow
+  );
+}

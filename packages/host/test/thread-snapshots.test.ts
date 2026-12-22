@@ -18,8 +18,8 @@ test('a worktree thread is snapshotted, owned by this host, and its snapshot dro
   const {ThreadSnapshots} = await import('../src/threads/thread-snapshots.ts');
   const {hostId} = await import('../src/index.ts');
 
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-snap-data-'));
-  const repo = mkdtempSync(path.join(tmpdir(), 'rokura-snap-repo-'));
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loop-snap-data-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'loop-snap-repo-'));
   git(repo, 'init', '-q', '-b', 'main');
   writeFileSync(path.join(repo, 'a.txt'), 'one\n');
   git(repo, 'add', '.');
@@ -77,8 +77,8 @@ test('a Local thread records each turn, and its history rebuilds it in a fresh c
   const {localThreadRepos} = await import('../src/git/thread-repos.ts');
   const {rebuildWorkspace} = await import('../src/index.ts');
 
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-snap-data-'));
-  const repo = mkdtempSync(path.join(tmpdir(), 'rokura-snap-repo-'));
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loop-snap-data-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'loop-snap-repo-'));
   git(repo, 'init', '-q', '-b', 'main');
   writeFileSync(path.join(repo, 'a.txt'), 'one\n');
   git(repo, 'add', '.');
@@ -146,8 +146,8 @@ test('turn history over its cap squashes the oldest turns into one patch', async
   const {localThreadRepos} = await import('../src/git/thread-repos.ts');
   const {listTurnSnapshots, rebuildWorkspace} = await import('../src/index.ts');
 
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-snap-data-'));
-  const repo = mkdtempSync(path.join(tmpdir(), 'rokura-snap-repo-'));
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loop-snap-data-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'loop-snap-repo-'));
   git(repo, 'init', '-q', '-b', 'main');
   writeFileSync(path.join(repo, 'a.txt'), 'one\n');
   git(repo, 'add', '.');

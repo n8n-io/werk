@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {invokes} from '@n8n-loop/protocol/host-api/ipc';
+import {invokes} from '@n8n-werk/protocol/host-api/ipc';
 import {
   invokeChannels,
   pushChannels,
-} from '@n8n-loop/protocol/host-api/ipc-channels';
+} from '@n8n-werk/protocol/host-api/ipc-channels';
 
 const parse = (name: keyof typeof invokes, ...args: unknown[]) =>
   invokes[name].args.parse(args);
@@ -18,6 +18,13 @@ test('every channel is unique', () => {
 
   assert.equal(new Set(channels).size, channels.length);
   for (const c of channels) assert.match(c, /^[a-z]+:[a-z-]+$/);
+});
+
+test('thread import accepts the picker or pending desktop link, never a URL or file path', () => {
+  assert.deepEqual(parse('openThreadImport'), []);
+  assert.deepEqual(parse('openThreadImport', 'devhub'), ['devhub']);
+  assert.throws(() => parse('openThreadImport', 'https://example.com'));
+  assert.throws(() => parse('openThreadImport', '/tmp/file.loopthread'));
 });
 
 test('a pull request comment goes only to a pull request URL', () => {

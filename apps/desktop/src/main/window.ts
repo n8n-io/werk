@@ -2,12 +2,17 @@ import {existsSync, statSync} from 'node:fs';
 import {extname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-import type {Pushes} from '@n8n-loop/protocol/host-api/ipc';
-import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
-import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
-import {BrowserWindow, type IpcMainInvokeEvent, shell} from 'electron';
+import type {ContextMenuAction, Pushes} from '@n8n-werk/protocol/host-api/ipc';
+import {pushChannels} from '@n8n-werk/protocol/host-api/ipc-channels';
+import {PREVIEW_SCHEME} from '@n8n-werk/protocol/host-api/preview';
+import {
+  BrowserWindow,
+  clipboard,
+  type IpcMainInvokeEvent,
+  shell,
+} from 'electron';
 
-import {windowKeyPush, windowMouseNav} from './window-keys';
+import {windowKeyPush, windowMouseNav, windowTabKey} from './window-keys';
 
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
@@ -111,6 +116,14 @@ export class MainWindow {
     return !!this.win && !this.win.isDestroyed() && this.win.isFocused();
   }
 
+  /** On macOS the window may have been closed while the app kept running. */
+  show(): void {
+    if (!this.win) this.open();
+    if (this.win?.isMinimized()) this.win.restore();
+    this.win?.show();
+    this.win?.focus();
+  }
+
   open(): void {
     // In dev, watch-mode restarts would steal focus on every main/core change, so the window opens in the background.
     const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
@@ -121,10 +134,11 @@ export class MainWindow {
       height: 820,
       minWidth: 800,
       minHeight: 480,
-      title: 'n8n Loop',
+      title: 'n8n Werk',
       // macOS gets a glass shell: native vibrancy behind a transparent page, with the floor tinted in CSS (base.css).
       // EXPERIMENT: glass shell off, to test whether the transparent window costs text its font smoothing.
-      ...(process.platform === 'darwin' && process.env.LOOP_GLASS === '1'
+      ...(process.platform === 'darwin' &&
+      (process.env.WERK_GLASS === '1' || process.env.LOOP_GLASS === '1')
         ? {
             vibrancy: 'under-window' as const,
             visualEffectState: 'followWindow' as const,
@@ -202,6 +216,36 @@ export class MainWindow {
       this.push('navHistory', direction);
     });
 
+    // Fallback context menu whenever the renderer didn't open a specific one (e.g. LinkMenu, FileLink, sidebar);
+    // pushed to the renderer so it renders in the app's standard menu style.
+    win.webContents.on('context-menu', (_e, params) => {
+      const hasItems =
+        params.isEditable ||
+        params.selectionText.length > 0 ||
+        Boolean(params.linkURL) ||
+        isDev;
+
+      if (!hasItems) return;
+      this.push('contextMenu', {
+        x: params.x,
+        y: params.y,
+        isEditable: params.isEditable,
+        selectionText: params.selectionText,
+        linkURL: params.linkURL,
+        misspelledWord: params.misspelledWord,
+        dictionarySuggestions: params.dictionarySuggestions.slice(0, 5),
+        editFlags: {
+          canUndo: params.editFlags.canUndo,
+          canRedo: params.editFlags.canRedo,
+          canCut: params.editFlags.canCut,
+          canCopy: params.editFlags.canCopy,
+          canPaste: params.editFlags.canPaste,
+          canSelectAll: params.editFlags.canSelectAll,
+        },
+        isDev,
+      });
+    });
+
     if (process.env.ELECTRON_RENDERER_URL)
       void win.loadURL(process.env.ELECTRON_RENDERER_URL);
     else loadRendererPage(win.webContents, 'index.html');
@@ -228,9 +272,18 @@ export class MainWindow {
    */
   takeWindowKeys(e: Electron.Event, input: Electron.Input): boolean {
     const push = windowKeyPush(input, process.platform);
-    if (!push) return false;
+
+    if (push) {
+      e.preventDefault();
+      if (!input.isAutoRepeat) this.push(push, null);
+
+      return true;
+    }
+
+    const tab = windowTabKey(input, process.platform);
+    if (!tab) return false;
     e.preventDefault();
-    if (!input.isAutoRepeat) this.push(push, null);
+    if (!input.isAutoRepeat) this.push('tabKey', tab);
 
     return true;
   }
@@ -238,6 +291,45 @@ export class MainWindow {
   /** Gives the keyboard to the app's own page, from a browser tab's page drawn over it. */
   focusPage(): void {
     if (this.win && !this.win.isDestroyed()) this.win.webContents.focus();
+  }
+
+  /** Runs an edit/navigation action picked from the renderer's fallback context menu. */
+  runContextMenuAction(action: ContextMenuAction): void {
+    const contents = this.win?.webContents;
+    if (!contents || contents.isDestroyed()) return;
+
+    switch (action.kind) {
+      case 'undo':
+        contents.undo();
+        break;
+      case 'redo':
+        contents.redo();
+        break;
+      case 'cut':
+        contents.cut();
+        break;
+      case 'copy':
+        contents.copy();
+        break;
+      case 'paste':
+        contents.paste();
+        break;
+      case 'pasteAndMatchStyle':
+        contents.pasteAndMatchStyle();
+        break;
+      case 'selectAll':
+        contents.selectAll();
+        break;
+      case 'replaceMisspelling':
+        contents.replaceMisspelling(action.word);
+        break;
+      case 'copyLink':
+        clipboard.writeText(action.url);
+        break;
+      case 'inspectElement':
+        contents.inspectElement(action.x, action.y);
+        break;
+    }
   }
 
   push<K extends keyof Pushes>(name: K, payload: Pushes[K]): void {

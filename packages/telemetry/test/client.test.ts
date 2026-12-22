@@ -4,13 +4,16 @@ import {describe, it} from 'node:test';
 import {
   createScopedTelemetryClient,
   createTelemetryClient,
+  noopTelemetry,
 } from '../src/client.ts';
+import {resolveNodeTelemetryConfig} from '../src/config.ts';
 import {
   type BrowserClient,
   createPostHogBrowserAdapter,
 } from '../src/posthog-browser.ts';
 import {
   CompositeTelemetryAdapter,
+  NoopTelemetryAdapter,
   type TelemetryAdapter,
 } from '../src/types.ts';
 
@@ -27,8 +30,7 @@ function memoryAdapter(name = 'mem') {
     distinctId?: string;
   }> = [];
 
-  const identifies: Array<{userId: string; traits?: Record<string, unknown>}> =
-    [];
+  const identifies: string[] = [];
 
   let enabled = true;
 
@@ -40,11 +42,8 @@ function memoryAdapter(name = 'mem') {
     captureException(error, properties, distinctId) {
       errors.push({error, properties, distinctId});
     },
-    identify(userId, traits) {
-      identifies.push({
-        userId,
-        traits: traits as Record<string, unknown> | undefined,
-      });
+    identify(userId) {
+      identifies.push(userId);
     },
     reset() {},
     setSuperProperties() {},
@@ -212,7 +211,7 @@ describe('TelemetryClient', () => {
     });
 
     // Startup events and identifies before settings resolve must be dropped.
-    client.identify('acct_early', {email: 'early@example.com'});
+    client.identify('acct_early');
     client.track('app_opened', {is_signed_in: true, host_mode: 'web'});
     client.captureError(new Error('early error'), {error_source: 'startup'});
     assert.equal(mem.identifies.length, 0);
@@ -228,6 +227,39 @@ describe('TelemetryClient', () => {
     assert.equal(mem.events.length, 1);
     assert.equal(mem.events[0]?.distinctId, 'host_abc');
   });
+
+  it('keeps install_id on every event when identify moves the distinct id to the account', () => {
+    const mem = memoryAdapter();
+    const client = createTelemetryClient({
+      adapter: mem.adapter,
+      superProperties: {runtime: 'desktop-main'},
+    });
+
+    client.setDefaultDistinctId('host_install-1');
+    client.setSuperProperties({install_id: 'host_install-1'});
+
+    const opened = (signedIn: boolean) =>
+      client.track('app_opened', {
+        is_signed_in: signedIn,
+        host_mode: 'local-server',
+      });
+
+    opened(false);
+    client.identify('acct_1');
+    opened(true);
+    client.reset();
+    client.setDefaultDistinctId('host_install-1');
+    opened(false);
+
+    assert.deepEqual(
+      mem.events.map(e => [e.distinctId, e.properties.install_id]),
+      [
+        ['host_install-1', 'host_install-1'],
+        ['acct_1', 'host_install-1'],
+        ['host_install-1', 'host_install-1'],
+      ],
+    );
+  });
 });
 
 describe('Browser telemetry', () => {
@@ -242,9 +274,11 @@ describe('Browser telemetry', () => {
           init: () => {
             log.push('init');
           },
+          register: (props: Record<string, unknown>) => {
+            log.push(`register:${String(props.distinct_id ?? '')}`);
+          },
           opt_in_capturing: () => log.push('in'),
           opt_out_capturing: () => log.push('out'),
-          identify: () => log.push('identify'),
           capture: (event: string) => {
             log.push(event);
           },
@@ -265,14 +299,123 @@ describe('Browser telemetry', () => {
       'load',
       'load',
       'init',
+      'register:test',
       'in',
-      'identify',
       'allowed',
     ]);
 
     adapter.setEnabled(false);
     adapter.capture('disabled', {});
     assert.equal(log.at(-1), 'out');
+  });
+
+  it('keeps the properties posthog-js needs for ingestion when scrubbing in before_send', async () => {
+    let config:
+      | {
+          before_send?: (
+            event: unknown,
+          ) => {properties?: Record<string, unknown>} | null;
+        }
+      | undefined;
+
+    const adapter = createPostHogBrowserAdapter(
+      {apiKey: 'test', host: 'https://example.invalid', optOutByDefault: true},
+      async () =>
+        ({
+          init: (_key: string, options: typeof config) => {
+            config = options;
+          },
+          opt_in_capturing: () => {},
+          opt_out_capturing: () => {},
+          capture: () => {},
+        }) as unknown as BrowserClient,
+    );
+
+    adapter.setEnabled(true);
+    await adapter.flush();
+    assert.ok(config?.before_send, 'before_send is configured');
+
+    // posthog-js puts the project key in `properties.token` and drops any event whose
+    // `token`, `distinct_id` or `$cookieless_mode` a before_send function removed.
+    const projectKey = 'phc_oxjmmCXSEfADNpCyuUsRYJg7XMH7qfetqsqf6F7dpb2q';
+    const result = config.before_send({
+      event: 'message_sent',
+      properties: {
+        token: projectKey,
+        distinct_id: 'host_23aaec5b-2fb0-45b2-a8a5-6510ab11746e',
+        $cookieless_mode: false,
+        $lib: 'web',
+        is_new_thread: true,
+        path: '/Users/alice/secret-repo',
+        note: 'opened /Users/alice/secret-repo with sk-ant-abcdefghijklmnopqrstuvwxyz',
+      },
+    });
+
+    assert.ok(result?.properties, 'event is kept');
+    assert.equal(result.properties.token, projectKey);
+    assert.equal(
+      result.properties.distinct_id,
+      'host_23aaec5b-2fb0-45b2-a8a5-6510ab11746e',
+    );
+
+    assert.equal(result.properties.$cookieless_mode, false);
+    assert.equal(result.properties.is_new_thread, true);
+    assert.equal(result.properties.$lib, 'web');
+    // Scrubbing still applies to everything else.
+    assert.equal('path' in result.properties, false);
+    assert.equal(
+      result.properties.note,
+      'opened <home>/secret-repo with <redacted>',
+    );
+  });
+
+  it('drops $set and $set_once person properties in before_send', async () => {
+    let config:
+      | {
+          before_send?: (event: unknown) => {
+            $set?: Record<string, unknown>;
+            $set_once?: Record<string, unknown>;
+          } | null;
+        }
+      | undefined;
+
+    const adapter = createPostHogBrowserAdapter(
+      {apiKey: 'test', host: 'https://example.invalid', optOutByDefault: true},
+      async () =>
+        ({
+          init: (_key: string, options: typeof config) => {
+            config = options;
+          },
+          opt_in_capturing: () => {},
+          opt_out_capturing: () => {},
+          capture: () => {},
+        }) as unknown as BrowserClient,
+    );
+
+    adapter.setEnabled(true);
+    await adapter.flush();
+    assert.ok(config?.before_send, 'before_send is configured');
+
+    const initialUrl =
+      'file:///C:/Users/alice/AppData/Local/Programs/n8n%20Loop/resources/app.asar/out/renderer/index.html';
+
+    const result = config.before_send({
+      event: '$identify',
+      properties: {
+        token: 'phc_test_key_0123456789abcdef',
+        distinct_id: 'acct_1',
+      },
+      $set: {email: 'alice@example.com', $current_url: initialUrl},
+      $set_once: {
+        $initial_current_url: initialUrl,
+        $initial_pathname:
+          '/C:/Users/alice/AppData/Local/Programs/n8n%20Loop/index.html',
+      },
+    });
+
+    assert.ok(result, 'event is kept');
+    assert.equal('$set' in result, false);
+    assert.equal('$set_once' in result, false);
   });
 
   it('retries loading on subsequent events after an import failure', async () => {
@@ -303,5 +446,262 @@ describe('Browser telemetry', () => {
     await adapter.flush();
     assert.equal(attempts, 2);
     assert.deepEqual(log, ['load', 'init', 'in', 'recovered']);
+  });
+
+  it('disables person profiles, GeoIP, and strips PII in before_send while keeping distinct_id', async () => {
+    let initConfig:
+      | {
+          person_profiles?: string;
+          before_send?: (
+            event: {
+              properties?: Record<string, unknown>;
+              $set?: Record<string, unknown>;
+              $set_once?: Record<string, unknown>;
+            } | null,
+          ) => unknown;
+        }
+      | undefined;
+
+    const registered: Array<Record<string, unknown>> = [];
+
+    const adapter = createPostHogBrowserAdapter(
+      {
+        apiKey: 'test',
+        host: 'https://example.invalid',
+        bootstrapDistinctId: 'host_123',
+      },
+      async () =>
+        ({
+          init: (_key: string, config: typeof initConfig) => {
+            initConfig = config;
+          },
+          register: (props: Record<string, unknown>) => {
+            registered.push(props);
+          },
+          opt_in_capturing: () => {},
+          opt_out_capturing: () => {},
+          capture: () => {},
+        }) as unknown as BrowserClient,
+    );
+
+    await adapter.flush();
+    assert.equal(initConfig?.person_profiles, 'never');
+    assert.ok(initConfig?.before_send);
+
+    adapter.identify('acct_42');
+    assert.deepEqual(registered.at(-1), {distinct_id: 'acct_42'});
+
+    const out = initConfig.before_send({
+      $set: {email: 'alice@example.com'},
+      $set_once: {name: 'Alice'},
+      properties: {
+        token: 'phc_test_ingestion_token_123456',
+        provider: 'google',
+        email: 'alice@example.com',
+        name: 'Alice',
+        $ip: '203.0.113.1',
+        $geoip_city_name: 'Berlin',
+        $set: {email: 'alice@example.com'},
+        note: 'contact alice@example.com',
+      },
+    }) as {
+      properties: Record<string, unknown>;
+      $set?: unknown;
+      $set_once?: unknown;
+    };
+
+    assert.equal(out.$set, undefined);
+    assert.equal(out.$set_once, undefined);
+    assert.deepEqual(out.properties, {
+      token: 'phc_test_ingestion_token_123456',
+      provider: 'google',
+      note: 'contact <email>',
+      distinct_id: 'acct_42',
+      $geoip_disable: true,
+      $process_person_profile: false,
+    });
+  });
+
+  it('restores defaultDistinctId on reset and preserves identified user across setDefaultDistinctId', () => {
+    const {adapter, events} = memoryAdapter();
+    const client = createTelemetryClient({
+      adapter,
+      enabled: true,
+      defaultDistinctId: 'host_1',
+    });
+
+    client.track('app_opened', {
+      is_signed_in: false,
+      host_mode: 'local-server',
+    });
+
+    client.identify('acct_42');
+    // Settings reloads re-apply hostId; must not clobber the active account distinctId.
+    client.setDefaultDistinctId('host_1');
+    client.track('app_opened', {
+      is_signed_in: true,
+      host_mode: 'local-server',
+    });
+
+    client.reset();
+    client.track('app_opened', {
+      is_signed_in: false,
+      host_mode: 'local-server',
+    });
+
+    assert.deepEqual(
+      events.map(c => c.distinctId),
+      ['host_1', 'acct_42', 'host_1'],
+    );
+  });
+
+  it('scoped identify does not mutate the shared base client distinctId', () => {
+    const {adapter, events} = memoryAdapter();
+    const base = createTelemetryClient({
+      adapter,
+      enabled: true,
+      defaultDistinctId: 'host_base',
+    });
+
+    const scoped = createScopedTelemetryClient(base, {distinctId: 'tenant_1'});
+    scoped.identify('tenant_1_new');
+    base.track('app_opened', {is_signed_in: false, host_mode: 'web'});
+    scoped.track('app_opened', {is_signed_in: true, host_mode: 'web'});
+
+    assert.deepEqual(
+      events.map(c => c.distinctId),
+      ['host_base', 'tenant_1_new'],
+    );
+  });
+
+  it('honors DO_NOT_TRACK and N8N_LOOP_TELEMETRY opt-out env vars', () => {
+    const base = resolveNodeTelemetryConfig({
+      isProduction: true,
+      env: {},
+    });
+
+    assert.equal(base.enabled, true);
+
+    assert.equal(
+      resolveNodeTelemetryConfig({
+        isProduction: true,
+        env: {DO_NOT_TRACK: '1'},
+      }).enabled,
+      false,
+    );
+
+    assert.equal(
+      resolveNodeTelemetryConfig({
+        isProduction: true,
+        env: {N8N_LOOP_TELEMETRY: '0'},
+      }).enabled,
+      false,
+    );
+
+    assert.equal(
+      resolveNodeTelemetryConfig({
+        isProduction: true,
+        env: {N8N_LOOP_TELEMETRY: 'off'},
+      }).enabled,
+      false,
+    );
+
+    const ciConfig = resolveNodeTelemetryConfig({
+      isProduction: true,
+      env: {CI: 'true'},
+    });
+
+    assert.equal(ciConfig.enabled, false);
+    assert.equal(ciConfig.env, 'test');
+
+    assert.equal(
+      resolveNodeTelemetryConfig({
+        isProduction: true,
+        env: {N8N_WERK_TELEMETRY: '', N8N_LOOP_TELEMETRY: '0'},
+      }).enabled,
+      false,
+    );
+
+    noopTelemetry.setEnabled(true);
+    assert.equal(noopTelemetry.isEnabled(), false);
+
+    const noopClient = createTelemetryClient({
+      adapter: new NoopTelemetryAdapter(),
+      enabled: false,
+    });
+
+    noopClient.setEnabled(true);
+    assert.equal(noopClient.isEnabled(), false);
+  });
+
+  it('browser adapter preserves capture-time distinct_id for events queued while posthog loads', async () => {
+    let beforeSend:
+      | ((event: {
+          event?: string;
+          properties?: Record<string, unknown>;
+        }) => unknown)
+      | undefined;
+
+    const captured: Array<{
+      event: string;
+      properties: Record<string, unknown>;
+    }> = [];
+
+    const adapter = createPostHogBrowserAdapter(
+      {
+        apiKey: 'phc_test_key',
+        host: 'https://eu.i.posthog.com',
+      },
+      async () =>
+        ({
+          init(_key: string, config: Record<string, unknown>) {
+            beforeSend = config.before_send as typeof beforeSend;
+          },
+          capture(event: string, properties: Record<string, unknown>) {
+            const transformed = beforeSend
+              ? (beforeSend({
+                  event,
+                  properties: {token: 'phc_test_key', ...properties},
+                }) as {
+                  properties: Record<string, unknown>;
+                })
+              : {properties};
+
+            captured.push({event, properties: transformed.properties});
+          },
+          captureException() {},
+          register() {},
+          unregister() {},
+          opt_in_capturing() {},
+          opt_out_capturing() {},
+        }) as unknown as BrowserClient,
+    );
+
+    const client = createTelemetryClient({
+      adapter,
+      enabled: true,
+      defaultDistinctId: 'host_q',
+    });
+
+    // Queue events synchronously across identify + reset before loadPostHog resolves.
+    client.track('app_opened', {
+      is_signed_in: false,
+      host_mode: 'local-server',
+    });
+
+    client.identify('acct_q');
+    client.track('app_opened', {is_signed_in: true, host_mode: 'local-server'});
+    client.reset();
+    client.track('app_opened', {
+      is_signed_in: false,
+      host_mode: 'local-server',
+    });
+
+    await client.flush();
+
+    assert.deepEqual(
+      captured.map(c => c.properties.distinct_id),
+      ['host_q', 'acct_q', 'host_q'],
+    );
   });
 });

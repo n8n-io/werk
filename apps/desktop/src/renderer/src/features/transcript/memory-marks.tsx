@@ -2,7 +2,7 @@ import type {
   MemoryLearned,
   MemoryScope,
   RecalledEntry,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {useState} from 'react';
 
 import {BrainIcon, SparkIcon} from '@/components/icons';
@@ -132,7 +132,11 @@ export function MemoryMarks({
           </TooltipTrigger>
           <TooltipContent>{label}</TooltipContent>
         </Tooltip>
-        <PopoverContent align="end" className="w-96">
+        <PopoverContent
+          aria-label="Memory details"
+          align="end"
+          className="w-96"
+        >
           <div className="flex flex-col gap-4">
             {used.length > 0 && threadId && (
               <UsedList

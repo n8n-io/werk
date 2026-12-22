@@ -1,6 +1,12 @@
-import type {BranchPr, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {ArchiveIcon, CopyIcon, PencilIcon} from 'lucide-react';
-import {type ReactNode, useContext, useState} from 'react';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import {
+  ArchiveIcon,
+  CopyIcon,
+  Link2OffIcon,
+  LinkIcon,
+  PencilIcon,
+} from 'lucide-react';
+import {memo, type ReactNode, useContext, useRef, useState} from 'react';
 
 import {ComposeIcon} from '@/components/icons';
 import {
@@ -10,12 +16,16 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
+import {IssueChip} from '@/features/issues/linear';
+import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
+import {ModMenuItems, ModThreadBadges, useModUiContext} from '@/features/mods';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
-import {relativeTime} from '@/lib/relative-time';
-import {useThreadPrStatus} from '@/lib/thread-pr-status';
+import {relativeTime, useRelativeTimeTick} from '@/lib/relative-time';
+import {useThreadGroupBy} from '@/lib/thread-group-by';
 import {cn} from '@/lib/utils';
 
 import {
@@ -26,13 +36,15 @@ import {
   SidebarRowActions,
   SidebarRowMain,
 } from './sidebar-parts';
-import {hasMark} from './thread-needs';
-import {ThreadPr} from './thread-pr';
-import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
+import {hasMark, sideNeed} from './thread-needs';
+import {
+  cancelThreadPrefetch,
+  prefetchThreadNow,
+  scheduleThreadPrefetch,
+} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
 import {ThreadTopicHoverCard} from './thread-topic-card';
 import {useThreadTopicHover} from './use-thread-topic-hover';
-import {ProjectPrs} from './use-worktree-status';
 
 /**
  * A thread in a list (the sidebar's Recent, the right panel's Threads): an optional `icon` before its title, then its
@@ -40,15 +52,16 @@ import {ProjectPrs} from './use-worktree-status';
  * `title` is the row's tooltip, the thread's title by default. `note` is a quiet word after the title, such as its
  * board stage. A right-click opens its menu: a new sub-thread drafted under it, rename, copy its ID, and
  * archive.
+ * Memoized, so a busy workspace re-renders only the rows that changed: each row mounts a context menu, and a list of
+ * them is the most costly part of the sidebar to draw again.
  */
-export function ThreadListRow({
+export const ThreadListRow = memo(function ThreadListRow({
   thread,
   active,
   prefix,
   icon,
   title = thread.title,
   note,
-  pr,
   trailing,
   dimmed = false,
   onOpen,
@@ -60,7 +73,6 @@ export function ThreadListRow({
   icon?: ReactNode;
   title?: string;
   note?: string | null;
-  pr?: BranchPr | null;
   trailing?: ReactNode;
   /** Quiet down a finished (merged or deleted) thread until hovered or focused. */
   dimmed?: boolean;
@@ -73,16 +85,16 @@ export function ThreadListRow({
     void host.openThread(thread.id);
   };
 
-  const expanded = useThreadPrStatus();
-  const projectPrs = useContext(ProjectPrs);
-  const linked =
-    pr ?? (thread.worktreeId ? projectPrs[thread.worktreeId] : null);
   const mark = hasMark(thread);
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
+  const mainRef = useRef<HTMLButtonElement>(null);
   const [renaming, setRenaming] = useState(false);
+  const [linking, setLinking] = useState(false);
   const topicHover = useThreadTopicHover(thread, renaming);
+  // Its age moves on with nothing else to re-render the row.
+  useRelativeTimeTick();
 
   // Sub-threads go one level deep, so a sub-thread can't take one of its own; nor can a bot's own threads or archived
   // ones. The host says so for any other it refuses.
@@ -101,6 +113,25 @@ export function ThreadListRow({
       .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
   };
 
+  // Its own issue, when its worktree doesn't already show it: a thread in the main checkout, or one working on another
+  // issue than its worktree's. Only in a project's tree, which knows the issues.
+  const issues = useContext(ProjectIssuesContext);
+  const {snapshot: modUi} = useModUiContext();
+  const modMenus = modUi.threadMenus;
+  const groupBy = useThreadGroupBy();
+  const issueId = thread.issue?.id ?? null;
+  const ownIssue =
+    issues &&
+    issueId &&
+    (!thread.worktreeId || issues.worktrees[thread.worktreeId] !== issueId)
+      ? issueId
+      : null;
+
+  const unlinkIssue = () =>
+    void host
+      .setThreadIssue(thread.id, null)
+      .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
+
   const rename = (next: string | null) => {
     setRenaming(false);
     if (next && next !== thread.title)
@@ -113,20 +144,30 @@ export function ThreadListRow({
     <SidebarRow
       active={active}
       className={cn(
-        expanded ? 'h-[46px]' : 'h-[28px]',
+        'h-[28px] has-[[data-thread-row]:focus-visible]:ring-1 has-[[data-thread-row]:focus-visible]:ring-inset has-[[data-thread-row]:focus-visible]:ring-focus-ring/50',
         dimmed &&
           !active &&
           !needsYou &&
-          'opacity-[0.55] transition-[background-color,opacity] hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none',
+          'opacity-[0.85] transition-[background-color,opacity] hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none',
       )}
     >
       {renaming ? (
         <RenameInput initial={thread.title} onDone={rename} />
       ) : (
         <SidebarRowMain
-          className="gap-2 pr-1"
+          ref={mainRef}
+          data-thread-row=""
+          aria-current={active ? 'page' : undefined}
+          aria-description={mark ? sideNeed([thread])?.label : undefined}
+          className="gap-2 pr-1 focus-visible:outline-none"
           title={topicHover.hasTopics ? undefined : title}
           onClick={open}
+          onPointerDown={() => {
+            if (!active) prefetchThreadNow(thread.id);
+          }}
+          onFocus={() => {
+            if (!active) scheduleThreadPrefetch(thread.id);
+          }}
           onMouseEnter={e => {
             if (!active) scheduleThreadPrefetch(thread.id);
             topicHover.onMouseEnter(e.currentTarget.closest('li'));
@@ -143,28 +184,34 @@ export function ThreadListRow({
           <SidebarLabel
             className={cn('text-[12.5px]', needsYou && 'font-medium text-ink')}
           >
-            {expanded ? (
-              <>
-                <span className="block truncate leading-4">{thread.title}</span>
-                {!dimmed && <ThreadPr pr={linked} />}
-              </>
-            ) : (
-              thread.title
-            )}
+            {thread.title}
           </SidebarLabel>
           {note && (
-            <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
+            <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[[data-row-actions]_:focus-visible]/row:hidden">
               {note}
             </SidebarMeta>
           )}
         </SidebarRowMain>
       )}
+      {ownIssue && (
+        <IssueChip
+          id={ownIssue}
+          issue={issues?.[thread.placement]?.issues[ownIssue]}
+          showStatus={groupBy !== 'status'}
+          className="h-5 px-0.5"
+        />
+      )}
+      <ModThreadBadges
+        threadId={thread.id}
+        max={1}
+        className="max-w-[45%] shrink"
+      />
       {trailing}
       <SidebarRowActions inline>
         <SidebarAction
           onClick={() => void archiveThreads([thread.id])}
           title="Archive"
-          aria-label="Archive thread"
+          aria-label={`Archive thread ${thread.title}`}
         >
           <ArchiveIcon size={12} />
         </SidebarAction>
@@ -178,7 +225,10 @@ export function ThreadListRow({
           'flex h-full shrink-0 cursor-pointer items-center pr-2',
           mark ? 'w-6 justify-center' : 'pl-1',
         )}
-        onClick={open}
+        onClick={() => {
+          mainRef.current?.focus({preventScroll: true});
+          open();
+        }}
       >
         {mark ? (
           <ThreadStatusMark thread={thread} />
@@ -213,6 +263,28 @@ export function ThreadListRow({
             <CopyIcon size={13} />
             Copy thread ID
           </ContextMenuItem>
+          {issueId ? (
+            <ContextMenuItem onClick={unlinkIssue}>
+              <Link2OffIcon size={13} />
+              Unlink issue
+            </ContextMenuItem>
+          ) : issues?.[thread.placement]?.connected ? (
+            <ContextMenuItem onClick={() => setLinking(true)}>
+              <LinkIcon size={13} />
+              Link issue…
+            </ContextMenuItem>
+          ) : null}
+          {modMenus.length > 0 && (
+            <>
+              <ContextMenuSeparator />
+              <ModMenuItems
+                items={modMenus}
+                kind="thread-menu"
+                context={{threadId: thread.id, projectId: thread.projectId}}
+                Item={ContextMenuItem}
+              />
+            </>
+          )}
           <ContextMenuSeparator />
           <ContextMenuItem onClick={() => void archiveThreads([thread.id])}>
             <ArchiveIcon size={13} />
@@ -230,10 +302,13 @@ export function ThreadListRow({
           onClose={topicHover.closeNow}
         />
       )}
+      {linking && (
+        <IssueLinkDialog threadId={thread.id} open onOpenChange={setLinking} />
+      )}
       {children}
     </li>
   );
-}
+});
 
 /** The title, editable in place: Enter or leaving it saves, Escape keeps the old one. */
 function RenameInput({

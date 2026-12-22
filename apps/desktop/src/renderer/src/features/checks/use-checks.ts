@@ -1,5 +1,5 @@
-import type {ChecksView} from '@n8n-loop/protocol/host-api/checks';
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {ChecksView} from '@n8n-werk/protocol/host-api/checks';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {host} from '@/lib/host';

@@ -7,10 +7,12 @@ import {
   checksStatus,
   hasConflicts,
   isOwnComment,
-} from '@n8n-loop/protocol/host-api/checks';
+} from '@n8n-werk/protocol/host-api/checks';
 
 import {
+  appendPrFooter,
   classifyGhError,
+  PR_FOOTER,
   deleteCommentArgs,
   editCommentArgs,
   parseChecks,
@@ -341,6 +343,15 @@ test('hasConflicts is false when the pull request can merge', () => {
   assert.equal(hasConflicts({mergeable: null}), false);
 });
 
+test('appendPrFooter appends the n8n Werk footer once and omits the rule on empty bodies', () => {
+  assert.equal(appendPrFooter('Summary'), `Summary\n\n---\n${PR_FOOTER}`);
+  assert.equal(appendPrFooter('Summary\n\n'), `Summary\n\n---\n${PR_FOOTER}`);
+  assert.equal(appendPrFooter(''), PR_FOOTER);
+  assert.equal(appendPrFooter('   \n'), PR_FOOTER);
+  const once = appendPrFooter('Summary');
+  assert.equal(appendPrFooter(once), once);
+});
+
 test('postCommentArgs builds `gh pr comment`', () => {
   assert.deepEqual(
     postCommentArgs('https://github.com/o/r/pull/42', 'Nice work'),
@@ -366,4 +377,17 @@ test("deleteCommentArgs builds `gh api -X DELETE` on the comment's REST id", () 
     'DELETE',
     'repos/acme/api/pulls/comments/100',
   ]);
+});
+
+test('appendPrFooter links to the repo and avoids duplicating current, unlinked, or legacy footers', () => {
+  assert.ok(
+    PR_FOOTER.includes('[**n8n Werk**](https://github.com/n8n-io/werk)'),
+  );
+
+  const legacy = 'PR body\n\n---\n<sub>Made with **n8n Loop**</sub>';
+  assert.equal(appendPrFooter(legacy), legacy);
+  const unlinked = 'PR body\n\n---\n<sub>Made with **n8n Werk**</sub>';
+  assert.equal(appendPrFooter(unlinked), unlinked);
+  const current = appendPrFooter('PR body');
+  assert.equal(appendPrFooter(current), current);
 });

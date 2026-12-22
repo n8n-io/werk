@@ -1,5 +1,5 @@
 import type {DataBackend} from '../../data/backend';
-import {DataStore} from '../../data/data-store';
+import {type CommitHint, DataStore} from '../../data/data-store';
 import {hostId} from '../../host-id';
 import {WORKSPACE_VERSION} from './migrations';
 import type {StoredProject, ThreadMeta, WorkspaceData} from './types';
@@ -9,10 +9,18 @@ import {
   WorkspaceFile,
 } from './workspace-file';
 
+/** Projects saved before Linear links existed have neither list, whichever backend kept them. */
+function withLinearLinks(project: StoredProject): void {
+  for (const group of project.groups ?? []) {
+    group.issueIds ??= [];
+    group.linearProjectIds ??= [];
+  }
+}
+
 /** The workspace's collections: projects and threads follow the account, what's open stays on this host. */
 export const WORKSPACE_COLLECTIONS = [
-  {kind: 'projects', scope: 'account', ordered: true},
-  {kind: 'threads', scope: 'account', ordered: true},
+  {kind: 'projects', scope: 'account', ordered: true, upgrade: withLinearLinks},
+  {kind: 'threads', scope: 'account'},
   {kind: 'selection', scope: 'host'},
 ] as const;
 
@@ -86,8 +94,8 @@ export class WorkspaceRecords {
     if (changes.length > 0) this.onReload();
   }
 
-  save(): void {
-    this.store.commit();
+  save(hint?: CommitHint): void {
+    this.store.commit(hint);
   }
 
   batch<T>(

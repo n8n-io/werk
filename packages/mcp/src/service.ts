@@ -1,25 +1,35 @@
 import os from 'node:os';
 
-import {auth} from '@modelcontextprotocol/sdk/client/auth.js';
+import {
+  auth,
+  discoverOAuthProtectedResourceMetadata,
+} from '@modelcontextprotocol/client';
 import type {
   RemoteSkillSource,
   ToolNamespace,
   ToolProvider,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import type {
   McpCatalog,
   McpCatalogEntry,
   McpCatalogQuery,
   McpRequest,
-  McpServerConfig,
   McpServerStatus,
   McpView,
-} from '@n8n-loop/protocol';
-import {APP_TOOLS, mcpToolName} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
+import {
+  APP_TOOLS,
+  mcpSecretRefs,
+  McpServerConfig,
+  mcpToolName,
+  n8nInstanceUrl,
+} from '@n8n-werk/protocol';
 
 import {
   CURATED,
+  N8N_MCP_URL,
   curatedIcon,
+  curatedName,
   type McpCatalogOptions,
   McpCatalogSource,
 } from './catalog.ts';
@@ -42,6 +52,7 @@ import {
 } from './config.ts';
 import {IconFinder} from './icons.ts';
 import {
+  type BeforeCall,
   callToolRaw,
   type Connection,
   connectionTools,
@@ -55,6 +66,7 @@ import {
   type AuthStore,
   authKey,
   FileAuthStore,
+  grantId,
   isSignedIn,
   markNeedsSignIn,
   needsSignIn,
@@ -62,6 +74,9 @@ import {
   type OAuthCallbackReservation,
   OAuthCallbackServer,
   OAuthProvider,
+  revokeGithubSignIn,
+  revokeGoogleSignIn,
+  savedTokens,
   savedRedirect,
   singleFlightRefreshFetch,
   tokenProxyFetch,
@@ -82,13 +97,15 @@ export interface McpServiceOptions {
   secrets?: SecretStore;
   /** Start servers as soon as they're configured, so clients can show their status. Otherwise they start with a session. */
   autoStart?: boolean;
+  /** Desktop hosts with durable thread follows only. */
+  events?: boolean;
   /** A server's state changed; clients should fetch their view again. */
   onChange?: () => void;
   /** Where OAuth registrations and tokens are kept. */
   auth?: AuthStore;
   /** Where OAuth sign-in callbacks return; a local loopback server on 127.0.0.1 when absent. */
   oauthCallback?: OAuthCallback;
-  /** Server-side OAuth token-exchange broker URL; defaults to n8n Loop's cloud broker, or `null` to disable. */
+  /** Server-side OAuth token-exchange broker URL; defaults to n8n Werk's cloud broker, or `null` to disable. */
   oauthBrokerUrl?: string | null;
   /**
    * Whether to allow local stdio (`command`) MCP servers and fall back to `process.env` for `${NAME}` secrets.
@@ -195,13 +212,46 @@ export class McpService {
         : opts.oauthBrokerUrl;
 
     this.allowLocal = opts.allowLocal ?? true;
-    this.manager = new McpManager(this.onChange);
+    this.manager = new McpManager(this.onChange, opts.events);
     this.icons = opts.findIcons ? new IconFinder(this.onChange) : undefined;
     this.catalogSource = new McpCatalogSource({
       registry: opts.registry,
       icons: this.icons,
       onChange: this.onChange,
     });
+  }
+
+  /** Read only local metadata. Never follow redirects or contact the suggested host. */
+  async discoverN8n(input: string): Promise<string | undefined> {
+    if (!this.allowLocal) return;
+    const local = cleanHttpUrl(n8nInstanceUrl(input));
+    if (!local || !['localhost', '127.0.0.1', '[::1]'].includes(local.hostname))
+      return;
+    const suffix = '/mcp-server/http';
+    const signal = AbortSignal.timeout(3000);
+
+    try {
+      const metadata = await discoverOAuthProtectedResourceMetadata(
+        n8nInstanceUrl(input) + suffix,
+        {},
+        (url, init) =>
+          fetch(url, {...init, redirect: 'error', credentials: 'omit', signal}),
+      );
+
+      const resource = cleanHttpUrl(metadata.resource);
+      if (
+        !resource ||
+        resource.protocol !== 'https:' ||
+        !resource.pathname.endsWith(suffix) ||
+        resource.origin === local.origin
+      )
+        return;
+
+      return resource.href.slice(0, -suffix.length);
+    } catch {
+      // Discovery is optional. Let normal OAuth handle an unavailable metadata endpoint.
+      return;
+    }
   }
 
   /** Known servers to add: matches for a query or one entry by id, without waiting for the registry. */
@@ -300,9 +350,54 @@ export class McpService {
       }
 
       case 'mcp.remove': {
-        await this.config.update(servers => {
+        const forget = new Set<string>();
+        let grant: string | undefined;
+
+        const oauthKey = (config: McpServerConfig) => {
+          if (!config.url || hasAuthHeader(config)) return;
+          const {config: expanded} = expandConfig(config, n =>
+            this.resolveSecret(n),
+          );
+
+          if (expanded.url && URL.canParse(expanded.url))
+            return signInKey(expanded.url);
+        };
+
+        await this.config.update((servers, usedByHiddenServer) => {
+          const removed = McpServerConfig.safeParse(servers[req.name]);
           delete servers[req.name];
+          if (!removed.success) return;
+          if (removed.data.url === N8N_MCP_URL) grant = oauthKey(removed.data);
+
+          const saved = new Set(this.secrets.names());
+
+          for (const name of mcpSecretRefs(removed.data)) {
+            if (saved.has(name) && !usedByHiddenServer?.(name))
+              forget.add(name);
+          }
+
+          // Count disabled servers too. If a config is unreadable, keep the values.
+          for (const other of Object.values(servers)) {
+            if (!forget.size && !grant) break;
+            const parsed = McpServerConfig.safeParse(other);
+
+            if (!parsed.success) {
+              forget.clear();
+              grant = undefined;
+              break;
+            }
+
+            if (grant && oauthKey(parsed.data) === grant) grant = undefined;
+            for (const name of mcpSecretRefs(parsed.data)) forget.delete(name);
+          }
         });
+
+        const key = this.key(req.name);
+        const pending = this.signIns.get(key);
+        this.signIns.delete(key);
+        pending?.abort?.abort(new Error('Sign-in cancelled.'));
+        if (grant) this.auth.set(grant, null);
+        for (const name of forget) this.secrets.set?.(name, null);
 
         break;
       }
@@ -335,6 +430,7 @@ export class McpService {
 
       case 'mcp.signOut': {
         const url = this.planFor(req.name).launch?.config.url;
+        const tokens = url ? savedTokens(this.auth, signInKey(url)) : undefined;
 
         if (url) {
           this.auth.set(signInKey(url), null);
@@ -342,6 +438,31 @@ export class McpService {
         }
 
         await this.manager.close(this.key(req.name));
+
+        if (
+          url &&
+          tokens &&
+          signInClientFor(url) === 'google' &&
+          !(await revokeGoogleSignIn(tokens))
+        ) {
+          await this.sync(this.autoStart);
+          throw new Error(
+            "Signed out here, but Google access couldn't be revoked. Remove n8n Werk at https://myaccount.google.com/connections.",
+          );
+        }
+
+        const proxy =
+          url && tokens && signInClientFor(url) === 'github'
+            ? presetClient(this.auth, 'github', this.brokerUrl)?.tokenProxy
+            : undefined;
+
+        if (proxy && tokens && !(await revokeGithubSignIn(proxy, tokens))) {
+          await this.sync(this.autoStart);
+          throw new Error(
+            "Signed out here, but GitHub access couldn't be revoked. Remove n8n Werk at https://github.com/settings/apps/authorizations.",
+          );
+        }
+
         break;
       }
 
@@ -384,6 +505,32 @@ export class McpService {
     await Promise.all(conns.map(c => c.ready));
 
     return conns.filter(c => c.state === 'connected');
+  }
+
+  /** Pin a follow to this endpoint, expanded headers and OAuth grant, never to a server alias alone. */
+  eventAccount(name: string): string | undefined {
+    const plan = this.plan(this.file()).find(p => p.server.name === name);
+    const url = plan?.launch?.config.url;
+    if (!plan?.launch || !url) return;
+    const grant = hasAuthHeader(plan.launch.config)
+      ? undefined
+      : grantId(this.auth, signInKey(url));
+
+    if (!grant && wantsSignIn(this.auth, plan)) return;
+
+    return hash([plan.launchHash, grant]);
+  }
+
+  /** Same account boundary for cached reads, including a local server's expanded launch configuration. */
+  cacheAccount(name: string): string | undefined {
+    const plan = this.plan(this.file()).find(p => p.server.name === name);
+    if (!plan?.launch) return;
+
+    return plan.launch.config.url ? this.eventAccount(name) : plan.launchHash;
+  }
+
+  eventConnection(name: string): Connection | undefined {
+    return this.manager.get(this.key(name));
   }
 
   /** Host-side raw tool call for background services (e.g. Tasks sync). */
@@ -433,6 +580,7 @@ export class McpService {
   async forSession(
     only?: readonly string[],
     waitMs = this.connectBudgetMs,
+    beforeCall?: BeforeCall,
   ): Promise<ToolProvider> {
     const picked = (name: string) => !only || only.includes(name);
     const all = await this.started(only);
@@ -464,7 +612,7 @@ export class McpService {
 
       if (!ns) {
         let listed = conn.tools;
-        let tools = connectionTools(conn);
+        let tools = connectionTools(conn, beforeCall);
         ns = {
           name: conn.server,
           get summary() {
@@ -478,7 +626,7 @@ export class McpService {
           get tools() {
             if (listed !== conn.tools) {
               listed = conn.tools;
-              tools = connectionTools(conn);
+              tools = connectionTools(conn, beforeCall);
             }
 
             return tools;
@@ -542,17 +690,17 @@ export class McpService {
           return [];
         case 'error':
           return [
-            `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). When the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "status" and name "${s.name}" to show a card to fix it.`,
+            `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). When the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "status" and name "${s.name}" to show a card to fix it.`,
           ];
         case 'authorizing':
           return [
-            `- ${s.name}: the user is signing in in their browser; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to wait for it to connect`,
+            `- ${s.name}: the user is signing in in their browser; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${s.name}" to wait for it to connect`,
           ];
         case 'needs-auth':
           return [
             s.signedIn
-              ? `- ${s.name}: its sign-in expired; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`
-              : `- ${s.name}: needs sign-in; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`,
+              ? `- ${s.name}: its sign-in expired; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`
+              : `- ${s.name}: needs sign-in; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`,
           ];
         case 'idle':
           return [
@@ -608,7 +756,7 @@ export class McpService {
   }
 
   /**
-   * Signs in to a server with OAuth: registers n8n Loop with it if needed, opens the sign-in page, waits
+   * Signs in to a server with OAuth: registers n8n Werk with it if needed, opens the sign-in page, waits
    * for the browser to come back to a local callback, saves the tokens and reconnects.
    */
   async signIn(name: string): Promise<void> {
@@ -661,15 +809,22 @@ export class McpService {
       signal.throwIfAborted();
 
       if (authResult === 'REDIRECT') {
-        const code = await this.callback.wait(
+        const serviceIcon =
+          (plan.launch ? curatedIcon(plan.launch.config) : undefined) ??
+          this.icons?.get(url);
+
+        const {code, iss} = await this.callback.wait(
           provider.stateValue,
           SIGN_IN_TIMEOUT_MS,
           signal,
+          (plan.launch ? curatedName(plan.launch.config) : undefined) ?? name,
+          serviceIcon,
         );
 
         await auth(provider, {
           serverUrl: url,
           authorizationCode: code,
+          iss,
           fetchFn,
         });
       }
@@ -731,6 +886,15 @@ export class McpService {
     return this.manager.closeAll();
   }
 
+  /** Whose sign-in the server uses, told by its URL rather than the name the user gave it. */
+  signInClientOf(name: string) {
+    const key = this.key(name);
+    const url = this.plan(this.file()).find(p => p.key === key)?.launch?.config
+      .url;
+
+    return url ? signInClientFor(url) : undefined;
+  }
+
   private planFor(name: string): Plan {
     const key = this.key(name);
     const plan = this.plan(this.file()).find(p => p.key === key);
@@ -770,7 +934,7 @@ export class McpService {
     const plans = this.plan(this.file());
     const wanted = new Map(
       plans.flatMap(p =>
-        p.launch && !this.waitsForSignIn(p.launch)
+        p.launch && !this.waitsForSignIn(p)
           ? [[p.key, p.launchHash] as const]
           : [],
       ),
@@ -787,7 +951,7 @@ export class McpService {
       for (const p of plans) {
         if (!p.launch) continue;
         if (only && !only.includes(p.server.name)) continue;
-        if (this.waitsForSignIn(p.launch)) continue;
+        if (this.waitsForSignIn(p)) continue;
         if (retry && this.manager.get(p.key)?.state === 'error')
           await this.manager.close(p.key);
         this.manager.connect(
@@ -804,17 +968,17 @@ export class McpService {
   }
 
   /**
-   * Servers signing in with a client from the n8n sign-in file don't connect until the user signs in: Google's list
+   * Wait for OAuth on the n8n template and servers using the sign-in file. Google's servers list
    * their tools to anyone and only refuse the calls, so connecting first would look like it worked.
    */
-  private waitsForSignIn(launch: Launch): boolean {
-    const url = launch.config.url;
+  private waitsForSignIn(plan: Plan): boolean {
+    const url = plan.launch?.config.url;
 
     return Boolean(
       url &&
-      signInClientFor(url) &&
+      (signInClientFor(url) || plan.server.config.url === N8N_MCP_URL) &&
       !isSignedIn(this.auth, signInKey(url)) &&
-      wantsSignIn(this.auth, launch.config),
+      wantsSignIn(this.auth, plan),
     );
   }
 
@@ -851,7 +1015,7 @@ export class McpService {
           server,
           key,
           blocked: {
-            error: `The saved ${unreadable.map(m => `\${${m}}`).join(', ')} couldn't be decrypted on this computer, perhaps because another build of n8n Loop saved it. Save it again.`,
+            error: `The saved ${unreadable.map(m => `\${${m}}`).join(', ')} couldn't be decrypted on this computer, perhaps because another build of n8n Werk saved it. Save it again.`,
             missingSecrets: unreadable,
           },
         };
@@ -872,6 +1036,20 @@ export class McpService {
         };
       }
 
+      if (server.config.url === N8N_MCP_URL) {
+        if (!cleanHttpUrl(config.url ?? '')) {
+          return {
+            server,
+            key,
+            blocked: {
+              error:
+                'Enter an n8n instance URL such as https://your-instance.app.n8n.cloud or localhost:5678.',
+              missingSecrets: ['N8N_INSTANCE_URL'],
+            },
+          };
+        }
+      }
+
       const launch = {config, cwd: os.homedir()};
 
       return {server, key, launch, launchHash: hash(launch)};
@@ -885,7 +1063,15 @@ export class McpService {
         ? signInClientFor(server.config.url)
         : undefined;
 
+    const instance =
+      server.config.url === N8N_MCP_URL
+        ? this.secrets.get('N8N_INSTANCE_URL')
+        : undefined;
+
     const base = {
+      ...(instance && cleanHttpUrl(n8nInstanceUrl(instance))
+        ? {n8nInstanceUrl: instance}
+        : {}),
       ...(client ? {client} : {}),
       name: server.name,
       config: server.config,
@@ -910,7 +1096,11 @@ export class McpService {
     }
 
     const url = p.launch.config.url;
-    base.signedIn = url ? isSignedIn(this.auth, signInKey(url)) : false;
+    base.signedIn =
+      url && !hasAuthHeader(p.launch.config)
+        ? isSignedIn(this.auth, signInKey(url))
+        : false;
+
     const signIn = this.signIns.get(p.key);
     if (signIn?.pending)
       return {...base, state: 'authorizing', authorizationUrl: signIn.url};
@@ -920,11 +1110,11 @@ export class McpService {
     if (!conn || conn.hash !== p.launchHash)
       return {
         ...base,
-        // Like opencode and Codex: a server known to want a sign-in says so up front, not after it fails.
+        // A server known to want a sign-in says so up front, not after it fails.
         state:
           url &&
           !base.signedIn &&
-          (wantsSignIn(this.auth, p.launch.config) || Boolean(signIn?.error))
+          (wantsSignIn(this.auth, p) || Boolean(signIn?.error))
             ? 'needs-auth'
             : 'idle',
         error: signIn?.error,
@@ -959,10 +1149,27 @@ function signInKey(url: string): string {
   return client ? clientAuthKey(client) : authKey(url);
 }
 
+function cleanHttpUrl(value: string): URL | undefined {
+  const url = URL.parse(value);
+  if (
+    !url ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.href.includes('?') ||
+    url.href.includes('#')
+  )
+    return;
+
+  return url;
+}
+
 /** Curated servers that sign in with OAuth, by the URL their sign-in is saved under. */
 const OAUTH_SERVERS = new Set(
   CURATED.flatMap(e =>
-    e.auth === 'oauth' && e.config.url ? [signInKey(e.config.url)] : [],
+    e.auth === 'oauth' && e.config.url && URL.canParse(e.config.url)
+      ? [signInKey(e.config.url)]
+      : [],
   ),
 );
 
@@ -982,15 +1189,17 @@ function hasAuthHeader(config: {headers?: Record<string, string>}): boolean {
   );
 }
 
-function wantsSignIn(
-  auth: AuthStore,
-  config: {url?: string; headers?: Record<string, string>},
-): boolean {
-  if (!config.url) return false;
+function wantsSignIn(auth: AuthStore, plan: Plan): boolean {
+  const config = plan.launch?.config;
+  if (!config?.url) return false;
   const hasToken = hasAuthHeader(config);
 
   if (hasToken) return false;
   const key = signInKey(config.url);
 
-  return OAUTH_SERVERS.has(key) || needsSignIn(auth, key);
+  return (
+    plan.server.config.url === N8N_MCP_URL ||
+    OAUTH_SERVERS.has(key) ||
+    needsSignIn(auth, key)
+  );
 }

@@ -4,7 +4,7 @@ import {
   pageFrameUrl,
   previewThumbUrl,
   previewUrl,
-} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/preview';
 import {cn} from 'cn';
 import {Maximize2Icon} from 'lucide-react';
 import {useRef, useState} from 'react';
@@ -13,6 +13,8 @@ import {type Edge, WithSplitMenu} from '@/features/panes';
 import {previewSrc} from '@/lib/host';
 
 import {CodeGuideCard} from './code-guide-card';
+import {useThreadComments} from './comment-store';
+import {CommentCount} from './comments-summary';
 import {useArtifacts} from './context';
 import {
   type ArtifactVersion,
@@ -40,11 +42,14 @@ function InlinePage({
   v,
   onOpen,
   onSplit,
+  comments,
 }: {
   threadId: string;
   v: ArtifactVersion;
   onOpen: () => void;
   onSplit?: (edge: Edge) => void;
+  /** Open comments on it, shown over its corner. */
+  comments: number;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const mode = useColorMode();
@@ -77,6 +82,15 @@ function InlinePage({
         // The frame is see-through only while its colour scheme matches the page's.
         style={{height, colorScheme: mode}}
       />
+      {comments > 0 && (
+        <button
+          type="button"
+          onClick={onOpen}
+          className="absolute top-0 right-9 cursor-pointer"
+        >
+          <CommentCount count={comments} />
+        </button>
+      )}
       <WithSplitMenu openLabel="Open in tab" onOpen={onOpen} onSplit={onSplit}>
         <IconButton
           label="Open in a tab"
@@ -96,13 +110,21 @@ function InlinePage({
  * line that still opens it. Tries the assistant replaced within the same turn aren't shown at all.
  */
 export function ArtifactCard({callId}: {callId: string}) {
-  const {threadId, artifacts, canSplit, onDraft, open} = useArtifacts();
+  const {threadId, artifacts, canSplit, onDraft, open, commentsRevision} =
+    useArtifacts();
+
+  const comments = useThreadComments(threadId, commentsRevision);
+
   if (!threadId) return null;
   const group = artifacts.groupOf.get(callId);
   const artifact = group ? artifacts.byGroup.get(group) : undefined;
   const v = artifact?.versions.find(x => x.callId === callId);
   if (!group || !artifact || !v) return null;
   const newest = latest(artifact);
+  const openComments = comments.filter(
+    t => t.group === group && t.status === 'open',
+  ).length;
+
   const count = artifact.versions.length;
   const several = v.pages.length > 1;
   // The newest version's card opens the tab following new versions; an older one's pins it.
@@ -128,6 +150,7 @@ export function ArtifactCard({callId}: {callId: string}) {
       <InlinePage
         threadId={threadId}
         v={v}
+        comments={openComments}
         onOpen={() => show(0)}
         onSplit={splitOf(0)}
       />
@@ -186,6 +209,7 @@ export function ArtifactCard({callId}: {callId: string}) {
           </span>
         )}
         <span className="flex-1" />
+        <CommentCount count={openComments} />
         <IconButton label="Open in a tab" onClick={() => show(0)}>
           <Maximize2Icon size={12} />
         </IconButton>

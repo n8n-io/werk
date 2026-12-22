@@ -1,8 +1,11 @@
+import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
 import {
   AlarmClockIcon,
+  CircleDotIcon,
   FilesIcon,
   FolderIcon,
   GitBranchIcon,
+  GitPullRequestIcon,
   HistoryIcon,
   type LucideIcon,
   PlugIcon,
@@ -24,14 +27,24 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import {modIcon} from '@/features/mods';
 import {SidebarResizeHandle} from '@/features/sidebar';
+import {IS_MAC} from '@/lib/platform';
 import {cn} from '@/lib/utils';
 
 import {type PanelShortcut, panelShortcutLabel} from './panel-shortcut';
 import {
   type BarPosition,
   type BotPanelTab,
+  type BuiltInPanelTab,
+  isModPanelTab,
+  modPanelTabId,
   type PanelDock,
   PANEL_MAX_HEIGHT,
   PANEL_MIN_HEIGHT,
@@ -41,30 +54,24 @@ import {
 } from './panel-state';
 
 const TAB_INFO: Record<
-  PanelTab,
+  BuiltInPanelTab,
   {title: string; icon: LucideIcon; shortcut?: PanelShortcut}
 > = {
+  pulls: {title: 'Project pull requests', icon: GitPullRequestIcon},
   files: {title: 'Explorer', icon: FilesIcon, shortcut: 'files'},
   agents: {title: 'ADE Sessions', icon: HistoryIcon},
   changes: {title: 'Source Control', icon: GitBranchIcon, shortcut: 'changes'},
   ports: {title: 'Ports', icon: PlugIcon, shortcut: 'ports'},
   scripts: {title: 'Scripts', icon: SquareTerminalIcon},
   schedules: {title: 'Schedules', icon: AlarmClockIcon},
+  issue: {title: 'Issue', icon: CircleDotIcon},
 };
-
-const MAC = navigator.platform.startsWith('Mac');
 
 const tabShortcut = (tab: PanelTab) => {
+  if (isModPanelTab(tab)) return undefined;
   const {shortcut} = TAB_INFO[tab];
 
-  return shortcut ? panelShortcutLabel(shortcut, MAC) : undefined;
-};
-
-const tabLabel = (tab: PanelTab) => {
-  const {title} = TAB_INFO[tab];
-  const keys = tabShortcut(tab);
-
-  return keys ? `${title} (${keys})` : title;
+  return shortcut ? panelShortcutLabel(shortcut, IS_MAC) : undefined;
 };
 
 /**
@@ -76,6 +83,7 @@ export function PanelTabs({
   onTab,
   tabs = PANEL_TABS,
   badges,
+  modPanels = [],
   position,
   onPosition,
   dock,
@@ -85,12 +93,16 @@ export function PanelTabs({
   onTab: (tab: PanelTab) => void;
   tabs?: readonly PanelTab[];
   badges: Partial<Record<PanelTab, number>>;
+  modPanels?: readonly ModPanelContribution[];
   position: BarPosition;
   onPosition: (position: BarPosition) => void;
   dock: PanelDock;
   onDock: (dock: PanelDock) => void;
 }) {
   const side = position === 'side';
+  const modPanelById = new Map(
+    modPanels.map(p => [modPanelTabId(p.modId, p.id), p]),
+  );
 
   return (
     <ContextMenu>
@@ -108,11 +120,28 @@ export function PanelTabs({
           />
         }
       >
-        <TabsList variant="line" className={cn(side && 'gap-1')}>
+        <TabsList
+          aria-label="Panel tools"
+          variant="line"
+          className={cn(side && 'gap-1')}
+        >
           {tabs.map(id => {
-            const {title, icon: Icon} = TAB_INFO[id];
+            const modPanel = isModPanelTab(id)
+              ? modPanelById.get(id)
+              : undefined;
+
+            const info = isModPanelTab(id)
+              ? modPanel
+                ? {title: modPanel.title, icon: modIcon(modPanel.icon)}
+                : null
+              : TAB_INFO[id];
+
+            if (!info) return null;
+            const {title, icon: Icon} = info;
             const shortcut = tabShortcut(id);
-            const badge = id === tab ? undefined : badges[id];
+            const label = shortcut ? `${title} (${shortcut})` : title;
+            const badge =
+              id === tab ? undefined : (modPanel?.badge ?? badges[id]);
 
             return (
               <Tooltip key={id}>
@@ -120,31 +149,24 @@ export function PanelTabs({
                   render={
                     <TabsTrigger
                       value={id}
-                      aria-label={tabLabel(id)}
+                      aria-label={label}
                       className={cn(side && 'size-8 justify-center')}
                     />
                   }
                 >
                   <Icon size={15} />
-                  {badge !== undefined && badge > 0 && (
+                  {badge !== undefined && badge !== '' && badge !== 0 && (
                     <span
                       aria-hidden
                       className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ink px-1 text-[9px] leading-none font-semibold text-canvas tabular-nums"
                     >
-                      {badge > 99 ? '99+' : badge}
+                      {typeof badge === 'number' && badge > 99 ? '99+' : badge}
                     </span>
                   )}
                 </TooltipTrigger>
                 <TooltipContent side={side ? 'left' : 'bottom'}>
                   <span>{title}</span>
-                  {shortcut && (
-                    <kbd
-                      data-slot="kbd"
-                      className="border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft"
-                    >
-                      {shortcut}
-                    </kbd>
-                  )}
+                  {shortcut && <TooltipShortcut>{shortcut}</TooltipShortcut>}
                 </TooltipContent>
               </Tooltip>
             );
@@ -247,7 +269,7 @@ export const RightPanel = memo(function RightPanel({
   header?: ReactNode;
   /** The tab strip, when the tabs are on the side. */
   tabs?: ReactNode;
-  panels: Record<PanelTab, ReactNode>;
+  panels: Partial<Record<PanelTab, ReactNode>>;
 }) {
   const [opened, setOpened] = useState<ReadonlySet<PanelTab>>(
     () => new Set([tab]),
@@ -299,6 +321,7 @@ export function PanelAside({
 
   return (
     <aside
+      aria-label={bottom ? 'Bottom panel' : 'Right panel'}
       style={bottom ? {height: size.width} : {width: size.width}}
       className={cn(
         'relative flex shrink-0 border-hairline-soft [background:var(--color-canvas)]',

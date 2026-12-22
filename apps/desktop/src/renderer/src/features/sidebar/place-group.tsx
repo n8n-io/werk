@@ -1,7 +1,8 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
 import {useHasDraft} from '@/features/composer/kept-drafts';
+import {reducedMotion} from '@/lib/accessibility';
 import {host} from '@/lib/host';
 import {newThreadKey} from '@/lib/places';
 import {cn} from '@/lib/utils';
@@ -22,16 +23,13 @@ const EASE =
   // The sidebar's soft curve at a brisk 180ms: quick, yet still easy to follow, where a sharp ease-out reads as a snap.
   'duration-180 ease-(--ease-sidebar) motion-reduce:transition-none';
 
-const reducedMotion = () =>
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
 /** Under a place's row, its threads hang on a quiet guide line, so the groups read apart without rules between them. */
 const GUIDE = 'ml-[15px] border-l border-hairline-soft pl-1';
 
 /**
  * A place and its threads, newest first, under its row. Every place starts open; folding one is remembered (see
  * `place-folds`). An open place shows five threads, and "More" adds five at a time; the open thread is always
- * listed, wherever it falls — including peeking under its header while the place is folded.
+ * listed, wherever it falls, including peeking under its header while the place is folded.
  */
 export function PlaceGroup({
   project,
@@ -248,6 +246,10 @@ export function PlaceGroup({
             <div
               className={`mt-0.5 mb-1 overflow-hidden ${animate ? `transition-[height] ${EASE}` : ''}`}
               style={{height: clip ?? height ?? undefined}}
+              onTransitionCancel={e => {
+                if (e.target === e.currentTarget && reducedMotion())
+                  finishFewer();
+              }}
               onTransitionEnd={e => {
                 if (e.target === e.currentTarget) finishFewer();
               }}

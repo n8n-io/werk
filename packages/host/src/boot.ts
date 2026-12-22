@@ -1,13 +1,16 @@
-import type {FeatureFlagId} from '@n8n-loop/protocol';
-import {remoteCloudProvider} from '@n8n-loop/sandbox';
+import {existsSync, readFileSync} from 'node:fs';
+import {join} from 'node:path';
+
+import type {FeatureFlagId} from '@n8n-werk/protocol';
+import {remoteCloudProvider} from '@n8n-werk/sandbox';
 import {
   createTelemetryClient,
   NoopTelemetryAdapter,
   resolveNodeTelemetryConfig,
   type TelemetryClient,
   type TelemetryRuntime,
-} from '@n8n-loop/telemetry';
-import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
+} from '@n8n-werk/telemetry';
+import {createPostHogNodeAdapter} from '@n8n-werk/telemetry/posthog-node';
 
 import type {Host, HostOptions} from './create-host';
 import {BindingBackend} from './data/host-bindings';
@@ -19,15 +22,17 @@ import {hostId} from './host-id';
 import {adoptLoginShellPath, appendBundledBinToPath} from './platform';
 
 /**
- * What a host starts with, released and dev builds alike, until the user changes a flag in Settings: Cloud mode and
- * Board off. A shell's `env.featureFlags` overrides them.
+ * What a host starts with, released and dev builds alike, until the user changes a flag in Settings: Script mode on,
+ * the rest off. A shell's `env.featureFlags` overrides them.
  */
 export const HOST_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
   cloud: false,
   board: false,
-  scriptMode: false,
+  scriptMode: true,
   todos: false,
   voiceControl: false,
+  mods: false,
+  projects: false,
 };
 
 /** The signed-in account a host keeps its data with. */
@@ -77,7 +82,13 @@ export async function bootHost({
     remote
       ? {
           ...remote,
-          workspace: new BindingBackend(remote.workspace, hostId(env.dataDir)),
+          workspace: new BindingBackend(
+            remote.workspace,
+            hostId(env.dataDir),
+            undefined,
+            undefined,
+            env.dataDir,
+          ),
         }
       : openKept(env.dataDir, storage),
     import('./create-host'),
@@ -177,17 +188,40 @@ function followAccount(
   return watcher;
 }
 
+function isLocallyOptedOut(dataDir: string): boolean {
+  try {
+    if (existsSync(join(dataDir, 'telemetry-disabled'))) return true;
+    const settingsPath = join(dataDir, 'settings.json');
+
+    if (existsSync(settingsPath)) {
+      const parsed = JSON.parse(readFileSync(settingsPath, 'utf8')) as {
+        telemetryEnabled?: unknown;
+      };
+
+      if (parsed.telemetryEnabled === false) return true;
+    }
+  } catch {
+    // Unreadable settings file; fall back to env config.
+  }
+
+  return false;
+}
+
 /** A Node process's telemetry client, configured from the environment (`N8N_LOOP_TELEMETRY`, `DO_NOT_TRACK`…). */
 export function hostTelemetry({
   runtime,
   isProduction,
   appVersion,
+  dataDir,
 }: {
   runtime: TelemetryRuntime;
   isProduction: boolean;
   appVersion?: string;
+  /** When provided, checks `telemetry-disabled` / `settings.json` synchronously before enabling. */
+  dataDir?: string;
 }): TelemetryClient {
   const config = resolveNodeTelemetryConfig({isProduction});
+  const optedOut = dataDir ? isLocallyOptedOut(dataDir) : false;
 
   return createTelemetryClient({
     adapter:
@@ -204,7 +238,6 @@ export function hostTelemetry({
       platform: process.platform,
       arch: process.arch,
     },
-    enabled: config.enabled,
-    aiObservabilityEnabled: config.aiObservabilityEnabled,
+    enabled: config.enabled && !optedOut,
   });
 }

@@ -17,8 +17,8 @@ export function unwrapPlain(value: string): string {
 }
 
 /**
- * No encryption: secrets are kept as they are, protected by `auth.json` being readable only by the user, like opencode's
- * and Codex's `auth.json`. The desktop app's cipher, so it never touches the OS keychain. The prefix tells these apart
+ * No encryption: secrets are kept as they are, protected by `auth.json` being readable only by the user. The desktop
+ * app's cipher, so it never touches the OS keychain. The prefix tells these apart
  * from values it once encrypted with the keychain, which it can't read any more.
  */
 export const plainCipher: SecretCipher = {

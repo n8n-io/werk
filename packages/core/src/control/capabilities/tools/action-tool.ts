@@ -1,4 +1,4 @@
-import type {AppDomain} from '@n8n-loop/protocol';
+import type {AppDomain} from '@n8n-werk/protocol';
 import type {z} from 'zod';
 
 import {type AppToolDef, appTool} from '../app/app-tool.ts';

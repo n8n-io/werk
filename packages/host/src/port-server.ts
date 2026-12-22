@@ -1,4 +1,4 @@
-import {RpcPeer, type RpcPort} from '@n8n-loop/protocol/host-api/port-rpc';
+import {RpcPeer, type RpcPort} from '@n8n-werk/protocol/host-api/port-rpc';
 
 import type {Dispatcher} from './dispatcher';
 import {subscribeBatched} from './event-batcher';

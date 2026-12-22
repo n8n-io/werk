@@ -34,7 +34,19 @@ const EmbeddedPostgres = (
  * `electron-vite --watch` restarts reuse a warm cluster). When set, `openLocalPostgres()` connects to it directly
  * with one schema per `dir` instead of spawning its own cluster.
  */
-export const LOCAL_PG_URL_ENV = 'N8N_LOOP_LOCAL_PG_URL';
+export const LOCAL_PG_URL_ENV = 'N8N_WERK_LOCAL_PG_URL';
+const LEGACY_LOCAL_PG_URL_ENV = 'N8N_LOOP_LOCAL_PG_URL';
+
+/** Shared local Postgres URL from either `N8N_WERK_LOCAL_PG_URL` or legacy `N8N_LOOP_LOCAL_PG_URL`. */
+export function localPgUrl(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  return (
+    env[LOCAL_PG_URL_ENV]?.trim() ||
+    env[LEGACY_LOCAL_PG_URL_ENV]?.trim() ||
+    undefined
+  );
+}
 
 const PG_USER = 'postgres';
 const PG_PASSWORD = 'loop-local-pg';
@@ -250,8 +262,29 @@ export async function startEmbeddedPostgres(options: {
     persistent,
     // Remakes the binaries' symlinks when their postinstall didn't run (npm skips install scripts it wasn't allowed).
     autoRehydrateSymlinks: true,
-    // Keep Postgres strictly on loopback and avoid noisy stdout during normal operation.
-    postgresFlags: ['-c', 'listen_addresses=127.0.0.1'],
+    // Always initialize clusters with UTF8 so Finder-launched apps (LC_CTYPE=C) never default to SQL_ASCII,
+    // where json ->> rejects any \u escape above \u007f.
+    initdbFlags: ['-E', 'UTF8', '--no-locale'],
+    // Keep Postgres strictly on loopback and tune planner defaults for local SSD/NVMe.
+    // Only allocate larger buffer pools for persistent non-test clusters so parallel test clusters stay lightweight.
+    postgresFlags: [
+      '-c',
+      'listen_addresses=127.0.0.1',
+      '-c',
+      'random_page_cost=1.1',
+      ...(persistent && !process.env.NODE_TEST_CONTEXT
+        ? [
+            '-c',
+            'shared_buffers=256MB',
+            '-c',
+            'effective_cache_size=2GB',
+            '-c',
+            'work_mem=16MB',
+            '-c',
+            'maintenance_work_mem=128MB',
+          ]
+        : []),
+    ],
     onLog: options.onLog ?? (() => {}),
     onError: err => {
       const text = err instanceof Error ? err.message : String(err ?? '');
@@ -363,7 +396,7 @@ export function assertSupportedCluster(pgDir: string): void {
   if (!version || version === EMBEDDED_PG_MAJOR) return;
 
   throw new Error(
-    `Your data at ${pgDir} is from an older n8n Loop (database version ${version}) that this version can't open. Install any n8n Loop from 0.1.56 to 0.1.78, open it once to upgrade your data, then update again.`,
+    `Your data at ${pgDir} is from an older n8n Werk (database version ${version}) that this version can't open. Install any n8n Werk from 0.1.56 to 0.1.78, open it once to upgrade your data, then update again.`,
   );
 }
 
@@ -378,19 +411,20 @@ export function assertSupportedCluster(pgDir: string): void {
  *   folder (removed on `close()`) when `dir` is omitted (e.g. unit tests).
  */
 export async function openLocalPostgres(dir?: string): Promise<Sql> {
-  const sharedUrl = process.env[LOCAL_PG_URL_ENV]?.trim();
+  const sharedUrl = localPgUrl();
+
   const hasOwnCluster = Boolean(dir && existsSync(join(dir, 'PG_VERSION')));
 
   if (sharedUrl && !hasOwnCluster) {
     const schema = dir
       ? localPgSchema(dir)
-      : `loop_ephemeral_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      : `werk_ephemeral_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
     return new ServerSql(sharedUrl, schema, undefined, {createSchema: true});
   }
 
   const persistent = Boolean(dir);
-  const databaseDir = dir ?? mkdtempSync(join(tmpdir(), 'n8n-loop-pg-'));
+  const databaseDir = dir ?? mkdtempSync(join(tmpdir(), 'n8n-werk-pg-'));
 
   if (persistent) assertSupportedCluster(databaseDir);
 

@@ -10,10 +10,10 @@ import {
   type NetworkAccess,
   type PermissionRule,
   type SubagentAccess,
-} from '@n8n-loop/protocol';
-import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
-import type {KeepAwakeMode} from '@n8n-loop/protocol/host-api/ipc';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol';
+import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
+import type {KeepAwakeMode} from '@n8n-werk/protocol/host-api/ipc';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {
   CornerDownRightIcon,
   GitBranchIcon,
@@ -278,7 +278,7 @@ export function AgentTab({
             title="Approval policy"
             description={
               current?.detail ??
-              'Decide how much n8n Loop can do without asking.'
+              'Decide how much n8n Werk can do without asking.'
             }
           >
             <SettingsSelect
@@ -300,7 +300,11 @@ export function AgentTab({
           </SettingsRow>
           <SettingsRow
             title="Sandbox commands"
-            description="Limit local shell commands to the workspace and temp folders with the OS sandbox. Full access threads always run unsandboxed."
+            description={
+              host.platform === 'linux' && localApi()
+                ? 'Requires Bubblewrap and user namespaces. Commands use workspace and approved folders, with private home and temp folders. Full access bypasses isolation.'
+                : 'Limit local shell commands to the workspace and temp folders with the OS sandbox. Full access threads always run unsandboxed.'
+            }
           >
             <Switch
               checked={settings.sandbox}
@@ -382,7 +386,7 @@ export function AgentTab({
           </SettingsRow>
           <SettingsRow
             title="Create worktrees without asking"
-            description="The agent moves its thread into a new or existing worktree without a card. It still asks when there are uncommitted changes."
+            description="The agent moves its thread into a new or existing worktree without a card. Uncommitted changes stay in the original folder. Threads with Full access never ask."
           >
             <Switch
               checked={settings.autoWorktrees}
@@ -392,7 +396,7 @@ export function AgentTab({
           </SettingsRow>
           <SettingsRow
             title="Start threads without asking"
-            description="The agent starts new threads without a card, in the workspace and worktree it picked. A thread in a new worktree also needs worktrees to be allowed."
+            description="The agent starts new threads without a card, in the workspace and worktree it picked. A thread in a new worktree also needs worktrees to be allowed. Threads with Full access never ask."
           >
             <Switch
               checked={settings.autoThreads}
@@ -433,6 +437,24 @@ export function AgentTab({
                 void onSave({archiveRetentionDays: Number(value)})
               }
               options={archiveOptions(settings.archiveRetentionDays)}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Git"
+        hint="How commits created from n8n Werk are attributed."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title="Commit attribution"
+            description="End git commit messages with Co-Authored-By and Assisted-By trailers for the model and subagents that wrote them."
+          >
+            <Switch
+              checked={settings.commitAttribution}
+              aria-label="Commit attribution"
+              onCheckedChange={on => void onSave({commitAttribution: on})}
             />
           </SettingsRow>
         </SettingsCard>
@@ -507,21 +529,44 @@ export function AgentTab({
             />
           </SettingsRow>
           {keepAwake && (
-            <SettingsRow
-              title="Keep this computer awake"
-              description="Stops it going to sleep on its own, so agents keep working while you're away. The screen still turns off and locks."
-            >
-              <SettingsSelect
+            <>
+              <SettingsRow
                 title="Keep this computer awake"
-                label={
-                  KEEP_AWAKE_MODES.find(m => m.value === keepAwake.mode)?.label
+                description="Stops it going to sleep on its own, so agents keep working while you're away."
+              >
+                <SettingsSelect
+                  title="Keep this computer awake"
+                  label={
+                    KEEP_AWAKE_MODES.find(m => m.value === keepAwake.mode)
+                      ?.label
+                  }
+                  value={keepAwake.mode}
+                  aria-label="Keep this computer awake"
+                  onValueChange={value => setKeepAwake(value as KeepAwakeMode)}
+                  options={KEEP_AWAKE_MODES.map(m => ({
+                    value: m.value,
+                    label: m.label,
+                    description: m.description,
+                    icon: <m.icon size={12} />,
+                  }))}
+                />
+              </SettingsRow>
+              <SettingsRow
+                title="Keep screen on"
+                description={
+                  keepAwake.mode !== 'off' && keepAwake.keepDisplay
+                    ? 'Also prevents the display from turning off and locking while awake.'
+                    : 'Off by default so the screen still turns off and locks when unattended.'
                 }
-                value={keepAwake.mode}
-                aria-label="Keep this computer awake"
-                onValueChange={value => setKeepAwake(value as KeepAwakeMode)}
-                options={KEEP_AWAKE_MODES}
-              />
-            </SettingsRow>
+              >
+                <Switch
+                  checked={keepAwake.keepDisplay}
+                  disabled={keepAwake.mode === 'off'}
+                  onCheckedChange={keepDisplay => setKeepAwake({keepDisplay})}
+                  aria-label="Keep screen on"
+                />
+              </SettingsRow>
+            </>
           )}
         </SettingsCard>
       </SettingsSection>

@@ -1,14 +1,14 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 
-import {generatePullRequest} from '@n8n-loop/core';
+import {generatePullRequest} from '@n8n-werk/core';
 import type {
   ChecksUnavailable,
   ChecksView,
   PrStack,
-} from '@n8n-loop/protocol/host-api/checks';
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import type {Placement} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/checks';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
+import type {Placement} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {type Handlers, ProjectNotFoundError} from '../dispatcher';
@@ -17,6 +17,7 @@ import {sandboxMounts} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
 import {
+  appendPrFooter,
   classifyGhError,
   deleteCommentArgs,
   editCommentArgs,
@@ -320,7 +321,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
           '--title',
           input.title,
           '--body',
-          input.body,
+          appendPrFooter(input.body),
           ...(input.base ? ['--base', input.base] : []),
         ],
         r.dir,

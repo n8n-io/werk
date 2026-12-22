@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {editFile} from '../../src/control/capabilities/tools/edit-file.ts';
 import {listFiles} from '../../src/control/capabilities/tools/list-files.ts';
@@ -25,7 +25,7 @@ function ctx(sandbox: LocalSandbox, callId = 'test-call') {
 }
 
 test('search supports literal (-F), files_only (-l), context (-C), max_results, and --max-columns-preview', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-search-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-search-'));
   writeFileSync(
     path.join(dir, 'a.ts'),
     [
@@ -110,8 +110,29 @@ test('search supports literal (-F), files_only (-l), context (-C), max_results, 
   assert.ok(longLine.output.includes('omitted'));
 });
 
+test('search clamps integer context, excludes context lines from match count, and honors an exact match limit', async t => {
+  const input = {pattern: 'hit', context: 30};
+  assert.ok(search.spec.parse(input).ok);
+  for (const context of [-1, 1.5, 25.5])
+    assert.ok(!search.spec.parse({...input, context}).ok);
+
+  const root = mkdtempSync(path.join(tmpdir(), 'loop-search-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  writeFileSync(
+    path.join(root, 'sample'),
+    'hit\n'.repeat(31) + 'after:42: detail\n'.repeat(21),
+  );
+
+  const context = ctx(new LocalSandbox({root, isolation: 'none'}));
+  const result = await search.run({...input, max_results: 31}, context);
+  assert.match(result.output, /^\[Clamped context from 30 to 20\.\]\n/);
+  assert.match(result.output, /sample:31:hit/);
+  assert.match(result.output, /sample-51-after:42: detail$/);
+  assert.doesNotMatch(result.output, /Truncated/);
+});
+
 test('edit_file and multi_edit report 1-based line numbers on multi-match and nearest-line hints on mismatch', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-edit-diag-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-edit-diag-'));
   const filePath = path.join(dir, 'sample.ts');
   writeFileSync(
     filePath,
@@ -190,7 +211,7 @@ test('edit_file and multi_edit report 1-based line numbers on multi-match and ne
 });
 
 test('list_files supports offset/limit pagination, continuation hints, and sorted walk fallback', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-list-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-list-'));
   mkdirSync(path.join(dir, 'sub'));
 
   for (let i = 1; i <= 12; i++) {

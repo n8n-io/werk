@@ -2,17 +2,18 @@ import {randomUUID} from 'node:crypto';
 import {basename} from 'node:path';
 
 import {
+  appendCommitTrailers,
   generateThreadTitle,
   minimalReasoning,
   resolveModel,
   streamBtwAnswer,
-} from '@n8n-loop/core';
-import type {Attachment} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {Attachment} from '@n8n-werk/protocol';
 import type {
   AttachmentInput,
   Checkout,
-} from '@n8n-loop/protocol/host-api/inputs';
-import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/inputs';
+import type {ThreadContext} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
@@ -23,6 +24,7 @@ import type {OtherThread} from '../git/thread-commit';
 import {CloudThreadGit} from '../git/thread-git/cloud';
 import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
+import {requireProjects} from '../issues/projects-flag';
 import type {ThreadMeta} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
 import {destroyThread} from '../threads/archive-purge';
@@ -45,6 +47,11 @@ import {
 import {chooseModel, threadOwnSettings} from '../threads/thread-defaults';
 import {createTopicTracker} from '../threads/thread-topics';
 import {
+  EARLIER_EVENT_PAGE,
+  earlierEventsPage,
+  searchThreadsView,
+} from '../views/workspace';
+import {
   worktreeService,
   type WorktreeService,
 } from '../worktrees/worktree-service';
@@ -52,6 +59,7 @@ import {
 type ThreadHandlers = Pick<
   Handlers,
   | 'newThread'
+  | 'createReviewThread'
   | 'openThread'
   | 'openOverview'
   | 'openBoard'
@@ -64,6 +72,8 @@ type ThreadHandlers = Pick<
   | 'archiveThreads'
   | 'getSession'
   | 'threadEventsSince'
+  | 'getEarlierThreadEvents'
+  | 'searchThreads'
   | 'send'
   | 'sendMessage'
   | 'queueMessage'
@@ -105,6 +115,7 @@ type ThreadHandlers = Pick<
   | 'unwatchCheckout'
   | 'commitStaged'
   | 'getBranchPr'
+  | 'postPrReview'
 >;
 
 export function threadHandlers(
@@ -115,6 +126,13 @@ export function threadHandlers(
   /** In-flight `/btw` side questions, at most one per thread. */
   const btwRuns = new Map<string, AbortController>();
   const topicTracker = createTopicTracker(ctx);
+
+  /** Defer topic backfill so opening/reconnecting a thread never races a full-history load against eventTail. */
+  const scheduleTopicBackfill = (id: string) => {
+    setTimeout(() => {
+      if (store.activeThreadId === id) void topicTracker.ensureBackfilled(id);
+    }, 2000).unref();
+  };
 
   /**
    * Takes ownership of a thread before starting or queueing a turn:
@@ -146,9 +164,10 @@ export function threadHandlers(
       changed = true;
     }
 
+    requireOrchestratorProject(thread);
     if (store.claimThreadOwnership(threadId)) changed = true;
 
-    if (ctx.env.cloudOnly) {
+    if (ctx.env.cloudOnly && !thread.orchestratorGroupId) {
       const worktree = thread.worktreeId
         ? store.projectRepo.worktree(thread.projectId, thread.worktreeId)
         : undefined;
@@ -224,6 +243,10 @@ export function threadHandlers(
           throw new Error('Thread not found.');
         if (parent.archivedAt)
           throw new Error('Restore the thread to start a sub-thread of it.');
+        if (parent.orchestratorGroupId)
+          throw new Error(
+            'Ask the project orchestrator to start a thread in a worktree.',
+          );
         if (parent.startedBy) throw new Error('Sub-threads go one level deep.');
         if (ctx.cloudHidden(parent)) throw new CloudOffError();
         if (ctx.bots.ofProject(projectId))
@@ -273,12 +296,51 @@ export function threadHandlers(
       ctx.activate(projectId, null, effectiveWorktreeId, where);
     },
 
+    createReviewThread(projectId, worktreeId, title) {
+      const project = store.project(projectId);
+      if (!project) throw new Error('Project not found.');
+      if (ctx.bots.ofProject(projectId))
+        throw new Error('A bot has just the one conversation.');
+      const rawWorktree = worktreeId
+        ? project.worktrees?.find(w => w.id === worktreeId)
+        : undefined;
+
+      if (worktreeId && !rawWorktree) throw new Error('Worktree not found.');
+      const worktree =
+        ctx.env.cloudOnly && rawWorktree && rawWorktree.placement !== 'cloud'
+          ? undefined
+          : rawWorktree;
+
+      const where = worktree
+        ? (worktree.placement ?? 'local')
+        : ctx.env.cloudOnly
+          ? 'cloud'
+          : 'local';
+
+      if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
+      const modelId = settings.modelFor(null)?.id;
+      const thread = store.createThread(
+        projectId,
+        title?.trim() || 'Code review',
+        modelId,
+        worktree?.id,
+        where,
+        threadOwnSettings(settings, modelId),
+      );
+
+      ctx.broadcastWorkspace();
+      ctx.activate(projectId, thread.id);
+
+      return thread.id;
+    },
+
     openThread(id) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
+      requireOrchestratorProject(meta);
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
-      void topicTracker.ensureBackfilled(id);
+      scheduleTopicBackfill(id);
     },
 
     openOverview(projectId) {
@@ -336,10 +398,15 @@ export function threadHandlers(
       if (ctx.bots.ofProject(meta.projectId))
         throw new Error('A bot has just the one conversation.');
       const source = await ctx.threads.data(id);
-      const fork = await store.forkThread(id, turns, forkId =>
+      const {
+        thread: fork,
+        data,
+        persist,
+      } = store.prepareFork(id, turns, forkId =>
         forkThreadData(source, turns, forkId),
       );
 
+      ctx.threads.seedFork(fork.id, data, persist);
       ctx.activate(fork.projectId, fork.id);
     },
 
@@ -394,8 +461,10 @@ export function threadHandlers(
       for (const id of targets) {
         const meta = store.thread(id);
         if (!meta) continue;
-        // A bot's conversation stays: it's the bot's one thread. One archived before is let back.
-        if (archived && ctx.bots.ofThread(id)) continue;
+        // A bot's conversation and a project's orchestrator stay; ones archived before are let back.
+        if (archived && (ctx.bots.ofThread(id) || meta.orchestratorGroupId))
+          continue;
+        if (!archived) requireOrchestratorProject(meta);
 
         if (archived) {
           if (ctx.threads.status(id) !== 'idle') {
@@ -438,17 +507,36 @@ export function threadHandlers(
       await ctx.syncFromDisk();
 
       if (store.activeThreadId) {
-        void topicTracker.ensureBackfilled(store.activeThreadId);
+        scheduleTopicBackfill(store.activeThreadId);
       }
 
       return ctx.sessionInfo();
     },
 
     threadEventsSince(threadId, seq) {
-      if (!store.threads.some(t => t.id === threadId))
-        throw new Error('No such thread.');
+      if (!store.thread(threadId)) throw new Error('No such thread.');
 
       return ctx.threads.eventsSince(threadId, seq);
+    },
+
+    async getEarlierThreadEvents(threadId, beforeSeq, limit) {
+      if (!store.thread(threadId)) throw new Error('No such thread.');
+      const paged = ctx.threads.eventsBefore
+        ? await ctx.threads.eventsBefore(
+            threadId,
+            beforeSeq,
+            limit ?? EARLIER_EVENT_PAGE,
+          )
+        : null;
+
+      if (paged) return paged;
+      const allEvents = await ctx.threads.events(threadId);
+
+      return earlierEventsPage(allEvents, beforeSeq, limit);
+    },
+
+    searchThreads(query, opts) {
+      return searchThreadsView(ctx, query, opts);
     },
 
     async send(msg) {
@@ -524,6 +612,8 @@ export function threadHandlers(
               store.thread(draftParentId) && {startedBy: draftParentId}),
           },
         ).id;
+
+        ctx.threads.seedEmpty(threadId);
       }
 
       if (ctx.threads.running(threadId))
@@ -566,6 +656,10 @@ export function threadHandlers(
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
 
+      if (!intent && ctx.bots?.ofThread(threadId)) {
+        ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
+      }
+
       if (created && text.trim()) void retitle(threadId, text);
       else if (!created && text.trim())
         void topicTracker.onMessageSent(threadId, text, intent);
@@ -573,10 +667,16 @@ export function threadHandlers(
       return true;
     },
 
-    async queueMessage({text, attachments, intent, mode: requestedMode}) {
-      const threadId = store.activeThreadId;
+    async queueMessage({
+      text,
+      attachments,
+      intent,
+      mode: requestedMode,
+      threadId: targetThreadId,
+    }) {
+      const threadId = targetThreadId ?? store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
-      if (!threadId)
+      if (!threadId || !store.thread(threadId))
         throw new Error('There is no thread to queue the message in.');
       ctx.promptSuggestions.clear(threadId);
       const saved = saveAttachments(
@@ -744,6 +844,10 @@ export function threadHandlers(
       await claim(threadId);
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
+
+      if (!intent && ctx.bots?.ofThread(threadId)) {
+        ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
+      }
 
       return true;
     },
@@ -966,13 +1070,33 @@ export function threadHandlers(
     },
 
     async getBranchPr(threadId) {
-      return shareGitRead(`branchPr:${threadId}`, () =>
+      const pr = await shareGitRead(`branchPr:${threadId}`, () =>
         threadGit(threadId).branchPr(),
       );
+
+      if (pr) void ctx.linearTriggers.threadPr(threadId, pr);
+
+      return pr;
+    },
+
+    async postPrReview(threadId, input) {
+      return threadGit(threadId).postPrReview(input);
     },
 
     async commitStaged(at, message) {
-      return threadGit(at).commitStaged(message);
+      if (typeof at !== 'string') return threadGit(at).commitStaged(message);
+      const tracker = ctx.commitAttributionFor(at);
+      const trailers = tracker.trailers();
+      const finalMessage = trailers
+        ? appendCommitTrailers(
+            message,
+            trailers.selfLabel,
+            trailers.assistedLabels,
+          )
+        : message;
+
+      await threadGit(at).commitStaged(finalMessage);
+      tracker.clear();
     },
 
     async getFileDiff(at, path, stage, base) {
@@ -983,8 +1107,8 @@ export function threadHandlers(
       return threadGit(at).diff(path, stage, base);
     },
 
-    async getFileDiffs(threadId, paths) {
-      return threadGit(threadId).diffs(paths);
+    async getFileDiffs(threadId, paths, scope) {
+      return threadGit(threadId).diffs(paths, scope);
     },
 
     async attachmentPreview(threadId, id) {
@@ -1088,11 +1212,24 @@ export function threadHandlers(
     return prepared.map(a => writeAttachment(dir, a));
   }
 
+  function requireOrchestratorProject(meta: ThreadMeta) {
+    if (!meta.orchestratorGroupId) return;
+    requireProjects(ctx);
+    if (
+      !store
+        .project(meta.projectId)
+        ?.groups?.some(g => g.id === meta.orchestratorGroupId)
+    )
+      throw new Error('The orchestrator’s project no longer exists.');
+  }
+
   /** The threads working in the checkout, archived ones aside; with a thread, the others there. */
   async function otherThreads(at: Checkout): Promise<OtherThread[]> {
     const here = typeof at === 'string' ? store.thread(at) : at;
     if (!here) throw new Error('Thread not found.');
+    if ('orchestratorGroupId' in here && here.orchestratorGroupId) return [];
     const sameCheckout = (t: ThreadMeta) =>
+      !t.orchestratorGroupId &&
       t.id !== at &&
       !t.archivedAt &&
       t.projectId === here.projectId &&
@@ -1135,6 +1272,8 @@ export function threadHandlers(
     const meta = store.thread(threadId);
     if (!meta || !store.project(meta.projectId))
       throw new Error('Thread not found.');
+    if (meta.orchestratorGroupId)
+      throw new Error('A project orchestrator has no checkout.');
     if (ctx.isCloudThread(threadId))
       return new CloudThreadGit(
         ctx.cloud.sandbox(meta.projectId, threadId),

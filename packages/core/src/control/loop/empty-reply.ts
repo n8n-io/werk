@@ -15,6 +15,57 @@ import {BLOCKED_REPLY_MESSAGE, isSafetyFinishReason} from './safety.ts';
 
 export type EmptyReplyKind = 'malformed' | 'error' | 'safety' | 'empty';
 
+const LENGTH_FINISH_REASONS = new Set(['length', 'max_tokens']);
+
+export interface IncompleteReplyFailure {
+  kind: 'length' | 'error' | 'safety' | 'malformed';
+  message: string;
+}
+
+/**
+ * Whether a non-empty reply with no tool calls ended abnormally (cut off mid-reply) rather than stopping normally.
+ * Returns `undefined` for normal completions (`stop`, etc.).
+ */
+export function incompleteReplyFailure(
+  finishReason: string | undefined,
+): IncompleteReplyFailure | undefined {
+  if (!finishReason) return undefined;
+  const normalized = finishReason.trim().toLowerCase();
+
+  if (LENGTH_FINISH_REASONS.has(normalized)) {
+    return {
+      kind: 'length',
+      message:
+        'The reply was cut off because it reached the model output token limit.',
+    };
+  }
+
+  if (normalized === 'error') {
+    return {
+      kind: 'error',
+      message:
+        'The reply was cut off mid-stream due to a model provider error.',
+    };
+  }
+
+  if (isSafetyFinishReason(finishReason)) {
+    return {
+      kind: 'safety',
+      message: BLOCKED_REPLY_MESSAGE,
+    };
+  }
+
+  if (finishReason === 'MALFORMED_FUNCTION_CALL') {
+    return {
+      kind: 'malformed',
+      message:
+        'The reply stopped early because the model provider rejected a malformed tool call.',
+    };
+  }
+
+  return undefined;
+}
+
 export interface EmptyReplyDecision {
   retry: boolean;
   /** Milliseconds to wait before retrying, when the failure looks transient. */

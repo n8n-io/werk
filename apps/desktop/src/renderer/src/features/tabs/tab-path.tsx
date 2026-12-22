@@ -1,5 +1,5 @@
-import type {BoardStage} from '@n8n-loop/protocol/host-api/board';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {BoardStage} from '@n8n-werk/protocol/host-api/board';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -24,6 +24,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {menuMetaClass} from '@/components/ui/menu-styles';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {canExport, openExport} from '@/features/thread-bundle';
 import {ThreadSchedules} from '@/features/threads/thread-schedules';
@@ -31,6 +32,7 @@ import {archiveThreads} from '@/lib/archive';
 import {formatArchiveAge} from '@/lib/archive-time';
 import {host} from '@/lib/host';
 import {notify} from '@/lib/notify';
+import {shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 /** Matches the title bar's breadcrumb items, so the path reads as one line. */
@@ -233,7 +235,7 @@ function ThreadStep({
               onViewArchived ? (
                 <button
                   type="button"
-                  aria-label="Archived thread — view all threads"
+                  aria-label="Archived thread: view all threads"
                   onClick={onViewArchived}
                   className={cn(
                     badgeClass,
@@ -313,6 +315,9 @@ function ThreadStep({
                   <DropdownMenuItem onClick={onNewThread}>
                     <ComposeIcon size={13} />
                     New thread
+                    <span className={menuMetaClass}>
+                      {shortcutHint('new-thread')}
+                    </span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </>

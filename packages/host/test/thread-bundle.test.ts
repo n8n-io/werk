@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import {zipSync} from 'fflate';
 
 import {testEnv} from './host-env.ts';
@@ -23,7 +23,7 @@ const ev = (e: object) => ({sessionId: 'x', seq: seq++, ...e}) as CoreEvent;
 async function samsThread() {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const home = mkdtempSync(path.join(tmpdir(), 'rokura-sam-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'loop-sam-'));
   const repo = path.join(home, 'code', 'shop');
   mkdirSync(repo, {recursive: true});
   const store = await WorkspaceStore.open(null, path.join(home, 'data'));
@@ -97,7 +97,7 @@ async function exportIt(sam: Awaited<ReturnType<typeof samsThread>>) {
 /** My app, with one model enabled, and a project of my own. */
 async function myApp() {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
-  const home = mkdtempSync(path.join(tmpdir(), 'rokura-me-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'loop-me-'));
   const repo = path.join(home, 'work', 'shop');
   mkdirSync(repo, {recursive: true});
   const store = await WorkspaceStore.open(null, path.join(home, 'data'));
@@ -162,6 +162,7 @@ test('an import is a new thread of mine, on my folders, with their turns kept ou
   assert.equal(meta.modelId, 'mine');
   assert.equal(meta.inheritedTurns, 2);
   assert.equal(meta.imported?.turns, 2);
+  assert.equal(meta.imported?.source, undefined);
   assert.equal(meta.imported?.note, 'tests fail after the fix');
   assert.equal(meta.placement, 'local');
   assert.equal(meta.worktreeId, null);
@@ -187,6 +188,57 @@ test('an import is a new thread of mine, on my folders, with their turns kept ou
       ),
     ),
   );
+});
+
+test('a desktop link uses the bundle preview; only confirming imports a new local thread', async () => {
+  const {bundleHandlers} = await import('../src/handlers/bundle-handlers.ts');
+  const {bytes} = await exportIt(await samsThread());
+  const me = await myApp();
+  const activated: string[] = [];
+  let pending: Uint8Array | null = null;
+  const handlers = bundleHandlers({
+    store: me.store,
+    settings: me.settings,
+    env: {
+      homeDir: me.home,
+      desktop: {takeDevHubImport: async () => pending},
+    },
+    activate: (project: string, id: string) => {
+      assert.equal(project, me.project.id);
+      activated.push(id);
+    },
+  } as never);
+
+  assert.equal(await handlers.openThreadImport('devhub'), null);
+  pending = zipSync({'artifact.loopthread': bytes});
+  await assert.rejects(
+    async () => handlers.openThreadImport('devhub'),
+    /no manifest/,
+  );
+
+  pending = bytes;
+  const preview = await handlers.openThreadImport('devhub');
+  assert.equal(preview?.title, 'tests fail');
+  assert.deepEqual(preview.source, {kind: 'conveyor'});
+  await handlers.discardThreadImport(preview.token);
+  await assert.rejects(
+    async () => handlers.importThread(preview.token, me.project.id),
+    /expired/,
+  );
+
+  const again = await handlers.openThreadImport('devhub');
+  assert.ok(again);
+  assert.equal(me.store.threads.length, 0);
+  assert.deepEqual(activated, []);
+  await handlers.importThread(again.token, me.project.id);
+  assert.equal(me.store.threads.length, 1);
+  const thread = me.store.threads[0];
+  assert.ok(thread);
+  assert.deepEqual(activated, [thread.id]);
+  assert.equal(thread.title, 'tests fail');
+  assert.deepEqual(thread.imported?.source, {kind: 'conveyor'});
+  assert.equal(thread.worktreeId, null);
+  assert.equal(thread.inheritedTurns, 2);
 });
 
 test('a damaged, foreign or newer file is refused with a reason, and nothing is left behind', async () => {
@@ -458,4 +510,95 @@ test('re-exporting an import keeps where it came from first', async () => {
   assert.equal(manifest.importedFrom?.threadId, sam.thread.id);
   assert.equal(manifest.importedFrom?.importedFrom, undefined);
   void readFileSync;
+});
+
+test('restorePaths leaves identifiers like $projectName and $threadId untouched while restoring path placeholders', async () => {
+  const {restorePaths} = await import('../src/thread-bundle/scrub.ts');
+  const input =
+    'const $projectName = "app"; const $project_id = 1; const $threadId = 42; ' +
+    'paths: $project/src, $project2/api, $thread/img.png, ~/notes.md';
+
+  const restored = restorePaths(input, {
+    home: '/Users/bob',
+    projects: ['/Users/bob/work/shop', '/Users/bob/work/api'],
+    thread: '/Users/bob/data/attachments/t1',
+  });
+
+  assert.equal(
+    restored,
+    'const $projectName = "app"; const $project_id = 1; const $threadId = 42; ' +
+      'paths: /Users/bob/work/shop/src, /Users/bob/work/api/api, /Users/bob/data/attachments/t1/img.png, /Users/bob/notes.md',
+  );
+});
+
+test('export scrubs secrets from attachment and page filenames, disambiguates collisions, and round-trips on import', async () => {
+  const sam = await samsThread();
+  const {threadPagesRoot} = await import('../src/canvas/preview-files');
+  const keyA = 'AKIAIOSFODNN7EXAMPLE';
+  const keyB = 'AKIAI44QH8DHBEXAMPLE';
+  writeFileSync(
+    path.join(sam.store.attachmentsDir(sam.thread.id), `${keyA}.txt`),
+    'first\n',
+  );
+
+  writeFileSync(
+    path.join(sam.store.attachmentsDir(sam.thread.id), `${keyB}.txt`),
+    'second\n',
+  );
+
+  const pagesDir = threadPagesRoot(sam.repo, sam.thread.id);
+  mkdirSync(pagesDir, {recursive: true});
+  writeFileSync(path.join(pagesDir, `${keyA}.html`), '<p>page</p>');
+
+  const {bytes} = await exportIt(sam);
+  const {readThreadBundle, importThreadBundle} =
+    await import('../src/thread-bundle/import.ts');
+
+  const bundle = readThreadBundle(bytes);
+  const names = [...bundle.files.keys()];
+
+  assert.equal(
+    names.some(n => n.includes(keyA) || n.includes(keyB)),
+    false,
+  );
+
+  const {REDACTED_SECRET} =
+    await import('@n8n-werk/protocol/host-api/thread-bundle');
+
+  assert.ok(names.includes(`attachments/${REDACTED_SECRET}.txt`));
+  assert.ok(names.includes(`attachments/${REDACTED_SECRET}-2.txt`));
+  assert.ok(names.includes(`pages/${REDACTED_SECRET}.html`));
+
+  const me = await myApp();
+  const imported = await importThreadBundle(
+    {store: me.store, settings: me.settings, homeDir: me.home},
+    bundle,
+    me.project.id,
+  );
+
+  assert.ok(
+    existsSync(
+      path.join(me.store.attachmentsDir(imported.id), `${REDACTED_SECRET}.txt`),
+    ),
+  );
+
+  assert.ok(
+    existsSync(
+      path.join(
+        me.store.attachmentsDir(imported.id),
+        `${REDACTED_SECRET}-2.txt`,
+      ),
+    ),
+  );
+
+  assert.equal(
+    readFileSync(
+      path.join(
+        threadPagesRoot(me.repo, imported.id),
+        `${REDACTED_SECRET}.html`,
+      ),
+      'utf8',
+    ),
+    '<p>page</p>',
+  );
 });

@@ -9,6 +9,7 @@ import {hostname} from 'node:os';
 import {promisify} from 'node:util';
 import {gzip} from 'node:zlib';
 
+import {oauthCallbackPage} from '@n8n-werk/host';
 import {shell} from 'electron';
 
 export const gzipAsync = promisify(gzip);
@@ -142,13 +143,16 @@ export function runLoopbackAuth(
       const code = url.searchParams.get('code');
       const err = url.searchParams.get('error');
 
-      res.writeHead(200, {'content-type': 'text/html; charset=utf-8'});
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+
       res.end(
-        `<!doctype html><meta charset="utf-8"><title>n8n Loop</title>
-          <body style="font:15px/1.5 -apple-system,system-ui,sans-serif;padding:48px;color:#111;background:#fafafa">
-            <h2>${code ? 'Signed in to n8n Loop' : 'Sign-in cancelled'}</h2>
-            <p>${code ? 'You can close this tab and return to n8n Loop.' : (err ?? 'No code received.')}</p>
-          </body>`,
+        oauthCallbackPage({
+          ok: Boolean(code),
+          error: err ?? undefined,
+        }),
       );
 
       if (code) finish(() => resolve(code));

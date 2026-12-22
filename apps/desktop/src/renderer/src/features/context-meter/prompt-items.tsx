@@ -1,353 +1,294 @@
-import type {
-  ContextMessage,
-  ThreadContext,
-} from '@n8n-loop/protocol/host-api/types';
-import {useMemo, useState} from 'react';
+import {CheckIcon, ChevronRightIcon, CopyIcon} from 'lucide-react';
+import {type ReactElement, type ReactNode, useRef, useState} from 'react';
 
-import {CodePre} from '@/components/code-block';
-import {ChevronRightIcon} from '@/components/icons';
+import {CodeBlock, CodePre} from '@/components/code-block';
+import {Markdown} from '@/components/markdown';
+import {ScriptResult, ScriptSummary} from '@/features/transcript/script-result';
 import {cn} from '@/lib/utils';
 
-import {
-  callsOf,
-  compact,
-  json,
-  percent,
-  replyText,
-  tokens,
-  typedText,
-} from './context-model';
-import {
-  SEGMENTS,
-  type SegmentKey,
-  type StepInfo,
-  type TurnInfo,
-} from './turn-model';
+import {friendlyToolLabel, type PromptItemData} from './prompt-item-model';
 
-const PAGE = 12;
-/** An opened item shows this much of its text; past it, the code box gets slow and nobody reads on. */
 const SHOWN_CHARS = 20_000;
+const CAP_LINES = 14;
 
-interface Item {
-  id: string;
-  label: string;
-  subject: string;
-  segment: SegmentKey;
-  tokens: number;
-  body: string;
+function lineCount(text: string): number {
+  if (!text) return 0;
+
+  return (text.match(/\n/g)?.length ?? 0) + (text.endsWith('\n') ? 0 : 1);
 }
 
-const firstLine = (s: string) => s.trim().split('\n')[0] ?? '';
+function tryParseJson(text: string): {ok: true; value: unknown} | {ok: false} {
+  const t = text.trim();
 
-/** A user message as text: what you typed, with the blocks Rokura put around it, in the order they were sent. */
-const userBody = (m: ContextMessage) =>
-  typeof m.content === 'string'
-    ? m.content
-    : m.content
-        .map(p => (p.type === 'text' ? String(p.text ?? '') : `[${p.type}]`))
-        .join('\n\n');
-
-/**
- * The message the model's view started with when observations stood in for the earlier ones: the observations, and
- * mid-turn the context and the request, sent as one user message ahead of `info.replaced`. Null without observations.
- */
-function leadOf(
-  info: TurnInfo,
-  context: ThreadContext,
-): {index: number; message: ContextMessage} | null {
-  if (!info.observations) return null;
-  const lead = context.leads?.find(l => l.from === info.replaced);
-  if (!lead) return null;
-  // Mid-turn, its wording changes once a later turn has started.
-  const finished = context.messages
-    .slice(info.replaced, info.end)
-    .some(m => m.role === 'user');
-
-  return {
-    index: Math.min(info.replaced, info.user),
-    message: finished ? lead.after : lead.during,
-  };
-}
-
-/** The messages in `[from, to)`, in order; `lead` stands in for the message at its index, as it was sent. */
-function messageItems(
-  context: ThreadContext,
-  from: number,
-  to: number,
-  user: number,
-  scale = 1,
-  lead: {index: number; message: ContextMessage} | null = null,
-): Item[] {
-  const items: Item[] = [];
-
-  for (let i = from; i < to; i++) {
-    const m = context.messages[i]!;
-    let body = typeof m.content === 'string' ? m.content : json(m.content);
-    let label = 'Result';
-    let subject = '';
-
-    if (m.role === 'user') {
-      label = 'You';
-      subject = firstLine(typedText(m));
-      if (lead?.index === i) {
-        body = userBody(lead.message);
-        subject = `${subject} · with observations`;
-      } else body = userBody(m);
-      // Sized as stored; what Rokura added for observations is counted under Observations.
-    } else if (m.role === 'assistant') {
-      const calls = callsOf(m);
-      label = calls.length ? 'Called' : 'Replied';
-      subject = calls.length ? calls.join(', ') : firstLine(replyText(m));
-    } else if (typeof m.content !== 'string') {
-      const part = m.content[0] as {toolName?: unknown} | undefined;
-      subject = typeof part?.toolName === 'string' ? part.toolName : '';
-    }
-
-    items.push({
-      id: `m:${i}`,
-      label,
-      subject,
-      segment: i >= user ? 'fresh' : 'history',
-      tokens: Math.round(tokens(body.length) * scale),
-      body,
-    });
+  if (
+    !(
+      (t.startsWith('{') && t.endsWith('}')) ||
+      (t.startsWith('[') && t.endsWith(']'))
+    )
+  ) {
+    return {ok: false};
   }
 
-  return items;
+  try {
+    return {ok: true, value: JSON.parse(t)};
+  } catch {
+    return {ok: false};
+  }
 }
 
-/** Every piece of the turn's prompt, in the order the model was sent them. */
-function itemsOf(info: TurnInfo, context: ThreadContext): Item[] {
-  return [
-    {
-      id: 'system',
-      label: 'System',
-      subject: firstLine(context.system),
-      segment: 'system',
-      tokens: Math.round(tokens(context.system.length) * info.scale),
-      body: context.system,
-    },
-    ...context.tools.map(t => {
-      const body = json(t);
-
-      return {
-        id: `tool:${t.name}`,
-        label: 'Tool',
-        subject: t.name,
-        segment: 'tools' as const,
-        tokens: Math.round(tokens(body.length) * info.scale),
-        body,
-      };
-    }),
-    ...(info.observations
-      ? [
-          {
-            id: 'observations',
-            label: 'Memory',
-            subject: firstLine(info.observations),
-            segment: 'memory' as const,
-            tokens: info.sizes.memory,
-            body: info.observations,
-          },
-        ]
-      : []),
-    // Messages the observations stand in for weren't sent, so they start after those.
-    // Mid-turn, the turn's request still leads, ahead of the steps the observations didn't cover.
-    ...(info.replaced > info.user
-      ? messageItems(
-          context,
-          info.user,
-          info.user + 1,
-          info.user,
-          info.scale,
-          leadOf(info, context),
-        )
-      : []),
-    ...messageItems(
-      context,
-      info.replaced,
-      info.end,
-      info.user,
-      info.scale,
-      leadOf(info, context),
-    ),
-  ];
-}
-
-const colorOf = (k: SegmentKey) => SEGMENTS.find(s => s.key === k)!.color;
-
-/** The pieces of the prompt in order, `focus`'s only when set, a page at a time like the thread loads. */
-export function PromptItems({
-  info,
-  context,
-  focus,
-  step,
+function Capped({
+  lines,
+  bgClass = 'bg-code-bg',
+  fadeClass = 'to-code-bg',
+  children,
 }: {
-  info: TurnInfo;
-  context: ThreadContext;
-  focus: SegmentKey | null;
-  /** When set, only what this call produced: its tool calls and their results. */
-  step?: StepInfo;
-}) {
-  const items = useMemo(
-    () =>
-      step
-        ? messageItems(context, step.from, step.to, info.user, step.scale)
-        : itemsOf(info, context),
-    [info, context, step],
-  );
-
-  if (step) return <Paged items={items} total={info.total} />;
-
-  // The whole prompt, grouped by part so a hundred tool definitions and old messages don't read as one long list.
-  const groups = SEGMENTS.map(s => ({
-    ...s,
-    items: items.filter(i => i.segment === s.key),
-  })).filter(
-    // Earlier messages keep their row when there are none, so it's clear they weren't sent.
-    g =>
-      (g.items.length > 0 || g.key === 'history') &&
-      (!focus || g.key === focus),
-  );
+  lines: number;
+  bgClass?: string;
+  fadeClass?: string;
+  children: ReactNode;
+}): ReactElement {
+  const [all, setAll] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const overflows = lines > CAP_LINES;
+  const capped = overflows && !all;
+  const scrollable = overflows && all;
 
   return (
-    <div className="flex flex-col">
-      {groups.map(g => (
-        <Group
-          key={g.key}
-          group={g}
-          total={info.total}
-          open={g.key === 'fresh' || g.key === focus}
-        />
-      ))}
-    </div>
-  );
-}
-
-function Group({
-  group,
-  total,
-  open,
-}: {
-  group: {key: SegmentKey; label: string; color: string; items: Item[]};
-  total: number;
-  open: boolean;
-}) {
-  const size = group.items.reduce((a, i) => a + i.tokens, 0);
-  const count = group.items.length;
-  const noun =
-    group.key === 'tools'
-      ? 'definitions'
-      : group.key === 'system' || group.key === 'memory'
-        ? ''
-        : 'messages';
-
-  if (count === 0)
-    return (
-      <div className="flex items-center gap-2 py-1.5 pr-2.5 pl-1.5 type-small">
-        <span className={cn('size-1.5 shrink-0 rounded-full', group.color)} />
-        <span className="font-medium text-ink">{group.label}</span>
-        <span className="text-muted-soft">none</span>
-        <span className="ml-auto w-9 shrink-0 text-right font-mono text-[11.5px] text-muted-soft tabular-nums">
-          0%
-        </span>
-        <span className="w-12 shrink-0 text-right font-mono text-[11.5px] text-muted-ink tabular-nums">
-          0
-        </span>
-        <span className="w-3 shrink-0" />
-      </div>
-    );
-
-  return (
-    <details className="group/part type-small" open={open}>
-      <summary className="group/head flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover [&::-webkit-details-marker]:hidden">
-        <span className={cn('size-1.5 shrink-0 rounded-full', group.color)} />
-        <span className="font-medium text-ink">{group.label}</span>
-        {noun && (
-          <span className="text-muted-soft tabular-nums">
-            {count} {noun}
-          </span>
+    <div className={bgClass}>
+      <div
+        ref={bodyRef}
+        className={cn(
+          'relative',
+          capped && 'max-h-[256px] overflow-hidden',
+          scrollable && 'max-h-[400px] overflow-y-auto',
         )}
-        <span className="ml-auto w-9 shrink-0 text-right font-mono text-[11.5px] text-muted-soft tabular-nums">
-          {percent(size, total)}
-        </span>
-        <span className="w-12 shrink-0 text-right font-mono text-[11.5px] text-muted-ink tabular-nums">
-          {compact(size)}
-        </span>
-        <ChevronRightIcon
-          size={12}
-          className="shrink-0 transition-[rotate] duration-(--duration-fast) ease-(--ease-out) group-open/part:rotate-90"
-        />
-      </summary>
-      <div className="ml-3 border-hairline border-l pl-1.5">
-        <Paged items={group.items} total={total} />
+      >
+        {children}
+        {capped && (
+          <div
+            className={cn(
+              'pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-linear-to-b from-transparent',
+              fadeClass,
+            )}
+          />
+        )}
       </div>
-    </details>
-  );
-}
-
-/** Items a page at a time, like the thread loads. */
-function Paged({items, total}: {items: Item[]; total: number}) {
-  const [n, setN] = useState(PAGE);
-
-  return (
-    <div className="flex flex-col">
-      {items.slice(0, n).map(it => (
-        <ItemRow key={it.id} item={it} total={total} />
-      ))}
-      {items.length > n && (
+      {overflows && (
         <button
           type="button"
-          onClick={() => setN(n + PAGE)}
-          className="flex w-fit cursor-pointer items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink"
+          onClick={() => {
+            setAll(prev => {
+              if (prev && bodyRef.current) bodyRef.current.scrollTop = 0;
+
+              return !prev;
+            });
+          }}
+          className={cn(
+            'w-full cursor-pointer px-3.5 py-1.5 text-left text-[11.5px] text-muted-soft transition-colors hover:text-ink',
+            scrollable && 'border-t border-hairline/70',
+          )}
         >
-          <ChevronRightIcon size={12} className="rotate-90" />
-          {items.length - n} more
+          {scrollable ? 'Show less' : `Show all ${lines} lines`}
         </button>
       )}
     </div>
   );
 }
 
-/** One piece of the prompt, laid out like a tool call in the thread. */
-function ItemRow({item, total}: {item: Item; total: number}) {
-  // Mounted on first open: closed <details> content still renders, and the bodies can be long.
-  const [opened, setOpened] = useState(false);
+const BLOCK_RE = /<(context|system_reminder)>\n([\s\S]*?)<\/\1>/g;
+
+function UserMessageBody({text}: {text: string}): ReactElement {
+  const blocks: {tag: string; content: string}[] = [];
+  const typed = text
+    .replace(BLOCK_RE, (_, tag: string, content: string) => {
+      blocks.push({tag, content: content.trim()});
+
+      return '';
+    })
+    .trim();
+
+  const [openBlock, setOpenBlock] = useState<Record<number, boolean>>({});
 
   return (
-    <details
-      className="group/tool type-small"
-      onToggle={e => e.currentTarget.open && setOpened(true)}
-    >
-      <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover [&::-webkit-details-marker]:hidden">
-        <span
-          className={cn(
-            'size-1.5 shrink-0 rounded-full opacity-75',
-            colorOf(item.segment),
-          )}
-        />
-        <span className="min-w-14 shrink-0 text-[12px] whitespace-nowrap text-muted-soft">
-          {item.label}
-        </span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px] font-medium text-ink">
-          {item.subject}
-        </span>
-        <span className="w-9 shrink-0 text-right font-mono text-[11.5px] text-muted-soft tabular-nums">
-          {percent(item.tokens, total)}
-        </span>
-        <span className="w-12 shrink-0 text-right font-mono text-[11.5px] text-muted-ink tabular-nums">
-          {compact(item.tokens)}
-        </span>
-        <ChevronRightIcon
-          size={12}
-          className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
-        />
-      </summary>
-      {opened && (
-        <CodePre className="mt-1.5 mr-0 mb-2 ml-1.5">
-          {item.body.slice(0, SHOWN_CHARS)}
-        </CodePre>
+    <div className="divide-y divide-hairline-soft">
+      {blocks.map((b, i) => {
+        const open = Boolean(openBlock[i]);
+
+        return (
+          <div key={i}>
+            <button
+              type="button"
+              onClick={() => setOpenBlock(s => ({...s, [i]: !s[i]}))}
+              className="flex w-full cursor-pointer items-center gap-2 bg-surface-soft/40 px-3.5 py-2 text-left text-[11.5px] text-muted-ink transition-colors hover:bg-floor-hover"
+            >
+              <ChevronRightIcon
+                size={12}
+                className={cn(
+                  'shrink-0 text-muted-soft transition-transform',
+                  open && 'rotate-90',
+                )}
+              />
+              <span>
+                {b.tag === 'context' ? 'Workspace context' : 'System reminder'}
+              </span>
+              <span className="ml-auto font-mono text-[11px] text-muted-soft tabular-nums">
+                {lineCount(b.content)} lines
+              </span>
+            </button>
+            {open && (
+              <Capped lines={lineCount(b.content)}>
+                <CodePre className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3.5 py-2.5 text-[11.5px]">
+                  {b.content.slice(0, SHOWN_CHARS)}
+                </CodePre>
+              </Capped>
+            )}
+          </div>
+        );
+      })}
+      {typed && (
+        <div className="px-3.5 py-3 text-[13px] leading-relaxed text-ink">
+          <Markdown text={typed.slice(0, SHOWN_CHARS)} />
+        </div>
       )}
-    </details>
+    </div>
+  );
+}
+
+/** Inline summary shown on the right of a collapsed row (exact ScriptSummary from thread view). */
+export function PromptItemInlineMeta({
+  item,
+}: {
+  item: PromptItemData;
+}): ReactElement | null {
+  if (item.kind === 'tool-step' && item.toolItem?.tool === 'run_script') {
+    return <ScriptSummary item={item.toolItem} />;
+  }
+
+  return null;
+}
+
+/** Expanded body for a prompt item — uses the real ScriptResult for run_script steps. */
+export function PromptItemBody({item}: {item: PromptItemData}): ReactElement {
+  const [showRaw, setShowRaw] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  // For run_script tool steps, render the REAL ScriptResult component directly!
+  if (item.kind === 'tool-step' && item.toolItem?.tool === 'run_script') {
+    return (
+      <div>
+        {item.assistantText && (
+          <div className="px-2 pt-1.5 pb-0.5 text-[12.5px] leading-relaxed text-muted-ink">
+            <Markdown text={item.assistantText} />
+          </div>
+        )}
+        <ScriptResult item={item.toolItem} label={friendlyToolLabel} />
+      </div>
+    );
+  }
+
+  const rawIsJson = tryParseJson(item.raw).ok;
+  const outputText =
+    item.kind === 'tool-step' && item.toolItem
+      ? item.toolItem.output || JSON.stringify(item.toolItem.input, null, 2)
+      : item.raw;
+
+  const outputJson = tryParseJson(outputText);
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(item.raw);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1400);
+  };
+
+  return (
+    <div className="mt-1.5 mb-1 overflow-hidden rounded-(--radius-card) border border-hairline bg-surface text-[12px] text-ink">
+      {showRaw ? (
+        <Capped lines={lineCount(item.raw)}>
+          {rawIsJson ? (
+            <CodeBlock
+              language="json"
+              code={item.raw.slice(0, SHOWN_CHARS)}
+              wrap
+              className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3.5 py-2.5"
+            />
+          ) : (
+            <CodePre className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3.5 py-2.5 text-[11.5px]">
+              {item.raw.slice(0, SHOWN_CHARS)}
+            </CodePre>
+          )}
+        </Capped>
+      ) : item.kind === 'user' ? (
+        <UserMessageBody text={item.raw} />
+      ) : item.kind === 'assistant-reply' ? (
+        <div className="px-3.5 py-3 text-[13px] leading-relaxed text-ink">
+          <Markdown text={item.raw.slice(0, SHOWN_CHARS)} />
+        </div>
+      ) : item.kind === 'system' || item.kind === 'memory' ? (
+        <Capped
+          lines={lineCount(item.raw)}
+          bgClass="bg-surface"
+          fadeClass="to-surface"
+        >
+          <div className="px-3.5 py-3 text-[12.5px] leading-relaxed text-ink">
+            <Markdown text={item.raw.slice(0, SHOWN_CHARS)} />
+          </div>
+        </Capped>
+      ) : item.kind === 'tool-def' && item.toolDef?.description ? (
+        <Capped
+          lines={lineCount(item.toolDef.description)}
+          bgClass="bg-surface"
+          fadeClass="to-surface"
+        >
+          <div className="px-3.5 py-3 text-[12.5px] leading-relaxed text-body-strong">
+            <Markdown text={item.toolDef.description} />
+          </div>
+        </Capped>
+      ) : outputJson.ok ? (
+        <Capped lines={lineCount(JSON.stringify(outputJson.value, null, 2))}>
+          <CodeBlock
+            language="json"
+            code={JSON.stringify(outputJson.value, null, 2).slice(
+              0,
+              SHOWN_CHARS,
+            )}
+            wrap
+            className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3.5 py-2.5"
+          />
+        </Capped>
+      ) : (
+        <Capped lines={lineCount(outputText)}>
+          <CodePre className="max-h-none overflow-visible rounded-none border-0 bg-transparent px-3.5 py-2.5 text-[11.5px]">
+            {outputText.slice(0, SHOWN_CHARS)}
+          </CodePre>
+        </Capped>
+      )}
+
+      <div className="flex items-center gap-3 border-t border-hairline px-3 py-1.5 text-[11px] text-muted-soft">
+        <span className="flex-1 truncate">
+          {item.kind === 'tool-step' && item.toolItem
+            ? item.toolItem.tool
+            : item.label}
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-ink"
+        >
+          {copied ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={showRaw}
+          onClick={() => setShowRaw(v => !v)}
+          className={cn(
+            'cursor-pointer transition-colors hover:text-ink',
+            showRaw && 'text-ink',
+          )}
+        >
+          {showRaw ? 'Formatted' : 'Raw'}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
-import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
-import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
+import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
+import {randomProjectIcon} from '@n8n-werk/protocol/host-api/project-icons';
 import {
   DEFAULT_WORKTREE_COPY,
   type Project,
@@ -7,14 +7,15 @@ import {
   type WorktreeCopy,
   type WorktreeLocation,
   worktreeCopyPatterns,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FolderGit2Icon,
   FolderOpenIcon,
   HardDriveIcon,
+  TriangleAlertIcon,
 } from 'lucide-react';
-import {type FormEvent, useEffect, useState} from 'react';
+import {type FormEvent, useEffect, useRef, useState} from 'react';
 
 import {
   ChevronDownIcon,
@@ -53,12 +54,15 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {UnsavedChanges} from '@/components/unsaved-changes';
 import {useSettings} from '@/features/settings';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {blockLeave} from '@/lib/unsaved-changes';
 import {cn} from '@/lib/utils';
 
+import {projectChanged} from './project-draft';
 import {ProjectIconPicker} from './project-icon';
 import {PROJECT_TABS, type ProjectTabId} from './project-tabs';
 import {SourceIcon} from './source-icon';
@@ -114,7 +118,7 @@ function worktreePlaces(at: WorktreeLocation | null, repo: string) {
       value: 'appdata',
       label: 'App data',
       icon: <HardDriveIcon size={12} />,
-      hint: '~/Library/Application Support/n8n Loop/worktrees/…',
+      hint: '~/Library/Application Support/n8n Werk/worktrees/…',
     },
     {
       value: 'repo',
@@ -145,15 +149,30 @@ const splitPatterns = (s: string) =>
     .filter(Boolean);
 
 /** Creates a project, or edits one when `project` is given. Editing uses the settings layout and `tab`. */
-export function ProjectPage({
-  project,
-  tab = 'general',
-  onClose,
-}: {
+interface ProjectPageProps {
   project?: Project;
   tab?: ProjectTabId;
   onClose: () => void;
-}) {
+}
+
+export function ProjectPage(props: ProjectPageProps) {
+  const [revision, reset] = useState(0);
+
+  return (
+    <ProjectEditor
+      key={revision}
+      {...props}
+      onReset={() => reset(n => n + 1)}
+    />
+  );
+}
+
+function ProjectEditor({
+  project,
+  tab = 'general',
+  onClose,
+  onReset,
+}: ProjectPageProps & {onReset: () => void}) {
   const [name, setName] = useState(project?.name ?? '');
   // A new project starts with a random icon, shown here so it can be changed or reset before creating.
   const [icon, setIcon] = useState<ProjectIcon | null>(() =>
@@ -244,7 +263,9 @@ export function ProjectPage({
     };
   }, [project, onLaptop, hasKnownGit]);
 
-  const add = (inputs: SourceInput[]) =>
+  const add = (inputs: SourceInput[]) => {
+    if (!inputs.length) return;
+    setError(null);
     setDrafts(current => {
       const seen = new Set(current.map(d => keyOf(d.input)));
       const fresh = inputs.filter(i => !seen.has(keyOf(i)));
@@ -258,48 +279,99 @@ export function ProjectPage({
         })),
       ];
     });
+  };
+
+  const sources = drafts.map(d => d.input);
+  if (pending && !sources.some(s => keyOf(s) === keyOf(pending)))
+    sources.push(pending);
+  const input = {
+    name: name.trim(),
+    sources,
+    icon,
+    warnSharedCommits: warnShared,
+    memoryOff: !memoryOn,
+    // Only an existing project shows the field; a new one starts on the default.
+    ...(project && {worktreeCopy: copySetting}),
+    ...(project && onLaptop && {worktreeLocation: wtLocation}),
+  };
+
+  const [initial, setInitial] = useState(input);
+  const dirty = !!project && projectChanged(initial, input);
+  const [deleting, setDeleting] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Where the user tried to go while there were unsaved changes; the dialog is open while it's set.
+  const [leaveTo, setLeaveTo] = useState<(() => void) | null>(null);
+  const allowLeave = useRef(false);
+  useEffect(() => {
+    if (!dirty) return;
+
+    return blockLeave(proceed => {
+      if (allowLeave.current) return false;
+      setLeaveTo(() => proceed);
+
+      return true;
+    });
+  }, [dirty]);
+
+  /** Goes where the user was heading (or closes the page), past the guard. */
+  const leave = () => {
+    setLeaveTo(null);
+    allowLeave.current = true;
+    (leaveTo ?? onClose)();
+    allowLeave.current = false;
+  };
 
   const save = async () => {
-    const sources = drafts.map(d => d.input);
-    if (pending && !sources.some(s => keyOf(s) === keyOf(pending)))
-      sources.push(pending);
-    if (sources.length === 0)
+    if (saving) return;
+
+    if (sources.length === 0) {
+      setLeaveTo(null);
+
       return setError(
         onLaptop
           ? 'Add at least one folder or repository.'
           : 'Add at least one repository.',
       );
+    }
+
+    setError(null);
+    setSaving(true);
 
     try {
-      const input = {
-        name: name.trim(),
-        sources,
-        icon,
-        warnSharedCommits: warnShared,
-        memoryOff: !memoryOn,
-        // Only an existing project shows the field; a new one starts on the default.
-        ...(project && {worktreeCopy: copySetting}),
-        ...(project && onLaptop && {worktreeLocation: wtLocation}),
-      };
-
       if (project) await host.updateProject(project.id, input);
       else await host.createProject(input);
-      onClose();
+      setInitial(input);
+      leave();
     } catch (err) {
+      setLeaveTo(null);
       setError(ipcErrorMessage(err));
+    } finally {
+      setSaving(false);
     }
   };
 
   const remove = async () => {
     if (
+      saving ||
+      deleting ||
       !project ||
       !confirm(
         `Delete "${project.name}" and all of its threads? Nothing on disk is touched.`,
       )
     )
       return;
-    await host.deleteProject(project.id);
-    onClose();
+    setDeleting(true);
+
+    try {
+      await host.deleteProject(project.id);
+      allowLeave.current = true;
+      onClose();
+      allowLeave.current = false;
+    } catch (err) {
+      setDeleting(false);
+      setError(ipcErrorMessage(err));
+    }
   };
 
   const onSubmit = (e: FormEvent) => {
@@ -315,7 +387,7 @@ export function ProjectPage({
             title="New workspace"
             description={
               onLaptop
-                ? 'n8n Loop reads and changes files only inside the folders you add.'
+                ? 'n8n Werk reads and changes files only inside the folders you add.'
                 : 'Each thread clones these repositories into its own cloud sandbox.'
             }
           />
@@ -410,7 +482,7 @@ export function ProjectPage({
       <PageBody key={tab}>
         <SettingsHeader title={current.label} description={current.blurb} />
 
-        <PageForm onSubmit={onSubmit}>
+        <PageForm onSubmit={onSubmit} inert={saving || deleting}>
           <SettingsGroup>
             <SettingsGroupHead>
               <SettingsGroupTitle>Workspace</SettingsGroupTitle>
@@ -444,7 +516,7 @@ export function ProjectPage({
                 </SettingsGroupTitle>
                 <SettingsGroupHint>
                   {onLaptop
-                    ? 'n8n Loop reads and changes files only inside these. Commands run in the first one.'
+                    ? 'n8n Werk reads and changes files only inside these. Commands run in the first one.'
                     : 'Each thread clones these into its own cloud sandbox.'}
                 </SettingsGroupHint>
               </div>
@@ -518,7 +590,7 @@ export function ProjectPage({
                         . Existing worktrees don't move.
                       </>
                     ) : (
-                      "Where n8n Loop makes new worktrees. Existing ones don't move."
+                      "Where n8n Werk makes new worktrees. Existing ones don't move."
                     )
                   }
                 >
@@ -580,21 +652,25 @@ export function ProjectPage({
             </SettingsCard>
           </SettingsGroup>
 
-          {error && (
+          {!dirty && error && (
             <Alert variant="destructive">
               <CircleAlertIcon />
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-
-          <PageActions>
-            <Button type="button" size="sm" variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm">
-              Save
-            </Button>
-          </PageActions>
+          {dirty && (
+            <UnsavedChanges
+              error={error}
+              confirming={!!leaveTo}
+              busy={saving}
+              onCancel={() => setLeaveTo(null)}
+              onDiscard={() => {
+                onReset();
+                if (leaveTo) leave();
+              }}
+              onSave={() => void save()}
+            />
+          )}
         </PageForm>
         <DeleteProjectSection
           name={project.name}
@@ -671,9 +747,10 @@ function FolderList({
                 )}
                 {d.problem && (
                   <span
-                    className="shrink-0 type-caption text-warning-ink"
+                    className="inline-flex shrink-0 items-center gap-1 type-caption font-medium text-error-ink"
                     title={d.problem}
                   >
+                    <TriangleAlertIcon aria-hidden="true" className="size-3" />
                     unavailable
                   </span>
                 )}

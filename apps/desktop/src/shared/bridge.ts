@@ -1,4 +1,4 @@
-import type {FeatureFlagId} from '@n8n-loop/protocol';
+import type {FeatureFlagId} from '@n8n-werk/protocol';
 
 /**
  * What Electron main and the server process (`src/server`) say to each other over the utility process's own channel,
@@ -12,6 +12,8 @@ export interface ServerStart {
   homeDir: string;
   legacyDataDirs?: string[];
   appSkillsDir: string;
+  /** The folder watcher's thread, as the build wrote it beside main. */
+  watchThread: string;
   app: {version: string; electron?: string};
   featureFlags?: Partial<Record<FeatureFlagId, boolean>>;
   /** Where the login shell's PATH is cached; absent in the dev build, which already has the terminal's. */
@@ -22,8 +24,8 @@ export interface ServerStart {
   focused: boolean;
   /** When signed into a cloud account supporting `POST /api/storage`, use Cloud SQL as the single source of truth. */
   remoteStorage?: {serverUrl: string; token: string};
-  /** Signed-in account identity so `desktop-server` shares the same telemetry `distinct_id` as `desktop-main`. */
-  account?: {id: string; email?: string; name?: string};
+  /** Signed-in account ID so `desktop-server` shares the same telemetry `distinct_id` as `desktop-main`. */
+  account?: {id: string};
 }
 
 /** Calls the server makes to main; each answers with a promise. */
@@ -34,6 +36,7 @@ const MAIN_BRIDGE_CALLS = [
   'pickFolders',
   'pickSaveFile',
   'pickOpenFile',
+  'takeDevHubImport',
   'openInBrowser',
   'inspectPage',
   'downscale',
@@ -60,7 +63,11 @@ export type ServerPush =
 export type ServerCall = 'placeFolders' | 'runningJobs' | 'dispose';
 
 /** Pushes from main to the server. */
-export type MainPush = 'start' | 'windowFocus' | 'notificationClicked';
+export type MainPush =
+  | 'start'
+  | 'windowFocus'
+  | 'notificationClicked'
+  | 'resume';
 
 /** Not an RPC message: main hands the server a window's end of a port as `{t: CLIENT_MESSAGE}`, the port transferred. */
 export const CLIENT_MESSAGE = 'client';

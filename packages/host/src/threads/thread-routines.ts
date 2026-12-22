@@ -1,10 +1,10 @@
 import {randomUUID} from 'node:crypto';
 
-import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
+import type {Schedule} from '@n8n-werk/protocol/host-api/schedule';
 import {
   MAX_THREAD_ROUTINES,
   type ThreadRoutine,
-} from '@n8n-loop/protocol/host-api/thread-routines';
+} from '@n8n-werk/protocol/host-api/thread-routines';
 
 import {advanceAfterRun, isDue, plannedRun} from '../bots/routine-runs';
 import {JsonDoc} from '../data/json-doc';
@@ -232,10 +232,18 @@ export class ThreadRoutines {
     try {
       const now = this.now();
       let sent = false;
+      const sentThreads = new Set<string>();
+      const ordered = [...this.cache.routines].sort(
+        (a, b) =>
+          (a.nextRunAt ?? Number.MAX_SAFE_INTEGER) -
+            (b.nextRunAt ?? Number.MAX_SAFE_INTEGER) ||
+          a.createdAt - b.createdAt,
+      );
 
-      for (const routine of this.cache.routines) {
+      for (const routine of ordered) {
         if (
           !isDue(routine, now) ||
+          sentThreads.has(routine.threadId) ||
           this.deps.paused?.(routine.threadId) ||
           this.deps.busy(routine.threadId) ||
           this.deps.contextFull?.(routine.threadId)
@@ -254,6 +262,7 @@ export class ThreadRoutines {
 
         if (!claimed) continue;
         sent = true;
+        sentThreads.add(routine.threadId);
 
         try {
           this.deps.send(routine.threadId, routineMessage(routine));

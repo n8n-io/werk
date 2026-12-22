@@ -1,10 +1,10 @@
-import type {Checkpoint} from '@n8n-loop/core';
+import type {Checkpoint} from '@n8n-werk/core';
 import {
   applyCheckpoint,
   closeUnansweredCalls,
   lastCalls,
-} from '@n8n-loop/core/history';
-import type {CoreEvent, Usage} from '@n8n-loop/protocol';
+} from '@n8n-werk/core/history';
+import type {CoreEvent, Usage} from '@n8n-werk/protocol';
 
 import type {ThreadData} from '../stores/workspace-store';
 

@@ -1,11 +1,15 @@
 import {
+  AccessibilityIcon,
+  BlocksIcon,
   CloudIcon,
   DownloadIcon,
   FlaskConicalIcon,
+  KeyboardIcon,
   MonitorIcon,
   PlugIcon,
   SparklesIcon,
   TerminalIcon,
+  WrenchIcon,
 } from 'lucide-react';
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
@@ -24,9 +28,18 @@ export const SETTINGS_TABS = [
     id: 'editor',
     label: 'Editor',
     icon: MonitorIcon,
-    blurb: 'Set how n8n Loop looks and reads on this device.',
+    blurb: 'Set how n8n Werk looks and reads on this device.',
     keywords:
-      'appearance theme dark mode light workspace names rail sidebar overview thread lists show pr status pull request compact rows composer send enter cmd shortcut working status words transcript web links browser privacy telemetry analytics crash reports',
+      'appearance theme dark mode light workspace names rail sidebar overview composer send enter cmd shortcut transcript web links browser privacy telemetry analytics crash reports',
+  },
+  {
+    id: 'accessibility',
+    label: 'Accessibility',
+    icon: AccessibilityIcon,
+    blurb:
+      'Choose how n8n Werk shows activity and supports screen readers on this device.',
+    keywords:
+      'a11y reduced reduce motion animation animations flashing spinner thinking working status words plain off transcript contrast visibility screen reader voiceover terminal announcements progress',
   },
   {
     id: 'terminal',
@@ -37,18 +50,26 @@ export const SETTINGS_TABS = [
       'terminal automatic sync ghostty iterm2 kitty alacritty wezterm warp vscode cursor zed theme colors padding contrast rendering bold weight gpu images clipboard copy paste osc 52 mouse pointer scrolling font nerd font family size line height cursor blink shell zsh bash fish startup command env environment scrollback option meta',
   },
   {
+    id: 'shortcuts',
+    label: 'Shortcuts',
+    icon: KeyboardIcon,
+    blurb: 'Press any key or click a keycap to filter shortcuts.',
+    keywords:
+      'keyboard shortcuts hotkeys keybindings keys cmd ctrl palette panel terminal tabs find composer',
+  },
+  {
     id: 'models',
     label: 'Models',
     icon: SparkIcon,
     blurb: 'Manage your providers and model settings.',
     keywords:
-      'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama reasoning effort context window',
+      'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama reasoning effort context window voice mic microphone realtime speech',
   },
   {
     id: 'agent',
     label: 'Agent',
     icon: ShieldIcon,
-    blurb: 'Control how n8n Loop works on your behalf.',
+    blurb: 'Control how n8n Werk works on your behalf.',
     keywords:
       'approval approve ask first auto permissions sandbox seatbelt network access worktrees subagents bots teams hierarchy depth steps time limit archive retention',
   },
@@ -66,9 +87,18 @@ export const SETTINGS_TABS = [
     label: 'Skills',
     icon: SparklesIcon,
     blurb:
-      'Connect Git repositories or local folders to give n8n Loop reusable instructions and workflows.',
+      'Connect Git repositories or local folders to give n8n Werk reusable instructions and workflows.',
     keywords:
       'skills plugins marketplace git repo repository folder claude codex cursor instructions workflows',
+  },
+  {
+    id: 'mods',
+    label: 'Mods',
+    icon: BlocksIcon,
+    blurb: 'Add-ons you ask n8n Werk to build.',
+    keywords:
+      'mods plugins extensions add-ons hooks telegram notifications custom',
+    flag: 'mods' satisfies FeatureFlagId,
   },
   {
     id: 'cloud',
@@ -94,6 +124,15 @@ export const SETTINGS_TABS = [
     icon: FlaskConicalIcon,
     blurb: 'Features still being built. They are off until you turn them on.',
     keywords: 'experimental beta labs',
+  },
+  {
+    id: 'advanced',
+    label: 'Advanced',
+    icon: WrenchIcon,
+    blurb: 'Import from other tools, or reset n8n Werk on this computer.',
+    keywords:
+      'import migrate bring over claude code codex cursor orca factory reset clear delete erase wipe all data start over onboarding setup',
+    localOnly: true,
   },
 ] as const;
 

@@ -1,4 +1,4 @@
-import type {SearchOptions} from '@n8n-loop/protocol/host-api/inputs';
+import type {SearchOptions} from '@n8n-werk/protocol/host-api/inputs';
 
 /** Splits "*.ts, src/**" into globs: commas inside {a,b} or after a backslash belong to the glob. */
 export function splitGlobs(list: string): string[] {

@@ -8,8 +8,13 @@ import {
 } from 'lucide-react';
 
 import {host} from '@/lib/host';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import type {PaletteCommand} from './command-palette';
+
+const QUICK_OPEN_KEY = shortcutHint('quick-open');
+const SEARCH_FILES_KEY = shortcutHint('panel-search');
+const SHOW_FILES_KEY = shortcutHint('panel-files');
 
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
@@ -163,6 +168,7 @@ export function explorerCommands(files: ProjectFiles): PaletteCommand[] {
       group: 'Explorer',
       label: 'Search file names…',
       icon: <FileSearchIcon />,
+      meta: QUICK_OPEN_KEY,
       keywords: 'find files go to open quick',
       placeholder: 'Search the workspace’s files by name…',
       emptyHint: 'Type to search files by name.',
@@ -174,6 +180,7 @@ export function explorerCommands(files: ProjectFiles): PaletteCommand[] {
       group: 'Explorer',
       label: 'Search file contents…',
       icon: <TextSearchIcon />,
+      meta: SEARCH_FILES_KEY,
       keywords: 'code grep find in files text',
       placeholder: 'Search inside the workspace’s files…',
       emptyHint: 'Type to search inside files.',
@@ -203,6 +210,7 @@ export function explorerCommands(files: ProjectFiles): PaletteCommand[] {
       group: 'Explorer',
       label: 'Show files',
       icon: <FolderTreeIcon />,
+      meta: SHOW_FILES_KEY,
       keywords: 'files tree explorer panel',
       run: () => files.show(),
     },

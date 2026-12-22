@@ -1,12 +1,12 @@
-import {HttpHostTransport} from '@n8n-loop/protocol/host-api/http-transport';
-import {RpcPeer} from '@n8n-loop/protocol/host-api/port-rpc';
+import {HttpHostTransport} from '@n8n-werk/protocol/host-api/http-transport';
+import {RpcPeer} from '@n8n-werk/protocol/host-api/port-rpc';
 import type {WebContents} from 'electron';
 import {MessageChannelMain} from 'electron';
 
 import {HOST_PORT_CHANNEL} from '../shared/main-calls';
 
 /**
- * Connects Electron desktop to a remote n8n Loop cloud server (`/api/call` + `/api/events` SSE) when the user is
+ * Connects Electron desktop to a remote n8n Werk cloud server (`/api/call` + `/api/events` SSE) when the user is
  * signed in to an account.
  *
  * Supports both `MessagePort` (utility-server mode) and direct push forwarding (in-process mode), delegating HTTP/SSE

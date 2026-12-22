@@ -2,7 +2,7 @@ import {
   BOT_SHAPES,
   type BotFace as BotFaceId,
   type BotShape,
-} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bots';
 import {type CSSProperties, type ReactNode, useId, useState} from 'react';
 
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
@@ -363,6 +363,7 @@ export function BotFacePicker({
         <BotFace face={face} shape={shape} size={32} seed="picker" />
       </PopoverTrigger>
       <PopoverContent
+        aria-label="Bot appearance"
         align="start"
         sideOffset={8}
         className="w-auto gap-1.5 p-3"

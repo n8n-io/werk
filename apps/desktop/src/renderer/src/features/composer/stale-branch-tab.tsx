@@ -1,34 +1,38 @@
-import type {
-  Placement,
-  WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+import type {Placement} from '@n8n-werk/protocol/host-api/types';
 import {
   AlertCircleIcon,
   ArrowDownToLineIcon,
   CheckIcon,
   LoaderIcon,
-  RefreshCwIcon,
+  RepeatIcon,
   XIcon,
 } from 'lucide-react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 import {
   ComposerTab,
-  TAB_ACTION,
-  TAB_ACTION_PRIMARY,
+  TAB_ICON_ACTION_LAST,
+  TabIconAction,
 } from '@/components/composer-tab';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
-const HOUR_MS = 60 * 60_000;
-const DAY_MS = 24 * HOUR_MS;
-const WEEK_MS = 7 * DAY_MS;
-const SNOOZE_MS = 48 * HOUR_MS;
+import {
+  activePullError,
+  autoPullNoticeMessage,
+  blockedPullTooltip,
+  deriveStaleBranchView,
+  pullActionLabel,
+  type PullErrorRecord,
+  shouldShowStaleBranchTab,
+  SNOOZE_MS,
+  type StaleBranchStatus,
+} from './stale-branch-logic';
+
 const CONFIRM_HOLD_MS = 1500;
 const EXIT_ANIM_MS = 260;
-const SNOOZE_STORAGE_KEY = 'n8n-loop:stale-branch-snooze';
+const SNOOZE_STORAGE_KEY = 'n8n-werk:stale-branch-snooze';
 
 interface BannerFeedback {
   key: string;
@@ -38,7 +42,19 @@ interface BannerFeedback {
 
 function readSnoozes(): Record<string, number> {
   try {
-    const raw = localStorage.getItem(SNOOZE_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(SNOOZE_STORAGE_KEY) ??
+      (() => {
+        const legacy = localStorage.getItem('n8n-loop:stale-branch-snooze');
+
+        if (legacy !== null) {
+          localStorage.setItem(SNOOZE_STORAGE_KEY, legacy);
+          localStorage.removeItem('n8n-loop:stale-branch-snooze');
+        }
+
+        return legacy;
+      })();
+
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
 
@@ -78,35 +94,110 @@ function snoozeKey(key: string): Record<string, number> {
   return next;
 }
 
-function formatStaleAge(commitAt: number | undefined): string | null {
-  if (!commitAt) return null;
-  const ageMs = Date.now() - commitAt;
-  if (ageMs < HOUR_MS) return null;
-  if (ageMs >= 2 * WEEK_MS) return `${Math.floor(ageMs / WEEK_MS)}w old`;
-  if (ageMs >= DAY_MS) return `${Math.floor(ageMs / DAY_MS)}d old`;
+function StaleBranchIcon({
+  pulling,
+  hasError,
+}: {
+  pulling: boolean;
+  hasError: boolean;
+}) {
+  if (pulling) {
+    return (
+      <LoaderIcon size={12} className="shrink-0 animate-spin text-muted-ink" />
+    );
+  }
 
-  return `${Math.floor(ageMs / HOUR_MS)}h old`;
+  if (hasError) {
+    return <AlertCircleIcon size={12} className="shrink-0 text-danger" />;
+  }
+
+  return <ArrowDownToLineIcon size={12} className="shrink-0 text-muted-ink" />;
 }
 
-function autoPullNoticeMessage(
-  branch: string,
-  busy: boolean,
-  dirty: boolean,
-  diverged: boolean,
-): string {
-  if (dirty) {
-    return `Auto-pull enabled. ${branch} will update once changes are committed.`;
+function StaleBranchSummary({
+  branch,
+  behind,
+  age,
+  blockedNote,
+  autoPullNote,
+  pulling,
+  error,
+}: {
+  branch: string;
+  behind: number;
+  age: string | null;
+  blockedNote: string | null;
+  autoPullNote: string | null;
+  pulling: boolean;
+  error: string | null;
+}) {
+  if (pulling) {
+    return (
+      <span className="truncate">
+        Pulling <span className="font-medium text-ink">{branch}</span>…
+      </span>
+    );
   }
 
-  if (diverged) {
-    return `Auto-pull enabled. ${branch} will update once commits are pushed.`;
+  if (error) {
+    return (
+      <span className="truncate text-danger" title={error}>
+        {error}
+      </span>
+    );
   }
 
-  if (busy) {
-    return `Auto-pull enabled. ${branch} will update once this thread finishes.`;
-  }
+  return (
+    <span className="truncate">
+      <span className="font-medium text-ink">{branch}</span> is {behind}{' '}
+      {behind === 1 ? 'commit' : 'commits'} behind
+      {age && <span className="text-muted-soft"> · {age}</span>}
+      {blockedNote ? (
+        <span className="text-attention"> · {blockedNote}</span>
+      ) : (
+        autoPullNote && (
+          <span className="text-muted-soft"> · {autoPullNote}</span>
+        )
+      )}
+    </span>
+  );
+}
 
-  return `Auto-pull enabled for ${branch}.`;
+function StaleBranchFeedback({
+  branch,
+  feedback,
+}: {
+  branch: string;
+  feedback: BannerFeedback;
+}) {
+  return (
+    <ComposerTab
+      className={cn(
+        'transition-[transform,opacity] duration-[260ms] ease-out',
+        feedback.exiting && 'pointer-events-none translate-y-4 opacity-0',
+      )}
+    >
+      <div className="flex min-h-8 items-center gap-1.5 py-1 pr-2 pl-4 text-muted-ink">
+        <CheckIcon size={12} className="shrink-0 text-ink" />
+        <span className="truncate">
+          {feedback.kind === 'done' ? (
+            <>
+              <span className="font-medium text-ink">{branch}</span> is up to
+              date with origin/{branch}.
+            </>
+          ) : (
+            <>
+              <span className="font-medium text-ink">Auto-pull enabled</span>
+              <span className="text-muted-soft">
+                {' '}
+                · will pull once this thread finishes
+              </span>
+            </>
+          )}
+        </span>
+      </div>
+    </ComposerTab>
+  );
 }
 
 /**
@@ -126,7 +217,7 @@ export function StaleBranchTab({
 }: {
   projectId: string | null;
   placement: Placement;
-  status: Pick<WorktreeStatus, 'branch' | 'defaultBranch' | 'current'> | null;
+  status: StaleBranchStatus | null;
   busy?: boolean;
   pullQueued?: boolean;
   /** The merge or rebase in progress in the checkout, from its conflicts, so Pull waits until it's finished. */
@@ -137,11 +228,9 @@ export function StaleBranchTab({
 }): React.JSX.Element | null {
   const key = projectId ? `${placement}:${projectId}` : null;
   const [pullingKey, setPullingKey] = useState<string | null>(null);
+  const [enablingKey, setEnablingKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<BannerFeedback | null>(null);
-  const [errorState, setErrorState] = useState<{
-    key: string;
-    message: string;
-  } | null>(null);
+  const [errorState, setErrorState] = useState<PullErrorRecord | null>(null);
 
   const [snoozes, setSnoozes] = useState<Record<string, number>>(readSnoozes);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -202,32 +291,8 @@ export function StaleBranchTab({
     };
   }, [projectId, placement]);
 
-  const branch = status?.branch ?? null;
-  const defaultBranch = status?.defaultBranch ?? null;
-  const onDefault = Boolean(
-    branch && defaultBranch && branch === defaultBranch,
-  );
-
-  const behind = onDefault ? (status?.current.upstreamBehind ?? 0) : 0;
-  const age = onDefault ? formatStaleAge(status?.current.headCommitAt) : null;
-  const dirty = Boolean(
-    status &&
-    (status.current.dirty > 0 ||
-      status.current.conflicts > 0 ||
-      status.current.unfinished),
-  );
-
-  const diverged = Boolean(status && (status.current.unpushed ?? 0) > 0);
-  const conflicted = (status?.current.conflicts ?? 0) > 0;
-  // Pulling mid-merge or mid-rebase fails, or adds conflicts to the open ones: say why Pull waits instead.
-  const blocked = conflicted || Boolean(status?.current.unfinished);
-  const blockedNote = !blocked
-    ? null
-    : integration
-      ? `${integration} in progress`
-      : conflicted
-        ? 'unresolved conflicts'
-        : 'merge or rebase in progress';
+  const view = deriveStaleBranchView(status, autoPull, integration);
+  const {branch, onDefault, behind, dirty, diverged, blocked} = view;
 
   // When a running thread finishes while auto-pull is on and the checkout is clean, fast-forward right away.
   const prevBusyRef = useRef(busy);
@@ -270,32 +335,43 @@ export function StaleBranchTab({
     pullQueued,
   ]);
 
-  if (!projectId || !key || !branch) return null;
-  if (key in snoozes) return null;
+  const pulling = key !== null && pullingKey === key;
+  const enabling = key !== null && enablingKey === key;
+  const activeFeedback =
+    key !== null && feedback?.key === key ? feedback : null;
 
-  const pulling = pullingKey === key;
-  const activeFeedback = feedback?.key === key ? feedback : null;
-  const error = errorState?.key === key ? errorState.message : null;
-  // GitQueueBar already shows a queued or running pull for this checkout.
-  if (pullQueued && !activeFeedback && !error) return null;
+  const error = activePullError(errorState, {key, branch, onDefault, behind});
+  const snoozed = key !== null && key in snoozes;
 
-  // When auto-pull is on and the checkout is clean and not diverged, it will fast-forward once idle: no need to nag.
-  if (autoPull && busy && !dirty && !diverged && !activeFeedback && !error) {
+  if (
+    !shouldShowStaleBranchTab({
+      projectId,
+      key,
+      branch,
+      onDefault,
+      behind,
+      snoozed,
+      pullQueued,
+      autoPull,
+      busy,
+      dirty,
+      diverged,
+      hasActiveFeedback: activeFeedback !== null,
+      hasError: error !== null,
+    }) ||
+    !projectId ||
+    !key ||
+    !branch
+  ) {
     return null;
   }
 
-  if (behind <= 0 && !activeFeedback && !error) return null;
-
-  const autoPullNote = autoPull
-    ? dirty
-      ? 'uncommitted changes'
-      : diverged
-        ? 'unpushed commits'
-        : null
-    : null;
+  if (activeFeedback) {
+    return <StaleBranchFeedback branch={branch} feedback={activeFeedback} />;
+  }
 
   const pull = async () => {
-    if (pulling) return;
+    if (pulling || blocked) return;
     setPullingKey(key);
     setErrorState(null);
 
@@ -306,13 +382,18 @@ export function StaleBranchTab({
       if (res.queued) return;
 
       if (res.conflicts.length > 0) {
-        setErrorState({key, message: res.message});
+        setErrorState({key, branch, behind, message: res.message});
 
         return;
       }
 
       if (res.warnings.length > 0) {
-        setErrorState({key, message: res.warnings[0] ?? res.message});
+        setErrorState({
+          key,
+          branch,
+          behind,
+          message: res.warnings[0] ?? res.message,
+        });
 
         return;
       }
@@ -321,6 +402,8 @@ export function StaleBranchTab({
     } catch (err) {
       setErrorState({
         key,
+        branch,
+        behind,
         message: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -329,6 +412,8 @@ export function StaleBranchTab({
   };
 
   const enableAutoPull = () => {
+    if (pulling || enabling) return;
+    setEnablingKey(key);
     setErrorState(null);
 
     if (busy && !dirty && !diverged) {
@@ -354,159 +439,84 @@ export function StaleBranchTab({
         setFeedback(null);
         setErrorState({
           key,
+          branch,
+          behind,
           message: err instanceof Error ? err.message : String(err),
         });
+      })
+      .finally(() => {
+        setEnablingKey(curr => (curr === key ? null : curr));
       });
   };
 
-  if (activeFeedback) {
-    return (
-      <ComposerTab
-        className={cn(
-          'transition-[transform,opacity] duration-[260ms] ease-out',
-          activeFeedback.exiting &&
-            'pointer-events-none translate-y-4 opacity-0',
-        )}
-      >
-        <div className="flex min-h-8 items-center gap-1.5 py-1 pr-2 pl-4 text-muted-ink">
-          <CheckIcon size={12} className="shrink-0 text-ink" />
-          <span className="truncate">
-            {activeFeedback.kind === 'done' ? (
-              <>
-                <span className="font-medium text-ink">{branch}</span> is up to
-                date with origin/{branch}.
-              </>
-            ) : (
-              <>
-                <span className="font-medium text-ink">Auto-pull enabled</span>
-                <span className="text-muted-soft">
-                  {' '}
-                  · will pull once this thread finishes
-                </span>
-              </>
-            )}
-          </span>
-        </div>
-      </ComposerTab>
-    );
-  }
+  const pullLabel = pullActionLabel({
+    branch,
+    behind,
+    pulling,
+    hasError: error !== null,
+  });
 
   return (
     <ComposerTab>
       <div className="flex min-h-8 items-center gap-1.5 py-1 pr-2 pl-4">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-ink">
-          {pulling ? (
-            <LoaderIcon
-              size={12}
-              className="shrink-0 animate-spin text-muted-soft"
-            />
-          ) : error ? (
-            <AlertCircleIcon size={12} className="shrink-0 text-danger" />
-          ) : (
-            <ArrowDownToLineIcon
-              size={12}
-              className="shrink-0 text-muted-soft"
-            />
-          )}
-          <span className="truncate">
-            {pulling ? (
-              <>
-                Pulling <span className="font-medium text-ink">{branch}</span>…
-              </>
-            ) : error ? (
-              <span className="text-danger">{error}</span>
+          <StaleBranchIcon pulling={pulling} hasError={error !== null} />
+          <StaleBranchSummary
+            branch={branch}
+            behind={behind}
+            age={view.age}
+            blockedNote={view.blockedNote}
+            autoPullNote={view.autoPullNote}
+            pulling={pulling}
+            error={error}
+          />
+        </div>
+
+        {!autoPull && (
+          <TabIconAction
+            label={`Enable auto-pull: automatically fast-forward ${branch} when clean and idle`}
+            disabled={pulling || enabling}
+            onClick={enableAutoPull}
+          >
+            {enabling ? (
+              <LoaderIcon size={13} className="animate-spin" />
             ) : (
-              <>
-                <span className="font-medium text-ink">{branch}</span> is{' '}
-                {behind} {behind === 1 ? 'commit' : 'commits'} behind
-                {age && <span className="text-muted-soft"> · {age}</span>}
-                {blockedNote ? (
-                  <span className="text-attention"> · {blockedNote}</span>
-                ) : (
-                  autoPullNote && (
-                    <span className="text-muted-soft"> · {autoPullNote}</span>
-                  )
-                )}
-              </>
+              <RepeatIcon size={13} />
             )}
-          </span>
-        </div>
+          </TabIconAction>
+        )}
 
-        <div className="flex shrink-0 items-center gap-1">
-          {!autoPull && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    disabled={pulling}
-                    onClick={enableAutoPull}
-                    className={TAB_ACTION}
-                  >
-                    <RefreshCwIcon size={11} />
-                    <span>Enable auto-pull</span>
-                  </button>
-                }
-              />
-              <TooltipContent>
-                Automatically fast-forward {branch} when the checkout is clean
-                and idle
-              </TooltipContent>
-            </Tooltip>
-          )}
+        <TabIconAction
+          label="Snooze for 48 hours"
+          disabled={pulling}
+          onClick={() => {
+            setErrorState(null);
+            setSnoozes(snoozeKey(key));
+          }}
+        >
+          <XIcon size={13} />
+        </TabIconAction>
 
-          {blocked ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  // A disabled button gets no pointer events, so the tooltip hangs on a wrapper.
-                  <span className="inline-flex">
-                    <button
-                      type="button"
-                      disabled
-                      className={cn(TAB_ACTION, TAB_ACTION_PRIMARY)}
-                    >
-                      Pull
-                    </button>
-                  </span>
-                }
-              />
-              <TooltipContent>
-                {integration
-                  ? `Finish or abort the ${integration} first`
-                  : 'Resolve the conflicts first'}
-              </TooltipContent>
-            </Tooltip>
+        <TabIconAction
+          label={blocked ? 'Pull' : pullLabel}
+          tooltip={blocked ? blockedPullTooltip(integration) : pullLabel}
+          disabled={blocked || pulling}
+          className={cn('text-ink', TAB_ICON_ACTION_LAST)}
+          onClick={() => void pull()}
+        >
+          {pulling ? (
+            <LoaderIcon size={13} className="animate-spin" />
           ) : (
-            <button
-              type="button"
-              disabled={pulling}
-              onClick={() => void pull()}
-              className={cn(TAB_ACTION, TAB_ACTION_PRIMARY)}
-            >
-              {pulling ? 'Pulling…' : 'Pull'}
-            </button>
+            <>
+              <ArrowDownToLineIcon size={13} />
+              {behind > 0 && (
+                <span className="font-mono text-[11px] tabular-nums">
+                  {behind}
+                </span>
+              )}
+            </>
           )}
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label="Snooze for 48 hours"
-                  onClick={() => {
-                    setErrorState(null);
-                    setSnoozes(snoozeKey(key));
-                  }}
-                  className={cn(TAB_ACTION, 'px-1 text-muted-soft')}
-                >
-                  <XIcon size={12} />
-                </button>
-              }
-            />
-            <TooltipContent>Snooze for 48 hours</TooltipContent>
-          </Tooltip>
-        </div>
+        </TabIconAction>
       </div>
     </ComposerTab>
   );

@@ -1,20 +1,36 @@
-import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {CreateWorktreeInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   OutsideWorktree,
   Placement,
   Project,
   ThreadSummary,
   Workspace,
+  WorkspaceGroup,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
-import {type ReactNode, useEffect, useState} from 'react';
+} from '@n8n-werk/protocol/host-api/types';
+import {PlusIcon} from 'lucide-react';
+import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
+import {shareStructure} from '@/app/share-structure';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
+import {worktreeIssueId} from '@/features/issues/issue-link';
+import {
+  ProjectIssuesContext,
+  type SidebarIssues,
+  useProjectIssues,
+} from '@/features/issues/use-project-issues';
+import {
+  assignWorktree,
+  defaultGroup,
+  selectedGroup,
+  openGroupPage,
+} from '@/features/workspace-groups/state';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import type {Place} from '@/lib/places';
+import {effectiveThreadGroupBy, useThreadGroupBy} from '@/lib/thread-group-by';
 
 import {GitNotice} from './git-notice';
 import {setSwitchable, useMachineSide} from './machine-side';
@@ -32,6 +48,9 @@ import {
   PlaceTree,
   type Removing,
 } from './place-tree';
+import {PrGroupedTree} from './pr-grouped-tree';
+import {ProjectDropZone} from './project-drop-zone';
+import {ProjectFolder, type FolderSection} from './project-folder';
 import {
   cloudFallbackThreads,
   cloudSidebarView,
@@ -39,12 +58,9 @@ import {
   homePlacement,
 } from './project-places';
 import {ProjectThreadRow} from './project-thread-row';
+import {StatusGroupedTree} from './status-grouped-tree';
 import {useGitActions} from './use-git-actions';
-import {
-  ProjectPrs,
-  useWorktreePrs,
-  useWorktreeStatus,
-} from './use-worktree-status';
+import {useWorktreePrs, useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
 
 /** What a place's row says while a blocked change runs again with the go-ahead. */
@@ -71,8 +87,10 @@ export function ProjectThreads({
   project,
   workspace,
   threads,
+  sections,
+  group,
   signature,
-  open,
+  folders,
   home,
   onOpenThread,
   onOpenConflicts,
@@ -81,8 +99,15 @@ export function ProjectThreads({
   project: Project;
   workspace: Workspace;
   threads: ThreadSummary[];
+  sections: FolderSection[];
+  group: WorkspaceGroup;
   signature: string;
-  open: boolean;
+  /** Absent while Home keeps just the project's dialogs mounted. */
+  folders?: {
+    folds: ReadonlySet<string>;
+    setFolded: (key: string, folded: boolean) => void;
+    reveal: (id: string) => void;
+  };
   /**
    * The git state of the project's own checkout and a way to read it again, read by the project's row so it knows
    * whether there's git: Local's, or Cloud's on a cloud-only server (see `homePlacement`).
@@ -126,9 +151,10 @@ export function ProjectThreads({
 
   const localPrs = useWorktreePrs(
     project.id,
-    open && !cloudHome && localStatus?.git === true && hasLocalWorktrees,
+    !cloudHome && localStatus?.git === true && hasLocalWorktrees,
     signature,
     'local',
+    project.worktrees.map(w => w.id),
   );
 
   const hasCloudWorktrees = project.worktrees.some(
@@ -137,16 +163,17 @@ export function ProjectThreads({
 
   /** The machine whose places show: this computer's or Cloud's. */
   const [side, setSide] = useMachineSide(project.id);
-  const [fallbackLimit, setFallbackLimit] = useState(12);
+
   // Cloud is behind its feature flag: off, only this computer's places show, whatever side was saved.
   const cloudOn = useFeatureFlag('cloud');
+  const projectsOn = useFeatureFlag('projects');
   const viewingCloud = cloudHome || (cloudOn && side === 'cloud');
 
   // Cloud's state is read from the project's machine, so only when the user is actually viewing Cloud (never wake
   // the cloud sandbox in the background while working on Local).
   const cloudRead = useWorktreeStatus(
     project.id,
-    open && !cloudHome && viewingCloud && project.cloud?.state === 'ready',
+    !cloudHome && viewingCloud && project.cloud?.state === 'ready',
     signature,
     'cloud',
   );
@@ -155,20 +182,51 @@ export function ProjectThreads({
 
   const cloudPrs = useWorktreePrs(
     project.id,
-    open &&
-      viewingCloud &&
-      project.cloud?.state === 'ready' &&
-      hasCloudWorktrees,
+    viewingCloud && project.cloud?.state === 'ready' && hasCloudWorktrees,
     signature,
     'cloud',
+    project.worktrees.map(w => w.id),
   );
 
+  // The Linear issues the threads link to, read on the machines whose places show, like their pull requests.
+  const localIssues = useProjectIssues(
+    project.id,
+    'local',
+    threads,
+    !cloudHome,
+  );
+
+  const cloudIssues = useProjectIssues(
+    project.id,
+    'cloud',
+    threads,
+    viewingCloud && project.cloud?.state === 'ready',
+  );
+
+  const issues = useMemo<SidebarIssues>(
+    () => ({
+      local: localIssues,
+      cloud: cloudIssues,
+      worktrees: Object.fromEntries(
+        project.worktrees.map(w => [
+          w.id,
+          worktreeIssueId(threads.filter(t => t.worktreeId === w.id)),
+        ]),
+      ),
+    }),
+    [localIssues, cloudIssues, project.worktrees, threads],
+  );
+
+  const groupBy = useThreadGroupBy();
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
   const {busy, notice, setNotice, run, reload} = git;
-  /** The machine a new worktree is being named for, or null. */
-  const [naming, setNaming] = useState<Placement | null>(null);
-  /** The dialog was opened from outside the sidebar (the palette): a new thread opens in the worktree it makes. */
-  const [goAfter, setGoAfter] = useState(false);
+  // Capture the destination when the dialog opens, independently of later navigation.
+  const [naming, setNaming] = useState<{
+    placement: Placement;
+    group: WorkspaceGroup;
+    goAfter?: boolean;
+  } | null>(null);
+
   const [editingSecrets, setEditingSecrets] = useState(false);
   const [openingPreview, setOpeningPreview] = useState(false);
   /** The worktree whose name is being edited in place. */
@@ -188,8 +246,9 @@ export function ProjectThreads({
     let live = true;
     host
       .listOutsideWorktrees(project.id)
-      .then(list => live && setOutside(list))
-      .catch(() => live && setOutside([]));
+      // The same list keeps the one already drawn from, so the places don't draw again.
+      .then(list => live && setOutside(prev => shareStructure(prev, list)))
+      .catch(() => live && setOutside(prev => shareStructure(prev, [])));
 
     return () => {
       live = false;
@@ -197,12 +256,18 @@ export function ProjectThreads({
   }, [outsideOn, project.id, signature, tracked]);
 
   // Opening a thread (or starting one) on the other machine brings its side into view, so it's never hidden.
-  const activeSide: Placement | null = active
-    ? (workspace.threads.find(t => t.id === workspace.activeThreadId)
-        ?.placement ??
-      (workspace.activeThreadId === null ? workspace.activePlacement : null) ??
-      'local')
-    : null;
+  const activeThread = active
+    ? workspace.threads.find(t => t.id === workspace.activeThreadId)
+    : undefined;
+
+  const activeSide: Placement | null =
+    active && !activeThread?.orchestratorGroupId
+      ? (activeThread?.placement ??
+        (workspace.activeThreadId === null
+          ? workspace.activePlacement
+          : null) ??
+        'local')
+      : null;
 
   useEffect(() => {
     if (activeSide) setSide(activeSide === 'cloud' ? 'cloud' : 'local');
@@ -223,9 +288,8 @@ export function ProjectThreads({
   // The palette's "New worktree…" opens this project's dialog on the checkout currently being viewed. Its status is
   // cached, so a folded project still knows it's a git repository. A non-git checkout (even on a synced project with a
   // remote repo recorded elsewhere) has no git repository here to branch from.
-  const targetPlacement: Placement = cloudHome
-    ? 'cloud'
-    : switchable && side === 'cloud'
+  const targetPlacement: Placement =
+    cloudHome || (cloudOn && switchable && side === 'cloud')
       ? 'cloud'
       : 'local';
 
@@ -237,11 +301,13 @@ export function ProjectThreads({
   useEffect(() => {
     if (!canWorktree) return;
 
-    return registerNewWorktree(project.id, () => {
-      setGoAfter(true);
-      setNaming(targetPlacement);
-    });
-  }, [project.id, canWorktree, targetPlacement]);
+    return registerNewWorktree(
+      project.id,
+      (target = projectsOn ? selectedGroup(project) : defaultGroup) => {
+        setNaming({placement: targetPlacement, group: target, goAfter: true});
+      },
+    );
+  }, [project, canWorktree, targetPlacement, projectsOn]);
 
   const canManage =
     canWorktree ||
@@ -265,7 +331,11 @@ export function ProjectThreads({
    * Nothing waits for it to be allowed: while another worktree is being made or removed the host lines it up behind,
    * and its row says it's waiting. `after`: a new thread opens in it once it's made.
    */
-  const createWorktree = (input: CreateWorktreeInput, after = false) => {
+  const createWorktree = (
+    input: CreateWorktreeInput,
+    group: WorkspaceGroup,
+    after = false,
+  ) => {
     const placement = input.placement ?? 'local';
     const branch = (
       input.branch ??
@@ -276,6 +346,7 @@ export function ProjectThreads({
 
     const name = input.name ?? (branch || 'New worktree');
     const entry: Creating = {
+      groupId: group.id,
       placement,
       name,
       branch: branch || null,
@@ -303,8 +374,21 @@ export function ProjectThreads({
 
     void host
       .createWorktree(project.id, input)
-      .then(result => {
+      .then(async result => {
         setNotice({result});
+
+        if (result.worktreeId && group.id !== 'default') {
+          try {
+            await assignWorktree(project.id, group.id, result.worktreeId);
+          } catch (err) {
+            showNotice({
+              tone: 'error',
+              title: `Worktree created but couldn't add it to ${group.name}`,
+              lines: [ipcErrorMessage(err)],
+            });
+          }
+        }
+
         // From the palette, the user goes on in the new worktree, as the sidebar may be folded or hidden.
         if (after && result.worktreeId)
           void host.newThread(project.id, result.worktreeId);
@@ -399,13 +483,15 @@ export function ProjectThreads({
   const newWorktree = naming && (
     <NewWorktreeDialog
       projectId={project.id}
-      placement={naming}
-      current={(naming === 'cloud' ? cloudStatus : localStatus)?.branch ?? null}
+      placement={naming.placement}
+      current={
+        (naming.placement === 'cloud' ? cloudStatus : localStatus)?.branch ??
+        null
+      }
       onClose={() => {
         setNaming(null);
-        setGoAfter(false);
       }}
-      onCreate={input => createWorktree(input, goAfter)}
+      onCreate={input => createWorktree(input, naming.group, naming.goAfter)}
     />
   );
 
@@ -429,15 +515,34 @@ export function ProjectThreads({
         canWorktree
           ? () => {
               setManaging(null);
-              setNaming(targetPlacement);
+              setNaming({placement: targetPlacement, group});
             }
           : undefined
       }
     />
   );
 
-  // A folded project still opens its dialogs when the palette asks for them.
-  if (!open)
+  const reveal = folders?.reveal;
+  const activeThreadId = active ? workspace.activeThreadId : null;
+  const owner =
+    activeThread?.orchestratorGroupId ??
+    sections.find(section => {
+      if (activeThreadId)
+        return section.visibleThreads.some(
+          thread => thread.id === activeThreadId,
+        );
+      if (!activePlace) return false;
+      if (activePlace === 'local' || activePlace === 'cloud')
+        return section.group.id === 'default';
+
+      return section.visibleWorktrees.some(w => w.id === activePlace);
+    })?.group.id;
+
+  useEffect(() => {
+    if (owner) reveal?.(owner);
+  }, [owner, activeThreadId, activePlace, reveal]);
+
+  if (!folders)
     return (
       <>
         {newWorktree}
@@ -452,133 +557,177 @@ export function ProjectThreads({
         a.kind === 'folder' && Boolean(a.path),
     )?.path ?? null;
 
-  const shared: PlaceShared = {
-    project,
-    threads,
-    activeThreadId: active ? workspace.activeThreadId : null,
-    draftPlace: activePlace,
-    draftParentId: activePlace ? (workspace.activeDraftParentId ?? null) : null,
-    onOpenThread,
-    // A worktree being made or removed holds the project's other git changes, which the host would refuse meanwhile.
-    git: {...git, busy: busy || creating.length > 0 || removing.length > 0},
-    placeOf: (key: string, own: ThreadSummary[]) => ({
-      active: activePlace === key,
+  const renderTree = ({
+    group,
+    visibleWorktrees,
+    visibleThreads,
+  }: FolderSection) => {
+    const shared: PlaceShared = {
+      project,
+      visibleWorktrees,
+      groupId: group.id,
+      threads: visibleThreads,
+      activeThreadId: active ? workspace.activeThreadId : null,
+      draftPlace: activePlace,
+      draftParentId: activePlace
+        ? (workspace.activeDraftParentId ?? null)
+        : null,
       onOpenThread,
-      threads: own,
-      activity: git.activity?.at === key ? git.activity : null,
-      jobs: workspace.gitJobs.filter(
-        j =>
-          j.projectId === project.id &&
-          (key === 'local' || key === 'cloud'
-            ? j.placement === key &&
-              (j.worktreeId === null || Boolean(j.also?.includes(null)))
-            : j.worktreeId === key || Boolean(j.also?.includes(key))),
-      ),
-    }),
-    openConflicts,
-    onNewWorktree: setNaming,
-    creating,
-    removing,
-    onCreateWorktree: input => createWorktree(input),
-    onRemoveWorktree: removeWorktree,
-    outsideCount: outsideOn ? outside.length : 0,
-    onImportWorktrees: () => setManaging('outside'),
-  };
+      // A worktree being made or removed holds the project's other git changes, which the host would refuse meanwhile.
+      git: {...git, busy: busy || creating.length > 0 || removing.length > 0},
+      placeOf: (key: string, own: ThreadSummary[]) => ({
+        active: activePlace === key,
+        onOpenThread,
+        threads: own,
+        activity: git.activity?.at === key ? git.activity : null,
+        jobs: workspace.gitJobs.filter(
+          j =>
+            j.projectId === project.id &&
+            (key === 'local' || key === 'cloud'
+              ? j.placement === key &&
+                (j.worktreeId === null || Boolean(j.also?.includes(null)))
+              : j.worktreeId === key || Boolean(j.also?.includes(key))),
+        ),
+      }),
+      openConflicts,
+      onNewWorktree: placement => setNaming({placement, group}),
+      creating,
+      removing,
+      onCreateWorktree: input => createWorktree(input, group),
+      onRemoveWorktree: removeWorktree,
+      outsideCount: outsideOn && group.id === 'default' ? outside.length : 0,
+      onImportWorktrees: () => setManaging('outside'),
+    };
 
-  const tree = (pl: Placement) => (
-    <PlaceTree
-      key={pl}
-      shared={shared}
-      placement={pl}
-      status={pl === 'local' ? localStatus : cloudStatus}
-      prs={pl === 'local' ? localPrs : cloudPrs}
-      folder={folder}
-      cloudItems={cloudMenuItems({
-        project,
-        busy,
-        onOpenPreview: () => setOpeningPreview(true),
-        onEditSecrets: () => setEditingSecrets(true),
-        onOpenCloudSettings,
-        onError: error => setNotice({error}),
-      })}
-      renaming={renaming}
-      onRenaming={setRenaming}
-    />
-  );
+    // Grouped by issue status (only while connected) or by PR status (only on git placements), else falls back to default.
+    const treeFor = (pl: Placement) => {
+      const status = pl === 'local' ? localStatus : cloudStatus;
+      const hasWorktrees =
+        pl === 'local' ? hasLocalWorktrees : hasCloudWorktrees;
 
-  // Cloud works on a clone of the project's git repository, so on a local host a project without git has no Cloud.
-  // On a cloud-only host (`cloudHome`), always show the Cloud tree (once ready) or setup row, plus any synced threads
-  // not already listed in Cloud places so the sidebar never renders blank.
-  const cloudReady = project.cloud?.state === 'ready';
-  const cloudView = cloudSidebarView({cloudHome, hasGit, cloudReady});
-  const cloudPrimary =
-    cloudView === 'none' ? null : cloudView === 'tree' ? (
-      tree('cloud')
-    ) : (
-      <CloudSetupPlace
-        key="cloud"
-        shared={shared}
-        cloudAvailable={workspace.placements.includes('cloud')}
-        onOpenCloudSettings={onOpenCloudSettings}
-      />
-    );
+      const effective = effectiveThreadGroupBy(groupBy, {
+        isGit: status?.git === true || hasWorktrees,
+        issuesConnected: issues[pl]?.connected === true,
+      });
 
-  const fallbackThreads = cloudHome
-    ? cloudFallbackThreads(project, threads, cloudReady).sort(
-        (a, b) => b.updatedAt - a.updatedAt,
-      )
-    : [];
+      if (effective === 'pr') return PrGroupedTree;
+      if (effective === 'status') return StatusGroupedTree;
 
-  const shownFallback = fallbackThreads.filter(
-    (t, i) => i < fallbackLimit || t.id === shared.activeThreadId,
-  );
+      return PlaceTree;
+    };
 
-  const cloudNodes =
-    cloudHome && fallbackThreads.length > 0 ? (
+    const tree = (pl: Placement) => {
+      const Tree = treeFor(pl);
+
+      return (
+        <Tree
+          key={pl}
+          shared={shared}
+          placement={pl}
+          status={pl === 'local' ? localStatus : cloudStatus}
+          prs={pl === 'local' ? localPrs : cloudPrs}
+          folder={folder}
+          cloudItems={cloudMenuItems({
+            project,
+            busy,
+            onOpenPreview: () => setOpeningPreview(true),
+            onEditSecrets: () => setEditingSecrets(true),
+            onOpenCloudSettings,
+            onError: error => setNotice({error}),
+          })}
+          renaming={renaming}
+          onRenaming={setRenaming}
+        />
+      );
+    };
+
+    // Cloud works on a clone of the project's git repository, so on a local host a project without git has no Cloud.
+    // On a cloud-only host (`cloudHome`), always show the Cloud tree (once ready) or setup row, plus any synced threads
+    // not already listed in Cloud places so the sidebar never renders blank.
+    const cloudReady = project.cloud?.state === 'ready';
+    const cloudView = cloudSidebarView({cloudHome, hasGit, cloudReady});
+    if (targetPlacement === 'local') return tree('local');
+
+    let cloudPrimary: ReactNode = null;
+
+    if (cloudView === 'tree') cloudPrimary = tree('cloud');
+    else if (cloudView === 'setup' && group.id === 'default') {
+      cloudPrimary = (
+        <CloudSetupPlace
+          key="cloud"
+          shared={shared}
+          cloudAvailable={workspace.placements.includes('cloud')}
+          onOpenCloudSettings={onOpenCloudSettings}
+        />
+      );
+    }
+
+    const fallbackThreads = cloudHome
+      ? cloudFallbackThreads(project, visibleThreads, cloudReady).sort(
+          (a, b) => b.updatedAt - a.updatedAt,
+        )
+      : [];
+
+    if (!fallbackThreads.length) return cloudPrimary;
+
+    return (
       <>
         {cloudPrimary}
-        <div className="mt-2.5 border-t border-hairline-soft pt-2.5">
-          {cloudReady && (
-            <p className="mb-1 px-2 type-caption text-muted-soft">
-              Synced from local
-            </p>
-          )}
-          <ul className="flex flex-col gap-px">
-            {shownFallback.map(t => (
-              <ProjectThreadRow
-                key={t.id}
-                project={project}
-                thread={t}
-                active={t.id === shared.activeThreadId}
-                onOpen={onOpenThread}
-              />
-            ))}
-          </ul>
-          <MoreFewer
-            more={Math.min(12, fallbackThreads.length - shownFallback.length)}
-            fewer={fallbackLimit > 12}
-            onMore={() => setFallbackLimit(n => n + 12)}
-            onFewer={() => setFallbackLimit(12)}
-            className="mt-px px-2"
-          />
-        </div>
+        <FallbackThreads
+          project={project}
+          threads={fallbackThreads}
+          cloudReady={cloudReady}
+          activeThreadId={activeThreadId}
+          onOpenThread={onOpenThread}
+        />
       </>
-    ) : (
-      cloudPrimary
     );
-
-  const nodes = cloudHome
-    ? cloudNodes
-    : !switchable || !cloudOn || side === 'local'
-      ? tree('local')
-      : cloudNodes;
+  };
 
   return (
     <div className="space-y-1">
       {/* Git work running in a place says so on that place's row. */}
-      <ProjectPrs.Provider value={{...localPrs, ...cloudPrs}}>
-        <div aria-busy={busy}>{nodes}</div>
-      </ProjectPrs.Provider>
+      <ProjectIssuesContext.Provider value={issues}>
+        <div aria-busy={busy}>
+          {projectsOn ? (
+            <ProjectDropZone project={project} onReveal={folders.reveal}>
+              {sections.map(section => {
+                const id = section.group.id;
+                const key = 'group:' + id;
+                const open = !folders.folds.has(key);
+
+                return (
+                  <ProjectFolder
+                    key={id}
+                    project={project}
+                    section={section}
+                    active={group.id === id}
+                    orchestrating={activeThread?.orchestratorGroupId === id}
+                    onOpenThread={onOpenThread}
+                    open={open}
+                    onToggle={() => folders.setFolded(key, open)}
+                    onReveal={() => folders.reveal(id)}
+                    canCreate={canWorktree}
+                    creating={creating.some(c => c.groupId === id)}
+                  >
+                    {open && renderTree(section)}
+                  </ProjectFolder>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => openGroupPage(project.id, true)}
+                className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 type-small text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
+              >
+                <PlusIcon size={14} />
+                New project
+              </button>
+            </ProjectDropZone>
+          ) : (
+            sections[0] && renderTree(sections[0])
+          )}
+        </div>
+      </ProjectIssuesContext.Provider>
 
       {editingSecrets && (
         <CloudSecretsDialog
@@ -657,6 +806,53 @@ export function ProjectThreads({
           }
         />
       )}
+    </div>
+  );
+}
+
+function FallbackThreads({
+  threads: fallbackThreads,
+  project,
+  cloudReady,
+  activeThreadId,
+  onOpenThread,
+}: {
+  threads: ThreadSummary[];
+  project: Project;
+  cloudReady: boolean;
+  activeThreadId: string | null;
+  onOpenThread?: () => void;
+}) {
+  const [fallbackLimit, setFallbackLimit] = useState(12);
+  const shownFallback = fallbackThreads.filter(
+    (t, i) => i < fallbackLimit || t.id === activeThreadId,
+  );
+
+  return (
+    <div className="mt-2.5 border-t border-hairline-soft pt-2.5">
+      {cloudReady && (
+        <p className="mb-1 px-2 type-caption text-muted-soft">
+          Synced from local
+        </p>
+      )}
+      <ul className="flex flex-col gap-px">
+        {shownFallback.map(t => (
+          <ProjectThreadRow
+            key={t.id}
+            project={project}
+            thread={t}
+            active={t.id === activeThreadId}
+            onOpen={onOpenThread}
+          />
+        ))}
+      </ul>
+      <MoreFewer
+        more={Math.min(12, fallbackThreads.length - shownFallback.length)}
+        fewer={fallbackLimit > 12}
+        onMore={() => setFallbackLimit(n => n + 12)}
+        onFewer={() => setFallbackLimit(12)}
+        className="mt-px px-2"
+      />
     </div>
   );
 }

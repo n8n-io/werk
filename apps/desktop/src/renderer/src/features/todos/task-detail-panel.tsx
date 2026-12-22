@@ -1,729 +1,788 @@
 import type {
-  TodoChecklistItem,
+  TodoCapabilities,
   TodoItem,
-  TodoPostCommentResult,
+  TodoSourceId,
   TodoUpdateInput,
-} from '@n8n-loop/protocol/host-api/todos';
-import type {Project} from '@n8n-loop/protocol/host-api/types';
-import {useEffect, useRef, useState} from 'react';
+} from '@n8n-werk/protocol/host-api/todos';
+import type {Project} from '@n8n-werk/protocol/host-api/types';
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  PlayIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+  XIcon,
+} from 'lucide-react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
+import {SettingsSelect} from '@/components/settings-select';
+import {SourceIcon} from '@/components/source-icons';
 import {Button} from '@/components/ui/button';
-import {ProjectGlyph} from '@/features/projects';
-import {NEED_DOT} from '@/features/sidebar';
+import {Input} from '@/components/ui/input';
+import {NEED_DOT} from '@/features/sidebar/thread-needs';
+import {showNotice} from '@/lib/notify';
+import {cn} from '@/lib/utils';
 
-import {SourceIcon} from './source-icons';
+import {formatRelativeUpdated} from './date-filters';
 
-function sourceName(source: TodoItem['source']): string {
-  switch (source) {
-    case 'local':
-      return 'Loop';
-    case 'todoist':
-      return 'Todoist';
-    case 'reminders':
-      return 'Apple Reminders';
-    case 'linear':
-      return 'Linear';
-    case 'github':
-      return 'GitHub';
-    case 'notion':
-      return 'Notion';
-    case 'gmail':
-      return 'Gmail';
-  }
-}
+const SOURCE_LABELS: Record<TodoSourceId, string> = {
+  local: 'n8n Werk',
+  linear: 'Linear',
+  notion: 'Notion',
+  todoist: 'Todoist',
+  github: 'GitHub',
+  reminders: 'Reminders',
+  gmail: 'Gmail',
+};
 
-function threadBadge(state: NonNullable<TodoItem['thread']>['state']) {
+const THREAD_STATE_LABEL: Record<
+  NonNullable<TodoItem['thread']>['state'],
+  string
+> = {
+  none: 'Idle',
+  'needs-input': 'Needs your input',
+  review: 'Ready for review',
+  failed: 'Needs attention',
+  running: 'Running in n8n Werk',
+  done: 'Finished',
+};
+
+type ThreadNeedKey = keyof typeof NEED_DOT;
+
+function threadStateNeed(
+  state: NonNullable<TodoItem['thread']>['state'],
+): ThreadNeedKey | null {
   switch (state) {
-    case 'running':
-      return {label: 'Running', dot: NEED_DOT.running, tone: 'text-sky-400'};
     case 'needs-input':
-      return {
-        label: 'Needs your input',
-        dot: NEED_DOT.waiting,
-        tone: 'text-amber-400',
-      };
-    case 'review':
-      return {
-        label: 'Ready to review',
-        dot: NEED_DOT.unread,
-        tone: 'text-emerald-400',
-      };
+      return 'waiting';
+    case 'running':
+      return 'running';
     case 'failed':
-      return {label: 'Failed', dot: NEED_DOT.failed, tone: 'text-rose-400'};
+      return 'failed';
+    case 'review':
+      return 'unread';
     default:
-      return {label: 'Idle', dot: 'bg-ink-faint', tone: 'text-muted-ink'};
+      return null;
   }
 }
 
-export function TaskDetailPanel({
+function SidebarSection({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="border-b border-line px-4 py-3.5">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-soft">
+          {title}
+        </span>
+        {hint && <span className="text-[10px] text-muted-soft">{hint}</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function DetailRow({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="grid grid-cols-[76px_1fr] items-center gap-2 py-1 text-[12px]">
+      <span className="text-muted-soft">{label}</span>
+      <div className="min-w-0 text-ink">{children}</div>
+    </div>
+  );
+}
+
+type TodoPatch = Omit<TodoUpdateInput, 'id'>;
+
+export interface TodoRightSidebarProps {
+  task: TodoItem;
+  capabilities?: TodoCapabilities;
+  projects: Project[];
+  onUpdate: (patch: TodoPatch) => Promise<void>;
+  onDelete: () => Promise<void>;
+  onRunInLoop: (projectId?: string) => Promise<void>;
+  onMoveThread: (projectId: string) => Promise<void>;
+  onOpenThread: (threadId: string) => void;
+}
+
+export function TodoRightSidebar(props: TodoRightSidebarProps) {
+  return <TodoRightSidebarBody key={props.task.id} {...props} />;
+}
+
+function TodoRightSidebarBody({
   task,
+  capabilities,
   projects,
-  onClose,
   onUpdate,
   onDelete,
   onRunInLoop,
-  onReply,
   onMoveThread,
-  onUnlinkThread,
-  onPostComment,
   onOpenThread,
-}: {
-  task: TodoItem;
-  projects: Project[];
-  onClose: () => void;
-  onUpdate: (input: TodoUpdateInput) => Promise<TodoItem>;
-  onDelete: (id: string) => Promise<void>;
-  onRunInLoop: (
-    id: string,
-    projectId?: string,
-    forceNew?: boolean,
-  ) => Promise<TodoItem>;
-  onReply: (id: string, text: string) => Promise<TodoItem>;
-  onMoveThread: (id: string, targetProjectId: string) => Promise<TodoItem>;
-  onUnlinkThread: (id: string) => Promise<TodoItem>;
-  onPostComment: (id: string, body: string) => Promise<TodoPostCommentResult>;
-  onOpenThread: (threadId: string) => void;
-}) {
-  const [titleDraft, setTitleDraft] = useState(task.title);
-  const [notesDraft, setNotesDraft] = useState(task.notes ?? '');
-  const [replyText, setReplyText] = useState('');
-  const [newStepText, setNewStepText] = useState('');
-  const [showChecklist, setShowChecklist] = useState(task.checklist.length > 0);
-  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
-  const [draftCommentOpen, setDraftCommentOpen] = useState(false);
-  const [draftCommentBody, setDraftCommentBody] = useState('');
-  const [commentStatus, setCommentStatus] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (draftCommentOpen && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [draftCommentOpen]);
-
-  const caps = task.capabilities;
-  const activeProject = projects.find(
-    p => p.id === (task.thread?.projectId ?? task.projectId),
+}: TodoRightSidebarProps) {
+  const [newStep, setNewStep] = useState('');
+  const [running, setRunning] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [checklistOpen, setChecklistOpen] = useState(
+    () => task.checklist.length > 0,
   );
 
-  const otherProjects = projects.filter(p => p.id !== activeProject?.id);
-  const canMoveThread =
-    Boolean(task.thread) &&
-    task.thread?.status === 'idle' &&
-    !task.thread?.hasWorktree;
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [descOverflowing, setDescOverflowing] = useState(false);
+  const descRef = useRef<HTMLParagraphElement | null>(null);
 
-  const runAction = async (fn: () => Promise<unknown>) => {
-    setActionError(null);
-    setBusy(true);
+  useEffect(() => {
+    const el = descRef.current;
+    if (!el || descExpanded) return;
+    setDescOverflowing(el.scrollHeight > el.clientHeight + 2);
+  }, [task.id, task.notes, descExpanded]);
+
+  const statusOptions = useMemo(() => {
+    const opts = capabilities?.statusOptions ?? [];
+
+    if (task.remoteStatus && !opts.some(o => o.id === task.remoteStatus?.id)) {
+      return [task.remoteStatus, ...opts];
+    }
+
+    return opts;
+  }, [capabilities?.statusOptions, task.remoteStatus]);
+
+  const projectOptions = useMemo(
+    () => [
+      {value: '__none__', label: 'No workspace'},
+      ...projects.map(p => ({value: p.id, label: p.name})),
+    ],
+    [projects],
+  );
+
+  const canDelete = task.source === 'local' || Boolean(capabilities?.canDelete);
+  const sourceLabel = SOURCE_LABELS[task.source] ?? task.source;
+  const currentProjectId = task.thread?.projectId ?? task.projectId ?? '';
+  const hasWorkflowStatus =
+    statusOptions.length > 0 && capabilities?.completionMode !== 'checkbox';
+
+  const runUpdate = async (
+    key: string,
+    patch: TodoPatch,
+    successTitle: string,
+  ) => {
+    setBusyAction(key);
 
     try {
-      await fn();
+      await onUpdate(patch);
+      showNotice({
+        id: `todo-${key}`,
+        tone: 'done',
+        title: successTitle,
+        duration: 2000,
+      });
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      showNotice({
+        id: `todo-${key}-err`,
+        tone: 'error',
+        title: 'Could not update task',
+        lines: [err instanceof Error ? err.message : String(err)],
+      });
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
-  const commitTitle = () => {
-    const trimmed = titleDraft.trim();
-    if (!caps.editableFields.title || !trimmed || trimmed === task.title)
-      return;
-    void runAction(() => onUpdate({id: task.id, title: trimmed}));
+  const handleStatusChange = async (statusId: string) => {
+    const opt = statusOptions.find(o => o.id === statusId);
+    await runUpdate(
+      'status',
+      {statusId},
+      opt ? `Status updated to ${opt.label}` : 'Status updated',
+    );
   };
 
-  const commitNotes = () => {
-    if (!caps.editableFields.notes || notesDraft === (task.notes ?? '')) return;
-    void runAction(() => onUpdate({id: task.id, notes: notesDraft}));
+  const handleToggleCompleted = async () => {
+    const next = !task.completed;
+    await runUpdate(
+      'complete',
+      {completed: next},
+      next ? 'Task completed' : 'Task reopened',
+    );
   };
 
-  const saveChecklist = (next: TodoChecklistItem[]) => {
-    void runAction(() => onUpdate({id: task.id, checklist: next}));
+  const handlePlanChange = async (plannedFor: string | null) => {
+    const label =
+      plannedFor === 'today'
+        ? 'Planned for Today'
+        : plannedFor === 'tomorrow'
+          ? 'Planned for Tomorrow'
+          : 'Removed planned date';
+
+    await runUpdate('plan', {plannedFor}, label);
   };
 
-  const addStep = () => {
-    const text = newStepText.trim();
-    if (!text) return;
-    setNewStepText('');
-    saveChecklist([
-      ...task.checklist,
-      {id: `step-${Date.now()}`, text, done: false},
-    ]);
-  };
+  const handleWorkspaceChange = async (value: string) => {
+    const nextProjectId = value === '__none__' ? null : value;
+    const projectName =
+      projects.find(p => p.id === nextProjectId)?.name ?? 'No workspace';
 
-  const openDraftComment = () => {
-    const defaultBody = task.thread?.summary
-      ? `Update from Loop:\n\n${task.thread.summary}`
-      : `Update on ${task.key ?? task.title}:`;
+    if (task.thread && nextProjectId) {
+      setBusyAction('workspace');
 
-    setDraftCommentBody(defaultBody);
-    setCommentStatus(null);
-    setDraftCommentOpen(true);
-  };
-
-  const handlePostComment = () => {
-    const body = draftCommentBody.trim();
-    if (!body) return;
-    void runAction(async () => {
-      const res = await onPostComment(task.id, body);
-
-      if (res.ok) {
-        setCommentStatus(`Posted to ${sourceName(task.source)}`);
-        setDraftCommentOpen(false);
-      } else {
-        setActionError(res.error ?? 'Failed to post comment.');
+      try {
+        await onMoveThread(nextProjectId);
+        showNotice({
+          id: 'todo-workspace',
+          tone: 'done',
+          title: `Moved thread to ${projectName}`,
+          duration: 2000,
+        });
+      } catch (err) {
+        showNotice({
+          id: 'todo-workspace-err',
+          tone: 'error',
+          title: 'Could not move workspace',
+          lines: [err instanceof Error ? err.message : String(err)],
+        });
+      } finally {
+        setBusyAction(null);
       }
-    });
+
+      return;
+    }
+
+    await runUpdate(
+      'workspace',
+      {projectId: nextProjectId},
+      nextProjectId ? `Workspace set to ${projectName}` : 'Workspace cleared',
+    );
   };
 
-  const handleSendReply = () => {
-    const text = replyText.trim();
+  const handleAddStep = async () => {
+    const text = newStep.trim();
     if (!text) return;
-    setReplyText('');
-    void runAction(() => onReply(task.id, text));
+    setNewStep('');
+    const next = [
+      ...task.checklist,
+      {id: `s-${Date.now()}`, text, done: false},
+    ];
+
+    await runUpdate('checklist', {checklist: next}, 'Checklist step added');
+  };
+
+  const handleToggleStep = async (stepId: string) => {
+    const next = task.checklist.map(s =>
+      s.id === stepId ? {...s, done: !s.done} : s,
+    );
+
+    try {
+      await onUpdate({checklist: next});
+    } catch (err) {
+      showNotice({
+        tone: 'error',
+        title: 'Could not update checklist',
+        lines: [err instanceof Error ? err.message : String(err)],
+      });
+    }
+  };
+
+  const handleRemoveStep = async (stepId: string) => {
+    const next = task.checklist.filter(s => s.id !== stepId);
+    await runUpdate(
+      'checklist-rm',
+      {checklist: next},
+      'Checklist step removed',
+    );
+  };
+
+  const handleRunInLoop = async () => {
+    if (running) return;
+    setRunning(true);
+
+    try {
+      await onRunInLoop(currentProjectId || undefined);
+      showNotice({
+        id: 'todo-run',
+        tone: 'done',
+        title: 'Started in n8n Werk',
+        duration: 2500,
+      });
+    } catch (err) {
+      showNotice({
+        id: 'todo-run-err',
+        tone: 'error',
+        title: 'Could not start in n8n Werk',
+        lines: [err instanceof Error ? err.message : String(err)],
+      });
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    setBusyAction('delete');
+
+    try {
+      await onDelete();
+      showNotice({
+        id: 'todo-delete',
+        tone: 'done',
+        title: 'Task deleted',
+        duration: 2500,
+      });
+    } catch (err) {
+      showNotice({
+        id: 'todo-delete-err',
+        tone: 'error',
+        title: 'Could not delete task',
+        lines: [err instanceof Error ? err.message : String(err)],
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDismissToggle = async () => {
+    const nextDismissed = !task.dismissed;
+    setBusyAction('dismiss');
+
+    try {
+      await onUpdate({dismissed: nextDismissed});
+      showNotice({
+        id: 'todo-dismiss',
+        tone: 'done',
+        title: nextDismissed
+          ? 'Dismissed from n8n Werk'
+          : 'Restored to n8n Werk',
+        duration: 4000,
+        actions: [
+          {
+            label: 'Undo',
+            onClick: () => {
+              void onUpdate({dismissed: !nextDismissed});
+            },
+          },
+        ],
+      });
+    } catch (err) {
+      showNotice({
+        id: 'todo-dismiss-err',
+        tone: 'error',
+        title: 'Could not update task',
+        lines: [err instanceof Error ? err.message : String(err)],
+      });
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   return (
-    <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-hairline bg-surface-card">
-      {/* Top bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-hairline px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2 text-[12px] text-muted-ink">
+    <div className="flex h-full min-h-0 flex-col bg-panel">
+      {/* Header: source + ticket key + primary Open in <Source> action */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <SourceIcon source={task.source} size={14} className="shrink-0" />
-          <span className="truncate font-medium text-ink">
-            {task.key ?? sourceName(task.source)}
+          <span className="truncate text-[12px] font-medium text-ink">
+            {task.key ?? sourceLabel}
           </span>
-          {task.url && (
-            <a
-              href={task.url}
-              target="_blank"
-              rel="noreferrer"
-              className="text-[11px] text-muted-soft underline-offset-2 hover:text-ink hover:underline"
-            >
-              Open
-            </a>
-          )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close detail panel"
-          className="rounded p-1 text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <path
-              d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
+        {task.url && (
+          <a
+            href={task.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-[5px] border border-line bg-surface-1 px-2 text-[11px] font-medium text-ink no-underline transition-colors hover:bg-hover"
+          >
+            Open in {sourceLabel}
+            <ExternalLinkIcon size={11} className="text-muted-soft" />
+          </a>
+        )}
       </div>
 
       {/* Scrollable body */}
-      <div
-        ref={scrollRef}
-        className="flex-1 space-y-5 overflow-y-auto px-4 py-4"
-      >
-        {actionError && (
-          <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-[12px] text-rose-300">
-            {actionError}
-          </div>
-        )}
-
-        {commentStatus && (
-          <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-[12px] text-emerald-300">
-            {commentStatus}
-          </div>
-        )}
-
-        {/* Title & Notes */}
-        <div className="space-y-2">
-          {caps.editableFields.title ? (
-            <textarea
-              rows={2}
-              value={titleDraft}
-              onChange={e => setTitleDraft(e.target.value)}
-              onBlur={commitTitle}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  e.currentTarget.blur();
-                }
-              }}
-              className="-mx-1.5 -my-1 block w-[calc(100%+0.75rem)] resize-none rounded-md bg-transparent px-1.5 py-1 text-[15px] font-semibold leading-snug text-ink outline-none focus:bg-floor-hover"
-            />
-          ) : (
-            <h2 className="text-[15px] font-semibold leading-snug text-ink">
-              {task.title}
-            </h2>
-          )}
-
-          {caps.editableFields.notes ? (
-            <textarea
-              rows={2}
-              value={notesDraft}
-              onChange={e => setNotesDraft(e.target.value)}
-              onBlur={commitNotes}
-              placeholder="Add notes..."
-              className="-mx-2 block w-[calc(100%+1rem)] resize-none rounded-md border border-transparent bg-transparent px-2 py-1 text-[12.5px] leading-relaxed text-muted-ink outline-none placeholder:text-muted-soft focus:border-hairline focus:bg-floor-hover"
-            />
-          ) : task.notes ? (
-            <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-muted-ink">
-              {task.notes}
-            </p>
-          ) : (
-            <p className="text-[12px] text-muted-soft">
-              Managed in {sourceName(task.source)}.
-            </p>
-          )}
-        </div>
-
-        {/* Properties */}
-        <div className="space-y-2.5 rounded-lg border border-hairline bg-surface/40 p-3 text-[12px]">
-          {/* Status */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-ink">Status</span>
-            {caps.statusOptions && caps.statusOptions.length > 0 ? (
-              <select
-                value={task.remoteStatus?.id ?? caps.statusOptions[0]?.id}
-                onChange={e =>
-                  void runAction(() =>
-                    onUpdate({id: task.id, statusId: e.target.value}),
-                  )
-                }
-                className="rounded-md border border-hairline bg-surface-card px-2 py-1 text-[12px] text-ink outline-none focus:border-cta"
-              >
-                {caps.statusOptions.map(opt => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <Button
-                size="xs"
-                variant={task.completed ? 'secondary' : 'outline'}
-                onClick={() =>
-                  void runAction(() =>
-                    onUpdate({id: task.id, completed: !task.completed}),
-                  )
-                }
-              >
-                {task.completed ? 'Completed' : 'Mark done'}
-              </Button>
-            )}
-          </div>
-
-          {/* When */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-1.5 text-muted-ink">
-              When
-              {!caps.syncsWhen && (
-                <span className="text-[10px] text-muted-soft">(Loop only)</span>
-              )}
-            </span>
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  {id: 'today', label: 'Today'},
-                  {id: 'tomorrow', label: 'Tomorrow'},
-                  {id: null, label: 'None'},
-                ] as const
-              ).map(opt => {
-                const active = task.plannedFor === opt.id;
-
-                return (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() =>
-                      void runAction(() =>
-                        onUpdate({id: task.id, plannedFor: opt.id}),
-                      )
-                    }
-                    className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
-                      active
-                        ? 'bg-selected font-medium text-on-selected'
-                        : 'text-muted-ink hover:bg-floor-hover hover:text-ink'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Separate read-only remote due badge on trackers */}
-          {!caps.syncsWhen && task.remoteDue && (
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-ink">
-                {sourceName(task.source)} due
-              </span>
-              <span className="text-[11px] tabular-nums text-ink">
-                {task.remoteDue}
-              </span>
-            </div>
-          )}
-
-          {/* Workspace (Rule 4: editable before thread, locked once thread exists) */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-ink">Workspace</span>
-            {!task.thread ? (
-              <select
-                value={task.projectId ?? ''}
-                onChange={e =>
-                  void runAction(() =>
-                    onUpdate({
-                      id: task.id,
-                      projectId: e.target.value || null,
-                    }),
-                  )
-                }
-                className="max-w-[180px] truncate rounded-md border border-hairline bg-surface-card px-2 py-1 text-[12px] text-ink outline-none focus:border-cta"
-              >
-                <option value="">Default workspace</option>
-                {projects.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <div className="relative flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onOpenThread(task.thread!.id)}
-                  className="flex items-center gap-1.5 rounded-md border border-hairline bg-surface-card px-2 py-1 text-[12px] text-ink transition-colors hover:border-hairline-strong"
-                  title="Open linked thread"
-                >
-                  <ProjectGlyph icon={activeProject?.icon} size={13} />
-                  <span className="max-w-[120px] truncate">
-                    {activeProject?.name ?? 'Workspace'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceMenuOpen(o => !o)}
-                  aria-label="Thread workspace options"
-                  className="rounded border border-hairline bg-surface-card px-1.5 py-1 text-[11px] text-muted-ink hover:text-ink"
-                >
-                  ···
-                </button>
-
-                {workspaceMenuOpen && (
-                  <div className="absolute right-0 top-full z-20 mt-1 w-60 rounded-lg border border-hairline bg-surface-card p-1.5 shadow-lg">
-                    {otherProjects.length > 0 && (
-                      <>
-                        <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-soft">
-                          Move thread
-                        </div>
-                        {canMoveThread ? (
-                          otherProjects.map(p => (
-                            <button
-                              key={`move-${p.id}`}
-                              type="button"
-                              onClick={() => {
-                                setWorkspaceMenuOpen(false);
-                                void runAction(() =>
-                                  onMoveThread(task.id, p.id),
-                                );
-                              }}
-                              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] text-ink hover:bg-floor-hover"
-                            >
-                              <ProjectGlyph icon={p.icon} size={13} />
-                              <span className="truncate">{p.name}</span>
-                            </button>
-                          ))
-                        ) : (
-                          <div className="px-2 py-1 text-[11px] text-muted-soft">
-                            {task.thread.hasWorktree
-                              ? 'Locked to a git worktree.'
-                              : 'Wait for the thread to finish.'}
-                          </div>
-                        )}
-
-                        <div className="my-1 border-t border-hairline" />
-                        <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-soft">
-                          Start new thread in
-                        </div>
-                        {otherProjects.map(p => (
-                          <button
-                            key={`new-${p.id}`}
-                            type="button"
-                            onClick={() => {
-                              setWorkspaceMenuOpen(false);
-                              void runAction(() =>
-                                onRunInLoop(task.id, p.id, true),
-                              );
-                            }}
-                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] text-ink hover:bg-floor-hover"
-                          >
-                            <ProjectGlyph icon={p.icon} size={13} />
-                            <span className="truncate">{p.name}</span>
-                          </button>
-                        ))}
-                        <div className="my-1 border-t border-hairline" />
-                      </>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setWorkspaceMenuOpen(false);
-                        void runAction(() => onUnlinkThread(task.id));
-                      }}
-                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-[12px] text-rose-400 hover:bg-floor-hover"
-                    >
-                      Unlink thread
-                    </button>
-                  </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* 1. Overview */}
+        <section className="border-b border-line px-4 py-3.5">
+          <h2 className="text-[14px] font-semibold leading-snug text-ink">
+            {task.title}
+          </h2>
+          {task.notes && (
+            <div className="mt-2">
+              <p
+                ref={descRef}
+                className={cn(
+                  'whitespace-pre-wrap text-[12px] leading-relaxed text-muted-ink',
+                  !descExpanded && 'line-clamp-4',
                 )}
+              >
+                {task.notes}
+              </p>
+              {(descOverflowing || descExpanded) && (
+                <button
+                  type="button"
+                  onClick={() => setDescExpanded(v => !v)}
+                  className="mt-1.5 text-[11px] font-medium text-muted-ink transition-colors hover:text-ink"
+                >
+                  {descExpanded ? 'Show less' : 'Show more'}
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* 2. Ticket Details */}
+        <SidebarSection title="Details">
+          <div className="flex flex-col">
+            <DetailRow label="Status">
+              {hasWorkflowStatus ? (
+                <SettingsSelect
+                  small
+                  label={
+                    task.remoteStatus?.label ??
+                    statusOptions[0]?.label ??
+                    'Status'
+                  }
+                  value={task.remoteStatus?.id ?? statusOptions[0]?.id ?? ''}
+                  onValueChange={v => void handleStatusChange(v)}
+                  options={statusOptions.map(s => ({
+                    value: s.id,
+                    label: s.label,
+                  }))}
+                  disabled={busyAction === 'status'}
+                  aria-label="Status"
+                />
+              ) : (
+                <button
+                  type="button"
+                  disabled={busyAction === 'complete'}
+                  onClick={() => void handleToggleCompleted()}
+                  className="inline-flex h-6 items-center gap-1.5 rounded-[5px] border border-line bg-surface-1 px-2 text-[11.5px] font-medium text-ink transition-colors hover:bg-hover disabled:opacity-50"
+                >
+                  {task.completed ? (
+                    <>
+                      <CheckIcon size={11} className="text-muted-soft" />
+                      Completed
+                    </>
+                  ) : (
+                    'Open'
+                  )}
+                </button>
+              )}
+            </DetailRow>
+
+            {task.assignee && (
+              <DetailRow label="Assignee">
+                <span className="truncate font-medium text-ink">
+                  {task.assignee}
+                </span>
+              </DetailRow>
+            )}
+
+            {task.priority && (
+              <DetailRow label="Priority">
+                <span className="text-ink">{task.priority}</span>
+              </DetailRow>
+            )}
+
+            {task.team && (
+              <DetailRow label="Team">
+                <span className="truncate text-muted-ink">{task.team}</span>
+              </DetailRow>
+            )}
+
+            {task.labels && task.labels.length > 0 && (
+              <DetailRow label="Labels">
+                <div className="flex flex-wrap gap-1">
+                  {task.labels.map(label => (
+                    <span
+                      key={label}
+                      className="rounded border border-line bg-surface-1 px-1.5 py-0.5 text-[10.5px] text-muted-ink"
+                    >
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              </DetailRow>
+            )}
+
+            {task.remoteDue && (
+              <DetailRow label="Due">
+                <span className="tabular-nums text-ink">{task.remoteDue}</span>
+              </DetailRow>
+            )}
+
+            <DetailRow label="Updated">
+              <span className="tabular-nums text-muted-soft">
+                {formatRelativeUpdated(task.updatedAt)}
+              </span>
+            </DetailRow>
+          </div>
+        </SidebarSection>
+
+        {/* 3. Planning (Loop only) */}
+        <SidebarSection title="Planning" hint="n8n Werk only">
+          <div className="flex flex-col gap-1.5">
+            <DetailRow label="When">
+              <div className="inline-flex rounded-[6px] border border-line bg-surface-1 p-0.5">
+                {(
+                  [
+                    {id: 'today', label: 'Today'},
+                    {id: 'tomorrow', label: 'Tomorrow'},
+                    {id: null, label: 'None'},
+                  ] as const
+                ).map(opt => {
+                  const active =
+                    opt.id === null
+                      ? !task.plannedFor
+                      : task.plannedFor === opt.id;
+
+                  return (
+                    <button
+                      key={String(opt.id)}
+                      type="button"
+                      disabled={busyAction === 'plan'}
+                      onClick={() => void handlePlanChange(opt.id)}
+                      className={cn(
+                        'rounded-[4px] px-2 py-0.5 text-[11px] font-medium transition-colors',
+                        active
+                          ? 'bg-selected text-ink'
+                          : 'text-muted-soft hover:text-ink',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
+            </DetailRow>
+
+            {projects.length > 0 && (
+              <DetailRow label="Workspace">
+                <SettingsSelect
+                  small
+                  label={
+                    projectOptions.find(
+                      o => o.value === (currentProjectId || '__none__'),
+                    )?.label ?? 'No workspace'
+                  }
+                  value={currentProjectId || '__none__'}
+                  onValueChange={v => void handleWorkspaceChange(v)}
+                  options={projectOptions}
+                  disabled={busyAction === 'workspace'}
+                  aria-label="Workspace"
+                />
+              </DetailRow>
             )}
           </div>
-        </div>
 
-        {/* Checklist (Rule 5: collapsed when empty) */}
-        <div>
-          {!showChecklist ? (
+          {/* Collapsible private checklist */}
+          <div className="mt-3 pt-2.5 border-t border-line/60">
             <button
               type="button"
-              onClick={() => setShowChecklist(true)}
-              className="text-[12px] text-muted-soft transition-colors hover:text-ink"
+              onClick={() => setChecklistOpen(v => !v)}
+              className="flex w-full items-center justify-between text-[11px] font-medium text-muted-ink transition-colors hover:text-ink"
             >
-              + Add checklist
-            </button>
-          ) : (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium uppercase tracking-wide text-muted-soft">
-                  Checklist
-                  {caps.checklistMode === 'local-only' && ' (private)'}
+              <span className="flex items-center gap-1">
+                <ChevronRightIcon
+                  size={12}
+                  className={cn(
+                    'transition-transform',
+                    checklistOpen && 'rotate-90',
+                  )}
+                />
+                Checklist
+              </span>
+              {task.checklist.length > 0 && (
+                <span className="tabular-nums text-[10.5px] text-muted-soft">
+                  {task.checklist.filter(s => s.done).length}/
+                  {task.checklist.length}
                 </span>
-              </div>
-              <div className="space-y-1">
+              )}
+            </button>
+
+            {checklistOpen && (
+              <div className="mt-2 flex flex-col gap-1.5">
                 {task.checklist.map(step => (
                   <div
                     key={step.id}
-                    className="group flex items-center gap-2 rounded px-1 py-1 hover:bg-floor-hover"
+                    className="group flex items-center gap-2 text-[12px]"
                   >
-                    <input
-                      type="checkbox"
-                      checked={step.done}
-                      onChange={() =>
-                        saveChecklist(
-                          task.checklist.map(s =>
-                            s.id === step.id ? {...s, done: !s.done} : s,
-                          ),
-                        )
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleStep(step.id)}
+                      className={cn(
+                        'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition-colors',
+                        step.done
+                          ? 'border-ink bg-ink text-panel'
+                          : 'border-muted-soft hover:border-ink',
+                      )}
+                      aria-label={
+                        step.done ? 'Mark step incomplete' : 'Mark step done'
                       }
-                      className="h-3.5 w-3.5 rounded border-hairline accent-cta"
-                    />
+                    >
+                      {step.done && <CheckIcon size={9} strokeWidth={3} />}
+                    </button>
                     <span
-                      className={`flex-1 text-[12.5px] ${
-                        step.done ? 'text-muted-soft line-through' : 'text-ink'
-                      }`}
+                      className={cn(
+                        'min-w-0 flex-1 truncate',
+                        step.done ? 'text-muted-soft line-through' : 'text-ink',
+                      )}
                     >
                       {step.text}
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        saveChecklist(
-                          task.checklist.filter(s => s.id !== step.id),
-                        )
-                      }
-                      className="text-[11px] text-muted-soft opacity-0 hover:text-rose-400 group-hover:opacity-100"
+                      onClick={() => void handleRemoveStep(step.id)}
+                      className="rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:text-ink group-hover:opacity-100"
+                      aria-label="Remove step"
                     >
-                      ×
+                      <XIcon size={11} />
                     </button>
                   </div>
                 ))}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={newStepText}
-                  onChange={e => setNewStepText(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addStep();
-                    }
-                  }}
-                  placeholder="Add a step..."
-                  className="flex-1 rounded-md border border-hairline bg-surface px-2 py-1 text-[12px] text-ink outline-none placeholder:text-muted-soft focus:border-cta"
-                />
-                <Button size="xs" variant="ghost" onClick={addStep}>
-                  Add
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
 
-        {/* Loop Thread Section */}
-        <div className="space-y-2.5 rounded-lg border border-hairline bg-surface/50 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-muted-soft">
-              Loop thread
-            </span>
-            {task.thread && (
-              <span
-                className={`flex items-center gap-1.5 text-[11px] font-medium ${threadBadge(task.thread.state).tone}`}
-              >
-                {task.thread.state === 'running' ? (
-                  <SpinnerIcon size={11} />
-                ) : (
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${threadBadge(task.thread.state).dot}`}
+                <div className="mt-1 flex items-center gap-1.5">
+                  <Input
+                    value={newStep}
+                    onChange={e => setNewStep(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleAddStep();
+                      }
+                    }}
+                    placeholder="Add a step…"
+                    className="h-7 flex-1 text-[11.5px]"
                   />
-                )}
-                {threadBadge(task.thread.state).label}
-              </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!newStep.trim()}
+                    onClick={() => void handleAddStep()}
+                    className="h-7 px-2"
+                    aria-label="Add step"
+                  >
+                    <PlusIcon size={12} />
+                  </Button>
+                </div>
+              </div>
             )}
           </div>
+        </SidebarSection>
 
-          {!task.thread ? (
-            <div className="space-y-2">
-              <p className="text-[12px] text-muted-ink">
-                Hand this task to Loop to investigate, draft changes, or prepare
-                a summary in a private thread.
-              </p>
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() => void runAction(() => onRunInLoop(task.id))}
-                className="w-full"
-              >
-                Run in Loop
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {task.thread.summary && (
-                <p className="line-clamp-4 text-[12px] leading-relaxed text-ink">
-                  {task.thread.summary}
-                </p>
-              )}
+        {/* 4. Loop Thread */}
+        <SidebarSection title="n8n Werk thread">
+          {task.thread ? (
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2 text-[12px] font-medium text-ink">
+                  {(() => {
+                    const need = threadStateNeed(task.thread.state);
 
-              <div className="flex items-center gap-2">
+                    if (need === 'running') {
+                      return (
+                        <SpinnerIcon
+                          size={12}
+                          className="shrink-0 text-muted-ink"
+                        />
+                      );
+                    }
+
+                    if (need) {
+                      return (
+                        <span className={cn('shrink-0', NEED_DOT[need])} />
+                      );
+                    }
+
+                    return (
+                      <CheckIcon
+                        size={12}
+                        className="shrink-0 text-muted-soft"
+                      />
+                    );
+                  })()}
+                  <span className="truncate">
+                    {THREAD_STATE_LABEL[task.thread.state]}
+                  </span>
+                </div>
                 <Button
-                  size="xs"
+                  type="button"
+                  size="sm"
+                  variant="outline"
                   onClick={() => onOpenThread(task.thread!.id)}
-                  className="flex-1"
+                  className="h-7 shrink-0 px-2.5 text-[11.5px]"
                 >
                   Open thread
                 </Button>
-
-                {caps.commentPolicy !== 'none' && (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={openDraftComment}
-                  >
-                    Draft comment
-                  </Button>
-                )}
               </div>
 
-              {/* Private inline reply */}
-              <div className="flex items-center gap-1.5 pt-1">
-                <input
-                  type="text"
-                  value={replyText}
-                  onChange={e => setReplyText(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      handleSendReply();
-                    }
-                  }}
-                  placeholder="Reply privately to Loop..."
-                  className="flex-1 rounded-md border border-hairline bg-surface-card px-2.5 py-1.5 text-[12px] text-ink outline-none placeholder:text-muted-soft focus:border-cta"
-                />
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  disabled={!replyText.trim() || busy}
-                  onClick={handleSendReply}
-                >
-                  Send
-                </Button>
-              </div>
+              {task.thread.summary && (
+                <p className="line-clamp-3 text-[12px] leading-relaxed text-muted-ink">
+                  {task.thread.summary}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[12px] text-muted-ink">
+                No thread linked yet.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={running}
+                onClick={() => void handleRunInLoop()}
+                className="h-7 shrink-0 gap-1.5 px-2.5 text-[11.5px]"
+              >
+                {running ? <SpinnerIcon size={11} /> : <PlayIcon size={11} />}
+                {running ? 'Starting…' : 'Run in n8n Werk'}
+              </Button>
             </div>
           )}
-
-          {/* Explicit Draft Comment Preview (Rule 6: never 1-click publish) */}
-          {draftCommentOpen && (
-            <div className="space-y-2 border-t border-hairline pt-2.5">
-              <div className="text-[11px] font-medium text-ink">
-                Draft comment for {task.key ?? sourceName(task.source)}
-              </div>
-              <textarea
-                rows={4}
-                value={draftCommentBody}
-                onChange={e => setDraftCommentBody(e.target.value)}
-                className="w-full resize-none rounded-md border border-hairline bg-surface-card p-2 text-[12px] text-ink outline-none focus:border-cta"
-              />
-              <div className="flex items-center justify-end gap-1.5">
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setDraftCommentOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  size="xs"
-                  disabled={!draftCommentBody.trim() || busy}
-                  onClick={handlePostComment}
-                >
-                  Post to {sourceName(task.source)}
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
+        </SidebarSection>
       </div>
 
-      {/* Footer danger action (Rule 7) */}
-      <div className="flex items-center justify-between border-t border-hairline px-4 py-2.5">
-        {caps.canDelete ? (
+      {/* Footer: Delete or Dismiss */}
+      <div className="flex shrink-0 items-center justify-between border-t border-line px-4 py-2">
+        {canDelete ? (
           <button
             type="button"
-            disabled={busy}
-            onClick={() =>
-              void runAction(async () => {
-                await onDelete(task.id);
-                onClose();
-              })
-            }
-            className="text-[12px] text-muted-soft transition-colors hover:text-rose-400"
+            disabled={busyAction === 'delete'}
+            onClick={() => void handleDelete()}
+            className="inline-flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] text-muted-soft transition-colors hover:bg-hover hover:text-danger disabled:opacity-50"
           >
+            <Trash2Icon size={12} />
             Delete task
           </button>
         ) : (
           <button
             type="button"
-            disabled={busy}
-            onClick={() =>
-              void runAction(async () => {
-                await onUpdate({id: task.id, dismissed: !task.dismissed});
-                onClose();
-              })
-            }
-            className="text-[12px] text-muted-soft transition-colors hover:text-ink"
+            disabled={busyAction === 'dismiss'}
+            onClick={() => void handleDismissToggle()}
+            className="inline-flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] text-muted-soft transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
           >
-            {task.dismissed ? 'Restore to Loop' : 'Dismiss from Loop'}
+            {task.dismissed ? (
+              <>
+                <RotateCcwIcon size={12} />
+                Restore to n8n Werk
+              </>
+            ) : (
+              'Dismiss from n8n Werk'
+            )}
           </button>
         )}
       </div>
-    </aside>
+    </div>
   );
 }

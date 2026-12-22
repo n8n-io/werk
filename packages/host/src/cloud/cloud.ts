@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join, posix, resolve} from 'node:path';
 
-import type {CloudProgressEvent} from '@n8n-loop/protocol/host-api/types';
+import type {CloudProgressEvent} from '@n8n-werk/protocol/host-api/types';
 import {
   type CloudOrigin,
   type CloudProgress,
@@ -13,7 +13,7 @@ import {
   type CloudWorktree,
   daytonaProvider,
   type MachineFile,
-} from '@n8n-loop/sandbox';
+} from '@n8n-werk/sandbox';
 
 import {ProjectNotFoundError} from '../dispatcher';
 import type {HostEnv} from '../env';
@@ -35,8 +35,7 @@ export class CloudOffError extends Error {
 export class CloudSetupError extends Error {}
 
 /** The branch a cloud thread from before project machines worked on, in its own box. */
-export const cloudBranch = (threadId: string) =>
-  `rokura/${threadId.slice(0, 8)}`;
+export const cloudBranch = (threadId: string) => `loop/${threadId.slice(0, 8)}`;
 
 /**
  * Each project's Cloud: one machine per project, holding Cloud's checkout (the repositories, on whatever branch Cloud
@@ -571,7 +570,7 @@ async function folderOrigin(
     }
   }
 
-  // On a cloud host, synced folder sources have no local path — fall back to their recorded repo identity.
+  // On a cloud host, synced folder sources have no local path - fall back to their recorded repo identity.
   if (repo?.remote) {
     const url = /^https?:\/\/|^git@/i.test(repo.remote)
       ? repo.remote

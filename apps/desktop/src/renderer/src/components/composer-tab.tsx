@@ -33,29 +33,42 @@ export const TAB_ICON_ACTION_LAST = 'min-w-12 px-1.5';
  */
 export function TabIconAction({
   label,
+  tooltip,
+  disabled,
   className,
   children,
   ...props
-}: React.ComponentProps<'button'> & {label: string}): React.JSX.Element {
+}: React.ComponentProps<'button'> & {
+  label: string;
+  /** Tooltip copy when it explains more than the button's accessible name (e.g. why it is disabled). */
+  tooltip?: string;
+}): React.JSX.Element {
+  const {onClick, type = 'button', ...rest} = props;
+
+  // Use aria-disabled instead of native `disabled` so the tooltip still opens on hover and keyboard focus.
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <button
-            type="button"
+            type={disabled ? 'button' : type}
             aria-label={label}
+            aria-disabled={disabled || undefined}
+            onClick={disabled ? undefined : onClick}
             className={cn(
               'inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md border border-hairline bg-surface text-muted-ink transition-colors duration-(--duration-fast)',
-              'hover:border-hairline-strong/40 hover:bg-surface-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-50',
+              disabled
+                ? 'cursor-not-allowed opacity-50'
+                : 'hover:border-hairline-strong/40 hover:bg-surface-strong hover:text-ink',
               className,
             )}
-            {...props}
+            {...rest}
           />
         }
       >
         {children}
       </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent>{tooltip ?? label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -69,7 +82,7 @@ export function TabIconAction({
 export function ComposerTab({
   className,
   ...props
-}: React.ComponentProps<'div'>) {
+}: React.ComponentProps<'div'>): React.JSX.Element {
   return (
     <div
       className={cn(

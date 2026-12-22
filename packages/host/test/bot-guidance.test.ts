@@ -21,7 +21,7 @@ test('team context and handoff notes distinguish managers, teammates and reports
   const text = botContext(me, undefined, undefined, false, [...others, me]);
   assert.match(text, /You report to: Lead/);
   assert.match(text, /Your teammates .*Peer/);
-  assert.match(text, /Scout — manages: Helper/);
+  assert.match(text, /Scout - manages: Helper/);
   const note = botsNote(others, undefined, me);
   assert.ok(note);
   assert.match(note.text, /Lead \[your manager\]/);
@@ -42,8 +42,8 @@ test('team context and handoff roles follow deep reports and stop at cycles', ()
 
   for (const me of [root, {...root, parentId: deep.id}]) {
     const text = botContext(me, undefined, undefined, false, [...others, me]);
-    assert.match(text, /Helper — manages: Analyst/);
-    assert.doesNotMatch(text, /Analyst — manages: Ledger/);
+    assert.match(text, /Helper - manages: Analyst/);
+    assert.doesNotMatch(text, /Analyst - manages: Ledger/);
     assert.match(
       botsNote(others, undefined, me)!.text,
       /Helper \[reports to Scout\]/,
@@ -88,7 +88,7 @@ test("a bot's context says what it can't do, so it doesn't promise it", () => {
   const limits = text.slice(at);
 
   // Routines need the app open, and missed runs fire once.
-  assert.match(limits, /only while n8n Loop is open/);
+  assert.match(limits, /only while n8n Werk is open/);
   assert.match(limits, /runs once when it next opens/);
   // No channel to the user outside the app, short of a connected app's tools.
   assert.match(limits, /Slack, phone or email/);
@@ -142,4 +142,10 @@ test('threads that are not a bot conversation are never hurried', async () => {
   await t.check('turn');
   t.advance(BOT_TURN_BUDGET_MS * 10);
   assert.equal(await t.check('step'), undefined);
+});
+
+test('the Bots context section is marked own so it stays out of the shared cached prefix', () => {
+  const section = botGuidance(() => bot).sections?.[0];
+  assert.equal(section?.title, 'Bots');
+  assert.equal(section?.own, true);
 });

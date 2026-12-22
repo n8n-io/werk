@@ -16,7 +16,7 @@ import {
   MAX_SCRATCHPAD_ENTRY_DATA_CHARS,
   MAX_SCRATCHPAD_READ_LIMIT,
   MAX_SCRATCHPAD_TTL_MS,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {copyStorage} from '../src/data/copy-storage.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
@@ -28,6 +28,9 @@ import type {Storage} from '../src/data/storage.ts';
 import {connectInMemory, createHost} from '../src/index.ts';
 import {ScratchpadStore} from '../src/stores/scratchpad-store.ts';
 import {testEnv} from './host-env.ts';
+import {sharePostgresForFile} from './shared-postgres.ts';
+
+sharePostgresForFile();
 
 interface BackendCase {
   name: string;

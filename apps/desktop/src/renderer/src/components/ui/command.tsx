@@ -35,6 +35,7 @@ export function CommandSearch({
       <SearchIcon />
       <input
         spellCheck={false}
+        aria-label={props.placeholder}
         className={cn(menuSearchInputClass, className)}
         {...props}
       />
@@ -73,18 +74,23 @@ export function CommandMeta({className, ...props}: ComponentProps<'span'>) {
 /** Key hints, e.g. keys={[['↵', 'Switch'], ['esc', 'Close']]}. */
 export function CommandFooter({
   keys,
+  right,
   className,
 }: {
   keys: [key: ReactNode, label: ReactNode][];
+  right?: ReactNode;
   className?: string;
 }) {
   return (
-    <div className={cn(menuFooterClass, className)}>
+    <div className={cn(menuFooterClass, 'items-center', className)}>
       {keys.map(([key, label], i) => (
         <KeyHint key={i} k={key}>
           {label}
         </KeyHint>
       ))}
+      {right && (
+        <span className="ml-auto flex items-center gap-1.5">{right}</span>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {PlaceTabs} from '@n8n-loop/protocol/host-api/types';
+import type {PlaceTabs} from '@n8n-werk/protocol/host-api/types';
 
 import {Tabs} from '../src/main/tabs.ts';
 import type {Terminals} from '../src/main/terminals.ts';

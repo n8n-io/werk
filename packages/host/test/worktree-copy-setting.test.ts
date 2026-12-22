@@ -6,7 +6,7 @@ import {test} from 'node:test';
 
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(path.join(tmpdir(), 'rokura-worktree-copy-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'loop-worktree-copy-'));
 
 testEnv(dir);
 

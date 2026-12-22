@@ -1,4 +1,4 @@
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 /** The haloed dot every thread state uses, wherever it shows: thread rows, place headers, the title bar's switcher. */
 export const NEED_DOT = {

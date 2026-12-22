@@ -4,15 +4,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import {
   type TriggerEvent,
   describeTrigger,
   subjectActions,
   triggerAction,
   triggerMatches,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 
 import {Bots} from '../src/bots/bots.ts';
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
@@ -688,6 +688,61 @@ test('GitCommitWatcher emits on commits, amends and worktree commits, and ignore
     await waitFor(() => got.length === 4);
     assert.equal(got[3]?.branch, 'wt-branch');
     assert.equal(got[3]?.subject, 'Worktree commit');
+  } finally {
+    watcher.stop();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('GitCommitWatcher caps native fs.watch handles and polls overflow repos', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-commit-overflow-'));
+  const repo1 = join(dir, 'repo1');
+  const repo2 = join(dir, 'repo2');
+  const got: CommittedInfo[] = [];
+
+  const watcher = new GitCommitWatcher({
+    listRepos: () => [
+      {projectId: 'p1', folderPath: repo1},
+      {projectId: 'p2', folderPath: repo2},
+    ],
+    onCommit: info => got.push(info),
+    debounceMs: 30,
+    maxNativeWatchedRepos: 1,
+    pollIntervalMs: 40,
+  });
+
+  try {
+    for (const repo of [repo1, repo2]) {
+      await git(dir, ['init', '-b', 'main', repo]);
+      await git(repo, ['config', 'user.name', 'Ada']);
+      await git(repo, ['config', 'user.email', 'ada@example.com']);
+      writeFileSync(join(repo, 'a.txt'), 'init\n');
+      await git(repo, ['add', 'a.txt']);
+      await git(repo, ['commit', '-m', 'Initial commit']);
+    }
+
+    watcher.start();
+    await watcher.refresh();
+
+    // Commit in both the native-watched repo and the polled overflow repo.
+    writeFileSync(join(repo1, 'a.txt'), 'v1\n');
+    await git(repo1, ['add', 'a.txt']);
+    await git(repo1, ['commit', '-m', 'Native repo commit']);
+
+    writeFileSync(join(repo2, 'a.txt'), 'v1\n');
+    await git(repo2, ['add', 'a.txt']);
+    await git(repo2, ['commit', '-m', 'Overflow repo commit']);
+
+    await waitFor(() => got.length === 2);
+    assert.deepEqual(
+      got
+        .map(g => ({projectId: g.projectId, subject: g.subject}))
+        .sort((a, b) => a.projectId.localeCompare(b.projectId)),
+      [
+        {projectId: 'p1', subject: 'Native repo commit'},
+        {projectId: 'p2', subject: 'Overflow repo commit'},
+      ],
+    );
   } finally {
     watcher.stop();
     rmSync(dir, {recursive: true, force: true});

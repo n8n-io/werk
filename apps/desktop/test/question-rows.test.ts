@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {Question} from '@n8n-loop/protocol';
+import type {Question} from '@n8n-werk/protocol';
 
 import {rowsOf} from '../src/renderer/src/features/transcript/question-rows.ts';
 

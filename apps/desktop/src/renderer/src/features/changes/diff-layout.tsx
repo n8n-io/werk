@@ -24,7 +24,7 @@ export function DiffLayoutToggle({
     <fieldset
       aria-label="Diff layout"
       className={cn(
-        'inline-flex h-[30px] shrink-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline-soft bg-[color-mix(in_oklab,var(--color-floor),var(--color-ink)_3%)] p-0.5',
+        'inline-flex h-[30px] shrink-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline bg-floor p-0.5',
         className,
       )}
     >
@@ -40,10 +40,10 @@ export function DiffLayoutToggle({
             title={label}
             onClick={() => onChange(value)}
             className={cn(
-              'inline-flex h-full w-6 cursor-pointer items-center justify-center rounded-[calc(var(--radius-control)-3px)] outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
+              'inline-flex h-full w-6 cursor-pointer items-center justify-center rounded-[calc(var(--radius-control)-2px)] outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
               active
-                ? 'bg-selected text-ink shadow-(--shadow-card-edge)'
-                : 'text-muted-soft hover:bg-floor-hover hover:text-ink',
+                ? 'bg-surface text-ink shadow-(--shadow-card-edge) dark:bg-surface-strong'
+                : 'text-muted-ink hover:bg-floor-hover hover:text-ink',
             )}
           >
             <Icon size={14} />

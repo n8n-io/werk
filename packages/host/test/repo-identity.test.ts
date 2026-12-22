@@ -43,8 +43,8 @@ test('paths in the data folder are saved relative to it; others stay as they are
 });
 
 test("a project's folders record which repository they are, and worktree paths move with the data folder", async () => {
-  const data = temp('rokura-data-');
-  const repo = temp('rokura-repo-');
+  const data = temp('loop-data-');
+  const repo = temp('loop-repo-');
   const run = (...args: string[]) =>
     execFileSync('git', args, {cwd: repo, stdio: 'ignore'});
 

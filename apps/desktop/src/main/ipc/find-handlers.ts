@@ -1,4 +1,4 @@
-import type {Handlers} from '@n8n-loop/host';
+import type {Handlers} from '@n8n-werk/host';
 
 import type {AppFind} from '../find';
 

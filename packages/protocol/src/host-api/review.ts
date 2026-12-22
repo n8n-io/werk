@@ -196,6 +196,13 @@ export const ReviewQuestion = ReviewAsk.pick({
   endLine: true,
   code: true,
 }).extend({
+  /** Optional branch diff scope when asking about a branch/PR review instead of uncommitted changes. */
+  scope: z
+    .object({
+      stage: z.literal('branch'),
+      base: z.string().min(1).max(300),
+    })
+    .optional(),
   /** The thread so far, for a follow-up: earlier questions and their answers, oldest first. */
   earlier: z
     .array(
