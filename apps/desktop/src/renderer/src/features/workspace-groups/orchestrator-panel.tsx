@@ -21,10 +21,12 @@ import {Switch} from '@/components/ui/switch';
 import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/components/ui/tabs';
 import type {TodosState} from '@/features/todos';
 import type {Item} from '@/features/transcript/transcript-reducer';
+import {orchestratorArchiveLabel} from '@/lib/archive-time';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 
+import {NewConversation} from './new-conversation';
 import {ProjectPRs} from './project-prs';
 import {useActivity} from './use-activity';
 import {useProjectLinear} from './use-project-linear';
@@ -39,8 +41,19 @@ interface Props {
   items: readonly Item[];
 }
 
-function Settings({project, group}: Props): ReactNode {
+function Settings({project, group, workspace, thread}: Props): ReactNode {
   const [saving, setSaving] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const earlier = workspace.threads
+    .filter(
+      t =>
+        t.archivedAt &&
+        t.id !== thread.id &&
+        t.projectId === project.id &&
+        t.orchestratorGroupId === group.id,
+    )
+    .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
+
   const prefs = group.orchestration ?? {
     autoReplies: true,
     askBeforeStart: true,
@@ -92,6 +105,54 @@ function Settings({project, group}: Props): ReactNode {
       <p className="type-caption text-muted-ink">
         Only for {group.name}. Other tool approvals do not change.
       </p>
+      <div className="space-y-1 border-t border-hairline-soft pt-4">
+        <div className="font-medium">Conversation</div>
+        {thread.archivedAt ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void host
+                .openProjectOrchestrator(project.id, group.id)
+                .catch(err =>
+                  showNotice({tone: 'error', title: ipcErrorMessage(err)}),
+                )
+            }
+          >
+            Open current conversation
+          </Button>
+        ) : (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setRestarting(true)}
+            >
+              New conversation
+            </Button>
+            <p className="type-caption text-muted-ink">
+              Archives this conversation and starts an empty one.
+            </p>
+          </>
+        )}
+        {earlier.map(t => (
+          <button
+            key={t.id}
+            type="button"
+            className="block w-full cursor-pointer truncate rounded-md px-2 py-1.5 text-left type-caption text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+            onClick={() => void host.openThread(t.id)}
+          >
+            {orchestratorArchiveLabel(t.archivedAt!)}
+          </button>
+        ))}
+      </div>
+      {restarting && (
+        <NewConversation
+          projectId={project.id}
+          groupId={group.id}
+          onClose={() => setRestarting(false)}
+        />
+      )}
     </div>
   );
 }

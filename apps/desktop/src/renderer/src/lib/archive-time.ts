@@ -13,6 +13,18 @@ export function formatArchiveAge(archivedAt: number, now = Date.now()): string {
   return days === 1 ? '1 day ago' : `${days} days ago`;
 }
 
+/** How an earlier Orchestrator conversation is listed, e.g. "Orchestrator · archived 22 Dec 2026". */
+export function orchestratorArchiveLabel(archivedAt: number): string {
+  return (
+    'Orchestrator · archived ' +
+    new Date(archivedAt).toLocaleDateString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    })
+  );
+}
+
 /**
  * Human-readable countdown until auto-purge permanently deletes an archived thread, matching `ArchivePurger`'s
  * retention window. Returns `null` when auto-purge is disabled (`retentionDays <= 0`).

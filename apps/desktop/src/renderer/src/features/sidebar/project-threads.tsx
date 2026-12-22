@@ -691,7 +691,11 @@ export function ProjectThreads({
               project={project}
               sections={sections}
               folders={folders}
-              orchestratorGroupId={activeThread?.orchestratorGroupId}
+              orchestratorGroupId={
+                activeThread?.archivedAt
+                  ? null
+                  : activeThread?.orchestratorGroupId
+              }
               onOpenThread={onOpenThread}
               canWorktree={canWorktree}
               creating={creating}

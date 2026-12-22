@@ -2359,8 +2359,9 @@ export function App() {
       ? botsView?.bots.find(b => b.threadId === thread.id)
       : undefined;
 
+  // An archived conversation of a live project's Orchestrator is history: opened from its panel, never restored.
   const restoreArchivedThread =
-    isArchived && thread
+    isArchived && thread && !orchestratorGroup
       ? () => {
           void archiveThreads([thread.id], false);
           showNotice({
@@ -2372,14 +2373,19 @@ export function App() {
       : undefined;
 
   const forkArchivedThread =
-    isArchived && thread && !openBotOf && !readOnlyLocal && finishedTurns > 0
+    isArchived &&
+    thread &&
+    !openBotOf &&
+    !orchestratorGroup &&
+    !readOnlyLocal &&
+    finishedTurns > 0
       ? () => {
           void fork(finishedTurns);
         }
       : undefined;
 
   const deleteArchivedThread =
-    isArchived && thread && !openBotOf
+    isArchived && thread && !openBotOf && !orchestratorGroup
       ? () => {
           void host.deleteThread(thread.id);
           showNotice({
@@ -5598,10 +5604,11 @@ export function App() {
         !showingProjectPage &&
         !showSettings &&
         editingProject === undefined &&
-        restoreArchivedThread &&
-        deleteArchivedThread && (
+        (orchestratorGroup ||
+          (restoreArchivedThread && deleteArchivedThread)) && (
           <ArchivedThreadBar
             key={thread.id}
+            orchestrator={Boolean(orchestratorGroup)}
             archivedAt={archivedAt}
             retentionDays={settings.archiveRetentionDays}
             onRestore={restoreArchivedThread}

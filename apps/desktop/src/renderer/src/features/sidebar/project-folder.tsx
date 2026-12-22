@@ -6,6 +6,7 @@ import {
   FolderPlusIcon,
   GitBranchPlusIcon,
   InfoIcon,
+  MessageSquarePlusIcon,
   PlusIcon,
   Trash2Icon,
   WorkflowIcon,
@@ -16,6 +17,7 @@ import {MoreIcon} from '@/components/icons';
 import {
   ContextMenu,
   ContextMenuContent,
+  ContextMenuItem,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import {
@@ -26,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {DeleteProject} from '@/features/workspace-groups/delete-project';
+import {NewConversation} from '@/features/workspace-groups/new-conversation';
 import {
   defaultGroup,
   openGroupPage,
@@ -138,6 +141,7 @@ function ProjectFolder({
   children: ReactNode;
 }): ReactNode {
   const [deleting, setDeleting] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const {group, visibleWorktrees, visibleThreads} = section;
   const count = onNewThread ? visibleThreads.length : visibleWorktrees.length;
   const action = onNewThread ? 'New thread' : 'New worktree';
@@ -318,21 +322,33 @@ function ProjectFolder({
       )}
       <div hidden={!open} className="project-tree">
         {open && group.id !== 'default' && (
-          <button
-            type="button"
-            data-thread-row=""
-            aria-current={orchestrating ? 'page' : undefined}
-            onClick={openOrchestrator}
-            className={cn(
-              'mt-0.5 mb-1.5 flex h-[26px] cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-1 type-caption font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
-              orchestrating
-                ? 'bg-selected text-ink'
-                : 'text-body-strong hover:bg-floor-hover hover:text-ink',
-            )}
-          >
-            <WorkflowIcon size={14} className="text-accent-3" />
-            Orchestrator
-          </button>
+          <ContextMenu>
+            <ContextMenuTrigger
+              render={
+                <button
+                  type="button"
+                  data-thread-row=""
+                  aria-current={orchestrating ? 'page' : undefined}
+                  onClick={openOrchestrator}
+                  className={cn(
+                    'mt-0.5 mb-1.5 flex h-[26px] cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-1 type-caption font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
+                    orchestrating
+                      ? 'bg-selected text-ink'
+                      : 'text-body-strong hover:bg-floor-hover hover:text-ink',
+                  )}
+                />
+              }
+            >
+              <WorkflowIcon size={14} className="text-accent-3" />
+              Orchestrator
+            </ContextMenuTrigger>
+            <ContextMenuContent>
+              <ContextMenuItem onClick={() => setRestarting(true)}>
+                <MessageSquarePlusIcon size={13} />
+                New conversation
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         )}
         {count === 0 && group.id !== 'default' && !creating && canCreate && (
           <button
@@ -345,6 +361,13 @@ function ProjectFolder({
         )}
         {children}
       </div>
+      {restarting && (
+        <NewConversation
+          projectId={project.id}
+          groupId={group.id}
+          onClose={() => setRestarting(false)}
+        />
+      )}
       {deleting && (
         <DeleteProject
           projectId={project.id}
