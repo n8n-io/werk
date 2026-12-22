@@ -1,5 +1,4 @@
 import {
-  MAX_MEMORY_TOPIC,
   type MemoryChange,
   type MemoryEntry,
   type MemoryDetail,
@@ -7,7 +6,6 @@ import {
   type MemoryRevision,
   type MemoryScope,
   memoryScopeKey,
-  topicName,
 } from '@n8n-werk/protocol';
 import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
 import type {
@@ -538,7 +536,10 @@ function PlaceView({
   // Entries keep the host's order: best match first when searching, else pinned then most recent. Without a search,
   // pinned comes first, then topics by size; with one, topics follow their best match (Map keeps first-seen order).
   const searching = query.trim() !== '';
+  // A named project's memory has no topics: one list, in the host's order.
+  const flat = place.scope.kind === 'group';
   const topics = useMemo(() => {
+    if (flat) return entries?.length ? [['', entries] as const] : [];
     const groups = new Map<string, MemoryEntry[]>();
 
     for (const e of entries ?? []) {
@@ -552,7 +553,7 @@ function PlaceView({
       ([a, x], [b, y]) =>
         Number(b === 'Pinned') - Number(a === 'Pinned') || y.length - x.length,
     );
-  }, [entries, searching]);
+  }, [entries, searching, flat]);
 
   const isUser = place.scope.kind === 'user';
   const group = place.group;
@@ -664,11 +665,13 @@ function PlaceView({
       ) : (
         topics.map(([topic, list]) => (
           <SettingsGroup key={topic} className="mt-0 [&+&]:mt-3">
-            <SettingsGroupHead>
-              <SettingsGroupTitle className="first-letter:uppercase">
-                {topic} <SettingsCount>{list.length}</SettingsCount>
-              </SettingsGroupTitle>
-            </SettingsGroupHead>
+            {!flat && (
+              <SettingsGroupHead>
+                <SettingsGroupTitle className="first-letter:uppercase">
+                  {topic} <SettingsCount>{list.length}</SettingsCount>
+                </SettingsGroupTitle>
+              </SettingsGroupHead>
+            )}
             <SettingsCard>
               {list.map(e => (
                 <EntryRow
@@ -695,25 +698,16 @@ const isThread = (source: string) => threadIdOf(source) !== undefined;
 
 function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
   const [text, setText] = useState('');
-  const [topic, setTopic] = useState('');
   const {busy, error, run} = useAction();
-  // A named project's memory is read by topic, so the topic is asked for there; elsewhere tidying files entries.
-  const asksTopic = scope.kind === 'group';
 
   const add = async () => {
     if (!text.trim()) return;
-    // Free text becomes the stored shape ("Git workflow" → "git-workflow"); "general" when left empty.
-    const filed = asksTopic ? topicName(topic) : undefined;
 
     const ok = await run(
       () =>
         host.memoryApply(scope, {
           kind: 'add',
-          fields: {
-            text: text.trim(),
-            confidence: 'observed',
-            ...(filed && {topic: filed}),
-          },
+          fields: {text: text.trim(), confidence: 'observed'},
         }),
       'Memory added',
     );
@@ -742,20 +736,6 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
           rows={2}
           maxLength={500}
         />
-        {asksTopic && (
-          <Input
-            value={topic}
-            onChange={e => setTopic(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Escape') onDone();
-            }}
-            placeholder="Topic, e.g. decisions, constraints, architecture, learnings, direction"
-            aria-label="Topic"
-            maxLength={MAX_MEMORY_TOPIC}
-            className="h-8 text-[12.5px]"
-            spellCheck={false}
-          />
-        )}
         <div className="flex items-center gap-2">
           <span className="flex-1 type-caption text-muted-ink">
             One fact, in a sentence. Never paste keys or passwords.

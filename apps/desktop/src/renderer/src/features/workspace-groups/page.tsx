@@ -277,6 +277,17 @@ function Details({
   const git = plain === false;
   // "No project" has no memory of its own, and a workspace with memory off keeps none.
   const hasMemory = group.id !== 'default' && !project.memoryOff;
+  // The section shown; what opened the page may ask for one, e.g. a thread's line about what it remembered.
+  const [tab, setTab] = useState(
+    groupPage?.tab ?? (group.id === 'default' ? 'Resources' : 'Overview'),
+  );
+
+  const [tabSeq, setTabSeq] = useState(groupPage?.seq);
+
+  if (groupPage?.seq !== tabSeq) {
+    setTabSeq(groupPage?.seq);
+    if (groupPage?.tab) setTab(groupPage.tab);
+  }
 
   async function startWork(task: LinearIssue | TodoItem) {
     const direct = await read();
@@ -413,7 +424,8 @@ function Details({
             )}
           </PageHeader>
           <Tabs
-            defaultValue={group.id === 'default' ? 'Resources' : 'Overview'}
+            value={tab}
+            onValueChange={value => setTab(String(value))}
             className="gap-6"
           >
             <TabsList

@@ -1,3 +1,9 @@
+import {
+  type MemoryLearned,
+  type MemoryScope,
+  memoryScopeKey,
+} from '@n8n-werk/protocol';
+
 import type {Grouped} from './group-items';
 
 /**
@@ -24,4 +30,26 @@ export function memoryProposalsIn(items: readonly Grouped[]): string[] {
   visit(items);
 
   return ids;
+}
+
+/** What a turn saved directly in named projects' memory: one line per project, with how many entries. */
+export function projectMemorySaves(learned: readonly MemoryLearned[] = []): {
+  scope: Extract<MemoryScope, {kind: 'group'}>;
+  projectName?: string;
+  count: number;
+}[] {
+  const saves = new Map<
+    string,
+    ReturnType<typeof projectMemorySaves>[number]
+  >();
+
+  for (const {scope, projectName} of learned) {
+    if (scope.kind !== 'group') continue;
+    const key = memoryScopeKey(scope);
+    const seen = saves.get(key) ?? {scope, projectName, count: 0};
+    seen.count++;
+    saves.set(key, seen);
+  }
+
+  return [...saves.values()];
 }

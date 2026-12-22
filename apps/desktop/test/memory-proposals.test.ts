@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-werk/protocol';
+import type {CoreEvent, MemoryLearned} from '@n8n-werk/protocol';
 
 import {groupItems} from '../src/renderer/src/features/transcript/group-items.ts';
-import {memoryProposalsIn} from '../src/renderer/src/features/transcript/memory-proposals.ts';
+import {
+  memoryProposalsIn,
+  projectMemorySaves,
+} from '../src/renderer/src/features/transcript/memory-proposals.ts';
 import {
   emptyTranscript,
   reduce,
@@ -64,4 +67,29 @@ test("a turn's memory proposals stay with it while it runs, once it ends and aft
   ]);
 
   assert.deepEqual(memoryProposalsIn(grouped.slice(ends[0])), []);
+});
+
+test("what a turn saved in a project's memory is one line per project, with the count", () => {
+  const learned = (scope: MemoryLearned['scope'], projectName?: string) =>
+    ({scope, projectName}) as MemoryLearned;
+
+  const a = {kind: 'group', projectId: 'p', groupId: 'a'} as const;
+  const b = {kind: 'group', projectId: 'p', groupId: 'b'} as const;
+
+  assert.deepEqual(
+    projectMemorySaves([
+      learned(a, 'Launch'),
+      learned({kind: 'user'}),
+      learned(a, 'Launch'),
+      learned({kind: 'project', projectId: 'p'}),
+      learned(b),
+      learned(a, 'Launch'),
+    ]),
+    [
+      {scope: a, projectName: 'Launch', count: 3},
+      {scope: b, projectName: undefined, count: 1},
+    ],
+  );
+
+  assert.deepEqual(projectMemorySaves(), []);
 });

@@ -1,10 +1,15 @@
-import type {MemoryChange, MemoryProposalView} from '@n8n-werk/protocol';
+import type {
+  MemoryChange,
+  MemoryProposalView,
+  MemoryScope,
+} from '@n8n-werk/protocol';
 import {MAX_MEMORY_TEXT} from '@n8n-werk/protocol';
 import {useRef, useState} from 'react';
 
 import {BrainIcon, CheckIcon, XIcon} from '@/components/icons';
 import {ProposalNote} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
+import {openGroupPage, selectGroup} from '@/features/workspace-groups/state';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
@@ -60,6 +65,37 @@ function settledLine(
     );
 
   return null;
+}
+
+/**
+ * What a turn saved in a named project's memory without asking, as one quiet line however many entries it was. It
+ * opens the project's Memory tab, where each can be edited or forgotten.
+ */
+export function ProjectMemorySaved({
+  scope,
+  projectName,
+  count,
+}: {
+  scope: Extract<MemoryScope, {kind: 'group'}>;
+  projectName?: string;
+  count: number;
+}) {
+  return (
+    <ProposalNote icon={<CheckIcon size={12} />}>
+      <button
+        type="button"
+        data-memory-saved={count}
+        className="cursor-pointer transition-[color] duration-(--duration-fast) hover:text-ink"
+        onClick={() => {
+          selectGroup(scope.projectId, scope.groupId);
+          openGroupPage(scope.projectId, false, 'Memory');
+        }}
+      >
+        Remembered {count} {count === 1 ? 'thing' : 'things'} in{' '}
+        {projectName ?? 'this project'}
+      </button>
+    </ProposalNote>
+  );
 }
 
 /**
@@ -138,14 +174,6 @@ export function ProjectMemoryCard({proposalId}: {proposalId: string}) {
         </span>
       </div>
       <div className="mx-2 flex flex-col gap-1.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
-        {change.kind !== 'remove' && change.fields.topic && (
-          <div className="flex items-center gap-1.5">
-            {/* The Memory page's small label; its Capsule isn't exported. */}
-            <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-(--radius-pill) border border-hairline px-1.5 type-caption text-[11px]/[14px] font-medium text-muted-ink">
-              {change.fields.topic}
-            </span>
-          </div>
-        )}
         {change.kind === 'update' &&
           view.current &&
           view.current !== proposed && (
