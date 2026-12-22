@@ -12,12 +12,17 @@ import {
 } from '../src/renderer/src/lib/accessibility.ts';
 import {flash, scrollBehavior} from '../src/renderer/src/lib/motion.ts';
 import {
-  getWords,
-  setWorkingWords,
+  BUILT_IN_PHRASES,
   DEFAULT_PHRASES,
+  MAX_PHRASE_LENGTH,
+  MAX_PHRASES,
+  cleanPhrases,
   getPhrases,
-  setPhrases,
+  getWords,
+  isRotatingWords,
   resetPhrases,
+  setPhrases,
+  setWorkingWords,
 } from '../src/renderer/src/lib/working-words.ts';
 
 const values = new Map<string, string>();
@@ -187,6 +192,40 @@ test('Custom phrases ignore non-string entries and survive blocked storage', t =
 
   setPhrases(['Memory only']);
   assert.deepEqual(getPhrases(), ['Memory only']);
+  resetPhrases();
+});
+
+test('Custom phrases deduplicate, clamp length and count, and sync across windows', () => {
+  assert.deepEqual(DEFAULT_PHRASES, BUILT_IN_PHRASES.slice(0, 5));
+  assert.equal(isRotatingWords('playful'), true);
+  assert.equal(isRotatingWords('custom'), true);
+  assert.equal(isRotatingWords('plain'), false);
+  assert.equal(isRotatingWords('off'), false);
+
+  assert.deepEqual(
+    cleanPhrases(['One', 'Two', '  One  ', '', '   \t\r\n ', 'Three', 'Two']),
+    ['One', 'Two', 'Three'],
+  );
+
+  const long = 'a'.repeat(MAX_PHRASE_LENGTH + 40);
+  const cleanedLong = cleanPhrases([long]);
+  assert.equal(cleanedLong[0]?.length, MAX_PHRASE_LENGTH);
+
+  const many = Array.from({length: MAX_PHRASES + 25}, (_, i) => `Phrase ${i}`);
+  assert.equal(cleanPhrases(many).length, MAX_PHRASES);
+
+  // Whitespace-only input falls back to defaults.
+  setPhrases(['   ', '\t', '\r\n']);
+  assert.deepEqual(getPhrases(), DEFAULT_PHRASES);
+
+  // Cross-window storage event refreshes cached phrases.
+  const key = 'rokura:working-words-list';
+  values.set(key, JSON.stringify(['From other window']));
+  view.dispatchEvent(Object.assign(new Event('storage'), {key}));
+  assert.deepEqual(getPhrases(), ['From other window']);
+
+  resetPhrases();
+  assert.deepEqual(getPhrases(), DEFAULT_PHRASES);
 });
 
 test('Increase contrast style stays after user theme styles in document head', async () => {

@@ -34,13 +34,10 @@ export const BUILT_IN_PHRASES: readonly string[] = [
 ];
 
 /** The phrases the custom mode starts with, until the user edits the list. */
-export const DEFAULT_PHRASES: readonly string[] = [
-  'Pinning data…',
-  'Herding nodes…',
-  'Bribing the IF…',
-  'Flipping Switches…',
-  'Poking the Webhook…',
-];
+export const DEFAULT_PHRASES: readonly string[] = BUILT_IN_PHRASES.slice(0, 5);
+
+export const MAX_PHRASES = 100;
+export const MAX_PHRASE_LENGTH = 120;
 const fallback = new Map<string, string>();
 const listeners = new Set<() => void>();
 
@@ -51,6 +48,11 @@ export function isWorkingWords(value: unknown): value is WorkingWords {
     value === 'custom' ||
     value === 'off'
   );
+}
+
+/** True for modes that rotate through phrases and animate the working indicator. */
+export function isRotatingWords(value: WorkingWords): boolean {
+  return value === 'playful' || value === 'custom';
 }
 
 function read(key: string): string | null {
@@ -123,13 +125,22 @@ export function markWorkingWordsHintSeen(): void {
 let phrasesRaw: string | null | undefined;
 let phrasesCache: readonly string[] = DEFAULT_PHRASES;
 
-function cleanPhrases(value: unknown): string[] {
+export function cleanPhrases(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
 
-  return value
-    .filter((v): v is string => typeof v === 'string')
-    .map(v => v.trim())
-    .filter(Boolean);
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().slice(0, MAX_PHRASE_LENGTH).trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= MAX_PHRASES) break;
+  }
+
+  return result;
 }
 
 /** The user's phrases, or the defaults when none are saved. The result is stable until the list changes. */

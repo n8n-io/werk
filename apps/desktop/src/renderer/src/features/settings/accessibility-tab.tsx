@@ -3,8 +3,11 @@ import {
   EyeOffIcon,
   ListIcon,
   MonitorIcon,
+  PlusIcon,
   RepeatIcon,
+  RotateCcwIcon,
   TypeIcon,
+  XIcon,
 } from 'lucide-react';
 import {type ReactElement, useId, useState} from 'react';
 
@@ -16,8 +19,8 @@ import {
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
-import {Textarea} from '@/components/ui/textarea';
 import {
   setAccessibility,
   useAccessibility,
@@ -26,6 +29,9 @@ import {
 } from '@/lib/accessibility';
 import {
   DEFAULT_PHRASES,
+  MAX_PHRASE_LENGTH,
+  MAX_PHRASES,
+  isRotatingWords,
   isWorkingWords,
   resetPhrases,
   setPhrases,
@@ -61,42 +67,192 @@ const wordOptions = {
   },
 };
 
+function isSameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
 function PhraseList(): ReactElement {
   const saved = useWorkingPhrases();
-  // Keep the raw text so blank lines and a trailing newline survive while typing.
-  const [text, setText] = useState(() => saved.join('\n'));
-  const id = useId();
+  // Keep the snapshot when the user clears the last pill so they can start fresh
+  // while storage falls back to defaults; any external update changes `saved` and exits this state.
+  const [clearedAt, setClearedAt] = useState<readonly string[] | null>(null);
+  const [draft, setDraft] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const descriptionId = useId();
+
+  const cleared = clearedAt !== null && clearedAt === saved;
+  const phrases = cleared ? [] : saved;
+  const atLimit = phrases.length >= MAX_PHRASES;
+  const atDefault = !cleared && isSameList(saved, DEFAULT_PHRASES);
+  const showCharCount = draft.length >= MAX_PHRASE_LENGTH - 30;
+
+  const add = () => {
+    const clean = draft.trim().slice(0, MAX_PHRASE_LENGTH).trim();
+    if (!clean) return;
+
+    if (phrases.includes(clean)) {
+      setNotice('Already in your list.');
+
+      return;
+    }
+
+    if (phrases.length >= MAX_PHRASES) {
+      setNotice(`Limit of ${MAX_PHRASES} phrases reached.`);
+
+      return;
+    }
+
+    setClearedAt(null);
+    setPhrases([...phrases, clean]);
+    setDraft('');
+    setNotice(null);
+  };
+
+  const remove = (index: number) => {
+    const next = phrases.filter((_, i) => i !== index);
+
+    if (next.length === 0) {
+      resetPhrases();
+      setClearedAt(DEFAULT_PHRASES);
+    } else {
+      setPhrases(next);
+    }
+
+    setNotice(null);
+  };
+
+  const reset = () => {
+    setClearedAt(null);
+    resetPhrases();
+    setDraft('');
+    setNotice(null);
+  };
 
   return (
-    <SettingsRow
-      title="Your phrases"
-      description="One phrase per line. Blank lines are ignored."
-      descriptionId={id}
-    >
-      <div className="flex w-72 flex-col items-start gap-1.5">
-        <Textarea
-          aria-label="Your phrases"
-          aria-describedby={id}
-          rows={5}
-          spellCheck={false}
-          value={text}
-          onChange={e => {
-            setText(e.target.value);
-            setPhrases(e.target.value.split('\n'));
-          }}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            resetPhrases();
-            setText(DEFAULT_PHRASES.join('\n'));
-          }}
-        >
-          Reset to defaults
-        </Button>
+    <div className="flex flex-col gap-3 py-4 [&+&]:border-t [&+&]:border-hairline-soft">
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <span className="type-small font-medium text-ink">
+              Your phrases
+            </span>
+            {phrases.length === 0 ? (
+              <span className="type-caption text-muted-ink">
+                Using defaults
+              </span>
+            ) : (
+              <span
+                className={
+                  atLimit
+                    ? 'rounded-full bg-hover px-1.5 py-0.5 type-caption font-medium text-ink tabular-nums'
+                    : 'type-caption text-muted-ink tabular-nums'
+                }
+              >
+                {phrases.length} / {MAX_PHRASES}
+              </span>
+            )}
+          </div>
+          <p id={descriptionId} className="type-small text-muted-ink">
+            {atLimit
+              ? `Limit of ${MAX_PHRASES} phrases reached. Remove one to add another.`
+              : 'Add phrases below or remove ones you don’t want.'}
+          </p>
+        </div>
+        {!atDefault && phrases.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1.5 px-2 text-muted-ink hover:text-ink"
+            onClick={reset}
+          >
+            <RotateCcwIcon size={12} />
+            Reset to defaults
+          </Button>
+        )}
       </div>
-    </SettingsRow>
+
+      {phrases.length === 0 ? (
+        <div className="flex items-center justify-between gap-3 rounded-(--radius-control) border border-dashed border-hairline px-3 py-2.5 type-small text-muted-ink">
+          <span>No custom phrases — falling back to defaults.</span>
+          <Button variant="ghost" size="xs" onClick={reset}>
+            Restore defaults
+          </Button>
+        </div>
+      ) : (
+        <div className="max-h-48 overflow-y-auto rounded-(--radius-control) border border-hairline-soft bg-surface/40 p-2.5">
+          <div className="flex flex-wrap gap-1.5">
+            {phrases.map((phrase, idx) => (
+              <span
+                key={phrase}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-hairline bg-surface py-1 pr-1.5 pl-2.5 type-small text-ink"
+              >
+                <span className="truncate">{phrase}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${phrase}`}
+                  onClick={() => remove(idx)}
+                  className="flex size-4 shrink-0 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-hover hover:text-ink"
+                >
+                  <XIcon size={11} />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <form
+        className="flex items-center gap-2"
+        onSubmit={e => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <div className="relative flex-1">
+          <Input
+            aria-label="Add a phrase"
+            aria-describedby={descriptionId}
+            placeholder={
+              atLimit
+                ? `Limit reached (${MAX_PHRASES} phrases)`
+                : 'Add a phrase and press Enter…'
+            }
+            disabled={atLimit}
+            value={draft}
+            maxLength={MAX_PHRASE_LENGTH}
+            className={
+              showCharCount
+                ? 'h-8 w-full bg-surface pr-16 type-small'
+                : 'h-8 w-full bg-surface type-small'
+            }
+            onChange={e => {
+              setDraft(e.target.value);
+              if (notice) setNotice(null);
+            }}
+          />
+          {showCharCount && !atLimit && (
+            <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 type-caption text-muted-ink tabular-nums">
+              {draft.length}/{MAX_PHRASE_LENGTH}
+            </span>
+          )}
+        </div>
+        <Button
+          type="submit"
+          variant="outline"
+          size="sm"
+          disabled={atLimit || !draft.trim()}
+          className="h-8 gap-1.5 px-3"
+        >
+          <PlusIcon size={13} />
+          Add
+        </Button>
+      </form>
+      {notice && (
+        <output className="-mt-1.5 block type-caption text-muted-ink">
+          {notice}
+        </output>
+      )}
+    </div>
   );
 }
 
@@ -172,7 +328,7 @@ export function AccessibilityTab({blurb}: {blurb: string}): ReactElement {
             title="Spinner words"
             descriptionId={wordsId}
             description={
-              reduced && (words === 'playful' || words === 'custom')
+              reduced && isRotatingWords(words)
                 ? 'n8n Werk shows “Thinking…” while reduced motion is on.'
                 : selected.description
             }

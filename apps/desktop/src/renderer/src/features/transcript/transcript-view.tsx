@@ -52,6 +52,7 @@ import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
   BUILT_IN_PHRASES,
+  isRotatingWords,
   markWorkingWordsHintSeen,
   useWorkingPhrases,
   useWorkingWords,
@@ -153,7 +154,7 @@ const STACK_USER_BUBBLES = cn(
 /** Only mount the timer when the user wants rotating words. */
 function RotatingWords({lines}: {lines: readonly string[]}) {
   const [index, setIndex] = useState(() =>
-    Math.floor(Math.random() * lines.length),
+    lines.length > 0 ? Math.floor(Math.random() * lines.length) : 0,
   );
 
   useEffect(() => {
@@ -170,7 +171,13 @@ function RotatingWords({lines}: {lines: readonly string[]}) {
     return () => clearInterval(id);
   }, [lines]);
 
-  return <span aria-hidden="true">{lines[index % lines.length]}</span>;
+  if (lines.length === 0) return null;
+
+  return (
+    <span aria-hidden="true" className="max-w-full truncate sm:max-w-sm">
+      {lines[index % lines.length]}
+    </span>
+  );
 }
 
 function WorkingLabel({
@@ -185,7 +192,7 @@ function WorkingLabel({
   const words = useWorkingWords();
   const custom = useWorkingPhrases();
   const reduced = useReducedMotion();
-  const rotate = (words === 'playful' || words === 'custom') && !reduced;
+  const rotate = isRotatingWords(words) && !reduced;
 
   return (
     <>
@@ -204,7 +211,9 @@ function WorkingLabel({
       )}
       {rotate && startedAt !== undefined && <TurnClock startedAt={startedAt} />}
       {status && <ModelStatusNote status={status} reduced={!rotate} />}
-      {rotate && !status && onEdit && <WorkingWordsHint onEdit={onEdit} />}
+      {words === 'playful' && rotate && !status && onEdit && (
+        <WorkingWordsHint onEdit={onEdit} />
+      )}
     </>
   );
 }
@@ -2847,9 +2856,7 @@ function BotStatusLine({
             <span
               className={cn(
                 'type-body',
-                awaiting ||
-                  reduced ||
-                  (words !== 'playful' && words !== 'custom')
+                awaiting || reduced || !isRotatingWords(words)
                   ? 'text-muted-ink'
                   : // Light passing over the words, left to right, while it works.
                     'animate-shimmer bg-[linear-gradient(90deg,var(--color-muted-soft)_0%,var(--color-muted-soft)_40%,var(--color-ink)_50%,var(--color-muted-soft)_60%,var(--color-muted-soft)_100%)] bg-size-[250%_100%] bg-clip-text text-transparent',
@@ -2875,7 +2882,7 @@ function BotStatusLine({
         <span className="type-small">
           <ModelStatusNote
             status={modelStatus}
-            reduced={reduced || (words !== 'playful' && words !== 'custom')}
+            reduced={reduced || !isRotatingWords(words)}
           />
         </span>
       )}
