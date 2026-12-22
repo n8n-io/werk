@@ -7,6 +7,7 @@ import type {
   PrReviewEvent,
 } from '@n8n-werk/protocol/host-api/types';
 import {
+  AlertTriangleIcon,
   ArrowUpIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -1440,7 +1441,7 @@ export function ReviewMenu({
             onClick={() => setOpen(false)}
           />
           <div className={POPOVER}>
-            <div className="flex items-center justify-between px-3.5 pt-2.5 pb-2">
+            <div className="flex items-center justify-between px-3 pt-3 pb-2.5">
               <span className="flex items-center gap-1.5 type-small font-medium text-ink">
                 Review changes
                 {count > 0 && (
@@ -1456,7 +1457,7 @@ export function ReviewMenu({
               )}
             </div>
             {canPostPr && pr && (
-              <div className="border-b border-hairline px-3 py-2">
+              <div className="space-y-1.5 border-b border-hairline px-3 pb-3">
                 <div
                   role="tablist"
                   aria-label="Review destination"
@@ -1500,17 +1501,23 @@ export function ReviewMenu({
                   </button>
                 </div>
                 {dest === 'github' && (
-                  <div className="mt-2 flex items-center gap-1">
+                  <div
+                    role="radiogroup"
+                    aria-label="Review verdict"
+                    className="grid grid-cols-3 rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px]"
+                  >
                     {PR_EVENTS.map(opt => (
                       <button
                         key={opt.value}
                         type="button"
+                        role="radio"
+                        aria-checked={event === opt.value}
                         onClick={() => setEvent(opt.value)}
                         className={cn(
-                          'flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-(--radius-sm) border px-2 py-1 text-[11.5px] transition-colors',
+                          'flex cursor-pointer items-center justify-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 py-1 transition-colors',
                           event === opt.value
-                            ? 'border-hairline-strong bg-selected font-medium text-ink'
-                            : 'border-hairline bg-surface text-muted-ink hover:bg-floor-hover hover:text-ink',
+                            ? 'bg-surface font-medium text-ink shadow-xs'
+                            : 'text-muted-ink hover:text-ink',
                         )}
                       >
                         {event === opt.value && <CheckIcon size={11} />}
@@ -1521,153 +1528,155 @@ export function ReviewMenu({
                 )}
               </div>
             )}
-            {(comments.length > 0 ||
-              quotes.length > 0 ||
-              (dest === 'agent' && running)) && (
-              <div className="mx-2 mb-2 flex max-h-56 flex-col gap-1.5 overflow-y-auto">
-                {comments.length > 0 && (
-                  <ul className="divide-y divide-hairline-soft overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
-                    {comments.map((c, i) => {
-                      const name = c.path.split('/').pop() ?? c.path;
+            <div className="space-y-2.5 p-3">
+              {comments.length > 0 && (
+                <ul className="max-h-60 divide-y divide-hairline-soft overflow-y-auto overscroll-contain rounded-(--radius-control) border border-hairline-soft bg-surface">
+                  {comments.map((c, i) => {
+                    const name = c.path.split('/').pop() ?? c.path;
 
-                      return (
-                        <li
-                          key={c.id}
-                          className="group flex items-start transition-colors hover:bg-floor-hover"
+                    return (
+                      <li
+                        key={c.id}
+                        className="group flex items-start transition-colors hover:bg-floor-hover"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpen(false);
+                            onSelect(c);
+                          }}
+                          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-3 py-2 text-left"
                         >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpen(false);
-                              onSelect(c);
-                            }}
-                            className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 px-3 py-2 text-left"
-                          >
-                            <span className="mt-[1px]">
-                              <CommentPin n={i + 1} />
+                          <span className="mt-[1px]">
+                            <CommentPin n={i + 1} />
+                          </span>
+                          <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                            <span className="line-clamp-2 type-small leading-snug text-ink">
+                              {c.text}
                             </span>
-                            <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
-                              <span className="line-clamp-2 type-small leading-snug text-ink">
-                                {c.text}
+                            <span className="flex max-w-full flex-wrap items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  QUOTE_TAG,
+                                  'font-mono text-[11px]',
+                                )}
+                              >
+                                {name} · {lineLabel(c)}
                               </span>
-                              <span className="flex max-w-full flex-wrap items-center gap-1.5">
-                                <span
-                                  className={cn(
-                                    QUOTE_TAG,
-                                    'font-mono text-[11px]',
-                                  )}
-                                >
-                                  {name} · {lineLabel(c)}
-                                </span>
-                                {(() => {
-                                  const issue =
-                                    dest === 'github'
-                                      ? commentGithubIssue(c, reviewedHead)
-                                      : null;
+                              {(() => {
+                                const issue =
+                                  dest === 'github'
+                                    ? commentGithubIssue(c, reviewedHead)
+                                    : null;
 
-                                  if (issue) {
-                                    return (
-                                      <span className="truncate type-caption text-warning-ink">
-                                        {issue}
-                                      </span>
-                                    );
-                                  }
-
-                                  return c.stage && c.stage !== 'unstaged' ? (
-                                    <span className="truncate type-caption text-muted-soft">
-                                      {c.base ?? c.stage}
+                                if (issue) {
+                                  return (
+                                    <span className="truncate rounded bg-warning-soft px-1.5 py-px text-[10.5px] font-medium text-warning-ink">
+                                      {issue}
                                     </span>
-                                  ) : null;
-                                })()}
-                              </span>
+                                  );
+                                }
+
+                                return c.stage && c.stage !== 'unstaged' ? (
+                                  <span className="truncate type-caption text-muted-soft">
+                                    {c.base ?? c.stage}
+                                  </span>
+                                ) : null;
+                              })()}
                             </span>
-                          </button>
-                          <Button
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label="Delete comment"
-                            title="Delete comment"
-                            className="mt-2 mr-2 shrink-0 rounded-full text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 hover:text-error-ink focus-visible:opacity-100"
-                            onClick={() =>
-                              review.setComments(
-                                comments.filter(item => item.id !== c.id),
-                              )
-                            }
-                          >
-                            <XIcon className="size-3.5" />
-                          </Button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-                {quotes.length > 0 && (
-                  <div className="px-2 py-0.5 type-caption text-muted-ink">
-                    {quotes.length} from the thread
-                  </div>
-                )}
-                {dest === 'agent' && running && (
-                  <p className="px-2 py-0.5 type-caption text-muted-ink">
-                    Send when the agent finishes working.
-                  </p>
-                )}
-              </div>
-            )}
-            {dest === 'github' && blocked && (
-              <p className="mx-3 mb-2 type-caption text-muted-ink">{blocked}</p>
-            )}
-            {postError && (
-              <div className={cn(ERROR_BANNER, 'mx-3 mb-2')}>{postError}</div>
-            )}
-            <div className="mx-3 mb-3 rounded-(--radius-sm) border border-hairline bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
-              <textarea
-                value={summary}
-                disabled={posting}
-                rows={2}
-                autoFocus
-                aria-label="Review note"
-                placeholder={
-                  dest === 'github' && pr
-                    ? `Leave a review summary on PR #${pr.number}…`
-                    : 'Add a note for the agent…'
-                }
-                className="block w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[12.5px] leading-[1.45] text-ink placeholder:text-muted-soft focus:outline-none"
-                onChange={e => updateSummary(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setOpen(false);
-                  }
-
-                  if (isShortcut('submit-field', e)) {
-                    e.preventDefault();
-                    submit();
-                  }
-                }}
-              />
-
-              <div className="flex items-center justify-end gap-2 px-2 pb-2">
-                <span className="mr-auto px-1 type-caption text-muted-soft">
-                  {shortcutHint('submit-field', '↵', {spaced: true})}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setOpen(false)}
+                          </span>
+                        </button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Delete comment"
+                          title="Delete comment"
+                          className="mt-2 mr-2 shrink-0 rounded-full text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 hover:text-error-ink focus-visible:opacity-100"
+                          onClick={() =>
+                            review.setComments(
+                              comments.filter(item => item.id !== c.id),
+                            )
+                          }
+                        >
+                          <XIcon className="size-3.5" />
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {quotes.length > 0 && (
+                <div className="px-0.5 type-caption text-muted-ink">
+                  {quotes.length} from the thread
+                </div>
+              )}
+              {dest === 'agent' && running && (
+                <p className="px-0.5 type-caption text-muted-ink">
+                  Send when the agent finishes working.
+                </p>
+              )}
+              {dest === 'github' && blocked && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded-(--radius-control) border border-warning-ink/25 bg-warning-soft px-2.5 py-2 text-[12px] leading-snug text-warning-ink"
                 >
-                  Cancel
-                </Button>
-                <Button size="sm" disabled={!canSubmit} onClick={submit}>
-                  {posting && <LoaderIcon size={13} className="animate-spin" />}
-                  {dest === 'github' ? (
-                    <>
-                      <span>Post to GitHub</span>
-                      <ExternalLinkIcon size={12} />
-                    </>
-                  ) : (
-                    'Send to agent'
-                  )}
-                </Button>
+                  <AlertTriangleIcon size={14} className="mt-0.5 shrink-0" />
+                  <span>{blocked}</span>
+                </div>
+              )}
+              {postError && <div className={ERROR_BANNER}>{postError}</div>}
+              <div className="rounded-(--radius-control) border border-hairline bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
+                <textarea
+                  value={summary}
+                  disabled={posting}
+                  rows={2}
+                  autoFocus
+                  aria-label="Review note"
+                  placeholder={
+                    dest === 'github' && pr
+                      ? `Leave a review summary on PR #${pr.number}…`
+                      : 'Add a note for the agent…'
+                  }
+                  className="block w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[12.5px] leading-[1.45] text-ink placeholder:text-muted-soft focus:outline-none"
+                  onChange={e => updateSummary(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setOpen(false);
+                    }
+
+                    if (isShortcut('submit-field', e)) {
+                      e.preventDefault();
+                      submit();
+                    }
+                  }}
+                />
+
+                <div className="flex items-center justify-end gap-2 px-2 pb-2">
+                  <span className="mr-auto px-1 type-caption text-muted-soft">
+                    {shortcutHint('submit-field', '↵', {spaced: true})}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button size="sm" disabled={!canSubmit} onClick={submit}>
+                    {posting && (
+                      <LoaderIcon size={13} className="animate-spin" />
+                    )}
+                    {dest === 'github' ? (
+                      <>
+                        <span>Post to GitHub</span>
+                        <ExternalLinkIcon size={12} />
+                      </>
+                    ) : (
+                      'Send to agent'
+                    )}
+                  </Button>
+                </div>
               </div>
             </div>
           </div>
