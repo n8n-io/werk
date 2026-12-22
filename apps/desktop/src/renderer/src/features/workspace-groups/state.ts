@@ -10,7 +10,7 @@ import {viewState} from '@/lib/view-state';
 
 export const defaultGroup: WorkspaceGroup = {
   id: 'default',
-  name: 'Default project',
+  name: 'No project',
   description: '',
   notes: '',
   issueIds: [],

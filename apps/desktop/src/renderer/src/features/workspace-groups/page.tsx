@@ -206,10 +206,7 @@ function Details({
   );
 
   const close = () => openGroupPage(project.id);
-  const groups = [
-    project.groups?.find(g => g.id === 'default') ?? defaultGroup,
-    ...(project.groups ?? []).filter(g => g.id !== 'default'),
-  ];
+  const groups = (project.groups ?? []).filter(g => g.id !== 'default');
 
   function go(id: string) {
     setAllFor(null);
@@ -309,7 +306,7 @@ function Details({
         {all ? (
           <Button size="sm" variant="ghost" onClick={() => setAllFor(null)}>
             <ArrowLeft />
-            Back to {group.name}
+            Back to {group.id === 'default' ? defaultGroup.name : group.name}
           </Button>
         ) : (
           <Button
@@ -404,7 +401,7 @@ function Details({
         <>
           <PageHeader>
             <PageTitle className="min-w-0 wrap-anywhere">
-              {group.name}
+              {group.id === 'default' ? defaultGroup.name : group.name}
             </PageTitle>
             {group.description && (
               <PageDescription className="whitespace-pre-wrap break-words text-muted-ink">
@@ -412,7 +409,10 @@ function Details({
               </PageDescription>
             )}
           </PageHeader>
-          <Tabs defaultValue="Overview" className="gap-6">
+          <Tabs
+            defaultValue={group.id === 'default' ? 'Resources' : 'Overview'}
+            className="gap-6"
+          >
             <TabsList
               variant="line"
               className="h-auto max-w-full overflow-x-auto pb-1.5"
@@ -503,7 +503,7 @@ function Details({
         <ProjectForm
           editing={action === 'edit' ? group : undefined}
           project={project}
-          groups={groups}
+          groups={[defaultGroup, ...groups]}
           onClose={() => {
             if (create) close();
             else setAction(undefined);
@@ -539,7 +539,7 @@ function Details({
                       .catch(failed)
                   }
                 >
-                  Move to Default project
+                  Remove from project
                 </Button>
               )}
               <Button

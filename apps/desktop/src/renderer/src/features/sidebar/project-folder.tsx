@@ -167,6 +167,44 @@ function ProjectFolder({
   };
 
   const targeted = useContext(ProjectDropTarget) === group.id;
+  const headerClass =
+    'group/head flex h-7 items-center gap-0.5 rounded-(--radius-sm) pr-1 transition-colors duration-(--duration-fast) hover:bg-floor-hover has-data-popup-open:bg-floor-hover';
+
+  const chevron = (
+    <ChevronDownIcon
+      className={cn(
+        'shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+        !open && '-rotate-90',
+      )}
+      size={13}
+    />
+  );
+
+  const unassigned = group.id === 'default';
+  const name = unassigned ? defaultGroup.name : group.name;
+  const label = (
+    <>
+      <span className="truncate">{name}</span>
+      {!open && visibleThreads.some(t => t.unread) && (
+        <span
+          aria-label="Unread threads"
+          className="size-1.5 shrink-0 rounded-full bg-unread"
+        />
+      )}
+    </>
+  );
+
+  const createAction = (canCreate || onNewThread) && (
+    <SidebarAction
+      title={action}
+      aria-label={action + ' in ' + name}
+      className="sr-only group-hover/head:not-sr-only group-has-[:focus-visible]/head:not-sr-only"
+      onClick={add}
+    >
+      <PlusIcon size={14} />
+    </SidebarAction>
+  );
+
   const actions = (
     <>
       <DropdownMenuItem onClick={details}>
@@ -199,12 +237,10 @@ function ProjectFolder({
         <FolderPlusIcon size={13} />
         New project
       </DropdownMenuItem>
-      {group.id !== 'default' && (
-        <DropdownMenuItem onClick={() => setDeleting(true)}>
-          <Trash2Icon size={13} />
-          Delete project
-        </DropdownMenuItem>
-      )}
+      <DropdownMenuItem onClick={() => setDeleting(true)}>
+        <Trash2Icon size={13} />
+        Delete project
+      </DropdownMenuItem>
     </>
   );
 
@@ -216,64 +252,71 @@ function ProjectFolder({
         targeted && 'bg-primary/10 ring-1 ring-inset ring-primary/50',
       )}
     >
-      <ContextMenu>
-        <ContextMenuTrigger className="group/head flex h-7 items-center gap-0.5 rounded-(--radius-sm) pr-1 transition-colors duration-(--duration-fast) hover:bg-floor-hover has-data-popup-open:bg-floor-hover">
+      {unassigned ? (
+        <div className={headerClass}>
           <button
             type="button"
-            aria-label={(open ? 'Collapse ' : 'Expand ') + group.name}
             aria-expanded={open}
             onClick={onToggle}
-            className="flex shrink-0 items-center justify-center pl-1.5 pr-1 h-full cursor-pointer text-muted-soft hover:text-ink"
+            className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pl-1.5 type-caption font-[450] text-muted-ink hover:text-ink"
           >
-            <ChevronDownIcon
-              className={cn(
-                'shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
-                !open && '-rotate-90',
-              )}
-              size={13}
-            />
+            {chevron}
+            {label}
           </button>
-          <button
-            type="button"
-            onClick={details}
-            title={group.name}
-            className="flex flex-1 items-center min-w-0 h-full gap-1.5 type-caption font-[560] tracking-[-0.012em] text-body-strong hover:text-ink cursor-pointer"
-          >
-            <span className="truncate">{group.name}</span>
-            {!open && visibleThreads.some(t => t.unread) && (
-              <span
-                aria-label="Unread threads"
-                className="size-1.5 shrink-0 rounded-full bg-unread"
-              />
-            )}
-          </button>
-          {(canCreate || onNewThread) && (
+          {createAction}
+          {/* Older workspaces could save notes and links on the implicit group. */}
+          {group.notes ||
+          group.taskIds?.length ||
+          group.issueIds.length ||
+          group.linearProjectIds.length ? (
             <SidebarAction
-              title={action}
-              aria-label={action + ' in ' + group.name}
-              className="sr-only group-hover/head:not-sr-only group-has-[:focus-visible]/head:not-sr-only"
-              onClick={add}
+              title="Saved notes and links"
+              aria-label="Saved notes and links"
+              onClick={details}
             >
-              <PlusIcon size={14} />
+              <InfoIcon size={14} />
             </SidebarAction>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <SidebarAction
-                  aria-label={'Actions for ' + group.name}
-                  title="Project actions"
-                  className="sr-only group-hover/head:not-sr-only group-has-[:focus-visible]/head:not-sr-only data-popup-open:not-sr-only [@media(hover:none)]:not-sr-only"
-                />
-              }
+          ) : null}
+        </div>
+      ) : (
+        <ContextMenu>
+          <ContextMenuTrigger className={headerClass}>
+            <button
+              type="button"
+              aria-label={(open ? 'Collapse ' : 'Expand ') + group.name}
+              aria-expanded={open}
+              onClick={onToggle}
+              className="flex shrink-0 items-center justify-center pl-1.5 pr-1 h-full cursor-pointer text-muted-soft hover:text-ink"
             >
-              <MoreIcon size={14} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">{actions}</DropdownMenuContent>
-          </DropdownMenu>
-        </ContextMenuTrigger>
-        <ContextMenuContent>{actions}</ContextMenuContent>
-      </ContextMenu>
+              {chevron}
+            </button>
+            <button
+              type="button"
+              onClick={details}
+              title={group.name}
+              className="flex flex-1 items-center min-w-0 h-full gap-1.5 type-caption font-[560] tracking-[-0.012em] text-body-strong hover:text-ink cursor-pointer"
+            >
+              {label}
+            </button>
+            {createAction}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <SidebarAction
+                    aria-label={'Actions for ' + group.name}
+                    title="Project actions"
+                    className="sr-only group-hover/head:not-sr-only group-has-[:focus-visible]/head:not-sr-only data-popup-open:not-sr-only [@media(hover:none)]:not-sr-only"
+                  />
+                }
+              >
+                <MoreIcon size={14} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">{actions}</DropdownMenuContent>
+            </DropdownMenu>
+          </ContextMenuTrigger>
+          <ContextMenuContent>{actions}</ContextMenuContent>
+        </ContextMenu>
+      )}
       <div hidden={!open} className="project-tree">
         {open && group.id !== 'default' && (
           <button

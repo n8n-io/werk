@@ -86,7 +86,7 @@ export function DeleteProject({
                   count(impact.worktrees, 'worktree') + ' and '}
                 {count(impact.threads, 'thread')}
               </strong>{' '}
-              will move to the Default project.
+              will move to “No project”.
             </p>
             <p>
               Werk will remove {count(impact.links, 'task or project link')} and
