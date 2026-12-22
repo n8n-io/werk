@@ -1,10 +1,15 @@
 import {latestObservation} from '@n8n-werk/core';
-import type {MemoryLearned} from '@n8n-werk/protocol';
+import {
+  type MemoryLearned,
+  type MemoryScope,
+  memoryScopeKey,
+} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {projectsEnabled} from '../issues/projects-flag';
 import {
+  groupMemoryScopes,
   projectMemoryScopes,
   staleGroupProposal,
 } from '../memory/long-term-memory';
@@ -205,16 +210,56 @@ export function memoryHandlers(
         decision: 'not_relevant',
       });
     },
-    memoryCleanup: async projectId => {
+    memoryCleanup: async (projectId, groupId) => {
+      const stored = await memory.scopes();
+      const count = (scope: MemoryScope) =>
+        stored.find(x => memoryScopeKey(x.scope) === memoryScopeKey(scope))
+          ?.count ?? 0;
+
+      // The workspace's named projects that have a memory to tidy.
+      const groups = groupMemoryScopes(
+        ctx.store,
+        projectId,
+        projectsEnabled(ctx),
+      );
+
+      // Asked for from one named project's Memory tab: that project's memory and nothing else, not even the
+      // check of the workspace's entries against today's rules.
+      if (groupId !== undefined) {
+        const scope = groups.find(g => g.groupId === groupId);
+        if (!scope)
+          throw new Error(
+            "This project's memory can't be tidied: the project is gone, or its memory is off.",
+          );
+
+        const tidied = await ctx.dreamer.tidy([scope]);
+
+        ctx.telemetry.track('memory_updated', {
+          action: 'cleanup',
+          source: 'user',
+        });
+
+        return {
+          checked: count(scope),
+          proposed: tidied.proposed,
+          skipped: 0,
+          tidied: tidied.applied,
+        };
+      }
+
       // Filing first (topics, cues, merges, what the code no longer has), so the check that follows sees memory as
       // it will be. A run already under way, or no model to call, leaves this at nothing done.
       const s = projectMemoryScopes(ctx.store, projectId);
-      const systems = (await memory.scopes())
-        .map(x => x.scope)
-        .filter(x => x.kind === 'system');
+      const systems = stored.map(x => x.scope).filter(x => x.kind === 'system');
 
       const tidied = await ctx.dreamer
-        .tidy([{kind: 'user'}, s.project, ...s.alsoRead, ...systems])
+        .tidy([
+          {kind: 'user'},
+          s.project,
+          ...s.alsoRead,
+          ...groups.filter(g => count(g) > 0),
+          ...systems,
+        ])
         .catch(error => {
           console.warn('[memory] tidy-up failed:', error);
 

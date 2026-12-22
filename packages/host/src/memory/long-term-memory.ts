@@ -36,6 +36,24 @@ export function projectMemoryScopes(
 }
 
 /**
+ * The memories of a workspace's named projects: none for "No project" (the group `default`), with the Projects
+ * feature off, or with the workspace's memory off.
+ */
+export function groupMemoryScopes(
+  store: WorkspaceStore,
+  projectId: string,
+  projectsOn: boolean,
+): Extract<MemoryScope, {kind: 'group'}>[] {
+  if (!projectsOn) return [];
+  const project = store.project(projectId);
+  if (!project || project.memoryOff) return [];
+
+  return (project.groups ?? [])
+    .filter(g => g.id !== 'default')
+    .map(g => ({kind: 'group', projectId, groupId: g.id}));
+}
+
+/**
  * What one thread reads and writes, as things are now: call it again for every turn or tool call rather than keeping
  * the result, since the thread or its worktree can move to another named project. `projectsOn` is the Projects
  * feature flag; without it, or with the workspace's memory off, there is no named project's memory.
