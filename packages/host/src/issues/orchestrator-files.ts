@@ -11,6 +11,7 @@ import {redactSecrets} from '../secret-scan';
 import {sandboxMounts} from '../sources';
 import {projectScope} from './project-evidence';
 import {checkGitFilters, projectGit} from './project-git';
+import {orchestratorGroup} from './project-members';
 import {requireProjects} from './projects-flag';
 
 const limit = 64 * 1024;
@@ -33,24 +34,18 @@ function inside(root: string, path: string) {
 function activeGroup(ctx: AppContext, threadId: string) {
   requireProjects(ctx);
   const t = ctx.store.thread(threadId);
+  const live = orchestratorGroup(ctx, threadId);
+  // Files are read on this computer only.
   if (
-    !t?.orchestratorGroupId ||
-    t.orchestratorGroupId === 'default' ||
-    t.archivedAt != null ||
-    t.worktreeId ||
-    t.fromBot ||
-    t.privateTo ||
-    t.reviewOf ||
-    t.automationId ||
+    !t ||
+    !live ||
     t.placement === 'cloud' ||
     ctx.env.cloudOnly ||
-    ctx.cloudHidden(t) ||
-    ctx.bots.ofProject(t.projectId)
+    ctx.cloudHidden(t)
   )
     throw new Error();
-  const {projectId, orchestratorGroupId: groupId} = t;
 
-  return {projectId, groupId};
+  return {projectId: t.projectId, groupId: live.group.id};
 }
 
 function checkout(ctx: AppContext, threadId: string, input: Request) {

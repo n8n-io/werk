@@ -19,6 +19,7 @@ import {deleteThreadBlobs} from '../data/blob-sync';
 import type {Handlers} from '../dispatcher';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {forgetLinearGroup} from '../issues/linear-cache';
+import {threadInGroup} from '../issues/project-members';
 import {requireProjects} from '../issues/projects-flag';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {pruneThreadDrafts} from '../threads/archive-purge';
@@ -138,9 +139,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       t =>
         t.projectId === id &&
         !t.orchestratorGroupId &&
-        (t.worktreeId
-          ? trees.has(t.worktreeId)
-          : t.workspaceGroupId === groupId),
+        threadInGroup(t, groupId, trees),
     );
 
     const orchestrator = store.threads.find(

@@ -14,6 +14,7 @@ import type {
   ThreadMeta,
 } from '../stores/workspace/types';
 import {checkGitFilters, projectGit} from './project-git';
+import {isProjectMember} from './project-members';
 
 const maxFiles = 40;
 
@@ -138,19 +139,8 @@ export function projectScope(
 
   const ids = new Set(trees.map(w => w.id));
   const visible = ctx.store.threads
-    .filter(
-      t =>
-        t.projectId === projectId &&
-        !t.archivedAt &&
-        !t.reviewOf &&
-        !t.automationId &&
-        !t.privateTo &&
-        !t.fromBot &&
-        !ctx.cloudHidden(t) &&
-        !t.orchestratorGroupId &&
-        (t.worktreeId
-          ? ids.has(t.worktreeId)
-          : (t.workspaceGroupId ?? 'default') === groupId),
+    .filter(t =>
+      isProjectMember(ctx, t, {projectId, groupId, worktreeIds: ids}),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 

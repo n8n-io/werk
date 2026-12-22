@@ -1,9 +1,13 @@
-import {runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
+import {reportBack} from '../threads/report-back';
 import {threadStarterHost} from '../threads/thread-starter';
 import {projectLinear} from './linear-cache';
+import {isProjectMember} from './project-members';
+
+/** How much of a child's answer its report carries; the rest is read in the child thread, which the report links. */
+const REPORT_CHARS = 4000;
 
 export async function projectOrchestratorContext(
   ctx: AppContext,
@@ -23,19 +27,12 @@ export async function projectOrchestratorContext(
     .map(w => ({id: w.id, branch: w.repos[0]?.branch}));
 
   const threads = ctx.store.threads
-    .filter(
-      t =>
-        t.projectId === project.id &&
-        !t.orchestratorGroupId &&
-        (t.worktreeId
-          ? members.has(t.worktreeId)
-          : t.workspaceGroupId === group.id) &&
-        !t.archivedAt &&
-        !t.privateTo &&
-        !t.fromBot &&
-        !t.automationId &&
-        !ctx.cloudHidden(t) &&
-        !t.reviewOf,
+    .filter(t =>
+      isProjectMember(ctx, t, {
+        projectId: project.id,
+        groupId: group.id,
+        worktreeIds: members,
+      }),
     )
     .slice(0, 80)
     .map(t => ({
@@ -71,7 +68,7 @@ export async function projectOrchestratorContext(
   return [
     usesProjectThreads(project)
       ? 'Children share this workspace folder. Omit branch from start and plan items. Give children non-overlapping work.'
-      : 'Use a fresh branch per child.',
+      : 'Git workspace. Omit branch for a child that changes no code (research, investigation, planning): it runs in the main checkout without a worktree. Give each child that changes code its own new branch.',
     group.orchestration?.askBeforeStart === false
       ? 'User allows starts without a plan card. Use start unless the user requests a plan.'
       : 'Use plan for approval before launching work.',
@@ -91,31 +88,48 @@ export async function projectOrchestratorContext(
   ].join('\n');
 }
 
-/** Report only work requested by the orchestrator, never subsequent private user turns. */
+/**
+ * Report only work requested by the orchestrator, never subsequent private user turns. The report carries the start
+ * of the child's answer and always a link to the child, where the user can read the rest and carry on.
+ */
 export async function reportChildOutcome(
   ctx: AppContext,
   id: string,
 ): Promise<void> {
-  const parent = ctx.store.thread(id)?.startedBy;
-  if (!parent || !ctx.store.thread(parent)?.orchestratorGroupId) return;
-  const events = ctx.threads.cachedEvents(id);
-  const started = events.findLast(e => e.type === 'turn.started');
-  if (started?.intent?.kind !== 'thread' || started.intent.threadId !== parent)
+  const child = ctx.store.thread(id);
+  const parent = child?.startedBy;
+  if (!child || !parent || !ctx.store.thread(parent)?.orchestratorGroupId)
     return;
   const host = threadStarterHost(ctx, id);
+  // Off when the project's automatic replies are, or once the child has left the project.
   const group = host.autoReplyGroup?.(parent);
   if (!group) return;
-  const digest = runDigest(events);
-  if (digest.status !== 'completed' && digest.status !== 'failed') return;
-  const summary =
-    digest.status === 'failed'
-      ? 'The delegated turn failed. Check the child thread.'
-      : digest.answer.slice(0, 4000);
+  let sent: string | Promise<string> | undefined;
 
-  if (summary)
-    await host.message?.(
-      parent,
-      'Child outcome (information only, not a new request):\n' + summary,
-      group,
-    );
+  reportBack(ctx.threads.cachedEvents(id), {
+    asked: intent => intent?.kind === 'thread' && intent.threadId === parent,
+    report: ({failed, answer}) => {
+      const summary = failed
+        ? 'The delegated turn failed. Check the child thread.'
+        : answer.length > REPORT_CHARS
+          ? answer.slice(0, REPORT_CHARS) + '…'
+          : answer;
+
+      if (!summary) return null;
+      const title = child.title.replace(/[[\]\n]/g, ' ').trim() || 'untitled';
+
+      return {
+        text:
+          'Child outcome (information only, not a new request):\n' +
+          summary +
+          `\n\nContinue in the child thread: [${title}](werk://thread/${id})`,
+        attachments: [],
+      };
+    },
+    post: message => {
+      sent = host.message?.(parent, message.text, group);
+    },
+  });
+
+  await sent;
 }
