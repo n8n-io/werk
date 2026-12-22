@@ -482,7 +482,16 @@ function Details({
                   group={group}
                   projects={workspace.projects}
                   threads={workspace.threads}
-                  threadCount={threads.length}
+                  // Discovery reads the Orchestrator conversation too, which the thread list leaves out.
+                  threadCount={
+                    threads.length +
+                    workspace.threads.filter(
+                      t =>
+                        t.projectId === project.id &&
+                        t.orchestratorGroupId === group.id &&
+                        !t.archivedAt,
+                    ).length
+                  }
                 />
               </TabsContent>
             )}
