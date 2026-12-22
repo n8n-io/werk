@@ -448,6 +448,8 @@ export const invokes = {
     worktrees: number;
     threads: number;
     hasOrchestrator: boolean;
+    /** Active entries in the project's own memory, deleted with it. */
+    memories: number;
     links: number;
     revision: string;
   }>()(z.tuple([Id, GroupId])),

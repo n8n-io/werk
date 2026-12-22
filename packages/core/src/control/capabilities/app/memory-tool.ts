@@ -75,10 +75,10 @@ const Input = z.object({
       'search: filter past thread hits to threads updated on or before this ISO date, e.g. "2026-11-30".',
     ),
   scope: z
-    .enum(['user', 'project', 'system'])
+    .enum(['user', 'project', 'named-project', 'system'])
     .optional()
     .describe(
-      "remember: 'user' for the user's own preferences, in every project; 'project' (default) for facts about this codebase; 'system' for how an outside system the user works with behaves (a data tool, service or product used across projects), named in system. search: limits the search to one. update/forget: must match the entry's scope if given.",
+      "remember: 'user' for the user's own preferences, in every project; 'project' (default) for facts about this codebase; 'named-project' for facts that hold only for the named project this thread belongs to (a group of threads and worktrees in this codebase), when it is in one: such a change is never saved directly, it waits for the user's approval; 'system' for how an outside system the user works with behaves (a data tool, service or product used across projects), named in system. search: limits the search to one. update/forget: must match the entry's scope if given.",
     ),
   system: z
     .string()
@@ -161,6 +161,12 @@ export interface MemoryToolsOptions {
   project: MemoryScope;
   /** Other scopes the thread reads, e.g. the project's other repositories. */
   alsoRead?: MemoryScope[];
+  /**
+   * The named project the thread belongs to right now, if any; asked on every read and write, since a thread can move
+   * to another. Its entries are read with the rest. A change to it is never saved by the tool: it is proposed to the
+   * store and waits for the user's approval, whatever `askFirst` says.
+   */
+  group?: () => MemoryScope | undefined;
   maxChars?: number;
   /** Whether changes wait for the user's approval; saved at once when false or absent. */
   askFirst?: () => boolean;
@@ -182,7 +188,7 @@ export interface MemoryToolsOptions {
       | {
           kind: 'search';
           action: 'search' | 'open';
-          scopeKind: 'all' | 'user' | 'project' | 'system';
+          scopeKind: 'all' | 'user' | 'project' | 'named-project' | 'system';
           resultCount: number;
           threadHitCount?: number;
         }
@@ -293,10 +299,22 @@ export async function memoryTools(
     !visibilities || visibilities.includes(e.visibility ?? 'private');
 
   const user: MemoryScope = {kind: 'user'};
-  const scopes = [user, project, ...(opts.alsoRead ?? [])].filter(
-    (s, i, all) =>
-      all.findIndex(o => memoryScopeKey(o) === memoryScopeKey(s)) === i,
-  );
+  const sameScope = (a: MemoryScope, b: MemoryScope | undefined) =>
+    b !== undefined && memoryScopeKey(a) === memoryScopeKey(b);
+
+  const groupNow = () => opts.group?.();
+
+  // The named project's comes before the codebase's, so the narrower memory gets its share of the context first.
+  const scopesNow = () => {
+    const group = groupNow();
+
+    return [
+      user,
+      ...(group ? [group] : []),
+      project,
+      ...(opts.alsoRead ?? []),
+    ].filter((s, i, all) => all.findIndex(o => sameScope(o, s)) === i);
+  };
 
   const known = new Map<string, MemoryEntry>();
 
@@ -308,7 +326,7 @@ export async function memoryTools(
 
   const load = () =>
     Promise.all(
-      scopes.map(async scope => ({
+      scopesNow().map(async scope => ({
         title: titleOf(scope),
         entries: remember(
           await store.find({scopes: [scope], ...visFilter, limit: 200}),
@@ -355,14 +373,37 @@ export async function memoryTools(
 
   const systemScopes: MemoryScope[] = systems.map(s => s.scope);
 
-  const rendered = [
-    renderMemory(sections, opts.maxChars ?? MEMORY_CONTEXT_CHARS),
-    systems.length
-      ? `## Outside systems (search with scope system)\n${systems.map(s => `- ${s.name}: ${plural(s.count, 'entry', 'entries')}`).join('\n')}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const render = (shown: typeof sections) =>
+    [
+      renderMemory(shown, opts.maxChars ?? MEMORY_CONTEXT_CHARS),
+      systems.length
+        ? `## Outside systems (search with scope system)\n${systems.map(s => `- ${s.name}: ${plural(s.count, 'entry', 'entries')}`).join('\n')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+  const groupKey = () => {
+    const group = groupNow();
+
+    return group ? memoryScopeKey(group) : '';
+  };
+
+  let rendered = render(sections);
+  let renderedFor = groupKey();
+
+  // Rendered again only when the thread moved to another named project (or out of one): what it reads changed.
+  const context = async () => {
+    const key = groupKey();
+
+    if (key !== renderedFor) {
+      rendered = render(await load());
+      renderedFor = key;
+      pool = undefined;
+    }
+
+    return `<memory>\n${rendered || '(empty)'}\n</memory>`;
+  };
 
   // Outside systems' entries are only read once the work touches one, then kept for the session.
   let systemEntries: Promise<MemoryEntry[]> | undefined;
@@ -488,9 +529,10 @@ export async function memoryTools(
   const writableScope = (scope: MemoryScope) => {
     if (scope.kind === 'user' || scope.kind === 'system') return scope.kind;
 
-    return memoryScopeKey(scope) === memoryScopeKey(project)
-      ? 'project'
-      : undefined;
+    if (scope.kind === 'group')
+      return sameScope(scope, groupNow()) ? 'named-project' : undefined;
+
+    return sameScope(scope, project) ? 'project' : undefined;
   };
 
   const scopedLine = (entry: MemoryEntry, full = false) => {
@@ -539,6 +581,13 @@ export async function memoryTools(
             'Use update with entry_id to replace an existing memory.',
           );
 
+        const group = input.scope === 'named-project' ? groupNow() : undefined;
+
+        if (input.scope === 'named-project' && !group)
+          throw new Error(
+            "This thread is not in a named project. Use scope 'project' for facts about this codebase.",
+          );
+
         return {
           domain: 'memory',
           scope:
@@ -546,7 +595,7 @@ export async function memoryTools(
               ? user
               : input.scope === 'system'
                 ? systemOf(input)
-                : project,
+                : (group ?? project),
           change: {
             kind: 'add',
             fields: {
@@ -674,9 +723,10 @@ export async function memoryTools(
       : 'Search long-term memory AND past thread transcripts (with project/since/until filters and turn pointers for read_history), or remember, change or forget an entry. Changes are saved at once, or shown to the user as a card when they asked to approve them first.',
     schema: Input,
     propose,
-    autoApprove: () => !opts.askFirst?.(),
+    // A change to the named project's memory gets no card here: it waits in the store for the user instead (see run).
+    autoApprove: p => p.scope.kind === 'group' || !opts.askFirst?.(),
     // "Ask me first" is a choice about memory itself, so Full access keeps it.
-    needsUser: () => Boolean(opts.askFirst?.()),
+    needsUser: p => p.scope.kind !== 'group' && Boolean(opts.askFirst?.()),
     revise(proposed, revised) {
       // The user may reword the entry or move it between their own memory, the project's and the system's it named.
       const allowed = [
@@ -705,7 +755,7 @@ export async function memoryTools(
       if (!approved && input.action === 'open') {
         const topic = input.topic!.trim().toLowerCase();
         // A query takes up to 10 scopes.
-        const all = [...scopes, ...systemScopes];
+        const all = [...scopesNow(), ...systemScopes];
         const found: MemoryEntry[] = [];
         for (let i = 0; i < all.length; i += 10)
           found.push(
@@ -739,16 +789,19 @@ export async function memoryTools(
       }
 
       if (!approved) {
+        const scopes = scopesNow();
         const searched =
           input.scope === 'user'
             ? [user]
             : input.scope === 'project'
-              ? scopes.filter(s => s.kind !== 'user')
-              : input.scope === 'system'
-                ? input.system
-                  ? [systemOf(input)]
-                  : systemScopes
-                : [...scopes, ...systemScopes];
+              ? scopes.filter(s => s.kind !== 'user' && s.kind !== 'group')
+              : input.scope === 'named-project'
+                ? scopes.filter(s => s.kind === 'group')
+                : input.scope === 'system'
+                  ? input.system
+                    ? [systemOf(input)]
+                    : systemScopes
+                  : [...scopes, ...systemScopes];
 
         const found = searched.length
           ? remember(
@@ -865,6 +918,28 @@ export async function memoryTools(
       }
 
       const {proposal} = approved;
+
+      if (proposal.scope.kind === 'group') {
+        // The thread may have left the named project since the change was proposed.
+        if (!sameScope(proposal.scope, groupNow()))
+          throw new Error(
+            'Not saved: this thread is no longer in the named project the change was for.',
+          );
+
+        await store.propose({
+          scope: proposal.scope,
+          change: proposal.change as MemoryChange,
+          source: `thread:${threadId}`,
+          origin: proposal.origin,
+          ...(proposal.reason && {reason: proposal.reason}),
+        });
+
+        const output =
+          "Not saved yet: a named project's memory only changes with the user's approval, so it waits in their memory inbox. Don't propose it again.";
+
+        return {ok: true, output, summary: 'Waiting for approval'};
+      }
+
       const gated = await gateWrite(proposal);
       if (gated) return gated;
 
@@ -910,7 +985,8 @@ export async function memoryTools(
         slot: 'memory',
         title: 'Long-term memory',
         body: memoryBody(Boolean(opts.scriptMode)),
-        context: `<memory>\n${rendered || '(empty)'}\n</memory>`,
+        context: await context(),
+        ...(opts.group && {refreshContext: context}),
       },
     ],
     notes: [recall],
@@ -926,6 +1002,7 @@ function titleOf(scope: MemoryScope): string {
   if (scope.kind === 'user') return 'Yours (every project)';
   if (scope.kind === 'repo') return scope.remote;
   if (scope.kind === 'system') return `${scope.name} (shared)`;
+  if (scope.kind === 'group') return 'This named project';
 
   return 'This project';
 }

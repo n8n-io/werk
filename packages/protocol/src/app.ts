@@ -375,7 +375,9 @@ function describeMemory(p: Extract<AppProposal, {domain: 'memory'}>): string {
       ? 'your memory'
       : p.scope.kind === 'repo'
         ? `${p.scope.remote}'s memory`
-        : "this workspace's memory";
+        : p.scope.kind === 'group'
+          ? "this project's memory"
+          : "this workspace's memory";
 
   switch (p.change.kind) {
     case 'add':

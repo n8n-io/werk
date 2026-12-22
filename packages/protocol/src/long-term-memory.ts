@@ -50,11 +50,19 @@ export const SYSTEM_NAME = /^[a-z0-9][a-z0-9-]*$/;
  * Whose memory: the user's own, for every project; a repository's, keyed on its canonical remote so clones,
  * worktrees and machines share it; a project's, for folders without a remote; or an outside system's (a data
  * tool, a service, a product the user works with), shared by every project that touches it.
+ *
+ * `project` is what the UI calls a workspace. `group` is one named project inside it (a `WorkspaceGroup`), read
+ * only by the threads that belong to it; there is none for the reserved group `default` ("No project").
  */
 export const MemoryScope = z.discriminatedUnion('kind', [
   z.object({kind: z.literal('user')}),
   z.object({kind: z.literal('repo'), remote: z.string().min(1).max(500)}),
   z.object({kind: z.literal('project'), projectId: z.string().min(1).max(100)}),
+  z.object({
+    kind: z.literal('group'),
+    projectId: z.string().min(1).max(100),
+    groupId: z.string().min(1).max(200),
+  }),
   z.object({
     kind: z.literal('system'),
     name: z.string().min(1).max(60).regex(SYSTEM_NAME),
@@ -77,6 +85,8 @@ export function memoryScopeKey(scope: MemoryScope): string {
   if (scope.kind === 'system') return `system:${scope.name}`;
   if (scope.kind === 'team') return `team:${scope.teamId}`;
   if (scope.kind === 'org') return `org:${scope.orgId}`;
+  if (scope.kind === 'group')
+    return `group:${scope.projectId}:${scope.groupId}`;
 
   return `project:${scope.projectId}`;
 }

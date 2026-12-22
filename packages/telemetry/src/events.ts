@@ -229,12 +229,19 @@ export interface TelemetryEventMap {
   memory_updated: {
     action: 'remember' | 'update' | 'forget' | 'dream' | 'cleanup';
     source: 'user' | 'agent' | 'dream' | 'observer' | 'watch';
-    scope_kind?: 'user' | 'project' | 'repo' | 'system' | 'team' | 'org';
+    scope_kind?:
+      | 'user'
+      | 'project'
+      | 'group'
+      | 'repo'
+      | 'system'
+      | 'team'
+      | 'org';
     auto_saved?: boolean;
   };
   memory_searched: {
     action: 'search' | 'open' | 'sql';
-    scope_kind?: 'all' | 'user' | 'project' | 'system';
+    scope_kind?: 'all' | 'user' | 'project' | 'named-project' | 'system';
     result_count: number;
     thread_hit_count?: number;
   };
@@ -242,7 +249,15 @@ export interface TelemetryEventMap {
     decision: 'approve' | 'reject' | 'undo' | 'revert' | 'not_relevant';
   };
   memory_page_viewed: {
-    view: 'pending' | 'user' | 'project' | 'repo' | 'system' | 'team' | 'org';
+    view:
+      | 'pending'
+      | 'user'
+      | 'project'
+      | 'group'
+      | 'repo'
+      | 'system'
+      | 'team'
+      | 'org';
   };
   /** Periodic/startup metadata-only count of memory entries and creators (no entry text, topics, or names). */
   memory_snapshot: {
