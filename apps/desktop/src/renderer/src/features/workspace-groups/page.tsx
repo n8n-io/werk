@@ -9,6 +9,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowLeft,
+  Copy,
   GitBranch,
   MessageSquare,
   Network,
@@ -355,6 +356,13 @@ function Details({
                 <DropdownMenuItem onClick={() => setAction('edit')}>
                   <Pencil size={14} />
                   Edit project
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() =>
+                    void navigator.clipboard.writeText(group.id).catch(failed)
+                  }
+                >
+                  <Copy size={14} /> Copy project ID
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem

@@ -6,6 +6,8 @@ interface Item {
   name: string;
 }
 
+export const ProjectDropTarget = createContext<string | undefined>(undefined);
+
 export const ProjectDrag = createContext<
   ((e: ReactPointerEvent, item: Item, from: string) => void) | null
 >(null);

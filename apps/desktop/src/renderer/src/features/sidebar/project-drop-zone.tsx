@@ -14,7 +14,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
 
-import {ProjectDrag, ThreadMoves} from './project-drag';
+import {ProjectDrag, ProjectDropTarget, ThreadMoves} from './project-drag';
 
 interface Drag {
   item: {id: string; name: string};
@@ -42,13 +42,26 @@ export function ProjectDropZone({
   const multiple = project.groups?.some(g => g.id !== 'default');
 
   const target = (e: ReactPointerEvent) => {
-    const hit = document
-      .elementFromPoint(e.clientX, e.clientY)
-      ?.closest<HTMLElement>('[data-project-group]');
+    const zone = root.current;
+    const nav = zone?.closest('nav');
+    if (!zone || !nav) return;
+    const bounds = nav.getBoundingClientRect();
+    if (
+      e.clientX < bounds.left ||
+      e.clientX >= bounds.right ||
+      e.clientY < bounds.top ||
+      e.clientY >= bounds.bottom
+    )
+      return;
 
-    return hit && root.current?.contains(hit)
-      ? hit.dataset.projectGroup
-      : undefined;
+    // Use the whole row band, including the sidebar gutters and gaps between children.
+    for (const section of zone.querySelectorAll<HTMLElement>(
+      ':scope > [data-project-group]',
+    )) {
+      const {top, bottom} = section.getBoundingClientRect();
+      if (e.clientY >= top && e.clientY < bottom)
+        return section.dataset.projectGroup;
+    }
   };
 
   const begin = useCallback(
@@ -179,7 +192,11 @@ export function ProjectDropZone({
             if (e.key === 'Escape') reset();
           }}
         >
-          {children}
+          <ProjectDropTarget.Provider
+            value={drag && over !== drag.from ? over : undefined}
+          >
+            {children}
+          </ProjectDropTarget.Provider>
           {drag &&
             createPortal(
               <div
