@@ -45,6 +45,34 @@ export function isProjectMember(
 }
 
 /**
+ * A named project's Orchestrator conversations, newest first. The current one is the newest that isn't archived;
+ * the ones before it stay archived, as history.
+ */
+export function projectOrchestrators(
+  store: Pick<AppContext['store'], 'threads'>,
+  projectId: string,
+  groupId: string,
+): ThreadMeta[] {
+  return store.threads
+    .filter(t => t.projectId === projectId && t.orchestratorGroupId === groupId)
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Whether the thread is an earlier, archived conversation of an Orchestrator that has a current one: history only. */
+export function isPastOrchestrator(
+  store: Pick<AppContext['store'], 'threads'>,
+  t: ThreadMeta | undefined,
+): boolean {
+  return Boolean(
+    t?.orchestratorGroupId &&
+    t.archivedAt &&
+    projectOrchestrators(store, t.projectId, t.orchestratorGroupId).some(
+      o => !o.archivedAt,
+    ),
+  );
+}
+
+/**
  * The named project an Orchestrator's conversation runs, while both are live: undefined for any other thread, an
  * archived one (unless `includeArchived`), or one whose project is gone.
  */

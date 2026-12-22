@@ -24,6 +24,7 @@ import type {OtherThread} from '../git/thread-commit';
 import {CloudThreadGit} from '../git/thread-git/cloud';
 import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
+import {isPastOrchestrator} from '../issues/project-members';
 import {requireProjects} from '../issues/projects-flag';
 import type {ThreadMeta} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
@@ -479,6 +480,10 @@ export function threadHandlers(
         if (archived && (ctx.bots.ofThread(id) || meta.orchestratorGroupId))
           continue;
         if (!archived) requireOrchestratorProject(meta);
+        if (!archived && isPastOrchestrator(store, meta))
+          throw new Error(
+            'The project’s Orchestrator has a newer conversation. This one stays archived.',
+          );
 
         if (archived) {
           if (ctx.threads.status(id) !== 'idle') {

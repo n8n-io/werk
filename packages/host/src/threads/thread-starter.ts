@@ -14,7 +14,11 @@ import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import {formatQueuedBotItem} from '../bots/bot-guidance';
 import {isBotWork} from '../full-access-gate';
-import {isProjectMember, orchestratorGroup} from '../issues/project-members';
+import {
+  isPastOrchestrator,
+  isProjectMember,
+  orchestratorGroup,
+} from '../issues/project-members';
 import {requireRoots} from '../worktrees/place-machine';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
@@ -200,6 +204,10 @@ export function threadStarterHost(
       !liveGroup(id, true)
     )
       throw new Error('The orchestrator’s project no longer exists.');
+    if (archived === false && isPastOrchestrator(store, store.thread(id)))
+      throw new Error(
+        'The project’s Orchestrator has a newer conversation. This one stays archived.',
+      );
   };
 
   const orchestration = () => {

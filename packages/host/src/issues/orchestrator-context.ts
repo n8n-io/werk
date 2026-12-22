@@ -98,8 +98,8 @@ export async function reportChildOutcome(
 ): Promise<void> {
   const child = ctx.store.thread(id);
   const parent = child?.startedBy;
-  if (!child || !parent || !ctx.store.thread(parent)?.orchestratorGroupId)
-    return;
+  const orchestrator = parent ? ctx.store.thread(parent) : undefined;
+  if (!child || !parent || !orchestrator?.orchestratorGroupId) return;
   const host = threadStarterHost(ctx, id);
   // Off when the project's automatic replies are, or once the child has left the project.
   const group = host.autoReplyGroup?.(parent);
@@ -107,7 +107,16 @@ export async function reportChildOutcome(
   let sent: string | Promise<string> | undefined;
 
   reportBack(ctx.threads.cachedEvents(id), {
-    asked: intent => intent?.kind === 'thread' && intent.threadId === parent,
+    // Also work an earlier conversation of this Orchestrator asked for, before the user started a new one.
+    asked: intent => {
+      const by =
+        intent?.kind === 'thread' ? ctx.store.thread(intent.threadId) : null;
+
+      return (
+        by?.projectId === orchestrator.projectId &&
+        by.orchestratorGroupId === orchestrator.orchestratorGroupId
+      );
+    },
     report: ({failed, answer}) => {
       const summary = failed
         ? 'The delegated turn failed. Check the child thread.'

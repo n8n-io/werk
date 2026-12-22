@@ -76,6 +76,7 @@ import {readThemes, themesDir} from './handlers/theme-handlers';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
 import {reportChildOutcome} from './issues/orchestrator-context';
+import {isPastOrchestrator} from './issues/project-members';
 import {projectsEnabled} from './issues/projects-flag';
 import {createThreadOutcomes} from './issues/thread-outcomes';
 import type {MemoryWatch} from './memory-watch';
@@ -1271,6 +1272,11 @@ export class AppContext {
           ?.groups?.some(g => g.id === meta.orchestratorGroupId)
       )
         throw new Error('This project orchestrator is no longer active.');
+      // A turn would bring it back beside the current one.
+      if (isPastOrchestrator(this.store, meta))
+        throw new Error(
+          'This Orchestrator conversation is archived. Continue in the project’s current one.',
+        );
       const previous = this.orchestratorTurns.get(threadId);
 
       if (previous) {

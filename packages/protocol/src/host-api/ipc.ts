@@ -464,6 +464,8 @@ export const invokes = {
     z.tuple([Id, GroupId, z.string().length(64)]),
   ),
   openProjectOrchestrator: returns<string>()(z.tuple([Id, GroupId])),
+  /** Archives the project's Orchestrator conversation and starts a fresh one, returning its thread id. */
+  newProjectOrchestrator: returns<string>()(z.tuple([Id, GroupId])),
   setProjectOrchestration: returns()(
     z.tuple([
       Id,

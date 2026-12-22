@@ -19,7 +19,7 @@ import {deleteThreadBlobs} from '../data/blob-sync';
 import type {Handlers} from '../dispatcher';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {forgetLinearGroup} from '../issues/linear-cache';
-import {threadInGroup} from '../issues/project-members';
+import {projectOrchestrators, threadInGroup} from '../issues/project-members';
 import {requireProjects} from '../issues/projects-flag';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {pruneThreadDrafts} from '../threads/archive-purge';
@@ -42,6 +42,7 @@ type ProjectHandlers = Pick<
   | 'workspaceGroupImpact'
   | 'deleteWorkspaceGroup'
   | 'openProjectOrchestrator'
+  | 'newProjectOrchestrator'
   | 'setProjectOrchestration'
   | 'saveWorkspaceGroup'
 >;
@@ -121,6 +122,47 @@ async function bindExisting(
 export function projectHandlers(ctx: AppContext): ProjectHandlers {
   const {store} = ctx;
   const deleting = new Set<string>();
+
+  function namedGroup(id: string, groupId: string) {
+    requireProjects(ctx);
+    if (deleting.has(id)) throw new Error('A project is being deleted.');
+    const group = store.project(id)?.groups?.find(g => g.id === groupId);
+    if (!group || groupId === 'default')
+      throw new Error('Named project not found.');
+    if (ctx.bots.ofProject(id))
+      throw new Error('A bot has just the one conversation.');
+
+    return group;
+  }
+
+  function openOrchestrator(id: string, groupId: string) {
+    const group = namedGroup(id, groupId);
+    // Keep lookup and creation synchronous: simultaneous opens must select the same thread.
+    const all = projectOrchestrators(store, id, groupId);
+    // The current conversation; one archived before, when there is no other, is let back.
+    let thread = all.find(t => !t.archivedAt) ?? all[0];
+
+    if (!thread) {
+      const modelId = ctx.settings.modelFor(null)?.id;
+      thread = store.createThread(
+        id,
+        group.name + ' orchestrator',
+        modelId,
+        undefined,
+        'local',
+        {
+          ...threadOwnSettings(ctx.settings, modelId),
+          orchestratorGroupId: groupId,
+        },
+      );
+    } else if (thread.archivedAt) {
+      store.updateThread(thread.id, {archivedAt: undefined});
+    }
+
+    ctx.activate(id, thread.id);
+
+    return thread.id;
+  }
 
   async function impact(id: string, groupId: string) {
     requireProjects(ctx);
@@ -330,37 +372,49 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       store.moveWorktreesToGroup(id, groupId, worktreeIds);
       ctx.broadcastWorkspace();
     },
-    openProjectOrchestrator(id, groupId) {
-      requireProjects(ctx);
-      if (deleting.has(id)) throw new Error('A project is being deleted.');
-      const group = store.project(id)?.groups?.find(g => g.id === groupId);
-      if (!group || groupId === 'default')
-        throw new Error('Named project not found.');
-      if (ctx.bots.ofProject(id))
-        throw new Error('A bot has just the one conversation.');
-
-      // Keep lookup and creation synchronous: simultaneous opens must select the same thread.
-      let thread = store.threads.find(
-        t => t.projectId === id && t.orchestratorGroupId === groupId,
+    openProjectOrchestrator: openOrchestrator,
+    newProjectOrchestrator(id, groupId) {
+      const group = namedGroup(id, groupId);
+      const old = projectOrchestrators(store, id, groupId).find(
+        t => !t.archivedAt,
       );
 
-      if (!thread) {
-        const modelId = ctx.settings.modelFor(null)?.id;
-        thread = store.createThread(
+      if (!old) return openOrchestrator(id, groupId);
+      if (ctx.threads.status(old.id) !== 'idle' || ctx.isStartingTurn(old.id))
+        throw new Error(
+          'The Orchestrator is still working or waiting for an answer. Stop it or answer first.',
+        );
+
+      // Synchronous like opening: nothing can start in the old conversation, or open it as the current one, between.
+      const thread = store.batch(() => {
+        store.updateThread(old.id, {archivedAt: Date.now()});
+        const modelId = old.modelId ?? ctx.settings.modelFor(null)?.id;
+        const fresh = store.createThread(
           id,
           group.name + ' orchestrator',
           modelId,
           undefined,
           'local',
           {
-            ...threadOwnSettings(ctx.settings, modelId),
+            ...threadOwnSettings(ctx.settings, modelId, old),
+            ...(old.mcpServers && {mcpServers: old.mcpServers}),
             orchestratorGroupId: groupId,
           },
         );
-      } else if (thread.archivedAt) {
-        store.updateThread(thread.id, {archivedAt: undefined});
-      }
 
+        // Its live children go with the Orchestrator: they report to, and are checked from, the new conversation.
+        store.updateThreads(
+          store.threads
+            .filter(t => t.startedBy === old.id && !t.archivedAt)
+            .map(t => t.id),
+          {startedBy: fresh.id},
+        );
+
+        return fresh;
+      });
+
+      ctx.queue.clear(old.id);
+      ctx.threads.stopJobs(old.id);
       ctx.activate(id, thread.id);
 
       return thread.id;
@@ -450,8 +504,8 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       store.saveWorkspaceGroup(id, saved);
 
       if (existing && mode === 'edit' && existing.name !== group.name) {
-        const orchestrator = store.threads.find(
-          t => t.projectId === id && t.orchestratorGroupId === group.id,
+        const orchestrator = projectOrchestrators(store, id, group.id).find(
+          t => !t.archivedAt,
         );
 
         if (

@@ -16,11 +16,15 @@ import {MAX_THREAD_ROUTINES} from '@n8n-werk/protocol/host-api/thread-routines';
 import type {AppContext} from '../src/app-context.ts';
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
 import {GitLocks} from '../src/git/git-locks.ts';
+import {projectHandlers} from '../src/handlers/project-handlers.ts';
 import {
   projectOrchestratorContext,
   reportChildOutcome,
 } from '../src/issues/orchestrator-context.ts';
+import {isPastOrchestrator} from '../src/issues/project-members.ts';
+import {memorySourceThread} from '../src/memory/memory-source.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
+import {purgeExpiredArchivedThreads} from '../src/threads/archive-purge.ts';
 import {MessageQueue} from '../src/threads/message-queue.ts';
 import {ThreadRoutines} from '../src/threads/thread-routines.ts';
 import {threadStarterHost} from '../src/threads/thread-starter.ts';
@@ -1225,6 +1229,7 @@ test('in a Git workspace an orchestrator starts a child without a branch on the 
     context,
     /Do not start children in the main checkout unless the user explicitly asks/,
   );
+
   assert.match(await host.check(id), /Research/);
   assert.equal(host.autoReplyGroup?.(id), group.id);
   assert.match(
@@ -1327,6 +1332,154 @@ test('in a Git workspace an orchestrator starts a child without a branch on the 
   events.set(id, finishedTurn(parent.id, 'Late'));
   await reportChildOutcome(ctx, id);
   assert.equal(queued.length, 3);
+});
+
+test('a new Orchestrator conversation archives the old one, keeps its settings and takes over its children', async () => {
+  const {host, ctx, store, app, group, parent, events, queued} =
+    await coordinator();
+
+  store.updateThread(parent.id, {effort: 'high'});
+  const plan = await host.plan({title: 'Research', prompt: 'Read the code.'});
+  await host.start({domain: 'thread', ...plan});
+  const child = plan.threadId;
+  // A child archived before the switch stays with the conversation that started it.
+  const done = await host.plan({title: 'Done', prompt: 'Finished long ago.'});
+  await host.start({domain: 'thread', ...done});
+  store.updateThread(done.threadId, {archivedAt: 1});
+
+  let status = 'running';
+  let starting = false;
+  const cleared: string[] = [];
+  Object.assign(ctx, {
+    activate: store.setActive.bind(store),
+    isStartingTurn: () => starting,
+    queue: {...ctx.queue, clear: (id: string) => cleared.push(id)},
+    threads: {
+      ...ctx.threads,
+      status: (id: string) => (id === parent.id ? status : 'idle'),
+      stopJobs() {},
+    },
+  });
+
+  const api = projectHandlers(ctx);
+
+  // Refused while the Orchestrator works, waits on a card or is starting a turn: nothing changes.
+  for (const busy of ['running', 'waiting', 'starting']) {
+    status = busy === 'starting' ? 'idle' : busy;
+    starting = busy === 'starting';
+    await assert.rejects(
+      async () => api.newProjectOrchestrator(app.id, group.id),
+      /still working or waiting/,
+    );
+  }
+
+  assert.equal(store.thread(parent.id)?.archivedAt, undefined);
+  assert.equal(store.thread(child)?.startedBy, parent.id);
+  status = 'idle';
+  starting = false;
+
+  const fresh = await api.newProjectOrchestrator(app.id, group.id);
+  assert.notEqual(fresh, parent.id);
+  // The old conversation is archived, not deleted, and its queue is cleared.
+  assert.ok(store.thread(parent.id)?.archivedAt);
+  assert.equal(store.thread(parent.id)?.orchestratorGroupId, group.id);
+  assert.deepEqual(cleared, [parent.id]);
+  assert.ok(isPastOrchestrator(store, store.thread(parent.id)));
+  // The new one is the project's Orchestrator, with the old one's own model and effort, and is the one opened.
+  const now = store.thread(fresh)!;
+  assert.equal(now.orchestratorGroupId, group.id);
+  assert.equal(now.archivedAt, undefined);
+  assert.equal(now.title, 'Release orchestrator');
+  assert.equal(now.modelId, 'model-1');
+  assert.equal(now.effort, 'high');
+  assert.equal(store.activeThreadId, fresh);
+  assert.equal(await api.openProjectOrchestrator(app.id, group.id), fresh);
+  assert.ok(store.thread(parent.id)?.archivedAt);
+
+  // Live children go with the Orchestrator; the archived one stays where it was.
+  assert.equal(store.thread(child)?.startedBy, fresh);
+  assert.equal(store.thread(done.threadId)?.startedBy, parent.id);
+  const next = threadStarterHost(ctx, fresh);
+  assert.match(await next.check(child), /Research/);
+  assert.match(await next.check(), /Research/);
+  assert.equal(next.autoReplyGroup?.(child), group.id);
+  assert.match(
+    await next.message!(child, 'Also read the tests.'),
+    /Sent the message to Research/,
+  );
+
+  // A child finishing work the old conversation asked for reports to the new one, with its link.
+  queued.length = 0;
+  events.set(child, finishedTurn(parent.id, 'The parser is in src/parse.ts.'));
+  await reportChildOutcome(ctx, child);
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0]?.threadId, fresh);
+  assert.match(
+    queued[0]!.text,
+    new RegExp(`\\[Research\\]\\(werk://thread/${child}\\)$`),
+  );
+
+  // So does work the new conversation asks for; a thread outside the Orchestrator's conversations still doesn't count.
+  events.set(child, finishedTurn(fresh, 'Tests read.'));
+  await reportChildOutcome(ctx, child);
+  assert.equal(queued.at(-1)?.threadId, fresh);
+  assert.equal(queued.length, 2);
+  events.set(child, finishedTurn(done.threadId, 'Not asked by it.'));
+  await reportChildOutcome(ctx, child);
+  assert.equal(queued.length, 2);
+
+  // The archived conversation is history: it is not the project's Orchestrator and cannot delegate or reach threads.
+  assert.equal(host.orchestration?.(), undefined);
+  assert.equal(host.autoReplyGroup?.(child), undefined);
+  await assert.rejects(async () => host.check(child), /not an active/);
+  await assert.rejects(
+    async () => host.message!(child, 'Status?'),
+    /not an active/,
+  );
+
+  await assert.rejects(async () =>
+    host.plan({title: 'More', prompt: 'More work.'}),
+  );
+
+  assert.match(
+    await projectOrchestratorContext(ctx, parent.id),
+    /no longer active\. Do not delegate/,
+  );
+
+  // What it remembered in the project still names it as its source, and it is kept past the archive's retention.
+  assert.equal(
+    memorySourceThread(
+      store,
+      {kind: 'group', projectId: app.id, groupId: group.id},
+      'thread:' + parent.id,
+      true,
+    ),
+    parent.id,
+  );
+
+  store.updateThread(done.threadId, {archivedAt: undefined});
+  Object.assign(ctx.settings, {archiveRetentionDays: 3});
+  assert.deepEqual(
+    (
+      await purgeExpiredArchivedThreads(ctx, {
+        now: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      })
+    ).deletedThreads.includes(parent.id),
+    false,
+  );
+
+  assert.ok(store.thread(parent.id));
+
+  // A second new conversation leaves two archived ones and one current.
+  const third = await api.newProjectOrchestrator(app.id, group.id);
+  assert.equal(await api.openProjectOrchestrator(app.id, group.id), third);
+  assert.equal(store.thread(child)?.startedBy, third);
+  assert.deepEqual(
+    store.threads
+      .filter(t => t.orchestratorGroupId === group.id && !t.archivedAt)
+      .map(t => t.id),
+    [third],
+  );
 });
 
 test("a child's report waits while the user is typing in the orchestrator, and goes out once they stop", async () => {

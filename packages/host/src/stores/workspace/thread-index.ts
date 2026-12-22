@@ -18,6 +18,7 @@ export type ThreadPatch = Partial<
     | 'subagentModelId'
     | 'subagentEffort'
     | 'archivedAt'
+    | 'startedBy'
     | 'unread'
     | 'catchUp'
     | 'interrupted'
