@@ -51,12 +51,20 @@ test('chunking leaves prose, near misses and code examples untouched', () => {
   const header = 'to=functions.echo commentary';
   const example = '~~~text\n' + header + '\n   ~~~\n';
   checkChunks(example + header, example);
+  const spacedClose = '```text\n' + header + '\n```   \n';
+  checkChunks(spacedClose + header + ' {}', spacedClose);
   for (const ordinary of [
     '안녕하세요 👋\nമലയാളം ไทย\nQqqfunction',
     'The model printed ' + header + ' here.',
     '`' + header + '`',
     '```text\n' + header + ' {}\n```\nDone.',
     '~~~\n' + header + '\n~~~',
+    '````markdown\n```text\n' + header + ' {}\n```\n````\nDone.',
+    '```markdown\n```text\n' + header + ' {}\n```\nDone.',
+    '    ' + header + ' {}',
+    '- ' + header + ' {}',
+    '> ' + header + ' {}',
+    '1. ' + header + ' {}',
     'to=functions.echo',
     header + '2',
     'word '.repeat(60) + header,

@@ -3,14 +3,32 @@
 const TOOL_HEADER =
   /^ {0,3}(?:[\p{L}\p{M}\p{N}_]{1,32}[ \t]{1,4})?to=functions\.[\w.-]{1,64}(?::|[ \t]{1,4})commentary\s/u;
 
+function fenceOpener(line: string): string | undefined {
+  return /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+}
+
+function closesFence(line: string, fence: string): boolean {
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?\n?$/.exec(line)?.[1];
+
+  return m !== undefined && m[0] === fence[0] && m.length >= fence.length;
+}
+
 // A first word could be the stray token. Once the second word isn't
 // starting a recipient, ordinary prose can stream without delay.
 function ambiguous(line: string, fence: string) {
-  if (fence) return line.length < 6 && fence.startsWith(line.trimStart());
+  if (fence) {
+    const trimmed = line.replace(/^ {0,3}/, '');
+    if (!trimmed) return true;
+
+    return trimmed[0] === fence[0] && /^(?:`+|~+)[ \t]*\r?$/.test(trimmed);
+  }
+
   if (line.length > 162) return false; // Longest header, including a 32-code-point stray word.
 
   return (
-    line.includes('to=') || /^ {0,3}\S{0,32}[ \t]{0,4}(?:t|to)?$/u.test(line)
+    line.includes('to=') ||
+    /^ {0,3}(?:`{3,}|~{3,})$/.test(line) ||
+    /^ {0,3}\S{0,32}[ \t]{0,4}(?:t|to)?$/u.test(line)
   );
 }
 
@@ -32,17 +50,21 @@ export class ToolTextGuard {
       const complete = line.endsWith('\n');
 
       if (!this.passing) {
-        const fence = /^ {0,3}(~~~|```)/.exec(line)?.[1];
-
-        if (fence) {
-          if (!this.fence) this.fence = fence;
-          else if (this.fence === fence) this.fence = '';
-        } else if (!this.fence && TOOL_HEADER.test(line)) {
+        if (!this.fence && TOOL_HEADER.test(line)) {
           this.leaked = true;
           break;
-        } else if (!complete && ambiguous(line, this.fence)) {
+        }
+
+        if (!complete && ambiguous(line, this.fence)) {
           this.pending = line;
           break;
+        }
+
+        if (this.fence) {
+          if (complete && closesFence(line, this.fence)) this.fence = '';
+        } else {
+          const fence = fenceOpener(line);
+          if (fence) this.fence = fence;
         }
       }
 

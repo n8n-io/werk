@@ -1541,10 +1541,15 @@ export class Session {
     }
 
     if (partialAssistant) {
-      messages = [
-        ...messages,
-        {role: ROLE.assistant, content: partialAssistant},
-      ];
+      const last = messages.at(-1);
+
+      messages =
+        last?.role === ROLE.assistant && typeof last.content === 'string'
+          ? [
+              ...messages.slice(0, -1),
+              {...last, content: last.content + partialAssistant},
+            ]
+          : [...messages, {role: ROLE.assistant, content: partialAssistant}];
     }
 
     if (retryHint) {

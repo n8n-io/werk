@@ -132,6 +132,17 @@ export interface ModelStepContext {
   lowerImageLimits: (err: unknown) => void;
 }
 
+/** Appends plain assistant text, merging into a trailing plain-string assistant message to avoid consecutive assistant turns. */
+function appendAssistantText(messages: ModelMessage[], text: string): void {
+  const last = messages.at(-1);
+
+  if (last?.role === ROLE.assistant && typeof last.content === 'string') {
+    messages[messages.length - 1] = {...last, content: last.content + text};
+  } else {
+    messages.push({role: ROLE.assistant, content: text});
+  }
+}
+
 /**
  * Merges partial assistant text emitted before a mid-stream drop into the retry's `responseMessages` so the saved
  * conversation never ends up with consecutive assistant messages (which strict providers reject on later turns).
@@ -489,8 +500,7 @@ export async function runModelStep(
   if (signal.aborted) {
     finishDangling(new Set(), 'Cancelled', () => 'Cancelled');
     // The user saw this text, so the model should too: continuing the turn then picks up mid-sentence.
-    if (accumulated.trim())
-      ctx.messages.push({role: ROLE.assistant, content: accumulated});
+    if (accumulated.trim()) appendAssistantText(ctx.messages, accumulated);
     throw new Error('aborted');
   }
 
@@ -504,8 +514,8 @@ export async function runModelStep(
     );
 
     ctx.budget.unmeasure();
-    const hasText = !!written.trim();
-    if (hasText) ctx.messages.push({role: ROLE.assistant, content: written});
+    const hasText = !!accumulated.trim();
+    if (hasText) appendAssistantText(ctx.messages, accumulated);
 
     // A real runaway call after prose already has a usable answer. A leaked
     // header instead means that the answer was interrupted mid-generation.
@@ -559,7 +569,7 @@ export async function runModelStep(
         await sleepAbortable(opts.delayMs, signal);
       } catch (err) {
         if (signal.aborted && accumulated.trim()) {
-          ctx.messages.push({role: ROLE.assistant, content: accumulated});
+          appendAssistantText(ctx.messages, accumulated);
         }
 
         throw err;
@@ -567,7 +577,7 @@ export async function runModelStep(
 
       if (signal.aborted) {
         if (accumulated.trim()) {
-          ctx.messages.push({role: ROLE.assistant, content: accumulated});
+          appendAssistantText(ctx.messages, accumulated);
         }
 
         throw new Error('aborted');
@@ -678,7 +688,7 @@ export async function runModelStep(
 
     // Preserve partial text the user already saw so a manual Continue or next turn sees it too.
     if (accumulated.trim()) {
-      ctx.messages.push({role: ROLE.assistant, content: accumulated});
+      appendAssistantText(ctx.messages, accumulated);
     }
 
     throw new ModelCallError(streamError, {
@@ -728,7 +738,7 @@ export async function runModelStep(
 
     // If a mid-stream retry returned nothing because the prior partial text was already complete, keep it.
     if (priorWritten.trim()) {
-      ctx.messages.push({role: ROLE.assistant, content: priorWritten});
+      appendAssistantText(ctx.messages, priorWritten);
       if (measuredInput > 0)
         ctx.budget.measure(
           measuredInput + measuredOutput,
@@ -743,7 +753,6 @@ export async function runModelStep(
         hadReasoning,
         finishReason,
         ...(servedModelId ? {servedModelId} : {}),
-        ...(hasSafetyLimitMarker(priorWritten) ? {safetyMarker: true} : {}),
       };
     }
 
@@ -764,8 +773,14 @@ export async function runModelStep(
     };
   }
 
+  const trailing = ctx.messages.at(-1);
+  const savedPrefix =
+    trailing?.role === ROLE.assistant && typeof trailing.content === 'string'
+      ? (ctx.messages.pop(), trailing.content)
+      : '';
+
   ctx.messages.push(
-    ...mergeContinuationMessages(priorWritten, responseMessages),
+    ...mergeContinuationMessages(savedPrefix + priorWritten, responseMessages),
   );
 
   if (measuredInput > 0)

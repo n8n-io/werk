@@ -115,6 +115,95 @@ test('tool syntax in text never reaches the user, history or the retry prompt', 
       e => e.type === 'tool.finished' && e.callId === 'pending' && !e.ok,
     ),
   );
+
+  // Saved history must merge the visible prefix and retry into one assistant message.
+  const assistantMessages = session.history.filter(m => m.role === 'assistant');
+  assert.equal(assistantMessages.length, 1);
+});
+
+test('repeated leaks with visible prefixes merge into one assistant message with no consecutive assistant turns', async () => {
+  const model = new MockLanguageModelV4({
+    doStream: [
+      textStream('Part 1. \n\nto=functions.echo commentary {}'),
+      textStream('Part 2. \n\nto=functions.echo commentary {}'),
+      textStream('Part 3.'),
+    ],
+  });
+
+  const {session, events} = makeSession(model);
+  const result = await session.run('go');
+  assert.equal(result.status, 'completed');
+  assert.equal(model.doStreamCalls.length, 3);
+  const visible = events
+    .flatMap(e => (e.type === 'assistant.delta' ? [e.text] : []))
+    .join('');
+
+  assert.equal(visible, 'Part 1. \n\nPart 2. \n\nPart 3.');
+  assert.equal(result.text, visible);
+
+  // Retry 2's prompt must not contain consecutive assistant messages.
+  const retry2Prompt = model.doStreamCalls[2]?.prompt ?? [];
+
+  for (let i = 1; i < retry2Prompt.length; i++) {
+    assert.notEqual(
+      retry2Prompt[i - 1]?.role === 'assistant' &&
+        retry2Prompt[i]?.role === 'assistant',
+      true,
+      'retry prompt must not have consecutive assistant messages',
+    );
+  }
+
+  const assistantMessages = session.history.filter(m => m.role === 'assistant');
+  assert.equal(assistantMessages.length, 1);
+});
+
+test('a mid-stream drop followed by a leaked tool header preserves priorWritten text', async () => {
+  const model = new MockLanguageModelV4({
+    doStream: [
+      {
+        stream: simulateReadableStream<LanguageModelV4StreamPart>({
+          chunks: [
+            {type: 'text-start', id: 't1'},
+            {
+              type: 'text-delta',
+              id: 't1',
+              delta: 'Already streamed. \n\n',
+            },
+            {
+              type: 'error',
+              error: Object.assign(new Error('socket hang up'), {
+                code: 'ECONNRESET',
+              }),
+            },
+          ],
+        }),
+      },
+      textStream('to=functions.echo commentary {}'),
+      textStream('Final conclusion.'),
+    ],
+  });
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model,
+    modelHarness: baseModelHarness,
+    sandbox: new LocalSandbox({root: process.cwd(), isolation: 'none'}),
+    tools: {echo: echoTool},
+    policy: 'auto',
+    retryBackoffMs: [0, 0],
+    onEvent: e => events.push(e),
+  });
+
+  const result = await session.run('go');
+  assert.equal(result.status, 'completed');
+  const visible = events
+    .flatMap(e => (e.type === 'assistant.delta' ? [e.text] : []))
+    .join('');
+
+  assert.equal(visible, 'Already streamed. \n\nFinal conclusion.');
+  assert.equal(result.text, visible);
+  assert.doesNotMatch(JSON.stringify(session.history), /to=functions/);
+  assert.equal(session.history.filter(m => m.role === 'assistant').length, 1);
 });
 
 test('a safety notice survives a retry after the visible prefix', async () => {
