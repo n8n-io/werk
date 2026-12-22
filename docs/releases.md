@@ -27,7 +27,7 @@ The [workflow](../.github/workflows/release.yml) serializes release operations. 
 
 ## Configure GitHub once
 
-Protect `main` with review and the six [CI jobs](../.github/workflows/ci.yml). Require reviewed changes to be current with `main`. Protect `v*` tags against updates and deletion, and allow the publisher to create them. Use read-only default Actions permissions. Restrict these [environments](https://github.com/n8n-io/werk/settings/environments) to `main` **before** enabling the workflow. GitHub can create missing environments without protection rules.
+Protect `main` with review and the nine [CI jobs](../.github/workflows/ci.yml) (`check`, `test-host`, `test-workspaces`, `macos-tests`, `linux-appimage`, `linux-sandbox`, `workflow-lint`, `cli-package` and `postgres`). Require reviewed changes to be current with `main`. Protect `v*` tags against updates and deletion, and allow the publisher to create them. Use read-only default Actions permissions. Restrict these [environments](https://github.com/n8n-io/werk/settings/environments) to `main` **before** enabling the workflow. GitHub can create missing environments without protection rules.
 
 | Environment       | Access and approvals                                                                                                                                                                                                                         |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

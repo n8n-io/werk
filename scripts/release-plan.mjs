@@ -6,8 +6,6 @@ import {appendFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 
-import {parse} from 'yaml';
-
 import {
   checkNotes,
   git,
@@ -40,6 +38,24 @@ const ciJobs = [
   'postgres',
 ];
 
+function workflowJobNames(raw) {
+  const names = new Set();
+  let inJobs = false;
+
+  for (const line of raw.split(/\r?\n/)) {
+    if (!inJobs) {
+      if (/^jobs:\s*(?:#.*)?$/.test(line)) inJobs = true;
+      continue;
+    }
+
+    if (/^\S/.test(line) && !line.startsWith('#')) break;
+    const match = line.match(/^  ([A-Za-z0-9_-]+):/);
+    if (match) names.add(match[1]);
+  }
+
+  return names;
+}
+
 function requiredCiJobs(cwd, source) {
   if (!cwd) return ciJobs;
 
@@ -51,11 +67,10 @@ function requiredCiJobs(cwd, source) {
     return ciJobs;
   }
 
-  const workflow = parse(raw);
-  const names = Object.keys(workflow?.jobs ?? {});
+  const names = workflowJobNames(raw);
 
   return ['test-host', 'test-workspaces', 'macos-tests'].every(name =>
-    names.includes(name),
+    names.has(name),
   )
     ? ciJobs
     : legacyCiJobs;
