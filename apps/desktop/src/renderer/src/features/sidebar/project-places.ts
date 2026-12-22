@@ -53,6 +53,14 @@ export function groupPlaces(
   };
 }
 
+/** The items with the empty ones moved to the end; both parts keep their order. */
+export function emptyLast<T>(
+  items: readonly T[],
+  isEmpty: (item: T) => boolean,
+): T[] {
+  return [...items.filter(i => !isEmpty(i)), ...items.filter(i => isEmpty(i))];
+}
+
 /**
  * The worktree a blank thread starts in for a project other than Default, which alone owns the main checkout: the one
  * of the thread last opened in the project, else its first on the machine shown, else its first. Undefined when the

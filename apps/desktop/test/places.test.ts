@@ -10,6 +10,7 @@ import type {
 import {
   cloudFallbackThreads,
   cloudSidebarView,
+  emptyLast,
   groupPlaces,
   groupThreadWorktree,
   isPlainProject,
@@ -508,4 +509,13 @@ test('rememberPlaceView caps placeViews and projectPlaces as an LRU', () => {
   assert.ok(`proj-${keepIdx}` in places);
   assert.ok(!('proj-0' in places));
   assert.ok('proj-extra' in places);
+});
+
+test('worktrees without open threads go last and both parts keep their order', () => {
+  const open = new Set(['b', 'd']);
+
+  assert.deepEqual(
+    emptyLast(['a', 'b', 'c', 'd'], id => !open.has(id)),
+    ['b', 'd', 'a', 'c'],
+  );
 });

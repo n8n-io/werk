@@ -71,7 +71,7 @@ import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
 import {PrMark} from './pr-mark';
 import {ProjectDrag} from './project-drag';
-import {showMainPlaceHeader} from './project-places';
+import {emptyLast, showMainPlaceHeader} from './project-places';
 import {SidebarAction, SidebarFold, SidebarFoldRow} from './sidebar-parts';
 import type {GitActions} from './use-git-actions';
 import {useProjectSort} from './use-project-sort';
@@ -753,8 +753,10 @@ export function PlaceTree({
     )
     .map(w => ({w, info: classify(w)}));
 
-  const activeEntries = classified.filter(
-    ({info}) => info.finished === null || !separatesClosed,
+  // Worktrees without an open thread go last, each part in its own order; the one being drafted in stays put.
+  const activeEntries = emptyLast(
+    classified.filter(({info}) => info.finished === null || !separatesClosed),
+    ({w, info}) => info.own.length === 0 && shared.draftPlace !== w.id,
   );
 
   const activeById = new Map(activeEntries.map(entry => [entry.w.id, entry]));
