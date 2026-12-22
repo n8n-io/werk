@@ -76,16 +76,24 @@ export async function history(
   api,
   legacy = github(legacyRepository),
   draftTags,
+  env = process.env,
 ) {
   // The read-only planner gets a separate snapshot from the protected
   // drafts job. Local preparation and publication must see drafts directly.
+  // GitHub Actions installation tokens omit .permissions on GET /repos/{owner}/{repo}
+  // even when contents: write is granted by the job's permissions block.
   if (draftTags === undefined) {
     const repo = await api.get('');
-    assert.equal(
-      repo.permissions?.push,
-      true,
-      'Push access to Werk is required to see all release drafts.',
-    );
+    const actionsToken =
+      env.GITHUB_ACTIONS === 'true' && repo.permissions === undefined;
+
+    if (!actionsToken) {
+      assert.equal(
+        repo.permissions?.push,
+        true,
+        'Push access to Werk is required to see all release drafts.',
+      );
+    }
   } else {
     assert(
       Array.isArray(draftTags) &&

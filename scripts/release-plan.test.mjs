@@ -513,8 +513,9 @@ test('only the schedule and an explicit dispatch can run the release workflow', 
   assert.equal(workflow.concurrency['cancel-in-progress'], false);
   assert.equal(workflow.jobs.drafts.environment, 'release-draft');
   assert.deepEqual(workflow.jobs.drafts.permissions, {contents: 'write'});
+  assert.equal(workflow.jobs.draft.permissions.contents, 'write');
+  assert.equal(workflow.jobs.publish.permissions.contents, 'write');
   assert.equal(workflow.jobs.drafts.steps.length, 1);
-  assert.match(workflow.jobs.drafts.steps[0].run, /permissions\.push/);
   assert.match(workflow.jobs.drafts.steps[0].run, /--paginate/);
   assert.equal(workflow.jobs.plan.needs, 'drafts');
   assert.equal(workflow.jobs.plan.permissions.contents, 'read');
