@@ -543,17 +543,9 @@ export class BotEvents {
       l.timer = setTimeout(() => this.idle(l.threadId), ms).unref();
     };
 
-    if (!this.ready(l)) return wait();
-    const delay = first.at + (t.gather ?? 0) * 60_000 - Date.now();
-    if (!row.batch && delay > 0) return wait(delay);
+    const {threads, store} = this.ctx;
     const batch =
       row.batch ?? Math.min(row.pending.length, t.gather ? MAX_GATHERED : 1);
-
-    const {threads, store} = this.ctx;
-    await threads.flush(l.threadId);
-    const started =
-      row.batch &&
-      (await store.peekEvents(l.threadId)).some(e => receipt(e) === first.id);
 
     const finish = async (fired: boolean) => {
       l.delivery = undefined;
@@ -568,7 +560,24 @@ export class BotEvents {
       if (row.pending.length > batch) wait(0);
     };
 
-    if (started) return finish(true);
+    // Acknowledge an already-persisted delivery once its turn is no longer active,
+    // even if a queued user message or context-full status blocks starting the next turn.
+    if (
+      row.batch &&
+      !threads.running(l.threadId) &&
+      threads.status(l.threadId) === 'idle'
+    ) {
+      await threads.flush(l.threadId);
+      if (
+        (await store.peekEvents(l.threadId)).some(e => receipt(e) === first.id)
+      )
+        return finish(true);
+    }
+
+    if (!this.ready(l)) return wait();
+    const delay = first.at + (t.gather ?? 0) * 60_000 - Date.now();
+    if (!row.batch && delay > 0) return wait(delay);
+    await threads.flush(l.threadId);
     if (threads.cachedEvents(l.threadId).some(e => receipt(e) === first.id))
       return wait();
     const data = row.pending.slice(0, batch);
@@ -628,6 +637,7 @@ export class BotEvents {
           !threads.cachedEvents(l.threadId).some(e => receipt(e) === first.id),
       );
     } catch {
+      l.delivery = undefined;
       /* A competing turn or unavailable model leaves the durable batch intact. */
     }
 
@@ -746,7 +756,8 @@ export class BotEvents {
             !!bot?.mcpServers.includes(server) &&
             !!this.ctx.store.thread(threadId)?.mcpServers?.includes(server) &&
             !!info &&
-            (info.annotations?.readOnlyHint === true ||
+            ((info.annotations?.readOnlyHint === true &&
+              !info.annotations.destructiveHint) ||
               accessIn(bot.access, server) !== 'read')
           );
         };

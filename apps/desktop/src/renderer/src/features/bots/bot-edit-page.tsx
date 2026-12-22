@@ -751,13 +751,11 @@ function TriggerRow({
   const status = [
     !trigger.enabled
       ? 'Paused'
-      : health === 'Listening'
-        ? 'Watching'
-        : health && health !== 'Off'
-          ? health
-          : when.source === 'loop'
-            ? 'Watching'
-            : 'Enabled',
+      : health && health !== 'Off'
+        ? health.replace(/^Listening\b/, 'Watching')
+        : when.source === 'loop'
+          ? 'Watching'
+          : 'Enabled',
     trigger.gather ? gatherLabel(trigger.gather) : null,
     fired?.lastAt && lastRunText(fired.lastAt),
     fired?.count

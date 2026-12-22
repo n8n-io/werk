@@ -737,3 +737,32 @@ test('permitted gap recovery checks relevance again after write approval; accoun
 
   assert.equal(inbox()?.fired, 1);
 });
+
+test('a finished trigger delivery is acknowledged even when context-full blocks new turns', async t => {
+  const s = await setup(t);
+  const {fx, inbox} = s;
+  const bot = await s.host.handlers.saveBot(null, s.input(s.when));
+  await until(() => !!inbox()?.cursor);
+  let blocked = false;
+  const origLastTurnStatus = s.ctx.threads.lastTurnStatus.bind(s.ctx.threads);
+
+  s.ctx.threads.lastTurnStatus = id => {
+    if (
+      id === bot.threadId &&
+      (blocked ||
+        s.ctx.threads
+          .cachedEvents(bot.threadId)
+          .some(e => e.type === 'turn.started'))
+    ) {
+      blocked = true;
+
+      return 'context-full';
+    }
+
+    return origLastTurnStatus(id);
+  };
+
+  fx.emit(book, 'ack-blocked');
+  await until(() => inbox()?.fired === 1 && inbox()?.pending.length === 0);
+  assert.equal(blocked, true);
+});
