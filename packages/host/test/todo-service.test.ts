@@ -31,6 +31,23 @@ const GITHUB_RESULTS: Record<string, unknown[]> = {
   ],
 };
 
+function checkoutStatus(git: boolean) {
+  return {
+    git,
+    branch: null,
+    defaultBranch: null,
+    worktrees: {},
+    current: {
+      dirty: 0,
+      ahead: 0,
+      behind: 0,
+      conflicts: 0,
+      missing: false,
+      unfinished: false,
+    },
+  };
+}
+
 function makeMockCtx() {
   const storage = memoryStorage();
   const pushes: Array<{name: string; payload: unknown}> = [];
@@ -585,10 +602,24 @@ describe('TodoService', () => {
       ],
     });
 
+    let git = true;
     const start = projectTaskStarter(ctx, {
+      status: async (id, placement) => {
+        assert.equal(id, 'proj-a');
+        assert.equal(placement, 'local');
+
+        return checkoutStatus(git);
+      },
       create: () => assert.fail('Unexpected worktree'),
     });
 
+    await assert.rejects(
+      async () => start('proj-a', 'g', local.id, null, local.title),
+      /requires a worktree/,
+    );
+
+    assert.equal(threads.size, 0);
+    git = false;
     const id = await start('proj-a', 'g', local.id, null, local.title);
     const other = await start(
       'proj-a',
@@ -637,7 +668,14 @@ describe('TodoService', () => {
       },
     });
 
+    let git = true;
     const start = projectTaskStarter(ctx, {
+      status: async (id, placement) => {
+        assert.equal(id, 'proj-a');
+        assert.equal(placement, 'local');
+
+        return checkoutStatus(git);
+      },
       create: () => assert.fail('Unexpected worktree'),
     });
 
@@ -647,6 +685,13 @@ describe('TodoService', () => {
     );
 
     assert.equal(threads.size, 0);
+    await assert.rejects(
+      async () => start('proj-a', 'g', {issueId}, null, 'Draft notes'),
+      /requires a worktree/,
+    );
+
+    assert.equal(threads.size, 0);
+    git = false;
     const id = await start('proj-a', 'g', {issueId}, null, 'Draft notes');
     assert.equal(threads.get(id)?.workspaceGroupId, 'g');
     assert.equal(threads.get(id)?.worktreeId, null);
@@ -677,6 +722,7 @@ describe('TodoService', () => {
 
     let creates = 0;
     const start = projectTaskStarter(ctx, {
+      status: () => assert.fail('Unexpected status check'),
       async create(projectId, input, activate) {
         creates++;
         assert.equal(projectId, 'proj-a');

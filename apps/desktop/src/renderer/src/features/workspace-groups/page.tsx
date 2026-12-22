@@ -7,7 +7,6 @@ import type {
   Worktree,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
-import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowLeft,
   GitBranch,
@@ -20,7 +19,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
-import {useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {Page, PageHeader, PageTitle, PageDescription} from '@/components/page';
 import {Button} from '@/components/ui/button';
@@ -43,7 +42,13 @@ import {Input} from '@/components/ui/input';
 import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
 import {requestNewWorktree} from '@/features/sidebar/new-worktree-request';
-import {groupPlaces, sidebarThreads} from '@/features/sidebar/project-places';
+import {
+  groupPlaces,
+  homePlacement,
+  isPlainProject,
+  placesSignature,
+  sidebarThreads,
+} from '@/features/sidebar/project-places';
 import type {TodosState} from '@/features/todos';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -77,7 +82,17 @@ export function GroupPage(props: Props): React.ReactNode {
   const group = useWorkspaceGroup(props.project);
 
   return (
-    <Details key={props.project.id + ':' + group.id} {...props} group={group} />
+    <Details
+      key={JSON.stringify([
+        props.project.id,
+        group.id,
+        homePlacement(props.workspace),
+        isPlainProject(null, props.project),
+        props.project.sources,
+      ])}
+      {...props}
+      group={group}
+    />
   );
 }
 
@@ -89,6 +104,57 @@ const section =
 
 function failed(err: unknown) {
   showNotice({tone: 'error', title: ipcErrorMessage(err)});
+}
+
+// A saved folder (or cached sidebar status) can predate git init. Only a live
+// answer for this checkout can enable a direct start.
+function useProjectMode(
+  project: Project,
+  workspace: Workspace,
+  signature: string,
+) {
+  const candidate = isPlainProject(null, project);
+  const home = homePlacement(workspace);
+  const [plain, setPlain] = useState<boolean | null>(null);
+  const latest = useRef({seq: 0});
+  const read = useCallback(async () => {
+    if (!candidate) return false;
+    const seq = ++latest.current.seq;
+
+    const status = await host
+      .getWorktreeStatus(project.id, home)
+      .catch(error => {
+        if (seq === latest.current.seq) failed(error);
+
+        return null;
+      });
+
+    if (seq !== latest.current.seq) return null;
+    const direct = status ? !status.git : null;
+    setPlain(direct);
+
+    return direct;
+  }, [candidate, home, project.id]);
+
+  useEffect(() => {
+    if (!candidate) return;
+    const requests = latest.current;
+
+    const refresh = () => {
+      setPlain(prev => (prev === true ? null : prev));
+      void read();
+    };
+
+    void read();
+    window.addEventListener('focus', refresh);
+
+    return () => {
+      requests.seq++;
+      window.removeEventListener('focus', refresh);
+    };
+  }, [candidate, read, signature]);
+
+  return {plain: candidate ? plain : false, read};
 }
 
 function Details({
@@ -122,9 +188,10 @@ function Details({
     allFor.seq === groupPage?.seq &&
     allFor.groupId === group.id;
 
+  const ownThreads = sidebarThreads(workspace.threads, project.id);
   const {visibleWorktrees: trees, visibleThreads: threads} = groupPlaces(
     project,
-    sidebarThreads(workspace.threads, project.id),
+    ownThreads,
     group,
   );
 
@@ -193,10 +260,18 @@ function Details({
   );
 
   const linearView = useProjectLinear(project, group, workspace.threads);
-  const plain = usesProjectThreads(project);
+  const {plain, read} = useProjectMode(
+    project,
+    workspace,
+    placesSignature(project, ownThreads),
+  );
 
-  function startWork(task: LinearIssue | TodoItem) {
-    if (plain) void startPlainTask(project.id, group.id, task).catch(failed);
+  const git = plain === false;
+
+  async function startWork(task: LinearIssue | TodoItem) {
+    const direct = await read();
+    if (direct === null) return;
+    if (direct) void startPlainTask(project.id, group.id, task).catch(failed);
     else setIssue(task);
   }
 
@@ -214,7 +289,7 @@ function Details({
           ),
         )
       }
-      onStart={startWork}
+      onStart={plain === null ? undefined : startWork}
     />
   );
 
@@ -329,7 +404,7 @@ function Details({
               {[
                 'Overview',
                 'Tasks',
-                ...(plain ? [] : ['Worktrees']),
+                ...(git ? ['Worktrees'] : []),
                 'Threads',
                 'Resources',
               ].map(tab => (
@@ -345,10 +420,10 @@ function Details({
                 threads={threads}
                 trees={trees}
               />
-              {!plain && <ProjectPRs project={project} workspace={workspace} />}
+              {git && <ProjectPRs project={project} workspace={workspace} />}
               <ProjectTickets
-                plain={plain}
-                onStart={startWork}
+                plain={!git}
+                onStart={plain === null ? undefined : startWork}
                 view={linearView}
                 key={JSON.stringify([
                   group.issueIds,
@@ -363,7 +438,7 @@ function Details({
               {tasks(true)}
             </TabsContent>
             <TabsContent value="Tasks">{tasks(false)}</TabsContent>
-            <TabsContent value="Worktrees">{worktrees}</TabsContent>
+            {git && <TabsContent value="Worktrees">{worktrees}</TabsContent>}
             <TabsContent value="Threads">
               <ThreadRows threads={threads} />
             </TabsContent>
@@ -461,7 +536,7 @@ function Details({
           </DialogContent>
         </Dialog>
       )}
-      {issue && (
+      {git && issue && (
         <StartWork
           project={project}
           group={group}

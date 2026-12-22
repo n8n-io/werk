@@ -1,3 +1,5 @@
+import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
+
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {validateProjectTicket} from '../issues/issue-service';
@@ -30,7 +32,7 @@ function requireTodos(ctx: AppContext): void {
 
 export function projectTaskStarter(
   ctx: AppContext,
-  worktrees: Pick<WorktreeService, 'create'>,
+  worktrees: Pick<WorktreeService, 'create' | 'status'>,
 ): Handlers['startProjectTask'] {
   const starting = new Set<string>();
 
@@ -84,6 +86,21 @@ export function projectTaskStarter(
         if (!made.worktreeId)
           throw new Error(made.message || 'Could not create worktree.');
         worktreeId = made.worktreeId;
+      }
+
+      // The folder may have become a checkout since the page opened (or while validating a ticket).
+      if (branch === null) {
+        const status = await worktrees.status(projectId, placement);
+        const project = store.project(projectId);
+        if (
+          !project ||
+          status.git ||
+          !usesProjectThreads(project) ||
+          project.cloud?.state === 'ready'
+        )
+          throw new Error(
+            'This workspace requires a worktree. Refresh and start again.',
+          );
       }
 
       let threadId: string | undefined;
