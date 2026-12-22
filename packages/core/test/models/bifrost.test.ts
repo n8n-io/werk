@@ -181,14 +181,33 @@ describe('Bifrost gateway helpers', () => {
     const catalog = snapshotCatalog();
     const id = 'openrouter/anthropic/claude-opus-5.5';
     const config = configFromBifrostModel(id, catalog);
-    const {model} = bifrostModelLookup(catalog, id);
+    const {model, lab} = bifrostModelLookup(catalog, id);
 
-    assert.equal(model?.providerId, 'openrouter');
+    assert.ok(model);
+    assert.equal(model.providerId, 'openrouter');
     assert.equal(model.id, 'anthropic/claude-opus-5.5');
+    assert.equal(lab, 'anthropic');
     assert.equal(model.cost?.input, 4);
     assert.equal(model.cost?.output, 20);
     assert.equal(config.contextWindow, 1_000_000);
     assert.equal(config.effort, 'medium');
+
+    // Lab attribution is preserved for other OpenRouter-routed and tilde-prefixed models offline.
+    assert.equal(
+      bifrostModelLookup(catalog, 'openrouter/openai/gpt-5.4').lab,
+      'openai',
+    );
+
+    assert.equal(
+      bifrostModelLookup(catalog, 'openrouter/~anthropic/claude-opus-latest')
+        .lab,
+      'anthropic',
+    );
+
+    assert.equal(
+      bifrostModelLookup(catalog, 'openrouter/google/gemini-4-neon').lab,
+      'google',
+    );
 
     const resolved = resolveModel(config, {
       model: 'sk-bf-test-key',
