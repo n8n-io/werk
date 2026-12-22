@@ -1,0 +1,22 @@
+apps/desktop/src/renderer/src/features/mcp/catalog-auth.tsx
+  h_23d60aac2fe72e 1-52
+apps/desktop/src/renderer/src/features/mcp/mcp-panel.tsx
+  h_23d60aac2fe72e 23,51-53,150,157-163,168,183,270-271,306,331,341,358
+apps/desktop/src/renderer/src/features/mcp/mcp-proposal-card.tsx
+  h_23d60aac2fe72e 23,220,225,234-235,239-257,262,272,278,291,293,316,393,396,435-441,453
+apps/desktop/src/renderer/src/features/mcp/secret-fields.tsx
+  h_23d60aac2fe72e 13,16,24-35,79-80
+apps/desktop/src/renderer/src/features/onboarding/tools-step.tsx
+  h_23d60aac2fe72e 25-26,335-337,436-437,439,453,476,484,515-516,530,563,587,595-609,611-638,640-641,648
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e3444ebc258289874ca07107b6a7bc1c50c92f92",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

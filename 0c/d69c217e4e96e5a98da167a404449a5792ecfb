@@ -1,0 +1,23 @@
+.agents/skills/verify-werk/features/composer-and-transcript.md
+  s_b11edf7479d58c::t_9660a5dce39aa2 133-148
+apps/desktop/src/renderer/src/app/app.tsx
+  s_b11edf7479d58c::t_02783422c426df 29,5637-5651
+apps/desktop/src/renderer/src/features/projects/project-page.tsx
+  s_b11edf7479d58c::t_b07d42b9d6a1a2 16,675,678
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0cd69c217e4e96e5a98da167a404449a5792ecfb",
+  "prompts": {},
+  "sessions": {
+    "s_b11edf7479d58c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a294f6-9f57-7552-9d99-eaf19d4453eb",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

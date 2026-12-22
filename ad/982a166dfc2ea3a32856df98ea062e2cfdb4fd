@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/onboarding/tools-step.tsx
+  h_23d60aac2fe72e 424-432,442,517,538
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ad982a166dfc2ea3a32856df98ea062e2cfdb4fd",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

@@ -1,0 +1,2634 @@
+.agents/skills/preview/SKILL.md
+  h_8a472ace01776f 3,10,17,22,33,38,45,51,55
+.agents/skills/preview/landing-screens/mock.ts
+  h_8a472ace01776f 1-2,229-232,603,704
+.agents/skills/preview/shoot.cjs
+  h_8a472ace01776f 1
+.agents/skills/verify-werk/SKILL.md
+  h_8a472ace01776f 2-3,6,8,10,16-17,29-30,37,43,45,50-53,60-74,83,91-92,121-122,150,155,168
+.agents/skills/verify-werk/fake-model/server.mjs
+  h_8a472ace01776f 48-49,405
+.agents/skills/verify-werk/features/README.md
+  h_8a472ace01776f 4
+.agents/skills/verify-werk/features/accessibility.md
+  h_8a472ace01776f 8-18,22,30-38
+.agents/skills/verify-werk/features/bots.md
+  h_8a472ace01776f 14,17-18,52
+.agents/skills/verify-werk/features/changes-and-commit.md
+  h_8a472ace01776f 15,20-24
+.agents/skills/verify-werk/features/composer-and-transcript.md
+  h_8a472ace01776f 16,21-25,35-38,40-41,45,52-54,56-57,61-80,85-90,100-106,114-117,125-127,133-148,156-158
+.agents/skills/verify-werk/features/mcp.md
+  h_8a472ace01776f 3,5-6,8
+.agents/skills/verify-werk/features/sidebar-threads.md
+  h_8a472ace01776f 13,18-20,31-32,40-46
+.agents/skills/verify-werk/features/tabs-and-panes.md
+  h_8a472ace01776f 30,33-37,39-42
+.agents/skills/verify-werk/features/terminal.md
+  h_8a472ace01776f 8-20,27,30-32,41
+.agents/skills/verify-werk/features/thread-bundle.md
+  h_8a472ace01776f 1,8
+.agents/skills/verify-werk/features/worktrees.md
+  h_8a472ace01776f 15,18-24,37,43-47,62-63,66
+.agents/skills/verify-werk/lib/instance.mjs
+  h_8a472ace01776f 3-10,70-74,121,131,140-141,145,154,163,186,252,280,284,295,297,307,309-312,350,362,378,454
+.agents/skills/verify-werk/lib/seed.mjs
+  h_8a472ace01776f 1,14,17,19,23,25,91,125,136,142,163,194,207,223,229,239,241,263,326-327,362,369
+.agents/skills/verify-werk/scripts/bot-task.json
+  h_8a472ace01776f 10-11
+.agents/skills/verify-werk/scripts/delayed-proposal.json
+  h_8a472ace01776f 9-10
+.agents/skills/verify-werk/scripts/markdown-link.json
+  h_8a472ace01776f 4
+.agents/skills/verify-werk/scripts/write-file.json
+  h_8a472ace01776f 9
+.agents/skills/verify-werk/test/fake-model.test.mjs
+  h_8a472ace01776f 81-99
+.agents/skills/verify-werk/test/pure.test.mjs
+  h_8a472ace01776f 1,110
+.agents/skills/verify-werk/werkctl.mjs
+  h_8a472ace01776f 2-3,31,63,83,91,109,136,141-142,148,177,195-197,200,212,231,267,312,351,368,406,411,426,433,539,579,609,618,668,688,699,714,716,723
+.github/actions/appimage/action.yml
+  h_8a472ace01776f 1-33
+.github/actions/setup/action.yml
+  h_8a472ace01776f 1
+.github/workflows/ci.yml
+  h_8a472ace01776f 33-54,68-69,71-72,74,76,98,103,106
+.github/workflows/release.yml
+  h_8a472ace01776f 3-4,10,16,18-22,27,47,49-54,67,71,77,86-87,98-104,115-129,141,143-144,154-189,192,197-199,209,220-222
+.oxlintrc.json
+  h_8a472ace01776f 67-70,72
+CONTRIBUTING.md
+  h_8a472ace01776f 1-17
+LICENSE
+  h_8a472ace01776f 1-201
+README.md
+  h_8a472ace01776f 1-85
+THIRD_PARTY_NOTICES.txt
+  h_8a472ace01776f 1-650
+apps/cli/package.json
+  h_8a472ace01776f 2,6-7,12,17-18,25
+apps/cli/scripts/build.mjs
+  h_8a472ace01776f 15,38
+apps/cli/scripts/package.mjs
+  h_8a472ace01776f 1-4,6-7,34-37,43,46,48,70
+apps/cli/scripts/smoke.mjs
+  h_8a472ace01776f 1,3,5,20,23,28-29,33,39-40,42-43,60-61,122-123,127,134-135,147-148,188,202,212,227,235-238,241
+apps/cli/src/args.ts
+  h_8a472ace01776f 7,47,68,72,74,90-92,94,107-108,114,135,230,234,267
+apps/cli/src/artifacts.ts
+  h_8a472ace01776f 5-8,74,79,122,168,200
+apps/cli/src/commands/chat.ts
+  h_8a472ace01776f 4-5,18,39,77,159-160,232-233
+apps/cli/src/commands/info.ts
+  h_8a472ace01776f 1,7-9,17,43,56,85,109,112,123,135,231-239,241,243-246,249-254,275,286,324-331,333-336,339-364
+apps/cli/src/commands/login.ts
+  h_8a472ace01776f 14-15,25,141,156,217,225
+apps/cli/src/commands/print.ts
+  h_8a472ace01776f 3-5,120
+apps/cli/src/host/cards.ts
+  h_8a472ace01776f 7
+apps/cli/src/host/connect.ts
+  h_8a472ace01776f 25,31,74,111,123-124,187,197-199,233,291
+apps/cli/src/host/data-dir.ts
+  h_8a472ace01776f 1,5-32,34-35,50,53-56,58-67,70-71,74,97,100
+apps/cli/src/host/notify.ts
+  h_8a472ace01776f 3
+apps/cli/src/host/oauth.ts
+  h_8a472ace01776f 1
+apps/cli/src/host/project.ts
+  h_8a472ace01776f 3-4
+apps/cli/src/host/run-model.ts
+  h_8a472ace01776f 1-2,7,25,52-56,111-135,137,167-172
+apps/cli/src/host/turn.ts
+  h_8a472ace01776f 1-2
+apps/cli/src/main.ts
+  h_8a472ace01776f 48,55,65,98-101,103-115,205,216-257
+apps/cli/src/output.ts
+  h_8a472ace01776f 1,20-21
+apps/cli/src/render.ts
+  h_8a472ace01776f 1-4
+apps/cli/src/run-artifacts.ts
+  h_8a472ace01776f 5-6
+apps/cli/test/connect.test.ts
+  h_8a472ace01776f 49,54,59,61-112,214
+apps/cli/test/ephemeral-mcp.test.ts
+  h_8a472ace01776f 46,51,54,169,537,575
+apps/cli/test/host-cli.test.ts
+  h_8a472ace01776f 17,30,33,142,145-148,534-559,929,1003-1007
+apps/cli/test/parity.test.ts
+  h_8a472ace01776f 18-19,54,64
+apps/cli/test/render.test.ts
+  h_8a472ace01776f 8-9,106,108
+apps/cli/test/subscription.test.ts
+  h_8a472ace01776f 1-80
+apps/cli/tsconfig.json
+  h_8a472ace01776f 2
+apps/desktop/electron-builder.yml
+  h_8a472ace01776f 3,5-6,34-35,56,62,67-68,75,79-80,84-89,91,93,97
+apps/desktop/electron.vite.config.ts
+  h_8a472ace01776f 16-18,24-29,45
+apps/desktop/package.json
+  h_8a472ace01776f 2-3,5,13,16,21,34-38,41-48,81-82
+apps/desktop/resources/icon.svg
+  h_8a472ace01776f 2
+apps/desktop/scripts/AppRun
+  h_8a472ace01776f 1-43
+apps/desktop/scripts/after-pack.mjs
+  h_8a472ace01776f 1-2,158,160,173,175,188,190,205-236,238-255,258-261,272,284-290
+apps/desktop/scripts/bench-memory.cjs
+  h_8a472ace01776f 5-7,17-20,25,36,222,240,260
+apps/desktop/scripts/bench-scale.cjs
+  h_8a472ace01776f 7-9,22-27,35,608,636-637,641,648,668,675,692,703,736,745,754,763,772,781,791,800,808,815,824,833,842,851,860,875,880,885,889,900,906,912,929,934,939,966,975
+apps/desktop/scripts/bubblewrap.Dockerfile
+  h_8a472ace01776f 1-16
+apps/desktop/scripts/dev.mjs
+  h_8a472ace01776f 13,21,47,53,61,68,73-79,105-109,111,164
+apps/desktop/scripts/e2e-update.mjs
+  h_8a472ace01776f 7,14-15,30-41,47-51,63-68,74-84,88-89,102,104,117-119,157,174,189-190,192
+apps/desktop/src/main/account.ts
+  h_8a472ace01776f 7-9,16,606
+apps/desktop/src/main/account/oauth.ts
+  h_8a472ace01776f 12
+apps/desktop/src/main/account/session-store.ts
+  h_8a472ace01776f 56,114
+apps/desktop/src/main/account/sync-transfer.ts
+  h_8a472ace01776f 20-22,33
+apps/desktop/src/main/appimage-update.ts
+  h_8a472ace01776f 1-81
+apps/desktop/src/main/browser.ts
+  h_8a472ace01776f 3,9-10,18,218-219,268-269,564-592,596,600-601,603,609,612-613,625-627,635,641-642,649-651,689-693,699-704,834,987-1036,1040,1042,1049-1054,1059,1061-1062,1064
+apps/desktop/src/main/dev-data.ts
+  h_8a472ace01776f 13,27-29,31,33-35,37-40,42-43,138-142,145
+apps/desktop/src/main/devhub-import.ts
+  h_8a472ace01776f 4,10-12,15,99-102
+apps/desktop/src/main/electron-env.ts
+  h_8a472ace01776f 12-13,215-217
+apps/desktop/src/main/find-keys.ts
+  h_8a472ace01776f 1-2,6,17-28,34-38,51,59-60,65,67,70,72,75,78,81
+apps/desktop/src/main/find.ts
+  h_8a472ace01776f 5-6,278-282,284
+apps/desktop/src/main/fonts.ts
+  h_8a472ace01776f 4
+apps/desktop/src/main/full-disk-access.ts
+  h_8a472ace01776f 5
+apps/desktop/src/main/ghostty-appearance.ts
+  h_8a472ace01776f 4,7,208,227-231,255-257
+apps/desktop/src/main/host-runtime.ts
+  h_8a472ace01776f 3,12-13
+apps/desktop/src/main/index.ts
+  h_8a472ace01776f 1,23-24,33,61-65,70-74,78-81,84-86,90-93,96-110,114-118,131-145,149-151,156,189,218-225,381-383,396,483,500,513,515,534-538,540-541,543-544,566
+apps/desktop/src/main/ipc/account-handlers.ts
+  h_8a472ace01776f 1
+apps/desktop/src/main/ipc/browser-handlers.ts
+  h_8a472ace01776f 1
+apps/desktop/src/main/ipc/dev-data-handlers.ts
+  h_8a472ace01776f 1
+apps/desktop/src/main/ipc/find-handlers.ts
+  h_8a472ace01776f 1
+apps/desktop/src/main/ipc/register.ts
+  h_8a472ace01776f 1-7,20,24-31
+apps/desktop/src/main/ipc/terminal-handlers.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/main/keep-awake.ts
+  h_8a472ace01776f 5,9-10,14,16-22,24-28,31-34,36,70-72,77,82-83,87-91,101-103,109-113,119-121,134-145,148-157,173,183-201,212,221-225,238
+apps/desktop/src/main/mac-terminal-appearance.ts
+  h_8a472ace01776f 6,9-13,174-219,247,254-258,262-267
+apps/desktop/src/main/page-inspector.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/main/preview-scheme.ts
+  h_8a472ace01776f 3-4
+apps/desktop/src/main/preview-thumbs.ts
+  h_8a472ace01776f 5
+apps/desktop/src/main/remote-account-bridge.ts
+  h_8a472ace01776f 1-2,9
+apps/desktop/src/main/server-flag.ts
+  h_8a472ace01776f 4-5,56
+apps/desktop/src/main/server-process.ts
+  h_8a472ace01776f 3-4,21,81,275
+apps/desktop/src/main/tabs.ts
+  h_8a472ace01776f 3,8
+apps/desktop/src/main/telemetry.ts
+  h_8a472ace01776f 1,4,7,11-12,47-48,93-95,116-133
+apps/desktop/src/main/terminal-appearance.ts
+  h_8a472ace01776f 7,127-131,136-140
+apps/desktop/src/main/terminal-config.ts
+  h_8a472ace01776f 7
+apps/desktop/src/main/terminal-key-parsers.ts
+  h_8a472ace01776f 1-803
+apps/desktop/src/main/terminal-profiles.ts
+  h_8a472ace01776f 4-5,8-15,384-386,579-581,838-840,948-950,985,1057-1065,1071,1126-1132,1137
+apps/desktop/src/main/terminals.ts
+  h_8a472ace01776f 10,270
+apps/desktop/src/main/updater.ts
+  h_8a472ace01776f 1-2,4,6,20-21,24,62,87,99,105-108,117,133-137,151-152,184-185,200-203,246-268,273,285-291,294-299,304-305
+apps/desktop/src/main/user-data-migration.ts
+  h_8a472ace01776f 1-240
+apps/desktop/src/main/voice.ts
+  h_8a472ace01776f 1-2,5-6,10-30,78-79,83,91
+apps/desktop/src/main/window-keys.ts
+  h_8a472ace01776f 1,3-4,15-21,28-30,32-34,37,42,44-47
+apps/desktop/src/main/window.ts
+  h_8a472ace01776f 5-13,137,140-141,219-248,296-334
+apps/desktop/src/preload/index.ts
+  h_8a472ace01776f 1-6,10-11,15,30,40,116-120,139-145,147-150,188-204,223-225
+apps/desktop/src/renderer/index.html
+  h_8a472ace01776f 11,13
+apps/desktop/src/renderer/src/app/app-error-boundary.tsx
+  h_8a472ace01776f 57
+apps/desktop/src/renderer/src/app/app-loading.tsx
+  h_8a472ace01776f 25
+apps/desktop/src/renderer/src/app/app-rail.tsx
+  h_8a472ace01776f 4-5,8,10,49,56,60,72,75,83,89,95-101,107-110,117,129,141,153-155,161,173,180-184,191-200,208-209,214,226,229,231,249-409,445-460,464-465,470-474,481-511,587-612,639,641-642,644-646,730-754
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 1-4,9,26,29,43,48,86,113-118,128,133-137,145-150,169-173,181,225,227,237-243,251,263,266,283,369-370,416,424-429,501-504,563,570,586-588,724-737,739-761,805,832,976,1071,1131,1133-1137,1201-1282,1340-1346,1365-1367,1585-1587,1608-1610,1640-1641,1755-1758,1760-1771,1773-1779,1804-1837,2008-2013,2015,2017-2022,2087-2090,2092-2101,2104-2118,2220-2226,2236,2239,2320-2335,2339-2340,2365,2380-2389,2391-2411,2421-2425,2432-2433,2435-2437,2441-2447,2449-2454,2461-2493,2499,2542-2597,2599-2618,2620,2622-2624,2626-2638,2642-2656,2660-2681,2699-2709,2933,3268-3285,3363-3364,3463-5058,5060,5062-5063,5065-5072,5074,5076-5077,5079-5092,5094-5104,5106-5107,5109-5115,5117-5118,5120-5124,5126-5127,5129-5131,5133-5134,5136-5141,5143-5150,5152-5163,5165-5175,5177-5194,5196,5198-5201,5203-5210,5212-5213,5215-5220,5222-5223,5225-5230,5232-5238,5240-5247,5249-5250,5252-5257,5259-5269,5389-5394,5549-5570,5577,5579-5584,5625-5627,5679-5693,5713,5808,5830,5940-5944,5952-5954,5973,5978-5985,6006-6009,6015-6017,6082-6083,6087,6118,6160-6161,6193,6346,6352-6383,6399-6425,6470-6474,6487-6495
+apps/desktop/src/renderer/src/app/connection-error-page.tsx
+  h_8a472ace01776f 17
+apps/desktop/src/renderer/src/app/dev-data-menu.tsx
+  h_8a472ace01776f 1,25
+apps/desktop/src/renderer/src/app/main-page.tsx
+  h_8a472ace01776f 1-7,15-21,27,44,65,81,85,108,144-152,159,161-166,188-193,254-269,289-304,328-339,349-350,359-372,392,481,561,794-796,800-803,815-818
+apps/desktop/src/renderer/src/app/pair-page.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/app/panel-shortcut.ts
+  h_8a472ace01776f 1-7,14-21,24,27,33-36,46
+apps/desktop/src/renderer/src/app/panel-state.ts
+  h_8a472ace01776f 1-2,14-24,26,40,42-64,67-74
+apps/desktop/src/renderer/src/app/right-panel.tsx
+  h_8a472ace01776f 1,35,37,44-46,56,69,72,84,94,101-103,127-138,140-142,150,156,161,270
+apps/desktop/src/renderer/src/app/running-turn-prompt.ts
+  h_8a472ace01776f 1,4-5,7-10,12-13,17
+apps/desktop/src/renderer/src/app/session-cache.ts
+  h_8a472ace01776f 1-2,9-10
+apps/desktop/src/renderer/src/app/sign-in-page.tsx
+  h_8a472ace01776f 38
+apps/desktop/src/renderer/src/app/sign-in.ts
+  h_8a472ace01776f 1-2,54-57,59
+apps/desktop/src/renderer/src/app/thread-tab-deck.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/app/titlebar.tsx
+  h_8a472ace01776f 1,14,41,44,47,57-58,61-62,99-100,130-138,157-167,276-290
+apps/desktop/src/renderer/src/app/transcript-store.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/app/use-app-shortcuts.ts
+  h_8a472ace01776f 1,7-8,13,15-16,52-59,94,147,157-161,163-164,166-169,178,188,200,210-213,216-217,223,228,230,239,247
+apps/desktop/src/renderer/src/app/use-app-state.ts
+  h_8a472ace01776f 5,12,37,152-153,168-172,188,233-262,264-265,274-281,466-471,475-485,523-536,578-582,809-822,826-828,830-851,1006,1014,1087,1089,1093-1094,1097-1098,1104-1156,1182-1184
+apps/desktop/src/renderer/src/app/use-checkout-git.ts
+  h_8a472ace01776f 4,14,17-26,75
+apps/desktop/src/renderer/src/app/use-cloud-progress.ts
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/app/use-nav-history.ts
+  h_8a472ace01776f 46-57
+apps/desktop/src/renderer/src/app/use-place.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/app/use-right-panel.tsx
+  h_8a472ace01776f 1-6,15,21-26,80-83,135-136,230-242,284-285,298,311,326,339
+apps/desktop/src/renderer/src/app/use-stored-state.ts
+  h_8a472ace01776f 7-31,39
+apps/desktop/src/renderer/src/app/use-thread-tabs.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/app/use-update-notice.ts
+  h_8a472ace01776f 1,30
+apps/desktop/src/renderer/src/app/use-view.ts
+  h_8a472ace01776f 27-31,56,274-275,277-278
+apps/desktop/src/renderer/src/app/window-bar.tsx
+  h_8a472ace01776f 1-7,12,23-31,38-39,42-43,54,58,63-66,88,102-103,117,161-162,192,251-307
+apps/desktop/src/renderer/src/assets/logo.svg
+  h_8a472ace01776f 2
+apps/desktop/src/renderer/src/components/access-pickers.tsx
+  h_8a472ace01776f 1,27
+apps/desktop/src/renderer/src/components/account-sync-status.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/components/app-context-menu.tsx
+  h_8a472ace01776f 1-414
+apps/desktop/src/renderer/src/components/attachment-chip.tsx
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/components/cost-tag.tsx
+  h_8a472ace01776f 3,12,18-19,29,45-88,90
+apps/desktop/src/renderer/src/components/file-paths.ts
+  h_8a472ace01776f 123
+apps/desktop/src/renderer/src/components/image-menu.tsx
+  h_8a472ace01776f 14,46,51,58,61,105,111
+apps/desktop/src/renderer/src/components/link-menu.tsx
+  h_8a472ace01776f 1-6,18-19,28-29,38,63-75,77,82
+apps/desktop/src/renderer/src/components/logo.tsx
+  h_8a472ace01776f 8,26
+apps/desktop/src/renderer/src/components/markdown-image.tsx
+  h_8a472ace01776f 127,154-162,171,193,196-198,202,208,211,213,227,234,238-239,248,264-265,273
+apps/desktop/src/renderer/src/components/markdown.tsx
+  h_8a472ace01776f 1,345,347,349,372-382
+apps/desktop/src/renderer/src/components/model-auth-badge.tsx
+  h_8a472ace01776f 1-115
+apps/desktop/src/renderer/src/components/model-effort-picker.tsx
+  h_8a472ace01776f 1-5,16,31-34,40,65,83-84,148-151,154,158,183,188-195,234,261-263,270,333,336-338,355-360,427-429,432-434,467-469,473,512-515,538-540
+apps/desktop/src/renderer/src/components/place-menu.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/components/proposal-card.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/components/search-select.tsx
+  h_8a472ace01776f 53,70,94,111
+apps/desktop/src/renderer/src/components/settings-select.tsx
+  h_8a472ace01776f 28-29,115-125
+apps/desktop/src/renderer/src/components/status-dot.tsx
+  h_8a472ace01776f 8,15
+apps/desktop/src/renderer/src/components/ui/notice.tsx
+  h_8a472ace01776f 46,53
+apps/desktop/src/renderer/src/components/ui/sonner.tsx
+  h_8a472ace01776f 152
+apps/desktop/src/renderer/src/components/ui/switch.tsx
+  h_8a472ace01776f 10
+apps/desktop/src/renderer/src/components/ui/tooltip.tsx
+  h_8a472ace01776f 7,34,41-44,53-57,63
+apps/desktop/src/renderer/src/env.d.ts
+  h_8a472ace01776f 1,5-7
+apps/desktop/src/renderer/src/features/agent-sessions/agent-sessions-panel.tsx
+  h_8a472ace01776f 5-6,122,233-234
+apps/desktop/src/renderer/src/features/agent-sessions/agent-sessions-pure.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/agent-sessions/resume-command.ts
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/agent-sessions/session-transcript-dialog.tsx
+  h_8a472ace01776f 5,242,332-334
+apps/desktop/src/renderer/src/features/agent-sessions/use-agent-sessions.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/artifacts/artifact-card.tsx
+  h_8a472ace01776f 7
+apps/desktop/src/renderer/src/features/artifacts/artifact-view.tsx
+  h_8a472ace01776f 10,71-76,1187,1406,1412,1418,1424,1441,1448,1450-1452,1721
+apps/desktop/src/renderer/src/features/artifacts/code-guide-model.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/artifacts/code-guide-view.tsx
+  h_8a472ace01776f 1,130
+apps/desktop/src/renderer/src/features/artifacts/comment-layer.tsx
+  h_8a472ace01776f 7,11,69,86,266,268-271,284,299
+apps/desktop/src/renderer/src/features/artifacts/comment-store.ts
+  h_8a472ace01776f 4,12
+apps/desktop/src/renderer/src/features/artifacts/comment-thread.tsx
+  h_8a472ace01776f 4,16,21,133-135,161-172,174-193,195-200
+apps/desktop/src/renderer/src/features/artifacts/comments-summary.tsx
+  h_8a472ace01776f 5,20,146,149,152-153,162,164-165,167,171-172,175,195,201,263,304-306
+apps/desktop/src/renderer/src/features/artifacts/context.ts
+  h_8a472ace01776f 42-43
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/block-gutter.tsx
+  h_8a472ace01776f 1-336
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/bubble-bar.tsx
+  h_8a472ace01776f 1-222
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/doc-context.ts
+  h_8a472ace01776f 1-8
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/doc-editor.css
+  h_8a472ace01776f 1-2,4-6,9-10,13-14,17-22,26-30,32,35-40,43-44,46-47,51-52,56,58-60,63-70,73-82,85-89,92-98,101-102,105-108,111-114,117-119,122-123,126-129,132-134,137-139,142,145,148-151,154-163,166-168,171-178,181-184,187-188,191-195,198-203,206-208,211-214,217-221,224-227,230-238,241-242,245-246,249-255
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/doc-editor.tsx
+  h_8a472ace01776f 1-514
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/extensions.ts
+  h_8a472ace01776f 1-393
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/markdown-codec.ts
+  h_8a472ace01776f 1-922
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/node-views.tsx
+  h_8a472ace01776f 1-382
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/outline-minimap.tsx
+  h_8a472ace01776f 1-128
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/safe-html.tsx
+  h_8a472ace01776f 1-277
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/slash-menu.tsx
+  h_8a472ace01776f 1-318
+apps/desktop/src/renderer/src/features/artifacts/file-tabs.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/artifacts/file-view.tsx
+  h_8a472ace01776f 1-3,6-7,9,49,51,55,58-60,62-71,146-155,172,174,195-196,204-205,211-224,303,354,356-357,360,362-364,367,578-613,661,664,701-712,718,733-735,864,869-896
+apps/desktop/src/renderer/src/features/artifacts/model.ts
+  h_8a472ace01776f 5,9,13
+apps/desktop/src/renderer/src/features/artifacts/page-frame.ts
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/artifacts/parts.tsx
+  h_8a472ace01776f 4,8
+apps/desktop/src/renderer/src/features/artifacts/project-tree.tsx
+  h_8a472ace01776f 1,84,191,197,208
+apps/desktop/src/renderer/src/features/artifacts/tab-diffs.ts
+  h_8a472ace01776f 1-69
+apps/desktop/src/renderer/src/features/artifacts/use-page-comments.ts
+  h_8a472ace01776f 7
+apps/desktop/src/renderer/src/features/board/board-onboarding.tsx
+  h_8a472ace01776f 7-8
+apps/desktop/src/renderer/src/features/board/board-page.tsx
+  h_8a472ace01776f 4-5,10,1075
+apps/desktop/src/renderer/src/features/board/board-proposal-card.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/board/existing-thread-picker.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/bots/bot-delete.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/bots/bot-edit-page.tsx
+  h_8a472ace01776f 5,17,22,38,395,1007,1061
+apps/desktop/src/renderer/src/features/bots/bot-face.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/bots/bot-folders.tsx
+  h_8a472ace01776f 1-2,28-33
+apps/desktop/src/renderer/src/features/bots/bot-hello.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/bots/bot-import-dialog.tsx
+  h_8a472ace01776f 1-2,106
+apps/desktop/src/renderer/src/features/bots/bot-look.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/bots/bot-pages.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/bots/bot-palette.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/bots/bot-proposal-card.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/bots/bot-requests.tsx
+  h_8a472ace01776f 6-7
+apps/desktop/src/renderer/src/features/bots/bot-share-dialog.tsx
+  h_8a472ace01776f 4-5
+apps/desktop/src/renderer/src/features/bots/bot-tree.ts
+  h_8a472ace01776f 4-5
+apps/desktop/src/renderer/src/features/bots/bots-overview-page.tsx
+  h_8a472ace01776f 1-837
+apps/desktop/src/renderer/src/features/bots/index.ts
+  h_8a472ace01776f 2
+apps/desktop/src/renderer/src/features/bots/run-routine.ts
+  h_8a472ace01776f 1-3
+apps/desktop/src/renderer/src/features/bots/use-bot-tree-dnd.ts
+  h_8a472ace01776f 1,53,76,88,98,138,143-147,150-159,163-164,167-168
+apps/desktop/src/renderer/src/features/bots/use-bots.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/browser/browser-peek.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/browser/browser-tabs.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/browser/browser-view.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/changes/agent-review.tsx
+  h_8a472ace01776f 12,33,38-39,59-69,72-90,109,135,149-151
+apps/desktop/src/renderer/src/features/changes/ask-card.tsx
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/changes/changes-bar.tsx
+  h_8a472ace01776f 1,183,206,208-213,245
+apps/desktop/src/renderer/src/features/changes/changes-page.tsx
+  h_8a472ace01776f 1-2,7,25,45,49,66,90-91,93,96,100,157-160,236,239,244,260,262,265,287,289,292,314,320-332,340-345,347-428,507,580-585,612,631,653,689-691,812,868-870,1028,1046,1187,1251,1257-1258,1267-1268,1285-1292,1294-1298,1366-1442,1465,1474
+apps/desktop/src/renderer/src/features/changes/code-theme.ts
+  h_8a472ace01776f 13
+apps/desktop/src/renderer/src/features/changes/commit-timeline.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/changes/diff-layout.tsx
+  h_8a472ace01776f 27,43,45-46
+apps/desktop/src/renderer/src/features/changes/diff-meter.tsx
+  h_8a472ace01776f 1,136,143,160,169
+apps/desktop/src/renderer/src/features/changes/diff-viewer.tsx
+  h_8a472ace01776f 1,12-17,48-49,383-404,765-769,775-776,778-781,807-809,819,1190,1194,1199-1217,1220,1223,1226,1277,1283
+apps/desktop/src/renderer/src/features/changes/file-changes.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/changes/file-editor.tsx
+  h_8a472ace01776f 5-8,10,12,18-38,105,117-136,139,142,156,186-190,233,235,239-244,251,301
+apps/desktop/src/renderer/src/features/changes/git-error.tsx
+  h_8a472ace01776f 9,14,171-172,174,177-180,182-183,185-192,194-200,202-208,211-219,221-224,228
+apps/desktop/src/renderer/src/features/changes/guide-steps.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/changes/guide-view.tsx
+  h_8a472ace01776f 1,28-30,40-47
+apps/desktop/src/renderer/src/features/changes/review-view.tsx
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/changes/review.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/changes/severity.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/changes/source-control-pr.tsx
+  h_8a472ace01776f 8-10,844
+apps/desktop/src/renderer/src/features/changes/source-control.tsx
+  h_8a472ace01776f 1,8,76,633,639,1142,1146-1151,1153,1222,1234,1868
+apps/desktop/src/renderer/src/features/changes/use-branch-data.ts
+  h_8a472ace01776f 1,6
+apps/desktop/src/renderer/src/features/changes/use-commit-flow.ts
+  h_8a472ace01776f 1-3
+apps/desktop/src/renderer/src/features/changes/use-diff-layout.ts
+  h_8a472ace01776f 3-4,7,12
+apps/desktop/src/renderer/src/features/changes/use-file-diffs.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/changes/use-git-state.ts
+  h_8a472ace01776f 1,6
+apps/desktop/src/renderer/src/features/changes/use-index.ts
+  h_8a472ace01776f 1,5
+apps/desktop/src/renderer/src/features/changes/use-review.ts
+  h_8a472ace01776f 11-12,24,482,507
+apps/desktop/src/renderer/src/features/checks/checks-list.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/checks/checks-pure.ts
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/checks/comment-preview.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/checks/pr-comments.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/checks/review-threads.tsx
+  h_8a472ace01776f 5-6
+apps/desktop/src/renderer/src/features/checks/use-checks.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/command-palette/app-commands.tsx
+  h_8a472ace01776f 1-6,10,16,24,38,45,48-49,91-94,96,128-134,161-164,210-236,251,305,325,478,482-501,521-578,621
+apps/desktop/src/renderer/src/features/command-palette/command-palette.tsx
+  h_8a472ace01776f 24-25,114,118-119,155-156,158-161,165-185,256-257,259-267,270-272,283,289,296-314,317-340,479,482-490,636-641,658-665
+apps/desktop/src/renderer/src/features/command-palette/explorer-commands.tsx
+  h_8a472ace01776f 11,15-17
+apps/desktop/src/renderer/src/features/command-palette/quick-open.tsx
+  h_8a472ace01776f 13,89-92
+apps/desktop/src/renderer/src/features/comments/capture.tsx
+  h_8a472ace01776f 16-17,22,27,29,32,39,41-50,52-57,62,69-75,82-111,117,119-127,135-142,144,146,150-153,155-161,164-170,172-173,175-181,183,190-238,240-241,243-247,295-298,302-338,343-346,353-355,357-363,368-369,378,384-385,390-397,417,420,443,447,456,460,466-534,537-540,545-732,738,744-745,751-759,764-767,769-771,809,817,822-823,828-836,842-844
+apps/desktop/src/renderer/src/features/comments/comment-pin.tsx
+  h_8a472ace01776f 1-65
+apps/desktop/src/renderer/src/features/comments/highlights.ts
+  h_8a472ace01776f 6,10,75-130,133-139,142
+apps/desktop/src/renderer/src/features/comments/index.ts
+  h_8a472ace01776f 2
+apps/desktop/src/renderer/src/features/comments/offer.ts
+  h_8a472ace01776f 5,13-14,38-62
+apps/desktop/src/renderer/src/features/comments/position.ts
+  h_8a472ace01776f 1-199
+apps/desktop/src/renderer/src/features/comments/sources.ts
+  h_8a472ace01776f 6
+apps/desktop/src/renderer/src/features/comments/thread-comments.ts
+  h_8a472ace01776f 6,97-98,101,112-114
+apps/desktop/src/renderer/src/features/comments/tray.tsx
+  h_8a472ace01776f 13,27,41-42,68-70,72,75,94-95,98,102,105,118,132-149,154-156,160-165,178-179,181-196,198-240,242-257
+apps/desktop/src/renderer/src/features/composer/btw-card.tsx
+  h_8a472ace01776f 4-8,44,47,52,70
+apps/desktop/src/renderer/src/features/composer/cloud-progress-bar.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/composer/composer-controls.tsx
+  h_8a472ace01776f 1,10,250,387
+apps/desktop/src/renderer/src/features/composer/composer-input.tsx
+  h_8a472ace01776f 1,28-29,49,713-714,719,730,1010-1015,1017,1019,1068-1075
+apps/desktop/src/renderer/src/features/composer/composer.tsx
+  h_8a472ace01776f 1-2,31,326,330-338,360,431,433-442,445
+apps/desktop/src/renderer/src/features/composer/conflict-gate.tsx
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/composer/fresh-worktree.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/composer/git-queue-bar.tsx
+  h_8a472ace01776f 1,141-153,164
+apps/desktop/src/renderer/src/features/composer/kept-drafts.ts
+  h_8a472ace01776f 202
+apps/desktop/src/renderer/src/features/composer/prompt-suggestion.ts
+  h_8a472ace01776f 1-2,4,24-25
+apps/desktop/src/renderer/src/features/composer/queue-bar.tsx
+  h_8a472ace01776f 1,7,153,454-464,473
+apps/desktop/src/renderer/src/features/composer/skill-picker.tsx
+  h_8a472ace01776f 1,15,80-110
+apps/desktop/src/renderer/src/features/composer/skill-search.ts
+  h_8a472ace01776f 1,9-11
+apps/desktop/src/renderer/src/features/composer/stale-branch-logic.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/composer/stale-branch-tab.tsx
+  h_8a472ace01776f 1,35,45-57,106,114
+apps/desktop/src/renderer/src/features/composer/use-attachments.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/composer/use-btw.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/composer/workspace-line.tsx
+  h_8a472ace01776f 6,36,39,58,81-82,577-595,618
+apps/desktop/src/renderer/src/features/conflicts/conflicts-page.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/conflicts/use-conflicts.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/context-meter/context-meter.tsx
+  h_8a472ace01776f 1,114,116,124
+apps/desktop/src/renderer/src/features/context-meter/context-model.ts
+  h_8a472ace01776f 1,5,47,52
+apps/desktop/src/renderer/src/features/context-meter/context-page.tsx
+  h_8a472ace01776f 1-11,13,15-17,20-36,47-330,336,342,344-363,377-395,397-402,406-414,418-419,421-422,425-487,489-530,532-540,542-901,905-909,911-914,917-928,934,938-941,943-945,947-963,965-989,991-1006,1009-1019,1021-1023,1025,1027-1042,1044-1046,1048-1095,1097-1106,1108-1112,1114-1115,1118-1146
+apps/desktop/src/renderer/src/features/context-meter/memory-model.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/context-meter/prompt-item-model.ts
+  h_8a472ace01776f 1-120
+apps/desktop/src/renderer/src/features/context-meter/prompt-items.tsx
+  h_8a472ace01776f 1-2,4-6,9,12,14-15,17,20-21,23-29,32-36,39-81,83-95,98,100-104,106-108,110,113-152,157-159,161-168,170-176,178-184,187,189-193,195-201,204-271,274-275,277-278,280-283,285-286,288-292
+apps/desktop/src/renderer/src/features/context-meter/turn-model.ts
+  h_8a472ace01776f 1,5,49-50,219
+apps/desktop/src/renderer/src/features/context-meter/use-thread-context.ts
+  h_8a472ace01776f 1,5,37
+apps/desktop/src/renderer/src/features/explorer/content-search.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/feature-flags/feature-flags.ts
+  h_8a472ace01776f 5,13
+apps/desktop/src/renderer/src/features/feedback/feedback-dialog.tsx
+  h_8a472ace01776f 1-331
+apps/desktop/src/renderer/src/features/feedback/feedback-store.ts
+  h_8a472ace01776f 1-37
+apps/desktop/src/renderer/src/features/feedback/index.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/find/editor-find.ts
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/find/find-bar.tsx
+  h_8a472ace01776f 1,19-20,66,92,98,108,114,127,134,172
+apps/desktop/src/renderer/src/features/find/find-shortcut.ts
+  h_8a472ace01776f 1-2,6-11,14,17-22,27
+apps/desktop/src/renderer/src/features/find/use-find-shortcut.ts
+  h_8a472ace01776f 4,36
+apps/desktop/src/renderer/src/features/find/web-find-bar.tsx
+  h_8a472ace01776f 1,18-19,226,283,306,311,317,327,333,347,354,391
+apps/desktop/src/renderer/src/features/home/cloud-setup.tsx
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/home/home.tsx
+  h_8a472ace01776f 5,10
+apps/desktop/src/renderer/src/features/home/inline-model-connect.tsx
+  h_8a472ace01776f 1-3,6-8,12-15,20-21,26-29,31-33,36-37,39-41,44-54,60-77,80-82,84,86-120,122,124-129,131-133
+apps/desktop/src/renderer/src/features/home/welcome.tsx
+  h_8a472ace01776f 1,6,169,502-503,511
+apps/desktop/src/renderer/src/features/hub/hub-pages.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/hub/hub-view.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/issues/group-by-status.ts
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/issues/issue-link-dialog.tsx
+  h_8a472ace01776f 1,253
+apps/desktop/src/renderer/src/features/issues/issue-link.ts
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/issues/issue-panel.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/issues/linear.tsx
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/issues/use-project-issues.ts
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/link-previews/github.tsx
+  h_8a472ace01776f 6
+apps/desktop/src/renderer/src/features/link-previews/linear.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/link-previews/preview-link.tsx
+  h_8a472ace01776f 8
+apps/desktop/src/renderer/src/features/mcp/catalog-auth.tsx
+  h_8a472ace01776f 1-95
+apps/desktop/src/renderer/src/features/mcp/catalog-picker.tsx
+  h_8a472ace01776f 1,13,62
+apps/desktop/src/renderer/src/features/mcp/follow-card.tsx
+  h_8a472ace01776f 5,150-151,155
+apps/desktop/src/renderer/src/features/mcp/mcp-panel.tsx
+  h_8a472ace01776f 6,23,32,51-53,91-93,153,158-165,171,181-183,188,282,308,333,335-338,342,344-345
+apps/desktop/src/renderer/src/features/mcp/mcp-proposal-card.tsx
+  h_8a472ace01776f 5,10,24,36,222,227,235,237,241-257,262,272,282-295,300-306,308-314,316,339,384-391,396,418-419,433,444-483,493,623-625,638,777,784
+apps/desktop/src/renderer/src/features/mcp/secret-fields.tsx
+  h_8a472ace01776f 1-3,5,10-19,27-28,36-37,40-42,46-49,53,59-60,63-74,78-80,84-86
+apps/desktop/src/renderer/src/features/mcp/secrets.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/mcp/server-dialog.tsx
+  h_8a472ace01776f 5,34,37,93-95,141-146,168-187,294-296,300,306,419,453
+apps/desktop/src/renderer/src/features/mcp/server-row.tsx
+  h_8a472ace01776f 1,184,371
+apps/desktop/src/renderer/src/features/mcp/server-status.ts
+  h_8a472ace01776f 1,80
+apps/desktop/src/renderer/src/features/mcp/sign-in-clients.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/mcp/sign-in-file.tsx
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/mcp/use-mcp-catalog.ts
+  h_8a472ace01776f 1,10,13,15,28-29,42-49
+apps/desktop/src/renderer/src/features/mcp/use-mcp-view.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/mcp/use-n8n-discovery.tsx
+  h_8a472ace01776f 1-90
+apps/desktop/src/renderer/src/features/memory/memory-page.tsx
+  h_8a472ace01776f 8-9,14,73-74,240-250,608,802,1257
+apps/desktop/src/renderer/src/features/memory/memory-proposal-card.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/memory/use-memory.ts
+  h_8a472ace01776f 6-7
+apps/desktop/src/renderer/src/features/mentions/mention-directory.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/mentions/mention-picker.tsx
+  h_8a472ace01776f 79,115-121,125
+apps/desktop/src/renderer/src/features/mentions/mention.ts
+  h_8a472ace01776f 7,29,31,33,68
+apps/desktop/src/renderer/src/features/mobile/mobile-bots.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/mobile/mobile-git-sheet.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/mobile/mobile-inbox.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/mobile/mobile-more.tsx
+  h_8a472ace01776f 3,6,14,126-145
+apps/desktop/src/renderer/src/features/mobile/mobile-project-detail.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/mobile/mobile-rows.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/mobile/mobile-shell.tsx
+  h_8a472ace01776f 1,6,41,217,1073-1075,1079-1083,1218-1223
+apps/desktop/src/renderer/src/features/mobile/mobile-thread-actions-sheet.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/mobile/mobile-types.ts
+  h_8a472ace01776f 1-3
+apps/desktop/src/renderer/src/features/mobile/mobile-workspaces.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/mods/index.ts
+  h_8a472ace01776f 1-13
+apps/desktop/src/renderer/src/features/mods/mod-code-viewer.tsx
+  h_8a472ace01776f 1-124
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 1-530
+apps/desktop/src/renderer/src/features/mods/mod-slot-renderer.tsx
+  h_8a472ace01776f 1-51,53-55,57-58,61-62,64-66,68-90,92-433,435-446,448-452,454-459,462-468,470-483,485-487
+apps/desktop/src/renderer/src/features/mods/mod-status-pills.tsx
+  h_8a472ace01776f 1-163
+apps/desktop/src/renderer/src/features/mods/mods-tab.tsx
+  h_8a472ace01776f 1-877
+apps/desktop/src/renderer/src/features/mods/use-mod-ui.ts
+  h_8a472ace01776f 1-225
+apps/desktop/src/renderer/src/features/mods/use-mods.ts
+  h_8a472ace01776f 1-111
+apps/desktop/src/renderer/src/features/onboarding/chatgpt-sign-in-problem.ts
+  h_8a472ace01776f 1-31
+apps/desktop/src/renderer/src/features/onboarding/claude-cli-help.tsx
+  h_8a472ace01776f 1-172
+apps/desktop/src/renderer/src/features/onboarding/claude-cli-problem.ts
+  h_8a472ace01776f 1-24
+apps/desktop/src/renderer/src/features/onboarding/connect-step.tsx
+  h_8a472ace01776f 1,3,8,11,13,16-23,27,31-34,45-49,84-85,95-96,100,102,105,112-113,123-124,128-129,131,133-136,143-151,189-226,233-241,246-249,258-260,385-395,397-428,431-449,451-576,578-587,590-595,597-616,618-797,799,801-805,807,809-819
+apps/desktop/src/renderer/src/features/onboarding/default-model.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/onboarding/import-choices.ts
+  h_8a472ace01776f 7,51,62,67,125,131
+apps/desktop/src/renderer/src/features/onboarding/import-step.tsx
+  h_8a472ace01776f 4,93,104-107,331,333-334,338-349,421-425,441
+apps/desktop/src/renderer/src/features/onboarding/model-step.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/onboarding/onboarding.tsx
+  h_8a472ace01776f 1,35,59,62,80,98,105,113,124-125,135-136,140,142-158,199-200
+apps/desktop/src/renderer/src/features/onboarding/showcase-features.ts
+  h_8a472ace01776f 14,18,46-48,50-51,74,82
+apps/desktop/src/renderer/src/features/onboarding/showcase-stages.tsx
+  h_8a472ace01776f 4,156,158-161,163,166,168-173,177-182,186-192,202-203,210-212,220-222,226-231,530-535,537,540,545,547-548,582,585-587,590-605,608,610-613,616,618-631,633-647,649-674,676-691,693-745,747-774,776-780,782-787,825,842-844
+apps/desktop/src/renderer/src/features/onboarding/tools-step.tsx
+  h_8a472ace01776f 5,24,30,334-336,422-430,440,444-445,447,457-459,463,486,494,515,536-537,564-570,573,597-609,625,725-726
+apps/desktop/src/renderer/src/features/onboarding/use-model-connect.ts
+  h_8a472ace01776f 1-712
+apps/desktop/src/renderer/src/features/onboarding/use-onboarding.ts
+  h_8a472ace01776f 1-3,6,21,34-35,39,47-49,56-57,78,80-81,84-85,89-92,125,127-143,145-148,150-153,160,162-163,165-179,185-193,197-203,207-209,211-218,220-222,224,227-230,232-237,239-243,245-247,313,332
+apps/desktop/src/renderer/src/features/onboarding/welcome-step.tsx
+  h_8a472ace01776f 75,85,91
+apps/desktop/src/renderer/src/features/panes/pane-frames.tsx
+  h_8a472ace01776f 19
+apps/desktop/src/renderer/src/features/ports/port-details-dialog.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/ports/ports-panel.tsx
+  h_8a472ace01776f 1-2,155,158
+apps/desktop/src/renderer/src/features/ports/ports-pure.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/ports/use-ports.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/projects/overview-page.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/projects/project-icon.tsx
+  h_8a472ace01776f 1,8,62,80,740,749,752
+apps/desktop/src/renderer/src/features/projects/project-page.tsx
+  h_8a472ace01776f 1-2,10,16,118,319,448,522,675,678
+apps/desktop/src/renderer/src/features/projects/project-tabs.ts
+  h_8a472ace01776f 9
+apps/desktop/src/renderer/src/features/projects/source-icon.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/projects/sources.ts
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/scratchpad/scratchpad-nav.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/scratchpad/scratchpad-page.tsx
+  h_8a472ace01776f 9,90
+apps/desktop/src/renderer/src/features/scratchpad/use-scratchpad.ts
+  h_8a472ace01776f 8
+apps/desktop/src/renderer/src/features/scripts/scripts-panel.tsx
+  h_8a472ace01776f 1,6
+apps/desktop/src/renderer/src/features/scripts/use-scripts.ts
+  h_8a472ace01776f 1,10
+apps/desktop/src/renderer/src/features/settings/accessibility-tab.tsx
+  h_8a472ace01776f 84,124
+apps/desktop/src/renderer/src/features/settings/add-credential-dialog.tsx
+  h_8a472ace01776f 1-16,41,71-72,75-77,80-81,84-86,95-102,107-112,115-142,148-170,181,204,207,210-252,257-288,307-325,327-388,390-458,460-468,471-472,474-492,494-521,523-610,613,615-617,623-625,627-655,657-675,677-740,743-746,749,752,755-759,763-818
+apps/desktop/src/renderer/src/features/settings/add-model-dialog.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/settings/agent-tab.tsx
+  h_8a472ace01776f 13-16,281,303-307,445-462,532-533,535-559,561-569
+apps/desktop/src/renderer/src/features/settings/cloud-tab.tsx
+  h_8a472ace01776f 4-5,73,399
+apps/desktop/src/renderer/src/features/settings/credential-state.ts
+  h_8a472ace01776f 1-4,8-96,113-117
+apps/desktop/src/renderer/src/features/settings/credential-status.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/settings/custom-model-tab.tsx
+  h_8a472ace01776f 1,5
+apps/desktop/src/renderer/src/features/settings/edit-model-dialog.tsx
+  h_8a472ace01776f 1,5
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  h_8a472ace01776f 1-2,27-28,31,60-61,65,225,244,480,530-539,632
+apps/desktop/src/renderer/src/features/settings/keyboard-map-keys.ts
+  h_8a472ace01776f 1-257
+apps/desktop/src/renderer/src/features/settings/keyboard-map.tsx
+  h_8a472ace01776f 1-2,7-11,16,24-25,28-33,36,43-44,47-52,55,57-76,78-138,141-195,199-200,203-271,273-274
+apps/desktop/src/renderer/src/features/settings/model-controls.tsx
+  h_8a472ace01776f 4,16,39-50,56-58
+apps/desktop/src/renderer/src/features/settings/models-tab.tsx
+  h_8a472ace01776f 1,7,14,26,56,62-67,74,82-87,108,113,133-134,318,335-337,461,554,606-612,617-625,696,703-717,728-772,808-816,919-928,932
+apps/desktop/src/renderer/src/features/settings/policies.ts
+  h_8a472ace01776f 6
+apps/desktop/src/renderer/src/features/settings/predefined-models-tab.tsx
+  h_8a472ace01776f 1,5
+apps/desktop/src/renderer/src/features/settings/provider-page.tsx
+  h_8a472ace01776f 6-20,41,44-50,74-94,96-99,101,113-114,116-130,132-133,148-155,161,182,184-186,189-217,221,236,240,278-282,285-352,440-442,488-492,504-511,527,695-699,704-708
+apps/desktop/src/renderer/src/features/settings/settings-page.tsx
+  h_8a472ace01776f 1,6,33-34,45-46,90-92
+apps/desktop/src/renderer/src/features/settings/settings-proposal-card.tsx
+  h_8a472ace01776f 8,12,37,485
+apps/desktop/src/renderer/src/features/settings/settings-tabs.ts
+  h_8a472ace01776f 3,30,39,55,65,71,89,93-101
+apps/desktop/src/renderer/src/features/settings/shortcut-catalog.ts
+  h_8a472ace01776f 1-16,24,26,28-29,33,42-51,56,76-78,80-86,88-104,107-108,113-145,159-169,196,204-207,213,218-224,229,235,240,244-250,258-259,261-272,282,285-287,289-293,297,299,303-307,309-312
+apps/desktop/src/renderer/src/features/settings/shortcut-list.tsx
+  h_8a472ace01776f 2-6,11,16-35,38-46,49-54,63-64,67,71-72,75,77-86,89-90,92-107,109-128,130-131,133-141
+apps/desktop/src/renderer/src/features/settings/shortcuts-tab.tsx
+  h_8a472ace01776f 1-2,4,13-15,19-42,44,48,61,63-64,67,73-98,104-105,108
+apps/desktop/src/renderer/src/features/settings/shown-tabs.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/settings/skills-tab.tsx
+  h_8a472ace01776f 8,59,153,159,888-936,1261-1262
+apps/desktop/src/renderer/src/features/settings/task-models.tsx
+  h_8a472ace01776f 1,3,12,113-132
+apps/desktop/src/renderer/src/features/settings/terminal-key-bindings.tsx
+  h_8a472ace01776f 1-793
+apps/desktop/src/renderer/src/features/settings/terminal-sample.tsx
+  h_8a472ace01776f 12,41-42,44-53,73,102
+apps/desktop/src/renderer/src/features/settings/terminal-tab.tsx
+  h_8a472ace01776f 5,44,516,586,719
+apps/desktop/src/renderer/src/features/settings/terminal-themes.tsx
+  h_8a472ace01776f 1,92,141,177,198,271
+apps/desktop/src/renderer/src/features/settings/updates-tab.tsx
+  h_8a472ace01776f 1,36
+apps/desktop/src/renderer/src/features/settings/use-projects.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/settings/use-settings.ts
+  h_8a472ace01776f 4,30
+apps/desktop/src/renderer/src/features/settings/use-shortcuts-view.ts
+  h_8a472ace01776f 6,12-16,21,24-25,49-50,57-62,67,72,86-111,130,132,154-165,185,190-213,218-220,222,225-227,229-230,232-234,236-241,243-244,246-250,252-253,256-271,273,275-277,279,283-284,287-294,307-320,356-357,420-435,440-441,444-445,448-449,452-456,462-463
+apps/desktop/src/renderer/src/features/settings/voice-settings-section.tsx
+  h_8a472ace01776f 1-262
+apps/desktop/src/renderer/src/features/sidebar/bots-section.tsx
+  h_8a472ace01776f 7-8,54,56,76,465-476,481-490,543-827
+apps/desktop/src/renderer/src/features/sidebar/branch-picker.tsx
+  h_8a472ace01776f 1,16,24,490
+apps/desktop/src/renderer/src/features/sidebar/draft-item.tsx
+  h_8a472ace01776f 1,101,214-217,219-222,252,271-274
+apps/desktop/src/renderer/src/features/sidebar/git-notice.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/sidebar/group-by-pr.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/issue-heading.tsx
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/features/sidebar/machine-side.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/machine-switch.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/manage-worktrees-dialog.tsx
+  h_8a472ace01776f 9,43,119,336,345,397,459,501,503-504,553,574
+apps/desktop/src/renderer/src/features/sidebar/more-fewer.tsx
+  h_8a472ace01776f 20,29-30,41,52
+apps/desktop/src/renderer/src/features/sidebar/new-worktree-dialog.tsx
+  h_8a472ace01776f 1,6,178,256
+apps/desktop/src/renderer/src/features/sidebar/place-actions.tsx
+  h_8a472ace01776f 7
+apps/desktop/src/renderer/src/features/sidebar/place-format.ts
+  h_8a472ace01776f 6,53-60,64-65
+apps/desktop/src/renderer/src/features/sidebar/place-group.tsx
+  h_8a472ace01776f 1,32
+apps/desktop/src/renderer/src/features/sidebar/place-header.tsx
+  h_8a472ace01776f 6,176,180,192,465-466,468,470,474,615,648,747
+apps/desktop/src/renderer/src/features/sidebar/place-tree.tsx
+  h_8a472ace01776f 1,11,38,44-47,555,559,697-699,826-851,854-895,898-923,931-937,1004,1012-1013,1067-1079
+apps/desktop/src/renderer/src/features/sidebar/pr-mark.tsx
+  h_8a472ace01776f 1,4,10,14,17-23,71,101,105-311
+apps/desktop/src/renderer/src/features/sidebar/pr-signals.ts
+  h_8a472ace01776f 1,3,10,60-69,71-72,76,82,84
+apps/desktop/src/renderer/src/features/sidebar/project-column.tsx
+  h_8a472ace01776f 6,51,91,99,703,799,867-868,887,939-956
+apps/desktop/src/renderer/src/features/sidebar/project-places.ts
+  h_8a472ace01776f 7,78
+apps/desktop/src/renderer/src/features/sidebar/project-section.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/project-thread-row.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/sidebar/project-threads.tsx
+  h_8a472ace01776f 1,9
+apps/desktop/src/renderer/src/features/sidebar/sidebar-parts.tsx
+  h_8a472ace01776f 7-8,103-107,114-117,277-280
+apps/desktop/src/renderer/src/features/sidebar/sidebar.tsx
+  h_8a472ace01776f 1,6,74-75,189-191,211-217,220,254,367-370
+apps/desktop/src/renderer/src/features/sidebar/status-grouped-tree.tsx
+  h_8a472ace01776f 6
+apps/desktop/src/renderer/src/features/sidebar/thread-group-items.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/thread-groups.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/thread-list-row.tsx
+  h_8a472ace01776f 1,9,22,40-44,92,119-121,148,159-160,163,166-171,191,205-232,252-255,301-336
+apps/desktop/src/renderer/src/features/sidebar/thread-nav.ts
+  h_8a472ace01776f 1-114
+apps/desktop/src/renderer/src/features/sidebar/thread-needs.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/thread-place.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/thread-pr.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/thread-prefetch.ts
+  h_8a472ace01776f 3,20-25
+apps/desktop/src/renderer/src/features/sidebar/thread-row.tsx
+  h_8a472ace01776f 1,40
+apps/desktop/src/renderer/src/features/sidebar/thread-topic-card.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/use-git-actions.ts
+  h_8a472ace01776f 7
+apps/desktop/src/renderer/src/features/sidebar/use-project-sort.ts
+  h_8a472ace01776f 93,97-99,102-128,131-132,134-137
+apps/desktop/src/renderer/src/features/sidebar/use-sidebar-section.ts
+  h_8a472ace01776f 1,5,8,80-98,114-115,120-124,135,137-138,182,188,192,197
+apps/desktop/src/renderer/src/features/sidebar/use-thread-topic-hover.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/sidebar/use-worktree-status.ts
+  h_8a472ace01776f 6
+apps/desktop/src/renderer/src/features/sidebar/worktree-menu.tsx
+  h_8a472ace01776f 8,112,138
+apps/desktop/src/renderer/src/features/skills/use-skills.ts
+  h_8a472ace01776f 1,7,22,32-36,47,53,57
+apps/desktop/src/renderer/src/features/tabs/new-artifact-page.tsx
+  h_8a472ace01776f 4,10,30-32
+apps/desktop/src/renderer/src/features/tabs/tab-menu.tsx
+  h_8a472ace01776f 1,33,143
+apps/desktop/src/renderer/src/features/tabs/tab-path.tsx
+  h_8a472ace01776f 1-2,35,238,319
+apps/desktop/src/renderer/src/features/tabs/tab-strip.tsx
+  h_8a472ace01776f 4,24,65-67
+apps/desktop/src/renderer/src/features/tabs/tool-view.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/tabs/use-place-tabs.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/terminal/command-terminal.tsx
+  h_8a472ace01776f 17,72,74,76-79,82-83,252-253,355,358,366,447-452
+apps/desktop/src/renderer/src/features/terminal/terminal-rendering.ts
+  h_8a472ace01776f 11-12,42-56,125-133
+apps/desktop/src/renderer/src/features/terminal/terminal-view.tsx
+  h_8a472ace01776f 1-2,20-24,28-32,42-43,208-240,249,259,269-273,275
+apps/desktop/src/renderer/src/features/thread-bundle/bundle-store.ts
+  h_8a472ace01776f 1,82
+apps/desktop/src/renderer/src/features/thread-bundle/compare.ts
+  h_8a472ace01776f 1,5-6,61,66
+apps/desktop/src/renderer/src/features/thread-bundle/export-dialog.tsx
+  h_8a472ace01776f 1,27,134,183
+apps/desktop/src/renderer/src/features/thread-bundle/import-dialog.tsx
+  h_8a472ace01776f 1-2,130
+apps/desktop/src/renderer/src/features/thread-bundle/imported-banner.tsx
+  h_8a472ace01776f 1-2,116
+apps/desktop/src/renderer/src/features/threads/runs-on.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/threads/schedules-panel.tsx
+  h_8a472ace01776f 4-6,39,591,686
+apps/desktop/src/renderer/src/features/threads/started-by-thread.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/threads/started-card.tsx
+  h_8a472ace01776f 1-2,303
+apps/desktop/src/renderer/src/features/threads/thread-proposal-card.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/threads/thread-schedules.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/threads/threads-context.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/threads/threads-provider.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/threads/use-thread-routines.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/todos/date-filters.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/todos/sources-dialog.tsx
+  h_8a472ace01776f 5,105,117,131,169,256,302
+apps/desktop/src/renderer/src/features/todos/task-detail-panel.tsx
+  h_8a472ace01776f 6-7,32,49,316,323,363-365,532,684,749,778,781
+apps/desktop/src/renderer/src/features/todos/todos-page.tsx
+  h_8a472ace01776f 7-8,49,142,334-335,376,488,506,542,584,646,692,774,850,857,889,980,987
+apps/desktop/src/renderer/src/features/todos/use-todos.ts
+  h_8a472ace01776f 10
+apps/desktop/src/renderer/src/features/transcript/activity-group.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/agent-row.tsx
+  h_8a472ace01776f 1,5,20,102,107-108,110-118,185,298,480
+apps/desktop/src/renderer/src/features/transcript/approval-card.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/transcript/bot-turns.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/comments-message.tsx
+  h_8a472ace01776f 6,12-13,16-17,40,44,48,50-55,59,73-74,78,83-90,93-136,138-173,175-177,179,181
+apps/desktop/src/renderer/src/features/transcript/editable-user-message.tsx
+  h_8a472ace01776f 4-8,37-38,75-86,90,108-110,118-122,177-183
+apps/desktop/src/renderer/src/features/transcript/group-items.ts
+  h_8a472ace01776f 1,8-12,55,111,122-129,139,143-146,157,161-165,173,176,179-180,188,505,507,515-520
+apps/desktop/src/renderer/src/features/transcript/index.ts
+  h_8a472ace01776f 11,16
+apps/desktop/src/renderer/src/features/transcript/job-bar.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/key-error-card.tsx
+  h_8a472ace01776f 2,37-38,42-59,76-99,104-112,123,127-143,145-189
+apps/desktop/src/renderer/src/features/transcript/key-fix.ts
+  h_8a472ace01776f 7-12
+apps/desktop/src/renderer/src/features/transcript/live-proposals.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/mcp-update.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/memory-marks.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/transcript/memory-turns.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/other-thread.ts
+  h_8a472ace01776f 4-5
+apps/desktop/src/renderer/src/features/transcript/page-comments-request.tsx
+  h_8a472ace01776f 1,4-5,11,15-16,43-44,46-48,52-53,57-66,69-87,89-90,93-95,97,99-109
+apps/desktop/src/renderer/src/features/transcript/parse-board-stage-message.ts
+  h_8a472ace01776f 1-2,39,42,131-143
+apps/desktop/src/renderer/src/features/transcript/preview-error-request.tsx
+  h_8a472ace01776f 1-104
+apps/desktop/src/renderer/src/features/transcript/proposal-card.tsx
+  h_8a472ace01776f 1,34
+apps/desktop/src/renderer/src/features/transcript/question-card.tsx
+  h_8a472ace01776f 5,26,227,487-489,499,504
+apps/desktop/src/renderer/src/features/transcript/question-rows.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/review-message.tsx
+  h_8a472ace01776f 5,17,21,26,29,37-44,48-67,69-76
+apps/desktop/src/renderer/src/features/transcript/script-result.tsx
+  h_8a472ace01776f 1,11-17,124,145,148-152,168,267,278-289,294-300,307,310-314,316,871-873,947,1061-1063,1266,1271-1272,1320-1324,1335,1382-1384
+apps/desktop/src/renderer/src/features/transcript/sent-attachments.tsx
+  h_8a472ace01776f 1-2
+apps/desktop/src/renderer/src/features/transcript/tool-row.tsx
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/transcript/topic-rail.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/transcript-reducer.ts
+  h_8a472ace01776f 16,220-233,257-258,264-265,272-292,294,323-324,326-327,334-345,347,376,378-433,435-470,472,474,477-485,489-493,495-505,511,517-524,532,534,542,550,552,578-613,619-675,680-687,689-697,743,758,762-767,770,772,774-787,907-908,937,939,954,958-969,971-972,983-986,989-1007,1009-1026,1029-1030,1032,1034-1053,1057-1058,1062-1113,1115-1117,1137-1139,1154-1168,1177-1190,1194-1206,1317-1347,1350-1361,1397,1399-1411,1413-1415,1419,1421,1453,1495-1508,1529-1530,1536
+apps/desktop/src/renderer/src/features/transcript/transcript-view.tsx
+  h_8a472ace01776f 1-2,6-7,46,50,84,99,118,523-526,559-566,606-607,618-624,632-641,644-648,651-656,663,667-680,685,704-706,744-755,759-785,787,789-796,803-811,818,821-888,893-913,916,924-933,981-987,990-991,998-999,1005,1010,1016-1021,1035-1092,1099,1106-1116,1120,1151-1162,1165,1179-1180,1188,1231-1283,1288-1300,1376-1395,1399-1405,1424-1428,1955-1970,2010-2016,2020-2058,2495-2499,2545-2546,2958,2962,3033,3037,3077-3078
+apps/desktop/src/renderer/src/features/transcript/use-learned.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/use-transcript-scroll.ts
+  h_8a472ace01776f 78,111-114,121,130-132,134,140-141,156-158,185-186,194,200-201,204,207-209,211,213
+apps/desktop/src/renderer/src/features/transcript/user-message-text.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/transcript/worktree-error-card.tsx
+  h_8a472ace01776f 1,14,55,129
+apps/desktop/src/renderer/src/features/usage/aggregate.ts
+  h_8a472ace01776f 5,221-222,232-233,262,281,300-303,311,365,373,405,440,466-467,477-482,519,535-537,556-557,570,576,597,599,611,619-629,642,652,666,672-673
+apps/desktop/src/renderer/src/features/usage/kinds.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/usage/spend-chart.tsx
+  h_8a472ace01776f 10,12,273-276,442-446,492,498-502
+apps/desktop/src/renderer/src/features/usage/usage-card.tsx
+  h_8a472ace01776f 3,5,32-33,35-36,45-46,66-70
+apps/desktop/src/renderer/src/features/usage/usage-filters.tsx
+  h_8a472ace01776f 1-3,10,14-15,19,21,23,32,34,36-37,40,42,44,53,55,57-58,65,84,90,92,97-98,102-103,105-127,131-132,134,137,145-163,165,168,172-174,179-188,194,199-210,212,215,219
+apps/desktop/src/renderer/src/features/usage/usage-kpi.ts
+  h_8a472ace01776f 33
+apps/desktop/src/renderer/src/features/usage/usage-page.tsx
+  h_8a472ace01776f 1,3,6-17,24-25,27,59,66,82,99-102,104-106,108-110,112,115-116,118,121-123,125,128-131,133,136-137,147,152-158,160-163,188-200,207,210-232,241-245,269,363-378,432-454,457-460,462-471,473,475-481,483,485-488,491-500,502,505,514-519,528-530,550,554,556,558,560,563-569,571-575,579,582-588,593,595,597-600,602-605,609-620,626,637-638,642,648,657,659,661,670,672,674-675,679,681-682,684-716,718-732,734-764,766-778,780-808,810-827,829-985,988-1017,1019-1036,1039-1044,1046-1088,1090-1098,1100-1107,1111-1112,1114-1115,1117,1120-1135,1138,1140-1163,1165,1170,1172,1179,1182-1183,1185-1200,1202,1205-1212,1215-1218,1222-1225,1227-1229,1232-1237,1239-1244,1246-1261,1265-1267,1269-1274,1276-1277,1279-1284,1286-1304,1308-1323,1325-1326,1328-1348
+apps/desktop/src/renderer/src/features/usage/use-usage.ts
+  h_8a472ace01776f 6
+apps/desktop/src/renderer/src/features/views/view-card.tsx
+  h_8a472ace01776f 7,107-119,150-156,158
+apps/desktop/src/renderer/src/features/views/view-registry.tsx
+  h_8a472ace01776f 2,481
+apps/desktop/src/renderer/src/features/views/view-shared.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/vim/keymap.ts
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/features/voice/active-selection.ts
+  h_8a472ace01776f 1-65
+apps/desktop/src/renderer/src/features/voice/realtime-client.ts
+  h_8a472ace01776f 1,15-17,22,38-81,88,94,100-101,103,114,119,163,196,198,205,213,227-229,232-234,287-292,297,317-323,327-341,355,359-381,383-387,405-415,453,474-494,504,524-525,541,550-551,578-584,586,599-601,603-606
+apps/desktop/src/renderer/src/features/voice/use-voice-control.ts
+  h_8a472ace01776f 1,5-6,8-11,13-18,26-30,34-41,49,51,53,56,80-100,102-105,108-111,115,120-155,158-159,161,163,167-181,184,186,190,197-199,204,206,210-225,231-235,238,244-247,253-254,258-259,263-264,267,272,276,278-281,286,288,291-311,313-334,336,338-342,346-347,351-419,421-425,427-429,431-445,447-449,451-452,454-455,457-577,579,584,592,604-605,615,627-635,646-660,671-685,704-705,710,719-723,731,734-735,744,752-757,760,765,772-774,782-788,797-798,800,803
+apps/desktop/src/renderer/src/features/voice/voice-actions.ts
+  h_8a472ace01776f 3,6,10-12,15-16,75-157,218-244,251-254,260,262,264,267,269-285,288-299,303-308,314-399,402-408,413,424-460,462-470,474-485,487-492,496-500,505-508,514-579,598-607,611,625-753,763-792,795-797,807-859,867-876,892-896,907-916,919,925-938,943-966,969-976,982-990,995-1010,1013,1015-1025,1029,1032-1043,1046,1048-1052,1059,1069,1072-1076,1084-1096,1101,1111-1112,1114,1117-1127,1135-1195,1202,1206-1208,1214,1216-1221,1227-1247,1249-1273,1277-1290,1292-1293,1295-1296,1313-1322,1335,1338-1348,1356-1365,1369-1409,1413-1418,1426-1474,1482-1486
+apps/desktop/src/renderer/src/features/voice/voice-hud.tsx
+  h_8a472ace01776f 25-69,73,76-145,156,162-169,172-173,177,184-185,189,191,197-200,229,231,233,246-271,273-298,300-309,312-324,328,330,332,335-340,343-349,351-356,359-369,371-414,419-420,425-426,439-440,448-464,466-467,470-477,479-488,490-502
+apps/desktop/src/renderer/src/features/voice/voice-models.ts
+  h_8a472ace01776f 1-170
+apps/desktop/src/renderer/src/features/voice/voice-tools.ts
+  h_8a472ace01776f 19,22-62,67,81-114,142-179,184-199,248-257,297,303-305,318,331,333,336,342-345,347,350-353,355-356,371,379-380,384-386,388-392,394-395,397-398,400-401,412-417,439,456,465-500,513-784,786-788,816,827-844,864-917,919,921,923-941,943-976,979-980,982-987
+apps/desktop/src/renderer/src/features/voice/voice-types.ts
+  h_8a472ace01776f 11-14,16,19-76,92,126-179,199-207,211,215-220,231,237-238,240,246-252,258-259,261-283,289,295,298,303,306,308,310-320
+apps/desktop/src/renderer/src/features/voice/ws-realtime-clients.ts
+  h_8a472ace01776f 1-1309
+apps/desktop/src/renderer/src/features/worktrees/project-proposal-card.tsx
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/features/worktrees/worktree-proposal-card.tsx
+  h_8a472ace01776f 1,33
+apps/desktop/src/renderer/src/find.tsx
+  h_8a472ace01776f 18-19
+apps/desktop/src/renderer/src/lib/account.ts
+  h_8a472ace01776f 4
+apps/desktop/src/renderer/src/lib/archive.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/lib/branding.ts
+  h_8a472ace01776f 5
+apps/desktop/src/renderer/src/lib/chime.ts
+  h_8a472ace01776f 5-6,8-9
+apps/desktop/src/renderer/src/lib/commit-message.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/lib/cost.ts
+  h_8a472ace01776f 1,5,90-118
+apps/desktop/src/renderer/src/lib/custom-price.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/lib/focus.ts
+  h_8a472ace01776f 70-106
+apps/desktop/src/renderer/src/lib/host.ts
+  h_8a472ace01776f 4-50,53-54,63,67-87,99,105-107,125,131,134,142-143,146,148-152,183-187
+apps/desktop/src/renderer/src/lib/ipc-error.ts
+  h_8a472ace01776f 1-7,11-29
+apps/desktop/src/renderer/src/lib/keep-awake.ts
+  h_8a472ace01776f 4-5,99,102
+apps/desktop/src/renderer/src/lib/model-format.ts
+  h_8a472ace01776f 1-2,65-91
+apps/desktop/src/renderer/src/lib/places.ts
+  h_8a472ace01776f 1,104-106,115-135,149-160,210-229,258
+apps/desktop/src/renderer/src/lib/platform.ts
+  h_8a472ace01776f 1-3
+apps/desktop/src/renderer/src/lib/preview-error-message.ts
+  h_8a472ace01776f 1-83
+apps/desktop/src/renderer/src/lib/rail-bots.ts
+  h_8a472ace01776f 1-56
+apps/desktop/src/renderer/src/lib/remote-host.ts
+  h_8a472ace01776f 1-2,6,11,26-27,40-41,105,126
+apps/desktop/src/renderer/src/lib/send-key.ts
+  h_8a472ace01776f 3-7,68,70
+apps/desktop/src/renderer/src/lib/shortcut-labels.ts
+  h_8a472ace01776f 1-103
+apps/desktop/src/renderer/src/lib/shortcuts.ts
+  h_8a472ace01776f 2-4,6-23,25-30,32-43
+apps/desktop/src/renderer/src/lib/telemetry.ts
+  h_8a472ace01776f 1,7-8,36-38,93,95-100,137,152-168
+apps/desktop/src/renderer/src/lib/terminal-settings.ts
+  h_8a472ace01776f 4-5,8-12,75-80,113-115,150-160,300-308,397-407,457-468,476-496,502-504,546-553,573-576
+apps/desktop/src/renderer/src/lib/theme.ts
+  h_8a472ace01776f 1,184,207-223
+apps/desktop/src/renderer/src/lib/use-glide.ts
+  h_8a472ace01776f 9
+apps/desktop/src/renderer/src/lib/web-session.ts
+  h_8a472ace01776f 1
+apps/desktop/src/renderer/src/main.tsx
+  h_8a472ace01776f 1,48
+apps/desktop/src/renderer/src/styles/base.css
+  h_8a472ace01776f 29,101-103,105-123,127-136,259-332,334-336,388-396
+apps/desktop/src/renderer/src/styles/themes/n8n-dark.css
+  h_8a472ace01776f 63-64
+apps/desktop/src/renderer/src/styles/themes/n8n-light.css
+  h_8a472ace01776f 2,5,10-17,19,22-30,61-62,83
+apps/desktop/src/renderer/src/web.tsx
+  h_8a472ace01776f 1,23-24,59-62,65-73,76,98,124,137,159,167,170,193,196,208
+apps/desktop/src/renderer/web.html
+  h_8a472ace01776f 11,13
+apps/desktop/src/server/index.ts
+  h_8a472ace01776f 9-12,28,33-35,97-101,143,146-148,166,187-189,228-249,251-253,256,270
+apps/desktop/src/shared/bridge.ts
+  h_8a472ace01776f 1,27-28
+apps/desktop/src/shared/main-calls.ts
+  h_8a472ace01776f 63,69,71,73-75,78-79
+apps/desktop/src/shared/shortcuts.ts
+  h_8a472ace01776f 1-758
+apps/desktop/src/shared/terminal-keys.ts
+  h_8a472ace01776f 1-772
+apps/desktop/test/account-manager.test.ts
+  h_8a472ace01776f 12,47
+apps/desktop/test/bot-folds.test.ts
+  h_8a472ace01776f 18
+apps/desktop/test/bot-turns.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/chatgpt-sign-in-problem.test.ts
+  h_8a472ace01776f 1-34
+apps/desktop/test/checks-pure.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/claude-cli-problem.test.ts
+  h_8a472ace01776f 1-30
+apps/desktop/test/code-guide.test.ts
+  h_8a472ace01776f 7,11
+apps/desktop/test/conflicts.test.ts
+  h_8a472ace01776f 20,34
+apps/desktop/test/cost-label.test.ts
+  h_8a472ace01776f 1-57
+apps/desktop/test/devhub-import.test.ts
+  h_8a472ace01776f 33-38
+apps/desktop/test/doc-editor-codec.test.ts
+  h_8a472ace01776f 1-167
+apps/desktop/test/find-theme.test.ts
+  h_8a472ace01776f 1-90
+apps/desktop/test/find.test.ts
+  h_8a472ace01776f 4,84-92
+apps/desktop/test/group-by-pr.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/group-by-status.test.ts
+  h_8a472ace01776f 8
+apps/desktop/test/guide-steps.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/import-choices.test.ts
+  h_8a472ace01776f 4,102,143
+apps/desktop/test/ipc-contract.test.ts
+  h_8a472ace01776f 4,8
+apps/desktop/test/keep-awake.test.ts
+  h_8a472ace01776f 8,90-95,103-108,117-119,130-134,143-148,156-190,192-209,211,214-220,222-238,288-293,297-302,306-311,314-315,328-333,351-356
+apps/desktop/test/keyboard-map-a11y.test.ts
+  h_8a472ace01776f 1-47
+apps/desktop/test/link-target.test.ts
+  h_8a472ace01776f 14,20-25
+apps/desktop/test/mcp-update-reducer.test.ts
+  h_8a472ace01776f 4,45,52,59
+apps/desktop/test/mentions.test.ts
+  h_8a472ace01776f 69-84
+apps/desktop/test/mobile-types.test.ts
+  h_8a472ace01776f 4-5
+apps/desktop/test/page-comments-message.test.ts
+  h_8a472ace01776f 7
+apps/desktop/test/parse-board-stage-message.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/perf-paths.test.ts
+  h_8a472ace01776f 4-5,19,303,322-453
+apps/desktop/test/places.test.ts
+  h_8a472ace01776f 8,18-19,21,24,117,248-292
+apps/desktop/test/pr-signals.test.ts
+  h_8a472ace01776f 4,58,61,101
+apps/desktop/test/preview-error-message.test.ts
+  h_8a472ace01776f 1-55
+apps/desktop/test/preview.test.ts
+  h_8a472ace01776f 15-16,25,44,145,153,310,479,484,522,707
+apps/desktop/test/prompt-item-model.test.ts
+  h_8a472ace01776f 1-57
+apps/desktop/test/question-rows.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/quote-position.test.ts
+  h_8a472ace01776f 1-107
+apps/desktop/test/remote-host.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/renderer-client.test.ts
+  h_8a472ace01776f 10,14,17
+apps/desktop/test/running-turn-prompt.test.ts
+  h_8a472ace01776f 1-49
+apps/desktop/test/safety-notice-reducer.test.ts
+  h_8a472ace01776f 4,54,103
+apps/desktop/test/server-flag.test.ts
+  h_8a472ace01776f 7,26
+apps/desktop/test/shortcut-catalog.test.ts
+  h_8a472ace01776f 7-10,27,103,136,143,153,157,184,294-301,398-399
+apps/desktop/test/shortcuts-table.test.ts
+  h_8a472ace01776f 1-472
+apps/desktop/test/stored-state-migration.test.ts
+  h_8a472ace01776f 1-69
+apps/desktop/test/streamed-output.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/tab-diffs.test.ts
+  h_8a472ace01776f 1-85
+apps/desktop/test/tabs.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/terminal-appearance.test.ts
+  h_8a472ace01776f 132
+apps/desktop/test/terminal-keys.test.ts
+  h_8a472ace01776f 1-437
+apps/desktop/test/terminals.test.ts
+  h_8a472ace01776f 42,148,155,170,185,190,192
+apps/desktop/test/theme.test.ts
+  h_8a472ace01776f 186,208
+apps/desktop/test/thread-groups.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/thread-nav.test.ts
+  h_8a472ace01776f 1-78
+apps/desktop/test/transcript-agents.test.ts
+  h_8a472ace01776f 4-5,174
+apps/desktop/test/transcript-memory.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/transcript-model-status.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/transcript-runtime.test.ts
+  h_8a472ace01776f 4
+apps/desktop/test/updater.test.ts
+  h_8a472ace01776f 2,4-17,51-53,62-64,92,130,140,230-262,305-408
+apps/desktop/test/usage-aggregate.test.ts
+  h_8a472ace01776f 4,11,14,703-792
+apps/desktop/test/user-data-migration.test.ts
+  h_8a472ace01776f 1-183
+apps/desktop/test/voice-actions.test.ts
+  h_8a472ace01776f 4-8,12,14-19,38,42-59,86-95,113-130,134-136,140-142,149-165,185-187,243-253,255,260-264,266,270-336,358,367,390-431,434-575,590-595,602-612,625-635,645-654,658-1197
+apps/desktop/test/voice-models.test.ts
+  h_8a472ace01776f 1-46
+apps/desktop/test/voice-realtime-clients.test.ts
+  h_8a472ace01776f 1-152
+apps/desktop/test/voice-shortcut.test.ts
+  h_8a472ace01776f 1-15
+apps/desktop/test/worktree-finished.test.ts
+  h_8a472ace01776f 8,110-148
+apps/desktop/tsconfig.node.json
+  h_8a472ace01776f 2
+apps/desktop/tsconfig.web.json
+  h_8a472ace01776f 2
+apps/desktop/vite.web.config.ts
+  h_8a472ace01776f 1,29-41
+apps/server/.env.example
+  h_8a472ace01776f 2,4-6,8,10-11
+apps/server/Dockerfile
+  h_8a472ace01776f 2-3,26,28,31,55,57,63-64,67,72
+apps/server/Dockerfile.headless
+  h_8a472ace01776f 4,15
+apps/server/docker-compose.yml
+  h_8a472ace01776f 9,37-38,41,43
+apps/server/package.json
+  h_8a472ace01776f 2,7-8,11,14-17,20
+apps/server/scripts/smoke-headless.sh
+  h_8a472ace01776f 13-17
+apps/server/src/account-gate.ts
+  h_8a472ace01776f 3,14-16,26,512-516
+apps/server/src/account-hosts.ts
+  h_8a472ace01776f 44,47,57,61,287-294,705,707-719,725-729
+apps/server/src/accounts.ts
+  h_8a472ace01776f 3
+apps/server/src/device-gate.ts
+  h_8a472ace01776f 1
+apps/server/src/env.ts
+  h_8a472ace01776f 11,18-19,72,74-75,77-84,88-89,93-96,101,105
+apps/server/src/http.ts
+  h_8a472ace01776f 18,21,24,26-28,33,40-42,104-105,143,145-159,259-263,306,512,515-532,555-581
+apps/server/src/main.ts
+  h_8a472ace01776f 5,42
+apps/server/src/mcp-oauth-proxy.ts
+  h_8a472ace01776f 3,157
+apps/server/src/no-app.ts
+  h_8a472ace01776f 1
+apps/server/src/respond.ts
+  h_8a472ace01776f 2,7,13-14,42-65
+apps/server/src/server.ts
+  h_8a472ace01776f 13,15,18-20,89-95,129,167-173,211
+apps/server/src/sign-in.ts
+  h_8a472ace01776f 289,299
+apps/server/test/accounts.test.ts
+  h_8a472ace01776f 9,13-14
+apps/server/test/env.test.ts
+  h_8a472ace01776f 1-115
+apps/server/test/healthz-and-sync.test.ts
+  h_8a472ace01776f 8,135-177
+apps/server/test/mcp-oauth-proxy.test.ts
+  h_8a472ace01776f 6
+apps/server/test/server.test.ts
+  h_8a472ace01776f 9,15,19-20,31,328,378,386,396-426
+apps/server/test/sync-scale.test.ts
+  h_8a472ace01776f 33,74,441
+apps/server/tsconfig.json
+  h_8a472ace01776f 2
+docs/assets/readme-download.svg
+  h_8a472ace01776f 1-8
+docs/assets/readme-icon.svg
+  h_8a472ace01776f 1-13
+docs/cli-ci-contract.md
+  h_8a472ace01776f 1,3-5,8,14,16,18,21,26,36,39-41,50,64-65,75,81,89,99
+docs/headless-runtime.md
+  h_8a472ace01776f 1,9,25
+docs/plans/cli-parity.md
+  h_8a472ace01776f 58,61
+docs/plans/cloud.md
+  h_8a472ace01776f 77-78
+docs/plans/local-cloud-overhaul.md
+  h_8a472ace01776f 34,53,65,73
+docs/plans/memory-redesign.md
+  h_8a472ace01776f 13
+docs/plans/memory.md
+  h_8a472ace01776f 15,172
+docs/plans/remote-access.md
+  h_8a472ace01776f 7,20
+docs/plans/verification.md
+  h_8a472ace01776f 21
+infra/gcp/README.md
+  h_8a472ace01776f 1,19-20
+infra/gcp/tests/security.tftest.hcl
+  h_8a472ace01776f 140,144,149
+package.json
+  h_8a472ace01776f 2,5,8-12,15,22-23
+packages/config/package.json
+  h_8a472ace01776f 2
+packages/core/package.json
+  h_8a472ace01776f 2,22,29-30
+packages/core/scripts/agent-speed-eval/cases/case1-incident-mcp.ts
+  h_8a472ace01776f 734,744
+packages/core/scripts/agent-speed-eval/cases/case2-codebase-audit.ts
+  h_8a472ace01776f 206,266,278,635
+packages/core/scripts/agent-speed-eval/cases/case3-repo-refactor.ts
+  h_8a472ace01776f 377
+packages/core/scripts/agent-speed-eval/cases/case4-fullstack-audit-fix.ts
+  h_8a472ace01776f 436
+packages/core/scripts/agent-speed-eval/runner.ts
+  h_8a472ace01776f 7-8
+packages/core/scripts/read-history-eval.ts
+  h_8a472ace01776f 1-1013
+packages/core/scripts/tb41/adapter.py
+  h_8a472ace01776f 1,23-31,98,102,107-110,121-125,138,167,170,174,178,198,232,263-266,269-270,274-275,277,306
+packages/core/scripts/tb41/loop.ts
+  h_8a472ace01776f 6
+packages/core/src/control/capabilities/agents/agents.ts
+  h_8a472ace01776f 13,79,188-189,201-202,236-237,640-650,703-737
+packages/core/src/control/capabilities/app/app-tool.ts
+  h_8a472ace01776f 1,15
+packages/core/src/control/capabilities/app/app-tools.ts
+  h_8a472ace01776f 1,16-17,19-31,33,50-51,59,86,94,98,102,104,109,113,117,121,127,143-145,149-151,159
+packages/core/src/control/capabilities/app/memory-tool.ts
+  h_8a472ace01776f 1-2,7,19,81,136-138,179-194,210-211,236-242,266-281,324,327,329-330,336,340-342,370-374,420,433-446,452,457-464,487-504,512-523,529,537-540,559,592-593,596,642,648-658,672-674,723-729,733,770-774,809,811,834-836,848-855,876,878-890,910,915-919
+packages/core/src/control/capabilities/app/project-tool.ts
+  h_8a472ace01776f 6,29,79,313,317,482-483
+packages/core/src/control/capabilities/app/settings-tool.ts
+  h_8a472ace01776f 13,51,106,175-176,180,182,214-230,558-561,563-564,910-922,927-933,1015,1019-1032
+packages/core/src/control/capabilities/app/thread-tool.ts
+  h_8a472ace01776f 1-2,206,229
+packages/core/src/control/capabilities/app/worktree-tool.ts
+  h_8a472ace01776f 1
+packages/core/src/control/capabilities/history-tool.ts
+  h_8a472ace01776f 4,8,25-26,47-804,812,986,989-992,1009,1015-1020,1086,1089-1092,1097-1100,1102-1105
+packages/core/src/control/capabilities/skills/resolve-skill.ts
+  h_8a472ace01776f 1
+packages/core/src/control/capabilities/skills/skill-tools.ts
+  h_8a472ace01776f 11,87-88,105-107,109,139,155,538,542,562,576,580
+packages/core/src/control/capabilities/skills/skill-write-tool.ts
+  h_8a472ace01776f 1,287
+packages/core/src/control/capabilities/tools/action-tool.ts
+  h_8a472ace01776f 1
+packages/core/src/control/capabilities/tools/ask-user.ts
+  h_8a472ace01776f 9
+packages/core/src/control/capabilities/tools/command-jobs.ts
+  h_8a472ace01776f 1,62
+packages/core/src/control/capabilities/tools/define-tool.ts
+  h_8a472ace01776f 5,17,60-61
+packages/core/src/control/capabilities/tools/read-file.ts
+  h_8a472ace01776f 44
+packages/core/src/control/capabilities/tools/run-command.ts
+  h_8a472ace01776f 1,250-251,292-295
+packages/core/src/control/capabilities/tools/run-script.ts
+  h_8a472ace01776f 7,17,222-223,236-238,331-332,364,450,463,477-480,489-490,630-633,759-762,1113,1148,1251-1270,1272-1274,1276-1289,1292-1300,1324-1398,1406,1428-1430,1437,1442-1449,1464-1468,1503,1505-1506
+packages/core/src/control/capabilities/tools/search.ts
+  h_8a472ace01776f 100
+packages/core/src/control/capabilities/tools/tool-catalog.ts
+  h_8a472ace01776f 1,21,28-31,88-101,105-107,158,291,468-469
+packages/core/src/control/loop/empty-reply.ts
+  h_8a472ace01776f 18-68
+packages/core/src/control/loop/errors.ts
+  h_8a472ace01776f 110-111,263,299-304,312,314-319
+packages/core/src/control/loop/estimate.ts
+  h_8a472ace01776f 1
+packages/core/src/control/loop/history.ts
+  h_8a472ace01776f 1,103,110,112
+packages/core/src/control/loop/memory-scheduler.ts
+  h_8a472ace01776f 1,746-749,751-761,774,779,797-826
+packages/core/src/control/loop/middleware.ts
+  h_8a472ace01776f 1
+packages/core/src/control/loop/model-step.ts
+  h_8a472ace01776f 1,9,148-150,152-155,353,526
+packages/core/src/control/loop/repair-tool-call.ts
+  h_8a472ace01776f 1,122,228-241,254-258,261-262,264,275-276,278,298-301,303-305
+packages/core/src/control/loop/session-options.ts
+  h_8a472ace01776f 6
+packages/core/src/control/loop/session.ts
+  h_8a472ace01776f 9,15,74-78,97,174,252,349,512,657,742,1002-1026,1065,1130-1144,1186-1192,1267,1270-1271,1283-1294,1522-1525,1724,1731-1733,1735-1748
+packages/core/src/control/loop/tool-runner.ts
+  h_8a472ace01776f 4,16,54,78,92-93,260,275-277,292,297-337,359,369,465-494
+packages/core/src/control/loop/types.ts
+  h_8a472ace01776f 6
+packages/core/src/control/policy/approval-flow.ts
+  h_8a472ace01776f 8,303,357-371
+packages/core/src/control/policy/approval-policy.ts
+  h_8a472ace01776f 1,122,160,181,233-291,293-294,496,522-527,530,533
+packages/core/src/control/policy/permission-rules.ts
+  h_8a472ace01776f 5-6,14,46-53
+packages/core/src/control/request-context.ts
+  h_8a472ace01776f 7,50
+packages/core/src/execution/jobs.ts
+  h_8a472ace01776f 2-7,10,88,100-104,109-113,219-220
+packages/core/src/execution/sandbox.ts
+  h_8a472ace01776f 1,4,7-10,16
+packages/core/src/execution/tool-output.ts
+  h_8a472ace01776f 10-15,40,46-53,55-56,80,110-115,153-161,166-169,173-181,184
+packages/core/src/harness/memory-model.ts
+  h_8a472ace01776f 32-33,99-101
+packages/core/src/harness/script-mode.ts
+  h_8a472ace01776f 9
+packages/core/src/harness/session.ts
+  h_8a472ace01776f 1,31
+packages/core/src/harness/tools.ts
+  h_8a472ace01776f 36,49,66
+packages/core/src/index.ts
+  h_8a472ace01776f 19-29,83-84,88-90,92-117,245-252
+packages/core/src/intelligence/attachments.ts
+  h_8a472ace01776f 1
+packages/core/src/intelligence/context/catalog.ts
+  h_8a472ace01776f 1,12,38-49,149,153
+packages/core/src/intelligence/context/commit-attribution.ts
+  h_8a472ace01776f 1-224
+packages/core/src/intelligence/context/context-block.ts
+  h_8a472ace01776f 3,328
+packages/core/src/intelligence/context/context-breakdown.ts
+  h_8a472ace01776f 7
+packages/core/src/intelligence/context/job-notes.ts
+  h_8a472ace01776f 23
+packages/core/src/intelligence/context/notes.ts
+  h_8a472ace01776f 1,5,22-24,255-256,264-271
+packages/core/src/intelligence/context/system-prompt.ts
+  h_8a472ace01776f 50,61,69,72,89
+packages/core/src/intelligence/memory/classify.ts
+  h_8a472ace01776f 7
+packages/core/src/intelligence/memory/coding-ledger.ts
+  h_8a472ace01776f 1-490
+packages/core/src/intelligence/memory/dream-prompts.ts
+  h_8a472ace01776f 1
+packages/core/src/intelligence/memory/dream-verbs.ts
+  h_8a472ace01776f 11
+packages/core/src/intelligence/memory/dreaming.ts
+  h_8a472ace01776f 9
+packages/core/src/intelligence/memory/entry-line.ts
+  h_8a472ace01776f 1
+packages/core/src/intelligence/memory/index.ts
+  h_8a472ace01776f 27-33
+packages/core/src/intelligence/memory/long-term.ts
+  h_8a472ace01776f 6
+packages/core/src/intelligence/memory/marks.ts
+  h_8a472ace01776f 6,13
+packages/core/src/intelligence/memory/observer.ts
+  h_8a472ace01776f 17,389-396
+packages/core/src/intelligence/memory/prompts.ts
+  h_8a472ace01776f 3-6,11-50,232-233
+packages/core/src/intelligence/memory/recall.ts
+  h_8a472ace01776f 8
+packages/core/src/intelligence/memory/transcript.ts
+  h_8a472ace01776f 170,186
+packages/core/src/intelligence/memory/types.ts
+  h_8a472ace01776f 1,10
+packages/core/src/intelligence/memory/view.ts
+  h_8a472ace01776f 11,22,24,29,36,40-47,63,83-86,89,111-112,114-116
+packages/core/src/intelligence/models/adapters/adapter.ts
+  h_8a472ace01776f 3-4,6,19-20
+packages/core/src/intelligence/models/adapters/anthropic.ts
+  h_8a472ace01776f 3,5,8-20
+packages/core/src/intelligence/models/adapters/openai.ts
+  h_8a472ace01776f 3-6,30-47
+packages/core/src/intelligence/models/adapters/registry.ts
+  h_8a472ace01776f 1
+packages/core/src/intelligence/models/adapters/request-guard.ts
+  h_8a472ace01776f 21-45,47-49
+packages/core/src/intelligence/models/bot-draft.ts
+  h_8a472ace01776f 1
+packages/core/src/intelligence/models/btw.ts
+  h_8a472ace01776f 23
+packages/core/src/intelligence/models/catalog.ts
+  h_8a472ace01776f 4,10-11,69,388,580
+packages/core/src/intelligence/models/harness/harness.ts
+  h_8a472ace01776f 80,87
+packages/core/src/intelligence/models/harness/steer-turns.ts
+  h_8a472ace01776f 1
+packages/core/src/intelligence/models/headers.ts
+  h_8a472ace01776f 1-50
+packages/core/src/intelligence/models/model-config.ts
+  h_8a472ace01776f 1,55-112,123-124,135-136,154-158,160-169
+packages/core/src/intelligence/models/resolve-model.ts
+  h_8a472ace01776f 13,17,21,83-86,110-111,117,123-126,129-136,139-143,156
+packages/core/src/intelligence/models/review-prompts.ts
+  h_8a472ace01776f 43
+packages/core/src/intelligence/models/subscriptions/chatgpt-oauth.ts
+  h_8a472ace01776f 1-1344
+packages/core/src/intelligence/models/subscriptions/claude-cli.ts
+  h_8a472ace01776f 1-2634
+packages/core/src/intelligence/models/test-connection.ts
+  h_8a472ace01776f 20-25,29-33,39-53,69-71,79-80,128-133,136-141,148-156,170-184
+packages/core/src/intelligence/models/usage/meter.ts
+  h_8a472ace01776f 20,88-89,131,396,420,447
+packages/core/src/intelligence/models/usage/price.ts
+  h_8a472ace01776f 7
+packages/core/src/intelligence/skills/pass.ts
+  h_8a472ace01776f 5,24-26,47,123-124,141,145,187-188,240,277-278,288-297,299
+packages/core/src/intelligence/skills/prompts.ts
+  h_8a472ace01776f 6,9,13,17
+packages/core/src/shared/tool-names.ts
+  h_8a472ace01776f 3
+packages/core/src/shared/tool-result.ts
+  h_8a472ace01776f 1,28-29
+packages/core/src/skills/run-skills.ts
+  h_8a472ace01776f 4
+packages/core/src/skills/skills.ts
+  h_8a472ace01776f 10,25,27
+packages/core/test/agents/agents.test.ts
+  h_8a472ace01776f 8,63,86,107,140,596,1717-1748
+packages/core/test/app/app-tools.test.ts
+  h_8a472ace01776f 4,40,58,61
+packages/core/test/app/project-tool.test.ts
+  h_8a472ace01776f 54,58,74
+packages/core/test/app/settings-tool.test.ts
+  h_8a472ace01776f 13-14,34,42-43,171-174,183,191,379,385,390,394,674-760
+packages/core/test/coding-ledger.test.ts
+  h_8a472ace01776f 1-376
+packages/core/test/context/commit-attribution.test.ts
+  h_8a472ace01776f 1-484
+packages/core/test/context/git-status.test.ts
+  h_8a472ace01776f 9,73,120
+packages/core/test/context/system-prompt.test.ts
+  h_8a472ace01776f 9,168,192,772-840
+packages/core/test/context/workspace-watch.test.ts
+  h_8a472ace01776f 8,20,73,76
+packages/core/test/helpers.ts
+  h_8a472ace01776f 6,77
+packages/core/test/memory/dreaming-sources.test.ts
+  h_8a472ace01776f 10
+packages/core/test/memory/recall.test.ts
+  h_8a472ace01776f 13-14,626,668,711,979-1013,1015,1032,1041
+packages/core/test/memory/unified-search-history.test.ts
+  h_8a472ace01776f 4
+packages/core/test/models/claude-cli-errors.test.ts
+  h_8a472ace01776f 1-147
+packages/core/test/models/harness.test.ts
+  h_8a472ace01776f 4
+packages/core/test/models/headers.test.ts
+  h_8a472ace01776f 1-127
+packages/core/test/models/models.test.ts
+  h_8a472ace01776f 417
+packages/core/test/models/subscription-parity.test.ts
+  h_8a472ace01776f 1-349
+packages/core/test/models/test-connection.test.ts
+  h_8a472ace01776f 136-186
+packages/core/test/models/tool-images-wire.test.ts
+  h_8a472ace01776f 4
+packages/core/test/models/usage.test.ts
+  h_8a472ace01776f 5
+packages/core/test/policy/approval-policy.test.ts
+  h_8a472ace01776f 108,135-139,281-302
+packages/core/test/policy/permission-rules.test.ts
+  h_8a472ace01776f 4,57-64
+packages/core/test/policy/sandbox-escalation.test.ts
+  h_8a472ace01776f 4-5
+packages/core/test/session/attachments.test.ts
+  h_8a472ace01776f 8-9,68,246,286
+packages/core/test/session/degenerate-tool-call.test.ts
+  h_8a472ace01776f 5-6
+packages/core/test/session/durability.test.ts
+  h_8a472ace01776f 6,254
+packages/core/test/session/empty-reply.test.ts
+  h_8a472ace01776f 2,5-9,15,18-21,71-168
+packages/core/test/session/errors.test.ts
+  h_8a472ace01776f 4
+packages/core/test/session/images.test.ts
+  h_8a472ace01776f 4
+packages/core/test/session/long-term-memory.test.ts
+  h_8a472ace01776f 7,9,329-336,340-564
+packages/core/test/session/memory.test.ts
+  h_8a472ace01776f 10,3364-3716
+packages/core/test/session/middleware.test.ts
+  h_8a472ace01776f 4
+packages/core/test/session/model-retry.test.ts
+  h_8a472ace01776f 4
+packages/core/test/session/plan-step.test.ts
+  h_8a472ace01776f 1-60
+packages/core/test/session/read-loop-guard.test.ts
+  h_8a472ace01776f 8-9,185,319,439,506
+packages/core/test/session/reminders.test.ts
+  h_8a472ace01776f 9,65,88,116,151,187,229,290,322
+packages/core/test/session/repair-tool-call.test.ts
+  h_8a472ace01776f 8-9,174,220,263,272,385
+packages/core/test/session/safety.test.ts
+  h_8a472ace01776f 5,148,155,332,344
+packages/core/test/session/session.test.ts
+  h_8a472ace01776f 14-15,55,207,231,525,593,675-710,718,807,846,877-879,884,889-890
+packages/core/test/session/tool-concurrency.test.ts
+  h_8a472ace01776f 15-16,103,162,205,298,372-373,482,489,624,694,760
+packages/core/test/setup/providers.test.ts
+  h_8a472ace01776f 4
+packages/core/test/skills/skill-pass.test.ts
+  h_8a472ace01776f 9,12,135-143,145,159-161,189-194,197,213-218,220-242,290,298-299
+packages/core/test/skills/skill-tools.test.ts
+  h_8a472ace01776f 7,19
+packages/core/test/skills/skills.test.ts
+  h_8a472ace01776f 123,211,227,233
+packages/core/test/tools/ask-user.test.ts
+  h_8a472ace01776f 12
+packages/core/test/tools/coding-tools.test.ts
+  h_8a472ace01776f 7,28,119,135,214
+packages/core/test/tools/command-jobs.test.ts
+  h_8a472ace01776f 7-8,24
+packages/core/test/tools/read-file.test.ts
+  h_8a472ace01776f 7,15
+packages/core/test/tools/run-script.test.ts
+  h_8a472ace01776f 6-8,21,517-518,584-588,607-608,996-1007,1288,1705-2245
+packages/core/test/tools/tool-catalog.test.ts
+  h_8a472ace01776f 7,35
+packages/core/test/tools/tool-output.test.ts
+  h_8a472ace01776f 2-8,13-14,20,23,25,55,113-178,201,203-205,229-231,288,325,344,413-429
+packages/core/tsconfig.json
+  h_8a472ace01776f 2
+packages/host/evals/memory/cases/core-experience-cases.ts
+  h_8a472ace01776f 5-12
+packages/host/evals/memory/cases/core-experience-extreme-cases.ts
+  h_8a472ace01776f 11,13-18
+packages/host/evals/memory/cases/core-experience-hard-cases.ts
+  h_8a472ace01776f 9,11-13,15-16,18
+packages/host/evals/memory/fixtures/core-experience.ts
+  h_8a472ace01776f 1,453,613,696,884-885,1147
+packages/host/evals/memory/run-beam.ts
+  h_8a472ace01776f 18,34,37,40,46-47,57,59,66,132-136,153-154,159-171,179,245-248,250,252,508-515,558-559,575-577,681,701,845-851,855-857,917-926,947-948,963-973,994-995,1010-1022,1024,1173-1183,1198-1262,1325-1326,1335-1336,1349-1350,1362,1383-1384,1423
+packages/host/evals/memory/run-retrieval.ts
+  h_8a472ace01776f 6-7
+packages/host/evals/memory/run-sql-ab.ts
+  h_8a472ace01776f 7,16-17,19,26,28,31-33,39-43,53,284-287,289,291,376-378,630-708,761
+packages/host/evals/skills/README.md
+  h_8a472ace01776f 1-49
+packages/host/evals/skills/cases.ts
+  h_8a472ace01776f 1-499
+packages/host/evals/skills/desktop.mjs
+  h_8a472ace01776f 1-549
+packages/host/evals/skills/pack.mjs
+  h_8a472ace01776f 1-30
+packages/host/evals/skills/run.ts
+  h_8a472ace01776f 1-217
+packages/host/package.json
+  h_8a472ace01776f 2,19-20,25-29,42
+packages/host/raw-hooks.mjs
+  h_8a472ace01776f 35
+packages/host/raw-loader.mjs
+  h_8a472ace01776f 5
+packages/host/scripts/bench-storage.ts
+  h_8a472ace01776f 4-6
+packages/host/scripts/heavy/thread.ts
+  h_8a472ace01776f 6,537,545,585
+packages/host/scripts/memory-reflect-replay.ts
+  h_8a472ace01776f 28
+packages/host/scripts/memory-replay.ts
+  h_8a472ace01776f 30-32,45,48-50
+packages/host/scripts/optimize-storage.ts
+  h_8a472ace01776f 12,19-28
+packages/host/scripts/seed-heavy.ts
+  h_8a472ace01776f 7
+packages/host/skills/canvas/SKILL.md
+  h_8a472ace01776f 25
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 1-151
+packages/host/skills/prototype/SKILL.md
+  h_8a472ace01776f 33
+packages/host/src/app-context.ts
+  h_8a472ace01776f 6-7,13,25-27,33-34,57,84,86,92,160-161,211-212,218,235-236,241,250-252,255,265-289,360-369,445,475,549-551,555-558,625-632,713-714,743,819,856-859,870-873,875,910,916,941-942,968,1125,1136,1158-1164,1209,1267-1268,1282,1297,1299,1303,1308,1310,1345-1350,1353,1356-1358,1365,1380,1387
+packages/host/src/auto-gate.ts
+  h_8a472ace01776f 7
+packages/host/src/board/board-service.ts
+  h_8a472ace01776f 3,25-26,30,201,228,1416-1418
+packages/host/src/board/board-tool.ts
+  h_8a472ace01776f 1-3,140
+packages/host/src/boot.ts
+  h_8a472ace01776f 1-5,12-13,34,84-90,190-208,214,219-220,223,240
+packages/host/src/bots/bot-activity.ts
+  h_8a472ace01776f 1,6,98-107
+packages/host/src/bots/bot-gate.ts
+  h_8a472ace01776f 7,12,15,29
+packages/host/src/bots/bot-guidance.ts
+  h_8a472ace01776f 1-2,7-8,26,33,39,42-43,58-61,68-74,76-77,124,132,165,198-199,225-229,247-250,291-298
+packages/host/src/bots/bot-handoff.ts
+  h_8a472ace01776f 1,7,16-17,40,220,314,322,373,414,440
+packages/host/src/bots/bot-settings-tool.ts
+  h_8a472ace01776f 1,6-7,18,24,31,200,795,798-799,807
+packages/host/src/bots/bots.ts
+  h_8a472ace01776f 7,18-19,27,210-213,222-223,591-592,594-595,949-950,1085,1098
+packages/host/src/bots/move-automations.ts
+  h_8a472ace01776f 4-6
+packages/host/src/bots/routine-runs.ts
+  h_8a472ace01776f 1
+packages/host/src/bots/unattended.ts
+  h_8a472ace01776f 1-2,18-20
+packages/host/src/browser-scripts.ts
+  h_8a472ace01776f 27,155
+packages/host/src/browser.ts
+  h_8a472ace01776f 1,16-17,193-195,207,270-271,281-285,295-299,464-473,687,736,738-749,776,780
+packages/host/src/canvas/canvas-kit.ts
+  h_8a472ace01776f 16
+packages/host/src/canvas/canvas-theme.ts
+  h_8a472ace01776f 5,213
+packages/host/src/canvas/code-guide.ts
+  h_8a472ace01776f 4,11-12
+packages/host/src/canvas/comment-bridge.ts
+  h_8a472ace01776f 1-2
+packages/host/src/canvas/comment-tools.ts
+  h_8a472ace01776f 1,7
+packages/host/src/canvas/comments.ts
+  h_8a472ace01776f 17
+packages/host/src/canvas/kit.js
+  h_8a472ace01776f 982
+packages/host/src/canvas/page.ts
+  h_8a472ace01776f 12-14,23-24,48,262,518
+packages/host/src/canvas/preview-files.ts
+  h_8a472ace01776f 14-15,17,20,23-41,53-63,71,73,78,82-83
+packages/host/src/canvas/preview.ts
+  h_8a472ace01776f 25,48,57,59
+packages/host/src/canvas/save-page.ts
+  h_8a472ace01776f 3
+packages/host/src/canvas/view-tools.ts
+  h_8a472ace01776f 1,7,24
+packages/host/src/cloud/cloud-git.ts
+  h_8a472ace01776f 9-10
+packages/host/src/cloud/cloud-move.ts
+  h_8a472ace01776f 5,150
+packages/host/src/cloud/cloud.ts
+  h_8a472ace01776f 5,16,38,573
+packages/host/src/cloud/sandbox-browser.ts
+  h_8a472ace01776f 1
+packages/host/src/composition/bots.ts
+  h_8a472ace01776f 10-12,19,36-87,89,92,94-98,141,187-198,224-227,241-253,258-259,309-326
+packages/host/src/composition/memory.ts
+  h_8a472ace01776f 1,7-8,21,47-48,123-132,172-173,201-208,224-232
+packages/host/src/composition/mods.ts
+  h_8a472ace01776f 1-145
+packages/host/src/composition/tools.ts
+  h_8a472ace01776f 12-13,28-33,35,43,96-98,101,127-129,137-138,150,154-171,181-188,207-212,216,229-230,247,273-311,317,329-330,336-343,345,350-356,361-363,393-396,405,407,420-421,492-494,508-518,520,522-526,528-536
+packages/host/src/composition/usage.ts
+  h_8a472ace01776f 8-10,33,39,49
+packages/host/src/create-host.ts
+  h_8a472ace01776f 1,9,18,26,59-64,117,129,295
+packages/host/src/data/copy-storage.ts
+  h_8a472ace01776f 10-11
+packages/host/src/data/data-store.ts
+  h_8a472ace01776f 36-41,85-90,175-179,211,215-227,231-233,254-257,262-266,314,321-328,382-448,490-494,500
+packages/host/src/data/file-documents.ts
+  h_8a472ace01776f 2-3,6,8-9,26,34,71-72,78-81,85-88
+packages/host/src/data/host-bindings.ts
+  h_8a472ace01776f 1-3,23-29,38-85,95-111,116,118,120-124,127,130,157,159,175-179,181-182,186-187,192,194-223,225,227-244,346-350,354-358,361-391,406-441,450-451,457,473-489,491-522
+packages/host/src/data/pg/local-pg.ts
+  h_8a472ace01776f 37-49,265-267,399,414-415,421,427
+packages/host/src/data/pg/migrations.ts
+  h_8a472ace01776f 1-3,6-136,145,1243-1978,1998-2013,2015
+packages/host/src/data/pg/open-storage.ts
+  h_8a472ace01776f 16,72,84-91,147-154,251-258,352-359,426
+packages/host/src/data/pg/pg-helpers.ts
+  h_8a472ace01776f 55-105
+packages/host/src/data/pg/pg-memory-store.ts
+  h_8a472ace01776f 21,25,140,160,779,807
+packages/host/src/data/pg/pg-records.ts
+  h_8a472ace01776f 5,104,306,324
+packages/host/src/data/pg/pg-scratchpad-storage.ts
+  h_8a472ace01776f 11
+packages/host/src/data/pg/pg-thread-log.ts
+  h_8a472ace01776f 3,20,28,194-484,607-610,771,906-911,919,929-933,937-939,948,1134,1143-1152,1180,1197,1215-1217,1226,1312,1329,1880,1891,1895-1897,1906
+packages/host/src/data/pg/search-text.ts
+  h_8a472ace01776f 4-5,122-146
+packages/host/src/data/remote-storage.ts
+  h_8a472ace01776f 12-14,29,42-54,271-289,495-499,690-692,711-716,745-746,748-751,791,807,1027-1042
+packages/host/src/data/remote-sync-watcher.ts
+  h_8a472ace01776f 1
+packages/host/src/data/scratchpad-storage.ts
+  h_8a472ace01776f 17
+packages/host/src/data/snapshot.ts
+  h_8a472ace01776f 83
+packages/host/src/data/storage.ts
+  h_8a472ace01776f 68,70,72,74-75
+packages/host/src/data/sync.ts
+  h_8a472ace01776f 17-21,60,130-170,209-213,343-344,393-394,702-737,765-769,856-861,889-893
+packages/host/src/dispatcher.ts
+  h_8a472ace01776f 1,7
+packages/host/src/env.ts
+  h_8a472ace01776f 4-6,75-82,87,95-98,201,205,233
+packages/host/src/event-batcher.ts
+  h_8a472ace01776f 1-2
+packages/host/src/events.ts
+  h_8a472ace01776f 1
+packages/host/src/feedback/feedback-delivery.ts
+  h_8a472ace01776f 1-405
+packages/host/src/git/branch-pr.ts
+  h_8a472ace01776f 3,8,172,251
+packages/host/src/git/conflicts.ts
+  h_8a472ace01776f 4,8
+packages/host/src/git/git-host.ts
+  h_8a472ace01776f 120-172,179,192,236,257
+packages/host/src/git/git-queue.ts
+  h_8a472ace01776f 8
+packages/host/src/git/git.ts
+  h_8a472ace01776f 474-475,477,480-486
+packages/host/src/git/ref-cache.ts
+  h_8a472ace01776f 13-16,49,60,89,126-131
+packages/host/src/git/repo-identity.ts
+  h_8a472ace01776f 1
+packages/host/src/git/snapshot.ts
+  h_8a472ace01776f 58-61,158
+packages/host/src/git/thread-commit.ts
+  h_8a472ace01776f 15-17,276-277,505,563,691
+packages/host/src/git/thread-git/cloud.ts
+  h_8a472ace01776f 10-11
+packages/host/src/git/thread-git/local.ts
+  h_8a472ace01776f 5,9,22
+packages/host/src/git/thread-git/thread-git.ts
+  h_8a472ace01776f 4,17
+packages/host/src/handlers/agent-sessions-handlers.ts
+  h_8a472ace01776f 3,79
+packages/host/src/handlers/agent-sessions-import.ts
+  h_8a472ace01776f 6-8
+packages/host/src/handlers/agent-sessions-scan.ts
+  h_8a472ace01776f 14
+packages/host/src/handlers/bot-handlers.ts
+  h_8a472ace01776f 1-2,45-50,52-59,65-70
+packages/host/src/handlers/bundle-handlers.ts
+  h_8a472ace01776f 5,38,51,109,129-133,137,140,145-149
+packages/host/src/handlers/checks-gh.ts
+  h_8a472ace01776f 7,229,231,233,235-239
+packages/host/src/handlers/checks-handlers.ts
+  h_8a472ace01776f 4,9-11
+packages/host/src/handlers/cloud-handlers.ts
+  h_8a472ace01776f 8
+packages/host/src/handlers/commit-message-handlers.ts
+  h_8a472ace01776f 1,67,73-82
+packages/host/src/handlers/feedback-handlers.ts
+  h_8a472ace01776f 1-55
+packages/host/src/handlers/file-handlers.ts
+  h_8a472ace01776f 19-21,62,75,251-265,409,433-445,447
+packages/host/src/handlers/import-handlers.ts
+  h_8a472ace01776f 7
+packages/host/src/handlers/issue-handlers.ts
+  h_8a472ace01776f 16,18-31
+packages/host/src/handlers/keymap-handlers.ts
+  h_8a472ace01776f 15-16
+packages/host/src/handlers/mcp-handlers.ts
+  h_8a472ace01776f 16-21
+packages/host/src/handlers/memory-handlers.ts
+  h_8a472ace01776f 1-2,43-51,59,82,90-95,134,138-143,162-166
+packages/host/src/handlers/mod-handlers.ts
+  h_8a472ace01776f 1-169
+packages/host/src/handlers/ports-handlers.ts
+  h_8a472ace01776f 5,9
+packages/host/src/handlers/project-handlers.ts
+  h_8a472ace01776f 1-8,12,21,27,36-69,128-131,175,177-181,184-200,311-319,327
+packages/host/src/handlers/scratchpad-handlers.ts
+  h_8a472ace01776f 18,25-43,45-79
+packages/host/src/handlers/scripts-handlers.ts
+  h_8a472ace01776f 34-37,45-48,56-59,66-69,78-81,90-93,97-103,107-113
+packages/host/src/handlers/settings-handlers.ts
+  h_8a472ace01776f 4-9,11-13,18-19,23,29-32,45-47,57-58,63-69,72,98-137,163-174,188-202,205-235,303-435,440-565,604-618,663-668
+packages/host/src/handlers/skill-handlers.ts
+  h_8a472ace01776f 1,9-16,24,45,56-85,103-104,109-115
+packages/host/src/handlers/theme-handlers.ts
+  h_8a472ace01776f 13-14
+packages/host/src/handlers/thread-handlers.ts
+  h_8a472ace01776f 5,10-11,15-16,48-52,74-75,129-135,336,501,508,513-532,650-653,661-668,670,839-842,1074-1086
+packages/host/src/handlers/todo-handlers.ts
+  h_8a472ace01776f 37-44,49-53,58-62,67-71,76-82,87-91,96-102,107-111,116-120,124-128,130
+packages/host/src/handlers/usage-handlers.ts
+  h_8a472ace01776f 4
+packages/host/src/handlers/voice-handlers.ts
+  h_8a472ace01776f 4-6,13,18-24,42-46,57-61,64-69,76,83-87,89-91,95-96,99-101,132,137-143,145-149,156-277
+packages/host/src/host-socket.ts
+  h_8a472ace01776f 5,11,167,169
+packages/host/src/import-sources.ts
+  h_8a472ace01776f 7,12-13,19,24,52,129,183,200,542
+packages/host/src/index.ts
+  h_8a472ace01776f 8-15,23,66,69,174,190
+packages/host/src/issues/issue-link.ts
+  h_8a472ace01776f 4
+packages/host/src/issues/issue-service.ts
+  h_8a472ace01776f 1,9,36-37,46-59,87,93,98-110,113,127-130,133-134,176-179,181-186,196-197,200-202,205,207,213-219,221-228,230,251,253,255,263-265,267,269-275,278-283,290,301-313,315-326,357-359
+packages/host/src/link-previews/github.ts
+  h_8a472ace01776f 3,10,194
+packages/host/src/link-previews/linear.ts
+  h_8a472ace01776f 1-2
+packages/host/src/link-previews/link-preview-service.ts
+  h_8a472ace01776f 6
+packages/host/src/link-previews/resolvers.ts
+  h_8a472ace01776f 1,5
+packages/host/src/memory-watch/call-log.ts
+  h_8a472ace01776f 1
+packages/host/src/memory-watch/detectors.ts
+  h_8a472ace01776f 1,95
+packages/host/src/memory-watch/guards.ts
+  h_8a472ace01776f 1
+packages/host/src/memory-watch/index.ts
+  h_8a472ace01776f 8,17,974-985
+packages/host/src/memory-watch/moment-words.ts
+  h_8a472ace01776f 1-2
+packages/host/src/memory-watch/policy.ts
+  h_8a472ace01776f 1,11
+packages/host/src/memory-watch/replay.ts
+  h_8a472ace01776f 1
+packages/host/src/memory-watch/transcript.ts
+  h_8a472ace01776f 1
+packages/host/src/memory-watch/types.ts
+  h_8a472ace01776f 1,8,11,143-144,162-168
+packages/host/src/memory/dreaming.ts
+  h_8a472ace01776f 6,12-13,95-96,269-271,276-279
+packages/host/src/memory/long-term-memory.ts
+  h_8a472ace01776f 1,6
+packages/host/src/memory/memory-import.ts
+  h_8a472ace01776f 10
+packages/host/src/memory/memory-source.ts
+  h_8a472ace01776f 9
+packages/host/src/memory/memory-sql-tool.ts
+  h_8a472ace01776f 1-9,382,384,395-475,477
+packages/host/src/memory/memory-stats.ts
+  h_8a472ace01776f 2,7-9,115-188
+packages/host/src/memory/memory-transport.ts
+  h_8a472ace01776f 1,6-7
+packages/host/src/memory/repo-memory-migration.ts
+  h_8a472ace01776f 1
+packages/host/src/memory/skill-watch.ts
+  h_8a472ace01776f 1-2
+packages/host/src/memory/thread-search.ts
+  h_8a472ace01776f 1
+packages/host/src/model-price.ts
+  h_8a472ace01776f 6-7
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 1-1779
+packages/host/src/mods/mod-store.ts
+  h_8a472ace01776f 1-357
+packages/host/src/mods/mod-tool.ts
+  h_8a472ace01776f 1-193
+packages/host/src/mods/types.ts
+  h_8a472ace01776f 1-225
+packages/host/src/node/index.ts
+  h_8a472ace01776f 5
+packages/host/src/node/playwright-browser.ts
+  h_8a472ace01776f 6
+packages/host/src/node/shell.ts
+  h_8a472ace01776f 11-12,25-26
+packages/host/src/port-server.ts
+  h_8a472ace01776f 1
+packages/host/src/runtime.ts
+  h_8a472ace01776f 15-17,24,48-49,86,92-100,141,165,181-183,185,231,251-253,258-278,318-328,346,392-400,412
+packages/host/src/scratchpad/scratchpad-tool.ts
+  h_8a472ace01776f 1,15,186,189,202-203
+packages/host/src/scripts/script-runner.ts
+  h_8a472ace01776f 3,7,234,397,399-406
+packages/host/src/search-args.ts
+  h_8a472ace01776f 1
+packages/host/src/settings-apply.ts
+  h_8a472ace01776f 3-5,7-8,10,14-15,19,119,277-447
+packages/host/src/skills/skill-sources.ts
+  h_8a472ace01776f 5,18,28,509,523,782-816
+packages/host/src/sources.ts
+  h_8a472ace01776f 5-6,23,25-27,31-39,42,48-54,58-64,136-157,163,184-189,191,193,195-198,220-221,225-226,248,255
+packages/host/src/stores/durable-file.ts
+  h_8a472ace01776f 2-3,5-87
+packages/host/src/stores/memory-store.ts
+  h_8a472ace01776f 3,22
+packages/host/src/stores/portable-paths.ts
+  h_8a472ace01776f 1,4-7,11-16,27-71,75-78,81,90-109
+packages/host/src/stores/scratchpad-store.ts
+  h_8a472ace01776f 8
+packages/host/src/stores/settings-store.ts
+  h_8a472ace01776f 12-14,25,29,32-33,36,38,48,55,63-64,79-120,131-138,143-146,159,180-183,200-201,274-277,413,423-484,492,563,565,568,570,573,577,633-636,702-717,754,756,759,761,775-783,785-790,792-813,817-853,863,870-871,877-878,899-924,927-932,954-967,1030-1031,1128-1134,1168-1173,1211-1212,1227-1560,1564-1572,1577-1587,1593-1606,1628-1629,1633-1651,1673-1674,1695,1699-1721,1723-1731,1735-1743,1815-1820,1874-1876,2077-2084,2153-2163,2172,2209-2223,2228,2233-2240,2249-2253,2266,2280-2326,2330,2334,2342,2346,2381-2387
+packages/host/src/stores/skill-store.ts
+  h_8a472ace01776f 22-23,478-482,506-508,513,525-548
+packages/host/src/stores/workspace-store.ts
+  h_8a472ace01776f 5-7,16-17,647-672
+packages/host/src/stores/workspace/migrations.ts
+  h_8a472ace01776f 1,3,15-17,19,56-91,93-96,202,204,210-211
+packages/host/src/stores/workspace/project-repo.ts
+  h_8a472ace01776f 3-4,13,18,40-43,46-63,69-72
+packages/host/src/stores/workspace/thread-files.ts
+  h_8a472ace01776f 6-7,280-329
+packages/host/src/stores/workspace/thread-index.ts
+  h_8a472ace01776f 3,50-54,57-80,86-89,93-95,243,257,268,279-280
+packages/host/src/stores/workspace/thread-log.ts
+  h_8a472ace01776f 11,18-23,31-33,40-46,74-96,186-187,192,222,231-250,252-254,256,260-266,268-269,271-272,276-279,335-340
+packages/host/src/stores/workspace/types.ts
+  h_8a472ace01776f 1,6-8,13
+packages/host/src/stores/workspace/workspace-file.ts
+  h_8a472ace01776f 5-9,11-15,66-67,112,115-116,131-139,148
+packages/host/src/stores/workspace/workspace-records.ts
+  h_8a472ace01776f 2,15,89-90
+packages/host/src/terminals/host-terminals.ts
+  h_8a472ace01776f 3,9,25
+packages/host/src/thread-bundle/export.ts
+  h_8a472ace01776f 6-7,14-15
+packages/host/src/thread-bundle/import.ts
+  h_8a472ace01776f 4,11
+packages/host/src/thread-bundle/runtime.ts
+  h_8a472ace01776f 1-3
+packages/host/src/thread-bundle/scrub.ts
+  h_8a472ace01776f 5
+packages/host/src/thread-model.ts
+  h_8a472ace01776f 1-8,14-103,143
+packages/host/src/threads/agent-review.ts
+  h_8a472ace01776f 10-11,17-19,45
+packages/host/src/threads/archive-purge.ts
+  h_8a472ace01776f 1,4,173-174,177
+packages/host/src/threads/artifacts.ts
+  h_8a472ace01776f 1,5,9-10
+packages/host/src/threads/attachments.ts
+  h_8a472ace01776f 6-7,11-12
+packages/host/src/threads/follow-updates.ts
+  h_8a472ace01776f 1
+packages/host/src/threads/fork.ts
+  h_8a472ace01776f 1
+packages/host/src/threads/message-queue.ts
+  h_8a472ace01776f 3-4,8,13
+packages/host/src/threads/review.ts
+  h_8a472ace01776f 4,11-12
+packages/host/src/threads/thread-defaults.ts
+  h_8a472ace01776f 1,87-89,96-103,105-107,110,113-115
+packages/host/src/threads/thread-follows.ts
+  h_8a472ace01776f 9-11,401,443,822
+packages/host/src/threads/thread-recovery.ts
+  h_8a472ace01776f 1,6-7
+packages/host/src/threads/thread-registry.ts
+  h_8a472ace01776f 15-16,25,29,40,91-97,170-171,212-398,431-467,705-708,713-714,726,733,809,974,1121,1126-1159,1161-1168,1171-1195,1247
+packages/host/src/threads/thread-routines.ts
+  h_8a472ace01776f 3,7
+packages/host/src/threads/thread-starter.ts
+  h_8a472ace01776f 3,8-10,14-15,227,240-241,696
+packages/host/src/threads/thread-topics.ts
+  h_8a472ace01776f 5-7
+packages/host/src/threads/turn-runtime.ts
+  h_8a472ace01776f 5,40
+packages/host/src/threads/user-edits.ts
+  h_8a472ace01776f 1
+packages/host/src/todos/adapters.ts
+  h_8a472ace01776f 4,11
+packages/host/src/todos/capabilities.ts
+  h_8a472ace01776f 6,33
+packages/host/src/todos/todo-service.ts
+  h_8a472ace01776f 17,602,645,717,791,862,883-885,969
+packages/host/src/triggers/git-commit-watch.ts
+  h_8a472ace01776f 6,12-17,37-40,131,140,143-146,151-156,165,167-173,175,395-396,411,425,438-441,462-482,484,488-489,495,499-512,515-559
+packages/host/src/triggers/loop-source.ts
+  h_8a472ace01776f 1-5,49
+packages/host/src/triggers/trigger-hub.ts
+  h_8a472ace01776f 4,7
+packages/host/src/usage-ledger.ts
+  h_8a472ace01776f 1-2,7,41,70,79,91,104,170,594,615,642,676-679
+packages/host/src/usage.ts
+  h_8a472ace01776f 1
+packages/host/src/views/workspace.ts
+  h_8a472ace01776f 1,3,7,9,14-26,37-169,179-230,242,259-417,467-470,475-514,562-567
+packages/host/src/workspace-feed.ts
+  h_8a472ace01776f 3,11
+packages/host/src/workspace/workspace-fs.ts
+  h_8a472ace01776f 10,14-15,40-42,75,496-531,728-773
+packages/host/src/worktrees/place-machine.ts
+  h_8a472ace01776f 9,69,102,105
+packages/host/src/worktrees/thread-move.ts
+  h_8a472ace01776f 4-5,133,279
+packages/host/src/worktrees/thread-project.ts
+  h_8a472ace01776f 14,19-21,29
+packages/host/src/worktrees/worktree-service.ts
+  h_8a472ace01776f 14,507,749-761,764,950,1000,1079,1171,1197,1262,1269,1354,1816
+packages/host/src/worktrees/worktrees.ts
+  h_8a472ace01776f 7,128,131,136,139,143-144,147,151-165,168,172,176,536,699-702,906-918,922,932-935,1221,1225
+packages/host/test/agent-sessions-import.test.ts
+  h_8a472ace01776f 7
+packages/host/test/agent-sessions-scan.test.ts
+  h_8a472ace01776f 7,22,47,76,115,151,177,199,220,237,261,319,341,375,414,427
+packages/host/test/agents-working.test.ts
+  h_8a472ace01776f 7
+packages/host/test/ai-telemetry.test.ts
+  h_8a472ace01776f 4,8,14,17-19,24-26,38,42-43,51,55,71-73,76,81-85,87
+packages/host/test/archive-next.test.ts
+  h_8a472ace01776f 97
+packages/host/test/artifact-comments.test.ts
+  h_8a472ace01776f 14
+packages/host/test/auto-gate.test.ts
+  h_8a472ace01776f 8
+packages/host/test/board.test.ts
+  h_8a472ace01776f 9-10,14,649,698,1248,1468,1491,1504,1569,1595,1717,1726
+packages/host/test/bot-browser.test.ts
+  h_8a472ace01776f 5-7
+packages/host/test/bot-guidance.test.ts
+  h_8a472ace01776f 24,45-46,91
+packages/host/test/bot-handoff.test.ts
+  h_8a472ace01776f 4-5,142,190
+packages/host/test/bot-policy-sync.test.ts
+  h_8a472ace01776f 7-8,27,437-473
+packages/host/test/bot-settings-tool.test.ts
+  h_8a472ace01776f 4-5,69,460
+packages/host/test/bot-triggers.test.ts
+  h_8a472ace01776f 7-8,15,696-750
+packages/host/test/bots.test.ts
+  h_8a472ace01776f 14-15,585-647
+packages/host/test/branch-log.test.ts
+  h_8a472ace01776f 19
+packages/host/test/browser-tools.test.ts
+  h_8a472ace01776f 5,143,189,421-480
+packages/host/test/canvas-kit.test.ts
+  h_8a472ace01776f 4
+packages/host/test/checks-gh.test.ts
+  h_8a472ace01776f 10,346,381-387
+packages/host/test/checks-handlers.test.ts
+  h_8a472ace01776f 27
+packages/host/test/choose-model.test.ts
+  h_8a472ace01776f 7,17,181
+packages/host/test/claude-code-to-loop.test.ts
+  h_8a472ace01776f 130,164,227
+packages/host/test/cloud-git.test.ts
+  h_8a472ace01776f 8,35
+packages/host/test/cloud-live.test.ts
+  h_8a472ace01776f 38,94,103,112,115,130
+packages/host/test/cloud-parity.test.ts
+  h_8a472ace01776f 8-9,49,119,156,194
+packages/host/test/cloud-place.test.ts
+  h_8a472ace01776f 8,38
+packages/host/test/cloud-threads.test.ts
+  h_8a472ace01776f 8,34,128,153,213,250,317,345,386,418,471,565
+packages/host/test/code-guide.test.ts
+  h_8a472ace01776f 11-12,35,291-295,297-302,304-316,318-321,323-326,328-331,333-345
+packages/host/test/commit-attribution.test.ts
+  h_8a472ace01776f 1-194
+packages/host/test/create-host.test.ts
+  h_8a472ace01776f 16,48,70,88
+packages/host/test/display-tools.test.ts
+  h_8a472ace01776f 7-9,20,49,52,65,80,129
+packages/host/test/durability.test.ts
+  h_8a472ace01776f 13-15,20-21,242,273,413,451,659-691
+packages/host/test/e2e-overhaul-seeds.test.ts
+  h_8a472ace01776f 13-14,432
+packages/host/test/event-batcher.test.ts
+  h_8a472ace01776f 4
+packages/host/test/event-pagination.test.ts
+  h_8a472ace01776f 1-74
+packages/host/test/event-resume.test.ts
+  h_8a472ace01776f 7-8,55
+packages/host/test/explorer-handlers.test.ts
+  h_8a472ace01776f 19,251,266
+packages/host/test/feedback-delivery.test.ts
+  h_8a472ace01776f 1-244
+packages/host/test/file-diffs.test.ts
+  h_8a472ace01776f 18
+packages/host/test/file-handlers.test.ts
+  h_8a472ace01776f 14,20,78-79,176-213
+packages/host/test/follow-updates.test.ts
+  h_8a472ace01776f 4
+packages/host/test/fork.test.ts
+  h_8a472ace01776f 4
+packages/host/test/git-locks.test.ts
+  h_8a472ace01776f 30,130
+packages/host/test/git-queue.test.ts
+  h_8a472ace01776f 7
+packages/host/test/host-bindings.test.ts
+  h_8a472ace01776f 3-11,21,26,30-33,38,47,137,225-656
+packages/host/test/host-env.ts
+  h_8a472ace01776f 1
+packages/host/test/host-paths.test.ts
+  h_8a472ace01776f 7-9,37
+packages/host/test/host-terminals.test.ts
+  h_8a472ace01776f 7,100-101
+packages/host/test/host.test.ts
+  h_8a472ace01776f 31
+packages/host/test/import-sources.test.ts
+  h_8a472ace01776f 170
+packages/host/test/issue-link.test.ts
+  h_8a472ace01776f 4,124
+packages/host/test/issue-service.test.ts
+  h_8a472ace01776f 4,49-52,125-130,165,289-370
+packages/host/test/json-transport.test.ts
+  h_8a472ace01776f 7-8,15
+packages/host/test/learned-skills.test.ts
+  h_8a472ace01776f 4,19-20,103-104,476-516,556-557
+packages/host/test/link-preview.test.ts
+  h_8a472ace01776f 4,8
+packages/host/test/memory-calls.test.ts
+  h_8a472ace01776f 7
+packages/host/test/memory-learning.test.ts
+  h_8a472ace01776f 8-9,65,216,503
+packages/host/test/memory-sources.test.ts
+  h_8a472ace01776f 4
+packages/host/test/memory-store.test.ts
+  h_8a472ace01776f 7,16
+packages/host/test/memory-telemetry.test.ts
+  h_8a472ace01776f 1-260
+packages/host/test/memory-watch-parts.test.ts
+  h_8a472ace01776f 4-5
+packages/host/test/memory-watch.test.ts
+  h_8a472ace01776f 12-13,67,879
+packages/host/test/message-queue.test.ts
+  h_8a472ace01776f 4-5
+packages/host/test/model-price.test.ts
+  h_8a472ace01776f 15,73
+packages/host/test/mods.test.ts
+  h_8a472ace01776f 1-1138
+packages/host/test/moment-words.test.ts
+  h_8a472ace01776f 7
+packages/host/test/no-fs.test.ts
+  h_8a472ace01776f 37-38,85-86
+packages/host/test/pg-database.test.ts
+  h_8a472ace01776f 17-18,109,146,224,254,292-293,348,377,449,489-490,519-520,553-554,564
+packages/host/test/pg/org-memory-v2.test.ts
+  h_8a472ace01776f 7-9,18,207,676-1088
+packages/host/test/pg/pg-memory-and-fts.test.ts
+  h_8a472ace01776f 2,8,10,24,148,214,278-490
+packages/host/test/plan-model-id.test.ts
+  h_8a472ace01776f 1-15
+packages/host/test/playwright-browser.test.ts
+  h_8a472ace01776f 8-9
+packages/host/test/port-server.test.ts
+  h_8a472ace01776f 8-11
+packages/host/test/ports-handlers.test.ts
+  h_8a472ace01776f 9,102,104
+packages/host/test/preview-stage.test.ts
+  h_8a472ace01776f 10
+packages/host/test/ref-cache.test.ts
+  h_8a472ace01776f 15
+packages/host/test/remote-storage-perf.test.ts
+  h_8a472ace01776f 9,108-131
+packages/host/test/remote-storage.test.ts
+  h_8a472ace01776f 5-6
+packages/host/test/repo-identity.test.ts
+  h_8a472ace01776f 46-47
+packages/host/test/repo-memory-migration.test.ts
+  h_8a472ace01776f 13,25
+packages/host/test/review.test.ts
+  h_8a472ace01776f 7
+packages/host/test/runtime-memory-model.test.ts
+  h_8a472ace01776f 9
+packages/host/test/save-page.test.ts
+  h_8a472ace01776f 13,20
+packages/host/test/scratchpad-storage.test.ts
+  h_8a472ace01776f 19
+packages/host/test/scratchpad-tool.test.ts
+  h_8a472ace01776f 7,16-17
+packages/host/test/scripts-handlers.test.ts
+  h_8a472ace01776f 7
+packages/host/test/settings-handlers.test.ts
+  h_8a472ace01776f 7,12,14-16,25-27,70,78,82,89,157,177,198-217,288-290,303-370
+packages/host/test/settings-store.test.ts
+  h_8a472ace01776f 12,16,21-26,28-43,832,862,950,967,1069,1344,1416-2846
+packages/host/test/shared-data.test.ts
+  h_8a472ace01776f 7,12
+packages/host/test/shared-postgres.ts
+  h_8a472ace01776f 27
+packages/host/test/skill-handlers.test.ts
+  h_8a472ace01776f 1-204
+packages/host/test/skill-sources.test.ts
+  h_8a472ace01776f 3-10,15,152-189,327-337
+packages/host/test/sources.test.ts
+  h_8a472ace01776f 16,130-152
+packages/host/test/staging-handlers.test.ts
+  h_8a472ace01776f 26,316
+packages/host/test/stale-project-rpc.test.ts
+  h_8a472ace01776f 11
+packages/host/test/storage-contract.test.ts
+  h_8a472ace01776f 56
+packages/host/test/storage.test.ts
+  h_8a472ace01776f 13-14,68,199
+packages/host/test/sub-thread-draft.test.ts
+  h_8a472ace01776f 11
+packages/host/test/subscription-usability.test.ts
+  h_8a472ace01776f 1-352
+packages/host/test/telemetry-events.test.ts
+  h_8a472ace01776f 2-4,10-29,33,40,42-43,45-61,63-67,69-102,105-125,128-133,135-137,140-170,173-175,177-218,220-271,273-278,281-282,284-286,288-296,298-328,331-349,352-366,368-399,401-402,404-405,407-410,413-417,420-424,427-435,438-444,446-458
+packages/host/test/thread-bundle.test.ts
+  h_8a472ace01776f 13,26,100
+packages/host/test/thread-commit.test.ts
+  h_8a472ace01776f 16,39,325
+packages/host/test/thread-eviction.test.ts
+  h_8a472ace01776f 7,11
+packages/host/test/thread-follows.test.ts
+  h_8a472ace01776f 14-16,102,105,779-797,832-842
+packages/host/test/thread-model.test.ts
+  h_8a472ace01776f 1-218
+packages/host/test/thread-own-settings.test.ts
+  h_8a472ace01776f 7,23,250-302
+packages/host/test/thread-project.test.ts
+  h_8a472ace01776f 7
+packages/host/test/thread-routines.test.ts
+  h_8a472ace01776f 7,198
+packages/host/test/thread-snapshots.test.ts
+  h_8a472ace01776f 21-22,80-81,149-150
+packages/host/test/thread-starter.test.ts
+  h_8a472ace01776f 8-9,13-14
+packages/host/test/thread-tail-loading.test.ts
+  h_8a472ace01776f 1-700
+packages/host/test/thread-topics.test.ts
+  h_8a472ace01776f 4
+packages/host/test/turn-runtime.test.ts
+  h_8a472ace01776f 4
+packages/host/test/turns.test.ts
+  h_8a472ace01776f 20,62,114
+packages/host/test/unattended.test.ts
+  h_8a472ace01776f 7-8,19-20,74
+packages/host/test/usage-ledger.test.ts
+  h_8a472ace01776f 7-8,17,126-155
+packages/host/test/usage.test.ts
+  h_8a472ace01776f 4
+packages/host/test/view-state.test.ts
+  h_8a472ace01776f 12
+packages/host/test/voice-handlers.test.ts
+  h_8a472ace01776f 12-15,20-21,86-226
+packages/host/test/workspace-cache-key.test.ts
+  h_8a472ace01776f 8-9,69,77
+packages/host/test/workspace-feed.test.ts
+  h_8a472ace01776f 7-9,112
+packages/host/test/workspace-store.test.ts
+  h_8a472ace01776f 16,297,306-379
+packages/host/test/worktree-copy-setting.test.ts
+  h_8a472ace01776f 9
+packages/host/test/worktree-service.test.ts
+  h_8a472ace01776f 31,797,831
+packages/host/test/worktrees.test.ts
+  h_8a472ace01776f 40,440-475
+packages/host/tsconfig.json
+  h_8a472ace01776f 2
+packages/mcp/package.json
+  h_8a472ace01776f 2,17-18,25-26
+packages/mcp/src/catalog.ts
+  h_8a472ace01776f 7,55-62,68,71,83-89,91-99,122
+packages/mcp/src/clients.ts
+  h_8a472ace01776f 1-2,139
+packages/mcp/src/config-store.ts
+  h_8a472ace01776f 1,10-14,24,35,92,99,120-122
+packages/mcp/src/config.ts
+  h_8a472ace01776f 4,9,14,19-21,25-34,36-39,42-46,48-53,58-74,76-78,80,85-87,201,206-209,220,222
+packages/mcp/src/manager.ts
+  h_8a472ace01776f 23,28,412,567-568
+packages/mcp/src/mcp-app-tool.ts
+  h_8a472ace01776f 8,25,132,136,692-694,707
+packages/mcp/src/oauth-page.ts
+  h_8a472ace01776f 2-3,11,17,51,58,64-65,69,94,104
+packages/mcp/src/oauth.ts
+  h_8a472ace01776f 13,15,18-19,165-175,182-184,189
+packages/mcp/src/run-config.ts
+  h_8a472ace01776f 4,19
+packages/mcp/src/run.ts
+  h_8a472ace01776f 19-20,315
+packages/mcp/src/service.ts
+  h_8a472ace01776f 3-6,11,19-26,30,105,221-253,350-364,366-389,392-398,490,654,658,663-664,709,878,895,912,915-916,920,922,959,980-993,1007-1011,1013-1015,1040-1044,1058,1093-1107,1111-1113,1133-1135,1141-1145
+packages/mcp/src/skills.ts
+  h_8a472ace01776f 10,412,415,434-440
+packages/mcp/test/catalog.test.ts
+  h_8a472ace01776f 8-9,19,22-88,102-107
+packages/mcp/test/clients.test.ts
+  h_8a472ace01776f 36,154,483-517
+packages/mcp/test/config-store.test.ts
+  h_8a472ace01776f 27-161
+packages/mcp/test/mcp-app-tool.test.ts
+  h_8a472ace01776f 10,18-19,53-54,71,100,181,192,195-196,199,209,221,242,257,337,365-432,441,444,474,490,519,690
+packages/mcp/test/mcp.test.ts
+  h_8a472ace01776f 18-20,56,194,197,203,216,222,274,614,622,1110,1155,1169,1490-1491,1493,1505-1513,1534-1581,1756,1826
+packages/mcp/test/oauth-page.test.ts
+  h_8a472ace01776f 9
+packages/mcp/test/oauth-refresh.test.ts
+  h_8a472ace01776f 51,310
+packages/mcp/test/oauth-server.ts
+  h_8a472ace01776f 23,109,210,255
+packages/mcp/test/run.test.ts
+  h_8a472ace01776f 10-11
+packages/mcp/test/skills.test.ts
+  h_8a472ace01776f 13,20-21,47
+packages/mcp/tsconfig.json
+  h_8a472ace01776f 2
+packages/protocol/package.json
+  h_8a472ace01776f 2,21
+packages/protocol/src/app.ts
+  h_8a472ace01776f 121,299,301-302,304-308
+packages/protocol/src/constants/index.ts
+  h_8a472ace01776f 3,9-10,12,17-18
+packages/protocol/src/constants/mcp-oauth.ts
+  h_8a472ace01776f 2-12,18-32,34-35
+packages/protocol/src/constants/paths.ts
+  h_8a472ace01776f 2,5-26
+packages/protocol/src/constants/schemes.ts
+  h_8a472ace01776f 11-17,20
+packages/protocol/src/host-api/board.ts
+  h_8a472ace01776f 109,119,133,141,147,172,174,182,184,192,194
+packages/protocol/src/host-api/bot-share.ts
+  h_8a472ace01776f 7-8,90,115-116
+packages/protocol/src/host-api/capabilities.ts
+  h_8a472ace01776f 96-98,101,131
+packages/protocol/src/host-api/claude-cli-problems.ts
+  h_8a472ace01776f 1-32
+packages/protocol/src/host-api/errors.ts
+  h_8a472ace01776f 1-72
+packages/protocol/src/host-api/feedback.ts
+  h_8a472ace01776f 1,3-5,7-8,10-19,21,23-29
+packages/protocol/src/host-api/http-transport.ts
+  h_8a472ace01776f 2,59,123,133
+packages/protocol/src/host-api/imports.ts
+  h_8a472ace01776f 3,27,32
+packages/protocol/src/host-api/inputs.ts
+  h_8a472ace01776f 17,79-82,91,216-217,335,348
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 15-17,54-56,211,316,319-337,383-385,388
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 28,85,124-140,176,190,217,261,266-272,301-357,370-379,406,485-521,816,821,976,1113-1125,1321-1324,1519-1522,1527-1564,1611-1616,1687-1688,1762-1763,1799-1800,1810-1811,1827-1830,1837,1840
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 1-279
+packages/protocol/src/host-api/port-rpc.ts
+  h_8a472ace01776f 1-2,11-18,89-90,135,140
+packages/protocol/src/host-api/triggers.ts
+  h_8a472ace01776f 6,480
+packages/protocol/src/host-api/types.ts
+  h_8a472ace01776f 8,31-37,44,214,445-448,585,838-840,904-905,913,915-916,969-970,1032-1039,1053-1061,1072,1131-1153,1177-1178
+packages/protocol/src/host-api/views.ts
+  h_8a472ace01776f 477-484
+packages/protocol/src/host-api/wire.ts
+  h_8a472ace01776f 22
+packages/protocol/src/host-api/workspace-delta.ts
+  h_8a472ace01776f 167-172
+packages/protocol/src/index.ts
+  h_8a472ace01776f 67,124-125,238-239,335,387-393,403,509,525,648-649,711
+packages/protocol/src/mcp.ts
+  h_8a472ace01776f 25-45,179,201,217-218,328-331,338,353,357,367-373,387-388,400-401,443
+packages/protocol/src/permissions.ts
+  h_8a472ace01776f 11,77
+packages/protocol/src/sandbox.ts
+  h_8a472ace01776f 3
+packages/protocol/src/settings.ts
+  h_8a472ace01776f 5-7,45,50,129-139,152-157,190,216,221-226,260,265,290-301,324-325
+packages/protocol/src/skills.ts
+  h_8a472ace01776f 11,20,54
+packages/protocol/test/bot-share.test.ts
+  h_8a472ace01776f 6,360-374,376,379,382
+packages/protocol/test/commands.test.ts
+  h_8a472ace01776f 9
+packages/protocol/test/host-errors.test.ts
+  h_8a472ace01776f 1-66
+packages/protocol/test/schema.test.ts
+  h_8a472ace01776f 195,263
+packages/protocol/tsconfig.json
+  h_8a472ace01776f 2
+packages/sandbox/package.json
+  h_8a472ace01776f 2,14,17
+packages/sandbox/src/bubblewrap.ts
+  h_8a472ace01776f 1-316
+packages/sandbox/src/cloud/cloud-sandbox.ts
+  h_8a472ace01776f 92,255,804-805
+packages/sandbox/src/cloud/daytona.ts
+  h_8a472ace01776f 629
+packages/sandbox/src/cloud/remote-provider.ts
+  h_8a472ace01776f 3
+packages/sandbox/src/env.ts
+  h_8a472ace01776f 1
+packages/sandbox/src/factory.ts
+  h_8a472ace01776f 14-15,19,23,27,32-38
+packages/sandbox/src/local-sandbox.ts
+  h_8a472ace01776f 7,37-38,45-48,62,73-103,312-343,379-380,391-396,404-409
+packages/sandbox/src/types.ts
+  h_8a472ace01776f 1,13,15,22,25-28
+packages/sandbox/test/bubblewrap.test.ts
+  h_8a472ace01776f 1-451
+packages/sandbox/test/cloud-chaos.test.ts
+  h_8a472ace01776f 16,35,64,79,102,123,143,166,186,195
+packages/sandbox/test/cloud-sandbox.test.ts
+  h_8a472ace01776f 21,38,46,64,97,110,116,153,218,321,355,383,807
+packages/sandbox/test/factory.test.ts
+  h_8a472ace01776f 11,27,38-60
+packages/sandbox/test/local-run.test.ts
+  h_8a472ace01776f 9
+packages/sandbox/test/mounts.test.ts
+  h_8a472ace01776f 20,31-32,65-66,78-79,95,99,107,136-137,165
+packages/sandbox/test/seatbelt.test.ts
+  h_8a472ace01776f 26,32,36,39,63,72,78
+packages/sandbox/tsconfig.json
+  h_8a472ace01776f 2
+packages/telemetry/package.json
+  h_8a472ace01776f 2,21
+packages/telemetry/src/client.ts
+  h_8a472ace01776f 7,26-27,32-36,62,86,93-95,98,105,125,140,175-177,212,247-259
+packages/telemetry/src/config.ts
+  h_8a472ace01776f 4,26-27,30,45-52,76-77,79-84,105
+packages/telemetry/src/events.ts
+  h_8a472ace01776f 28-33,66-73,76-84,93-94,143,145-146,230-262,272-380
+packages/telemetry/src/index.ts
+  h_8a472ace01776f 11,24
+packages/telemetry/src/posthog-browser.ts
+  h_8a472ace01776f 1,64,68-69,73,83,85,92-104,106-116,122-128,177-186,189-198,201,203-206,210-218,229-233
+packages/telemetry/src/posthog-node.ts
+  h_8a472ace01776f 3,33,51-52,54,67-68,72-74
+packages/telemetry/src/scrub.ts
+  h_8a472ace01776f 36-50,53-61,68-71,73-76,85-95,109-112,165,185
+packages/telemetry/src/types.ts
+  h_8a472ace01776f 29,52,115,118
+packages/telemetry/test/client.test.ts
+  h_8a472ace01776f 7,9,16,33,45-46,214,230-262,277-279,302,372,417-418,450-706
+packages/telemetry/test/scrub.test.ts
+  h_8a472ace01776f 39-158,236-273
+packages/telemetry/tsconfig.json
+  h_8a472ace01776f 2
+pnpm-lock.yaml
+  h_8a472ace01776f 171,208,211,227,244,261,264,267,270,273,282-305,317,350,353,356,377,383,386,402,405,408,411,415,431,438,454,457,466,469,472,475,478,512,530,533,549,552,568,574,578,589,591,2380-2555,2771-2773,3825-3828,4511-4513,4941-4943,5239-5277,5430-5432,5927-5929,6058,6065,6113,6118,6122,6126,6153,6155,6157,6159-6161,6168,6170,6175,6177,6182,6184-6185,6187,6197,6199-6200,6202,6206,6208,6228,6230,6233,6235,6238,6240,6243,6245-6246,6251,6253,6256,6258,6261,6263,6265,6267-6268,6272,6274,6277-6279,6291,6299,6382,6384,6390,6396,6398,6403,6409,6411,6417,6420,6428,6431,6435,6439,6443,6451,6454,6663,6665,6670,6673,6894,6896,6922,6932-6933,7331,7333,7335-7336,7367,7369,7371,7449-7642,7890-7891,7905,7907-7909,8045,8049-8054,8061-8062,8065-8066,8070-8071,8133,8137,8183,8185,8190,8193,8196,8198-8199,8592,8595-8596,8665,8667-8668,8715,8717-8719,8724,8726-8728,8731,8740,8744-8745,8756,8758,8769,8771-8772,8781,8784,8789,8793,8796,8948,8950,8952,8962,9052,9054-9055,9060,9063,9068,9073,9084-9086,9097-9098,9158,9160,9266,9269,9274,9276,9358,9362-9363,9418,9427-9429,9476,9479,9488,9491,9767-9768,9844,9851,9869,9873,9879,9882,9887,9892,9897,9901,9906,9908,9910-9913,9918,9924,9929,9937,9946,9952,10199,10202,10417-10418,10686,10689-10690,10735-10808,10856,10862,10866,10888,10890,10919,10922,10924,10930,10933,11030-11031,11039,11041,11082,11084,11103,11108,11114,11116,11118-11119,11121-11122,11325,11327,11554-11555
+scripts/bench-one-shot.mjs
+  h_8a472ace01776f 1,18,22,24,101,207-208,238,255,362
+scripts/bench-scale.mjs
+  h_8a472ace01776f 1-729
+scripts/claude-code-to-loop.mjs
+  h_8a472ace01776f 4,7,712,725,730,894,899
+scripts/prepare-release.mjs
+  h_8a472ace01776f 6-7,12-16
+scripts/release-cli.test.mjs
+  h_8a472ace01776f 1-136
+scripts/release-cloud.mjs
+  h_8a472ace01776f 1,40-53,57-61,68,81,85-92,95-123,129-137,343,354-359,485
+scripts/release-linux.mjs
+  h_8a472ace01776f 1-180
+scripts/release-mac.mjs
+  h_8a472ace01776f 1,3-10,15,19-30,34-40,118,138-145,150,153-157,168-169,172-174,179,218,231,259-261,263-266,269-278,289-293
+scripts/release-preflight.mjs
+  h_8a472ace01776f 2-3,14,16-19,24
+scripts/release-preflight.test.mjs
+  h_8a472ace01776f 32,34,50
+scripts/release-version.mjs
+  h_8a472ace01776f 3-4,64-76
+scripts/release-version.test.mjs
+  h_8a472ace01776f 56-57,76,90,101-122,136-141,144-148
+scripts/release.mjs
+  h_8a472ace01776f 1-3,6-11,13-15,18,20,27,37-38,43-56,60-64,69-70,85-86,88-91,93-94,97-111,113-116,118,121-124,126-127,129-138,140-141,143-145,147-151
+scripts/smoke-appimage.mjs
+  h_8a472ace01776f 1-204
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3a66d3c93427da1c6a0c90a317b87fe6b2b056ee",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

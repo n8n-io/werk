@@ -1,0 +1,20 @@
+packages/host/src/desktop.ts
+  h_b48525a15b2d62 49
+packages/host/src/import-sources.ts
+  h_b48525a15b2d62 16
+packages/host/src/jsonc.ts
+  h_b48525a15b2d62 1-31
+packages/host/test/import-sources.test.ts
+  h_b48525a15b2d62 16,18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "69cc32e82436a1405fca48ee8779232c57d38045",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

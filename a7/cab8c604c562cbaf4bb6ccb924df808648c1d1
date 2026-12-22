@@ -1,0 +1,32 @@
+apps/cli/test/args.test.ts
+  s_e86d2f77e77d48::t_8b97bd9776fca9 3,193-198,202-203
+  s_e86d2f77e77d48::t_56f86a85154fc9 189-192,199-201,204-213
+apps/cli/src/main.ts
+  s_e86d2f77e77d48::t_9cf2b9dbd27555 70
+  s_e86d2f77e77d48::t_61b0313896d41a 67-69,71,102-103
+  s_e86d2f77e77d48::t_1b1ddc4bdff2f2 104-107
+apps/cli/src/index.ts
+  s_e86d2f77e77d48::t_61b0313896d41a 3-6
+apps/cli/scripts/package.mjs
+  s_e86d2f77e77d48::t_24890d6ae05dd5 19,28-32
+apps/cli/scripts/build.mjs
+  s_e86d2f77e77d48::t_24890d6ae05dd5 7,18-22,68,119-148
+apps/cli/src/args.ts
+  s_e86d2f77e77d48::t_61b0313896d41a 46,137,153,290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a7cab8c604c562cbaf4bb6ccb924df808648c1d1",
+  "prompts": {},
+  "sessions": {
+    "s_e86d2f77e77d48": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "12bb49d3-126a-4f9f-8a39-b2f24c28c783",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alex Grozav <alex@grozav.com>"
+    }
+  }
+}

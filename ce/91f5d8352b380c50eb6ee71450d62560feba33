@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/changes/review-verdict.ts
+  h_8a472ace01776f 1-236
+apps/desktop/test/review-verdict.test.ts
+  h_8a472ace01776f 1-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ce91f5d8352b380c50eb6ee71450d62560feba33",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

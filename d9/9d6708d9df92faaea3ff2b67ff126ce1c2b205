@@ -1,0 +1,18 @@
+apps/desktop/src/main/appimage-update.ts
+  h_23d60aac2fe72e 1-71
+apps/desktop/src/main/updater.ts
+  h_23d60aac2fe72e 4,6,60,131-135,149-150,182-183,244-266,271,292-293
+apps/desktop/test/updater.test.ts
+  h_23d60aac2fe72e 2,4-15,51-52,62-63,270-373
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d99d6708d9df92faaea3ff2b67ff126ce1c2b205",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

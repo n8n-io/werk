@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/mcp/secret-fields.tsx
+  h_23d60aac2fe72e 26,30,32,40,47-51,57,71-73
+packages/mcp/src/catalog.ts
+  h_23d60aac2fe72e 95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3072180f4fa808af97ab8d7ff4c85ea96fc9bb02",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

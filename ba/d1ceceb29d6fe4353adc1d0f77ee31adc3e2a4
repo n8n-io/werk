@@ -1,0 +1,16 @@
+apps/cli/scripts/build.mjs
+  h_b48525a15b2d62 74-87
+apps/cli/src/host/connect.ts
+  h_b48525a15b2d62 79-84,241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bad1ceceb29d6fe4353adc1d0f77ee31adc3e2a4",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

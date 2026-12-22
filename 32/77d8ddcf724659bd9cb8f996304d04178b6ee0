@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/changes/code-theme.ts
+  h_8a472ace01776f 15-16,18-23,28,81-88,105,116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3277d8ddcf724659bd9cb8f996304d04178b6ee0",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+packages/mcp/src/mcp-app-tool.ts
+  h_23d60aac2fe72e 693
+packages/mcp/test/mcp-app-tool.test.ts
+  h_23d60aac2fe72e 386
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "209b42270eacfea51eaf8ca9b4007c4d2b51d1e5",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

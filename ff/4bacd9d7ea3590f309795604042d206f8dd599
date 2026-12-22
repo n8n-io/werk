@@ -1,0 +1,22 @@
+packages/core/src/control/capabilities/tools/read-file.ts
+  h_b48525a15b2d62 16-17,44-45,57,117,127,134
+packages/core/src/control/loop/tool-runner.ts
+  h_b48525a15b2d62 15-20,37-43,267-268,270-271,273
+packages/core/src/control/review-profile.ts
+  h_b48525a15b2d62 5
+packages/core/src/execution/tool-output.ts
+  h_b48525a15b2d62 53-54,70,107,110-111,122
+packages/core/test/tools/tool-output.test.ts
+  h_b48525a15b2d62 13,20,104-164,231,248,253
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ff4bacd9d7ea3590f309795604042d206f8dd599",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

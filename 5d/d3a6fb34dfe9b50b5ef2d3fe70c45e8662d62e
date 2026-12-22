@@ -1,0 +1,18 @@
+packages/mcp/src/config-store.ts
+  h_23d60aac2fe72e 10-14,24,35,92,99,120-122
+packages/mcp/src/service.ts
+  h_23d60aac2fe72e 17-22,312-314,316-336,339-340
+packages/mcp/test/config-store.test.ts
+  h_23d60aac2fe72e 27-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5dd3a6fb34dfe9b50b5ef2d3fe70c45e8662d62e",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

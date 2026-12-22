@@ -1,0 +1,26 @@
+packages/core/src/control/capabilities/agents/agents.ts
+  h_b48525a15b2d62 201-202,719
+packages/core/src/control/loop/session.ts
+  h_b48525a15b2d62 399
+packages/core/src/control/loop/types.ts
+  h_b48525a15b2d62 62
+packages/core/test/agents/agents.test.ts
+  h_b48525a15b2d62 43,65-72,77,272-278,281-286,293,299-304,314-319
+packages/host/src/composition/tools.ts
+  h_b48525a15b2d62 131-133,149,157,215
+packages/host/src/runtime.ts
+  h_b48525a15b2d62 243-252,262-267,290-299,336
+packages/host/test/choose-model.test.ts
+  h_b48525a15b2d62 41,76-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f2d74f9294cd8e1ed648e242a02e1ce201d2c600",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

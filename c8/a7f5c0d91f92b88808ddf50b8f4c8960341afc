@@ -1,0 +1,22 @@
+apps/desktop/src/renderer/src/features/sidebar/sidebar-parts.tsx
+  h_8a472ace01776f 59-61,75-76,215-218,231,236,254,257
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 224-226,494-495,504
+apps/desktop/src/renderer/src/styles/base.css
+  h_8a472ace01776f 159-160,175
+apps/desktop/src/renderer/src/styles/theme.css
+  h_8a472ace01776f 265-266
+apps/desktop/test/sidebar-focus-ring.test.ts
+  h_8a472ace01776f 1-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c8a7f5c0d91f92b88808ddf50b8f4c8960341afc",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
