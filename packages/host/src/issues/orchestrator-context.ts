@@ -68,7 +68,7 @@ export async function projectOrchestratorContext(
   return [
     usesProjectThreads(project)
       ? 'Children share this workspace folder. Omit branch from start and plan items. Give children non-overlapping work.'
-      : 'Git workspace. Omit branch for a child that changes no code (research, investigation, planning): it runs in the main checkout without a worktree. Give each child that changes code its own new branch.',
+      : 'Git workspace. Start each child in its own worktree: give it a distinct new branch, also for research. Do not start children in the main checkout unless the user explicitly asks for no worktree; then omit branch.',
     group.orchestration?.askBeforeStart === false
       ? 'User allows starts without a plan card. Use start unless the user requests a plan.'
       : 'Use plan for approval before launching work.',

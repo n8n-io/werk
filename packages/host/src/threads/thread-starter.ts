@@ -381,7 +381,7 @@ export function threadStarterHost(
       } else if (group && existing) {
         // Without a branch the child runs in the main checkout; with one, always in a new worktree on a new branch.
         throw new Error(
-          'A project orchestrator starts a child on a new branch or, for work that changes no code, without one. Omit existing.',
+          'A project orchestrator starts a child on a new branch, or without one in the main checkout. Omit existing.',
         );
       }
 

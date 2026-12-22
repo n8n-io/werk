@@ -1221,7 +1221,10 @@ test('in a Git workspace an orchestrator starts a child without a branch on the 
   // It is a member of the project: listed, checked, messaged, and its replies are automatic.
   const context = await projectOrchestratorContext(ctx, parent.id);
   assert.match(context, new RegExp(id));
-  assert.match(context, /Omit branch for a child that changes no code/);
+  assert.match(
+    context,
+    /Do not start children in the main checkout unless the user explicitly asks/,
+  );
   assert.match(await host.check(id), /Research/);
   assert.equal(host.autoReplyGroup?.(id), group.id);
   assert.match(

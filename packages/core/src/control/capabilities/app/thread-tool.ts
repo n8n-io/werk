@@ -130,7 +130,7 @@ const Input = z.object({
     .max(5)
     .optional()
     .describe(
-      'plan: up to five independent tasks, each with a self-contained brief. In a Git workspace, give each task that changes code its own new branch (it starts in a new worktree), and omit branch for a task that changes no code (it starts in the main checkout, no worktree). Keep branch and prompt together under 470 characters.',
+      'plan: up to five independent tasks, each with a self-contained brief. In a Git workspace, a task with a new branch starts in a new worktree; without branch it starts in the main checkout. Keep branch and prompt together under 470 characters.',
     ),
   title: z
     .string()
@@ -320,7 +320,7 @@ export function threadAppTool(
           ? '\nProject orchestrator: ' +
             (orchestration.sharedFolder
               ? 'Children share the workspace folder. Omit branch.'
-              : 'In this Git workspace a child starts either with branch, in a new worktree on that new branch, or without branch, in the main checkout with no worktree. Omit branch for research, investigation, planning and other work that changes no code. Give each child that changes code its own distinct branch, and never start two code-changing children on the same checkout. When the user says they do not want a worktree, omit branch.') +
+              : 'In this Git workspace a child starts either with branch, in a new worktree on that new branch, or without branch, in the main checkout with no worktree. Prefer a distinct branch for each child; use the main checkout only when the user asks for no worktree.') +
             ' Use plan with items to let the user select which tasks to launch together. Tell children to message you with progress and questions. Use check or message by id for any active thread in this project. Only direct children can reply automatically. Wait for results rather than polling.'
           : ''),
     schema: projects ? Input : InputWithoutProjects,
