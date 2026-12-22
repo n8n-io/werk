@@ -35,6 +35,7 @@ import {projectsEnabled, requireProjects} from '../issues/projects-flag';
 import {
   memoryOn,
   projectMemoryScopes,
+  staleGroupProposal,
   threadMemoryScopes,
 } from '../memory/long-term-memory';
 import {
@@ -270,6 +271,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 threadId,
                 projectsEnabled(ctx),
               ).group,
+            isProposalStale: p =>
+              Boolean(staleGroupProposal(store, p, projectsEnabled(ctx))),
           })
         : undefined,
     ]);

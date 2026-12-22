@@ -5,6 +5,7 @@ import {
   type MemoryChange,
   type MemoryEntry,
   type MemoryEvidence,
+  type MemoryProposal,
   MAX_MEMORY_DETAILS,
   MAX_MEMORY_TEXT,
   MemoryArtifact,
@@ -168,6 +169,8 @@ export interface MemoryToolsOptions {
    * store and waits for the user's approval, whatever `askFirst` says.
    */
   group?: () => MemoryScope | undefined;
+  /** Returns true when a pending proposal can no longer be approved (e.g. its thread left the project) and must not be reused. */
+  isProposalStale?: (proposal: MemoryProposal) => boolean;
   maxChars?: number;
   /** Whether changes wait for the user's approval; saved at once when false or absent. */
   askFirst?: () => boolean;
@@ -305,6 +308,12 @@ export async function memoryTools(
 
   const groupNow = () => opts.group?.();
 
+  const groupKey = () => {
+    const group = groupNow();
+
+    return group ? memoryScopeKey(group) : '';
+  };
+
   // The named project's comes before the codebase's, so the narrower memory gets its share of the context first.
   const scopesNow = () => {
     const group = groupNow();
@@ -342,16 +351,26 @@ export async function memoryTools(
    * come up in another already open. The context block stays as it was rendered, to keep the prompt's cache.
    */
   let pool: MemoryEntry[] | undefined = sections.flatMap(s => s.entries);
+  let poolFor = groupKey();
   let loadedAt = Date.now();
 
-  // A write invalidates the pool even between steps; otherwise refresh only at turn boundaries.
+  // A write or project move invalidates the pool even between steps; otherwise refresh only at turn boundaries.
   const fresh = async (moment: 'turn' | 'step') => {
-    if (pool && (moment === 'step' || Date.now() - loadedAt < POOL_FRESH_MS))
+    const key = groupKey();
+    if (
+      pool &&
+      poolFor === key &&
+      (moment === 'step' || Date.now() - loadedAt < POOL_FRESH_MS)
+    )
       return pool;
     loadedAt = Date.now();
     pool = await load()
-      .then(s => s.flatMap(x => x.entries))
-      .catch(() => pool);
+      .then(s => {
+        poolFor = key;
+
+        return s.flatMap(x => x.entries);
+      })
+      .catch(() => (poolFor === key ? pool : undefined));
 
     return pool ?? [];
   };
@@ -384,12 +403,6 @@ export async function memoryTools(
     ]
       .filter(Boolean)
       .join('\n');
-
-  const groupKey = () => {
-    const group = groupNow();
-
-    return group ? memoryScopeKey(group) : '';
-  };
 
   let rendered = render(sections);
   let renderedFor = groupKey();
@@ -618,15 +631,18 @@ export async function memoryTools(
 
       case 'update': {
         const entry = entryFor(input);
+        const hasTopic = Boolean(input.topic) && entry.scope.kind !== 'group';
         if (
           !input.text &&
-          !input.topic &&
+          !hasTopic &&
           !input.details &&
           !input.artifact &&
           !input.when
         )
           throw new Error(
-            'update needs the new text, details, artifact, topic or when.',
+            entry.scope.kind === 'group' && input.topic
+              ? 'Named-project memory does not use topics; update text, details, artifact or when instead.'
+              : 'update needs the new text, details, artifact, topic or when.',
           );
 
         return {
@@ -951,7 +967,7 @@ export async function memoryTools(
 
         const pending = sameMemoryProposal(
           (await store.proposals([proposal.scope])).filter(
-            p => p.status === 'pending',
+            p => p.status === 'pending' && !opts.isProposalStale?.(p),
           ),
           change,
         );

@@ -99,7 +99,14 @@ function fixture() {
     },
   } as unknown as AppContext;
 
-  const proposed: {id: string; status: string; change: unknown}[] = [];
+  const proposed: {
+    id: string;
+    scope?: unknown;
+    source?: string;
+    status: string;
+    change: unknown;
+  }[] = [];
+
   const applied: unknown[][] = [];
   Object.assign(ctx.memory, {
     apply: async (...args: unknown[]) => {
@@ -206,6 +213,8 @@ test('in a turn the user started, an orchestrator write to its own project is sa
   // What waits on a card is the user's to answer, and what they dismissed is refused.
   proposed.push({
     id: 'mp_0',
+    scope: {kind: 'group', projectId: 'p', groupId: 'g'},
+    source: 'thread:parent',
     status: 'pending',
     change: {kind: 'add', fields: {text: 'Ship behind a flag'}},
   });
@@ -218,6 +227,24 @@ test('in a turn the user started, an orchestrator write to its own project is sa
   assert.match(refused.output, /already dismissed/);
   assert.equal(applied.length, 2);
   assert.equal(proposed.length, 1);
+
+  // A stale pending proposal from a thread that left the project does not block saving.
+  proposed.push({
+    id: 'mp_stale',
+    scope: {kind: 'group', projectId: 'p', groupId: 'g'},
+    source: 'thread:other-group',
+    status: 'pending',
+    change: {kind: 'add', fields: {text: 'Deploy on Tuesdays'}},
+  });
+
+  const savedOverStale = await remember.run(
+    {text: 'Deploy on Tuesdays'},
+    runCtx,
+  );
+
+  assert.equal(savedOverStale.ok, true);
+  assert.equal(savedOverStale.meta, undefined);
+  assert.equal(applied.length, 3);
 
   // No topic: the project's memory is one list.
   assert.ok(!remember.spec.parse({text: 'Anything', topic: 'launch'}).ok);

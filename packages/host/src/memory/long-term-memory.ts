@@ -6,6 +6,7 @@ import {
   memoryScopeKey,
 } from '@n8n-werk/protocol';
 
+import type {Storage} from '../data/storage';
 import type {WorkspaceStore} from '../stores/workspace-store';
 
 export interface ProjectMemoryScopes {
@@ -127,6 +128,108 @@ export function staleGroupProposal(
   return now && memoryScopeKey(now) === memoryScopeKey(scope)
     ? undefined
     : 'the thread that proposed it is no longer in that project.';
+}
+
+const PENDING_GROUP_MEMORY_DELETES = 'memory/pending-group-deletes.json';
+
+type GroupScope = Extract<MemoryScope, {kind: 'group'}>;
+
+async function readPendingGroupDeletes(
+  storage: Storage,
+): Promise<GroupScope[]> {
+  try {
+    const raw = await storage.documents.read(PENDING_GROUP_MEMORY_DELETES);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+
+    return parsed.filter(
+      (item): item is GroupScope =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        item.kind === 'group' &&
+        typeof item.projectId === 'string' &&
+        typeof item.groupId === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function writePendingGroupDeletes(
+  storage: Storage,
+  scopes: readonly GroupScope[],
+): Promise<void> {
+  await storage.documents.write(
+    PENDING_GROUP_MEMORY_DELETES,
+    JSON.stringify(scopes),
+  );
+}
+
+/** Records deleted named-project memory scopes so a failed cleanup is retried at startup until it succeeds. */
+export async function queueGroupMemoryCleanup(
+  storage: Storage,
+  scopes: readonly GroupScope[],
+): Promise<void> {
+  if (!scopes.length) return;
+  const current = await readPendingGroupDeletes(storage);
+  const seen = new Set(current.map(memoryScopeKey));
+  const next = [...current];
+
+  for (const scope of scopes) {
+    const key = memoryScopeKey(scope);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(scope);
+  }
+
+  if (next.length !== current.length)
+    await writePendingGroupDeletes(storage, next);
+}
+
+/** Removes scopes whose memory cleanup succeeded from the pending retry list. */
+export async function clearGroupMemoryCleanup(
+  storage: Storage,
+  scopes: readonly GroupScope[],
+): Promise<void> {
+  if (!scopes.length) return;
+  const done = new Set(scopes.map(memoryScopeKey));
+  const current = await readPendingGroupDeletes(storage);
+  const remaining = current.filter(s => !done.has(memoryScopeKey(s)));
+  if (remaining.length !== current.length)
+    await writePendingGroupDeletes(storage, remaining);
+}
+
+/** Retries any pending deleted-project memory cleanups, keeping failures recorded for the next startup. */
+export async function flushGroupMemoryCleanup(
+  storage: Storage,
+  memory: {deleteGroupMemory(scope: MemoryScope): Promise<number>},
+  store?: WorkspaceStore,
+): Promise<void> {
+  const pending = await readPendingGroupDeletes(storage);
+  if (!pending.length) return;
+  const remaining: GroupScope[] = [];
+
+  for (const scope of pending) {
+    // Safety guard: never wipe memory for a group that still exists.
+    if (
+      store?.project(scope.projectId)?.groups?.some(g => g.id === scope.groupId)
+    )
+      continue;
+
+    try {
+      await memory.deleteGroupMemory(scope);
+    } catch (err) {
+      remaining.push(scope);
+      console.warn(
+        `[memory] could not delete memory for removed project ${scope.projectId}/${scope.groupId}; will retry on next startup:`,
+        err,
+      );
+    }
+  }
+
+  if (remaining.length !== pending.length)
+    await writePendingGroupDeletes(storage, remaining);
 }
 
 /** What the Observer is shown, so it doesn't suggest keeping facts memory already has. */

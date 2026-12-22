@@ -107,20 +107,11 @@ export function readMemorySource(
 
 /** The folders of the projects that share a scope; none for the user's own memory or a system's. */
 function foldersOf(store: WorkspaceStore, scope: MemoryScope): string[] {
-  if (scope.kind === 'user' || scope.kind === 'system') return [];
-  const key = memoryScopeKey(scope);
-
   return [
     ...new Set(
-      store.projects
-        .filter(project => {
-          const s = projectMemoryScopes(store, project.id);
-
-          return [s.project, ...s.alsoRead].some(
-            x => memoryScopeKey(x) === key,
-          );
-        })
-        .flatMap(project => sandboxMounts(project.sources).map(m => m.path)),
+      projectsOf(store, scope).flatMap(project =>
+        sandboxMounts(project.sources).map(m => m.path),
+      ),
     ),
   ];
 }

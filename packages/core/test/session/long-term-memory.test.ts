@@ -5,6 +5,7 @@ import {
   type MemoryChange,
   type MemoryEntry,
   type MemoryProposal,
+  type MemoryScope,
   type MemoryProposalInput,
   type MemoryStore,
   memoryScopeKey,
@@ -790,4 +791,111 @@ test('proposals match on normalized text and on the entry they change', () => {
 
   assert.equal(same({kind: 'remove', entryId: 'e2'}), 'remove');
   assert.equal(same({kind: 'remove', entryId: 'e1'}), undefined);
+});
+
+test('recall reloads when a thread moves to another project before context refreshes', async () => {
+  const groupA: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'a'};
+  const groupB: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'b'};
+  let current: MemoryScope | undefined = groupA;
+  const make = (id: string, scope: MemoryScope, text: string): MemoryEntry => ({
+    id,
+    scope,
+    topic: 'general',
+    text,
+    when: ['commit'],
+    confidence: 'observed',
+    status: 'active',
+    source: 'thread:t1',
+    origin: 'agent',
+    createdAt: 1,
+    updatedAt: 1,
+    version: 1,
+  });
+
+  const entries = new Map<string, MemoryEntry[]>([
+    [memoryScopeKey(groupA), [make('rule-a', groupA, 'Rule from project A')]],
+    [memoryScopeKey(groupB), [make('rule-b', groupB, 'Rule from project B')]],
+  ]);
+
+  const store = {
+    find: async (query: {scopes?: MemoryScope[]}) =>
+      (query.scopes ?? []).flatMap(s => entries.get(memoryScopeKey(s)) ?? []),
+    scopes: async () => [],
+    watch: () => () => {},
+  } as unknown as MemoryStore;
+
+  const provider = await memoryTools({
+    store,
+    threadId: 't1',
+    project: {kind: 'project', projectId: 'p'},
+    group: () => current,
+  });
+
+  // Move to project B immediately (within POOL_FRESH_MS) and run recall without calling context() first.
+  current = groupB;
+  const recall = provider.notes!.find(n => n.id === 'memory-recall')!;
+  const note = await recall.check({moment: 'turn', text: 'please commit this'});
+  assert.ok(note);
+  assert.match(note.text, /Rule from project B/);
+  assert.doesNotMatch(note.text, /Rule from project A/);
+});
+
+test('stale pending proposals are excluded from duplicate checks', async () => {
+  const group: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'a'};
+  const held: MemoryProposal[] = [
+    {
+      id: 'mp_stale',
+      scope: group,
+      change: {
+        kind: 'add',
+        fields: {text: 'Ship behind a flag', confidence: 'observed'},
+      },
+      source: 'thread:left',
+      origin: 'agent',
+      createdAt: 1,
+      status: 'pending',
+    },
+  ];
+
+  const store = {
+    find: async () => [],
+    scopes: async () => [],
+    proposals: async () => held,
+    propose: async (input: MemoryProposalInput) => {
+      const p: MemoryProposal = {
+        ...input,
+        id: `mp_${held.length}`,
+        createdAt: 2,
+        status: 'pending',
+      };
+
+      held.push(p);
+
+      return p;
+    },
+    watch: () => () => {},
+  } as unknown as MemoryStore;
+
+  const provider = await memoryTools({
+    store,
+    threadId: 't2',
+    project: {kind: 'project', projectId: 'p'},
+    group: () => group,
+    isProposalStale: p => p.source === 'thread:left',
+  });
+
+  const tool = provider.tools.memory!;
+  const input = {
+    action: 'remember',
+    scope: 'named-project',
+    text: 'Ship behind a flag',
+  };
+
+  const approval = await tool.policy.approval!(input, {} as never);
+  assert.equal(approval!.decision, 'allow');
+  const result = await tool.run(input, {approved: approval!.action} as never);
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.meta, {memoryProposal: {id: 'mp_1'}});
+  assert.equal(held.length, 2);
 });

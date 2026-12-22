@@ -1362,7 +1362,7 @@ export class AppContext {
         throw new Error('The agent is still working.');
       }
 
-      // A group may have disappeared while the session was loading. Its archived orchestrator is history only.
+      // A group may have disappeared or rotated to a newer conversation while the session was loading.
       const meta = this.store.thread(threadId);
       if (
         meta?.orchestratorGroupId &&
@@ -1371,6 +1371,10 @@ export class AppContext {
           ?.groups?.some(g => g.id === meta.orchestratorGroupId)
       )
         throw new Error('This project orchestrator is no longer active.');
+      if (isPastOrchestrator(this.store, meta))
+        throw new Error(
+          'This Orchestrator conversation is archived. Continue in the project’s current one.',
+        );
 
       // Picking an archived thread back up brings it back.
       if (meta?.archivedAt) {

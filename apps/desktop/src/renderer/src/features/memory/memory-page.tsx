@@ -187,7 +187,9 @@ function useAction() {
 
 function ErrorLine({error}: {error: string | null}) {
   return error ? (
-    <span className="type-caption text-danger-ink">{error}</span>
+    <span role="alert" className="type-caption text-danger">
+      {error}
+    </span>
   ) : null;
 }
 
@@ -206,7 +208,7 @@ function MemoryEmptyState({
   extra?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-line px-6 py-10 text-center">
+    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-hairline px-6 py-10 text-center">
       {icon}
       <p className="text-[13px] font-medium text-ink">{title}</p>
       <p className="mt-1 max-w-[320px] text-[12px] text-muted-ink">{detail}</p>
@@ -606,8 +608,8 @@ function PlaceView({
         </SettingsHeader>
       )}
 
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[160px] flex-1">
           <SearchIcon
             size={13}
             className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-soft"
@@ -711,6 +713,7 @@ function PlaceView({
                   key={e.id}
                   entry={e}
                   place={place}
+                  hidePlace={embedded}
                   onOpenThread={onOpenThread}
                 />
               ))}
@@ -966,11 +969,14 @@ function ClampedText({
 function EntryRow({
   entry,
   place,
+  hidePlace,
   onOpenThread,
 }: {
   entry: MemoryEntry;
   /** The memory this entry belongs to, named at the row's bottom left with its icon. */
   place: MemoryPlace;
+  /** Omit the redundant place badge when rendered inside that place's own Memory tab. */
+  hidePlace?: boolean;
   onOpenThread: (threadId: string) => void;
 }) {
   const lookup = useContext(ThreadsContext);
@@ -1035,19 +1041,21 @@ function EntryRow({
             />
           )}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-            <span className="flex min-w-0 items-center gap-1.5 type-small text-muted-ink">
-              {project ? (
-                <>
-                  <ProjectGlyph icon={project.icon} size={13} />
-                  <span className="truncate">{project.name}</span>
-                </>
-              ) : (
-                <>
-                  <PlaceIcon place={place} />
-                  <span className="truncate">{place.name}</span>
-                </>
-              )}
-            </span>
+            {!hidePlace && (
+              <span className="flex min-w-0 items-center gap-1.5 type-small text-muted-ink">
+                {project ? (
+                  <>
+                    <ProjectGlyph icon={project.icon} size={13} />
+                    <span className="truncate">{project.name}</span>
+                  </>
+                ) : (
+                  <>
+                    <PlaceIcon place={place} />
+                    <span className="truncate">{place.name}</span>
+                  </>
+                )}
+              </span>
+            )}
             <span className="flex flex-wrap items-center gap-1.5">
               {entry.pinned && (
                 <Capsule tone="accent">

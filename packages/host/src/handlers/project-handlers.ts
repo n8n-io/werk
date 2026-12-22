@@ -21,6 +21,11 @@ import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {forgetLinearGroup} from '../issues/linear-cache';
 import {projectOrchestrators, threadInGroup} from '../issues/project-members';
 import {requireProjects} from '../issues/projects-flag';
+import {
+  clearGroupMemoryCleanup,
+  flushGroupMemoryCleanup,
+  queueGroupMemoryCleanup,
+} from '../memory/long-term-memory';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {pruneThreadDrafts} from '../threads/archive-purge';
 import {threadOwnSettings} from '../threads/thread-defaults';
@@ -453,13 +458,14 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         );
 
         for (const threadId of archived) ctx.threads.discard(threadId);
+        const groupScope = {kind: 'group' as const, projectId: id, groupId};
+        await queueGroupMemoryCleanup(ctx.storage, [groupScope]);
         await store.flush();
-        // The project's own memory goes with it; the workspace's stays.
-        await ctx.memory.deleteGroupMemory({
-          kind: 'group',
-          projectId: id,
-          groupId,
-        });
+        // The project's own memory goes with it; the workspace's stays. If deletion fails, startup retries it.
+        await ctx.memory.deleteGroupMemory(groupScope);
+        await clearGroupMemoryCleanup(ctx.storage, [groupScope]).catch(
+          () => {},
+        );
 
         await forgetLinearGroup(ctx, id, groupId).catch(err =>
           console.warn(
@@ -541,6 +547,21 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       const deletedIds = store.deleteProject(id);
       void ctx.mcp?.closeProject?.(id);
+
+      const groupScopes = (project?.groups ?? [])
+        .filter(g => g.id !== 'default')
+        .map(g => ({kind: 'group' as const, projectId: id, groupId: g.id}));
+
+      if (groupScopes.length > 0) {
+        void queueGroupMemoryCleanup(ctx.storage, groupScopes)
+          .then(() => flushGroupMemoryCleanup(ctx.storage, ctx.memory, store))
+          .catch(err => {
+            console.warn(
+              `Couldn't delete named-project memory for deleted project ${id}:`,
+              err,
+            );
+          });
+      }
 
       for (const threadId of deletedIds) {
         ctx.threads.discard(threadId);

@@ -15,7 +15,11 @@ import {MemoryWatch} from '../memory-watch';
 import {MemoryCallLog} from '../memory-watch/call-log';
 import {eventsTranscript} from '../memory-watch/transcript';
 import {Dreamer} from '../memory/dreaming';
-import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
+import {
+  flushGroupMemoryCleanup,
+  memoryOn,
+  projectMemoryScopes,
+} from '../memory/long-term-memory';
 import {importLegacyMemory} from '../memory/memory-import';
 import {
   goneFromCode,
@@ -89,6 +93,11 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
 
   // Idempotently migrate any existing `documents['memory/memory.json']` rows into `memories` table on first open.
   await memory.ensureMigrated?.();
+
+  // Retry any deleted-project memory cleanup that failed in an earlier run.
+  await flushGroupMemoryCleanup(deps.storage, memory, store).catch(err => {
+    console.warn('[memory] pending group cleanup skipped:', err);
+  });
 
   // Backfill `thread_messages.search_text` in the background so older threads become searchable via Postgres FTS.
   if (deps.storage.threadLog.backfillSearchText) {

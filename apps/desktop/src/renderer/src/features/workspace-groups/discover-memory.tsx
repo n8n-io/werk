@@ -170,6 +170,7 @@ function DiscoverMemory({
   const found = state.kind === 'found' ? state.result : undefined;
   const candidates = found?.candidates ?? [];
   const all = candidates.length > 0 && ids.length === candidates.length;
+  const some = ids.length > 0 && ids.length < candidates.length;
   const item = ({text, threadId}: DiscoveredMemory) => ({text, threadId});
 
   async function save() {
@@ -179,10 +180,14 @@ function DiscoverMemory({
     const kept = candidates.filter(c => ids.includes(c.id));
     const left = candidates.filter(c => !ids.includes(c.id));
 
+    let savedCount = 0;
+
     try {
       const result = kept.length
         ? await host.saveDiscoveredMemory(projectId, groupId, kept.map(item))
         : undefined;
+
+      savedCount = result?.saved ?? 0;
 
       // What was left out is noted as dismissed, so the next review doesn't bring it back.
       if (left.length)
@@ -196,14 +201,25 @@ function DiscoverMemory({
         );
       onClose();
     } catch (err) {
+      if (savedCount > 0) {
+        notify(
+          count(savedCount, 'memory', 'memories') +
+            ' saved, but unchecked items could not be dismissed.',
+        );
+
+        onClose();
+
+        return;
+      }
+
       setSaveError(ipcErrorMessage(err));
       setSaving(false);
     }
   }
 
-  let saveLabel = 'Keep none';
+  let saveLabel = 'Dismiss all';
   if (ids.length) saveLabel = 'Save ' + count(ids.length, 'memory', 'memories');
-  if (saving) saveLabel = 'Saving…';
+  if (saving) saveLabel = ids.length ? 'Saving…' : 'Dismissing…';
 
   return (
     <Dialog
@@ -262,11 +278,17 @@ function DiscoverMemory({
                   <span className="type-small text-pretty wrap-anywhere text-ink">
                     {c.text}
                   </span>
-                  <span className="truncate type-caption text-muted-ink">
+                  <span
+                    title={c.threadTitle}
+                    className="truncate type-caption text-muted-ink"
+                  >
                     From “{c.threadTitle}” · {relativeTime(c.at)}
                   </span>
                   {c.reversedBy && (
-                    <span className="truncate type-caption text-warning-ink">
+                    <span
+                      title={c.reversedBy.threadTitle}
+                      className="truncate type-caption text-warning-ink"
+                    >
                       Reversed later in “{c.reversedBy.threadTitle}”
                     </span>
                   )}
@@ -298,6 +320,9 @@ function DiscoverMemory({
                 aria-label="Select all"
                 disabled={saving}
                 checked={all}
+                ref={el => {
+                  if (el) el.indeterminate = some;
+                }}
                 onChange={() => setIds(all ? [] : candidates.map(c => c.id))}
               />
               {ids.length} of {candidates.length} selected
@@ -317,7 +342,11 @@ function DiscoverMemory({
             </Button>
           )}
           {candidates.length > 0 && (
-            <Button disabled={saving} onClick={() => void save()}>
+            <Button
+              variant={ids.length ? 'default' : 'secondary'}
+              disabled={saving}
+              onClick={() => void save()}
+            >
               {saveLabel}
             </Button>
           )}

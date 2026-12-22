@@ -29,6 +29,7 @@ export function NewConversation({
   async function start() {
     if (busy) return;
     setBusy(true);
+    setError('');
 
     try {
       rememberOrchestrator(
@@ -60,7 +61,7 @@ export function NewConversation({
           </DialogDescription>
         </DialogHeader>
         {error && (
-          <p className="text-danger" role="alert">
+          <p className="type-small wrap-anywhere text-danger" role="alert">
             {error}
           </p>
         )}
@@ -69,7 +70,7 @@ export function NewConversation({
             Cancel
           </Button>
           <Button disabled={busy} onClick={() => void start()}>
-            New conversation
+            {busy ? 'Starting…' : 'New conversation'}
           </Button>
         </DialogFooter>
       </DialogContent>

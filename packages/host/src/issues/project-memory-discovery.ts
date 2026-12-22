@@ -451,10 +451,8 @@ export function projectMemoryDiscoveryHandlers(
           });
 
         for (const batch of batchesOf(threads)) {
-          if (found.length >= DISCOVER_MAX_CANDIDATES) {
-            truncated = true;
-            break;
-          }
+          const remaining = Math.max(0, DISCOVER_MAX_CANDIDATES - found.length);
+          if (remaining === 0) truncated = true;
 
           progress();
           let result;
@@ -469,10 +467,7 @@ export function projectMemoryDiscoveryHandlers(
               })),
               noted: found.map(f => ({id: f.id, text: f.text})),
               known: known.shown,
-              max: Math.min(
-                BATCH_CANDIDATES,
-                DISCOVER_MAX_CANDIDATES - found.length,
-              ),
+              max: Math.min(BATCH_CANDIDATES, remaining),
               signal,
             });
           } catch (error) {
@@ -497,7 +492,7 @@ export function projectMemoryDiscoveryHandlers(
           candidates: found
             .sort((a, b) => b.thread.index - a.thread.index)
             .map(candidate),
-          threads: threads.length,
+          threads: done,
           ...(truncated && {truncated}),
         };
       } finally {

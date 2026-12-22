@@ -257,6 +257,33 @@ export function threadStarterHost(
     return {group, direct};
   };
 
+  /**
+   * When the Orchestrator starts a new conversation while a child is working, the child's initial instructions still
+   * name the archived Orchestrator id. Route that child's messages/checks to its reparented live Orchestrator instead.
+   */
+  const resolveRecipient = (threadId: string) => {
+    const sender = own();
+    const target = store.thread(threadId);
+    if (
+      !sender ||
+      sender.orchestratorGroupId ||
+      !target?.archivedAt ||
+      !target.orchestratorGroupId ||
+      !sender.startedBy
+    )
+      return threadId;
+    const current = store.thread(sender.startedBy);
+    if (
+      current &&
+      !current.archivedAt &&
+      current.projectId === target.projectId &&
+      current.orchestratorGroupId === target.orchestratorGroupId
+    )
+      return current.id;
+
+    return threadId;
+  };
+
   const delegation = (threadId: string) => {
     const contact = projectContact(threadId);
 
@@ -264,7 +291,7 @@ export function threadStarterHost(
   };
 
   const autoReplyGroup = (threadId: string) => {
-    const group = delegation(threadId);
+    const group = delegation(resolveRecipient(threadId));
 
     return group?.orchestration?.autoReplies === false ? undefined : group?.id;
   };
@@ -291,7 +318,8 @@ export function threadStarterHost(
       )
       .sort((a, b) => a.createdAt - b.createdAt);
 
-  const describe = async (threadId: string, full: boolean): Promise<string> => {
+  const describe = async (rawId: string, full: boolean): Promise<string> => {
+    const threadId = resolveRecipient(rawId);
     const t = store.thread(threadId)!;
     const status = ctx.threads.status(threadId);
     const digest = runDigest(await ctx.threads.peekEvents(threadId));
@@ -752,7 +780,8 @@ export function threadStarterHost(
         .join('\n');
     },
 
-    planMessage(threadId: string, text: string): ThreadPlan {
+    planMessage(rawId: string, text: string): ThreadPlan {
+      const threadId = resolveRecipient(rawId);
       checkRecipient(threadId);
       const t = store.thread(threadId);
       if (!t || t.archivedAt)
@@ -793,7 +822,8 @@ export function threadStarterHost(
       };
     },
 
-    message(threadId: string, text: string, orchestratorGroupId?: string) {
+    message(rawId: string, text: string, orchestratorGroupId?: string) {
+      const threadId = resolveRecipient(rawId);
       checkRecipient(threadId);
       if (
         orchestratorGroupId &&

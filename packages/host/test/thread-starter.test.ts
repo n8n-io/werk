@@ -1399,6 +1399,21 @@ test('a new Orchestrator conversation archives the old one, keeps its settings a
   // Live children go with the Orchestrator; the archived one stays where it was.
   assert.equal(store.thread(child)?.startedBy, fresh);
   assert.equal(store.thread(done.threadId)?.startedBy, parent.id);
+  // A live child whose initial prompt still names the archived Orchestrator id routes questions to the new one.
+  const childHost = threadStarterHost(ctx, child);
+  assert.equal(childHost.autoReplyGroup?.(parent.id), group.id);
+  const plannedToOld = await childHost.planMessage!(
+    parent.id,
+    'Need a decision.',
+  );
+
+  assert.equal(plannedToOld.threadId, fresh);
+  assert.match(
+    await childHost.message!(parent.id, 'Need a decision.', group.id),
+    /Sent the message to Release orchestrator/,
+  );
+
+  assert.equal(queued.at(-1)?.threadId, fresh);
   const next = threadStarterHost(ctx, fresh);
   assert.match(await next.check(child), /Research/);
   assert.match(await next.check(), /Research/);

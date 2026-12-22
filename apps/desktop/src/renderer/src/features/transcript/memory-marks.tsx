@@ -38,6 +38,7 @@ const placeOf = (scope: MemoryScope, projectName?: string) =>
 const WHERE: Record<string, string> = {
   yours: 'Yours',
   project: 'This workspace',
+  'named-project': 'This project',
 };
 
 function Row({

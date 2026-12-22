@@ -10,7 +10,10 @@ import {
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
-import {threadMemoryScopes} from '../memory/long-term-memory';
+import {
+  staleGroupProposal,
+  threadMemoryScopes,
+} from '../memory/long-term-memory';
 import {findSecrets} from '../secret-scan';
 import {threadStarterHost} from '../threads/thread-starter';
 import {projectScope} from './project-evidence';
@@ -202,7 +205,9 @@ export function orchestratorHistoryTools(
 
             const pending = sameMemoryProposal(
               (await ctx.memory.proposals([scope])).filter(
-                p => p.status === 'pending',
+                p =>
+                  p.status === 'pending' &&
+                  !staleGroupProposal(ctx.store, p, projectsEnabled(ctx)),
               ),
               change,
             );

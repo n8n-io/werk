@@ -546,14 +546,23 @@ test('candidates are capped, and the review stops asking once it has enough', as
       ]),
     );
 
-  f.replies.push(batch(), batch(), batch(), batch());
+  f.replies.push(batch(), batch(), {
+    facts: [],
+    reversed: [{id: 'c1', thread: 't16'}],
+  });
+
   const result = await f.api.discoverProjectMemory('p', 'g');
   assert.equal(result.candidates.length, DISCOVER_MAX_CANDIDATES);
   assert.equal(result.truncated, true);
+  assert.equal(result.threads, 16);
   assert.deepEqual(
     f.calls.map(c => c.max),
-    [8, 8],
+    [8, 8, 0],
   );
+
+  // A reversal discovered in a later batch scanned with max: 0 still marks the earlier candidate.
+  const c1 = result.candidates.find(c => c.id === 'c1');
+  assert.ok(c1?.reversedBy);
 });
 
 test('guards: no project, unknown project, memory off, Projects off', async () => {

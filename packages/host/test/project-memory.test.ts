@@ -16,6 +16,7 @@ import {fileStorage} from '../src/data/file-storage.ts';
 import {memoryHandlers} from '../src/handlers/memory-handlers.ts';
 import {projectHandlers} from '../src/handlers/project-handlers.ts';
 import {
+  flushGroupMemoryCleanup,
   projectMemoryScopes,
   threadMemoryScopes,
 } from '../src/memory/long-term-memory.ts';
@@ -514,4 +515,32 @@ test("a named project's entries all get the one topic, and a thread's direct sav
   assert.equal(learned.length, 1);
   assert.equal(learned[0]?.projectName, 'A');
   assert.deepEqual(learned[0]?.scope, scope('a'));
+});
+
+test('a failed group memory cleanup on delete is recorded and retried at startup', async () => {
+  const {store, id, memory, scope, ctx} = await fixture();
+  await memory.apply(scope('a'), add('A stays until retried'), 'user');
+
+  const realDelete = memory.deleteGroupMemory.bind(memory);
+  let failOnce = true;
+
+  memory.deleteGroupMemory = async s => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error('transient disk error');
+    }
+
+    return realDelete(s);
+  };
+
+  const handlers = projectHandlers(ctx);
+  const impact = await handlers.workspaceGroupImpact(id, 'a');
+  await assert.rejects(async () => {
+    await handlers.deleteWorkspaceGroup(id, 'a', impact.revision);
+  }, /transient disk error/);
+
+  // The memory is still on disk after the failed delete, until startup retries pending cleanups.
+  assert.equal((await memory.find({scopes: [scope('a')]})).length, 1);
+  await flushGroupMemoryCleanup(ctx.storage, memory, store);
+  assert.deepEqual(await memory.find({scopes: [scope('a')], all: true}), []);
 });

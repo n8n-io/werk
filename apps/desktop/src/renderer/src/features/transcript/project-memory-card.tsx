@@ -12,6 +12,7 @@ import {Button} from '@/components/ui/button';
 import {openGroupPage, selectGroup} from '@/features/workspace-groups/state';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {isShortcut} from '@/lib/shortcuts';
 
 import {useMemoryProposal} from './use-memory-proposal';
 
@@ -173,7 +174,14 @@ export function ProjectMemoryCard({proposalId}: {proposalId: string}) {
           · {project}
         </span>
       </div>
-      <div className="mx-2 flex flex-col gap-1.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
+      <div
+        className={
+          'mx-2 flex flex-col gap-1.5 rounded-[12px] border bg-surface px-3 py-2.5 transition-colors ' +
+          (editing
+            ? 'border-accent/60 ring-1 ring-accent/25'
+            : 'border-hairline-soft')
+        }
+      >
         {change.kind === 'update' &&
           view.current &&
           view.current !== proposed && (
@@ -181,16 +189,34 @@ export function ProjectMemoryCard({proposalId}: {proposalId: string}) {
               {view.current}
             </p>
           )}
-        <textarea
-          ref={field}
-          aria-label="Memory"
-          value={text}
-          onChange={e => setDraft(e.target.value)}
-          readOnly={!editing || busy}
-          maxLength={MAX_MEMORY_TEXT}
-          rows={1}
-          className="field-sizing-content min-h-6 w-full resize-none bg-transparent type-small font-medium text-ink outline-none"
-        />
+        {change.kind === 'remove' ? (
+          <p className="type-small font-medium text-muted-ink line-through">
+            {proposed}
+          </p>
+        ) : (
+          <textarea
+            ref={field}
+            aria-label="Memory"
+            value={text}
+            onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => {
+              if (!editing || busy) return;
+
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setDraft(undefined);
+                setEditing(false);
+              } else if (isShortcut('submit-field', e) && text.trim()) {
+                e.preventDefault();
+                approve();
+              }
+            }}
+            readOnly={!editing || busy}
+            maxLength={MAX_MEMORY_TEXT}
+            rows={1}
+            className="field-sizing-content min-h-6 w-full resize-none bg-transparent type-small font-medium text-ink outline-none"
+          />
+        )}
         {proposal.reason && (
           <p className="type-caption text-muted-ink">{proposal.reason}</p>
         )}
@@ -215,23 +241,36 @@ export function ProjectMemoryCard({proposalId}: {proposalId: string}) {
           >
             Dismiss
           </Button>
-          {change.kind !== 'remove' && !editing && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setEditing(true);
-                // After the field stops being read-only.
-                requestAnimationFrame(() => {
-                  field.current?.focus();
-                  field.current?.select();
-                });
-              }}
-            >
-              Edit
-            </Button>
-          )}
+          {change.kind !== 'remove' &&
+            (editing ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setDraft(undefined);
+                  setEditing(false);
+                }}
+              >
+                Cancel
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setEditing(true);
+                  // After the field stops being read-only.
+                  requestAnimationFrame(() => {
+                    field.current?.focus();
+                    field.current?.select();
+                  });
+                }}
+              >
+                Edit
+              </Button>
+            ))}
           <Button
             size="sm"
             disabled={busy || (change.kind !== 'remove' && !text.trim())}

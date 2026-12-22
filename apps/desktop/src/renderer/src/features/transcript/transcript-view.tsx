@@ -1,4 +1,8 @@
-import type {MemoryLearned, RecalledEntry} from '@n8n-werk/protocol';
+import {
+  type MemoryLearned,
+  memoryScopeKey,
+  type RecalledEntry,
+} from '@n8n-werk/protocol';
 import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
   ModelPricing,
@@ -1891,7 +1895,7 @@ function TurnRowBody({
         <ProjectMemoryCard key={id} proposalId={id} />
       ))}
       {saved.map(s => (
-        <ProjectMemorySaved key={s.scope.groupId} {...s} />
+        <ProjectMemorySaved key={memoryScopeKey(s.scope)} {...s} />
       ))}
       {!botWorked &&
         footer &&

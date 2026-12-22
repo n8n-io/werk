@@ -289,6 +289,13 @@ function Details({
     if (groupPage?.tab) setTab(groupPage.tab);
   }
 
+  const activeTab =
+    (tab === 'Memory' && !hasMemory) || (tab === 'Worktrees' && !git)
+      ? group.id === 'default'
+        ? 'Resources'
+        : 'Overview'
+      : tab;
+
   async function startWork(task: LinearIssue | TodoItem) {
     const direct = await read();
     if (direct === null) return;
@@ -424,7 +431,7 @@ function Details({
             )}
           </PageHeader>
           <Tabs
-            value={tab}
+            value={activeTab}
             onValueChange={value => setTab(String(value))}
             className="gap-6"
           >
