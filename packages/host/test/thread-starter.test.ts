@@ -16,6 +16,10 @@ import {MAX_THREAD_ROUTINES} from '@n8n-werk/protocol/host-api/thread-routines';
 import type {AppContext} from '../src/app-context.ts';
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
 import {GitLocks} from '../src/git/git-locks.ts';
+import {
+  projectOrchestratorContext,
+  reportChildOutcome,
+} from '../src/issues/orchestrator-context.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {ThreadRoutines} from '../src/threads/thread-routines.ts';
 import {threadStarterHost} from '../src/threads/thread-starter.ts';
@@ -163,6 +167,7 @@ async function setup(
 
   const ctx = {
     store,
+    cloudHidden: () => false,
     env: {dataDir: path.join(dir, 'data')},
     gitLocks: new GitLocks(),
     settings: {
@@ -913,9 +918,10 @@ test('a full thread is refused when a schedule on it is planned, before any card
   assert.equal(remove?.changes?.[0]?.label, 'Remove schedule');
 });
 
-async function coordinator() {
+async function coordinator(workspace: 'app' | 'docs' = 'app') {
   const fixture = await setup();
-  const {store, app, ctx} = fixture;
+  const {store, ctx} = fixture;
+  const app = fixture[workspace];
   const group = {
     id: 'release',
     name: 'Release',
@@ -938,6 +944,141 @@ async function coordinator() {
 
   return {...fixture, group, parent, host: threadStarterHost(ctx, parent.id)};
 }
+
+test('an orchestrator can check and message existing project threads without delegation privileges', async () => {
+  const {host, store, ctx, docs, app, parent, group, queued, scout} =
+    await coordinator('docs');
+
+  const member = {workspaceGroupId: group.id};
+  const {id} = store.createThread(
+    docs.id,
+    'Notes',
+    'model-1',
+    undefined,
+    'local',
+    member,
+  );
+
+  assert.match(await host.check(id), /Notes/);
+  assert.doesNotMatch(await host.check(), /Notes/);
+  const plan = await host.planMessage!(id, 'Update notes');
+  assert.equal(plan.orchestratorGroupId, undefined);
+  assert.equal(host.autoReplyGroup?.(id), undefined);
+  await host.message!(id, plan.prompt, plan.orchestratorGroupId);
+  assert.equal(queued[0]?.threadId, id);
+  const peer = threadStarterHost(ctx, id);
+  await assert.rejects(
+    async () => peer.planMessage!(parent.id, 'reply'),
+    /not an active/,
+  );
+
+  const checking = host.check(id);
+  store.moveThreadToGroup(docs.id, 'default', id);
+  await assert.rejects(async () => checking, /not an active/);
+  store.saveWorkspaceGroup(app.id, group);
+  const other = store.createThread(
+    app.id,
+    'Other',
+    'model-1',
+    undefined,
+    'local',
+    member,
+  );
+
+  const hidden = [
+    {automationId: 'run'},
+    {privateTo: scout.id},
+    {fromBot: true},
+    {reviewOf: id},
+    {},
+  ].map(
+    opts =>
+      store.createThread(docs.id, 'Hidden', 'model-1', undefined, 'local', {
+        ...member,
+        ...opts,
+      }).id,
+  );
+
+  store.updateThreads([hidden.at(-1)!], {archivedAt: Date.now()});
+
+  for (const target of [id, parent.id, other.id, scout.threadId, ...hidden]) {
+    await assert.rejects(async () => host.check(target), /not an active/);
+    await assert.rejects(
+      async () => host.planMessage!(target, plan.prompt),
+      /not an active/,
+    );
+
+    await assert.rejects(
+      async () => host.message!(target, plan.prompt),
+      /not an active/,
+    );
+  }
+
+  assert.equal(queued.length, 1);
+});
+
+test('plain folder delegates without Git and stops sharing after the child moves', async () => {
+  const {host, ctx, docs, parent, group, store, events, queued} =
+    await coordinator('docs');
+
+  const input = {title: 'Draft notes', prompt: 'Write notes.'};
+  const plan = {domain: 'thread' as const, ...(await host.plan(input))};
+  assert.equal(plan.newWorktree, undefined);
+  assert.equal(plan.worktreeId, null);
+  assert.equal(plan.places.length, 1);
+  await assert.rejects(async () => host.start(plan, true), /no longer allowed/);
+  await assert.rejects(
+    async () =>
+      host.start({...plan, newWorktree: {branch: 'redirect', base: null}}),
+    /no longer allowed/,
+  );
+
+  store.setProjectOrchestration(docs.id, group.id, {
+    askBeforeStart: false,
+    autoReplies: true,
+  });
+
+  await host.start(plan, true);
+  const id = plan.threadId;
+  assert.equal(store.thread(id)?.workspaceGroupId, group.id);
+  assert.equal(store.thread(id)?.worktreeId, null);
+  assert.equal(host.autoReplyGroup?.(id), group.id);
+  assert.match(
+    await projectOrchestratorContext(ctx, parent.id),
+    new RegExp(id),
+  );
+
+  events.set(id, [
+    {
+      type: 'turn.started',
+      intent: {kind: 'thread', threadId: parent.id, title: 'Orchestrator'},
+    },
+    {type: 'assistant.delta', text: 'Notes ready.'},
+    {type: 'turn.finished', status: 'completed'},
+  ] as unknown as CoreEvent[]);
+
+  await reportChildOutcome(ctx, id);
+  assert.equal(queued[0]?.threadId, parent.id);
+  assert.match(queued[0]!.text, /Notes ready/);
+  const child = threadStarterHost(ctx, id);
+  const reply = await child.planMessage!(parent.id, 'More notes');
+  store.moveThreadToGroup(docs.id, 'default', id);
+  assert.equal(host.autoReplyGroup?.(id), undefined);
+  assert.doesNotMatch(
+    await projectOrchestratorContext(ctx, parent.id),
+    new RegExp(id),
+  );
+
+  await assert.rejects(async () => host.check(id), /not an active/);
+  await assert.rejects(
+    async () =>
+      child.message!(parent.id, reply.prompt, reply.orchestratorGroupId),
+    /not an active/,
+  );
+
+  await reportChildOutcome(ctx, id);
+  assert.equal(queued.length, 1);
+});
 
 test('orchestrator starts each child linked in a separate group worktree before the first turn', async () => {
   const {host, ctx, store, app, group, parent, started} = await coordinator();
@@ -979,6 +1120,12 @@ test('orchestrator starts each child linked in a separate group worktree before 
   );
 
   assert.match(started[0]!.text, new RegExp(parent.id));
+  const worktree = store.thread(a.threadId)!.worktreeId!;
+  const existing = store.createThread(app.id, 'Existing', 'model-1', worktree);
+  const message = await host.planMessage!(existing.id, 'Update');
+  assert.equal(message.orchestratorGroupId, undefined);
+  assert.equal(host.autoReplyGroup?.(existing.id), undefined);
+  assert.match(await host.check(existing.id), /Existing/);
   const child = threadStarterHost(ctx, a.threadId);
   assert.equal(host.autoReplyGroup?.(a.threadId), group.id);
   assert.equal(child.autoReplyGroup?.(parent.id), group.id);
@@ -997,6 +1144,12 @@ test('orchestrator starts each child linked in a separate group worktree before 
   store.moveWorktreesToGroup(app.id, 'default', [
     store.thread(a.threadId)!.worktreeId!,
   ]);
+
+  await assert.rejects(async () => host.check(existing.id), /not an active/);
+  await assert.rejects(
+    async () => host.message!(existing.id, message.prompt),
+    /not an active/,
+  );
 
   await assert.rejects(async () => host.check(a.threadId), /not an active/);
   await assert.rejects(

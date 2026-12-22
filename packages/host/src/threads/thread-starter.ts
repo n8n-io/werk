@@ -9,6 +9,7 @@ import {
   resolveSchedule,
 } from '@n8n-werk/protocol/host-api/schedule';
 import type {ThreadRoutine} from '@n8n-werk/protocol/host-api/thread-routines';
+import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {formatQueuedBotItem} from '../bots/bot-guidance';
@@ -198,11 +199,18 @@ export function threadStarterHost(
       groupId === 'default' ||
       (!includeArchived && t.archivedAt) ||
       t.worktreeId ||
+      t.privateTo ||
+      t.automationId ||
+      t.reviewOf ||
+      t.fromBot ||
       isBotPlace(t.projectId)
     )
       return;
 
-    return store.project(t.projectId)?.groups?.find(g => g.id === groupId);
+    const project = store.project(t.projectId);
+    const group = project?.groups?.find(g => g.id === groupId);
+
+    return project && group && {project, group};
   };
 
   const checkRestore = (id: string, archived?: boolean) => {
@@ -215,17 +223,17 @@ export function threadStarterHost(
   };
 
   const orchestration = () => {
-    const group = liveGroup(parentId);
+    const live = liveGroup(parentId);
+    if (!live) return;
 
-    return (
-      group && {
-        groupId: group.id,
-        askBeforeStart: group.orchestration?.askBeforeStart !== false,
-      }
-    );
+    return {
+      groupId: live.group.id,
+      sharedFolder: usesProjectThreads(live.project),
+      askBeforeStart: live.group.orchestration?.askBeforeStart !== false,
+    };
   };
 
-  const delegation = (threadId: string) => {
+  const projectContact = (threadId: string) => {
     const sender = own();
     const target = store.thread(threadId);
     if (
@@ -235,23 +243,38 @@ export function threadStarterHost(
       sender.id === target.id
     )
       return;
-    const [parent, child] = sender.orchestratorGroupId
+    const [parent, member] = sender.orchestratorGroupId
       ? [sender, target]
       : [target, sender];
 
-    const group = liveGroup(parent.id);
+    const group = liveGroup(parent.id)?.group;
     if (
       !group ||
-      child.startedBy !== parent.id ||
-      child.archivedAt ||
-      child.privateTo ||
-      !child.worktreeId ||
-      !group.worktreeIds.includes(child.worktreeId) ||
-      !store.worktreeOf(parent.projectId, child.id)
+      member.archivedAt ||
+      member.privateTo ||
+      member.automationId ||
+      member.reviewOf ||
+      member.orchestratorGroupId ||
+      ctx.bots.ofThread(member.id) ||
+      isBotWork(ctx, member.id) ||
+      (member.worktreeId
+        ? !group.worktreeIds.includes(member.worktreeId) ||
+          !store.worktreeOf(parent.projectId, member.id)
+        : member.workspaceGroupId !== group.id)
     )
       return;
 
-    return group;
+    const direct = member.startedBy === parent.id;
+    // Only the orchestrator can initiate contact outside a delegation.
+    if (!direct && !sender.orchestratorGroupId) return;
+
+    return {group, direct};
+  };
+
+  const delegation = (threadId: string) => {
+    const contact = projectContact(threadId);
+
+    return contact?.direct ? contact.group : undefined;
   };
 
   const autoReplyGroup = (threadId: string) => {
@@ -261,13 +284,15 @@ export function threadStarterHost(
   };
 
   const checkRecipient = (threadId: string) => {
+    const sender = own();
+    if (!sender) throw new Error('This thread is gone.');
     if (
-      (own()?.orchestratorGroupId ||
+      (sender.orchestratorGroupId ||
         store.thread(threadId)?.orchestratorGroupId) &&
-      !delegation(threadId)
+      !projectContact(threadId)
     )
       throw new Error(
-        'This thread is not an active participant in that delegation.',
+        'This thread is not an active participant in this project or delegation.',
       );
   };
 
@@ -284,6 +309,7 @@ export function threadStarterHost(
     const t = store.thread(threadId)!;
     const status = ctx.threads.status(threadId);
     const digest = runDigest(await ctx.threads.peekEvents(threadId));
+    checkRecipient(threadId);
     const state =
       status === 'running'
         ? 'working'
@@ -369,7 +395,12 @@ export function threadStarterHost(
       if (parent.orchestratorGroupId && !group)
         throw new Error('This project orchestrator is no longer active.');
 
-      if (group) {
+      if (group?.sharedFolder) {
+        if (branch || existing || from)
+          throw new Error(
+            'Children share this folder. Omit branch, existing and from.',
+          );
+      } else if (group) {
         if (existing)
           throw new Error(
             'A project orchestrator needs a new branch for each child.',
@@ -486,7 +517,8 @@ export function threadStarterHost(
         projectId: place.projectId,
         worktreeId: place.worktreeId,
         placement: place.placement,
-        places: all,
+        places: group ? [place] : all,
+        ...(group && {orchestratorGroupId: group.groupId}),
         ...runsOn,
       };
     },
@@ -507,12 +539,16 @@ export function threadStarterHost(
           (p.orchestratorGroupId &&
             (group?.groupId !== p.orchestratorGroupId ||
               current.projectId !== p.projectId ||
-              !p.newWorktree ||
-              p.newWorktree.existing ||
+              p.worktreeId !== null ||
+              (group.sharedFolder
+                ? Boolean(p.newWorktree) ||
+                  p.placement !==
+                    (ctx.env.cloudOnly ? 'cloud' : current.placement)
+                : !p.newWorktree || p.newWorktree.existing) ||
               (automatic && group.askBeforeStart)))
         )
           throw new Error(
-            'This delegation is no longer allowed. Propose a new worktree in this project again.',
+            'This delegation is no longer allowed. Propose the thread in this project again.',
           );
       };
 
@@ -609,6 +645,8 @@ export function threadStarterHost(
             }),
             id: p.threadId,
             ...(linked && {startedBy: parentId}),
+            ...(p.orchestratorGroupId &&
+              !made && {workspaceGroupId: p.orchestratorGroupId}),
             ...(isBotWork(ctx, parentId) && {fromBot: true}),
             // A bot's thread for its own use stays out of the user's lists; one they asked for shows like theirs.
             ...(bot &&
@@ -1177,7 +1215,7 @@ export function threadStarterHost(
     async check(threadId) {
       if (threadId) {
         const t = store.thread(threadId);
-        if (!t || t.startedBy !== parentId)
+        if (!t || (!own()?.orchestratorGroupId && t.startedBy !== parentId))
           throw new Error(
             `This thread didn't start a thread with id ${threadId}.`,
           );

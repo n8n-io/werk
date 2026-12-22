@@ -1,4 +1,5 @@
 import {runDigest} from '@n8n-werk/protocol/host-api/run-digest';
+import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {threadStarterHost} from '../threads/thread-starter';
@@ -25,10 +26,15 @@ export async function projectOrchestratorContext(
     .filter(
       t =>
         t.projectId === project.id &&
-        t.worktreeId &&
-        members.has(t.worktreeId) &&
+        !t.orchestratorGroupId &&
+        (t.worktreeId
+          ? members.has(t.worktreeId)
+          : t.workspaceGroupId === group.id) &&
         !t.archivedAt &&
         !t.privateTo &&
+        !t.fromBot &&
+        !t.automationId &&
+        !ctx.cloudHidden(t) &&
         !t.reviewOf,
     )
     .slice(0, 80)
@@ -36,7 +42,8 @@ export async function projectOrchestratorContext(
       title: t.title,
       worktree: t.worktreeId,
       status: ctx.threads.status(t.id),
-      childId: t.startedBy === threadId ? t.id : undefined,
+      id: t.id,
+      child: t.startedBy === threadId,
     }));
 
   const tasks =
@@ -62,8 +69,11 @@ export async function projectOrchestratorContext(
       : [];
 
   return [
+    usesProjectThreads(project)
+      ? 'Children share this workspace folder. Omit branch from start and plan items. Give children non-overlapping work.'
+      : 'Use a fresh branch per child.',
     group.orchestration?.askBeforeStart === false
-      ? 'User allows starts without a plan card. Use start with a fresh branch per child unless the user requests a plan.'
+      ? 'User allows starts without a plan card. Use start unless the user requests a plan.'
       : 'Use plan for approval before launching work.',
     group.orchestration?.autoReplies === false
       ? 'Automatic reports are disabled. Check progress on request; messages need approval.'

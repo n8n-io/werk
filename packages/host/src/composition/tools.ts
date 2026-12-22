@@ -27,6 +27,9 @@ import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
 import {projectOrchestratorContext} from '../issues/orchestrator-context';
+import {orchestratorFileTools} from '../issues/orchestrator-files';
+import {orchestratorHistoryTools} from '../issues/orchestrator-history';
+import {orchestratorMcpTools} from '../issues/orchestrator-mcp';
 import {projectBriefTools} from '../issues/project-brief';
 import {projectsEnabled, requireProjects} from '../issues/projects-flag';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
@@ -70,14 +73,18 @@ const UNATTENDED: ToolProvider = {
 };
 
 /** Keep the regular thread tool's approval flow, but don't expose arbitrary starts, messages, edits or schedules. */
-function orchestratorTools(ctx: AppContext, threadId: string): ToolProvider {
+async function orchestratorTools(
+  ctx: AppContext,
+  projectId: string,
+  threadId: string,
+): Promise<ToolProvider> {
   const host = threadStarterHost(ctx, threadId);
   const coordination = threadAppTool(host);
   const {parse} = coordination.spec;
   coordination.spec = {
     ...coordination.spec,
     description:
-      'Plan up to five child threads on distinct branches (plan with items), start one on a fresh branch (start with title, branch and prompt), check child status (check, optionally with thread id), or message a direct child (message with thread id and message). Children can report back automatically.',
+      'Plan up to five child threads (plan with items), start one (start with title and prompt; include a fresh branch only in Git workspaces), check status (check with a project thread id, or omit for direct children), or message an existing project thread by id. Only direct children can report back automatically.',
     parse(raw) {
       const result = parse(raw);
       if (!result.ok) return result;
@@ -93,40 +100,43 @@ function orchestratorTools(ctx: AppContext, threadId: string): ToolProvider {
         };
       if (action === 'plan' || action === 'start' || action === 'check')
         return result;
-      if (
-        action === 'message' &&
-        thread &&
-        ctx.store.thread(thread.trim())?.startedBy === threadId
-      )
-        return result;
+      // The host validates live membership at both proposal and delivery.
+      if (action === 'message' && thread) return result;
 
       return {
         ok: false,
         error:
-          'Only planning, starting, checking and messaging direct children is allowed.',
+          'Only plan, start, check and message within the project are available.',
       };
     },
   };
 
-  return mergeProviders(askUserTools(), {
-    tools: {},
-    omitBuiltins: true,
-    deferred: [
-      {
-        name: 'werk',
-        summary: 'Coordinate child threads',
-        tools: {[APP_TOOLS.thread]: coordination},
-      },
-    ],
-    sections: [
-      {
-        slot: 'app',
-        title: 'Project status',
-        own: true,
-        refreshContext: () => projectOrchestratorContext(ctx, threadId),
-      },
-    ],
-  });
+  return mergeProviders(
+    askUserTools(),
+    orchestratorHistoryTools(ctx, threadId),
+    orchestratorFileTools(ctx, threadId),
+    projectBriefTools(ctx, projectId, threadId),
+    await orchestratorMcpTools(ctx, threadId),
+    {
+      tools: {},
+      omitBuiltins: true,
+      deferred: [
+        {
+          name: 'werk',
+          summary: 'Coordinate project threads',
+          tools: {[APP_TOOLS.thread]: coordination},
+        },
+      ],
+      sections: [
+        {
+          slot: 'app',
+          title: 'Project status',
+          own: true,
+          refreshContext: () => projectOrchestratorContext(ctx, threadId),
+        },
+      ],
+    },
+  );
 }
 
 /**
@@ -140,7 +150,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     if (store.thread(threadId)?.orchestratorGroupId) {
       requireProjects(ctx);
 
-      return orchestratorTools(ctx, threadId);
+      return orchestratorTools(ctx, projectId, threadId);
     }
 
     // An agent review reads, runs and reports findings; it has nobody to ask and nothing to show, and keeps no memory.

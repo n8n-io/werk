@@ -431,7 +431,7 @@ const orchestrator = (started: string[]): ThreadStarterHost => ({
   async planMessage(id, text) {
     return {
       ...(await threadHost.planMessage!(id, text)),
-      orchestratorGroupId: 'release',
+      ...(id === 'child' && {orchestratorGroupId: 'release'}),
     };
   },
   start(p) {
@@ -486,6 +486,11 @@ test('project starts and replies that ask keep their card with Full access', asy
 
   assert.equal(await needsUser(orchestrator([]), inWorktree), true);
   assert.equal(await needsUser(orchestrator([]), message), true);
+  assert.equal(
+    await needsUser(orchestrator([]), {...message, thread: 'existing'}),
+    false,
+  );
+
   assert.equal(await needsUser(threadHost, inWorktree), false);
   assert.equal(await needsUser(threadHost, message), false);
 });
@@ -503,6 +508,7 @@ test('a plan uses the multiple choice card and launches only explicit selections
   let skip = true;
   let decision: 'allow' | 'deny' = 'allow';
   const cards: string[] = [];
+  let sharedFolder = false;
   const signal = new AbortController().signal;
   const flow = new ApprovalFlow({
     opts: {
@@ -525,7 +531,10 @@ test('a plan uses the multiple choice card and launches only explicit selections
         const q = gate.action.questions[0]!;
         assert.equal(q.multiple, true);
         assert.equal(q.threadPlan, true);
-        assert.equal(q.options?.[1]?.description, 'fix/B: Fix B');
+        assert.equal(
+          q.options?.[1]?.description,
+          sharedFolder ? 'Fix B' : 'fix/B: Fix B',
+        );
 
         return {
           approved: true,
@@ -583,4 +592,26 @@ test('a plan uses the multiple choice card and launches only explicit selections
   assert.equal((await tool.run(input, run)).ok, false);
   assert.deepEqual(started, ['B', 'C']);
   assert.deepEqual(cards, ['app', 'app', 'question', 'question', 'question']);
+
+  sharedFolder = true;
+  decision = 'allow';
+  const plain = threadAppTool({
+    ...orchestrator(started),
+    orchestration: () => ({
+      groupId: 'release',
+      sharedFolder,
+      askBeforeStart: false,
+    }),
+  });
+
+  const branchless = {
+    action: 'plan',
+    items: items.map(({title, prompt}) => ({title, prompt})),
+  };
+
+  assert.ok(plain.spec.parse(branchless).ok);
+  assert.equal((await tool.run(branchless, run)).ok, false);
+  assert.equal((await plain.run(branchless, run)).ok, true);
+  assert.deepEqual(started, ['B', 'C', 'B', 'C']);
+  assert.equal(await decide(plain, start), 'allow');
 });
