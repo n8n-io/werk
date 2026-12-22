@@ -1006,6 +1006,21 @@ test('refresh on a closed connection is a safe no-op and input errors after TTL 
   await provider.deferred?.[0]?.refresh?.(true);
 });
 
+test('namespace tools cache recomputes when connection state transitions from starting to connected', async t => {
+  const {provider, service} = await changingServer(t);
+  const [conn] = await service.connections();
+  const ns = provider.deferred?.[0];
+  assert.ok(conn && ns);
+
+  // Simulate reading ns.tools while conn.tools is already populated but state is still starting.
+  conn.state = 'starting';
+  assert.deepEqual(Object.keys(ns.tools), []);
+
+  // Once state becomes connected with the same conn.tools array identity, tools must appear.
+  conn.state = 'connected';
+  assert.deepEqual(Object.keys(ns.tools), ['save']);
+});
+
 /** Use the real HTTP transport. The server fails the first calls for each key. */
 async function retryServer(t: TestContext, onFailure?: (key: string) => void) {
   const calls = new Map<string, number>();

@@ -612,6 +612,7 @@ export class McpService {
 
       if (!ns) {
         let listed = conn.tools;
+        let listedState = conn.state;
         let tools = connectionTools(conn, beforeCall);
         ns = {
           name: conn.server,
@@ -624,8 +625,9 @@ export class McpService {
             return conn.instructions;
           },
           get tools() {
-            if (listed !== conn.tools) {
+            if (listed !== conn.tools || listedState !== conn.state) {
               listed = conn.tools;
+              listedState = conn.state;
               tools = connectionTools(conn, beforeCall);
             }
 

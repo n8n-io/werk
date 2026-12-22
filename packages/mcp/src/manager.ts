@@ -376,12 +376,14 @@ export class McpManager {
         conn.tools = (await client.listTools()).tools;
         let listedAt = Date.now();
         let refreshing: Promise<void> | undefined;
+        let refreshForced = false;
         let dirty = false;
         const live = () =>
           current() && conn.client === client && conn.state === 'connected';
 
-        const runRefresh = (): Promise<void> => {
+        const runRefresh = (forced: boolean): Promise<void> => {
           dirty = false;
+          refreshForced = forced;
           const run = client
             .listTools(undefined, {
               timeout: REFRESH_TIMEOUT_MS,
@@ -398,10 +400,13 @@ export class McpManager {
               // Keep the last complete list and its validators on transient failures.
             })
             .then(() => {
-              if (dirty && live()) return runRefresh();
+              if (dirty && live()) return runRefresh(true);
             })
             .finally(() => {
-              if (refreshing === run) refreshing = undefined;
+              if (refreshing === run) {
+                refreshing = undefined;
+                refreshForced = false;
+              }
             });
 
           refreshing = run;
@@ -411,10 +416,16 @@ export class McpManager {
 
         const refresh = async (force = false) => {
           if (!live()) return;
-          if (refreshing) return refreshing;
+
+          if (refreshing) {
+            if (force && !refreshForced) dirty = true;
+
+            return refreshing;
+          }
+
           if (!force && Date.now() - listedAt < TOOL_LIST_TTL_MS) return;
 
-          return runRefresh();
+          return runRefresh(force);
         };
 
         conn.refreshTools = refresh;
@@ -429,7 +440,7 @@ export class McpManager {
               return refreshing;
             }
 
-            return runRefresh();
+            return runRefresh(true);
           },
         );
       } else {
