@@ -611,8 +611,7 @@ export class McpService {
       let ns = namespaceCache.get(conn);
 
       if (!ns) {
-        let listed = conn.tools;
-        let listedState = conn.state;
+        let listed = conn.state === 'connected' ? conn.tools : undefined;
         let tools = connectionTools(conn, beforeCall);
         ns = {
           name: conn.server,
@@ -625,9 +624,8 @@ export class McpService {
             return conn.instructions;
           },
           get tools() {
-            if (listed !== conn.tools || listedState !== conn.state) {
+            if (conn.state === 'connected' && listed !== conn.tools) {
               listed = conn.tools;
-              listedState = conn.state;
               tools = connectionTools(conn, beforeCall);
             }
 

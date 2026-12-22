@@ -1006,19 +1006,26 @@ test('refresh on a closed connection is a safe no-op and input errors after TTL 
   await provider.deferred?.[0]?.refresh?.(true);
 });
 
-test('namespace tools cache recomputes when connection state transitions from starting to connected', async t => {
+test('namespace tools cache populates after startup and keeps wrappers across needs-auth', async t => {
   const {provider, service} = await changingServer(t);
   const [conn] = await service.connections();
-  const ns = provider.deferred?.[0];
-  assert.ok(conn && ns);
+  assert.ok(conn);
 
-  // Simulate reading ns.tools while conn.tools is already populated but state is still starting.
+  // Simulate a namespace created while conn.tools is already populated but state is still starting.
   conn.state = 'starting';
-  assert.deepEqual(Object.keys(ns.tools), []);
+  const freshProvider = await service.forSession(undefined, 0);
+  const startingNs = freshProvider.deferred?.[0];
+  assert.ok(startingNs);
+  assert.deepEqual(Object.keys(startingNs.tools), []);
 
   // Once state becomes connected with the same conn.tools array identity, tools must appear.
   conn.state = 'connected';
-  assert.deepEqual(Object.keys(ns.tools), ['save']);
+  assert.deepEqual(Object.keys(startingNs.tools), ['save']);
+
+  // Entering needs-auth (e.g. cancelled sign-in after 401) must keep the wrappers for sign-in recovery.
+  conn.state = 'needs-auth';
+  assert.deepEqual(Object.keys(startingNs.tools), ['save']);
+  assert.deepEqual(Object.keys(provider.deferred?.[0]?.tools ?? {}), ['save']);
 });
 
 /** Use the real HTTP transport. The server fails the first calls for each key. */
