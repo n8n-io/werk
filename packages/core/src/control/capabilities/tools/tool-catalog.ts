@@ -399,9 +399,11 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
         INPUT_ERROR.test(result.output) &&
         !withSchema.has(result)
       ) {
+        const latest = target.ns.tools[target.name] ?? target.tool;
+
         return showsSchema({
           ...result,
-          output: `${result.output}\n${schemaOf(target.tool)}`,
+          output: `${result.output}\n${schemaOf(latest)}`,
         });
       }
 

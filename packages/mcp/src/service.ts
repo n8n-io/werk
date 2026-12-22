@@ -727,7 +727,7 @@ export class McpService {
           async refreshContext() {
             // Inline signatures can skip find_tools. Refresh stale connections before rendering them.
             if (waitMs > 0)
-              await withinBudget(conns.map(conn => conn.refreshTools?.()));
+              await withinBudget(liveDeferred().map(ns => ns.refresh?.(false)));
 
             return lines.join('\n');
           },

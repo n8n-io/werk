@@ -175,6 +175,7 @@ export class McpManager {
         conn.state = 'needs-auth';
         void conn.client?.close().catch(() => {});
         conn.client = undefined;
+        conn.refreshTools = undefined;
         conn.events = undefined;
         this.onChange();
       };
@@ -257,7 +258,12 @@ export class McpManager {
 
         conn.reconnecting ??= (async () => {
           staleClient.onclose = undefined;
-          if (conn.client === staleClient) conn.client = undefined;
+
+          if (conn.client === staleClient) {
+            conn.client = undefined;
+            conn.refreshTools = undefined;
+          }
+
           await staleClient.close().catch(() => {});
           if (this.connections.get(key) !== conn) return undefined;
           await this.start(key, conn, launch, authProvider);
@@ -370,15 +376,13 @@ export class McpManager {
         conn.tools = (await client.listTools()).tools;
         let listedAt = Date.now();
         let refreshing: Promise<void> | undefined;
+        let dirty = false;
         const live = () =>
           current() && conn.client === client && conn.state === 'connected';
 
-        const refresh = async (force = false) => {
-          if (!live()) return;
-          if (refreshing) return refreshing;
-          if (!force && Date.now() - listedAt < TOOL_LIST_TTL_MS) return;
-
-          refreshing = client
+        const runRefresh = (): Promise<void> => {
+          dirty = false;
+          const run = client
             .listTools(undefined, {
               timeout: REFRESH_TIMEOUT_MS,
               cacheMode: 'refresh',
@@ -393,16 +397,40 @@ export class McpManager {
             .catch(() => {
               // Keep the last complete list and its validators on transient failures.
             })
+            .then(() => {
+              if (dirty && live()) return runRefresh();
+            })
             .finally(() => {
-              refreshing = undefined;
+              if (refreshing === run) refreshing = undefined;
             });
 
-          return refreshing;
+          refreshing = run;
+
+          return run;
+        };
+
+        const refresh = async (force = false) => {
+          if (!live()) return;
+          if (refreshing) return refreshing;
+          if (!force && Date.now() - listedAt < TOOL_LIST_TTL_MS) return;
+
+          return runRefresh();
         };
 
         conn.refreshTools = refresh;
-        client.setNotificationHandler('notifications/tools/list_changed', () =>
-          refresh(true),
+        client.setNotificationHandler(
+          'notifications/tools/list_changed',
+          () => {
+            if (!live()) return;
+
+            if (refreshing) {
+              dirty = true;
+
+              return refreshing;
+            }
+
+            return runRefresh();
+          },
         );
       } else {
         conn.tools = [];
@@ -453,6 +481,7 @@ export class McpManager {
 
       await conn.client?.close().catch(() => {});
       conn.client = undefined;
+      conn.refreshTools = undefined;
       conn.events = undefined;
     }
 

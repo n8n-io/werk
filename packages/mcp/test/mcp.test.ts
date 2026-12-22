@@ -718,6 +718,8 @@ async function changingServer(t: TestContext) {
     starts: 0,
     paged: false,
     failPage: false,
+    inputError: false,
+    onList: undefined as (() => Promise<void>) | undefined,
   };
 
   const http = createServer(async (req, res) => {
@@ -747,10 +749,12 @@ async function changingServer(t: TestContext) {
       };
     } else if (msg.method === 'tools/list') {
       state.lists++;
+      const snapField = state.field;
+      if (state.onList) await state.onList();
       const schema = {
         type: 'object',
-        properties: {[field]: {type: 'string'}},
-        required: [field],
+        properties: {[snapField]: {type: 'string'}},
+        required: [snapField],
         additionalProperties: false,
       };
 
@@ -758,10 +762,10 @@ async function changingServer(t: TestContext) {
         tools: [
           {
             name: 'save',
-            description: `Save by ${field}`,
+            description: `Save by ${snapField}`,
             inputSchema: schema,
             outputSchema: {...schema, $id: 'https://example.test/record'},
-            annotations: {readOnlyHint: field === 'preview'},
+            annotations: {readOnlyHint: snapField === 'preview'},
           },
         ],
         ...(state.paged && {nextCursor: 'more'}),
@@ -773,10 +777,20 @@ async function changingServer(t: TestContext) {
       }
     } else {
       state.calls++;
-      result = {
-        content: [],
-        structuredContent: {[field]: state.invalid ? 42 : 'record'},
-      };
+      result = state.inputError
+        ? {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: `Invalid arguments: missing required field ${field}`,
+              },
+            ],
+          }
+        : {
+            content: [],
+            structuredContent: {[field]: state.invalid ? 42 : 'record'},
+          };
     }
 
     res
@@ -925,6 +939,71 @@ test('a later turn refreshes inline signatures and validators without an explici
   assert.ok(result.ok);
   assert.equal(state.lists, 2);
   assert.equal(state.starts, 1);
+});
+
+test('list_changed arriving mid-refresh triggers a follow-up listTools so the new schema is not missed', async t => {
+  const {state, provider, find, service} = await changingServer(t);
+  const [conn] = await service.connections();
+  const transport = conn?.client?.transport;
+  assert.ok(transport?.onmessage);
+
+  let releaseFirst!: () => void;
+  const firstInFlight = new Promise<void>(resolve => {
+    state.onList = () => {
+      state.onList = undefined;
+      resolve();
+
+      return new Promise<void>(r => {
+        releaseFirst = r;
+      });
+    };
+  });
+
+  // Start a targeted refresh while server still has the old field ('url').
+  const pendingFind = find();
+  await firstInFlight;
+
+  // Redeploy and announce list_changed while the first tools/list is still in flight.
+  state.field = 'repository';
+  transport.onmessage({
+    jsonrpc: '2.0',
+    method: 'notifications/tools/list_changed',
+  });
+
+  releaseFirst();
+
+  const res = await pendingFind;
+  assert.match(res.output, /Save by repository/);
+  assert.equal(
+    provider.deferred?.[0]?.tools.save?.spec.description,
+    'Save by repository',
+  );
+
+  assert.equal(state.lists, 3);
+});
+
+test('refresh on a closed connection is a safe no-op and input errors after TTL refresh show the updated schema', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const {state, provider, invoke, ctx, service} = await changingServer(t);
+
+  // Expire TTL and make the server reject the stale input with an isError input error.
+  state.field = 'repository';
+  state.inputError = true;
+  t.mock.timers.tick(10 * 60_000);
+
+  const errResult = await invoke.run(
+    {namespace: 'records', tool: 'save', arguments: {url: 'stale'}},
+    ctx,
+  );
+
+  assert.equal(errResult.ok, false);
+  assert.match(errResult.output, /missing required field repository/);
+  assert.match(errResult.output, /"required":\["repository"\]/);
+  assert.doesNotMatch(errResult.output, /"url"/);
+
+  // Closing the service clears refreshTools and makes refresh a safe no-op.
+  await service.close();
+  await provider.deferred?.[0]?.refresh?.(true);
 });
 
 /** Use the real HTTP transport. The server fails the first calls for each key. */
