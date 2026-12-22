@@ -78,7 +78,7 @@ export function ProjectFolders({
 }): ReactNode {
   return (
     <ProjectDropZone
-      threadGroups={onNewThread ? sections.map(s => s.group) : undefined}
+      threadGroups={sections.map(s => s.group)}
       project={project}
       onReveal={folders.reveal}
     >

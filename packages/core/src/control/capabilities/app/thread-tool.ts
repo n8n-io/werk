@@ -130,7 +130,7 @@ const Input = z.object({
     .max(5)
     .optional()
     .describe(
-      'plan: up to five independent tasks, each with a self-contained brief. For Git, include a unique new branch per task. Branch and prompt together must fit 498 characters.',
+      'plan: up to five independent tasks, each with a self-contained brief. In a Git workspace, give each task that changes code its own new branch (it starts in a new worktree), and omit branch for a task that changes no code (it starts in the main checkout, no worktree). Keep branch and prompt together under 470 characters.',
     ),
   title: z
     .string()
@@ -284,13 +284,22 @@ export interface ThreadToolOptions {
   projects?: boolean;
 }
 
+/** A child starts in a new worktree on a new branch, or without one in the orchestrator's own checkout or folder. */
 function matchesDelegation(plan: ThreadPlan, sharedFolder = false): boolean {
   return (
     plan.worktreeId === null &&
-    (sharedFolder
-      ? !plan.newWorktree
-      : Boolean(plan.newWorktree && !plan.newWorktree.existing))
+    (!plan.newWorktree || (!sharedFolder && !plan.newWorktree.existing))
   );
+}
+
+/** Where a planned child starts, said plainly on the card. */
+function startsIn(plan: ThreadPlan): string {
+  if (plan.newWorktree) return `a new worktree on ${plan.newWorktree.branch}`;
+  const main = plan.places.find(
+    p => p.projectId === plan.projectId && p.worktreeId === null,
+  );
+
+  return `${main?.name ?? 'the main checkout'} (no worktree)`;
 }
 
 export function threadAppTool(
@@ -311,7 +320,7 @@ export function threadAppTool(
           ? '\nProject orchestrator: ' +
             (orchestration.sharedFolder
               ? 'Children share the workspace folder. Omit branch.'
-              : 'Start always creates a separate worktree in this project. Name a fresh branch.') +
+              : 'In this Git workspace a child starts either with branch, in a new worktree on that new branch, or without branch, in the main checkout with no worktree. Omit branch for research, investigation, planning and other work that changes no code. Give each child that changes code its own distinct branch, and never start two code-changing children on the same checkout. When the user says they do not want a worktree, omit branch.') +
             ' Use plan with items to let the user select which tasks to launch together. Tell children to message you with progress and questions. Use check or message by id for any active thread in this project. Only direct children can reply automatically. Wait for results rather than polling.'
           : ''),
     schema: projects ? Input : InputWithoutProjects,
@@ -667,12 +676,11 @@ async function runPlan(
     );
   if (!items?.length || items.length > 5)
     return fail('plan needs one to five items.');
-  if (
-    !group.sharedFolder &&
-    (items.some(i => !i.branch) ||
-      new Set(items.map(i => i.branch)).size !== items.length)
-  )
-    return fail('Git plans need distinct branches.');
+  const branches = items.flatMap(i => (i.branch ? [i.branch] : []));
+  if (!group.sharedFolder && new Set(branches).size !== branches.length)
+    return fail(
+      'Each child with a branch needs its own: two items name the same branch.',
+    );
   const plans: {
     plan: ThreadPlan;
     option: {label: string; description: string};
@@ -685,19 +693,20 @@ async function runPlan(
       !matchesDelegation(plan, group.sharedFolder)
     )
       return fail('The project changed. Propose the plan again.');
-    if (
-      plan.newWorktree &&
-      plan.newWorktree.branch.length + plan.prompt.length > 498
-    )
-      return fail('Each branch and prompt together must fit 498 characters.');
+    // Every Git item says where it starts: "In a new worktree on <branch>" or "In <default branch> (no worktree)".
+    const description = group.sharedFolder
+      ? plan.prompt
+      : `In ${startsIn(plan)}: ${plan.prompt}`;
+
+    if (description.length > 500)
+      return fail(
+        'Each branch and prompt together must fit 470 characters. Shorten the prompt of "' +
+          plan.title +
+          '".',
+      );
     plans.push({
       plan,
-      option: {
-        label: `${plans.length + 1}. ${plan.title}`,
-        description: plan.newWorktree
-          ? `${plan.newWorktree.branch}: ${plan.prompt}`
-          : plan.prompt,
-      },
+      option: {label: `${plans.length + 1}. ${plan.title}`, description},
     });
   }
 
@@ -709,7 +718,7 @@ async function runPlan(
         threadPlan: true,
         prompt: group.sharedFolder
           ? 'Start this thread in the shared folder?'
-          : 'Start this thread in a new worktree?',
+          : `Start this thread in ${startsIn(plans[0]!.plan)}?`,
         details: single.label + '\n\n' + single.description,
       }
     : {
@@ -718,7 +727,7 @@ async function runPlan(
         threadPlan: true,
         prompt: group.sharedFolder
           ? 'Which threads should start in the shared folder?'
-          : 'Which threads should start, each in a new worktree?',
+          : 'Which threads should start? Each says where it runs: in a new worktree on its branch, or in the main checkout with no worktree.',
         options,
       };
 

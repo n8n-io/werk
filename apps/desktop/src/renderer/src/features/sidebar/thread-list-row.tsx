@@ -90,10 +90,13 @@ export const ThreadListRow = memo(function ThreadListRow({
     void host.openThread(thread.id);
   };
 
-  const moves = useContext(ThreadMoves);
+  // A thread in a worktree moves between projects with its worktree; one in a plain folder or the main checkout
+  // carries its own project.
+  const threadMoves = useContext(ThreadMoves);
+  const moves = thread.worktreeId === null ? threadMoves : null;
   const beginDrag = useContext(ProjectDrag);
   const from = thread.workspaceGroupId ?? 'default';
-  const item = {id: thread.id, name: thread.title};
+  const item = {id: thread.id, name: thread.title, thread: true};
   const mark = hasMark(thread);
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.

@@ -17,7 +17,7 @@ import {dismissNotice, showNotice} from '@/lib/notify';
 import {ProjectDrag, ProjectDropTarget, ThreadMoves} from './project-drag';
 
 interface Drag {
-  item: {id: string; name: string};
+  item: {id: string; name: string; thread?: boolean};
   from: string;
   x: number;
   y: number;
@@ -31,7 +31,8 @@ export function ProjectDropZone({
   children,
 }: {
   project: Project;
-  threadGroups?: WorkspaceGroup[];
+  /** The projects a thread outside a worktree can move between. */
+  threadGroups: WorkspaceGroup[];
   onReveal: (id: string) => void;
   children: ReactNode;
 }): ReactNode {
@@ -116,7 +117,7 @@ export function ProjectDropZone({
       if (!dest || id === from) return;
 
       const assign = (groupId: string) =>
-        threadGroups
+        item.thread
           ? host.moveThreadToGroup(project.id, groupId, item.id)
           : assignWorktree(project.id, groupId, item.id);
 
@@ -143,12 +144,11 @@ export function ProjectDropZone({
         report(error);
       }
     },
-    [project, threadGroups, onReveal],
+    [project, onReveal],
   );
 
   const threadMoves = useMemo(
-    () =>
-      multiple && threadGroups ? {groups: threadGroups, move: drop} : null,
+    () => (multiple ? {groups: threadGroups, move: drop} : null),
     [multiple, threadGroups, drop],
   );
 
