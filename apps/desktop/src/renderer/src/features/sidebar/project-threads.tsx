@@ -8,7 +8,6 @@ import type {
   WorkspaceGroup,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
-import {PlusIcon} from 'lucide-react';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {shareStructure} from '@/app/share-structure';
@@ -24,7 +23,6 @@ import {
   assignWorktree,
   defaultGroup,
   selectedGroup,
-  openGroupPage,
 } from '@/features/workspace-groups/state';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -49,8 +47,11 @@ import {
   type Removing,
 } from './place-tree';
 import {PrGroupedTree} from './pr-grouped-tree';
-import {ProjectDropZone} from './project-drop-zone';
-import {ProjectFolder, type FolderSection} from './project-folder';
+import {
+  ProjectFolders,
+  type FolderSection,
+  type FolderState,
+} from './project-folder';
 import {
   cloudFallbackThreads,
   cloudSidebarView,
@@ -103,11 +104,7 @@ export function ProjectThreads({
   group: WorkspaceGroup;
   signature: string;
   /** Absent while Home keeps just the project's dialogs mounted. */
-  folders?: {
-    folds: ReadonlySet<string>;
-    setFolded: (key: string, folded: boolean) => void;
-    reveal: (id: string) => void;
-  };
+  folders?: FolderState;
   /**
    * The git state of the project's own checkout and a way to read it again, read by the project's row so it knows
    * whether there's git: Local's, or Cloud's on a cloud-only server (see `homePlacement`).
@@ -690,39 +687,18 @@ export function ProjectThreads({
       <ProjectIssuesContext.Provider value={issues}>
         <div aria-busy={busy}>
           {projectsOn ? (
-            <ProjectDropZone project={project} onReveal={folders.reveal}>
-              {sections.map(section => {
-                const id = section.group.id;
-                const key = 'group:' + id;
-                const open = !folders.folds.has(key);
-
-                return (
-                  <ProjectFolder
-                    key={id}
-                    project={project}
-                    section={section}
-                    active={group.id === id}
-                    orchestrating={activeThread?.orchestratorGroupId === id}
-                    onOpenThread={onOpenThread}
-                    open={open}
-                    onToggle={() => folders.setFolded(key, open)}
-                    onReveal={() => folders.reveal(id)}
-                    canCreate={canWorktree}
-                    creating={creating.some(c => c.groupId === id)}
-                  >
-                    {open && renderTree(section)}
-                  </ProjectFolder>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => openGroupPage(project.id, true)}
-                className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 type-small text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
-              >
-                <PlusIcon size={14} />
-                New project
-              </button>
-            </ProjectDropZone>
+            <ProjectFolders
+              project={project}
+              sections={sections}
+              group={group}
+              folders={folders}
+              orchestratorGroupId={activeThread?.orchestratorGroupId}
+              onOpenThread={onOpenThread}
+              canWorktree={canWorktree}
+              creating={creating}
+            >
+              {renderTree}
+            </ProjectFolders>
           ) : (
             sections[0] && renderTree(sections[0])
           )}

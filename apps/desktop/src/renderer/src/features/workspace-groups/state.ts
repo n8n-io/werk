@@ -130,6 +130,8 @@ export function useGroupNavigation(
 
   const owner =
     thread?.orchestratorGroupId ??
+    thread?.workspaceGroupId ??
+    (!thread ? workspace?.activeDraftGroupId : undefined) ??
     project?.groups?.find(g => tree && g.worktreeIds.includes(tree))?.id ??
     'default';
 

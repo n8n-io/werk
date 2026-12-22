@@ -7,6 +7,7 @@ import type {
   Worktree,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
+import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowLeft,
   GitBranch,
@@ -53,6 +54,7 @@ import {CatchUp} from './catch-up';
 import {DeleteProject} from './delete-project';
 import {ProjectPRs} from './project-prs';
 import {ProjectTasks} from './project-tasks';
+import {startPlainTask} from './start-plain-task';
 import {
   assignWorktree,
   defaultGroup,
@@ -191,6 +193,13 @@ function Details({
   );
 
   const linearView = useProjectLinear(project, group, workspace.threads);
+  const plain = usesProjectThreads(project);
+
+  function startWork(task: LinearIssue | TodoItem) {
+    if (plain) void startPlainTask(project.id, group.id, task).catch(failed);
+    else setIssue(task);
+  }
+
   const tasks = (compact: boolean) => (
     <ProjectTasks
       todos={todos}
@@ -205,7 +214,7 @@ function Details({
           ),
         )
       }
-      onStart={setIssue}
+      onStart={startWork}
     />
   );
 
@@ -317,13 +326,17 @@ function Details({
               className="h-auto max-w-full overflow-x-auto pb-1.5"
               aria-label="Project sections"
             >
-              {['Overview', 'Tasks', 'Worktrees', 'Threads', 'Resources'].map(
-                tab => (
-                  <TabsTrigger value={tab} key={tab}>
-                    {tab}
-                  </TabsTrigger>
-                ),
-              )}
+              {[
+                'Overview',
+                'Tasks',
+                ...(plain ? [] : ['Worktrees']),
+                'Threads',
+                'Resources',
+              ].map(tab => (
+                <TabsTrigger value={tab} key={tab}>
+                  {tab}
+                </TabsTrigger>
+              ))}
             </TabsList>
             <TabsContent value="Overview" keepMounted className="space-y-5">
               <CatchUp
@@ -332,9 +345,10 @@ function Details({
                 threads={threads}
                 trees={trees}
               />
-              <ProjectPRs project={project} workspace={workspace} />
+              {!plain && <ProjectPRs project={project} workspace={workspace} />}
               <ProjectTickets
-                onStart={setIssue}
+                plain={plain}
+                onStart={startWork}
                 view={linearView}
                 key={JSON.stringify([
                   group.issueIds,
@@ -542,7 +556,7 @@ function ProjectForm({
             void save();
           }}
         >
-          <label htmlFor="group-name" className="space-y-2">
+          <label htmlFor="group-name" className="flex flex-col gap-2">
             Project name
             <Input
               id="group-name"
@@ -557,7 +571,7 @@ function ProjectForm({
           {duplicate && (
             <p className="text-danger">This project name is already in use.</p>
           )}
-          <label htmlFor="group-description" className="space-y-2">
+          <label htmlFor="group-description" className="flex flex-col gap-2">
             Description (optional)
             <Textarea
               id="group-description"

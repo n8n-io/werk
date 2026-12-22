@@ -7,6 +7,7 @@ import type {
   Project,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
+import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -788,6 +789,7 @@ export function App() {
         placeWorktreeId,
         placement,
         session.threadId ? null : (workspace?.activeDraftParentId ?? null),
+        session.threadId ? undefined : workspace?.activeDraftGroupId,
       )
     : null;
 
@@ -1033,7 +1035,12 @@ export function App() {
     scheduleThread !== undefined,
     issueThread !== null,
     modUi.snapshot.panels,
-    Boolean(projectsOn && currentProject && (workspaceHasGit || details)),
+    Boolean(
+      projectsOn &&
+      currentProject &&
+      workspaceHasGit &&
+      !usesProjectThreads(currentProject),
+    ),
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -1246,6 +1253,7 @@ export function App() {
           thread.worktreeId ?? null,
           thread.placement ?? 'local',
           thread.startedBy ?? null,
+          thread.workspaceGroupId,
         ) &&
       thread.createdAt >= started.at - 1000
     ) {
@@ -2840,6 +2848,8 @@ export function App() {
           workspace.threads,
           nextPlacement,
           workspace.placements,
+          usesProjectThreads(target) &&
+            (target.id !== project?.id || checkoutGit?.git !== true),
         )
       )
         dispatch({type: 'to-thread'});

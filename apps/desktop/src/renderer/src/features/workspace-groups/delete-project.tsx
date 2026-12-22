@@ -82,7 +82,8 @@ export function DeleteProject({
           <div className="space-y-3 text-sm">
             <p>
               <strong>
-                {count(impact.worktrees, 'worktree')} and{' '}
+                {impact.worktrees > 0 &&
+                  count(impact.worktrees, 'worktree') + ' and '}
                 {count(impact.threads, 'thread')}
               </strong>{' '}
               will move to the Default project.
@@ -94,8 +95,8 @@ export function DeleteProject({
                 ' Its Orchestrator conversation will be archived.'}
             </p>
             <p className="text-muted-ink">
-              Git branches, files, conversation history, and source tasks will
-              not change.
+              {impact.worktrees > 0 ? 'Git branches, files' : 'Files'},
+              conversation history, and source tasks will not change.
             </p>
           </div>
         )}

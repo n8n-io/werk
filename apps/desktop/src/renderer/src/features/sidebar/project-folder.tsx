@@ -28,6 +28,7 @@ import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {requestNewWorktree} from './new-worktree-request';
+import {ProjectDropZone} from './project-drop-zone';
 import type {groupPlaces} from './project-places';
 import {SidebarAction} from './sidebar-parts';
 
@@ -35,7 +36,79 @@ export type FolderSection = {group: WorkspaceGroup} & ReturnType<
   typeof groupPlaces
 >;
 
-export function ProjectFolder({
+export interface FolderState {
+  folds: ReadonlySet<string>;
+  setFolded: (key: string, folded: boolean) => void;
+  reveal: (id: string) => void;
+}
+
+export function ProjectFolders({
+  project,
+  sections,
+  group,
+  folders,
+  orchestratorGroupId,
+  onOpenThread,
+  canWorktree = false,
+  creating = [],
+  onNewThread,
+  children,
+}: {
+  project: Project;
+  sections: FolderSection[];
+  group: WorkspaceGroup;
+  folders: FolderState;
+  orchestratorGroupId?: string | null;
+  onOpenThread?: () => void;
+  canWorktree?: boolean;
+  creating?: readonly {groupId?: string}[];
+  onNewThread?: (group: WorkspaceGroup) => void;
+  children: (section: FolderSection) => ReactNode;
+}): ReactNode {
+  return (
+    <ProjectDropZone
+      threadGroups={onNewThread ? sections.map(s => s.group) : undefined}
+      project={project}
+      onReveal={folders.reveal}
+    >
+      {sections.map(section => {
+        const id = section.group.id;
+        const key = 'group:' + id;
+        const open = !folders.folds.has(key);
+
+        return (
+          <ProjectFolder
+            key={id}
+            project={project}
+            section={section}
+            active={group.id === id}
+            orchestrating={orchestratorGroupId === id}
+            onOpenThread={onOpenThread}
+            open={open}
+            onToggle={() => folders.setFolded(key, open)}
+            onReveal={() => folders.reveal(id)}
+            onNewThread={onNewThread}
+            canCreate={canWorktree}
+            creating={creating.some(c => c.groupId === id)}
+          >
+            {open && children(section)}
+          </ProjectFolder>
+        );
+      })}
+      <button
+        type="button"
+        onClick={() => openGroupPage(project.id, true)}
+        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 type-small text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
+      >
+        <PlusIcon size={14} />
+        New project
+      </button>
+    </ProjectDropZone>
+  );
+}
+
+function ProjectFolder({
+  onNewThread,
   project,
   section,
   active,
@@ -49,6 +122,7 @@ export function ProjectFolder({
   children,
 }: {
   project: Project;
+  onNewThread?: (group: WorkspaceGroup) => void;
   section: FolderSection;
   active: boolean;
   orchestrating: boolean;
@@ -62,7 +136,9 @@ export function ProjectFolder({
 }): ReactNode {
   const [deleting, setDeleting] = useState(false);
   const {group, visibleWorktrees, visibleThreads} = section;
-  const count = visibleWorktrees.length;
+  const count = onNewThread ? visibleThreads.length : visibleWorktrees.length;
+  const unit = onNewThread ? 'thread' : 'worktree';
+  const action = onNewThread ? 'New thread' : 'New worktree';
   const waiting = visibleThreads.filter(t => t.status === 'waiting').length;
 
   const openOrchestrator = () => {
@@ -84,7 +160,8 @@ export function ProjectFolder({
 
   const add = () => {
     onReveal();
-    requestNewWorktree(project.id, group);
+    if (onNewThread) onNewThread(group);
+    else requestNewWorktree(project.id, group);
   };
 
   const Folder = open ? FolderOpenIcon : FolderIcon;
@@ -120,7 +197,7 @@ export function ProjectFolder({
           <Folder className="shrink-0" size={14} />
           <span className="truncate">{group.name}</span>
           <span
-            title={count + (count === 1 ? ' worktree' : ' worktrees')}
+            title={`${count} ${unit}${count === 1 ? '' : 's'}`}
             className="shrink-0 text-muted-soft font-normal tabular-nums type-caption"
           >
             {count}
@@ -132,10 +209,10 @@ export function ProjectFolder({
             />
           )}
         </button>
-        {canCreate && (
+        {(canCreate || onNewThread) && (
           <SidebarAction
-            title="New worktree"
-            aria-label={'New worktree in ' + group.name}
+            title={action}
+            aria-label={action + ' in ' + group.name}
             className="sr-only group-hover/head:not-sr-only group-has-[:focus-visible]/head:not-sr-only"
             onClick={add}
           >
@@ -158,10 +235,14 @@ export function ProjectFolder({
               <InfoIcon size={13} />
               Project details
             </DropdownMenuItem>
-            {canCreate && (
+            {(canCreate || onNewThread) && (
               <DropdownMenuItem onClick={add}>
-                <GitBranchPlusIcon size={13} />
-                New worktree…
+                {onNewThread ? (
+                  <PlusIcon size={13} />
+                ) : (
+                  <GitBranchPlusIcon size={13} />
+                )}
+                {onNewThread ? action : 'New worktree…'}
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
@@ -178,11 +259,7 @@ export function ProjectFolder({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div
-        data-project-contents
-        hidden={!open}
-        className="ml-3 border-l border-hairline-soft pl-1"
-      >
+      <div hidden={!open} className="ml-3 border-l border-hairline-soft pl-1">
         {open && group.id !== 'default' && (
           <button
             type="button"

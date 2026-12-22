@@ -50,12 +50,14 @@ const filters = Object.keys(states) as Filter[];
 export function ProjectTickets({
   view,
   projectId,
+  plain,
   group,
   threads,
   onStart,
 }: {
   view: LinearView;
   projectId: string;
+  plain: boolean;
   group: WorkspaceGroup;
   threads: ThreadSummary[];
   onStart: (issue: ProjectTicket['issue']) => void;
@@ -69,7 +71,7 @@ export function ProjectTickets({
   const [review, setReview] = useState<ProjectTicketPlan>();
   const [results, setResults] = useState<ProjectLaunchResult[]>([]);
   const tickets = plan?.tickets ?? [];
-  const reviewButton = plan && tickets.length > 0 && (
+  const reviewButton = !plain && plan && tickets.length > 0 && (
     <Button
       size="sm"
       onClick={() => {
@@ -123,7 +125,7 @@ export function ProjectTickets({
           reviewButton={reviewButton}
         />
       )}
-      {review && (
+      {!plain && review && (
         <Review
           data={{
             ...review,

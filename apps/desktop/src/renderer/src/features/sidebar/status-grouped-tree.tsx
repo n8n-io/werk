@@ -167,6 +167,7 @@ export function StatusGroupedTree(
  * and its threads directly underneath, with No issue first holding unlinked threads and any active draft.
  */
 export function PlainStatusGroupedList({
+  groupId,
   project,
   placement,
   threads,
@@ -177,6 +178,7 @@ export function PlainStatusGroupedList({
   onOpenThread,
 }: {
   project: Project;
+  groupId: string;
   placement: Placement;
   threads: ThreadSummary[];
   activeThreadId: string | null;
@@ -205,7 +207,7 @@ export function PlainStatusGroupedList({
   return (
     <>
       {groups.map((g, i) => {
-        const foldKey = `${placement}:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
+        const foldKey = `${folderFoldScope(placement, groupId)}:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
         const open = g.defaultFolded ? folds.has(foldKey) : !folds.has(foldKey);
         const mainDraft = !g.status && drafting && !draftParentId;
         const shownThreads = open
@@ -251,6 +253,7 @@ export function PlainStatusGroupedList({
                     <DraftItem
                       project={project}
                       place={placement}
+                      groupId={groupId}
                       active={mainDraft}
                       onOpen={onOpenThread}
                     />

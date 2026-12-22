@@ -4,6 +4,7 @@ import type {
   WorkspaceGroup,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
+import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckCircle2,
   ChevronRight,
@@ -72,7 +73,7 @@ function Settings({project, group}: Props): ReactNode {
           [
             'askBeforeStart',
             'Ask before starting threads',
-            'Review the plan before the orchestrator creates worktrees.',
+            'Review the plan before the orchestrator starts threads.',
           ],
         ] as const
       ).map(([key, title, copy]) => (
@@ -209,8 +210,9 @@ function Agents({project, group, workspace, thread, items}: Props): ReactNode {
         !t.archivedAt &&
         t.projectId === project.id &&
         t.startedBy === thread.id &&
-        t.worktreeId &&
-        group.worktreeIds.includes(t.worktreeId),
+        (t.worktreeId
+          ? group.worktreeIds.includes(t.worktreeId)
+          : t.workspaceGroupId === group.id),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
@@ -239,7 +241,7 @@ function Agents({project, group, workspace, thread, items}: Props): ReactNode {
 
   return (
     <div className="p-1">
-      <Planned items={items} />
+      {!usesProjectThreads(project) && <Planned items={items} />}
       {children.map(t => {
         const tree = trees.find(w => w.id === t.worktreeId);
         const pr = tree && prs[tree.id];
@@ -339,7 +341,10 @@ export function OrchestratorPanel(props: Props): ReactNode {
           >
             <div className="shrink-0 border-b border-hairline-soft px-2">
               <TabsList variant="line" className="shrink-0">
-                {['Agents', 'Tasks', 'PRs'].map(k => (
+                {(usesProjectThreads(props.project)
+                  ? ['Agents', 'Tasks']
+                  : ['Agents', 'Tasks', 'PRs']
+                ).map(k => (
                   <TabsTrigger key={k} value={k}>
                     {k}
                   </TabsTrigger>

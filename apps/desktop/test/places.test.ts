@@ -10,6 +10,7 @@ import type {
 import {
   cloudFallbackThreads,
   cloudSidebarView,
+  groupPlaces,
   groupThreadWorktree,
   isPlainProject,
   showMainPlaceHeader,
@@ -20,6 +21,8 @@ import {
   latestThreadIn,
   MAX_PLACE_VIEWS,
   MAX_PROJECT_PLACES,
+  newThreadKey,
+  parseNewThreadKey,
   openPlace,
   rememberPlaceView,
   samePlace,
@@ -44,6 +47,36 @@ const t = (
   interrupted: false,
   failed: false,
   ...extra,
+});
+
+test('plain projects keep separate blank pages that Recent can reopen', () => {
+  const a = newThreadKey('p', null, 'local', null, 'a');
+  const b = newThreadKey('p', null, 'local', null, 'b');
+  const main = newThreadKey('p', null, 'local', null, 'default');
+  assert.equal(main, 'new:p:local');
+  assert.equal(main, newThreadKey('p', null, 'local'));
+  assert.equal(new Set([a, b, main]).size, 3);
+  assert.notEqual(a, newThreadKey('p', null, 'cloud', null, 'a'));
+  assert.deepEqual(parseNewThreadKey(a), {
+    projectId: 'p',
+    place: 'local',
+    parentId: null,
+    groupId: 'a',
+  });
+
+  assert.equal(parseNewThreadKey(main)?.groupId, undefined);
+});
+
+test('worktrees and parents already determine the page, even in a named project', () => {
+  assert.equal(newThreadKey('p', 'w', 'local', null, 'a'), 'new:p:w');
+  const sub = newThreadKey('p', null, 'cloud', 'parent', 'a');
+  assert.equal(sub, 'new:p:cloud/parent');
+  assert.equal(parseNewThreadKey(sub)?.parentId, 'parent');
+  assert.equal(parseNewThreadKey(sub)?.groupId, undefined);
+  assert.equal(
+    newThreadKey('p', 'w', 'local', 'parent', 'a'),
+    'new:p:w/parent',
+  );
 });
 
 test('a project orchestrator is not a main checkout conversation', () => {
@@ -251,6 +284,49 @@ test('unbound synced project with a remote repo or cloud machine is not treated 
   } as unknown as Project;
 
   assert.equal(isPlainProject(null, plainFolder), true);
+});
+
+test('plain folders stay plain with projects and list each thread in its own project', () => {
+  const group = {
+    id: 'notes',
+    name: 'Notes',
+    description: '',
+    notes: '',
+    issueIds: [],
+    linearProjectIds: [],
+    worktreeIds: [],
+  };
+
+  const main = {...group, id: 'default'};
+  const project = {
+    id: 'p',
+    name: 'Personal',
+    sources: [],
+    worktrees: [],
+    groups: [group],
+    createdAt: 0,
+    cloud: null,
+  } satisfies Project;
+
+  const legacy = t('legacy', 1);
+  const assigned = t('assigned', 2, {workspaceGroupId: group.id});
+  const threads = [assigned, legacy];
+  assert.equal(isPlainProject(null, project), true);
+  assert.equal(isPlainProject({git: true} as WorktreeStatus, project), false);
+  assert.deepEqual(groupPlaces(project, threads, main).visibleThreads, [
+    legacy,
+  ]);
+
+  assert.deepEqual(groupPlaces(project, threads, group).visibleThreads, [
+    assigned,
+  ]);
+
+  const linked = t('linked', 3, {worktreeId: 'wt'});
+  assert.deepEqual(
+    groupPlaces(project, [linked], {...group, worktreeIds: ['wt']})
+      .visibleThreads,
+    [linked],
+  );
 });
 
 test('main place header is hidden for non-git folders with no worktrees', () => {

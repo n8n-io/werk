@@ -33,20 +33,36 @@ export const newThreadKey = (
   worktreeId: string | null,
   placement: Placement,
   parentId: string | null = null,
-): string =>
-  `new:${projectId}:${worktreeId ?? placement}${parentId ? `/${parentId}` : ''}`;
+  groupId?: string,
+): string => {
+  const key = `new:${projectId}:${worktreeId ?? placement}`;
+  if (parentId) return `${key}/${parentId}`;
 
-/** A new thread page's key read back: its project, its place ('local', 'cloud' or a worktree's id) and its parent. */
-export function parseNewThreadKey(
-  key: string,
-): {projectId: string; place: string; parentId: string | null} | null {
+  // Plain projects share a checkout. Leave the parent slot empty for their separate drafts.
+  return !worktreeId && groupId && groupId !== 'default'
+    ? `${key}//${groupId}`
+    : key;
+};
+
+/** A new thread page's key read back: its project, its place ('local', 'cloud' or a worktree's id) and its parent or group. */
+export function parseNewThreadKey(key: string): {
+  projectId: string;
+  place: string;
+  parentId: string | null;
+  groupId?: string;
+} | null {
   if (!key.startsWith('new:')) return null;
   const rest = key.slice('new:'.length);
   const at = rest.indexOf(':');
   if (at < 0) return null;
-  const [place = '', parentId] = rest.slice(at + 1).split('/');
+  const [place = '', parentId, groupId] = rest.slice(at + 1).split('/');
 
-  return {projectId: rest.slice(0, at), place, parentId: parentId || null};
+  return {
+    projectId: rest.slice(0, at),
+    place,
+    parentId: parentId || null,
+    groupId,
+  };
 }
 
 /** Whether two places are the same checkout. */
