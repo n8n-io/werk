@@ -160,8 +160,8 @@ function ProjectFolder({
   };
 
   return (
-    <section data-project-group={group.id} className="my-[3px] rounded-md">
-      <div className="group/head flex h-8 items-center gap-0.5 rounded-(--radius-sm) pr-1 transition-colors duration-(--duration-fast) hover:bg-floor-hover has-data-popup-open:bg-floor-hover">
+    <section data-project-group={group.id} className="rounded-md">
+      <div className="group/head flex h-7 items-center gap-0.5 rounded-(--radius-sm) pr-1 transition-colors duration-(--duration-fast) hover:bg-floor-hover has-data-popup-open:bg-floor-hover">
         <button
           type="button"
           aria-label={(open ? 'Collapse ' : 'Expand ') + group.name}
@@ -242,7 +242,7 @@ function ProjectFolder({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div hidden={!open} className="project-tree pb-1">
+      <div hidden={!open} className="project-tree">
         {open && group.id !== 'default' && (
           <button
             type="button"
@@ -250,7 +250,7 @@ function ProjectFolder({
             aria-current={orchestrating ? 'page' : undefined}
             onClick={openOrchestrator}
             className={cn(
-              'mt-0.5 mb-1 flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-[9px] type-small font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
+              'flex h-[26px] cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-1 type-small font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
               orchestrating
                 ? 'bg-selected text-ink'
                 : 'text-body-strong hover:bg-floor-hover hover:text-ink',
@@ -272,7 +272,7 @@ function ProjectFolder({
           <button
             type="button"
             onClick={add}
-            className="w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-caption text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
+            className="h-[26px] cursor-pointer rounded-(--radius-sm) px-1 text-left type-caption text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
           >
             Drop a worktree or create one
           </button>

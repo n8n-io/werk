@@ -21,6 +21,20 @@
   border-left: 1px solid var(--guide);
 }
 
+/* The last worktree already has 4px below its thread list. */
+.project-tree > [data-tree-place]:last-child,
+.project-tree [role='presentation']:last-child > [data-tree-place]:last-child {
+  margin-bottom: 0;
+}
+
+/* Keep the elbow outside the selection, without shifting the icon center. */
+.project-tree > button {
+  --indent: 19px;
+  --elbow: 5px;
+  margin-left: 5px;
+  width: calc(100% - 5px);
+}
+
 .project-tree > ul > li,
 .project-tree > p {
   margin-left: 9px;
@@ -47,7 +61,7 @@
   position: absolute;
   left: calc(var(--axis) - var(--indent));
   top: calc(50% - 5px);
-  width: 9px;
+  width: var(--elbow, 9px);
   height: 5px;
   border: solid var(--guide);
   border-width: 0 0 1px 1px;
