@@ -455,7 +455,13 @@ export function PrDiffView({
           ...r,
           comments: [
             ...r.comments.filter(c => !inView(c)),
-            ...next.map(c => (c.at === undefined ? {...c, at: Date.now()} : c)),
+            // A comment made here without a comparison (a Guide question turned into a comment) belongs to this one.
+            ...next.map(c => ({
+              ...c,
+              ...(!c.stage &&
+                logBase && {stage: 'branch' as const, base: logBase}),
+              at: c.at ?? Date.now(),
+            })),
           ],
         })),
       clearAll: () =>
