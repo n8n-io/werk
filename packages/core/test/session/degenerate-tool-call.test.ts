@@ -351,6 +351,55 @@ test('mid-stream transport retry inside an open code fence preserves fenced exam
   );
 });
 
+test('a tool header split across a provider error retry is still caught by the guard', async () => {
+  let call = 0;
+
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      call++;
+
+      if (call === 1) {
+        return {
+          stream: simulateReadableStream<LanguageModelV4StreamPart>({
+            chunks: [
+              {type: 'text-start', id: 't1'},
+              {type: 'text-delta', id: 't1', delta: 'Qqqfunction '},
+              {type: 'text-end', id: 't1'},
+              {
+                type: 'finish',
+                usage: USAGE,
+                finishReason: {unified: 'error', raw: 'error'},
+              },
+            ],
+          }),
+        };
+      }
+
+      if (call === 2) {
+        return textStream('to=functions.echo commentary {"content":"oops"}');
+      }
+
+      return textStream('Recovered cleanly.');
+    },
+  });
+
+  const {session, events} = makeSession(model);
+  const result = await session.run('go');
+
+  assert.equal(result.status, 'completed');
+  assert.equal(call, 3);
+  const streamed = events
+    .filter(e => e.type === 'assistant.delta')
+    .map(e => e.text)
+    .join('');
+
+  assert.doesNotMatch(streamed, /to=functions\.echo|oops/);
+  assert.doesNotMatch(
+    JSON.stringify(session.history),
+    /to=functions\.echo|oops/,
+  );
+});
+
 test('truncateMiddle preserves head, omission count, and tail', () => {
   const raw = 'HEAD_START_' + 'x'.repeat(10_000) + '_TAIL_END';
   const cut = truncateMiddle(raw, 4_000);

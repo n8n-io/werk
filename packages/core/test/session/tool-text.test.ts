@@ -177,6 +177,22 @@ test('seeding prior text restores open fence and mid-line state without re-emitt
 
   assert.equal(splitOpener.leaked, true);
   assert.equal(afterOpener, '\nto=functions.echo commentary {}\n```\n');
+
+  // An ambiguous seeded line prefix still catches a tool header completed on retry.
+  const splitLeak = new ToolTextGuard('Qqqfunction ');
+  assert.equal(splitLeak.push('to'), '');
+  assert.equal(
+    splitLeak.push('=functions.echo commentary {"content":"oops"}'),
+    '',
+  );
+
+  assert.equal(splitLeak.leaked, true);
+
+  // If the continuation turns out to be safe prose, emit only the new text.
+  const splitSafe = new ToolTextGuard('Qqqfunction ');
+  assert.equal(splitSafe.push('to'), '');
+  assert.equal(splitSafe.finish(), 'to');
+  assert.equal(splitSafe.leaked, false);
 });
 
 test('long trailing spaces after closing backticks inside a fence stream in linear time', () => {

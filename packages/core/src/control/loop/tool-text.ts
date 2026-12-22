@@ -24,6 +24,8 @@ type CloseState = 'indent' | 'ticks' | 'trail' | 'cr' | 'no';
 /** Hold only ambiguous line starts. Never interpret leaked text as a call. */
 export class ToolTextGuard {
   private pending = '';
+  /** Leading chars of `pending` that came from `seed()` and were already emitted. */
+  private seededLen = 0;
   private passing = false;
   private fence = '';
   private closeState: CloseState = 'indent';
@@ -124,6 +126,12 @@ export class ToolTextGuard {
       const complete = nl !== -1;
 
       if (!this.passing) {
+        if (!complete && ambiguous(line)) {
+          this.pending = line;
+          this.seededLen = line.length;
+          break;
+        }
+
         const fence = fenceOpener(line);
 
         if (fence) {
@@ -150,7 +158,9 @@ export class ToolTextGuard {
     if (this.passing && !delta.includes('\n')) return delta;
 
     const text = this.pending + delta;
+    const skip = this.seededLen;
     this.pending = '';
+    this.seededLen = 0;
     let pos = 0;
 
     while (pos < text.length) {
@@ -172,6 +182,7 @@ export class ToolTextGuard {
 
         if (!complete && ambiguous(line)) {
           this.pending = line;
+          if (pos === 0) this.seededLen = skip;
           break;
         }
 
@@ -187,7 +198,7 @@ export class ToolTextGuard {
       pos = end;
     }
 
-    return text.slice(0, pos);
+    return pos > skip ? text.slice(skip, pos) : '';
   }
 
   finish(): string {
