@@ -1,5 +1,6 @@
 import type {CreateWorktreeInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
+  BranchPr,
   OutsideWorktree,
   Placement,
   Project,
@@ -95,6 +96,7 @@ export function ProjectThreads({
   home,
   onOpenThread,
   onOpenConflicts,
+  onOpenPr,
   onOpenCloudSettings,
 }: {
   project: Project;
@@ -112,6 +114,8 @@ export function ProjectThreads({
   home: readonly [WorktreeStatus | null, () => Promise<void>];
   onOpenThread?: () => void;
   onOpenConflicts?: (place: Place) => void;
+  /** Opens the in-app PR diff viewer for a worktree's pull request. */
+  onOpenPr?: (target: {place: Place; pr: BranchPr; branch: string}) => void;
   /** Opens Settings → Cloud, where the cloud sandbox is set up. */
   onOpenCloudSettings?: () => void;
 }): ReactNode {
@@ -122,6 +126,25 @@ export function ProjectThreads({
           projectId: project.id,
           worktreeId,
           ...(placement === 'cloud' && {placement}),
+        })
+    : undefined;
+
+  /** Opens the in-app PR diff viewer for a worktree's pull request. */
+  const openPr = onOpenPr
+    ? (
+        worktreeId: string,
+        pr: BranchPr,
+        branch: string,
+        placement?: Placement,
+      ) =>
+        onOpenPr({
+          place: {
+            projectId: project.id,
+            worktreeId,
+            ...(placement === 'cloud' && {placement}),
+          },
+          pr,
+          branch,
         })
     : undefined;
 
@@ -587,6 +610,7 @@ export function ProjectThreads({
         ),
       }),
       openConflicts,
+      openPr,
       onNewWorktree: placement => setNaming({placement, group}),
       creating,
       removing,

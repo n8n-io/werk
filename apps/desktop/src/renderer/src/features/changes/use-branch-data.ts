@@ -125,7 +125,7 @@ const branchPrCache = new LruMap<string, BranchPr | null>(30);
 
 /** The branch's pull request, asked for again when the branch changes or after a commit or push. */
 export function useBranchPr(
-  threadId: string | null,
+  at: Checkout | null,
   branch: string | null,
   version: number,
   checkoutKey: string | null,
@@ -141,9 +141,9 @@ export function useBranchPr(
   }));
 
   useEffect(() => {
-    if (!threadId || !branch || !cacheKey || !active) return;
+    if (!at || !branch || !cacheKey || !active) return;
     let live = true;
-    host.getBranchPr(threadId).then(
+    host.getBranchPr(at).then(
       p => {
         branchPrCache.set(cacheKey, p);
         if (live) setEntry({key: cacheKey, pr: p});
@@ -156,7 +156,7 @@ export function useBranchPr(
     return () => {
       live = false;
     };
-  }, [threadId, branch, version, cacheKey, active]);
+  }, [at, branch, version, cacheKey, active]);
 
   // A pull request from the branch before a switch isn't this one's.
   if (!cacheKey) return null;

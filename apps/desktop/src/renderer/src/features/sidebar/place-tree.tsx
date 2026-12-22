@@ -45,6 +45,7 @@ import {IssueChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {latestThreadIn} from '@/lib/places';
 import {relativeTime} from '@/lib/relative-time';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
@@ -107,6 +108,13 @@ export interface PlaceShared {
   placeOf: (key: string, own: ThreadSummary[]) => PlaceProps;
   /** Opens the conflicts page for a main checkout (null) or a worktree, when the app offers one. */
   openConflicts?: (worktreeId: string | null, placement?: Placement) => void;
+  /** Opens the in-app PR diff viewer for a worktree's pull request. */
+  openPr?: (
+    worktreeId: string,
+    pr: BranchPr,
+    branch: string,
+    placement?: Placement,
+  ) => void;
   onNewWorktree: (placement: Placement) => void;
   /** The worktrees being made. */
   creating: Creating[];
@@ -202,7 +210,7 @@ export function PlaceTree({
    */
   listed?: ReadonlySet<string>;
 }): ReactNode {
-  const {project, threads, git, placeOf, openConflicts} = shared;
+  const {project, threads, git, placeOf, openConflicts, openPr} = shared;
   /** Drawn as part of a status group, or a folded No issue: only some places, no new or outside worktrees. */
   const inStatus = group === 'status' || group === 'no-issue-folded';
   /** The main checkout's own group, where its draft, highlight and git activity show. */
@@ -580,7 +588,22 @@ export function PlaceTree({
               trailing={
                 <>
                   {pr && !(projectsOn && merged && pr.state === 'merged') && (
-                    <PrMark pr={pr} />
+                    <PrMark
+                      pr={pr}
+                      onOpen={
+                        openPr &&
+                        (pl !== 'cloud' ||
+                          Boolean(
+                            latestThreadIn(threads, {
+                              projectId: project.id,
+                              worktreeId: w.id,
+                              placement: pl,
+                            }),
+                          ))
+                          ? () => openPr(w.id, pr, branch, pl)
+                          : undefined
+                      }
+                    />
                   )}
                   {blocked && defaultBranch && (
                     <SwapInfo

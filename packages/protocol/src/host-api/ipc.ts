@@ -761,7 +761,7 @@ export const invokes = {
   /** getFileDiff for many files in one call, in the same order; a file that fails gets its error instead. */
   getFileDiffs: returns<(FileDiff | {error: string})[]>()(
     z.tuple([
-      Id,
+      Checkout,
       z.array(z.string().min(1).max(4096)).max(10_000),
       DiffScopeInput.optional(),
     ]),
@@ -826,9 +826,11 @@ export const invokes = {
    * The pull request opened from the thread's branch, found with the GitHub CLI; null when there is none, on the default
    * branch, without `gh` or its sign-in, and for cloud threads.
    */
-  getBranchPr: returns<BranchPr | null>()(z.tuple([Id])),
+  getBranchPr: returns<BranchPr | null>()(z.tuple([Checkout])),
   /** Posts a GitHub pull request review (summary + inline comments) using `gh`. */
-  postPrReview: returns<PostPrReviewResult>()(z.tuple([Id, PostPrReviewInput])),
+  postPrReview: returns<PostPrReviewResult>()(
+    z.tuple([Checkout, PostPrReviewInput]),
+  ),
   /**
    * The files in the real git index of the thread's folders, across their repositories. `paths` are the thread's changed
    * files, so staged ones come back named as the thread names them. Empty for cloud threads.
