@@ -671,6 +671,7 @@ export function boardService(ctx: AppContext) {
         ...own,
         ...(boardEffort && {effort: boardEffort}),
         board: boardState,
+        source: 'board',
       },
     );
 

@@ -30,7 +30,7 @@ export interface ReviewComment {
 export type NewComment = Omit<ReviewComment, 'id' | 'at'>;
 
 /** The comparison on screen, as recorded on a comment: the branch at its head, or nothing for uncommitted. */
-export function viewOf(scope: DiffScope | undefined): {
+function viewOf(scope: DiffScope | undefined): {
   stage?: 'branch';
   base?: string;
   head?: string;
@@ -119,7 +119,7 @@ export function formatReview(
 }
 
 /** A question's whole thread as a review comment's text, for the agent to act on. */
-export function askAsComment(ask: ReviewAsk): string {
+function askAsComment(ask: ReviewAsk): string {
   const turns = [ask, ...(ask.replies ?? [])];
   const log = turns
     .map(t => `Q: ${t.question}\nA: ${t.answer ?? '(no answer)'}`)
@@ -150,6 +150,20 @@ export function askToComment(ask: ReviewAsk, path: string): ReviewComment {
     code: ask.code ?? '',
     text: askAsComment(ask),
   };
+}
+
+/** Why this individual comment can't go on the PR at `reviewedHead`, or null when it can. */
+export function commentGithubIssue(
+  comment: ReviewComment,
+  reviewedHead: string | null | undefined,
+): 'uncommitted' | 'earlier commit' | null {
+  if (comment.stage !== 'branch') return 'uncommitted';
+
+  if (reviewedHead && comment.head && comment.head !== reviewedHead) {
+    return 'earlier commit';
+  }
+
+  return null;
 }
 
 /** Why the review can't be posted to the PR from here, or null when it can. */

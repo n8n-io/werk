@@ -23,15 +23,30 @@ const cache = new Map<string, {at: number; pr: Lookup}>();
 const orNull = (lookup: Lookup): Promise<BranchPr | null> =>
   lookup.then(pr => pr ?? null);
 
+/** The last answer GitHub gave per branch, kept through failed lookups so a dropped connection doesn't lose the PR. */
+const told = new Map<string, BranchPr | null>();
+
+const orLastTold = async (
+  key: string,
+  lookup: Lookup,
+): Promise<BranchPr | null> => {
+  const pr = await lookup;
+  if (pr === undefined) return told.get(key) ?? null;
+  told.set(key, pr);
+
+  return pr;
+};
+
 /**
  * The pull request opened from `branch` in the repository at `root`, the newest when there were several, as the GitHub
- * CLI finds it. Null when there is none, and whenever it can't be told: no `gh`, not signed in, not a GitHub remote.
+ * CLI finds it. Null when there is none. When it can't be told (offline, no `gh`, not signed in, not a GitHub remote),
+ * the last answer GitHub did give, else null.
  */
 export function branchPr(
   root: string,
   branch: string,
 ): Promise<BranchPr | null> {
-  return orNull(lookUpBranchPr(root, branch));
+  return orLastTold(localKey(root, branch), lookUpBranchPr(root, branch));
 }
 
 /**
@@ -131,7 +146,10 @@ export function branchPrFromGitHub(
   branch: string,
   token: string,
 ): Promise<BranchPr | null> {
-  return orNull(lookUpBranchPrFromGitHub(slug, branch, token));
+  return orLastTold(
+    gitHubKey(slug, branch),
+    lookUpBranchPrFromGitHub(slug, branch, token),
+  );
 }
 
 /** Like `branchPrFromGitHub`, but undefined when GitHub couldn't be asked, as `lookUpBranchPr` is. */
@@ -746,6 +764,8 @@ export async function inspectPullRequest(
   }
 }
 
+const COMMIT_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
 const shortSha = (sha: string) => sha.slice(0, 7);
 
 const gitSays = (root: string, args: string[]) =>
@@ -798,6 +818,7 @@ async function headsApart(
     await git(root, [
       'fetch',
       '--no-tags',
+      '--no-write-fetch-head',
       '--quiet',
       remote,
       `refs/pull/${prNumber}/head`,
@@ -881,7 +902,7 @@ export async function postPullRequestReview(
 
   const liveHead = headRes.stdout.trim().toLowerCase();
 
-  if (!headRes.ok || !liveHead) {
+  if (!headRes.ok || !COMMIT_SHA.test(liveHead)) {
     const detail = headRes.stderr.trim() || 'gh api failed.';
     throw new Error(
       `Could not read PR #${input.prNumber}'s current head from GitHub, so nothing was posted: ${detail}`,
@@ -953,9 +974,7 @@ export async function postPullRequestReview(
 }
 
 /** The lines of a file's PR patch on each side: the only lines GitHub takes a review comment on. */
-export function patchLines(
-  patch: string,
-): Record<'LEFT' | 'RIGHT', Set<number>> {
+function patchLines(patch: string): Record<'LEFT' | 'RIGHT', Set<number>> {
   const lines = {LEFT: new Set<number>(), RIGHT: new Set<number>()};
   let left = 0;
   let right = 0;
@@ -993,7 +1012,7 @@ async function commentsOutsideDiff(
     'Accept: application/vnd.github+json',
     `repos/${slug}/pulls/${input.prNumber}/files?per_page=100`,
     '--jq',
-    '.[] | [.filename, .patch // ""] | @json',
+    '.[] | [.filename, .patch, .changes // 0] | @json',
   ]);
 
   if (!res.ok) {
@@ -1003,19 +1022,30 @@ async function commentsOutsideDiff(
     );
   }
 
-  const files = new Map(
-    res.stdout
-      .split('\n')
-      .filter(Boolean)
-      .map(row => {
-        const [name, patch] = JSON.parse(row) as [string, string];
+  // Only index patches for files that actually have comments; null means GitHub omitted a large file's patch.
+  const wanted = new Set(input.comments.map(c => c.path));
+  const files = new Map<string, Record<'LEFT' | 'RIGHT', Set<number>> | null>();
 
-        return [name, patchLines(patch)] as const;
-      }),
-  );
+  for (const row of res.stdout.split('\n')) {
+    if (!row) continue;
+    const [name, patch, changes] = JSON.parse(row) as [
+      string,
+      string | null,
+      number | undefined,
+    ];
+
+    if (!wanted.has(name)) continue;
+    files.set(
+      name,
+      patch === null && (changes ?? 0) > 0 ? null : patchLines(patch ?? ''),
+    );
+  }
 
   const outside = input.comments.flatMap(c => {
-    const lines = files.get(c.path)?.[c.side] ?? new Set<number>();
+    const file = files.get(c.path);
+    // GitHub truncated this file's patch because it was too large; let GitHub validate its lines on POST.
+    if (file === null) return [];
+    const lines = file?.[c.side] ?? new Set<number>();
     const first = c.startLine ?? c.line;
     // Every line from first to last must be in the diff; a span longer than all of them can't be.
     let inDiff = c.line - first < lines.size;

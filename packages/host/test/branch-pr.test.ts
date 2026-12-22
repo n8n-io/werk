@@ -17,6 +17,7 @@ import {test} from 'node:test';
 import {PostPrReviewInput} from '@n8n-werk/protocol/host-api/inputs';
 
 import {
+  branchPr,
   failedAnswer,
   parsePr,
   postPullRequestReview,
@@ -346,6 +347,47 @@ test('a failed gh pr view means no PR only when gh says so; anything else could 
   );
 });
 
+test('branchPr follows a retargeted pull request, and keeps it while GitHub cannot be asked', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'branch-pr-'));
+  const path = process.env.PATH;
+
+  const answer = (out: string, err = '') => {
+    writeFileSync(join(dir, 'out'), out);
+    writeFileSync(join(dir, 'err'), err);
+  };
+
+  writeFileSync(
+    join(dir, 'gh'),
+    `#!/bin/sh\ncat "${dir}/out"\ncat "${dir}/err" >&2\n[ ! -s "${dir}/err" ]\n`,
+    {mode: 0o755},
+  );
+
+  process.env.PATH = `${dir}${delimiter}${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  t.mock.timers.enable({apis: ['Date']});
+  const base = async () => (await branchPr(dir, 'feature'))?.baseRefName;
+
+  answer(pr({baseRefName: 'release'}));
+  assert.equal(await base(), 'release');
+
+  answer(pr({baseRefName: 'main'}));
+  assert.equal(await base(), 'release', 'GitHub is asked once a minute');
+  t.mock.timers.tick(60_001);
+  assert.equal(await base(), 'main');
+
+  answer('', 'error connecting to api.github.com');
+  t.mock.timers.tick(60_001);
+  assert.equal(await base(), 'main');
+
+  answer('', 'no pull requests found for branch "feature"');
+  t.mock.timers.tick(60_001);
+  assert.equal(await base(), undefined);
+});
+
 const ghDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pr-review-')));
 const ghLog = join(ghDir, 'gh-calls.jsonl');
 
@@ -361,7 +403,7 @@ const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({args, stdin: readFileSync(0, 'utf8')}) + '\\n');
 if (args[0] === 'repo') process.stdout.write('acme/app\\n');
 else if (args.includes('POST')) process.stdout.write('{"html_url":"https://github.com/acme/app/pull/7#pullrequestreview-1"}');
-else if (args.some(a => a.includes('/files'))) process.stdout.write(process.env.FAKE_GH_FILES + '\\n');
+else if (args.some(a => a.includes('/files'))) { if (process.env.FAKE_GH_FILES) process.stdout.write(process.env.FAKE_GH_FILES + '\\n'); else { process.stderr.write('HTTP 502\\n'); process.exit(1); } }
 else if (process.env.FAKE_GH_HEAD) process.stdout.write(process.env.FAKE_GH_HEAD + '\\n');
 else { process.stderr.write('HTTP 502\\n'); process.exit(1); }
 `,
@@ -515,6 +557,8 @@ test('commits made here but not pushed are named as such, not as the PR moving',
 
 test('refuses to post, approval included, when the PR moved on past the reviewed commit', async () => {
   const {app, pushed, pushElsewhere} = prCheckout();
+  const fetchHead = join(app, '.git', 'FETCH_HEAD');
+  writeFileSync(fetchHead, `${pushed}\t\tbranch 'main' of origin\n`);
   const live = pushElsewhere('pushed by someone else');
 
   assert.equal(
@@ -523,8 +567,12 @@ test('refuses to post, approval included, when the PR moved on past the reviewed
       'Nothing was posted; update the checkout and review the new commits first.',
   );
 
-  // Told apart by fetching the PR's head, which this checkout didn't have.
+  // Told apart by fetching the PR's head without clobbering the user's FETCH_HEAD.
   assert.equal(git(app, 'cat-file', '-t', live), 'commit');
+  assert.equal(
+    readFileSync(fetchHead, 'utf8'),
+    `${pushed}\t\tbranch 'main' of origin\n`,
+  );
 });
 
 test('says both changed when the checkout and the PR each have commits the other lacks', async () => {
@@ -613,14 +661,68 @@ test('refuses to post comments on lines outside the PR diff, naming them', async
   assert.equal(posts(ghCalls()).length, 0);
 });
 
-test("refuses to post when the PR's current head can't be read", async () => {
-  process.env.FAKE_GH_HEAD = '';
+test("refuses to post when the PR's current head can't be read or is malformed", async () => {
+  for (const bad of ['', 'null']) {
+    process.env.FAKE_GH_HEAD = bad;
 
-  await assert.rejects(postPullRequestReview(ghDir, review()), {
-    message: /current head.*nothing was posted/,
-  });
+    await assert.rejects(postPullRequestReview(ghDir, review()), {
+      message: /current head.*nothing was posted/,
+    });
 
-  assert.equal(posts(ghCalls()).length, 0);
+    assert.equal(posts(ghCalls()).length, 0);
+  }
+});
+
+test("refuses to post when the PR's changed files can't be read", async () => {
+  process.env.FAKE_GH_HEAD = reviewed;
+  const saved = process.env.FAKE_GH_FILES;
+  process.env.FAKE_GH_FILES = '';
+
+  try {
+    await assert.rejects(postPullRequestReview(ghDir, review()), {
+      message: /changed files.*nothing was posted/,
+    });
+
+    assert.equal(posts(ghCalls()).length, 0);
+  } finally {
+    process.env.FAKE_GH_FILES = saved;
+  }
+});
+
+test('allows comments on a large PR file whose patch GitHub omitted, but refuses empty/binary files', async () => {
+  process.env.FAKE_GH_HEAD = reviewed;
+  const saved = process.env.FAKE_GH_FILES;
+  process.env.FAKE_GH_FILES = [
+    JSON.stringify(['src/huge.ts', null, 500]),
+    JSON.stringify(['assets/logo.png', null, 0]),
+  ].join('\n');
+
+  try {
+    await postPullRequestReview(
+      ghDir,
+      review({
+        comments: [{path: 'src/huge.ts', line: 42, side: 'RIGHT', body: 'ok'}],
+      }),
+    );
+
+    assert.equal(posts(ghCalls()).length, 1);
+
+    await assert.rejects(
+      postPullRequestReview(
+        ghDir,
+        review({
+          comments: [
+            {path: 'assets/logo.png', line: 1, side: 'RIGHT', body: 'no'},
+          ],
+        }),
+      ),
+      {message: /assets\/logo\.png:1 isn't in PR #7's diff/},
+    );
+
+    assert.equal(posts(ghCalls()).length, 0);
+  } finally {
+    process.env.FAKE_GH_FILES = saved;
+  }
 });
 
 test('a review without the full commit it was written for is rejected', () => {

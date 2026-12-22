@@ -7,6 +7,7 @@ import {
   askedIn,
   askOnLines,
   askToComment,
+  commentGithubIssue,
   githubBlocked,
   newComment,
   type ReviewComment,
@@ -125,6 +126,11 @@ test('a comment made on an earlier commit of the branch is kept off the PR', () 
   assert.equal(githubBlocked(7, true, earlier, [fromAsk, drafted]), null);
   // Comments saved before heads were recorded still go.
   assert.equal(githubBlocked(7, true, head, [comment('branch')]), null);
+
+  assert.equal(commentGithubIssue(comment(undefined), head), 'uncommitted');
+  assert.equal(commentGithubIssue(drafted, head), 'earlier commit');
+  assert.equal(commentGithubIssue(drafted, earlier), null);
+  assert.equal(commentGithubIssue(comment('branch'), head), null);
 });
 
 test('a question saved before views were recorded stays readable in its own list and off the PR', () => {

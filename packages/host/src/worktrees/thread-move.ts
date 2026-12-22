@@ -47,16 +47,14 @@ const worktreesFor = (p: StoredProject, placement: 'local' | 'cloud') =>
 
 const defaultGroup = {
   id: 'default',
-  name: 'Default project',
+  name: 'No project',
   worktreeIds: [] as string[],
 };
 
 function groupsOf(p: StoredProject) {
   const groups = p.groups ?? [];
 
-  return groups.some(g => g.id === 'default')
-    ? groups
-    : [defaultGroup, ...groups];
+  return [defaultGroup, ...groups.filter(g => g.id !== 'default')];
 }
 
 function membership(groups: ReturnType<typeof groupsOf>, id: string) {
@@ -209,7 +207,7 @@ export function threadWorktreeHost(
         const groups = groupsOf(p);
         const from = membership(groups, tree.id);
         const to = resolveOne(groups, input.to, 'project', g =>
-          g.id === 'default' ? ['default'] : [],
+          g.id === 'default' ? ['default', 'Default project'] : [],
         );
 
         if (from.id === to.id)

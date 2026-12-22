@@ -25,7 +25,7 @@ function fixture() {
   const ctx = {
     bots: {ofProject: () => undefined},
     store: {
-      project: () => ({id: 'p', groups: [{id: 'g'}]}),
+      project: () => ({id: 'p', sources: [], groups: [{id: 'g'}]}),
       placement: () => 'local',
       thread: (id: string) => {
         if (id === 'parent') return parent;
@@ -63,11 +63,20 @@ test('an orchestrator never opens a checkout, even with a null worktree id', asy
   await assert.rejects(sandbox.writeFile('README.md', ''), /no filesystem/);
 });
 
-test('orchestrator tools only offer questions and child coordination', async () => {
+test('orchestrator offers scoped reads and coordination without general execution', async () => {
   const {ctx} = fixture();
   const provider = await sessionTools(ctx)('p', 'parent');
   assert.equal(provider.omitBuiltins, true);
-  assert.deepEqual(Object.keys(provider.tools), ['ask_user']);
+  assert.deepEqual(Object.keys(provider.tools).sort(), [
+    'ask_user',
+    'project_brief',
+    'project_files',
+    'project_threads',
+    'read_project_thread',
+    'remember_in_project',
+    'search_workspace_memory',
+  ]);
+
   assert.deepEqual(
     provider.deferred?.map(ns => Object.keys(ns.tools)),
     [['werk_threads']],
@@ -79,9 +88,7 @@ test('orchestrator tools only offer questions and child coordination', async () 
   assert.ok(parse({action: 'plan', items: [item]}).ok);
   assert.ok(!parse({action: 'plan', items: Array(6).fill(item)}).ok);
   assert.ok(parse({action: 'message', thread: 'child', message: 'Status?'}).ok);
-  assert.ok(
-    !parse({action: 'message', thread: 'other', message: 'Status?'}).ok,
-  );
+  assert.ok(parse({action: 'message', thread: 'other', message: 'Status?'}).ok);
 
   assert.ok(!parse({action: 'update', archived: true}).ok);
   assert.ok(!parse({action: 'schedule', prompt: 'Do it'}).ok);

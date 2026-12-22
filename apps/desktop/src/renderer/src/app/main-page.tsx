@@ -860,7 +860,7 @@ function Transcript({
     );
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center select-none">
+      <div className="flex min-h-full flex-1 flex-col items-center justify-center px-6 py-12 text-center select-none">
         <div className="mb-3 flex size-10 items-center justify-center rounded-xl border border-hairline-soft bg-surface text-muted-ink">
           <Network size={18} />
         </div>
@@ -869,7 +869,7 @@ function Transcript({
         </h2>
         <p className="mt-1.5 max-w-md type-small text-muted-ink">
           Coordinate work across this project. Ask for a plan, delegate tasks to
-          parallel worktree threads, or review progress in the panel.
+          child threads, or review progress in the panel.
         </p>
       </div>
     );

@@ -232,6 +232,13 @@ export {
 } from './intelligence/memory/classify.ts';
 export {reviewThread} from './intelligence/memory/review.ts';
 export {
+  DISCOVER_TEXT_CHARS,
+  discoverProjectKnowledge,
+  type DiscoverResult,
+  type DiscoverThread,
+  parseDiscovery,
+} from './intelligence/memory/discover.ts';
+export {
   latestObservation,
   type MemoryEvent,
   type MemoryCall,
