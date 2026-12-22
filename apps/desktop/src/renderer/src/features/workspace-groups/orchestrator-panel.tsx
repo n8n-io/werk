@@ -16,7 +16,25 @@ import {
 } from 'lucide-react';
 import {useState, type ReactNode} from 'react';
 
+import {MoreIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {Switch} from '@/components/ui/switch';
 import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/components/ui/tabs';
 import type {TodosState} from '@/features/todos';
@@ -41,19 +59,11 @@ interface Props {
   items: readonly Item[];
 }
 
-function Settings({project, group, workspace, thread}: Props): ReactNode {
-  const [saving, setSaving] = useState(false);
-  const [restarting, setRestarting] = useState(false);
-  const earlier = workspace.threads
-    .filter(
-      t =>
-        t.archivedAt &&
-        t.id !== thread.id &&
-        t.projectId === project.id &&
-        t.orchestratorGroupId === group.id,
-    )
-    .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
+type PanelDialog = 'settings' | 'restart' | null;
 
+/** The two delegation switches, saved as they change. */
+function Delegation({project, group}: Pick<Props, 'project' | 'group'>) {
+  const [saving, setSaving] = useState(false);
   const prefs = group.orchestration ?? {
     autoReplies: true,
     askBeforeStart: true,
@@ -75,7 +85,7 @@ function Settings({project, group, workspace, thread}: Props): ReactNode {
   }
 
   return (
-    <div className="space-y-5 p-3">
+    <div className="space-y-5">
       {(
         [
           [
@@ -102,58 +112,110 @@ function Settings({project, group, workspace, thread}: Props): ReactNode {
           <p className="mt-1 type-caption text-muted-ink">{copy}</p>
         </div>
       ))}
-      <p className="type-caption text-muted-ink">
-        Only for {group.name}. Other tool approvals do not change.
-      </p>
-      <div className="space-y-1 border-t border-hairline-soft pt-4">
-        <div className="font-medium">Conversation</div>
-        {thread.archivedAt ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              void host
-                .openProjectOrchestrator(project.id, group.id)
-                .catch(err =>
-                  showNotice({tone: 'error', title: ipcErrorMessage(err)}),
-                )
-            }
-          >
-            Open current conversation
-          </Button>
-        ) : (
-          <>
+    </div>
+  );
+}
+
+/** Delegation settings, a new conversation and the earlier ones, behind one menu. */
+function MoreMenu({
+  project,
+  group,
+  workspace,
+  thread,
+  dialog,
+  setDialog,
+}: Props & {
+  dialog: PanelDialog;
+  setDialog: (dialog: PanelDialog) => void;
+}): ReactNode {
+  const earlier = workspace.threads
+    .filter(
+      t =>
+        t.archivedAt &&
+        t.id !== thread.id &&
+        t.projectId === project.id &&
+        t.orchestratorGroupId === group.id,
+    )
+    .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
             <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setRestarting(true)}
+              variant="ghost"
+              size="icon-sm"
+              aria-label="More"
+              className="text-muted-ink"
+            />
+          }
+        >
+          <MoreIcon size={15} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-52">
+          <DropdownMenuItem onClick={() => setDialog('settings')}>
+            Delegation settings…
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {thread.archivedAt ? (
+            <DropdownMenuItem
+              onClick={() =>
+                void host
+                  .openProjectOrchestrator(project.id, group.id)
+                  .catch(err =>
+                    showNotice({tone: 'error', title: ipcErrorMessage(err)}),
+                  )
+              }
             >
+              Open current conversation
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onClick={() => setDialog('restart')}>
               New conversation
-            </Button>
-            <p className="type-caption text-muted-ink">
-              Archives this conversation and starts an empty one.
-            </p>
-          </>
-        )}
-        {earlier.map(t => (
-          <button
-            key={t.id}
-            type="button"
-            className="block w-full cursor-pointer truncate rounded-md px-2 py-1.5 text-left type-caption text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
-            onClick={() => void host.openThread(t.id)}
-          >
-            {orchestratorArchiveLabel(t.archivedAt!)}
-          </button>
-        ))}
-      </div>
-      {restarting && (
+            </DropdownMenuItem>
+          )}
+          {earlier.length > 0 && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                Earlier conversations
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {earlier.map(t => (
+                  <DropdownMenuItem
+                    key={t.id}
+                    onClick={() => void host.openThread(t.id)}
+                  >
+                    {orchestratorArchiveLabel(t.archivedAt!)}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Dialog
+        open={dialog === 'settings'}
+        onOpenChange={open => !open && setDialog(null)}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Delegation settings</DialogTitle>
+            <DialogDescription>
+              Only for {group.name}. Other tool approvals do not change.
+            </DialogDescription>
+          </DialogHeader>
+          <Delegation project={project} group={group} />
+        </DialogContent>
+      </Dialog>
+      {dialog === 'restart' && (
         <NewConversation
           projectId={project.id}
           groupId={group.id}
-          onClose={() => setRestarting(false)}
+          onClose={() => setDialog(null)}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -374,76 +436,58 @@ function Agents({project, group, workspace, thread, items}: Props): ReactNode {
 }
 
 export function OrchestratorPanel(props: Props): ReactNode {
-  const [settings, setSettings] = useState(false);
+  const [dialog, setDialog] = useState<PanelDialog>(null);
   const {group} = props;
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden type-body">
       <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2 pb-1">
-        <strong className="truncate">
-          {settings ? 'Delegation settings' : group.name}
-        </strong>
-        <Button
-          variant="ghost"
-          size={settings ? 'sm' : 'icon-sm'}
-          aria-label={settings ? 'Done' : 'Delegation settings'}
-          onClick={() => setSettings(!settings)}
-        >
-          {settings ? 'Done' : <SlidersHorizontal size={15} />}
-        </Button>
+        <strong className="truncate">{group.name}</strong>
+        <MoreMenu {...props} dialog={dialog} setDialog={setDialog} />
       </div>
-      {settings ? (
-        <Settings {...props} />
-      ) : (
-        <>
-          <Tabs
-            defaultValue="Agents"
-            className="flex min-h-0 flex-1 flex-col gap-0"
-          >
-            <div className="shrink-0 border-b border-hairline-soft px-2">
-              <TabsList variant="line" className="shrink-0">
-                {(usesProjectThreads(props.project)
-                  ? ['Agents', 'Tasks']
-                  : ['Agents', 'Tasks', 'PRs']
-                ).map(k => (
-                  <TabsTrigger key={k} value={k}>
-                    {k}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </div>
-            <TabsContent
-              value="Agents"
-              className="min-h-0 flex-1 overflow-auto"
-            >
-              <Agents {...props} />
-            </TabsContent>
-            <TabsContent value="Tasks" className="min-h-0 flex-1 overflow-auto">
-              <Tasks {...props} />
-            </TabsContent>
-            <TabsContent value="PRs" className="min-h-0 flex-1 overflow-auto">
-              <ProjectPRs
-                project={props.project}
-                workspace={props.workspace}
-                side
-              />
-            </TabsContent>
-          </Tabs>
-          <div className="mt-auto shrink-0 border-t border-hairline-soft p-2">
-            <button
-              type="button"
-              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 type-caption text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
-              onClick={() => setSettings(true)}
-            >
-              <SlidersHorizontal size={13} className="shrink-0" />
-              <span className="truncate">
-                Automatic replies{' '}
-                {group.orchestration?.autoReplies === false ? 'off' : 'on'}
-              </span>
-            </button>
-          </div>
-        </>
-      )}
+      <Tabs
+        defaultValue="Agents"
+        className="flex min-h-0 flex-1 flex-col gap-0"
+      >
+        <div className="shrink-0 border-b border-hairline-soft px-2">
+          <TabsList variant="line" className="shrink-0">
+            {(usesProjectThreads(props.project)
+              ? ['Agents', 'Tasks']
+              : ['Agents', 'Tasks', 'PRs']
+            ).map(k => (
+              <TabsTrigger key={k} value={k}>
+                {k}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+        <TabsContent value="Agents" className="min-h-0 flex-1 overflow-auto">
+          <Agents {...props} />
+        </TabsContent>
+        <TabsContent value="Tasks" className="min-h-0 flex-1 overflow-auto">
+          <Tasks {...props} />
+        </TabsContent>
+        <TabsContent value="PRs" className="min-h-0 flex-1 overflow-auto">
+          <ProjectPRs
+            project={props.project}
+            workspace={props.workspace}
+            side
+          />
+        </TabsContent>
+      </Tabs>
+      <div className="mt-auto shrink-0 border-t border-hairline-soft p-2">
+        <button
+          type="button"
+          className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 type-caption text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+          onClick={() => setDialog('settings')}
+        >
+          <SlidersHorizontal size={13} className="shrink-0" />
+          <span className="truncate">
+            Automatic replies{' '}
+            {group.orchestration?.autoReplies === false ? 'off' : 'on'}
+          </span>
+        </button>
+      </div>
     </section>
   );
 }
