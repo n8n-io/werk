@@ -172,8 +172,12 @@ export function projectScope(
         !t.reviewOf &&
         !t.automationId &&
         !t.privateTo &&
+        !t.fromBot &&
         !ctx.cloudHidden(t) &&
-        (t.worktreeId ? ids.has(t.worktreeId) : isDefault),
+        !t.orchestratorGroupId &&
+        (t.worktreeId
+          ? ids.has(t.worktreeId)
+          : (t.workspaceGroupId ?? 'default') === groupId),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 

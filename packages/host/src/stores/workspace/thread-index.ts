@@ -130,6 +130,7 @@ export class ThreadIndex {
       placement,
       worktreeId: worktreeId || null,
       owner: this.owner(now),
+      ...(run?.workspaceGroupId && {workspaceGroupId: run.workspaceGroupId}),
       ...(run?.orchestratorGroupId && {
         orchestratorGroupId: run.orchestratorGroupId,
       }),
@@ -166,6 +167,9 @@ export class ThreadIndex {
       id,
       projectId: source.projectId,
       worktreeId: source.worktreeId,
+      ...(source.workspaceGroupId && {
+        workspaceGroupId: source.workspaceGroupId,
+      }),
       // A fork in the cloud gets its own box, cloned afresh.
       placement: source.placement,
       title: title ?? source.title,
@@ -262,7 +266,9 @@ export class ThreadIndex {
 
     for (const id of threadIds) {
       const t = this.get(id);
-      if (t) t.worktreeId = worktreeId;
+      if (!t) continue;
+      if (worktreeId) delete t.workspaceGroupId;
+      t.worktreeId = worktreeId;
     }
 
     this.file.save({kind: 'threads', ids: threadIds});
@@ -286,6 +292,7 @@ export class ThreadIndex {
     if (!t) return;
     if (t.orchestratorGroupId)
       throw new Error('A project orchestrator cannot move projects.');
+    if (t.projectId !== projectId) delete t.workspaceGroupId;
     t.projectId = projectId;
     t.worktreeId = null;
     delete t.board;

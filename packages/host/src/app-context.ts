@@ -1713,6 +1713,7 @@ export class AppContext {
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
     parentId: string | null = null,
+    groupId?: string,
   ): void {
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.
     let release!: () => void;
@@ -1728,6 +1729,7 @@ export class AppContext {
           worktreeId,
           placement,
           parentId,
+          groupId,
         );
 
         this.attention.seen(threadId);

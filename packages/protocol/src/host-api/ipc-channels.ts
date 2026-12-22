@@ -30,6 +30,7 @@ export const invokeChannels = {
   updateProject: 'project:update',
   deleteProject: 'project:delete',
   moveProject: 'project:move',
+  moveThreadToGroup: 'project:move-thread',
   moveWorktreesToGroup: 'project:move-worktrees',
   workspaceGroupImpact: 'project:group-impact',
   deleteWorkspaceGroup: 'project:delete-group',

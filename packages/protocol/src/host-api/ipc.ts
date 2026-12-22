@@ -439,6 +439,7 @@ export const invokes = {
   /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
+  moveThreadToGroup: returns()(z.tuple([Id, GroupId, Id])),
   moveWorktreesToGroup: returns()(
     z.tuple([Id, GroupId, z.array(Id).min(1).max(1000)]),
   ),
@@ -484,13 +485,15 @@ export const invokes = {
    * Selects the project with a blank thread; the thread is created when its first message is sent. With a worktree id
    * the thread will work there, else in Local. With `cloud` placement it runs in its own cloud sandbox instead. With a
    * parent thread's id it's a sub-thread of that thread: it works where the parent does and starts linked to it.
+   * Without a worktree or parent, the fifth argument selects its named project.
    */
   newThread: returns()(
     z.tuple([
       Id,
       Id.nullable().optional(),
-      Placement.optional(),
+      Placement.nullable().optional(),
       Id.nullable().optional(),
+      GroupId.optional(),
     ]),
   ),
   /** Creates an empty thread in a checkout so code review (guide, comments, agent review) has a place to live. */
@@ -886,7 +889,13 @@ export const invokes = {
     ]),
   ),
   startProjectTask: returns<string>()(
-    z.tuple([Id, GroupId, TaskId, BranchName, z.string().min(1).max(1000)]),
+    z.tuple([
+      Id,
+      GroupId,
+      TaskId.or(z.strictObject({issueId: Id})),
+      BranchName.nullable(),
+      z.string().min(1).max(1000),
+    ]),
   ),
   launchProjectTickets: returns<ProjectLaunchResult[]>()(
     z.tuple([

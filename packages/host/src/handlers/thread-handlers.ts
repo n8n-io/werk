@@ -235,7 +235,14 @@ export function threadHandlers(
       : `c:${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
 
   return {
-    newThread(projectId, worktreeId, placement, parentId) {
+    newThread(projectId, worktreeId, placement, parentId, groupId) {
+      if (groupId !== undefined) {
+        requireProjects(ctx);
+        if (worktreeId)
+          throw new Error('A worktree already determines the project.');
+        store.threadGroup(projectId, groupId);
+      }
+
       // A sub-thread works where its parent does, and starts linked to it once its first message is sent.
       if (parentId) {
         const parent = store.thread(parentId);
@@ -245,8 +252,14 @@ export function threadHandlers(
           throw new Error('Restore the thread to start a sub-thread of it.');
         if (parent.orchestratorGroupId)
           throw new Error(
-            'Ask the project orchestrator to start a thread in a worktree.',
+            'Ask the project orchestrator to start a child thread.',
           );
+        if (
+          groupId !== undefined &&
+          (parent.worktreeId ||
+            groupId !== (parent.workspaceGroupId ?? 'default'))
+        )
+          throw new Error('A sub-thread inherits its parent’s project.');
         if (parent.startedBy) throw new Error('Sub-threads go one level deep.');
         if (ctx.cloudHidden(parent)) throw new CloudOffError();
         if (ctx.bots.ofProject(projectId))
@@ -257,6 +270,7 @@ export function threadHandlers(
           parent.worktreeId ?? null,
           parent.placement ?? 'local',
           parent.id,
+          parent.workspaceGroupId,
         );
 
         return;
@@ -293,7 +307,7 @@ export function threadHandlers(
                 'Cloud threads need a cloud sandbox. Set one up in Settings.')
             : 'Threads on this host run in the cloud.',
         );
-      ctx.activate(projectId, null, effectiveWorktreeId, where);
+      ctx.activate(projectId, null, effectiveWorktreeId, where, null, groupId);
     },
 
     createReviewThread(projectId, worktreeId, title) {
@@ -575,6 +589,7 @@ export function threadHandlers(
       const draftWorktreeId = store.draftWorktreeId;
       const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
       const draftParentId = store.draftParentId;
+      const draftGroupId = store.draftGroupId;
       const prepared = await prepareAttachments(attachments);
       const created = !threadId;
 
@@ -585,7 +600,13 @@ export function threadHandlers(
         let worktreeId = draftWorktreeId ?? undefined;
 
         // A sub-thread works where its parent does, so it never moves to a worktree of its own.
-        if (!worktreeId && freshWorktree && !intent && !draftParentId) {
+        if (
+          !worktreeId &&
+          freshWorktree &&
+          !intent &&
+          !draftParentId &&
+          !draftGroupId
+        ) {
           worktreeId =
             (await worktrees.createForNewThread(projectId, placement, text)) ??
             undefined;
@@ -607,6 +628,7 @@ export function threadHandlers(
           placement,
           {
             ...threadOwnSettings(settings, modelId),
+            ...(draftGroupId && {workspaceGroupId: draftGroupId}),
             // Drafted as a sub-thread: it's listed under its parent and links back to it.
             ...(draftParentId &&
               store.thread(draftParentId) && {startedBy: draftParentId}),
@@ -643,7 +665,8 @@ export function threadHandlers(
           store.activeProjectId === projectId &&
           !store.activeThreadId &&
           store.draftWorktreeId === draftWorktreeId &&
-          store.draftParentId === draftParentId;
+          store.draftParentId === draftParentId &&
+          store.draftGroupId === draftGroupId;
 
         if (stillOnDraft) ctx.activate(projectId, threadId);
         else ctx.broadcastWorkspace();

@@ -35,6 +35,7 @@ type ProjectHandlers = Pick<
   | 'updateProject'
   | 'deleteProject'
   | 'moveProject'
+  | 'moveThreadToGroup'
   | 'moveWorktreesToGroup'
   | 'workspaceGroupImpact'
   | 'deleteWorkspaceGroup'
@@ -136,7 +137,9 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       t =>
         t.projectId === id &&
         !t.orchestratorGroupId &&
-        Boolean(t.worktreeId && trees.has(t.worktreeId)),
+        (t.worktreeId
+          ? trees.has(t.worktreeId)
+          : t.workspaceGroupId === groupId),
     );
 
     const orchestrator = store.threads.find(
@@ -304,6 +307,13 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       ctx.broadcastWorkspace();
       // The project's options don't change what the open thread did, so its events stay out of the push.
       if (store.activeProjectId === id) ctx.broadcastSession(false);
+    },
+
+    moveThreadToGroup(id, groupId, threadId) {
+      requireProjects(ctx);
+      if (deleting.has(id)) throw new Error('A project is being deleted.');
+      store.moveThreadToGroup(id, groupId, threadId);
+      ctx.broadcastWorkspace();
     },
 
     moveWorktreesToGroup(id, groupId, worktreeIds) {

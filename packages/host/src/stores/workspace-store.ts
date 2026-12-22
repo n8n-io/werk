@@ -188,6 +188,10 @@ export class WorkspaceStore {
     return this.selection.draftPlacement;
   }
 
+  get draftGroupId(): string | undefined {
+    return this.selection.draftGroupId;
+  }
+
   get draftParentId(): string | null {
     return this.selection.draftParentId;
   }
@@ -279,8 +283,16 @@ export class WorkspaceStore {
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = 'local',
     parentId: string | null = null,
+    groupId?: string,
   ): void {
-    this.selection.set(projectId, threadId, worktreeId, placement, parentId);
+    this.selection.set(
+      projectId,
+      threadId,
+      worktreeId,
+      placement,
+      parentId,
+      groupId,
+    );
   }
 
   /** Opens a project's Overview: no thread open, and no blank one. */
@@ -325,6 +337,36 @@ export class WorkspaceStore {
     this.projectRepo.markWorktreeBoardManaged(projectId, worktreeId);
   }
 
+  /** Resolve Default to an omitted membership, and reject foreign project ids. */
+  threadGroup(projectId: string, groupId: string): string | undefined {
+    const project = this.project(projectId);
+    if (!project) throw new Error('Workspace not found.');
+    if (groupId === 'default') return undefined;
+    if (!project.groups?.some(g => g.id === groupId))
+      throw new Error('Destination project not found.');
+
+    return groupId;
+  }
+
+  moveThreadToGroup(
+    projectId: string,
+    groupId: string,
+    threadId: string,
+  ): void {
+    this.file.refresh();
+    const target = this.threadGroup(projectId, groupId);
+    const thread = this.thread(threadId);
+    if (!thread || thread.projectId !== projectId)
+      throw new Error('Thread not found in this workspace.');
+    if (thread.worktreeId || thread.orchestratorGroupId)
+      throw new Error(
+        'Cannot move a worktree thread or orchestrator independently.',
+      );
+    if (target) thread.workspaceGroupId = target;
+    else delete thread.workspaceGroupId;
+    this.file.save({kind: 'threads', ids: [threadId]});
+  }
+
   moveWorktreesToGroup(
     projectId: string,
     groupId: string,
@@ -334,13 +376,19 @@ export class WorkspaceStore {
   }
 
   deleteWorkspaceGroup(projectId: string, groupId: string): string[] {
-    const ids = this.threadIndex
-      .inProject(projectId)
+    const threads = this.threadIndex.inProject(projectId);
+    const ids = threads
       .filter(t => t.orchestratorGroupId === groupId)
       .map(t => t.id);
 
     this.batch(() => {
       this.projectRepo.deleteWorkspaceGroup(projectId, groupId);
+
+      for (const thread of threads) {
+        if (thread.workspaceGroupId === groupId) delete thread.workspaceGroupId;
+      }
+
+      this.selection.check();
 
       // Retain the marker: history must never become an ordinary Local thread.
       if (ids.length) {
@@ -489,6 +537,21 @@ export class WorkspaceStore {
     placement: 'local' | 'cloud' = 'local',
     run?: ThreadRunOptions,
   ): ThreadMeta {
+    const parent = run?.startedBy ? this.thread(run.startedBy) : undefined;
+    const groupId =
+      run?.workspaceGroupId ??
+      (!worktreeId && parent?.projectId === projectId
+        ? parent.workspaceGroupId
+        : undefined);
+
+    if (groupId !== undefined) {
+      if (worktreeId || run?.orchestratorGroupId)
+        throw new Error(
+          'Cannot assign a worktree thread or orchestrator to a project.',
+        );
+      run = {...run, workspaceGroupId: this.threadGroup(projectId, groupId)};
+    }
+
     return this.threadIndex.create(
       projectId,
       firstMessage,

@@ -42,6 +42,8 @@ export interface ThreadMeta {
   projectId: string;
   /** A coordinator belongs to a named project, never a checkout. */
   orchestratorGroupId?: string;
+  /** Named project for a thread without a worktree. Absent for Default. */
+  workspaceGroupId?: string;
   /** Null for Local or a coordinator without a checkout. */
   worktreeId: string | null;
   /** Where it runs: this computer, or a cloud machine. */
@@ -136,6 +138,7 @@ export type StoredThreadMeta = Omit<ThreadMeta, 'worktreeId' | 'placement'> & {
 export type ThreadRunOptions = Pick<
   ThreadMeta,
   | 'orchestratorGroupId'
+  | 'workspaceGroupId'
   | 'automationId'
   | 'startedBy'
   | 'fromBot'
@@ -169,6 +172,7 @@ export interface Selection {
   draftPlacement?: 'cloud' | null;
   /** The thread the blank one will be a sub-thread of, when it's drafted as one. */
   draftParentId?: string | null;
+  draftGroupId?: string;
   /** The project's Overview is open instead of a thread: no thread, and no blank one either. */
   overview?: true | null;
   /** The project's Board is open instead of a thread: no thread, and no blank one either. */

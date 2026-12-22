@@ -24,6 +24,17 @@ import {
   toolCallSubject,
 } from '../src/index.ts';
 
+test('thread project IPC keeps the fourth argument for the parent and the fifth for the group', () => {
+  const draft = invokes.newThread.args;
+  assert.equal(draft.parse(['p', null, 'local', 'parent'])[3], 'parent');
+  // JSON transport encodes omitted intermediate arguments as null.
+  assert.equal(draft.parse(['p', null, null, null, 'g'])[4], 'g');
+  assert.equal(draft.safeParse(['p', null, null, null, '']).success, false);
+  const move = invokes.moveThreadToGroup.args;
+  assert.equal(move.safeParse(['p', 'default', 'thread']).success, true);
+  assert.equal(move.safeParse(['p', 'bad id', 'thread']).success, false);
+});
+
 test('orchestrator IPC requires a project, group and explicit boolean settings', () => {
   const open = invokes.openProjectOrchestrator.args;
   const set = invokes.setProjectOrchestration.args;
@@ -77,8 +88,14 @@ test('workspace group IPC trims names, normalizes issue keys and rejects malform
   );
 });
 
-test('project task starts require a valid new branch and task id', () => {
+test('project task starts accept direct threads or a valid new branch', () => {
   const schema = invokes.startProjectTask.args;
+
+  for (const task of ['local:123', {issueId: 'ENG-123'}]) {
+    const direct = ['p', 'g', task, null, 'Task'];
+    assert.deepEqual(schema.parse(direct), direct);
+  }
+
   const args = ['p', 'default', 'local:123', 'feat/task', 'Task'];
   assert.deepEqual(schema.parse(args), args);
   assert.equal(
