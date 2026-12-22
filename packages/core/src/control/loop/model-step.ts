@@ -129,15 +129,22 @@ export interface ModelStepContext {
   }>;
   currentDeferred: () => readonly ToolNamespace[];
   dropThinking: (from: number) => boolean;
+  changedFrom: (index: number) => void;
   lowerImageLimits: (err: unknown) => void;
 }
 
 /** Appends plain assistant text, merging into a trailing plain-string assistant message to avoid consecutive assistant turns. */
-function appendAssistantText(messages: ModelMessage[], text: string): void {
+function appendAssistantText(
+  messages: ModelMessage[],
+  text: string,
+  changedFrom: (index: number) => void,
+): void {
   const last = messages.at(-1);
 
   if (last?.role === ROLE.assistant && typeof last.content === 'string') {
-    messages[messages.length - 1] = {...last, content: last.content + text};
+    const idx = messages.length - 1;
+    messages[idx] = {...last, content: last.content + text};
+    changedFrom(idx);
   } else {
     messages.push({role: ROLE.assistant, content: text});
   }
@@ -329,7 +336,7 @@ export async function runModelStep(
   let degenerateToolInput = false;
   const toolInputStats = new Map<string, ToolInputStats>();
   // What the model has written so far, kept if the user stops it mid-reply.
-  const guard = new ToolTextGuard();
+  const guard = new ToolTextGuard(priorWritten);
   let written = '';
 
   const write = (text: string) => {
@@ -500,7 +507,8 @@ export async function runModelStep(
   if (signal.aborted) {
     finishDangling(new Set(), 'Cancelled', () => 'Cancelled');
     // The user saw this text, so the model should too: continuing the turn then picks up mid-sentence.
-    if (accumulated.trim()) appendAssistantText(ctx.messages, accumulated);
+    if (accumulated.trim())
+      appendAssistantText(ctx.messages, accumulated, ctx.changedFrom);
     throw new Error('aborted');
   }
 
@@ -515,7 +523,8 @@ export async function runModelStep(
 
     ctx.budget.unmeasure();
     const hasText = !!accumulated.trim();
-    if (hasText) appendAssistantText(ctx.messages, accumulated);
+    if (hasText)
+      appendAssistantText(ctx.messages, accumulated, ctx.changedFrom);
 
     // A real runaway call after prose already has a usable answer. A leaked
     // header instead means that the answer was interrupted mid-generation.
@@ -569,7 +578,7 @@ export async function runModelStep(
         await sleepAbortable(opts.delayMs, signal);
       } catch (err) {
         if (signal.aborted && accumulated.trim()) {
-          appendAssistantText(ctx.messages, accumulated);
+          appendAssistantText(ctx.messages, accumulated, ctx.changedFrom);
         }
 
         throw err;
@@ -577,7 +586,7 @@ export async function runModelStep(
 
       if (signal.aborted) {
         if (accumulated.trim()) {
-          appendAssistantText(ctx.messages, accumulated);
+          appendAssistantText(ctx.messages, accumulated, ctx.changedFrom);
         }
 
         throw new Error('aborted');
@@ -688,7 +697,7 @@ export async function runModelStep(
 
     // Preserve partial text the user already saw so a manual Continue or next turn sees it too.
     if (accumulated.trim()) {
-      appendAssistantText(ctx.messages, accumulated);
+      appendAssistantText(ctx.messages, accumulated, ctx.changedFrom);
     }
 
     throw new ModelCallError(streamError, {
@@ -738,7 +747,7 @@ export async function runModelStep(
 
     // If a mid-stream retry returned nothing because the prior partial text was already complete, keep it.
     if (priorWritten.trim()) {
-      appendAssistantText(ctx.messages, priorWritten);
+      appendAssistantText(ctx.messages, priorWritten, ctx.changedFrom);
       if (measuredInput > 0)
         ctx.budget.measure(
           measuredInput + measuredOutput,
@@ -774,10 +783,16 @@ export async function runModelStep(
   }
 
   const trailing = ctx.messages.at(-1);
-  const savedPrefix =
-    trailing?.role === ROLE.assistant && typeof trailing.content === 'string'
-      ? (ctx.messages.pop(), trailing.content)
-      : '';
+  let savedPrefix = '';
+
+  if (
+    trailing?.role === ROLE.assistant &&
+    typeof trailing.content === 'string'
+  ) {
+    savedPrefix = trailing.content;
+    ctx.messages.pop();
+    ctx.changedFrom(ctx.messages.length);
+  }
 
   ctx.messages.push(
     ...mergeContinuationMessages(savedPrefix + priorWritten, responseMessages),

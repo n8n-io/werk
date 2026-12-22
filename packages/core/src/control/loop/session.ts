@@ -1031,6 +1031,7 @@ export class Session {
 
             return await finish('failed', incomplete.message);
           }
+
           return await finish('completed');
         }
 
@@ -1704,6 +1705,7 @@ export class Session {
         request: (s, hint, partial) => this.request(s, hint, partial),
         currentDeferred: () => this.currentDeferred(),
         dropThinking: from => this.dropThinking(from),
+        changedFrom: index => this.changedFrom(index),
         lowerImageLimits: err => this.lowerImageLimits(err),
       },
       signal,

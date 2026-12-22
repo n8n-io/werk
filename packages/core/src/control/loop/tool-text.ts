@@ -7,22 +7,9 @@ function fenceOpener(line: string): string | undefined {
   return /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
 }
 
-function closesFence(line: string, fence: string): boolean {
-  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?\n?$/.exec(line)?.[1];
-
-  return m !== undefined && m[0] === fence[0] && m.length >= fence.length;
-}
-
 // A first word could be the stray token. Once the second word isn't
 // starting a recipient, ordinary prose can stream without delay.
-function ambiguous(line: string, fence: string) {
-  if (fence) {
-    const trimmed = line.replace(/^ {0,3}/, '');
-    if (!trimmed) return true;
-
-    return trimmed[0] === fence[0] && /^(?:`+|~+)[ \t]*\r?$/.test(trimmed);
-  }
-
+function ambiguous(line: string): boolean {
   if (line.length > 162) return false; // Longest header, including a 32-code-point stray word.
 
   return (
@@ -32,47 +19,175 @@ function ambiguous(line: string, fence: string) {
   );
 }
 
+type CloseState = 'indent' | 'ticks' | 'trail' | 'cr' | 'no';
+
 /** Hold only ambiguous line starts. Never interpret leaked text as a call. */
 export class ToolTextGuard {
   private pending = '';
   private passing = false;
   private fence = '';
+  private closeState: CloseState = 'indent';
+  private closeIndent = 0;
+  private closeTicks = 0;
   leaked = false;
 
-  push(delta: string): string {
-    if (this.leaked) return '';
-    if (this.passing && !delta.includes('\n')) return delta;
-    const text = this.pending + delta;
-    this.pending = '';
-    let start = 0;
+  constructor(priorText = '') {
+    if (priorText) this.seed(priorText);
+  }
 
-    for (const line of text.split(/(?<=\n)/)) {
-      const complete = line.endsWith('\n');
+  private resetClose(): void {
+    this.closeState = 'indent';
+    this.closeIndent = 0;
+    this.closeTicks = 0;
+  }
+
+  private advanceClose(ch: string): void {
+    if (this.closeState === 'no') return;
+
+    if (this.closeState === 'indent') {
+      if (ch === ' ' && this.closeIndent < 3) {
+        this.closeIndent++;
+      } else if (ch === this.fence[0]) {
+        this.closeState = 'ticks';
+        this.closeTicks = 1;
+      } else {
+        this.closeState = 'no';
+      }
+
+      return;
+    }
+
+    if (this.closeState === 'ticks') {
+      if (ch === this.fence[0]) {
+        this.closeTicks++;
+      } else if (ch === ' ' || ch === '\t') {
+        this.closeState = this.closeTicks >= this.fence.length ? 'trail' : 'no';
+      } else if (ch === '\r') {
+        this.closeState = this.closeTicks >= this.fence.length ? 'cr' : 'no';
+      } else {
+        this.closeState = 'no';
+      }
+
+      return;
+    }
+
+    if (this.closeState === 'trail') {
+      if (ch === ' ' || ch === '\t') return;
+      this.closeState = ch === '\r' ? 'cr' : 'no';
+
+      return;
+    }
+
+    this.closeState = 'no';
+  }
+
+  private consumeFence(text: string, start: number): number {
+    let i = start;
+
+    while (i < text.length && this.fence) {
+      const ch = text[i++]!;
+
+      if (ch === '\n') {
+        if (
+          !this.passing &&
+          ((this.closeState === 'ticks' &&
+            this.closeTicks >= this.fence.length) ||
+            this.closeState === 'trail' ||
+            this.closeState === 'cr')
+        ) {
+          this.fence = '';
+        }
+
+        this.passing = false;
+        this.resetClose();
+      } else if (!this.passing) {
+        this.advanceClose(ch);
+      }
+    }
+
+    return i;
+  }
+
+  /** Restore fence and line state from text already emitted before a retry, without re-emitting it. */
+  private seed(text: string): void {
+    let i = 0;
+
+    while (i < text.length) {
+      if (this.fence) {
+        i = this.consumeFence(text, i);
+        continue;
+      }
+
+      const nl = text.indexOf('\n', i);
+      const end = nl === -1 ? text.length : nl + 1;
+      const line = text.slice(i, end);
+      const complete = nl !== -1;
 
       if (!this.passing) {
-        if (!this.fence && TOOL_HEADER.test(line)) {
-          this.leaked = true;
-          break;
-        }
+        const fence = fenceOpener(line);
 
-        if (!complete && ambiguous(line, this.fence)) {
-          this.pending = line;
-          break;
-        }
-
-        if (this.fence) {
-          if (complete && closesFence(line, this.fence)) this.fence = '';
-        } else {
-          const fence = fenceOpener(line);
-          if (fence) this.fence = fence;
+        if (fence) {
+          this.fence = fence;
+          this.resetClose();
         }
       }
 
       this.passing = !complete;
-      start += line.length;
+      i = end;
+    }
+  }
+
+  push(delta: string): string {
+    if (this.leaked || !delta) return '';
+
+    if (this.fence) {
+      const end = this.consumeFence(delta, 0);
+      if (end === delta.length) return delta;
+
+      return delta.slice(0, end) + this.push(delta.slice(end));
     }
 
-    return text.slice(0, start);
+    if (this.passing && !delta.includes('\n')) return delta;
+
+    const text = this.pending + delta;
+    this.pending = '';
+    let pos = 0;
+
+    while (pos < text.length) {
+      if (this.fence) {
+        pos = this.consumeFence(text, pos);
+        continue;
+      }
+
+      const nl = text.indexOf('\n', pos);
+      const end = nl === -1 ? text.length : nl + 1;
+      const line = text.slice(pos, end);
+      const complete = nl !== -1;
+
+      if (!this.passing) {
+        if (TOOL_HEADER.test(line)) {
+          this.leaked = true;
+          break;
+        }
+
+        if (!complete && ambiguous(line)) {
+          this.pending = line;
+          break;
+        }
+
+        const fence = fenceOpener(line);
+
+        if (fence) {
+          this.fence = fence;
+          this.resetClose();
+        }
+      }
+
+      this.passing = !complete;
+      pos = end;
+    }
+
+    return text.slice(0, pos);
   }
 
   finish(): string {

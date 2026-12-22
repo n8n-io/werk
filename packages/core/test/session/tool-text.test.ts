@@ -155,3 +155,50 @@ test('arbitrary partitions preserve Unicode prose, near misses and fenced exampl
     {numRuns: 1000},
   );
 });
+
+test('seeding prior text restores open fence and mid-line state without re-emitting it', () => {
+  const inFence = new ToolTextGuard('```ts\n');
+  const continued =
+    inFence.push('to=functions.echo commentary {"content":"example"}\n```\n') +
+    inFence.finish();
+
+  assert.equal(inFence.leaked, false);
+  assert.equal(
+    continued,
+    'to=functions.echo commentary {"content":"example"}\n```\n',
+  );
+
+  // Incomplete opener line before a drop still keeps the fence open on the next line.
+  const splitOpener = new ToolTextGuard('```ts');
+  const afterOpener =
+    splitOpener.push('\nto=functions.echo commentary {}\n```\n') +
+    splitOpener.push('to=functions.echo commentary {"leaked":true}\n') +
+    splitOpener.finish();
+
+  assert.equal(splitOpener.leaked, true);
+  assert.equal(afterOpener, '\nto=functions.echo commentary {}\n```\n');
+});
+
+test('long trailing spaces after closing backticks inside a fence stream in linear time', () => {
+  const guard = new ToolTextGuard();
+  assert.equal(guard.push('```\n'), '```\n');
+  assert.equal(guard.push('```'), '```');
+
+  const start = Date.now();
+  let emitted = 0;
+
+  for (let i = 0; i < 20_000; i++) {
+    emitted += guard.push(' ').length;
+  }
+
+  assert.equal(emitted, 20_000);
+  assert.ok(Date.now() - start < 500);
+
+  // The closing newline ends the fence, so a leaked header on the next line is caught.
+  assert.equal(
+    guard.push('\nto=functions.echo commentary {"bad":true}\n'),
+    '\n',
+  );
+
+  assert.equal(guard.leaked, true);
+});
