@@ -3,7 +3,7 @@ import type {
   TodoSourceConfig,
   TodoSourceId,
   TodoStatusOption,
-} from '@n8n-loop/protocol/host-api/todos';
+} from '@n8n-werk/protocol/host-api/todos';
 
 export const LINEAR_DEFAULT_STATUSES: TodoStatusOption[] = [
   {id: 'backlog', label: 'Backlog', type: 'backlog'},
@@ -30,7 +30,7 @@ export const SOURCE_META: Record<
   }
 > = {
   local: {
-    label: 'Loop',
+    label: 'n8n Werk',
     capabilities: {
       archetype: 'personal',
       completionMode: 'checkbox',

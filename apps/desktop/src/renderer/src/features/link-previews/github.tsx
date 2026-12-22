@@ -3,7 +3,7 @@ import type {
   GitHubIssueState,
   GitHubPullPreview,
   GitHubPullState,
-} from '@n8n-loop/protocol/host-api/link-preview';
+} from '@n8n-werk/protocol/host-api/link-preview';
 import {
   CircleCheckIcon,
   CircleDotIcon,

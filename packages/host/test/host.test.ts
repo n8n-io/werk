@@ -28,7 +28,7 @@ test('KeyCipher round-trips and rejects values from another key', () => {
 });
 
 test('hostId is made once and kept', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-host-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-host-'));
   const id = hostId(dir);
 
   assert.match(id, /^host_/);

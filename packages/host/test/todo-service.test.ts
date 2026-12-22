@@ -3,7 +3,7 @@ import {describe, it} from 'node:test';
 
 import type {AppContext} from '../src/app-context';
 import {memoryStorage} from '../src/data/memory-storage';
-import {todoHandlers} from '../src/handlers/todo-handlers';
+import {projectTaskStarter, todoHandlers} from '../src/handlers/todo-handlers';
 import {TodoService} from '../src/todos/todo-service';
 
 function githubRow(id: number, repo: string, num: number, title: string) {
@@ -171,13 +171,18 @@ function makeMockCtx() {
       thread(id: string) {
         return threads.get(id);
       },
-      createThread(projectId: string, title: string) {
+      createThread(
+        projectId: string,
+        title: string,
+        _model?: string,
+        worktreeId = null,
+      ) {
         const id = `thread-${nextThreadNum++}`;
         const meta = {
           id,
           projectId,
           title,
-          worktreeId: null,
+          worktreeId,
           placement: 'local' as const,
           updatedAt: Date.now(),
         };
@@ -210,6 +215,8 @@ function makeMockCtx() {
     },
     settings: {
       featureFlag(id: string) {
+        if (id === 'projects') return true;
+
         return id === 'todos' ? todosEnabled : false;
       },
       modelFor() {
@@ -546,6 +553,76 @@ describe('TodoService', () => {
     assert.equal(unlinked.thread, null);
     const repicked = await svc.update({id: task.id, projectId: 'proj-a'});
     assert.equal(repicked.projectId, 'proj-a');
+  });
+
+  it('starts a linked task once in the selected group without sending work', async () => {
+    const {ctx, queued, threads, mcpCalls} = makeMockCtx();
+    const todos = new TodoService(ctx);
+    await todos.open();
+    const task = await todos.create({title: 'Draft notes', notes: 'Keep me'});
+    const other = await todos.create({title: 'Other'});
+    const taskIds = [task.id];
+    Object.assign(ctx, {todos, bots: {ofProject: () => false}});
+    const project = ctx.store.project('proj-a');
+    assert.ok(project);
+    Object.assign(project, {groups: [{id: 'g', taskIds}]});
+    const moves: unknown[] = [];
+    Object.assign(ctx.store, {
+      moveWorktreesToGroup: (...args: unknown[]) => moves.push(args),
+    });
+
+    let creates = 0;
+    const start = projectTaskStarter(ctx, {
+      async create(projectId, input, activate) {
+        creates++;
+        assert.equal(projectId, 'proj-a');
+        assert.equal(input.branch, 'draft');
+        assert.equal(activate, false);
+
+        return {
+          worktreeId: 'w',
+          warnings: [],
+          conflicts: [],
+          blocked: null,
+          message: 'Created',
+        };
+      },
+    });
+
+    const run = async (title = task.title) =>
+      start('proj-a', 'g', task.id, 'draft', title);
+
+    await assert.rejects(run('Outdated'), /changed/);
+    await todos.update({id: task.id, completed: true});
+    await assert.rejects(run(), /completed/);
+    await todos.update({id: task.id, completed: false});
+    assert.equal(creates, 0);
+
+    const stale = run();
+    taskIds.pop();
+    await assert.rejects(stale, /no longer linked.*retained/);
+    assert.equal(threads.size, 0);
+    await assert.rejects(run(), /no longer linked/);
+    taskIds.push(task.id);
+    const first = run();
+    await assert.rejects(run(), /already starting/);
+    const id = await first;
+    await assert.rejects(run(), /already has a thread/);
+    assert.equal(creates, 2);
+    assert.deepEqual(moves, [['proj-a', 'g', ['w']]]);
+    assert.equal(threads.get(id)?.worktreeId, 'w');
+    const reopened = new TodoService(ctx);
+    await reopened.open();
+    const tasks = reopened.snapshot().tasks;
+    assert.equal(tasks.find(t => t.id === task.id)?.linkedThreadId, id);
+    assert.equal(tasks.find(t => t.id === task.id)?.notes, task.notes);
+    assert.deepEqual(
+      tasks.find(t => t.id === other.id),
+      other,
+    );
+
+    assert.deepEqual(queued, []);
+    assert.deepEqual(mcpCalls, []);
   });
 
   it('refuses todo handlers when the todos feature flag is off', async () => {

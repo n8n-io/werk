@@ -149,7 +149,7 @@ export function Toaster() {
         onMouseLeave={handleLeave}
         className="pointer-events-auto flex flex-col items-end select-none"
       >
-        {/* Top utility bar — visible when expanded with 2+ notifications */}
+        {/* Top utility bar: visible when expanded with 2+ notifications */}
         <div
           className={cn(
             'flex items-center justify-end gap-2 overflow-hidden transition-all duration-200 ease-out [-webkit-app-region:no-drag]',

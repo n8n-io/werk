@@ -9,8 +9,8 @@ import {
   type HostEnv,
   type ImageCodec,
   plainCipher,
-} from '@n8n-loop/host/desktop';
-import {localSandboxes} from '@n8n-loop/sandbox';
+} from '@n8n-werk/host/desktop';
+import {localSandboxes} from '@n8n-werk/sandbox';
 import {
   app,
   dialog,
@@ -212,7 +212,9 @@ export function electronEnv(
     // Secrets live in auth.json, readable only by the user; the OS keychain is never used.
     cipher: plainCipher,
     images: electronImages,
-    sandboxes: localSandboxes('auto'),
+    sandboxes: localSandboxes(
+      process.platform === 'linux' ? 'bubblewrap' : 'auto',
+    ),
     desktop: desktopShell(
       window,
       browser,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
-import type {AdapterId} from '@n8n-loop/protocol';
+import type {AdapterId} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {modelHarnessFor, Session} from '../../src/index.ts';

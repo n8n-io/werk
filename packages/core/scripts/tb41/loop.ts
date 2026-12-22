@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 
 import {createVertexAnthropic} from '@ai-sdk/google-vertex/anthropic';
-import type {Sandbox} from '@n8n-loop/protocol';
+import type {Sandbox} from '@n8n-werk/protocol';
 import {wrapLanguageModel} from 'ai';
 import {z} from 'zod';
 

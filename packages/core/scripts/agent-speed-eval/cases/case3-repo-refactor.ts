@@ -374,7 +374,7 @@ test('all 14 other consumer modules and reports format amounts via formatMoney',
 
 export async function setupCase3(): Promise<EvalCaseSetup> {
   const workspaceDir = await mkdtemp(
-    path.join(os.tmpdir(), 'rokura-eval-case3-'),
+    path.join(os.tmpdir(), 'loop-eval-case3-'),
   );
 
   const files = buildRepoFiles();

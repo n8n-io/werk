@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {createInterface} from 'node:readline/promises';
 
-import type {HostClient} from '@n8n-loop/host';
-import {describeProposal} from '@n8n-loop/protocol';
+import type {HostClient} from '@n8n-werk/host';
+import {describeProposal} from '@n8n-werk/protocol';
 
 import type {CliOptions} from '../args.ts';
 import {askCard} from '../host/cards.ts';
@@ -15,7 +15,7 @@ import {createRenderer, lastTurns} from '../render.ts';
 export interface ChatIo {
   input: NodeJS.ReadableStream;
   output: NodeJS.WritableStream;
-  /** `loop resume <id>`: carry on this thread instead of starting one. */
+  /** `werk resume <id>`: carry on this thread instead of starting one. */
   threadId?: string;
   /** The host's data folder, to say where pages the agent shows are saved. */
   dataDir?: string;
@@ -36,7 +36,7 @@ const HISTORY_TURNS = 3;
 const NOTIFY_AFTER_MS = 15_000;
 
 /**
- * `loop` and `loop resume <id>`: a prompt in the terminal, sending each message to the thread (the first one starts
+ * `werk` and `werk resume <id>`: a prompt in the terminal, sending each message to the thread (the first one starts
  * it) and streaming what the agent does. Cards (approvals, `ask_user` questions, MCP and memory changes) are answered
  * at the prompt; a sign-in page an MCP server needs is printed to open.
  */
@@ -74,7 +74,7 @@ export async function chat(
   } else {
     const project = await ensureProject(client, options.cwd);
     projectId = project.id;
-    write(`n8n Loop in ${project.name}. /help for help.\n`);
+    write(`n8n Werk in ${project.name}. /help for help.\n`);
   }
 
   let closed = false;
@@ -156,8 +156,8 @@ export async function chat(
     io.notify?.({
       title:
         card.action.kind === 'question'
-          ? 'Loop has a question'
-          : 'Loop needs your OK',
+          ? 'n8n Werk has a question'
+          : 'n8n Werk needs your OK',
       body: 'Answer in the terminal.',
     });
 
@@ -229,8 +229,8 @@ export async function chat(
         io.notify?.({
           title:
             finished.status === 'completed'
-              ? 'Loop finished'
-              : `Loop stopped (${finished.status})`,
+              ? 'n8n Werk finished'
+              : `n8n Werk stopped (${finished.status})`,
           body: text.slice(0, 120),
         });
     } finally {

@@ -120,6 +120,7 @@ export function resolveMarkdownPaths(
 
   const qualify = (rel: string) =>
     base.folder ? `${base.folder}/${rel}` : rel;
+
   const candidates: string[] = [];
 
   const push = (p: string) => {

@@ -1,7 +1,4 @@
-import {
-  MCP_SIGN_IN_FILE_CONTACT,
-  type McpSignInClient,
-} from '@n8n-loop/protocol';
+import type {McpSignInClient} from '@n8n-werk/protocol';
 import {useRef, useState} from 'react';
 
 import {CheckIcon, KeyIcon, SpinnerIcon} from '@/components/icons';
@@ -10,8 +7,6 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
 import type {SignInFile} from './sign-in-clients';
-
-const LINK = 'underline decoration-dotted underline-offset-2 hover:text-ink';
 
 const NAMES: Record<McpSignInClient, string> = {
   google: 'Google',
@@ -138,26 +133,7 @@ export function SignInFileField({
           Choose file…
         </Button>
       </div>
-      {error ? (
-        <p className="type-caption text-error-ink">{error}</p>
-      ) : (
-        <p className="type-caption text-muted-ink">
-          Don't have it?{' '}
-          {MCP_SIGN_IN_FILE_CONTACT.url ? (
-            <a
-              href={MCP_SIGN_IN_FILE_CONTACT.url}
-              target="_blank"
-              rel="noreferrer"
-              className={LINK}
-            >
-              {MCP_SIGN_IN_FILE_CONTACT.label}
-            </a>
-          ) : (
-            MCP_SIGN_IN_FILE_CONTACT.label
-          )}
-          .
-        </p>
-      )}
+      {error && <p className="type-caption text-error-ink">{error}</p>}
     </div>
   );
 }

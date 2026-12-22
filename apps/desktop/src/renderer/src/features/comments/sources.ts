@@ -3,7 +3,7 @@
  * `data-quote-tool` on tool rows, `data-view` on cards, and `data-quote-item` on each, so the selection can be found
  * again after a reload.
  */
-import type {SavedQuote} from '@n8n-loop/protocol/host-api/review';
+import type {SavedQuote} from '@n8n-werk/protocol/host-api/review';
 
 import {describeQuote, type QuoteWhere} from '@/lib/comments-message';
 

@@ -12,8 +12,8 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {ApprovalPolicy, CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
@@ -100,7 +100,7 @@ function concurrencyBarrier(count: number, timeoutMs = 1500) {
 }
 
 test('predicate ToolPolicy.concurrent runs matching calls in parallel and non-matching calls serially', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-pred-conc-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-pred-conc-'));
   const parallelBarrier = concurrencyBarrier(2, 500);
   const serialLog: string[] = [];
 
@@ -159,7 +159,7 @@ test('predicate ToolPolicy.concurrent runs matching calls in parallel and non-ma
 });
 
 test('predicate ToolPolicy.concurrent falls back to serial if predicate throws', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-pred-throw-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-pred-throw-'));
   const order: string[] = [];
 
   const throwingTool = toolFromDef({
@@ -202,7 +202,7 @@ test('predicate ToolPolicy.concurrent falls back to serial if predicate throws',
 
 test('call_tool runs read-only deferred MCP tools concurrently under auto, and serially under read-only', async () => {
   for (const policy of ['auto', 'read-only'] as ApprovalPolicy[]) {
-    const dir = mkdtempSync(path.join(tmpdir(), `rokura-mcp-conc-${policy}-`));
+    const dir = mkdtempSync(path.join(tmpdir(), `loop-mcp-conc-${policy}-`));
     const barrier = concurrencyBarrier(2, 200);
     const serialOrder: string[] = [];
 
@@ -295,7 +295,7 @@ test('call_tool runs read-only deferred MCP tools concurrently under auto, and s
 });
 
 test('call_tool falls back to serial when namespace is still loading or unresolved', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-loading-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-mcp-loading-'));
   const order: string[] = [];
   let finishLoading!: () => void;
   const loadingPromise = new Promise<void>(r => {
@@ -369,8 +369,8 @@ test('call_tool falls back to serial when namespace is still loading or unresolv
 });
 
 test('read_file on spilled TOOL_OUTPUT_DIR files runs concurrently, while symlink escape stays blocked', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-spill-conc-'));
-  const outsideDir = mkdtempSync(path.join(tmpdir(), 'rokura-outside-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-spill-conc-'));
+  const outsideDir = mkdtempSync(path.join(tmpdir(), 'loop-outside-'));
   const secretFile = path.join(outsideDir, 'secret.txt');
   writeFileSync(secretFile, 'top-secret\n');
 
@@ -479,14 +479,14 @@ test('read_file on spilled TOOL_OUTPUT_DIR files runs concurrently, while symlin
 });
 
 test('load_skill is marked concurrent', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-skill-conc-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-skill-conc-'));
   const provider = await skillsForSession([dir]);
 
   assert.equal(provider.tools?.load_skill?.policy.concurrent, true);
 });
 
 test('disjoint file writes run concurrently under auto/yolo, while same-file writes and ask-policy writes stay serial', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-write-conc-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-write-conc-'));
   writeFileSync(path.join(dir, 'a.txt'), 'hello A\n');
   writeFileSync(path.join(dir, 'b.txt'), 'hello B\n');
 
@@ -621,7 +621,7 @@ test('disjoint file writes run concurrently under auto/yolo, while same-file wri
 });
 
 test('a read_file and a write_file on the same path do not overlap, while disjoint read + write do', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-rw-conc-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-rw-conc-'));
   writeFileSync(path.join(dir, 'same.txt'), 'before\n');
   writeFileSync(path.join(dir, 'other.txt'), 'other\n');
 
@@ -691,7 +691,7 @@ test('edits differing only by case serialize on case-insensitive filesystems wit
     return;
   }
 
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-case-conc-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-case-conc-'));
   writeFileSync(path.join(dir, 'case.txt'), 'line1\nline2\n');
 
   const base = new LocalSandbox({root: dir, isolation: 'none'});
@@ -757,7 +757,7 @@ test('edits differing only by case serialize on case-insensitive filesystems wit
 });
 
 test('write_file targeting TOOL_OUTPUT_DIR runs serially and never overlaps another write while asking approval', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-toolout-write-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-toolout-write-'));
   const probePath = path.join(TOOL_OUTPUT_DIR, `probe-${Date.now()}.txt`);
   mkdirSync(TOOL_OUTPUT_DIR, {recursive: true});
 

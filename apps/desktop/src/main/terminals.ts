@@ -7,7 +7,7 @@ import type {
   TerminalShellConfig,
   TerminalShellEnvVar,
   TerminalSnapshot,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {type IPty, spawn} from 'node-pty';
 
 import {isValidEnvVarKey, parseShellArgs} from './terminal-config';
@@ -267,7 +267,7 @@ function shellEnv(extra?: TerminalShellEnvVar[]): Record<string, string> {
     }
   }
 
-  env.TERM_PROGRAM = 'n8n Loop';
+  env.TERM_PROGRAM = 'n8n Werk';
 
   return env;
 }

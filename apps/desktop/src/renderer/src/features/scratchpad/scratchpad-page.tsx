@@ -6,7 +6,7 @@ import {
   type ScratchpadData,
   type ScratchpadEntry,
   type ScratchpadPadKind,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   ActivityIcon,
   ClockIcon,
@@ -87,7 +87,7 @@ function formatRemainingExpiry(expiresAt: number, now = Date.now()): string {
 }
 
 function formatTime(epochMs: number): string {
-  if (!epochMs) return '—';
+  if (!epochMs) return '-';
   const d = new Date(epochMs);
 
   return d.toLocaleString(undefined, {

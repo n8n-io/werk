@@ -1,8 +1,8 @@
-import {isSteered} from '@n8n-loop/protocol';
+import {isSteered} from '@n8n-werk/protocol';
 import type {
   ContextMessage,
   ThreadContext,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
@@ -34,7 +34,7 @@ export function turnsOf(messages: ContextMessage[]): Turn[] {
   return turns;
 }
 
-/** What the user typed in a message, leaving out the context and reminders Rokura put before it. */
+/** What the user typed in a message, leaving out the context and reminders n8n Werk put before it. */
 export function textOf(message: ContextMessage): string {
   return typedText(message);
 }

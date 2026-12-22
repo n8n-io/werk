@@ -2,24 +2,38 @@ import {type ChildProcess, spawn} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 
-import type {Handlers} from '@n8n-loop/host';
+import type {Handlers} from '@n8n-werk/host';
 import {
   KeepAwakeMode,
   type KeepAwakeState,
-} from '@n8n-loop/protocol/host-api/ipc';
+  type KeepAwakeUpdate,
+} from '@n8n-werk/protocol/host-api/ipc';
 import {powerSaveBlocker} from 'electron';
 
 type KeepAwakeHandlers = Pick<Handlers, 'keepAwake' | 'setKeepAwake'>;
+type BlockerType = 'prevent-app-suspension' | 'prevent-display-sleep';
 
-/** The choice as saved; anything unreadable is `off`, the default. */
-function readMode(file: string): KeepAwakeMode {
+interface SavedKeepAwake {
+  mode: KeepAwakeMode;
+  keepDisplay: boolean;
+}
+
+/** The saved preference; anything unreadable falls back to `off` with screen sleep allowed. */
+function readSaved(file: string): SavedKeepAwake {
   try {
-    const saved = JSON.parse(readFileSync(file, 'utf8')) as {mode?: unknown};
+    const saved = JSON.parse(readFileSync(file, 'utf8')) as {
+      mode?: unknown;
+      keepDisplay?: unknown;
+    };
+
     const mode = KeepAwakeMode.safeParse(saved?.mode);
 
-    return mode.success ? mode.data : 'off';
+    return {
+      mode: mode.success ? mode.data : 'off',
+      keepDisplay: saved?.keepDisplay === true,
+    };
   } catch {
-    return 'off';
+    return {mode: 'off', keepDisplay: false};
   }
 }
 
@@ -53,20 +67,28 @@ function caffeinate(): ChildProcess | undefined {
  * The host says when agents start and stop working (`DesktopShell.agentsWorking`), in main or in the server process.
  * The choice is saved in `file`, so it belongs to this computer, not to the account.
  *
- * It holds `prevent-app-suspension`, which keeps the system up but lets the screen turn off and lock, and on a Mac
- * `caffeinate -s` with it. Never `prevent-display-sleep`, which would keep an unattended screen on.
+ * By default it holds `prevent-app-suspension`, which keeps the system up while letting the screen turn off and lock.
+ * When `keepDisplay` is enabled, it holds `prevent-display-sleep` instead so the screen also stays on and unlocked.
+ * On a Mac, `caffeinate -s` runs alongside either blocker to hold off lid-closed system sleep on AC power.
  */
 export class KeepAwake {
   private readonly filePath: () => string;
   private mode: KeepAwakeMode = 'off';
+  private keepDisplay = false;
   private working = false;
   private disposed = false;
   /** The power save blocker held while the computer is kept awake. */
   private blocker: number | undefined;
+  /** Which Electron powerSaveBlocker type is currently held. */
+  private blockerType: BlockerType | undefined;
   /** `caffeinate -s`, run alongside the blocker on a Mac. */
   private caffeinate: ChildProcess | undefined;
   /** What the window was last told, so it hears only of changes. */
-  private told: KeepAwakeState = {mode: 'off', active: false};
+  private told: KeepAwakeState = {
+    mode: 'off',
+    keepDisplay: false,
+    active: false,
+  };
 
   constructor(
     file: string | (() => string),
@@ -76,19 +98,27 @@ export class KeepAwake {
     this.filePath = typeof file === 'function' ? file : () => file;
 
     if (!opts?.deferStart) {
-      this.mode = readMode(this.filePath());
+      const saved = readSaved(this.filePath());
+      this.mode = saved.mode;
+      this.keepDisplay = saved.keepDisplay;
       this.told = this.hold();
     }
   }
 
   get state(): KeepAwakeState {
-    return {mode: this.mode, active: this.blocker !== undefined};
+    return {
+      mode: this.mode,
+      keepDisplay: this.keepDisplay,
+      active: this.blocker !== undefined,
+    };
   }
 
   /** Reads the saved choice from disk and applies it (at startup once ready, or after switching data folders). */
   reload(): KeepAwakeState {
     if (this.disposed) return this.state;
-    this.mode = readMode(this.filePath());
+    const saved = readSaved(this.filePath());
+    this.mode = saved.mode;
+    this.keepDisplay = saved.keepDisplay;
     this.update();
 
     return this.state;
@@ -101,10 +131,29 @@ export class KeepAwake {
   }
 
   setMode(mode: KeepAwakeMode): KeepAwakeState {
-    if (mode !== this.mode) {
-      this.mode = mode;
-      this.save();
+    return this.set({mode});
+  }
+
+  set(update: KeepAwakeMode | KeepAwakeUpdate): KeepAwakeState {
+    const patch: KeepAwakeUpdate =
+      typeof update === 'string' ? {mode: update} : update;
+
+    let changed = false;
+
+    if (patch.mode !== undefined && patch.mode !== this.mode) {
+      this.mode = patch.mode;
+      changed = true;
     }
+
+    if (
+      patch.keepDisplay !== undefined &&
+      patch.keepDisplay !== this.keepDisplay
+    ) {
+      this.keepDisplay = patch.keepDisplay;
+      changed = true;
+    }
+
+    if (changed) this.save();
 
     this.update();
 
@@ -121,7 +170,7 @@ export class KeepAwake {
   handlers(): KeepAwakeHandlers {
     return {
       keepAwake: () => this.state,
-      setKeepAwake: mode => this.setMode(mode),
+      setKeepAwake: update => this.set(update),
     };
   }
 
@@ -131,14 +180,25 @@ export class KeepAwake {
       !this.disposed &&
       (this.mode === 'always' || (this.mode === 'agents' && this.working));
 
-    if (awake && this.blocker === undefined) {
-      this.blocker = powerSaveBlocker.start('prevent-app-suspension');
-      const child = caffeinate();
-      this.caffeinate = child;
-      child?.once('exit', () => {
-        if (this.caffeinate === child) this.caffeinate = undefined;
-      });
-    } else if (!awake && this.blocker !== undefined) {
+    const desiredType: BlockerType = this.keepDisplay
+      ? 'prevent-display-sleep'
+      : 'prevent-app-suspension';
+
+    if (awake) {
+      if (this.blocker === undefined) {
+        this.blocker = powerSaveBlocker.start(desiredType);
+        this.blockerType = desiredType;
+        const child = caffeinate();
+        this.caffeinate = child;
+        child?.once('exit', () => {
+          if (this.caffeinate === child) this.caffeinate = undefined;
+        });
+      } else if (this.blockerType !== desiredType) {
+        powerSaveBlocker.stop(this.blocker);
+        this.blocker = powerSaveBlocker.start(desiredType);
+        this.blockerType = desiredType;
+      }
+    } else if (this.blocker !== undefined) {
       this.release();
     }
 
@@ -149,6 +209,7 @@ export class KeepAwake {
     if (this.blocker !== undefined) {
       powerSaveBlocker.stop(this.blocker);
       this.blocker = undefined;
+      this.blockerType = undefined;
     }
 
     this.caffeinate?.kill();
@@ -157,7 +218,11 @@ export class KeepAwake {
 
   private update(): void {
     const state = this.hold();
-    if (state.mode === this.told.mode && state.active === this.told.active)
+    if (
+      state.mode === this.told.mode &&
+      state.keepDisplay === this.told.keepDisplay &&
+      state.active === this.told.active
+    )
       return;
     this.told = state;
     this.onChange(state);
@@ -170,7 +235,7 @@ export class KeepAwake {
       mkdirSync(dirname(file), {recursive: true});
       writeFileSync(
         file,
-        `${JSON.stringify({mode: this.mode}, null, 2)}\n`,
+        `${JSON.stringify({mode: this.mode, keepDisplay: this.keepDisplay}, null, 2)}\n`,
         'utf8',
       );
     } catch (err) {

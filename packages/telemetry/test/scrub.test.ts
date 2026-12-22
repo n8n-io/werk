@@ -36,6 +36,126 @@ describe('telemetry scrubbing', () => {
       scrubString('Token ghp_1234567890abcdef1234567890 failed'),
       'Token <redacted> failed',
     );
+
+    assert.equal(
+      scrubString('AWS AKIAIOSFODNN7EXAMPLE failed'),
+      'AWS <redacted> failed',
+    );
+
+    assert.equal(
+      scrubString('Stripe rk_live_1234567890abcdefghijklmn failed'),
+      'Stripe <redacted> failed',
+    );
+
+    assert.equal(
+      scrubString(
+        'JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U expired',
+      ),
+      'JWT <redacted> expired',
+    );
+
+    assert.equal(
+      scrubString('Connect postgres://admin:SuperSecret99@db.corp.local/prod'),
+      'Connect postgres://<redacted>@db.corp.local/prod',
+    );
+
+    assert.equal(
+      scrubString('Connect redis://:longsecretvalue@127.0.0.1:6379'),
+      'Connect redis://<redacted>@127.0.0.1:6379',
+    );
+
+    assert.equal(
+      scrubString(
+        'Env AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      ),
+      'Env AWS_SECRET_ACCESS_KEY=<redacted>',
+    );
+
+    assert.equal(
+      scrubString(
+        '{"accessToken":"abcdefghijklmnop","clientSecret":"zyxwvutsrqponm"}',
+      ),
+      '{"accessToken":"<redacted>","clientSecret":"<redacted>"}',
+    );
+
+    assert.equal(
+      scrubString('password="correct horse battery staple"'),
+      'password="<redacted>"',
+    );
+
+    assert.equal(
+      scrubString('password="abcdefghijkl,moresecret"'),
+      'password="<redacted>"',
+    );
+
+    assert.equal(
+      scrubString('?client_id=abc&client_secret=abcdefghijklmnopqr'),
+      '?client_id=abc&client_secret=<redacted>',
+    );
+
+    assert.equal(
+      scrubString('message="failed with token=abcdefghijklmnopqr"'),
+      'message="failed with token=<redacted>"',
+    );
+
+    assert.equal(
+      scrubString('+https://alice:secretpw@example.org'),
+      '+https://<redacted>@example.org',
+    );
+
+    assert.equal(
+      scrubString(
+        '{"dbPassword":"abcdefghijklmnop","githubToken":"abcdefghijklmnop","privateKey":"abcdefghijklmnop"}',
+      ),
+      '{"dbPassword":"<redacted>","githubToken":"<redacted>","privateKey":"<redacted>"}',
+    );
+
+    assert.equal(
+      scrubString(
+        'private_key=abcdefghijklmnop signing_key=abcdefghijklmnop passphrase="correct horse battery staple"',
+      ),
+      'private_key=<redacted> signing_key=<redacted> passphrase="<redacted>"',
+    );
+
+    assert.equal(
+      scrubString('N8N_EXTERNAL_STORAGE_S3_ACCESS_SECRET=abcdefghijklmnop'),
+      'N8N_EXTERNAL_STORAGE_S3_ACCESS_SECRET=<redacted>',
+    );
+
+    assert.equal(
+      scrubString(
+        '{"clientKey":"abcdefghijklmnop","sessionKey":"abcdefghijklmnop","refreshKey":"abcdefghijklmnop"}',
+      ),
+      '{"clientKey":"<redacted>","sessionKey":"<redacted>","refreshKey":"<redacted>"}',
+    );
+
+    assert.equal(
+      scrubString('password_reset_url=https://example.org/reset'),
+      'password_reset_url=https://example.org/reset',
+    );
+
+    const start = performance.now();
+    const longHyphenated = 'token-'.repeat(10_000);
+    assert.equal(scrubString(longHyphenated), longHyphenated);
+    assert.ok(
+      performance.now() - start < 200,
+      'scrubString should stay linear on long hyphenated text',
+    );
+
+    const pem = [
+      '-----BEGIN RSA PRIVATE KEY-----',
+      'MIIEowIBAAKCAQEA7V5k9zEXAMPLEPRIVATEKEYBODYLINE1234567890abcdef',
+      '-----END RSA PRIVATE KEY-----',
+    ].join('\n');
+
+    assert.equal(scrubString(`Key:\n${pem}\ndone`), 'Key:\n<redacted>\ndone');
+
+    const truncatedPem = [
+      '-----BEGIN ENCRYPTED PRIVATE KEY-----',
+      'MIIFLTBXBgkqhkiG9w0BBQ0wSjApBgkqhkiG9w0BBQwwHAQI1234567890abcdef',
+    ].join('\n');
+
+    assert.equal(scrubString(truncatedPem), '<redacted>');
   });
 
   it('drops forbidden property keys and scrubs remaining strings', () => {
@@ -111,6 +231,44 @@ describe('telemetry scrubbing', () => {
 
     assert.equal(stacktrace.frames[0]?.abs_path, '<home>/secret/key.ts');
     assert.equal('apiKey' in (stacktrace.frames[0] ?? {}), false);
+  });
+
+  it('redacts email addresses in strings and errors', () => {
+    assert.equal(
+      scrubString('Auth failed for alice.smith+test@example.com on login'),
+      'Auth failed for <email> on login',
+    );
+
+    const safe = scrubError(new Error('Invalid token for bob@company.co.uk'));
+    assert.equal(safe.message, 'Invalid token for <email>');
+
+    assert.equal(
+      scrubString(`${'-'.repeat(64)}alice@example.com`),
+      `${'-'.repeat(64)}<email>`,
+    );
+  });
+
+  it('drops PII, person-property, and GeoIP keys', () => {
+    const result = scrubProperties({
+      provider: 'google',
+      email: 'alice@example.com',
+      name: 'Alice Smith',
+      username: 'alice',
+      phone: '+1-555-0100',
+      ip: '203.0.113.1',
+      ip_address: '203.0.113.2',
+      $ip: '203.0.113.3',
+      $set: {email: 'alice@example.com'},
+      $set_once: {name: 'Alice'},
+      $geoip_country_code: 'DE',
+      $geoip_city_name: 'Berlin',
+      tool_name: 'read_file',
+    });
+
+    assert.deepEqual(result, {
+      provider: 'google',
+      tool_name: 'read_file',
+    });
   });
 
   it('handles circular references safely without throwing', () => {

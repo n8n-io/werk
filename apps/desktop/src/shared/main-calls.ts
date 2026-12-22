@@ -46,6 +46,9 @@ export const MAIN_CALLS = [
   'cliInstallStatus',
   'installCli',
   'uninstallCli',
+  'factoryResetWorktrees',
+  'factoryReset',
+  'takeFactoryReset',
   'keepAwake',
   'setKeepAwake',
   'accountStatus',
@@ -63,17 +66,20 @@ export const MAIN_CALLS = [
   'syncGhToken',
   'voiceMicStatus',
   'voiceRequestMicPermission',
+  'contextMenuAction',
 ] as const;
 
 export type MainCall = (typeof MAIN_CALLS)[number];
 
 /** Passed to the window's preload when the host runs in the server process. */
-export const SERVER_ARG = '--n8n-loop-server';
+export const SERVER_ARG = '--n8n-werk-server';
 /** With `SERVER_ARG`: the server copies the files into its database before it answers, so the page says why it waits. */
-export const MOVING_DATA_ARG = '--n8n-loop-moving-data';
+export const MOVING_DATA_ARG = '--n8n-werk-moving-data';
 /** Passed to the window's preload when the app is running as a packaged bundle (`app.isPackaged`). */
-export const PACKAGED_ARG = '--n8n-loop-packaged';
+export const PACKAGED_ARG = '--n8n-werk-packaged';
+/** Passed to the window's preload when telemetry is disabled by process environment variables. */
+export const TELEMETRY_DISABLED_ARG = '--n8n-werk-telemetry-disabled';
 
 /** Main hands the window its port to the server on this channel; the preload asks for one on `HOST_PORT_REQUEST`. */
-export const HOST_PORT_CHANNEL = 'n8n-loop:host-port';
-export const HOST_PORT_REQUEST = 'n8n-loop:host-port-request';
+export const HOST_PORT_CHANNEL = 'n8n-werk:host-port';
+export const HOST_PORT_REQUEST = 'n8n-werk:host-port-request';

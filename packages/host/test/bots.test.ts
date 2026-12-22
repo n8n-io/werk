@@ -11,8 +11,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import {botActivity} from '../src/bots/bot-activity.ts';
 import {botGate} from '../src/bots/bot-gate.ts';
@@ -582,6 +582,69 @@ test("a bot's activity lists what it did with the app behind catalog calls, and 
   ]);
 });
 
+test('botActivity hides complete quiet-only run_script traces but keeps truncated or side-effect traces', () => {
+  const base = {sessionId: 's'};
+  let seq = 0;
+  const e = (x: object) => ({...base, seq: seq++, ...x}) as CoreEvent;
+  const events: CoreEvent[] = [
+    e({type: 'turn.started', at: NINE}),
+    // Quiet-only complete trace -> hidden
+    e({
+      type: 'tool.started',
+      callId: 'q1',
+      tool: 'run_script',
+      input: {title: 'Read history'},
+    }),
+    e({
+      type: 'tool.finished',
+      callId: 'q1',
+      ok: true,
+      summary: 'Read history',
+      scriptSteps: [{tool: 'read_history', subject: 'search', status: 'ok'}],
+    }),
+    // Truncated at 64 quiet steps -> kept (might have done real work after step 64)
+    e({
+      type: 'tool.started',
+      callId: 'q64',
+      tool: 'run_script',
+      input: {title: 'Many reads then write'},
+    }),
+    e({
+      type: 'tool.finished',
+      callId: 'q64',
+      ok: true,
+      summary: 'Many reads then write',
+      scriptSteps: Array.from({length: 64}, () => ({
+        tool: 'read_file',
+        subject: 'a.ts',
+        status: 'ok' as const,
+      })),
+    }),
+    // Quiet step + bg_stop -> kept
+    e({
+      type: 'tool.started',
+      callId: 'bg1',
+      tool: 'run_script',
+      input: {title: 'Check and stop'},
+    }),
+    e({
+      type: 'tool.finished',
+      callId: 'bg1',
+      ok: true,
+      summary: 'Check and stop',
+      scriptSteps: [
+        {tool: 'read_history', subject: 'list', status: 'ok'},
+        {tool: 'bg_stop', subject: 'job_1', status: 'ok'},
+      ],
+    }),
+  ];
+
+  assert.deepEqual(
+    botActivity(events).map(a => a.callId),
+    ['bg1', 'q64'],
+  );
+});
+
 test("a working bot says what it's doing until its turn ends, and a newer turn replaces an older status", async () => {
   let changes = 0;
   const pending: ((text: string | null) => void)[] = [];
@@ -950,4 +1013,61 @@ test('scheduled routines wait while the bot conversation is context-full and run
   full = false;
   await bots.tick();
   assert.deepEqual(sent, ['Brief me']);
+});
+
+test('two due routines for the same bot run across separate ticks instead of dropping the second', async () => {
+  let now = NINE;
+  let busy = false;
+  const sent: string[] = [];
+
+  const bots = await Bots.open({
+    documents: new MemoryDocuments(),
+    makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => busy,
+    send: (_id, m) => {
+      sent.push(m.text);
+      // Simulate async startTurn: busy may not flip synchronously inside send().
+    },
+    post: () => {},
+    events: () => [],
+    thread: () => undefined,
+    changed: () => {},
+    now: () => now,
+  });
+
+  bots.save(null, {
+    ...input,
+    routines: [
+      {
+        prompt: 'Run first',
+        schedule: {kind: 'once', date: '2026-03-10', time: '09:30'},
+        enabled: true,
+      },
+      {
+        prompt: 'Run second',
+        schedule: {kind: 'once', date: '2026-03-10', time: '09:30'},
+        enabled: true,
+      },
+    ],
+  });
+
+  now = new Date(2026, 2, 10, 9, 31).getTime();
+  bots.tick();
+  assert.deepEqual(sent, ['Run first']);
+  // The second one-off routine was NOT deleted on the first tick.
+  assert.equal(bots.all()[0]!.routines.length, 1);
+  assert.equal(bots.all()[0]!.routines[0]!.prompt, 'Run second');
+
+  // While the first turn is running, the second routine waits.
+  busy = true;
+  bots.tick();
+  assert.deepEqual(sent, ['Run first']);
+
+  // Once idle, the second routine runs on the next tick.
+  busy = false;
+  bots.tick();
+  assert.deepEqual(sent, ['Run first', 'Run second']);
+  assert.equal(bots.all()[0]!.routines.length, 0);
 });

@@ -1,6 +1,98 @@
-import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
+import type {
+  CredentialSummary,
+  ModelSummary,
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {StatusTone as Tone} from '@/components/status-dot';
+
+export function isSubscriptionCredential(c: CredentialSummary): boolean {
+  return (
+    c.authKind === 'claude-subscription' ||
+    c.authKind === 'chatgpt-subscription'
+  );
+}
+
+export function subscriptionProviderFor(
+  c: CredentialSummary,
+): 'anthropic' | 'openai' | null {
+  if (c.authKind === 'claude-subscription') return 'anthropic';
+  if (c.authKind === 'chatgpt-subscription') return 'openai';
+
+  return null;
+}
+
+export function subscriptionLabel(c: CredentialSummary): string | null {
+  if (c.authKind === 'claude-subscription') return 'Claude subscription';
+  if (c.authKind === 'chatgpt-subscription') return 'ChatGPT subscription';
+
+  return null;
+}
+
+/**
+ * Short billing/auth badge for a model in pickers when it runs on a subscription
+ * or when its provider has multiple credentials (e.g. both subscription and API key).
+ */
+export function modelAuthBadge(
+  model: Pick<ModelSummary, 'credentialId' | 'providerId'>,
+  credentials: readonly CredentialSummary[],
+): string | null {
+  if (!model.credentialId) return null;
+  const cred = credentials.find(c => c.id === model.credentialId);
+  if (!cred) return null;
+
+  if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
+
+  const sameProviderCount = credentials.filter(
+    c => c.providerId === cred.providerId,
+  ).length;
+
+  if (sameProviderCount > 1) return 'API key';
+
+  return null;
+}
+
+/**
+ * Group label for a model in pickers so subscription-backed models ("Claude plan", "ChatGPT plan")
+ * are visually separated from API-key models ("Anthropic (API key)", "OpenAI (API key)").
+ */
+export function modelGroupLabel(
+  model: Pick<ModelSummary, 'credentialId' | 'providerId' | 'providerName'>,
+  credentials?: readonly CredentialSummary[],
+): string {
+  if (!credentials?.length || !model.credentialId) return model.providerName;
+  const cred = credentials.find(c => c.id === model.credentialId);
+  if (!cred) return model.providerName;
+
+  if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
+
+  const hasSiblingSubscription = credentials.some(
+    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+  );
+
+  if (hasSiblingSubscription) return `${model.providerName} (API key)`;
+
+  return model.providerName;
+}
+
+/**
+ * Short auth badge for a credential row in Settings so subscription plans and API keys
+ * for the same provider are immediately distinct.
+ */
+export function credentialAuthBadge(
+  cred: CredentialSummary,
+  credentials: readonly CredentialSummary[],
+): string | null {
+  if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
+
+  const hasSiblingSubscription = credentials.some(
+    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+  );
+
+  return hasSiblingSubscription ? 'API key' : null;
+}
 
 export function hasCredentialAuth(c: CredentialSummary): boolean {
   return (
@@ -18,7 +110,11 @@ export function credentialStatus(c: CredentialSummary): {
   if (!hasCredentialAuth(c)) {
     return {
       tone: 'warn',
-      label: c.adapter === 'google-vertex' ? 'Not configured' : 'No key',
+      label: isSubscriptionCredential(c)
+        ? 'Reconnect required'
+        : c.adapter === 'google-vertex'
+          ? 'Not configured'
+          : 'No key',
     };
   }
 

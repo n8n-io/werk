@@ -1,6 +1,6 @@
 /**
  * The names the model sees for core's own tools. Names shared with clients (`call_tool`, `spawn_agent`, `load_skill`…)
- * live in `@n8n-loop/protocol`.
+ * live in `@n8n-werk/protocol`.
  */
 
 export const READ_FILE = 'read_file';

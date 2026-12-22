@@ -1,4 +1,4 @@
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+import type {Project} from '@n8n-werk/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
@@ -15,6 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {ModMenuItems, useModUiContext} from '@/features/mods';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 
@@ -37,6 +38,9 @@ export function ProjectMenu({
   /** Items after New thread: a project without git has the ones its folder row had. */
   extra?: ReactNode;
 }) {
+  const modMenus = useModUiContext().snapshot.workspaceMenus;
+  const [source] = project.sources;
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -80,6 +84,21 @@ export function ProjectMenu({
             <ArchiveIcon size={13} />
             Archive all threads
           </DropdownMenuItem>
+        )}
+        {modMenus.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <ModMenuItems
+              items={modMenus}
+              kind="workspace-menu"
+              context={{
+                projectId: project.id,
+                workspacePath:
+                  source?.kind === 'folder' ? source.path : undefined,
+              }}
+              Item={DropdownMenuItem}
+            />
+          </>
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem

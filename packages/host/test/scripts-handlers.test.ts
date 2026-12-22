@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 
 import type {AppContext} from '../src/app-context.ts';
 import {HostEvents} from '../src/events.ts';

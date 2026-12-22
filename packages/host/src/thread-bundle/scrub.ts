@@ -2,7 +2,7 @@ import {
   HOME_PLACEHOLDER,
   PROJECT_PLACEHOLDER,
   REDACTED_SECRET,
-} from '@n8n-loop/protocol/host-api/thread-bundle';
+} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import {findPersonalData} from '../pii-scan';
 import {redactSecrets} from '../secret-scan';
@@ -155,13 +155,16 @@ export function restorePaths(
   const first = folders.projects[0];
 
   return text
-    .replaceAll(THREAD_PLACEHOLDER, folders.thread)
-    .replace(/\$project(\d*)/g, (match, n: string) => {
+    .replace(/\$thread(?![\w.-])/g, () => folders.thread)
+    .replace(/\$project(\d*)(?![\w.-])/g, (match, n: string) => {
       const index = n ? Number(n) - 1 : 0;
 
       return folders.projects[index] ?? first ?? match;
     })
-    .replace(/(^|[\s"'`(=:[])~(?=\/)/g, `$1${folders.home}`);
+    .replace(
+      /(^|[\s"'`(=:[])~(?=\/)/g,
+      (_, pre: string) => `${pre}${folders.home}`,
+    );
 }
 
 /** Every string in a JSON value mapped by `fn`. */

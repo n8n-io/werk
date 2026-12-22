@@ -59,6 +59,9 @@ const LOCAL_ONLY_INVOKES = [
   'cliInstallStatus',
   'installCli',
   'uninstallCli',
+  'factoryResetWorktrees',
+  'factoryReset',
+  'takeFactoryReset',
   'keepAwake',
   'setKeepAwake',
   'listPorts',
@@ -94,8 +97,12 @@ const LOCAL_ONLY_INVOKES = [
   'accountStorageUsage',
   'accountOptimizeStorage',
   'syncGhToken',
+  'subscriptionCliStatus',
+  'signInSubscription',
+  'cancelSubscriptionSignIn',
   'voiceMicStatus',
   'voiceRequestMicPermission',
+  'contextMenuAction',
 ] as const satisfies readonly InvokeName[];
 
 /**
@@ -124,6 +131,7 @@ const LOCAL_ONLY_PUSHES = [
   'scriptsChanged',
   'threadImportRequested',
   'voiceToggle',
+  'contextMenu',
 ] as const satisfies readonly PushName[];
 
 export type LocalInvokeName = (typeof LOCAL_ONLY_INVOKES)[number];

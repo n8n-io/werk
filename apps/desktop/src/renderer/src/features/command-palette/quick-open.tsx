@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/command';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
 import {host} from '@/lib/host';
+import {telemetry} from '@/lib/telemetry';
 
 import {
   paletteContentClass,
@@ -84,6 +85,10 @@ export function QuickOpen({
       setPicking(null);
     }
   }
+
+  useEffect(() => {
+    if (open) telemetry.track('command_palette_used', {mode: 'files'});
+  }, [open]);
 
   const term = query.trim();
   useEffect(() => {

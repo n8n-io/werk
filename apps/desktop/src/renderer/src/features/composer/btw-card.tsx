@@ -1,7 +1,11 @@
 import {LoaderIcon, MessageCircleQuestionIcon, XIcon} from 'lucide-react';
 import {useEffect} from 'react';
 
-import {ComposerTab, TabIconAction} from '@/components/composer-tab';
+import {
+  ComposerTab,
+  TAB_ICON_ACTION_LAST,
+  TabIconAction,
+} from '@/components/composer-tab';
 import {Markdown} from '@/components/markdown';
 
 import type {BtwState} from './use-btw';
@@ -37,15 +41,15 @@ export function BtwCard({
 
   return (
     <ComposerTab data-btw-card="">
-      <div className="flex items-center gap-1.5 border-b border-hairline-soft py-1.5 pr-2 pl-4">
+      <div className="flex min-h-8 items-center gap-1.5 border-b border-hairline-soft py-1 pr-2 pl-4">
         {streaming ? (
           <LoaderIcon
-            size={13}
+            size={12}
             className="shrink-0 animate-spin text-muted-ink"
           />
         ) : (
           <MessageCircleQuestionIcon
-            size={13}
+            size={12}
             className="shrink-0 text-muted-ink"
           />
         )}
@@ -63,6 +67,7 @@ export function BtwCard({
         </span>
         <TabIconAction
           label={streaming ? 'Cancel (Esc)' : 'Dismiss (Esc)'}
+          className={TAB_ICON_ACTION_LAST}
           onClick={onDismiss}
         >
           <XIcon size={13} />

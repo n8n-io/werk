@@ -1,6 +1,6 @@
 import {host} from '@/lib/host';
 
-const HOVER_DELAY_MS = 100;
+const HOVER_DELAY_MS = 45;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let pendingId: string | null = null;
@@ -15,6 +15,12 @@ export function scheduleThreadPrefetch(id: string): void {
     pendingId = null;
     void host.prefetchThread?.(id)?.catch(() => {});
   }, HOVER_DELAY_MS);
+}
+
+/** Immediately warms `id` (e.g. on pointerdown or keyboard focus) without waiting for hover delay. */
+export function prefetchThreadNow(id: string): void {
+  cancelThreadPrefetch();
+  void host.prefetchThread?.(id)?.catch(() => {});
 }
 
 /** Cancels a pending prefetch when the pointer leaves `id` or the row is clicked. */

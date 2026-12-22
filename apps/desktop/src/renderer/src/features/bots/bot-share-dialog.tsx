@@ -1,8 +1,8 @@
 import {
   botShareFilename,
   formatBotShareJson,
-} from '@n8n-loop/protocol/host-api/bot-share';
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bot-share';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import {CheckIcon, CopyIcon, DownloadIcon, ShieldCheckIcon} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 

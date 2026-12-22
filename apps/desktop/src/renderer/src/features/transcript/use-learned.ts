@@ -1,4 +1,4 @@
-import type {MemoryLearned} from '@n8n-loop/protocol';
+import type {MemoryLearned} from '@n8n-werk/protocol';
 import {useCallback, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';

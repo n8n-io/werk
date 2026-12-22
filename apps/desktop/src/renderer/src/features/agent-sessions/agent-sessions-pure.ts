@@ -1,4 +1,4 @@
-import type {AgentSession} from '@n8n-loop/protocol/host-api/agent-sessions';
+import type {AgentSession} from '@n8n-werk/protocol/host-api/agent-sessions';
 
 type TimeBucket = 'Today' | 'Yesterday' | 'Earlier this week' | 'Older';
 

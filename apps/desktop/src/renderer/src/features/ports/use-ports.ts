@@ -1,5 +1,5 @@
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import type {ListeningPort} from '@n8n-loop/protocol/host-api/ports';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
+import type {ListeningPort} from '@n8n-werk/protocol/host-api/ports';
 import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {local as localApi} from '@/lib/host';

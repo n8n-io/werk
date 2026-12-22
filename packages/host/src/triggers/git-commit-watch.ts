@@ -3,10 +3,17 @@ import {join, resolve} from 'node:path';
 
 import {git} from '../git/git';
 import {LOG_FORMAT, parseLog} from '../git/parse';
+import {mapLimit} from '../map-limit';
 import type {CommittedInfo} from './loop-source';
 
 /** How long to wait after a ref change for git lockfiles and multi-step writes to settle. */
 const COMMIT_WATCH_DEBOUNCE_MS = 150;
+
+/** Max repositories given native `fs.watch` handles (~2 handles each, staying within OS inotify/FD limits). */
+export const MAX_NATIVE_WATCHED_REPOS = 64;
+
+/** How often overflow repositories beyond `MAX_NATIVE_WATCHED_REPOS` are polled for new commits. */
+const OVERFLOW_POLL_INTERVAL_MS = 30_000;
 
 /** Max commit SHAs remembered per repo to avoid duplicate triggers. */
 const MAX_SEEN = 5000;
@@ -27,6 +34,10 @@ export interface GitCommitWatcherDeps {
   active?: () => boolean;
   onCommit(info: CommittedInfo): void;
   debounceMs?: number;
+  /** Max repositories using native `fs.watch`; extra repos fall back to periodic polling. */
+  maxNativeWatchedRepos?: number;
+  /** Poll interval in ms for overflow repositories beyond `maxNativeWatchedRepos`. */
+  pollIntervalMs?: number;
 }
 
 /** Resolves a folder to its repository's shared git common dir, or null outside git. */
@@ -117,6 +128,7 @@ class RepoCommitWatch {
   private scanning = false;
   private dirty = false;
   private closed = false;
+  private initialized = false;
   private branches = new Map<string, string>();
   private readonly seen = new Set<string>();
 
@@ -125,10 +137,21 @@ class RepoCommitWatch {
     private repo: WatchedProjectFolder,
     private readonly debounceMs: number,
     private readonly onCommit: (info: CommittedInfo) => void,
+    private nativeWatched: boolean,
   ) {}
+
+  get native(): boolean {
+    return this.nativeWatched;
+  }
 
   updateRepo(repo: WatchedProjectFolder): void {
     this.repo = repo;
+  }
+
+  enableNativeWatch(): void {
+    if (this.closed || this.nativeWatched) return;
+    this.nativeWatched = true;
+    if (this.initialized) this.attachWatchers();
   }
 
   async start(): Promise<void> {
@@ -139,8 +162,17 @@ class RepoCommitWatch {
     }
 
     if (this.closed) return;
+    this.initialized = true;
     for (const sha of this.branches.values()) this.remember(sha);
+    if (this.nativeWatched) this.attachWatchers();
+  }
 
+  async poll(): Promise<void> {
+    if (this.closed || !this.initialized) return;
+    await this.scan();
+  }
+
+  private attachWatchers(): void {
     const refsHeads = join(this.commonDir, 'refs', 'heads');
 
     if (existsSync(refsHeads)) {
@@ -360,6 +392,8 @@ export class GitCommitWatcher {
   private started = false;
   private lastKey: string | null = null;
   private generation = 0;
+  private pollTimer: NodeJS.Timeout | undefined;
+  private polling = false;
 
   constructor(private readonly deps: GitCommitWatcherDeps) {}
 
@@ -374,6 +408,7 @@ export class GitCommitWatcher {
     this.started = false;
     this.generation++;
     this.lastKey = null;
+    this.stopPollTimer();
     for (const w of this.repos.values()) w.stop();
     this.repos.clear();
   }
@@ -387,6 +422,7 @@ export class GitCommitWatcher {
       if (this.lastKey === '') return;
       this.lastKey = '';
       this.generation++;
+      this.stopPollTimer();
       for (const w of this.repos.values()) w.stop();
       this.repos.clear();
 
@@ -399,12 +435,10 @@ export class GitCommitWatcher {
     this.lastKey = key;
 
     const gen = ++this.generation;
-    const resolved = await Promise.all(
-      list.map(async repo => ({
-        repo,
-        commonDir: await gitCommonDir(repo.folderPath),
-      })),
-    );
+    const resolved = await mapLimit(list, 4, async repo => ({
+      repo,
+      commonDir: await gitCommonDir(repo.folderPath),
+    }));
 
     if (!this.started || gen !== this.generation) return;
 
@@ -425,22 +459,103 @@ export class GitCommitWatcher {
       }
     }
 
+    const maxNative = Math.max(
+      0,
+      this.deps.maxNativeWatchedRepos ?? MAX_NATIVE_WATCHED_REPOS,
+    );
+
+    let nativeCount = 0;
+
+    for (const w of this.repos.values()) {
+      if (w.native) nativeCount++;
+    }
+
+    // Promote overflow repos if previously native-watched repos were removed.
+    for (const w of this.repos.values()) {
+      if (nativeCount >= maxNative) break;
+
+      if (!w.native) {
+        w.enableNativeWatch();
+        nativeCount++;
+      }
+    }
+
     const debounceMs = this.deps.debounceMs ?? COMMIT_WATCH_DEBOUNCE_MS;
-    const starting: Promise<void>[] = [];
+    const toStart: RepoCommitWatch[] = [];
 
     for (const [commonDir, repo] of wanted) {
       if (this.repos.has(commonDir)) continue;
+      const useNative = nativeCount < maxNative;
+      if (useNative) nativeCount++;
       const w = new RepoCommitWatch(
         commonDir,
         repo,
         debounceMs,
         this.deps.onCommit,
+        useNative,
       );
 
       this.repos.set(commonDir, w);
-      starting.push(w.start());
+      toStart.push(w);
     }
 
-    await Promise.all(starting);
+    await mapLimit(toStart, 4, w => w.start());
+
+    if (!this.started || gen !== this.generation) return;
+
+    let hasOverflow = false;
+
+    for (const w of this.repos.values()) {
+      if (!w.native) {
+        hasOverflow = true;
+        break;
+      }
+    }
+
+    if (hasOverflow) this.ensurePollTimer();
+    else this.stopPollTimer();
+  }
+
+  private ensurePollTimer(): void {
+    if (this.pollTimer || !this.started) return;
+    const intervalMs = this.deps.pollIntervalMs ?? OVERFLOW_POLL_INTERVAL_MS;
+    this.pollTimer = setInterval(() => {
+      void this.pollOverflow();
+    }, intervalMs);
+
+    this.pollTimer.unref?.();
+  }
+
+  private stopPollTimer(): void {
+    if (!this.pollTimer) return;
+    clearInterval(this.pollTimer);
+    this.pollTimer = undefined;
+  }
+
+  private async pollOverflow(): Promise<void> {
+    if (!this.started || this.polling) return;
+    const overflow: RepoCommitWatch[] = [];
+
+    for (const w of this.repos.values()) {
+      if (!w.native) overflow.push(w);
+    }
+
+    if (overflow.length === 0) {
+      this.stopPollTimer();
+
+      return;
+    }
+
+    this.polling = true;
+    const gen = this.generation;
+
+    try {
+      await mapLimit(overflow, 4, async w => {
+        if (!this.started || gen !== this.generation) return;
+        await w.poll();
+      });
+    } finally {
+      this.polling = false;
+    }
   }
 }

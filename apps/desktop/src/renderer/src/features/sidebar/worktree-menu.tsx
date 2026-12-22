@@ -1,15 +1,17 @@
 import type {
+  BranchPr,
   BranchStatus,
   Placement,
   Project,
   ThreadSummary,
   Worktree,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CloudIcon,
   CopyIcon,
   FolderOpenIcon,
+  FolderInputIcon,
   GitMergeIcon,
   GlobeIcon,
   KeyRoundIcon,
@@ -23,9 +25,14 @@ import {ComposeIcon, PencilIcon, PlusIcon, TrashIcon} from '@/components/icons';
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu';
+import {defaultGroup, assignWorktree} from '@/features/workspace-groups/state';
 import {host, local as localApi} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {showNotice} from '@/lib/notify';
 
 import {hasConflicts} from './place-format';
 import type {Run} from './use-git-actions';
@@ -37,12 +44,14 @@ import type {Run} from './use-git-actions';
 export function worktreeMenu({
   project,
   worktree,
+  projectsOn,
   branch,
   busy,
   ws,
   run,
   own,
   merged,
+  mergedPr,
   placement,
   onRename,
   onRemove,
@@ -53,6 +62,7 @@ export function worktreeMenu({
 }: {
   project: Project;
   worktree: Worktree;
+  projectsOn?: boolean;
   /** Its branches, as shown. */
   branch: string;
   busy: boolean;
@@ -61,6 +71,7 @@ export function worktreeMenu({
   own: ThreadSummary[];
   /** Its work is all in its base, so removing it is the likely next step and comes first. */
   merged: boolean;
+  mergedPr?: BranchPr;
   /** The machine it's on. */
   placement: Placement;
   onRename: () => void;
@@ -76,6 +87,17 @@ export function worktreeMenu({
 }): ReactNode {
   const isLocal = Boolean(localApi());
   const usable = !busy && !worktree.problem;
+  const current =
+    project.groups?.find(g => g.worktreeIds.includes(worktree.id))?.id ??
+    'default';
+
+  const destinations = projectsOn
+    ? [
+        defaultGroup,
+        ...(project.groups ?? []).filter(g => g.id !== 'default'),
+      ].filter(g => g.id !== current)
+    : [];
+
   // Bringing a Cloud worktree's work here: no push to origin, Cloud is left as it is.
   const move = placement === 'cloud' && isLocal && (
     <DropdownMenuItem
@@ -109,7 +131,7 @@ export function worktreeMenu({
         if (worktree.adopted) {
           if (
             confirm(
-              `Remove ${worktree.name} from n8n Loop?\n${own.length ? `${threads}. ` : ''}Its folder and the ${branch} branch stay on disk.`,
+              `Remove ${worktree.name} from n8n Werk?\n${own.length ? `${threads}. ` : ''}Its folder and the ${branch} branch stay on disk.`,
             )
           )
             onRemove(false);
@@ -135,7 +157,7 @@ export function worktreeMenu({
       }}
     >
       <TrashIcon size={13} />
-      {worktree.adopted ? 'Remove from n8n Loop…' : 'Remove worktree…'}
+      {worktree.adopted ? 'Remove from n8n Werk…' : 'Remove worktree…'}
     </DropdownMenuItem>
   );
 
@@ -148,10 +170,47 @@ export function worktreeMenu({
         <ComposeIcon size={13} />
         New thread
       </DropdownMenuItem>
+      {mergedPr && (
+        <DropdownMenuItem
+          render={<a href={mergedPr.url} target="_blank" rel="noreferrer" />}
+        >
+          <GitMergeIcon size={13} />
+          Open merged PR #{mergedPr.number}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={onRename}>
         <PencilIcon size={13} />
         Rename
       </DropdownMenuItem>
+      {destinations.length > 0 && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <FolderInputIcon size={13} />
+            Move to project
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-w-72">
+            {destinations.map(g => (
+              <DropdownMenuItem
+                key={g.id}
+                onClick={() =>
+                  void assignWorktree(project.id, g.id, worktree.id)
+                    .then(() =>
+                      showNotice({
+                        tone: 'done',
+                        title: 'Moved ' + worktree.name + ' to ' + g.name,
+                      }),
+                    )
+                    .catch((err: unknown) =>
+                      showNotice({tone: 'error', title: ipcErrorMessage(err)}),
+                    )
+                }
+              >
+                <span className="truncate">{g.name}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
       {branch && (
         <DropdownMenuItem
           onClick={() => void navigator.clipboard.writeText(branch)}

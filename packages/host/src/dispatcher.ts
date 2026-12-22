@@ -1,10 +1,10 @@
-import {invokeCapability} from '@n8n-loop/protocol/host-api/capabilities';
+import {invokeCapability} from '@n8n-werk/protocol/host-api/capabilities';
 import {
   type InvokeArgs,
   type InvokeName,
   type InvokeResult,
   invokes,
-} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/protocol/host-api/ipc';
 
 export type Handlers = {
   [K in InvokeName]: (

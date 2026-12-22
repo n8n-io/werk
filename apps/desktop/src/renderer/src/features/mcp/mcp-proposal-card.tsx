@@ -2,11 +2,12 @@ import {
   type AppProposal,
   describeProposal,
   isMcpServerRequest,
+  type McpCatalogEntry,
   type McpRequest,
   type McpServerConfig,
   type McpView,
   mcpSecretRefs,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {CircleAlertIcon} from 'lucide-react';
 import {useContext, useEffect, useRef, useState} from 'react';
 
@@ -20,17 +21,20 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
+import {CatalogAuth} from './catalog-auth';
 import {FollowCard} from './follow-card';
+import {N8nOnlyBadge, N8nOnlyNotice} from './n8n-only';
 import {OpenMcpSettingsContext} from './open-mcp-settings';
 import {SecretFields} from './secret-fields';
 import {type SecretAsk, saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions} from './server-status';
-import {signInFileOf, signInNote} from './sign-in-clients';
+import {isN8nOnlyClient, signInFileOf, signInNote} from './sign-in-clients';
 import {SignInFileField} from './sign-in-file';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
+import {useN8nDiscovery} from './use-n8n-discovery';
 
 type McpProposal = Extract<AppProposal, {domain: 'mcp'}>;
 type SaveRequest = Extract<McpRequest, {type: 'mcp.save'}>;
@@ -216,11 +220,12 @@ function PendingSave({
   send: (req: McpRequest) => Promise<void>;
   onAnswer: ProposalCardProps<McpProposal>['onAnswer'];
 }) {
-  const [draft, setDraft] = useState(request);
+  const [edited, setEdited] = useState<SaveRequest | null>(null);
   // Saved from the card and now connecting: the agent keeps waiting until the server works or the user cancels.
   const [saved, setSaved] = useState<{
     request: SaveRequest;
     existed: boolean;
+    secretInfo?: SecretAsk[];
   } | null>(null);
 
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -228,18 +233,34 @@ function PendingSave({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const discovery = useN8nDiscovery();
   const info = proposal.catalog;
-  const catalogIcon = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0]
-    ?.icon;
+  const entry = useMcpCatalog({id: info?.id}, Boolean(info))?.entries[0];
 
   const current = view.servers.find(s => s.name === request.name);
-
   const existing = Boolean(current);
+  // OAuth setup shouldn't depend on the asynchronous catalog lookup. Only
+  // offer the alternate config on the original, unedited catalog proposal.
+  const oauthSetup =
+    !edited && !existing && info?.auth === 'oauth' && info.secrets.length > 0;
+
+  const choice =
+    oauthSetup &&
+    view.canSaveSecrets &&
+    entry?.tokenAuth &&
+    entry.id === info.id &&
+    JSON.stringify(entry.config) === JSON.stringify(request.config)
+      ? entry
+      : undefined;
+
+  const draft = edited ?? request;
+  const secretInfo = info?.secrets;
+
   // A server added by hand has neither, so the host looks up the logo of the site behind its url.
   const url = !info && !current?.icon ? draft.config.url : undefined;
   const urlIcon = useMcpCatalog({url}, Boolean(url))?.icon;
   // An update has no catalog entry, but the host already found the server's logo.
-  const icon = catalogIcon ?? current?.icon ?? urlIcon;
+  const icon = entry?.icon ?? current?.icon ?? urlIcon;
 
   const proposedRefs = mcpSecretRefs(request.config);
   // The host knows which of the proposed secrets it has; ones added while editing are asked for unless saved.
@@ -249,7 +270,7 @@ function PendingSave({
         !view.secrets.includes(n) &&
         (proposal.missingSecrets?.includes(n) || !proposedRefs.includes(n)),
     )
-    .map(name => info?.secrets.find(s => s.name === name) ?? {name});
+    .map(name => secretInfo?.find(s => s.name === name) ?? {name});
 
   // A server that signs in with a client from the n8n sign-in file waits for the file, then adds and signs in at once.
   const client = info?.client;
@@ -259,17 +280,41 @@ function PendingSave({
     !needsFile &&
     (!view.canSaveSecrets || asks.every(s => secrets[s.name]?.trim()));
 
-  const approve = async () => {
+  const fieldsFor = (entry: McpCatalogEntry) =>
+    entry.auth === 'secret'
+      ? entry.secrets.filter(
+          s =>
+            !view.secrets.includes(s.name) &&
+            (!proposedRefs.includes(s.name) ||
+              proposal.missingSecrets?.includes(s.name)),
+        )
+      : asks;
+
+  const approve = async (manual?: McpCatalogEntry) => {
+    const selected = manual ? {...draft, config: manual.config} : draft;
+    const fields = manual ? fieldsFor(manual) : asks;
+
     setBusy(true);
     setError(null);
 
     try {
-      if (view.canSaveSecrets) await saveSecrets(asks, secrets);
+      const values = await discovery.setupValues(
+        oauthSetup && !manual ? info : undefined,
+        secrets,
+      );
+
+      if (!values) return;
+      if (view.canSaveSecrets) await saveSecrets(fields, values);
       setSecrets({});
-      await send(draft);
-      setSaved({request: draft, existed: existing});
+      await send(selected);
+      setSaved({
+        request: selected,
+        existed: existing,
+        secretInfo: manual?.secrets ?? secretInfo,
+      });
+
       // The card now waits on the sign-in, with its own Sign in button should this one not get far.
-      if (client)
+      if (!manual && (client || oauthSetup))
         await send({type: 'mcp.signIn', name: draft.name}).catch(() => {});
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -292,7 +337,7 @@ function PendingSave({
           verb: saved.existed ? 'Update' : 'Add',
           name: info?.name ?? s.name,
         }}
-        secretInfo={info?.secrets}
+        secretInfo={saved.secretInfo}
         onAnswer={approved =>
           approved
             ? onAnswer(true, changed ? {...proposal, request: s} : undefined)
@@ -315,6 +360,7 @@ function PendingSave({
           {existing ? 'Update' : 'Add'} {info?.name ?? draft.name}
         </span>
         <McpBadge />
+        {isN8nOnlyClient(client) && <N8nOnlyBadge client={client} />}
         <Button
           size="sm"
           variant="ghost"
@@ -337,17 +383,19 @@ function PendingSave({
               {info.description}
             </p>
           )}
-          <p
-            className="truncate font-mono text-[11.5px] text-muted-ink"
-            title={endpoint}
-          >
-            {endpoint}
-          </p>
+          {!(oauthSetup && info.id === 'n8n') && (
+            <p
+              className="truncate font-mono text-[11.5px] text-muted-ink"
+              title={endpoint}
+            >
+              {endpoint}
+            </p>
+          )}
         </div>
 
         {info?.source === 'registry' && (
           <p className="type-caption text-muted-ink">
-            From the public MCP registry; n8n Loop hasn't checked it. Add it
+            From the public MCP registry; n8n Werk hasn't checked it. Add it
             only if you trust who published it.
           </p>
         )}
@@ -363,13 +411,18 @@ function PendingSave({
             disabled={busy}
           />
         )}
-        {client && !needsFile && (
-          <p className="type-caption text-muted-ink">
-            {signInNote(client, info?.name ?? draft.name)}
-          </p>
-        )}
+        {client &&
+          !needsFile &&
+          (isN8nOnlyClient(client) ? (
+            <N8nOnlyNotice client={client} />
+          ) : (
+            <p className="type-caption text-muted-ink">
+              {signInNote(client, info?.name ?? draft.name)}
+            </p>
+          ))}
 
-        {asks.length > 0 &&
+        {!choice &&
+          asks.length > 0 &&
           (view.canSaveSecrets ? (
             <SecretFields
               asks={asks}
@@ -383,7 +436,7 @@ function PendingSave({
               {asks.length === 1
                 ? 'an environment variable'
                 : 'environment variables'}{' '}
-              for n8n Loop first.
+              for n8n Werk first.
             </p>
           ))}
 
@@ -394,29 +447,46 @@ function PendingSave({
           </Alert>
         )}
 
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted-ink"
-            onClick={() => void onAnswer(false)}
-            disabled={busy}
-          >
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => void approve()}
-            disabled={busy || !ready}
-          >
-            {busy && <SpinnerIcon size={13} />}
-            {existing
-              ? 'Save changes'
-              : client
-                ? 'Add and sign in'
-                : 'Add server'}
-          </Button>
-        </div>
+        {choice ? (
+          <CatalogAuth
+            entry={choice}
+            fieldsFor={fieldsFor}
+            values={secrets}
+            onChange={setSecrets}
+            disabled={busy || needsFile}
+            onConnect={selected =>
+              void approve(selected.auth === 'secret' ? selected : undefined)
+            }
+            onCancel={() => void onAnswer(false)}
+          />
+        ) : (
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-ink"
+              onClick={() => void onAnswer(false)}
+              disabled={busy}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void approve()}
+              disabled={busy || !ready}
+            >
+              {busy && <SpinnerIcon size={13} />}
+              {oauthSetup
+                ? 'Sign in with OAuth'
+                : existing
+                  ? 'Save changes'
+                  : client
+                    ? 'Add and sign in'
+                    : 'Add server'}
+            </Button>
+          </div>
+        )}
+        {discovery.prompt}
       </div>
 
       {editing && (
@@ -426,7 +496,7 @@ function PendingSave({
           onClose={() => setEditing(false)}
           onSave={async ([entry]: ServerEntry[]) => {
             if (entry)
-              setDraft({...draft, name: entry.name, config: entry.config});
+              setEdited({...draft, name: entry.name, config: entry.config});
           }}
         />
       )}
@@ -556,7 +626,9 @@ function PendingSignIn({
       Boolean(server?.error)) ||
     (broken && !needsSecrets);
 
-  const endpoint = server ? commandLine(server.config) : undefined;
+  const endpoint =
+    server?.n8nInstanceUrl ?? (server ? commandLine(server.config) : undefined);
+
   const waiting = server?.state === 'starting' || connected;
 
   const where = 'check the server in Settings';
@@ -569,7 +641,7 @@ function PendingSignIn({
         : authorizing
           ? 'Finish signing in in your browser…'
           : needsSecrets
-            ? 'Paste the value below. It is saved encrypted on this computer.'
+            ? 'Paste the value below.'
             : broken && asks.length > 0
               ? `Couldn't connect. Paste a new ${asks.length === 1 ? 'value' : 'value for any that changed'} and try again, or skip to go on without it.`
               : server.state === 'error'
@@ -649,6 +721,7 @@ function PendingSignIn({
           )}
         </span>
         <McpBadge />
+        {isN8nOnlyClient(client) && <N8nOnlyBadge client={client} />}
         {aside && (
           <span
             className={cn(
@@ -702,19 +775,23 @@ function PendingSignIn({
             disabled={busy || starting}
           />
         )}
+        {isN8nOnlyClient(client) && !needsFile && !connected && (
+          <N8nOnlyNotice client={client} />
+        )}
         {asks.length > 0 && (
           <SecretFields
             asks={asks}
             values={secrets}
             onChange={setSecrets}
             disabled={busy || starting}
+            instanceUrl={server?.n8nInstanceUrl}
             saved={asks.map(a => a.name).filter(n => !missing.includes(n))}
           />
         )}
         {!view.canSaveSecrets && server?.missingSecrets?.length ? (
           <p className="type-caption text-muted-ink">
             Set {server.missingSecrets.join(', ')} as environment variables for
-            n8n Loop first.
+            n8n Werk first.
           </p>
         ) : null}
         {error && (

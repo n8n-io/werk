@@ -1,11 +1,11 @@
 import {randomUUID} from 'node:crypto';
 
-import type {Place} from '@n8n-loop/host';
+import type {Place} from '@n8n-werk/host';
 import type {
   PlaceTabs,
   TerminalTab,
   ToolTab,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {Terminals} from './terminals';
 

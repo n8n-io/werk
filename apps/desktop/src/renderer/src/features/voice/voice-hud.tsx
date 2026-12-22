@@ -1,7 +1,6 @@
 import {
   AlertCircleIcon,
   CheckIcon,
-  Loader2Icon,
   MicIcon,
   MicOffIcon,
   Volume2Icon,
@@ -23,30 +22,127 @@ interface VoiceHudProps {
   onOpenModelsSettings: () => void;
 }
 
-const BAR_WEIGHTS = [0.5, 0.95, 0.72, 0.42] as const;
+const LISTEN_WEIGHTS = [0.45, 0.9, 1, 0.65] as const;
+const SPEAK_DELAYS = [0, 120, 240, 100] as const;
 
-function LevelBars({level, active}: {level: number; active: boolean}) {
+const VOICE_KEYFRAMES = `
+@keyframes voice-wave {
+  0%, 100% { transform: scaleY(0.32); opacity: 0.6; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+@keyframes voice-breathe {
+  0%, 100% { transform: scale(0.92); opacity: 0.45; }
+  50% { transform: scale(1.18); opacity: 0.85; }
+}
+@keyframes voice-dot {
+  0%, 80%, 100% { transform: scale(0.65); opacity: 0.35; }
+  40% { transform: scale(1.1); opacity: 0.95; }
+}
+@keyframes voice-text-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-voice-anim] {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+`;
+
+function VoiceGlyph({
+  state,
+  level,
+  muted,
+}: {
+  state: 'listening' | 'working' | 'speaking' | 'idle';
+  level: number;
+  muted: boolean;
+}) {
+  const haloClass =
+    state === 'speaking'
+      ? 'bg-teal-400/25'
+      : state === 'working'
+        ? 'bg-cyan-400/25'
+        : state === 'listening' && !muted
+          ? 'bg-sky-400/25'
+          : 'bg-transparent';
+
   return (
     <span
-      className="flex h-4 w-4 shrink-0 items-center justify-center gap-[2px]"
+      className="relative flex size-6 shrink-0 items-center justify-center"
       aria-hidden="true"
     >
-      {BAR_WEIGHTS.map((w, i) => {
-        const pct = active
-          ? Math.max(24, Math.min(100, Math.round((0.2 + level * w) * 100)))
-          : 24;
+      {/* Soft breathing ambient halo behind the glyph */}
+      {!muted && state !== 'idle' ? (
+        <span
+          data-voice-anim=""
+          className={cn(
+            'absolute inset-0 rounded-full blur-[6px] transition-colors duration-300',
+            haloClass,
+          )}
+          style={{animation: 'voice-breathe 2.4s ease-in-out infinite'}}
+        />
+      ) : null}
 
-        return (
-          <span
-            key={i}
-            className={cn(
-              'w-[2px] rounded-full transition-[height,background-color] duration-75',
-              active ? 'bg-cta' : 'bg-muted-ink/40',
-            )}
-            style={{height: `${pct}%`}}
-          />
-        );
-      })}
+      {muted ? (
+        <MicOffIcon className="relative size-3.5 text-muted-ink" />
+      ) : state === 'working' ? (
+        <span className="relative flex items-center gap-[3px]">
+          {[
+            'bg-sky-400 dark:bg-sky-300',
+            'bg-cyan-400 dark:bg-cyan-300',
+            'bg-teal-400 dark:bg-teal-300',
+          ].map((color, i) => (
+            <span
+              key={i}
+              data-voice-anim=""
+              className={cn('size-[4px] rounded-full', color)}
+              style={{
+                animation: `voice-dot 1.1s ease-in-out ${i * 150}ms infinite`,
+              }}
+            />
+          ))}
+        </span>
+      ) : state === 'speaking' ? (
+        <span className="relative flex h-3.5 items-center gap-[2px]">
+          {SPEAK_DELAYS.map((delay, i) => (
+            <span
+              key={i}
+              data-voice-anim=""
+              className="h-full w-[2px] origin-center rounded-full bg-gradient-to-t from-teal-500 to-cyan-300 dark:from-teal-400 dark:to-cyan-200"
+              style={{
+                animation: `voice-wave 0.85s ease-in-out ${delay}ms infinite`,
+              }}
+            />
+          ))}
+        </span>
+      ) : (
+        <span className="relative flex h-3.5 items-center gap-[2px]">
+          {LISTEN_WEIGHTS.map((w, i) => {
+            const pct =
+              state === 'listening'
+                ? Math.max(
+                    26,
+                    Math.min(100, Math.round((0.24 + level * w) * 100)),
+                  )
+                : 26;
+
+            return (
+              <span
+                key={i}
+                className={cn(
+                  'w-[2px] rounded-full transition-[height,opacity] duration-75',
+                  state === 'listening'
+                    ? 'bg-gradient-to-t from-sky-500 to-cyan-300 dark:from-sky-400 dark:to-cyan-200'
+                    : 'bg-muted-ink/35',
+                )}
+                style={{height: `${pct}%`}}
+              />
+            );
+          })}
+        </span>
+      )}
     </span>
   );
 }
@@ -57,42 +153,51 @@ export function VoiceHud({
   snapshot,
   onOpenModelsSettings,
 }: VoiceHudProps) {
-  const [actionsExpanded, setActionsExpanded] = useState(false);
+  const [liveLevel, setLiveLevel] = useState(voice.level);
 
   useEffect(() => {
     voice.sync(bridge, snapshot);
   }, [voice, bridge, snapshot]);
 
+  const subscribeLevel = voice.subscribeLevel;
+
+  useEffect(() => {
+    if (!subscribeLevel) return;
+
+    return subscribeLevel(setLiveLevel);
+  }, [subscribeLevel]);
+
   if (!voice.active) return null;
+
+  const level = voice.subscribeLevel ? liveLevel : voice.level;
 
   const isError = voice.status === 'error';
   const isConnecting = voice.status === 'connecting';
   const isThinking = voice.status === 'thinking';
+  const isSpeaking = voice.status === 'speaking';
   const isListening =
     voice.status === 'listening' &&
     !voice.muted &&
     (voice.mode === 'vad' || voice.pttHeld);
 
   const missingKey = Boolean(
-    voice.error && /openai api key|openai_api_key/i.test(voice.error),
+    voice.error &&
+    /(?:api key|openai_api_key|gemini_api_key|xai_api_key)/i.test(voice.error),
   );
 
-  const visibleActions = voice.actions.slice(0, 4);
-  const hasMultipleActions = visibleActions.length > 1;
-  const isStackExpanded = hasMultipleActions && actionsExpanded;
-  const latestAction = visibleActions[0];
-  const olderActions = visibleActions.slice(1);
-
   if (isError) {
+    const providerLabel = voice.providerName ?? 'Provider';
     const errorTitle = missingKey
-      ? 'OpenAI API key required'
+      ? `${providerLabel} API key required`
       : voice.micDenied
         ? 'Microphone access required'
         : 'Voice control error';
 
     const errorDetail = missingKey
-      ? 'Add one under Settings → Models to use voice control.'
-      : (voice.error ?? 'Could not connect to OpenAI Realtime.');
+      ? voice.providerName
+        ? `Add your ${voice.providerName} API key under Settings → Models to use voice control.`
+        : 'Add a provider API key under Settings → Models to use voice control.'
+      : (voice.error ?? 'Could not connect to voice control.');
 
     const errorActions: NoticeAction[] = [];
 
@@ -121,11 +226,11 @@ export function VoiceHud({
 
     return (
       <div
-        className="pointer-events-none fixed top-11 right-4 z-50 flex flex-col items-end"
+        className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col items-end"
         role="region"
-        aria-label="Voice Control"
+        aria-label="Voice control"
       >
-        <div className="pointer-events-auto animate-in fade-in-0 slide-in-from-top-1 duration-150">
+        <div className="pointer-events-auto animate-in fade-in-0 slide-in-from-bottom-1 duration-150">
           <Notice
             tone={missingKey || voice.micDenied ? 'warning' : 'error'}
             title={errorTitle}
@@ -138,115 +243,187 @@ export function VoiceHud({
     );
   }
 
-  const statusText = (() => {
-    if (isConnecting) return 'Connecting...';
-    if (voice.transcript) return voice.transcript;
-    if (isThinking) return 'Running...';
-    if (voice.muted) return 'Muted';
-    if (voice.mode === 'ptt')
-      return voice.pttHeld ? 'Listening...' : 'Hold Space to talk';
+  const transcript = voice.transcript.trim();
+  const assistantReply = voice.assistantText.trim();
+  const latestAction = voice.actions[0];
+  const latestFailure =
+    latestAction && !latestAction.ok ? latestAction : undefined;
 
-    return 'Listening...';
+  const isWorking = isConnecting || isThinking || Boolean(voice.activeTool);
+  const hasFailure = Boolean(latestFailure);
+
+  const hasBody = Boolean(
+    transcript || voice.activeTool || assistantReply || latestFailure,
+  );
+
+  const glyphState: 'listening' | 'working' | 'speaking' | 'idle' = isWorking
+    ? 'working'
+    : isSpeaking
+      ? 'speaking'
+      : isListening
+        ? 'listening'
+        : 'idle';
+
+  const statusLabel = (() => {
+    if (isConnecting) return 'Connecting';
+    if (voice.activeTool) return 'Working';
+    if (isThinking) return 'Thinking';
+    if (isSpeaking) return 'Speaking';
+    if (voice.muted) return 'Muted';
+    if (voice.mode === 'ptt') return voice.pttHeld ? 'Listening' : 'Hold Space';
+
+    return 'Listening';
   })();
 
-  const isMutedText = !voice.transcript;
+  const capLabel = (s: string) =>
+    s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+
+  const contextTarget = (() => {
+    if (snapshot.activeTab) {
+      if (snapshot.activeTab.kind === 'chat') {
+        if (snapshot.activeBot) return snapshot.activeBot.name;
+
+        return snapshot.activeThreadTitle ?? 'New thread';
+      }
+
+      return snapshot.activeTab.title;
+    }
+
+    if (snapshot.activeView.startsWith('settings:')) {
+      return `Settings · ${capLabel(snapshot.activeView.slice('settings:'.length))}`;
+    }
+
+    if (snapshot.activeView.startsWith('hub:')) {
+      return capLabel(snapshot.activeView.slice('hub:'.length));
+    }
+
+    if (snapshot.activeView.startsWith('project:')) {
+      return (
+        snapshot.activeViewDetail ??
+        capLabel(snapshot.activeView.slice('project:'.length))
+      );
+    }
+
+    return snapshot.activeViewDetail
+      ? `${capLabel(snapshot.activeView)} · ${snapshot.activeViewDetail}`
+      : capLabel(snapshot.activeView);
+  })();
+
+  const contextTooltip = snapshot.activeSelection
+    ? `Voice target: ${contextTarget} (lines ${snapshot.activeSelection.startLine}-${snapshot.activeSelection.endLine})`
+    : `Voice target: ${contextTarget}`;
+
+  const cardRing = hasFailure
+    ? 'border-rose-400/25'
+    : isSpeaking
+      ? 'border-teal-400/25'
+      : isWorking
+        ? 'border-cyan-400/25'
+        : isListening
+          ? 'border-sky-400/20'
+          : 'border-hairline';
 
   return (
     <div
-      className="pointer-events-none fixed top-11 right-4 z-50 flex flex-col items-end gap-1.5"
+      className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col items-end"
       role="region"
-      aria-label="Voice Control"
+      aria-label="Voice control"
     >
-      {/* Primary voice control pill */}
+      <style>{VOICE_KEYFRAMES}</style>
       <div
         className={cn(
-          'pointer-events-auto flex max-w-[420px] min-w-[240px] items-center gap-2.5 rounded-full border border-hairline bg-surface-card/92 px-3 py-1.5 shadow-md backdrop-blur-2xl backdrop-saturate-150',
-          'animate-in fade-in-0 slide-in-from-top-1 duration-150',
+          'group/hud pointer-events-auto border bg-surface-card/92 shadow-lg backdrop-blur-2xl backdrop-saturate-150 transition-all duration-300 ease-out',
+          'animate-in fade-in-0 slide-in-from-bottom-1 duration-150',
+          hasBody
+            ? 'w-[340px] rounded-2xl px-3.5 py-2.5'
+            : 'rounded-full px-3 py-1.5',
+          cardRing,
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          {/* Leading indicator */}
-          <div className="flex size-5 shrink-0 items-center justify-center">
-            {isConnecting || isThinking ? (
-              <Loader2Icon className="size-3.5 animate-spin text-muted-ink" />
-            ) : voice.muted ? (
-              <MicOffIcon className="size-3.5 text-muted-ink" />
-            ) : (
-              <LevelBars level={voice.level} active={isListening} />
-            )}
+        {/* Minimal header: living glyph + calm status + quiet controls */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <VoiceGlyph state={glyphState} level={level} muted={voice.muted} />
+            <span
+              role="status"
+              aria-live="polite"
+              className={cn(
+                'shrink-0 text-[12.5px] font-medium tracking-[-0.01em] transition-colors duration-200',
+                isSpeaking
+                  ? 'text-teal-600 dark:text-teal-300'
+                  : isWorking
+                    ? 'text-sky-600 dark:text-sky-300'
+                    : 'text-ink',
+              )}
+            >
+              {statusLabel}
+            </span>
+            {contextTarget ? (
+              <span
+                title={contextTooltip}
+                className="max-w-[135px] truncate rounded-full bg-surface-strong/65 px-2 py-0.5 text-[10.5px] text-muted-ink"
+              >
+                {contextTarget}
+              </span>
+            ) : null}
           </div>
 
-          {/* Primary text */}
-          <p
-            className={cn(
-              'min-w-0 flex-1 truncate text-[13px] leading-snug',
-              isMutedText ? 'text-muted-ink' : 'font-medium text-ink',
-            )}
-          >
-            {statusText}
-          </p>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {/* Secondary controls fade in softly on hover so the card stays serene */}
+            <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/hud:opacity-100 focus-within:opacity-100">
+              <button
+                type="button"
+                onClick={() =>
+                  voice.setMode(voice.mode === 'vad' ? 'ptt' : 'vad')
+                }
+                aria-label="Push-to-talk mode"
+                aria-pressed={voice.mode === 'ptt'}
+                title={
+                  voice.mode === 'vad'
+                    ? 'Live listening (click for Push-to-Talk)'
+                    : 'Push-to-Talk with Space (click for Live)'
+                }
+                className={cn(
+                  'flex h-6 items-center rounded-full px-2 text-[11px] font-medium transition-colors',
+                  voice.mode === 'ptt' && voice.pttHeld
+                    ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                    : 'text-muted-ink hover:bg-surface-strong/70 hover:text-ink',
+                )}
+              >
+                {voice.mode === 'vad' ? 'Live' : 'Space'}
+              </button>
 
-          {/* Compact controls */}
-          <div className="flex shrink-0 items-center gap-0.5 border-l border-hairline/70 pl-2">
-            <button
-              type="button"
-              onClick={() =>
-                voice.setMode(voice.mode === 'vad' ? 'ptt' : 'vad')
-              }
-              onMouseDown={
-                voice.mode === 'ptt' ? () => voice.pttStart() : undefined
-              }
-              onMouseUp={
-                voice.mode === 'ptt' ? () => voice.pttEnd() : undefined
-              }
-              title={
-                voice.mode === 'vad'
-                  ? 'Continuous listening (click for Push-to-Talk)'
-                  : 'Push-to-Talk with Space (click for Continuous)'
-              }
-              className={cn(
-                'flex h-6 items-center rounded-full px-2 text-[11.5px] font-medium transition-colors',
-                voice.mode === 'vad'
-                  ? 'text-ink hover:bg-surface-strong/70'
-                  : voice.pttHeld
-                    ? 'bg-ink text-surface'
-                    : 'text-ink/80 hover:bg-surface-strong/70 hover:text-ink',
-              )}
-            >
-              {voice.mode === 'vad' ? 'Live' : 'Space'}
-            </button>
-
-            <button
-              type="button"
-              onClick={voice.toggleSpokenReplies}
-              title={
-                voice.spokenReplies
-                  ? 'Spoken replies on (click for silent)'
-                  : 'Silent mode (click for spoken replies)'
-              }
-              className={cn(
-                'flex size-6 items-center justify-center rounded-full transition-colors',
-                voice.spokenReplies
-                  ? 'text-ink hover:bg-surface-strong/70'
-                  : 'text-muted-ink hover:bg-surface-strong/70 hover:text-ink',
-              )}
-            >
-              {voice.spokenReplies ? (
-                <Volume2Icon className="size-3.5" />
-              ) : (
-                <VolumeXIcon className="size-3.5" />
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={voice.toggleSpokenReplies}
+                aria-label="Spoken replies"
+                aria-pressed={voice.spokenReplies}
+                title={
+                  voice.spokenReplies
+                    ? 'Spoken replies on (click for silent)'
+                    : 'Silent mode (click for spoken replies)'
+                }
+                className="flex size-6 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-surface-strong/70 hover:text-ink"
+              >
+                {voice.spokenReplies ? (
+                  <Volume2Icon className="size-3.5" />
+                ) : (
+                  <VolumeXIcon className="size-3.5" />
+                )}
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={voice.toggleMute}
+              aria-label="Mute microphone"
+              aria-pressed={voice.muted}
               title={voice.muted ? 'Unmute microphone' : 'Mute microphone'}
               className={cn(
                 'flex size-6 items-center justify-center rounded-full transition-colors',
                 voice.muted
-                  ? 'bg-danger/15 text-danger'
-                  : 'text-ink/80 hover:bg-surface-strong/70 hover:text-ink',
+                  ? 'bg-rose-500/15 text-rose-500 dark:text-rose-300'
+                  : 'text-muted-ink hover:bg-surface-strong/70 hover:text-ink',
               )}
             >
               {voice.muted ? (
@@ -259,100 +436,70 @@ export function VoiceHud({
             <button
               type="button"
               onClick={voice.stop}
-              title="Stop Voice Control (Esc)"
+              aria-label="Close voice control"
+              title="Close voice control (Esc)"
               className="flex size-6 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-surface-strong/70 hover:text-ink"
             >
               <XIcon className="size-3.5" />
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Action bubbles underneath (collapsed stack when multiple, expands on hover) */}
-      {latestAction ? (
-        <div
-          className="pointer-events-auto flex flex-col items-end"
-          onMouseEnter={() => {
-            if (hasMultipleActions) setActionsExpanded(true);
-          }}
-          onMouseLeave={() => setActionsExpanded(false)}
-        >
-          {/* Latest action bubble */}
-          <div
-            className={cn(
-              'relative z-20 flex max-w-[360px] items-center gap-1.5 rounded-full border bg-surface-card/92 px-3 py-1 text-[12px] shadow-sm backdrop-blur-2xl backdrop-saturate-150 transition-colors duration-150',
-              'animate-in fade-in-0 slide-in-from-top-1 duration-150',
-              !latestAction.ok
-                ? 'border-danger/35 text-danger'
-                : 'border-hairline font-medium text-ink',
-            )}
-          >
-            {latestAction.ok ? (
-              <CheckIcon className="size-3.5 shrink-0 text-emerald-500 dark:text-emerald-400" />
-            ) : (
-              <AlertCircleIcon className="size-3.5 shrink-0 text-danger" />
-            )}
-            <span className="truncate">{latestAction.summary}</span>
-            {hasMultipleActions ? (
-              <span
-                className={cn(
-                  'ml-0.5 shrink-0 rounded-full bg-surface-strong/80 px-1.5 py-px text-[10.5px] font-medium text-muted-ink tabular-nums transition-opacity duration-150',
-                  isStackExpanded ? 'opacity-0' : 'opacity-100',
-                )}
+        {/* Single clean conversational flow — no boxes or divider walls */}
+        {hasBody ? (
+          <div className="mt-2 flex flex-col gap-2 pl-8">
+            {transcript ? (
+              <p className="max-h-24 overflow-y-auto break-words animate-in fade-in-0 slide-in-from-bottom-1 duration-150 text-[12px] leading-snug text-muted-ink">
+                “{transcript}”
+              </p>
+            ) : null}
+
+            {voice.activeTool ? (
+              <p
+                data-voice-anim=""
+                className="break-words bg-gradient-to-r from-sky-600 via-cyan-400 to-sky-600 bg-clip-text text-[12.5px] font-medium text-transparent dark:from-sky-300 dark:via-cyan-100 dark:to-sky-300 animate-in fade-in-0 duration-150"
+                style={{
+                  backgroundSize: '200% 100%',
+                  animation: 'voice-text-shimmer 2.2s linear infinite',
+                }}
               >
-                +{olderActions.length}
-              </span>
+                {voice.activeTool}
+              </p>
+            ) : null}
+
+            {assistantReply ? (
+              <p
+                aria-live="polite"
+                className="max-h-40 overflow-y-auto break-words animate-in fade-in-0 slide-in-from-bottom-1 duration-200 text-[13px] leading-relaxed text-ink"
+              >
+                {assistantReply}
+              </p>
+            ) : null}
+
+            {/* Only surface a single inline note when something failed, or a whisper-quiet check when done */}
+            {latestFailure ? (
+              <div
+                role="alert"
+                className="flex items-start gap-1.5 text-[11.5px] font-medium text-rose-500 dark:text-rose-300 animate-in fade-in-0 duration-150"
+              >
+                <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0 break-words">
+                  {latestFailure.summary}
+                </span>
+              </div>
+            ) : !voice.activeTool && latestAction?.ok ? (
+              <div
+                aria-live="polite"
+                aria-atomic="true"
+                className="flex items-center gap-1.5 text-[11.5px] text-muted-ink/80 animate-in fade-in-0 duration-200"
+              >
+                <CheckIcon className="size-3 shrink-0 text-teal-500 dark:text-teal-300" />
+                <span className="truncate">{latestAction.summary}</span>
+              </div>
             ) : null}
           </div>
-
-          {/* Stacked peek edge when collapsed */}
-          {hasMultipleActions ? (
-            <div
-              aria-hidden="true"
-              className={cn(
-                'relative z-10 mr-3.5 transition-all duration-200 ease-out',
-                isStackExpanded
-                  ? 'mt-0 h-0 w-0 opacity-0'
-                  : '-mt-1 h-2 w-[calc(100%-28px)] max-w-[260px] min-w-[96px] rounded-b-full border-x border-b border-hairline/70 bg-surface-card/70 shadow-xs backdrop-blur-xl opacity-100',
-              )}
-            />
-          ) : null}
-
-          {/* Older actions, smoothly expanded on hover */}
-          {hasMultipleActions ? (
-            <div
-              className={cn(
-                'grid transition-[grid-template-rows,opacity] duration-200 ease-out',
-                isStackExpanded
-                  ? 'grid-rows-[1fr] opacity-100'
-                  : 'pointer-events-none grid-rows-[0fr] opacity-0',
-              )}
-            >
-              <div className="flex flex-col items-end overflow-hidden">
-                {olderActions.map(act => (
-                  <div key={act.id} className="pt-1">
-                    <div
-                      className={cn(
-                        'flex max-w-[360px] items-center gap-1.5 rounded-full border bg-surface-card/90 px-3 py-1 text-[12px] shadow-sm backdrop-blur-2xl backdrop-saturate-150',
-                        !act.ok
-                          ? 'border-danger/35 text-danger'
-                          : 'border-hairline/75 text-muted-ink',
-                      )}
-                    >
-                      {act.ok ? (
-                        <CheckIcon className="size-3.5 shrink-0 text-muted-ink" />
-                      ) : (
-                        <AlertCircleIcon className="size-3.5 shrink-0 text-danger" />
-                      )}
-                      <span className="truncate">{act.summary}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

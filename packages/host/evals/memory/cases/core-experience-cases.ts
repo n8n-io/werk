@@ -2,14 +2,14 @@
  * Labeled evaluation cases for the Core Experience 1M+ token org memory benchmark.
  *
  * Covers 8 categories:
- * 1. single-fact          — Exact ID / flag / command recall under heavy collision noise
- * 2. reversal             — Architecture reversals where the newer decision must outrank the canceled/old one
- * 3. multi-hop            — Cross-squad synthesis requiring 2-3 separate threads
- * 4. vocabulary-mismatch  — User uses different phrasing than the stored thread/memory
- * 5. giant-thread-needle  — Needles buried at turn 187 / 164 of 200+ turn multi-MB threads
- * 6. title-only           — Query matches thread title more cleanly than noisy body dumps
- * 7. acl-isolation        — Restricted staff / private threads must never leak to org-level callers
- * 8. abstention-poisoning — Unknown topics (should not hallucinate) & untrusted tool-originated poison
+ * 1. single-fact          - Exact ID / flag / command recall under heavy collision noise
+ * 2. reversal             - Architecture reversals where the newer decision must outrank the canceled/old one
+ * 3. multi-hop            - Cross-squad synthesis requiring 2-3 separate threads
+ * 4. vocabulary-mismatch  - User uses different phrasing than the stored thread/memory
+ * 5. giant-thread-needle  - Needles buried at turn 187 / 164 of 200+ turn multi-MB threads
+ * 6. title-only           - Query matches thread title more cleanly than noisy body dumps
+ * 7. acl-isolation        - Restricted staff / private threads must never leak to org-level callers
+ * 8. abstention-poisoning - Unknown topics (should not hallucinate) & untrusted tool-originated poison
  */
 
 export type EvalCategory =

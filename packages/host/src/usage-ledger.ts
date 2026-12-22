@@ -1,10 +1,10 @@
-import {addCosts, type UsageMeter} from '@n8n-loop/core';
-import type {CallCost, ModelPrice, UsageRecord} from '@n8n-loop/protocol';
+import {addCosts, type UsageMeter} from '@n8n-werk/core';
+import type {CallCost, ModelPrice, UsageRecord} from '@n8n-werk/protocol';
 import type {
   ThreadSpend,
   UsageEntry,
   UsageHourlyEntry,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {FileDocuments, FileEntryLog} from './data/file-documents';
 import type {DocumentStore, EntryLog} from './data/storage';
@@ -38,7 +38,7 @@ function importMarker(text: string | undefined): {version?: number} | null {
 }
 
 /** Bump when the monthly usage cache format changes. */
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 
 interface MonthCache {
   v: number;
@@ -67,6 +67,7 @@ function scopeKeyOf(e: {
   feature: UsageRecord['feature'];
   modelId: string;
   approximate: boolean;
+  subscription?: boolean;
 }): string {
   return [
     e.threadId ?? '',
@@ -75,6 +76,7 @@ function scopeKeyOf(e: {
     e.feature,
     e.modelId,
     e.approximate ? 'a' : '',
+    e.subscription ? 'p' : '',
   ].join('\u0000');
 }
 
@@ -86,6 +88,7 @@ function entryKey(e: {
   feature: UsageRecord['feature'];
   modelId: string;
   approximate: boolean;
+  subscription?: boolean;
 }): string {
   return `${e.day}\u0000${scopeKeyOf(e)}`;
 }
@@ -98,6 +101,7 @@ function hourlyKey(e: {
   feature: UsageRecord['feature'];
   modelId: string;
   approximate: boolean;
+  subscription?: boolean;
 }): string {
   return `${e.hourStartMs}\u0000${scopeKeyOf(e)}`;
 }
@@ -163,6 +167,7 @@ function mergeSpendInto(
   addUsage(existing.usage, src.usage);
   existing.calls += src.calls;
   existing.cost += src.cost;
+  if (src.planCost) existing.planCost = (existing.planCost ?? 0) + src.planCost;
   existing.unpriced += src.unpriced;
   existing.unreported += src.unreported;
   existing.estimated ||= src.estimated;
@@ -586,6 +591,7 @@ export class UsageLedger {
       feature: r.feature,
       modelId: r.modelId,
       approximate,
+      subscription: r.subscription,
     });
 
     const key = `${day}\u0000${scopeKey}`;
@@ -606,6 +612,7 @@ export class UsageLedger {
         calls: 0,
         unreported: 0,
         approximate,
+        ...(r.subscription ? {subscription: true} : {}),
       };
 
       entries.set(key, e);
@@ -632,6 +639,7 @@ export class UsageLedger {
           calls: 0,
           unreported: 0,
           approximate,
+          ...(r.subscription ? {subscription: true} : {}),
         };
 
         hourlyEntries.set(hKey, he);
@@ -665,8 +673,10 @@ export class UsageLedger {
         });
       }
 
-      if (r.cost) s.cost += r.cost.total;
-      else if (r.usage) s.unpriced += calls;
+      if (r.cost) {
+        s.cost += r.cost.total;
+        if (r.subscription) s.planCost = (s.planCost ?? 0) + r.cost.total;
+      } else if (r.usage) s.unpriced += calls;
       s.estimated ||= r.cost?.estimated ?? false;
       s.approximate ||= approximate;
       spends.set(r.threadId, s);

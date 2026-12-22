@@ -1,17 +1,30 @@
+import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
+
 import {useSidebarWidth} from '../features/sidebar/use-sidebar-width';
 
 export const PANEL_TABS = [
   'changes',
   'issue',
+  'pulls',
   'files',
   'agents',
   'ports',
   'scripts',
   'schedules',
 ] as const;
-export type PanelTab = (typeof PANEL_TABS)[number];
+export type BuiltInPanelTab = (typeof PANEL_TABS)[number];
+export type ModPanelTab = `mod:${string}:${string}`;
+export type PanelTab = BuiltInPanelTab | ModPanelTab;
 
-const GIT_ONLY: readonly PanelTab[] = ['changes', 'ports'];
+export function modPanelTabId(modId: string, panelId: string): ModPanelTab {
+  return `mod:${modId}:${panelId}`;
+}
+
+export function isModPanelTab(tab: PanelTab): tab is ModPanelTab {
+  return tab.startsWith('mod:');
+}
+
+const GIT_ONLY: readonly BuiltInPanelTab[] = ['changes', 'ports'];
 
 /** Each combination's list, made once, so the panel's memoized parts keep the same tabs between renders. */
 const shownTabs = new Map<string, readonly PanelTab[]>();
@@ -25,22 +38,34 @@ export const visiblePanelTabs = (
   hasGit: boolean,
   schedules = false,
   issue = false,
+  modPanels: readonly ModPanelContribution[] = [],
+  pulls = false,
 ): readonly PanelTab[] => {
-  const key = `${hasGit}:${schedules}:${issue}`;
-  let tabs = shownTabs.get(key);
+  const matchingMods = modPanels.filter(p => {
+    if (p.when === 'git') return hasGit;
+    if (p.when === 'thread') return schedules;
 
-  if (!tabs) {
-    tabs = PANEL_TABS.filter(
+    return true;
+  });
+
+  const key = `${hasGit}:${schedules}:${issue}:${pulls}`;
+  let base = shownTabs.get(key);
+
+  if (!base) {
+    base = PANEL_TABS.filter(
       t =>
         (hasGit || !GIT_ONLY.includes(t)) &&
+        (pulls || t !== 'pulls') &&
         (schedules || t !== 'schedules') &&
         (issue || t !== 'issue'),
     );
 
-    shownTabs.set(key, tabs);
+    shownTabs.set(key, base);
   }
 
-  return tabs;
+  if (matchingMods.length === 0) return base;
+
+  return [...base, ...matchingMods.map(p => modPanelTabId(p.modId, p.id))];
 };
 
 /** The active tab to show, falling back to `files` when the stored tab isn't available in this workspace. */

@@ -6,7 +6,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -29,6 +29,47 @@ import {
 const tmp = () => mkdtempSync(path.join(tmpdir(), 'rokura-prompt-'));
 const sandboxIn = (dir: string) =>
   new LocalSandbox({root: dir, isolation: 'none'});
+
+test('sessions without mounts include live context but no checkout or shell', async () => {
+  const sections = await buildContext(
+    {
+      sandbox: Object.defineProperty(sandboxIn(tmpdir()), 'mounts', {
+        value: [],
+      }),
+      policy: 'ask',
+      sections: [
+        {
+          slot: 'app',
+          title: 'Project status',
+          refreshContext: async () => 'Child running',
+        },
+      ],
+    },
+    {snapshots: true},
+  );
+
+  assert.deepEqual(
+    sections.map(s => s.title),
+    ['Environment', 'Project status'],
+  );
+
+  assert.doesNotMatch(sections[0]!.body, /Workspace root|shell commands/);
+  assert.equal(sections[1]?.body, 'Child running');
+
+  const model = new MockLanguageModelV4({doStream: [reply('ok')]});
+  const session = new Session({
+    model,
+    sandbox: Object.defineProperty(sandboxIn(tmpdir()), 'mounts', {value: []}),
+    memory: 'compaction-only',
+    tools: {},
+    onEvent: () => {},
+  });
+
+  await session.run('Check progress');
+  session.dispose();
+  assert.equal(model.doStreamCalls.length, 1);
+  assert.equal(session.history.at(-1)?.role, 'assistant');
+});
 
 test('a reload keeps the same catalog preview when two names have the same numeric value', () => {
   const names = Array.from({length: 24}, (_, i) => 'a' + i);
@@ -165,7 +206,7 @@ test("with nothing shared there's nothing to cache, and with nothing else the wh
 test('the system prompt holds fixed guidance in a fixed order, and nothing about the project', () => {
   const prompt = buildSystemPrompt(
     [
-      {slot: 'app', title: "n8n Loop's own setup", body: 'app'},
+      {slot: 'app', title: "n8n Werk's own setup", body: 'app'},
       {slot: 'mcp', title: 'MCP servers', context: '- fx: connected'},
       {slot: 'bot', title: 'Bots', body: 'bots'},
       {
@@ -189,7 +230,7 @@ test('the system prompt holds fixed guidance in a fixed order, and nothing about
     '# Tool catalog',
     '# Skills',
     '# Bots',
-    "# n8n Loop's own setup",
+    "# n8n Werk's own setup",
   ]);
 
   assert.doesNotMatch(
@@ -768,4 +809,73 @@ test('catalogContext expands small inline object shapes in compact signatures', 
   );
 
   assert.match(out, /still call find_tools when parameters are truncated/);
+});
+
+test('catalogContext shows an option count for enums too long to list in compact signatures', () => {
+  const out = catalogContext(
+    [
+      {
+        name: 'loop',
+        tools: {
+          werk_threads: {
+            spec: {
+              jsonSchema: {
+                type: 'object',
+                required: ['action'],
+                properties: {
+                  action: {
+                    type: 'string',
+                    enum: [
+                      'start',
+                      'message',
+                      'update',
+                      'list',
+                      'show',
+                      'schedule',
+                    ],
+                  },
+                  mode: {enum: ['a', 'b', 'c', 'd', 'e', 'f', 'g']},
+                  level: {enum: [1, 2, 3, 4, 5, 6]},
+                  limit: {
+                    type: ['integer', 'null'],
+                    enum: [1, 2, 3, 4, 5, 6, null],
+                  },
+                  stage: {
+                    type: 'string',
+                    enum: ['todo', 'doing', 'review', 'done', 'archived'],
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
+    true,
+  );
+
+  assert.ok(
+    out.includes(
+      'werk_threads(action: string(6 options), mode?: string(7 options), level?: any(6 options), limit?: any(7 options), stage?: "todo"|"doing"|"review"|"done"|"archived")',
+    ),
+  );
+
+  assert.match(out, /you can skip find_tools; .*shown as \(N options\)/);
+
+  const direct = catalogContext(
+    [
+      {
+        name: 'loop',
+        tools: {
+          werk_threads: {spec: {jsonSchema: {type: 'object', properties: {}}}},
+        },
+      },
+    ],
+    false,
+  );
+
+  assert.match(
+    direct,
+    /call it directly with call_tool .*shown as \(N options\)/,
+  );
 });

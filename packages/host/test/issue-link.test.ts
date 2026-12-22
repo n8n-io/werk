@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import type {ThreadIssueLink} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadIssueLink} from '@n8n-werk/protocol/host-api/types';
 
 import {
   couldReplace,
@@ -121,6 +121,7 @@ describe('couldReplace', () => {
       couldReplace({id: 'CET-1', source: 'message'}, 'message'),
       false,
     );
+
     assert.equal(couldReplace({id: null, source: 'user'}, 'start'), false);
   });
 });

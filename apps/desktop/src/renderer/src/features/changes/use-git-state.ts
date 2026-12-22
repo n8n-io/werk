@@ -1,9 +1,9 @@
-import type {Checkout, SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
+import type {Checkout, SharedChoice} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AgentStaging,
   GitState,
   SharedFile,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   useCallback,
   useEffect,

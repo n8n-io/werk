@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs';
+import {copyFileSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -26,7 +26,19 @@ export default defineConfig({
   resolve: {
     alias: {'@': path.resolve(root, 'src/renderer/src')},
   },
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'copy-third-party-notices',
+      closeBundle() {
+        copyFileSync(
+          path.resolve(root, '../../THIRD_PARTY_NOTICES.txt'),
+          path.resolve(root, 'out/web/THIRD_PARTY_NOTICES.txt'),
+        );
+      },
+    },
+  ],
   build: {
     outDir: path.resolve(root, 'out/web'),
     emptyOutDir: true,

@@ -3,16 +3,16 @@ import {readFile} from 'node:fs/promises';
 import {join, relative, sep} from 'node:path';
 import {gunzipSync} from 'node:zlib';
 
-import type {Catalog} from '@n8n-loop/core';
-import type {McpView, MemoryEntry, MemoryStore} from '@n8n-loop/protocol';
+import type {Catalog} from '@n8n-werk/core';
+import type {McpView, MemoryEntry, MemoryStore} from '@n8n-werk/protocol';
 import {
   BUNDLE_FORMAT,
   type BundleApp,
   BundleManifest,
   type BundleRepo,
   type ThreadExportSummary,
-} from '@n8n-loop/protocol/host-api/thread-bundle';
-import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/thread-bundle';
+import type {ThreadContext} from '@n8n-werk/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {readJsonFile} from '../stores/json-file';
@@ -252,9 +252,22 @@ export async function buildThreadExport(
   async function addFolder(dir: string, prefix: string, part: string) {
     if (!existsSync(dir)) return;
     const gunzipText = prefix === 'agents' || prefix === 'turns';
+    const nextSuffix = new Map<string, number>();
 
     for (const file of walk(dir)) {
-      let name = `${prefix}/${relative(dir, file).split(sep).join('/')}`;
+      const rawRel = relative(dir, file).split(sep);
+      const safeRel =
+        prefix === 'attachments' || prefix === 'pages'
+          ? rawRel.map(seg =>
+              scrub.text(seg, `${prefix} filename`).replace(/[/\\]/g, '_'),
+            )
+          : rawRel;
+
+      let name = uniqueEntryName(
+        `${prefix}/${safeRel.join('/')}`,
+        files,
+        nextSuffix,
+      );
 
       try {
         let raw = await readFile(file);
@@ -339,6 +352,30 @@ function walk(dir: string): string[] {
   }
 
   return out;
+}
+
+/** Ensures a scrubbed archive entry name doesn't collide with an earlier file in the same zip. */
+function uniqueEntryName(
+  name: string,
+  existing: BundleFiles,
+  nextSuffix: Map<string, number>,
+): string {
+  if (!existing.has(name)) return name;
+  const slash = name.lastIndexOf('/');
+  const dot = name.lastIndexOf('.');
+  const hasExt = dot > slash + 1;
+  const stem = hasExt ? name.slice(0, dot) : name;
+  const ext = hasExt ? name.slice(dot) : '';
+
+  for (let n = nextSuffix.get(name) ?? 2; ; n++) {
+    const candidate = `${stem}-${n}${ext}`;
+
+    if (!existing.has(candidate)) {
+      nextSuffix.set(name, n + 1);
+
+      return candidate;
+    }
+  }
 }
 
 /** The file as text, or null when it's binary (not valid UTF-8, or has NUL bytes). */

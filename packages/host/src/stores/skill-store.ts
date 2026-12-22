@@ -19,8 +19,8 @@ import {
   type SkillRevision,
   type SkillRun,
   type SkillWriteMeta,
-} from '@n8n-loop/core';
-import {type MemoryScope, memoryScopeKey} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import {type MemoryScope, memoryScopeKey} from '@n8n-werk/protocol';
 
 import {findSecrets} from '../secret-scan';
 import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
@@ -475,7 +475,11 @@ export class SkillStore implements LearnedSkills {
   logRun(name: string, run: SkillRun): Promise<void> {
     return this.serial(() => {
       const path = join(this.ensureMetaDir(name), 'runs.jsonl');
-      appendLineDurable(path, JSON.stringify(run));
+      const {steer, ...activity} = run;
+      const safe =
+        steer && findSecrets(steer, this.secrets()).length ? activity : run;
+
+      appendLineDurable(path, JSON.stringify(safe));
       trimLog(path, LEARNED_LIMITS.runs);
     });
   }
@@ -499,13 +503,14 @@ export class SkillStore implements LearnedSkills {
           .length
       )
         return;
-      appendLineDurable(path, JSON.stringify(clean));
-      trimLog(path, LEARNED_LIMITS.evals);
+      // Rewrite this small window atomically. An append after a torn last line would lose the new case too.
+      const cases = [...readCases(path), clean].slice(-LEARNED_LIMITS.evals);
+      writeFileAtomic(path, cases.map(e => `${JSON.stringify(e)}\n`).join(''));
     });
   }
 
   async evals(name: string): Promise<SkillEval[]> {
-    return readLines<SkillEval>(join(this.metaDir(name), 'evals.jsonl'));
+    return readCases(join(this.metaDir(name), 'evals.jsonl'));
   }
 
   private refuseSecrets(text: string) {
@@ -515,6 +520,30 @@ export class SkillStore implements LearnedSkills {
         `Not saved: it looks like it contains a secret (${[...new Set(kinds)].join(', ')}). Refer to it by the name of the setting or environment variable instead.`,
       );
   }
+}
+
+/** Unlike a revision log, cases are independent. Recover valid rows on either side of a damaged line. */
+function readCases(path: string): SkillEval[] {
+  if (!existsSync(path)) return [];
+  const cases: SkillEval[] = [];
+
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    if (!line) continue;
+
+    try {
+      const item = JSON.parse(line) as SkillEval;
+      if (
+        typeof item?.task === 'string' &&
+        typeof item.threadId === 'string' &&
+        Number.isFinite(item.at)
+      )
+        cases.push(item);
+    } catch {
+      // Skip just this row. The next write repairs the file.
+    }
+  }
+
+  return cases;
 }
 
 /** The skill version the history ends at: its last `SKILL.md` revision's, 0 when none. */

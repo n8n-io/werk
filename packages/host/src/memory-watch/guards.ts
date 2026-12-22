@@ -1,4 +1,4 @@
-import {memoryDetailsText} from '@n8n-loop/protocol';
+import {memoryDetailsText} from '@n8n-werk/protocol';
 
 import {findPersonalData} from '../pii-scan';
 import {findSecrets} from '../secret-scan';

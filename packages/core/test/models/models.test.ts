@@ -414,6 +414,7 @@ test('fast mode from models.dev experimental.modes flows through catalog and pro
     fastAnthropic,
     'bundled snapshot has an Anthropic model with fastMode',
   );
+
   const anthropicCfg = configFromCatalog(snap, 'anthropic', fastAnthropic.id)!;
   assert.deepEqual(
     resolveModel({...anthropicCfg, fast: true}, {model: 'sk-ant-test'}, {})

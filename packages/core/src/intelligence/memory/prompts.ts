@@ -1,8 +1,53 @@
 import type {ModelMessage} from 'ai';
 
+import {
+  CHARS_PER_TOKEN,
+  estimateTokens as estimate,
+} from '../../shared/units.ts';
 import {type DurableCandidate, parseDurable} from './long-term.ts';
+import {NEXT_SECTION, stripLeakedSections} from './sections.ts';
 import {formatTranscript} from './transcript.ts';
 import type {Memory} from './types.ts';
+
+/**
+ * Max tokens of `previous.observations` sent to the Observer as continuity context.
+ * The Observer only appends new observations (`append()` keeps the full log intact),
+ * so sending the entire 20k–40k observation log on every batch is pure O(n²) waste.
+ */
+export const OBSERVER_CONTEXT_TAIL_TOKENS = 4_000;
+
+/**
+ * Returns the newest blocks of `observations` fitting within `maxTokens`, preserving
+ * block (`\n\n`) boundaries. Returns `observations` unchanged when already within budget.
+ */
+export function recentObservationTail(
+  observations: string,
+  maxTokens = OBSERVER_CONTEXT_TAIL_TOKENS,
+): string {
+  if (!observations || estimate(observations.length) <= maxTokens) {
+    return observations;
+  }
+
+  const maxChars = Math.max(400, Math.floor(maxTokens * CHARS_PER_TOKEN));
+  const blocks = observations.split(/\n{2,}/);
+  const kept: string[] = [];
+  let chars = 0;
+
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i]!;
+    const added = block.length + (kept.length > 0 ? 2 : 0);
+
+    if (kept.length > 0 && chars + added > maxChars) break;
+    kept.push(block);
+    chars += added;
+  }
+
+  kept.reverse();
+  const omitted = blocks.length - kept.length;
+  if (omitted <= 0) return observations;
+
+  return `[... ${omitted} earlier observation block${omitted === 1 ? '' : 's'} omitted; only the most recent observations are shown below. Do not repeat earlier work.]\n\n${kept.join('\n\n')}`;
+}
 
 /*
  * The Observer's and the Reflector's prompts, adapted from Mastra's observational memory to a coding agent's threads.
@@ -185,7 +230,8 @@ export function observerPrompt(
     !opts?.skipDurable &&
       longTerm &&
       `## Long-term Memory\n\nAlready remembered beyond this thread; don't list these in <durable>:\n\n${longTerm}`,
-    previous && `## Previous Observations\n\n${previous.observations}`,
+    previous &&
+      `## Previous Observations\n\n${recentObservationTail(previous.observations)}`,
     previous &&
       'Do not repeat these existing observations. Your new observations will be appended to them.',
     previous && priorHints(previous),
@@ -250,31 +296,42 @@ function sections(...parts: (string | false | undefined)[]): string {
   return parts.filter(Boolean).join('\n\n');
 }
 
-const OTHER_SECTIONS =
-  /<(current-task|suggested-response|durable|working-set)>[\s\S]*?(?:<\/\1>|$)/g;
-
-/**
- * The share of a reply that is its observations. The other sections aren't kept in the log, so they don't count
- * towards its size.
- */
-export function notesShare(text: string): number {
-  if (!text.length) return 1;
-  const other = [...text.matchAll(OTHER_SECTIONS)].reduce(
-    (sum, match) => sum + match[0].length,
-    0,
-  );
-
-  return 1 - other / text.length;
-}
-
 /** The sections of an Observer's or Reflector's reply. A reply without tags is taken as the observations. */
 export function parseOutput(
   text: string,
 ): Omit<Memory, 'tokens'> & {durable: DurableCandidate[]} {
-  const section = (tag: string) =>
-    text.match(new RegExp(`<${tag}>([\\s\\S]*?)(?:</${tag}>|$)`))?.[1]?.trim();
+  const section = (tag: string): string | undefined => {
+    // Prefer a tag at the start of a line so inline mentions like `<working-set>` or
+    // "the <working-set> parser" inside prose are never mistaken for the real section opener.
+    const lineOpen = `(?:^|\\n)[ \\t]*<${tag}>`;
+    const anyOpen = `(?<!\`)<${tag}>`;
+    const nextSection = `(?=${NEXT_SECTION}|$)`;
 
-  const observations =
+    const closedLine = text.match(
+      new RegExp(`${lineOpen}([\\s\\S]*?)</${tag}>`),
+    );
+
+    if (closedLine) return closedLine[1]!.trim();
+
+    const closed = text.match(new RegExp(`${anyOpen}([\\s\\S]*?)</${tag}>`));
+    if (closed) return closed[1]!.trim();
+
+    // Unclosed tag: prefer a line-start opener, stopping at the next known section opener
+    // so a missing closing tag never swallows subsequent sections.
+    const unclosedLine = text.match(
+      new RegExp(`${lineOpen}([\\s\\S]*?)${nextSection}`),
+    );
+
+    if (unclosedLine) return unclosedLine[1]!.trim();
+
+    const unclosed = text.match(
+      new RegExp(`${anyOpen}([\\s\\S]*?)${nextSection}`),
+    );
+
+    return unclosed?.[1]?.trim();
+  };
+
+  const rawObservations =
     section('observations') ??
     text
       .replace(
@@ -283,6 +340,7 @@ export function parseOutput(
       )
       .trim();
 
+  const observations = stripLeakedSections(rawObservations);
   const currentTask = section('current-task');
   const suggestedResponse = section('suggested-response');
   const durable = parseDurable(section('durable'));

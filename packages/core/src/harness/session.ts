@@ -1,4 +1,4 @@
-import type {CoreEvent, TurnRuntime} from '@n8n-loop/protocol';
+import type {CoreEvent, TurnRuntime} from '@n8n-werk/protocol';
 
 import type {ToolProvider} from '../control/capabilities/providers.ts';
 import type {SessionOptions} from '../control/loop/session-options.ts';
@@ -28,7 +28,7 @@ export interface HarnessSessionOptions {
 }
 
 /**
- * The session options every n8n Loop agent runs with, whichever app runs it: the model and its window, the policy, the
+ * The session options every n8n Werk agent runs with, whichever app runs it: the model and its window, the policy, the
  * per-turn limits, observational memory and the tools. Apps spread these and add their own (saving, attachments,
  * permissions, approval cards).
  */

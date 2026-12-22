@@ -2,7 +2,7 @@ import type {
   AgentSession,
   AgentSessionAgent,
   AgentSessionTranscriptEntry,
-} from '@n8n-loop/protocol/host-api/agent-sessions';
+} from '@n8n-werk/protocol/host-api/agent-sessions';
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -239,7 +239,7 @@ export function SessionTranscriptDialog({
 
           {truncated && (
             <DialogDescription className="text-[11.5px] text-muted-soft">
-              Long session — showing the beginning of the conversation.
+              Long session: showing the beginning of the conversation.
             </DialogDescription>
           )}
         </DialogHeader>
@@ -329,7 +329,9 @@ export function SessionTranscriptDialog({
                   ) : (
                     <MessageSquarePlusIcon size={12} />
                   )}
-                  <span>{importing ? 'Importing…' : 'Continue in Loop'}</span>
+                  <span>
+                    {importing ? 'Importing…' : 'Continue in n8n Werk'}
+                  </span>
                 </Button>
               )}
             </div>

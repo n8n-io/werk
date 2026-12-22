@@ -8,7 +8,7 @@ import {
   type ScratchpadReadQuery,
   type ScratchpadUpsertEntryInput,
   type ScratchpadUpsertPadInput,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {
   assertValidScratchpadPayload,

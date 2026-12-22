@@ -1,5 +1,5 @@
 import {cn} from 'cn';
-import {useContext, useId, useState} from 'react';
+import {useContext, useEffect, useId, useRef, useState} from 'react';
 
 import {TAB_ACTION, TAB_ACTION_PRIMARY} from '@/components/composer-tab';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -34,8 +34,28 @@ export function KeyErrorCard({
   const [details, setDetails] = useState(false);
   const canFix = offer && fix;
   const provider = fix?.provider ?? 'The provider';
+  const subLabel = fix?.subscriptionLabel;
+  const isSubscription = Boolean(subLabel);
   // No key at all reads differently from one the provider turned down.
   const missing = /no api key/i.test(text);
+
+  const reconnectingRef = useRef(false);
+  const canceledRef = useRef(false);
+  const cancelFnRef = useRef(fix?.cancelSubscriptionReconnect);
+
+  useEffect(() => {
+    cancelFnRef.current = fix?.cancelSubscriptionReconnect;
+  }, [fix?.cancelSubscriptionReconnect]);
+
+  useEffect(() => {
+    return () => {
+      if (reconnectingRef.current) {
+        canceledRef.current = true;
+        reconnectingRef.current = false;
+        void cancelFnRef.current?.();
+      }
+    };
+  }, []);
 
   const submit = async () => {
     if (!fix || !key.trim() || checking || verified) return;
@@ -53,15 +73,43 @@ export function KeyErrorCard({
     }
   };
 
+  const reconnect = async () => {
+    if (!fix?.reconnectSubscription || checking || verified) return;
+    canceledRef.current = false;
+    reconnectingRef.current = true;
+    setChecking(true);
+    setError(null);
+
+    try {
+      await fix.reconnectSubscription();
+      if (!canceledRef.current) setVerified(true);
+    } catch (e) {
+      if (!canceledRef.current) setError(ipcErrorMessage(e));
+    } finally {
+      reconnectingRef.current = false;
+      setChecking(false);
+    }
+  };
+
+  const cancelReconnect = () => {
+    canceledRef.current = true;
+    reconnectingRef.current = false;
+    void fix?.cancelSubscriptionReconnect?.();
+  };
+
   return (
     <TranscriptNotice
       status={verified ? 'done' : 'error'}
       title={
-        verified
-          ? 'API key verified'
-          : missing
-            ? 'API key missing'
-            : 'API key rejected'
+        isSubscription
+          ? verified
+            ? 'Subscription reconnected'
+            : 'Subscription session expired'
+          : verified
+            ? 'API key verified'
+            : missing
+              ? 'API key missing'
+              : 'API key rejected'
       }
       pill={verified ? 'Connected' : undefined}
     >
@@ -72,20 +120,73 @@ export function KeyErrorCard({
           className={cn(
             'type-small text-pretty',
             // Room for a two-line failure reason, so it doesn't push the field down when it appears.
-            canFix && !verified && 'min-h-[2lh]',
+            canFix && !verified && !isSubscription && 'min-h-[2lh]',
             error && !verified ? 'text-error-ink' : 'text-muted-ink',
           )}
         >
-          {verified
-            ? saved
-              ? `${provider} accepted this API key.${resends ? ' Sending your message again.' : ''}`
-              : `${provider} accepted the new API key.`
-            : (error ??
-              (missing
-                ? `${fix ? `${provider} needs` : 'This model needs'} an API key.${canFix ? ' Paste one to test the connection.' : ''}`
-                : `${provider} didn't accept this API key.${canFix ? ' Paste a new one to test the connection.' : ''}`))}
+          {isSubscription
+            ? verified
+              ? saved
+                ? `${subLabel} reconnected.${resends ? ' Sending your message again.' : ''}`
+                : `${subLabel} reconnected.`
+              : (error ??
+                (fix?.reconnectSubscription
+                  ? `Your ${subLabel} session expired or needs to be reconnected.`
+                  : `Your ${subLabel} session expired. Open Settings → Models to manage your connection.`))
+            : verified
+              ? saved
+                ? `${provider} accepted this API key.${resends ? ' Sending your message again.' : ''}`
+                : `${provider} accepted the new API key.`
+              : (error ??
+                (missing
+                  ? `${fix ? `${provider} needs` : 'This model needs'} an API key.${canFix ? ' Paste one to test the connection.' : ''}`
+                  : `${provider} didn't accept this API key.${canFix ? ' Paste a new one to test the connection.' : ''}`))}
         </p>
-        {canFix && !verified && (
+        {canFix && !verified && isSubscription && (
+          <div className="flex items-center gap-2">
+            {fix.reconnectSubscription ? (
+              <>
+                <button
+                  type="button"
+                  disabled={checking}
+                  onClick={() => void reconnect()}
+                  className={cn(
+                    TAB_ACTION,
+                    TAB_ACTION_PRIMARY,
+                    'h-7 px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-default disabled:opacity-40',
+                  )}
+                >
+                  {checking ? 'Reconnecting…' : 'Reconnect'}
+                </button>
+                {checking && fix.cancelSubscriptionReconnect && (
+                  <button
+                    type="button"
+                    onClick={cancelReconnect}
+                    className={cn(
+                      TAB_ACTION,
+                      'h-7 px-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring',
+                    )}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={fix.openSettings}
+                className={cn(
+                  TAB_ACTION,
+                  TAB_ACTION_PRIMARY,
+                  'h-7 px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring',
+                )}
+              >
+                Open Settings → Models
+              </button>
+            )}
+          </div>
+        )}
+        {canFix && !verified && !isSubscription && (
           <form
             className="flex flex-col"
             onSubmit={e => {

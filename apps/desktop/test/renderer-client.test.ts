@@ -7,14 +7,14 @@ import {fileURLToPath} from 'node:url';
 import {
   invokeCapability,
   pushCapability,
-} from '@n8n-loop/protocol/host-api/capabilities';
+} from '@n8n-werk/protocol/host-api/capabilities';
 import {
   invokeChannels,
   pushChannels,
-} from '@n8n-loop/protocol/host-api/ipc-channels';
+} from '@n8n-werk/protocol/host-api/ipc-channels';
 
 // The renderer reaches the host only through src/renderer/src/lib/host.ts, whose `host` is typed to the portable calls
-// and whose `local()` is undefined on a host that isn't on this machine. A direct `window.n8nLoop` bypasses that, and a
+// and whose `local()` is undefined on a host that isn't on this machine. A direct `window.n8nWerk` bypasses that, and a
 // remote host would then show buttons for things it can't do.
 const rendererDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

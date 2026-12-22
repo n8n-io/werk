@@ -1,4 +1,4 @@
-import type {ContextBreakdown} from '@n8n-loop/protocol';
+import type {ContextBreakdown} from '@n8n-werk/protocol';
 
 import {ComposerTab} from '@/components/composer-tab';
 import {ChevronRightIcon, ComposeIcon} from '@/components/icons';
@@ -111,9 +111,9 @@ export function ContextPanel({
       className="animate-context-open gap-3 px-4 pt-3.5 pb-[32px]"
     >
       <div className="flex items-baseline gap-2">
-        <span className="type-small font-medium text-ink">Context</span>
+        <span className="font-medium text-ink">Context</span>
         <span
-          className="type-small text-muted-ink tabular-nums"
+          className="text-muted-ink tabular-nums"
           title={`~${compact(contextTokens)} of ${compact(contextWindow)}`}
         >
           <span className={LEVEL_COLOR[level]}>{percent}%</span> ·{' '}
@@ -121,7 +121,7 @@ export function ContextPanel({
         </span>
         <button
           type="button"
-          className="ml-auto inline-flex cursor-pointer items-center gap-0.5 border-0 bg-transparent p-0 type-small text-muted-ink hover:text-ink"
+          className="ml-auto inline-flex cursor-pointer items-center gap-0.5 border-0 bg-transparent p-0 text-muted-ink hover:text-ink"
           onClick={onShowDetails}
         >
           Details

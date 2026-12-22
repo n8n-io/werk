@@ -1,4 +1,4 @@
-import type {Worktree} from '@n8n-loop/protocol/host-api/types';
+import type {Worktree} from '@n8n-werk/protocol/host-api/types';
 import {cn} from 'cn';
 import {ArrowRightIcon} from 'lucide-react';
 import {useState} from 'react';
@@ -11,7 +11,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 const plural = (n: number) => `${n} ${n === 1 ? 'thread' : 'threads'}`;
 
 /**
- * A worktree that can't be used, e.g. its folder was deleted outside n8n Loop, with the ways out. Both delete the
+ * A worktree that can't be used, e.g. its folder was deleted outside n8n Werk, with the ways out. Both delete the
  * worktree: its threads move to Local, where they carry on in the project's main checkout, or are archived. With no
  * threads there, deleting it is all there is to do.
  *
@@ -52,7 +52,7 @@ export function WorktreeErrorCard({
     : `${worktree.name} can’t be used`;
 
   const why = missing
-    ? 'It was deleted outside n8n Loop'
+    ? 'It was deleted outside n8n Werk'
     : (worktree.problem ?? 'Its checkout can’t be opened');
 
   const actions = (
@@ -126,7 +126,7 @@ export function WorktreeErrorCard({
             {title}
             <span className="text-muted-ink">
               {' '}
-              · {missing ? 'deleted outside n8n Loop' : why}
+              · {missing ? 'deleted outside n8n Werk' : why}
             </span>
           </>
         )}

@@ -3,7 +3,7 @@ import {
   ApprovalPolicy,
   NETWORK_ACCESS,
   NetworkAccess,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {GitBranchIcon, GlobeIcon, WifiOffIcon} from 'lucide-react';
 import {createElement, type ReactElement} from 'react';
 

@@ -1,16 +1,16 @@
 import {randomUUID} from 'node:crypto';
 
-import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
-import type {StartThreadInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {CoreEvent, TurnStatus} from '@n8n-werk/protocol';
+import type {StartThreadInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BotQueuePauseReason,
   QueuedMessage,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** A message as it goes out, with its attachments already saved with the thread. */
 export type OutgoingMessage = Pick<
   QueuedMessage,
-  'text' | 'attachments' | 'intent'
+  'text' | 'attachments' | 'intent' | 'external'
 > & {
   /** Set when this message replaced an earlier one via rewind-and-resend. */
   edited?: true;

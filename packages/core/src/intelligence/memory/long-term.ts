@@ -3,7 +3,7 @@ import {
   type MemoryDetail,
   type MemoryEntry,
   memorySourceKind,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 /**
  * Long-term memory as the model sees it: entries rendered in the Agent Memory Repo's one-line style. The store holds

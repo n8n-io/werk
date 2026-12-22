@@ -5,7 +5,7 @@ import {join, posix, relative} from 'node:path';
 import type {
   SecretFileChoice,
   WorktreeRepo,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {CloudOffError, CloudSetupError} from '../cloud/cloud';

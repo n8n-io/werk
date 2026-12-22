@@ -5,7 +5,7 @@ import {
   type MemoryLabel,
   rankBM25,
   reviewThread,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   type CoreEvent,
   type MemoryEntry,
@@ -14,7 +14,7 @@ import {
   isOutsideSource,
   memoryDetailsText,
   PROFILE_TOPIC,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {DETECTORS} from './detectors';
 import {Evidence, isSignalId} from './evidence';
@@ -970,6 +970,18 @@ export class MemoryWatch {
 
       if (signalId) this.evidence.waiting(signalId, proposal.id);
     }
+
+    this.deps.onAdmitted?.({
+      source: c.source,
+      action:
+        p.change.kind === 'add'
+          ? 'remember'
+          : p.change.kind === 'remove'
+            ? 'forget'
+            : 'update',
+      scopeKind: p.scope.kind,
+      autoSaved: p.autoSave,
+    });
 
     return this.decide(ctx, action, policy, p.why, proposal.id);
   }

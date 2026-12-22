@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {AGENT_SESSION_ID_PATTERN} from '@n8n-loop/protocol/host-api/agent-sessions';
+import {AGENT_SESSION_ID_PATTERN} from '@n8n-werk/protocol/host-api/agent-sessions';
 
 import {
   parseClaudeSessionFile,
@@ -19,7 +19,7 @@ function tmp(prefix: string): string {
 }
 
 test('parses a Claude session file: custom title wins over the first prompt, and cwd comes from the records', async () => {
-  const dir = tmp('rokura-claude-');
+  const dir = tmp('loop-claude-');
   const id = 'b84043c0-acca-43c5-a55d-e77d6ed9145a';
   const file = join(dir, `${id}.jsonl`);
   writeFileSync(
@@ -44,7 +44,7 @@ test('parses a Claude session file: custom title wins over the first prompt, and
 });
 
 test('a Claude session with no custom title falls back to the first real prompt, skipping an AGENTS.md injection', async () => {
-  const dir = tmp('rokura-claude-');
+  const dir = tmp('loop-claude-');
   const id = '11111111-1111-1111-1111-111111111111';
   const file = join(dir, `${id}.jsonl`);
   writeFileSync(
@@ -73,7 +73,7 @@ test('a Claude session with no custom title falls back to the first real prompt,
 });
 
 test('parses a Codex session file: title from session_meta, cwd from turn_context', async () => {
-  const dir = tmp('rokura-codex-');
+  const dir = tmp('loop-codex-');
   const id = '019dbe63-49e9-7981-a655-04942a027a3e';
   const file = join(dir, `rollout-2026-04-24T09-27-51-${id}.jsonl`);
   writeFileSync(
@@ -112,7 +112,7 @@ test('parses a Codex session file: title from session_meta, cwd from turn_contex
 });
 
 test('a Codex session with no meta title falls back to the first real user prompt, skipping the AGENTS.md injection', async () => {
-  const dir = tmp('rokura-codex-');
+  const dir = tmp('loop-codex-');
   const id = '019dbe63-49e9-7981-a655-04942a027a3f';
   const file = join(dir, `rollout-2026-04-24T09-27-51-${id}.jsonl`);
   writeFileSync(
@@ -148,7 +148,7 @@ test('a Codex session with no meta title falls back to the first real user promp
 });
 
 test('a bad filename (no matching rollout pattern, or an id with non-id characters) is not a session', async () => {
-  const dir = tmp('rokura-codex-');
+  const dir = tmp('loop-codex-');
   const file = join(dir, 'rollout-2026-04-24T09-27-51-not-an-id;rm -rf.jsonl');
   writeFileSync(file, '');
   assert.equal(await parseCodexSessionFile(file, Date.now()), null);
@@ -174,7 +174,7 @@ test('the session id pattern refuses shell metacharacters, so a bad id never rea
 });
 
 test("a Claude sdk-cli one-shot call (this app's own title/commit-message generator) is hidden, not a real session", async () => {
-  const dir = tmp('rokura-claude-');
+  const dir = tmp('loop-claude-');
   const id = '22222222-2222-2222-2222-222222222222';
   const file = join(dir, `${id}.jsonl`);
   writeFileSync(
@@ -196,7 +196,7 @@ test("a Claude sdk-cli one-shot call (this app's own title/commit-message genera
 });
 
 test('a Claude session from an interactive entrypoint is kept', async () => {
-  const dir = tmp('rokura-claude-');
+  const dir = tmp('loop-claude-');
   const id = '33333333-3333-3333-3333-333333333333';
   const file = join(dir, `${id}.jsonl`);
   writeFileSync(
@@ -217,7 +217,7 @@ test('a Claude session from an interactive entrypoint is kept', async () => {
 });
 
 test('a Codex codex_exec one-shot call is hidden, not a real session', async () => {
-  const dir = tmp('rokura-codex-');
+  const dir = tmp('loop-codex-');
   const id = '019dbe63-49e9-7981-a655-04942a027a40';
   const file = join(dir, `rollout-2026-04-24T09-27-51-${id}.jsonl`);
   writeFileSync(
@@ -234,7 +234,7 @@ test('a Codex codex_exec one-shot call is hidden, not a real session', async () 
 });
 
 test('a Codex session from an interactive originator is kept', async () => {
-  const dir = tmp('rokura-codex-');
+  const dir = tmp('loop-codex-');
   const id = '019dbe63-49e9-7981-a655-04942a027a41';
   const file = join(dir, `rollout-2026-04-24T09-27-51-${id}.jsonl`);
   writeFileSync(
@@ -258,7 +258,7 @@ test('a Codex session from an interactive originator is kept', async () => {
 });
 
 test('searchAgentSessions matches a session body (not just its title) and returns a snippet', async () => {
-  const home = tmp('rokura-home-');
+  const home = tmp('loop-home-');
   const claudeDir = join(home, '.claude', 'projects', 'bucket');
   mkdirSync(claudeDir, {recursive: true});
   const id = '44444444-4444-4444-4444-444444444444';
@@ -316,7 +316,7 @@ test('searchAgentSessions matches a session body (not just its title) and return
 });
 
 test('searchAgentSessions returns nothing for a query no session body contains', async () => {
-  const home = tmp('rokura-home-');
+  const home = tmp('loop-home-');
   const claudeDir = join(home, '.claude', 'projects', 'bucket');
   mkdirSync(claudeDir, {recursive: true});
   writeFileSync(
@@ -338,7 +338,7 @@ test('searchAgentSessions returns nothing for a query no session body contains',
 });
 
 test('readSessionTranscript collapses a tool call to one line and keeps user/assistant text', async () => {
-  const dir = tmp('rokura-claude-');
+  const dir = tmp('loop-claude-');
   const file = join(dir, '66666666-6666-6666-6666-666666666666.jsonl');
   writeFileSync(
     file,
@@ -372,7 +372,7 @@ test('readSessionTranscript collapses a tool call to one line and keeps user/ass
 });
 
 test("text Claude Code adds itself (isMeta, e.g. a skill's body) is not the user's: not the title, transcript or a search hit", async () => {
-  const home = tmp('rokura-home-');
+  const home = tmp('loop-home-');
   const claudeDir = join(home, '.claude', 'projects', 'bucket');
   mkdirSync(claudeDir, {recursive: true});
   const file = join(claudeDir, '88888888-8888-8888-8888-888888888888.jsonl');
@@ -411,7 +411,7 @@ test("text Claude Code adds itself (isMeta, e.g. a skill's body) is not the user
 });
 
 test('readSessionTranscript reports truncated when the file has more lines than the read cap', async () => {
-  const dir = tmp('rokura-claude-');
+  const dir = tmp('loop-claude-');
   const file = join(dir, '77777777-7777-7777-7777-777777777777.jsonl');
   const lines = Array.from({length: 5001}, () =>
     JSON.stringify({type: 'user', message: {role: 'user', content: ''}}),
@@ -424,7 +424,7 @@ test('readSessionTranscript reports truncated when the file has more lines than 
 });
 
 test('readSessionTranscript reports truncated when a session has more entries than the entry cap', async () => {
-  const dir = tmp('rokura-claude-');
+  const dir = tmp('loop-claude-');
   const file = join(dir, '88888888-8888-8888-8888-888888888888.jsonl');
   const lines = Array.from({length: 501}, (_, i) =>
     JSON.stringify({

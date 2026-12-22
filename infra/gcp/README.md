@@ -1,4 +1,4 @@
-# n8n Loop Cloud Host on GCP (`loop-515720`)
+# n8n Werk Cloud Host on GCP (`loop-515720`)
 
 Terraform configuration for deploying `apps/server` on **Cloud Run** + **Cloud SQL (Postgres 17)** + **GCS** + **Secret Manager** + **Artifact Registry** in `europe-west1`, owned directly inside this repository.
 
@@ -16,8 +16,8 @@ Terraform configuration for deploying `apps/server` on **Cloud Run** + **Cloud S
    gcloud storage buckets update gs://loop-515720-tfstate --versioning
    ```
 4. Create a **Google OAuth 2.0 Web Application** client in **APIs & Services → Credentials** in `loop-515720`:
-   - Consent screen app name: `n8n Loop` (Internal to `n8n.io`)
-   - Authorized redirect URI: `https://n8n-loop-804240560056.europe-west1.run.app/auth/google/callback`
+   - Consent screen app name: `n8n Werk` (Internal to `n8n.io`)
+   - Authorized redirect URIs: `https://n8n-loop-804240560056.europe-west1.run.app/auth/google/callback` (and `https://n8n-werk.app/auth/google/callback` once custom domain DNS is mapped)
 
 ## First-time bootstrap (two-phase apply)
 

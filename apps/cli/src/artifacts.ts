@@ -2,10 +2,10 @@ import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-import {SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
-import {SHOW_CODE_GUIDE} from '@n8n-loop/protocol/host-api/code-guide';
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
+import {SHOW_PAGE} from '@n8n-werk/protocol/host-api/canvas';
+import {SHOW_CODE_GUIDE} from '@n8n-werk/protocol/host-api/code-guide';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
+import {SHOW_VIEW} from '@n8n-werk/protocol/host-api/view-tool';
 
 /** The display tools whose result the terminal draws from the call's input, as the app draws them in the chat. */
 export const ARTIFACT_TOOLS: ReadonlySet<string> = new Set([
@@ -71,12 +71,12 @@ const LEAVES: Record<string, (p: Props) => string[]> = {
   Events: p =>
     list(p.items).map(
       e =>
-        `${plain(e.time)}  ${plain(e.title)}${e.detail ? ` — ${plain(e.detail)}` : ''}`,
+        `${plain(e.time)}  ${plain(e.title)}${e.detail ? ` - ${plain(e.detail)}` : ''}`,
     ),
   Schedule: p =>
     list(p.items).map(
       e =>
-        `${plain(e.start)}${e.end ? `–${plain(e.end)}` : ''}  ${plain(e.title)}${e.detail ? ` — ${plain(e.detail)}` : ''}`,
+        `${plain(e.start)}${e.end ? `–${plain(e.end)}` : ''}  ${plain(e.title)}${e.detail ? ` - ${plain(e.detail)}` : ''}`,
     ),
   Steps: p => {
     const at = Number(p.at ?? 0);
@@ -119,7 +119,7 @@ const LEAVES: Record<string, (p: Props) => string[]> = {
 
     return list(p.options).map(
       o =>
-        `${picked.has(str(o.value)) || picked.has(str(o.label)) ? '●' : '○'} ${plain(o.label)}${o.detail ? ` — ${plain(o.detail)}` : ''}`,
+        `${picked.has(str(o.value)) || picked.has(str(o.label)) ? '●' : '○'} ${plain(o.label)}${o.detail ? ` - ${plain(o.detail)}` : ''}`,
     );
   },
   Form: p =>
@@ -165,7 +165,7 @@ function elementLines(
       const right = join2(p.value, p.valueSub && `(${plain(p.valueSub)})`);
 
       return [
-        `${pad}• ${join2(p.title, p.qualifier, tag && `[${plain(tag.label)}]`)}${right ? ` — ${right}` : ''}`,
+        `${pad}• ${join2(p.title, p.qualifier, tag && `[${plain(tag.label)}]`)}${right ? ` - ${right}` : ''}`,
         ...(p.sub ? [`${pad}  ${plain(p.sub)}`] : []),
         ...children(depth + 1),
       ];
@@ -197,7 +197,7 @@ export function viewText(input: unknown): string {
   const header = [
     plain(view.title),
     view.meta && `· ${plain(view.meta)}`,
-    (status?.label || view.right) && `— ${plain(status?.label ?? view.right)}`,
+    (status?.label || view.right) && `- ${plain(status?.label ?? view.right)}`,
   ]
     .filter(Boolean)
     .join(' ');

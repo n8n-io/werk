@@ -7,6 +7,7 @@ import {chat} from './commands/chat.ts';
 import {bots, mcp, settings, threads} from './commands/info.ts';
 import {login, logout} from './commands/login.ts';
 import {runPrint} from './commands/print.ts';
+import {acceptTermsOnFirstRun} from './first-run.ts';
 import type {ConnectOptions, HostConnection} from './host/connect.ts';
 import {resolveDataDir} from './host/data-dir.ts';
 import {terminalNotifier} from './host/notify.ts';
@@ -45,16 +46,14 @@ const connectHost = async (options: ConnectOptions) =>
 
 /**
  * Points once per data folder to the JSONL sessions `loop` kept before it ran on the host
- * (`~/.n8n-loop/cli/sessions`): they aren't threads, so `loop threads` and the app don't list them.
+ * (`~/.n8n-loop/cli/sessions`): they aren't threads, so `werk threads` and the app don't list them.
  */
 function noticeOldSessions(dataDir: string, err: (text: string) => void): void {
   const old = join(homedir(), '.n8n-loop', 'cli', 'sessions');
   const told = join(dataDir, 'cli-old-sessions-noticed');
   if (!existsSync(old) || existsSync(told)) return;
 
-  err(
-    `loop: sessions from before loop used the app's threads are in ${old}; they weren't imported.\n`,
-  );
+  err(`werk: older CLI sessions are in ${old}; they weren't imported.\n`);
 
   try {
     mkdirSync(dataDir, {recursive: true});
@@ -64,12 +63,12 @@ function noticeOldSessions(dataDir: string, err: (text: string) => void): void {
   }
 }
 
-declare const __LOOP_VERSION__: string | undefined;
+declare const __WERK_VERSION__: string | undefined;
 
-/** The release this `loop` ships with, the desktop app's version, which scripts/build.mjs injects; `dev` from source. */
-const VERSION = typeof __LOOP_VERSION__ === 'string' ? __LOOP_VERSION__ : 'dev';
+/** The release this `werk` ships with, the desktop app's version, which scripts/build.mjs injects; `dev` from source. */
+const VERSION = typeof __WERK_VERSION__ === 'string' ? __WERK_VERSION__ : 'dev';
 
-/** Runs `loop` with `argv` (without node and the script); resolves to the exit code. */
+/** Runs `werk` with `argv` (without node and the script); resolves to the exit code. */
 export async function main(
   argv: readonly string[],
   io: MainIo,
@@ -108,8 +107,24 @@ export async function main(
   const dataDir = () =>
     resolveDataDir({flag: options.dataDir, env: io.env, cwd: io.cwd});
 
-  if (options.command === 'login')
+  const loginTarget =
+    options.command === 'login' ? options.args[0]?.toLowerCase() : undefined;
+
+  if (options.command === 'login' && !loginTarget)
     return login(dataDir(), options.server, {write: out, env: io.env});
+
+  if (
+    options.command === 'login' &&
+    loginTarget !== 'claude' &&
+    loginTarget !== 'anthropic' &&
+    loginTarget !== 'chatgpt' &&
+    loginTarget !== 'openai'
+  ) {
+    throw new Error(
+      `Unknown login target "${options.args[0]}". Usage: werk login [claude|chatgpt] [--server <url>]`,
+    );
+  }
+
   if (options.command === 'logout') return logout(dataDir(), {write: out});
 
   // Piped in with no prompt: the prompt is what was piped, as `-p` reads it.
@@ -137,6 +152,15 @@ export async function main(
       options.output,
       'Run options require -p or a piped prompt.',
     );
+
+  if (
+    !options.ephemeral &&
+    io.stdin.isTTY === true &&
+    (options.command === 'chat' || options.command === 'resume')
+  ) {
+    const accepted = await acceptTermsOnFirstRun(dataDir(), io);
+    if (!accepted) return 130;
+  }
 
   if (!options.ephemeral) noticeOldSessions(dataDir(), err);
   const notify = notifierFor(options, io);
@@ -199,7 +223,7 @@ export async function main(
 
       case 'resume': {
         const threadId = options.args[0];
-        if (!threadId) throw new Error('Usage: loop resume <thread id>');
+        if (!threadId) throw new Error('Usage: werk resume <thread id>');
 
         return await chat(client, options, {...chatIo, threadId});
       }
@@ -210,6 +234,48 @@ export async function main(
         return await bots(client, options, out);
       case 'mcp':
         return await mcp(client, options, out, io.env);
+
+      case 'login': {
+        const provider =
+          loginTarget === 'claude' || loginTarget === 'anthropic'
+            ? 'anthropic'
+            : 'openai';
+
+        const authKind =
+          provider === 'anthropic'
+            ? 'claude-subscription'
+            : 'chatgpt-subscription';
+
+        const before = await client.invoke('getSettings');
+        const existing = before.credentials.find(
+          c => c.providerId === provider && c.authKind === authKind,
+        );
+
+        out(
+          `Signing in to ${provider === 'anthropic' ? 'Claude' : 'ChatGPT'} subscription…\n`,
+        );
+
+        const updated = await client.invoke(
+          'signInSubscription',
+          provider,
+          existing?.id,
+        );
+
+        const saved = updated.credentials.find(
+          c => c.providerId === provider && c.authKind === authKind,
+        );
+
+        const who = saved?.accountEmail
+          ? ` as ${saved.accountEmail}${saved.accountPlan ? ` (${saved.accountPlan})` : ''}`
+          : '';
+
+        out(
+          `Connected ${provider === 'anthropic' ? 'Claude' : 'ChatGPT'} subscription${who}.\n`,
+        );
+
+        return 0;
+      }
+
       case 'settings':
         return await settings(client, options, out);
       default:

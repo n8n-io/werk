@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {type ReactNode, useMemo} from 'react';
 
 import {ChevronDownIcon, SpinnerIcon} from '@/components/icons';

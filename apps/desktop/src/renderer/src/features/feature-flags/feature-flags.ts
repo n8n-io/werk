@@ -2,7 +2,7 @@ import {
   FEATURE_FLAGS,
   FeatureFlagId,
   type FeatureFlags,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {useCallback, useSyncExternalStore} from 'react';
 
 import {host} from '@/lib/host';
@@ -10,7 +10,7 @@ import {host} from '@/lib/host';
 export {FEATURE_FLAGS, type FeatureFlagId};
 
 /**
- * Which features still being built are on, as the host resolves them (in `@n8n-loop/protocol`'s registry). The host
+ * Which features still being built are on, as the host resolves them (in `@n8n-werk/protocol`'s registry). The host
  * keeps them, so it refuses what's off rather than the window only hiding it; the dev build starts with all of them
  * on. Every window shares one copy, read once and kept current as settings change.
  */

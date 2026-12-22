@@ -2,13 +2,40 @@ import './file-editor.css';
 import {useEffect, useRef, useLayoutEffect} from 'react';
 
 import {offerSelection} from '@/features/comments/offer';
+import {
+  getActiveEditorSelection,
+  setActiveEditorSelection,
+} from '@/features/voice/active-selection';
 import {describeQuote} from '@/lib/comments-message';
+import {IS_MAC} from '@/lib/platform';
 
+import {type ShortcutId, shortcutChords} from '../../../../shared/shortcuts';
 import {codeEditorOptions} from './code-theme';
 import {EDITOR_OPTIONS} from './editor-options';
 import {languageFor, monaco} from './monaco';
 
 /** The read-only viewers' setup with editing on, and what an editor filling a tab needs: a cursor line, scrolling. */
+/**
+ * A shortcut from the table as a Monaco keybinding: the platform's Cmd (Ctrl elsewhere) is Monaco's CtrlCmd. Monaco
+ * matches the key by its position, so the chord must name its key by `codes`.
+ */
+function monacoKeys(id: ShortcutId): number {
+  const chord = shortcutChords(id, {mac: IS_MAC})[0];
+  const code = chord?.codes?.[0] as keyof typeof monaco.KeyCode | undefined;
+  if (!chord || !code) throw new Error(`No Monaco keys for shortcut ${id}`);
+  const mods: Record<string, number> = {
+    [IS_MAC ? 'meta' : 'ctrl']: monaco.KeyMod.CtrlCmd,
+    [IS_MAC ? 'ctrl' : 'meta']: monaco.KeyMod.WinCtrl,
+    shift: monaco.KeyMod.Shift,
+    alt: monaco.KeyMod.Alt,
+  };
+
+  return chord.mods.reduce(
+    (keys, mod) => keys | (mods[mod] ?? 0),
+    monaco.KeyCode[code],
+  );
+}
+
 const EDITING: monaco.editor.IEditorOptions = {
   ...EDITOR_OPTIONS,
   readOnly: false,
@@ -75,9 +102,7 @@ export function FileEditor({
 
     editor.current = e;
     if (focusFirst.current) e.focus();
-    e.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
-      on.current.onSave(),
-    );
+    e.addCommand(monacoKeys('save-file'), () => on.current.onSave());
 
     const sub = model.onDidChangeContent(() =>
       on.current.onChange(model.getValue()),
@@ -89,11 +114,32 @@ export function FileEditor({
     let picking = false;
     const picked = e.onDidChangeCursorSelection(ev => {
       picking = ev.source === 'mouse' && !ev.selection.isEmpty();
+      const sel = ev.selection;
+
+      if (sel.isEmpty()) {
+        if (getActiveEditorSelection()?.path === path) {
+          setActiveEditorSelection(null);
+        }
+      } else {
+        const startLine = sel.startLineNumber;
+        const endLine =
+          sel.endLineNumber > startLine && sel.endColumn === 1
+            ? sel.endLineNumber - 1
+            : sel.endLineNumber;
+
+        setActiveEditorSelection({
+          path,
+          startLine,
+          endLine,
+          text: model.getValueInRange(sel),
+        });
+      }
     });
 
-    const onUp = () => {
+    const onUp = (ev: MouseEvent) => {
       if (!picking) return;
       picking = false;
+      if (ev.button !== 0 || ev.ctrlKey) return;
       setTimeout(() => {
         const sel = e.getSelection();
         if (!sel || sel.isEmpty()) return;
@@ -107,6 +153,7 @@ export function FileEditor({
         const ext = path.includes('.') ? path.split('.').pop() : undefined;
         offerSelection({
           rect: () => selectionRect(e, node),
+          anchorEl: node,
           text: model.getValueInRange(sel),
           source: {
             kind: 'file',
@@ -136,6 +183,11 @@ export function FileEditor({
       document.removeEventListener('mouseup', onUp);
       picked.dispose();
       sub.dispose();
+
+      if (getActiveEditorSelection()?.path === path) {
+        setActiveEditorSelection(null);
+      }
+
       e.dispose();
       model.dispose();
       editor.current = null;
@@ -178,19 +230,25 @@ function selectionRect(
   e: monaco.editor.IStandaloneCodeEditor,
   node: HTMLElement,
 ): DOMRect {
+  if (!node.isConnected) return new DOMRect();
   const box = node.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return new DOMRect();
   const sel = e.getSelection();
   const a = sel && e.getScrolledVisiblePosition(sel.getStartPosition());
   const b = sel && e.getScrolledVisiblePosition(sel.getEndPosition());
-  if (!a || !b) return box;
-  const top = Math.max(box.top, box.top + a.top);
+  if (!a || !b) return new DOMRect();
+  const rawTop = box.top + Math.min(a.top, b.top);
+  const rawBottom = box.top + Math.max(a.top + a.height, b.top + b.height);
+  if (rawBottom <= box.top || rawTop >= box.bottom) return new DOMRect();
+  const top = Math.max(box.top, rawTop);
+  const bottom = Math.min(box.bottom, rawBottom);
   const left = box.left + Math.min(a.left, b.left);
 
   return new DOMRect(
     left,
     top,
     Math.max(1, Math.abs(b.left - a.left)),
-    Math.max(a.height, box.top + b.top + b.height - top),
+    Math.max(1, bottom - top),
   );
 }
 
@@ -240,9 +298,7 @@ export function CompareEditor({
     diff.setModel({original, modified});
     diff
       .getModifiedEditor()
-      .addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
-        on.current.onSave(),
-      );
+      .addCommand(monacoKeys('save-file'), () => on.current.onSave());
 
     const sub = modified.onDidChangeContent(() =>
       on.current.onChange(modified.getValue()),

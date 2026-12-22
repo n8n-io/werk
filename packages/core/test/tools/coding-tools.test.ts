@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {editFile} from '../../src/control/capabilities/tools/edit-file.ts';
 import {listFiles} from '../../src/control/capabilities/tools/list-files.ts';
@@ -25,7 +25,7 @@ function ctx(sandbox: LocalSandbox, callId = 'test-call') {
 }
 
 test('search supports literal (-F), files_only (-l), context (-C), max_results, and --max-columns-preview', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-search-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-search-'));
   writeFileSync(
     path.join(dir, 'a.ts'),
     [
@@ -116,7 +116,7 @@ test('search clamps integer context, excludes context lines from match count, an
   for (const context of [-1, 1.5, 25.5])
     assert.ok(!search.spec.parse({...input, context}).ok);
 
-  const root = mkdtempSync(path.join(tmpdir(), 'rokura-search-'));
+  const root = mkdtempSync(path.join(tmpdir(), 'loop-search-'));
   t.after(() => rmSync(root, {recursive: true, force: true}));
   writeFileSync(
     path.join(root, 'sample'),
@@ -132,7 +132,7 @@ test('search clamps integer context, excludes context lines from match count, an
 });
 
 test('edit_file and multi_edit report 1-based line numbers on multi-match and nearest-line hints on mismatch', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-edit-diag-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-edit-diag-'));
   const filePath = path.join(dir, 'sample.ts');
   writeFileSync(
     filePath,
@@ -211,7 +211,7 @@ test('edit_file and multi_edit report 1-based line numbers on multi-match and ne
 });
 
 test('list_files supports offset/limit pagination, continuation hints, and sorted walk fallback', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-list-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-list-'));
   mkdirSync(path.join(dir, 'sub'));
 
   for (let i = 1; i <= 12; i++) {

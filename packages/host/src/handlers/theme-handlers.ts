@@ -10,8 +10,8 @@ import {
 } from 'node:fs';
 import {extname, join, relative, resolve} from 'node:path';
 
-import {loopHome} from '@n8n-loop/mcp';
-import type {UserTheme} from '@n8n-loop/protocol/host-api/ipc';
+import {loopHome} from '@n8n-werk/mcp';
+import type {UserTheme} from '@n8n-werk/protocol/host-api/ipc';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

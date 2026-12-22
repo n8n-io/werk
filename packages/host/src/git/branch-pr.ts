@@ -1,11 +1,11 @@
 import {execFile, spawn} from 'node:child_process';
 
-import type {PostPrReviewInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {PostPrReviewInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchPr,
   PostPrReviewResult,
   PullRequestChoice,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** `gh` asks GitHub, so a slow network mustn't hold the panel. */
 const GH_TIMEOUT_MS = 10_000;
@@ -75,7 +75,7 @@ export function cachedBranchPrFromGitHub(
 }
 
 const BASE_GH_FIELDS =
-  'number,title,body,url,state,isDraft,author,baseRefName,headRefOid,mergedAt,closedAt';
+  'number,title,body,url,state,isDraft,author,baseRefName,headRefOid,createdAt,mergedAt,closedAt';
 
 const FULL_GH_FIELDS = `${BASE_GH_FIELDS},reviewDecision,statusCheckRollup`;
 
@@ -169,7 +169,7 @@ async function fetchGitHubPr(
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${token}`,
-        'User-Agent': 'n8n-loop',
+        'User-Agent': 'n8n-werk',
       },
       signal: AbortSignal.timeout(GH_TIMEOUT_MS),
     });
@@ -182,6 +182,7 @@ async function fetchGitHubPr(
       html_url?: unknown;
       state?: unknown;
       draft?: unknown;
+      created_at?: unknown;
       merged_at?: unknown;
       closed_at?: unknown;
       head?: {sha?: unknown};
@@ -226,6 +227,7 @@ async function fetchGitHubPr(
         state,
         ...(headSha && {headSha}),
         ...(closedAt != null && {closedAt}),
+        ...prCreatedAt(first.created_at),
         ...prBody(first.body),
       },
       failed: false,
@@ -248,7 +250,7 @@ async function cloudSignals(
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
-        'User-Agent': 'n8n-loop',
+        'User-Agent': 'n8n-werk',
       },
       signal: AbortSignal.timeout(GH_TIMEOUT_MS),
       body: JSON.stringify({
@@ -430,6 +432,7 @@ export function parsePr(json: string): BranchPr | null {
       author?: {login?: unknown};
       baseRefName?: unknown;
       headRefOid?: unknown;
+      createdAt?: unknown;
       mergedAt?: unknown;
       closedAt?: unknown;
     };
@@ -481,11 +484,18 @@ export function parsePr(json: string): BranchPr | null {
       ...(baseRefName && {baseRefName}),
       ...(headSha && {headSha}),
       ...(closedAt != null && {closedAt}),
+      ...prCreatedAt(raw.createdAt),
       ...prBody(raw.body),
     };
   } catch {
     return null;
   }
+}
+
+function prCreatedAt(value: unknown): {createdAt?: number} {
+  const createdAt = parseTimestamp(value);
+
+  return createdAt === undefined ? {} : {createdAt};
 }
 
 /** The PR's description as a field to spread in; nothing when it has none, as GitHub gives empty or null then. */

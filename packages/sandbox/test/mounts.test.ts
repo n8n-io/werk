@@ -17,7 +17,7 @@ function tempDir(prefix: string): string {
 }
 
 test('a single mount resolves paths inside it and rejects escapes', () => {
-  const root = tempDir('rokura-sb-');
+  const root = tempDir('loop-sb-');
   const sandbox = new LocalSandbox({root, isolation: 'none'});
 
   assert.equal(sandbox.mounts.length, 1);
@@ -28,8 +28,8 @@ test('a single mount resolves paths inside it and rejects escapes', () => {
 });
 
 test('several mounts are addressed by folder name', () => {
-  const api = tempDir('rokura-api-');
-  const web = tempDir('rokura-web-');
+  const api = tempDir('loop-api-');
+  const web = tempDir('loop-web-');
   const sandbox = new LocalSandbox({
     mounts: [
       {name: 'api', path: api},
@@ -62,8 +62,8 @@ test('several mounts are addressed by folder name', () => {
 });
 
 test('a symlink cannot point a path outside its mount', () => {
-  const root = tempDir('rokura-link-');
-  const outside = tempDir('rokura-outside-');
+  const root = tempDir('loop-link-');
+  const outside = tempDir('loop-outside-');
   writeFileSync(path.join(outside, 'secret.txt'), 'nope');
   symlinkSync(outside, path.join(root, 'escape'));
   const sandbox = new LocalSandbox({root, isolation: 'none'});
@@ -75,8 +75,8 @@ test('a symlink cannot point a path outside its mount', () => {
 });
 
 test('a folder outside the mounts is reachable once allowed', async () => {
-  const root = tempDir('rokura-in-');
-  const outside = tempDir('rokura-out-');
+  const root = tempDir('loop-in-');
+  const outside = tempDir('loop-out-');
   writeFileSync(path.join(outside, 'notes.txt'), 'hi');
   const sandbox = new LocalSandbox({root, isolation: 'none'});
   const file = path.join(outside, 'notes.txt');
@@ -92,11 +92,11 @@ test('a folder outside the mounts is reachable once allowed', async () => {
 });
 
 test('the folder to allow is the git repository a path is in', () => {
-  const repo = tempDir('rokura-repo-');
+  const repo = tempDir('loop-repo-');
   mkdirSync(path.join(repo, '.git'));
   mkdirSync(path.join(repo, 'src'));
   const sandbox = new LocalSandbox({
-    root: tempDir('rokura-in-'),
+    root: tempDir('loop-in-'),
     isolation: 'none',
   });
 
@@ -104,7 +104,7 @@ test('the folder to allow is the git repository a path is in', () => {
 });
 
 test('folder names must be unique and path-free', () => {
-  const root = tempDir('rokura-name-');
+  const root = tempDir('loop-name-');
   assert.throws(
     () =>
       new LocalSandbox({
@@ -133,8 +133,8 @@ test('folder names must be unique and path-free', () => {
 });
 
 test('retarget moves paths and commands to the new folder', async () => {
-  const main = tempDir('rokura-main-');
-  const worktree = tempDir('rokura-wt-');
+  const main = tempDir('loop-main-');
+  const worktree = tempDir('loop-wt-');
   const sandbox = new LocalSandbox({
     mounts: [{name: 'repo', path: main}],
     isolation: 'none',
@@ -162,7 +162,7 @@ test('retarget moves paths and commands to the new folder', async () => {
 });
 
 test('a bad retarget changes nothing', () => {
-  const main = tempDir('rokura-main-');
+  const main = tempDir('loop-main-');
   const sandbox = new LocalSandbox({
     mounts: [{name: 'repo', path: main}],
     isolation: 'none',

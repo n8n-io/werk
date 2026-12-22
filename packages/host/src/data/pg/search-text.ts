@@ -1,8 +1,8 @@
 import type {ModelMessage} from 'ai';
 
 const MAX_MESSAGE_SEARCH_CHARS = 32_000;
-const MAX_TOOL_CALL_CHARS = 400;
-const MAX_TOOL_RESULT_CHARS = 600;
+const MAX_TOOL_CALL_CHARS = 1_200;
+const MAX_TOOL_RESULT_CHARS = 2_000;
 
 /**
  * Extracts plain searchable text from a single `ModelMessage` (user prompt, assistant text, and compact summaries of
@@ -117,6 +117,31 @@ export function buildOrTsQuery(query: string): string | null {
   if (unique.length === 0) return null;
 
   return unique.join(' | ');
+}
+
+/**
+ * Computes per-message timestamps (epoch ms) for a thread's history by carrying forward
+ * `providerOptions.rokura.at` marks from user messages to subsequent messages in the same turn.
+ * Returns `null` for messages that have no timestamp mark yet (so SQL views fall back to thread `updatedAt`).
+ */
+export function computeMessageOccurredAt(
+  history: readonly ModelMessage[],
+): (number | null)[] {
+  let current: number | null = null;
+
+  return history.map(m => {
+    const rokura = (
+      m.providerOptions as Record<string, Record<string, unknown>> | undefined
+    )?.rokura;
+
+    const at = rokura?.at;
+
+    if (typeof at === 'number' && Number.isFinite(at) && at > 0) {
+      current = Math.trunc(at);
+    }
+
+    return current;
+  });
 }
 
 /** Computes the 1-based user turn number for each message in a thread's history. */

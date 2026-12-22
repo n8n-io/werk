@@ -14,7 +14,7 @@ import {PassThrough, Writable} from 'node:stream';
 import {after, before, test} from 'node:test';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-import type {HostClient} from '@n8n-loop/host';
+import type {HostClient} from '@n8n-werk/host';
 
 import {parseCliArgs} from '../src/args.ts';
 import {chat} from '../src/commands/chat.ts';
@@ -27,10 +27,10 @@ const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-cli-home-')));
 process.env.HOME = home;
 process.env.N8N_LOOP_HOME = join(home, '.n8n-loop');
 
-/** The scripted OpenAI-compatible model the app's verify-loop skill uses. */
+/** The scripted OpenAI-compatible model the app's verify-werk skill uses. */
 const FAKE_SERVER = fileURLToPath(
   new URL(
-    '../../../.agents/skills/verify-loop/fake-model/server.mjs',
+    '../../../.agents/skills/verify-werk/fake-model/server.mjs',
     import.meta.url,
   ),
 );
@@ -139,10 +139,13 @@ async function loop(
 
 before(async () => {
   const {createFakeModel} = (await import(FAKE_SERVER)) as {
-    createFakeModel: () => Server;
+    createFakeModel: (opts?: {models?: string[]}) => Server;
   };
 
-  fake = createFakeModel();
+  fake = createFakeModel({
+    models: ['vertex/claude-opus-5-5', 'vertex/unlisted-route'],
+  });
+
   await new Promise<void>(resolve => fake.listen(0, '127.0.0.1', resolve));
   const address = fake.address();
   assert.ok(address && typeof address !== 'string');
@@ -528,6 +531,32 @@ async function ephemeral(prompt: string, usage: string, ...args: string[]) {
   return {result: JSON.parse(stdout.text), rows};
 }
 
+test('werk reuses a saved loop --base-url connection and its model', async () => {
+  const host = await connectHost({ephemeral: true, env, loadCatalog: false});
+
+  try {
+    const saved = await host.client.invoke('addCredential', {
+      name: `loop --base-url ${fakeUrl}`,
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: fakeUrl,
+      apiKey: 'test',
+    });
+
+    const options = {model: 'custom/fake-main', baseUrl: fakeUrl, env};
+    const id = await modelForRun(host.client, options);
+    assert.equal(await modelForRun(host.client, options), id);
+    const settings = await host.client.invoke('getSettings');
+    assert.equal(settings.credentials.length, 1);
+    assert.equal(settings.credentials[0]?.id, saved.credentials[0]?.id);
+    assert.equal(settings.credentials[0]?.name, `loop --base-url ${fakeUrl}`);
+    assert.equal(settings.models.length, 1);
+    assert.equal(settings.models[0]?.credentialId, saved.credentials[0]?.id);
+  } finally {
+    await host.close();
+  }
+});
+
 test('ephemeral Bifrost models share one connection without changing the parent or child default', async () => {
   const opus = 'bifrost/anthropic/claude-opus-5-5';
   const astra = 'bifrost/openai/gpt-6.3-astra';
@@ -897,7 +926,7 @@ test('local one-shot uses bundled Bifrost rates, keeps cached prices and looks u
   assert.equal(attempts, 1);
 });
 
-test('loop -p on a fresh --data-dir runs --model <provider>/<model> at --base-url, as Terminal-Bench calls it', async () => {
+test('werk -p on a fresh --data-dir runs --model <provider>/<model> at --base-url, as Terminal-Bench calls it', async () => {
   const fresh = realpathSync(mkdtempSync(join(tmpdir(), 'loop-cli-tb-')));
   // Sessions the old harness left: pointed to once.
   mkdirSync(join(home, '.n8n-loop', 'cli', 'sessions'), {recursive: true});
@@ -971,6 +1000,11 @@ test('loop -p on a fresh --data-dir runs --model <provider>/<model> at --base-ur
   try {
     const settings = await again.client.invoke('getSettings');
     assert.equal(settings.credentials.length, 1);
+    assert.equal(
+      settings.credentials[0]?.name,
+      `werk --base-url ${fakeUrl}/v1`,
+    );
+
     assert.deepEqual(
       settings.models.map(m => m.modelId),
       ['fake-main'],

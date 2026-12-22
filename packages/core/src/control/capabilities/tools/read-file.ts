@@ -41,7 +41,7 @@ export const readFile = toolFromDef({
   files: ({path}) => [path],
   async run({path: p, offset = 1, limit}, {sandbox, reviewProfile}) {
     // Large tool outputs are saved outside the workspace; their notes point here to page through them.
-    const saved = await isToolOutput(p);
+    const saved = await isToolOutput(p, sandbox.toolOutputFiles);
     const read = saved
       ? {text: await sandbox.readAbsolute(p)}
       : await readWorkspaceFile(sandbox, p);

@@ -1,4 +1,4 @@
-import type {CheckRun} from '@n8n-loop/protocol/host-api/checks';
+import type {CheckRun} from '@n8n-werk/protocol/host-api/checks';
 import {
   ChevronRightIcon,
   CircleCheckIcon,

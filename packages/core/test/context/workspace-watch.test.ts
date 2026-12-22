@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {workspaceWatch} from '../../src/intelligence/context/workspace-watch.ts';
 
@@ -17,7 +17,7 @@ const sh = (cwd: string, ...args: string[]) =>
 const settle = () => new Promise(r => setTimeout(r, 1100));
 
 test("the turn note lists what changed with git's untracked cache on, at a repository's top and in a subfolder", async () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-ww-')));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-ww-')));
   sh(root, 'init', '-q', '-b', 'main');
   mkdirSync(path.join(root, 'pkg/src'), {recursive: true});
   writeFileSync(path.join(root, 'a.txt'), 'a\n');
@@ -70,12 +70,10 @@ test("the turn note lists what changed with git's untracked cache on, at a repos
 });
 
 test('mid-turn change detection reports external edits and HEAD moves without a prior turn snapshot', async () => {
-  const root = realpathSync(
-    mkdtempSync(path.join(tmpdir(), 'rokura-ww-step-')),
-  );
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-ww-step-')));
 
   const plain = realpathSync(
-    mkdtempSync(path.join(tmpdir(), 'rokura-ww-nogit-')),
+    mkdtempSync(path.join(tmpdir(), 'loop-ww-nogit-')),
   );
 
   sh(root, 'init', '-q', '-b', 'main');

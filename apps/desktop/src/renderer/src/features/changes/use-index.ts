@@ -1,8 +1,8 @@
-import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
+import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   StagedChange,
   UnstagedChange,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';

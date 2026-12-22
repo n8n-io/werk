@@ -2,11 +2,11 @@ import {execFile} from 'node:child_process';
 import {realpath} from 'node:fs/promises';
 import {promisify} from 'node:util';
 
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   ListeningPort,
   StopPortInput,
-} from '@n8n-loop/protocol/host-api/ports';
+} from '@n8n-werk/protocol/host-api/ports';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

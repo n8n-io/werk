@@ -1,13 +1,13 @@
-import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
+import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 
-const STATE_WORD: Record<BranchPr['state'], string> = {
+export const PR_STATE_WORD: Record<BranchPr['state'], string> = {
   draft: 'Draft',
   open: 'Open',
   merged: 'Merged',
   closed: 'Closed',
 };
 
-const REVIEW_WORD: Record<NonNullable<BranchPr['review']>, string> = {
+export const PR_REVIEW_WORD: Record<NonNullable<BranchPr['review']>, string> = {
   approved: 'Approved',
   changes: 'Changes requested',
   awaiting: 'Awaiting review',
@@ -57,29 +57,33 @@ function ciLine(pr: BranchPr): string | undefined {
   return parts.length ? `CI: ${parts.join(', ')}` : undefined;
 }
 
+/** The review state worth showing for this PR (a draft isn't asking for review yet; finished PRs skip review). */
+export function visiblePrReview(
+  pr: BranchPr,
+): NonNullable<BranchPr['review']> | null {
+  if (!live(pr) || !pr.review) return null;
+  if (pr.state === 'draft' && pr.review === 'awaiting') return null;
+
+  return pr.review;
+}
+
 /**
- * The mark's tooltip, one fact per line: state and number, title, review and CI while it's open (with the first failed
- * checks by name), and where a click goes.
+ * The mark's accessible summary, one fact per line: state and number, title, and review/CI while it's open (with the
+ * first failed checks by name).
  */
 export function prTooltipLines(pr: BranchPr): string[] {
   const open = live(pr);
-  // A draft isn't asking for review yet.
-  const review =
-    open &&
-    pr.review &&
-    !(pr.state === 'draft' && pr.review === 'awaiting') &&
-    REVIEW_WORD[pr.review];
+  const review = visiblePrReview(pr);
 
   const failed = open ? (pr.failedChecks ?? []) : [];
   const more = (pr.checkCounts?.failed ?? 0) - failed.length;
 
   return [
-    `${STATE_WORD[pr.state]} #${pr.number}`,
+    `${PR_STATE_WORD[pr.state]} #${pr.number}`,
     pr.title,
-    review,
+    review && PR_REVIEW_WORD[review],
     open && ciLine(pr),
     ...failed.map(name => `✕ ${name}`),
     open && failed.length > 0 && more > 0 && `and ${more} more failed`,
-    'Click to open on GitHub',
   ].filter((line): line is string => !!line);
 }

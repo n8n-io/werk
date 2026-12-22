@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import type {MessageIntent} from '@n8n-loop/protocol';
+import type {MessageIntent} from '@n8n-werk/protocol';
 
 import {parseBoardStageMessage} from '../src/renderer/src/features/transcript/parse-board-stage-message';
 

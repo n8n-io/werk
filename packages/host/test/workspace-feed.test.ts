@@ -4,9 +4,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {Workspace} from '@n8n-loop/protocol/host-api/types';
-import type {WorkspaceUpdate} from '@n8n-loop/protocol/host-api/workspace-delta';
-import {WorkspaceMirror} from '@n8n-loop/protocol/host-api/workspace-delta';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
+import type {WorkspaceUpdate} from '@n8n-werk/protocol/host-api/workspace-delta';
+import {WorkspaceMirror} from '@n8n-werk/protocol/host-api/workspace-delta';
 
 import {connectInMemory, createHost} from '../src/index.ts';
 import {WorkspaceFeed} from '../src/workspace-feed.ts';
@@ -109,7 +109,7 @@ test("the feed doesn't miss a change made in place to an object the view shares"
 });
 
 test('a window over the wire keeps its copy from the pushes as a real host changes', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-feed-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-feed-')));
   const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const work = join(dataDir, 'project');
   mkdirSync(work);

@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 
 import type {AppContext} from '../src/app-context.ts';
 import {
@@ -99,9 +99,9 @@ test(
   'a server started in a checkout reached through a symlink is still the checkout’s',
   {skip: process.platform === 'win32'},
   async () => {
-    const real = mkdtempSync(join(tmpdir(), 'rokura-ports-'));
+    const real = mkdtempSync(join(tmpdir(), 'loop-ports-'));
     const link = join(
-      mkdtempSync(join(tmpdir(), 'rokura-ports-link-')),
+      mkdtempSync(join(tmpdir(), 'loop-ports-link-')),
       'checkout',
     );
 

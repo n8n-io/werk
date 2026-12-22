@@ -2,10 +2,9 @@ import type {
   McpCatalogEntry,
   McpServerStatus,
   McpView,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   EllipsisIcon,
-  ExternalLinkIcon,
   Loader2Icon,
   LogOutIcon,
   RotateCwIcon,
@@ -22,17 +21,25 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {CatalogAuth} from '@/features/mcp/catalog-auth';
+import {N8nOnlyBadge, N8nOnlyNotice} from '@/features/mcp/n8n-only';
 import {saveSecrets} from '@/features/mcp/secrets';
 import {ServerTile} from '@/features/mcp/server-row';
-import type {SignInFile} from '@/features/mcp/sign-in-clients';
+import {
+  GITHUB_INSTALL_URL,
+  isN8nOnlyClient,
+  type SignInFile,
+} from '@/features/mcp/sign-in-clients';
 import {SignInFileField} from '@/features/mcp/sign-in-file';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
+import {useN8nDiscovery} from '@/features/mcp/use-n8n-discovery';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
 /** Popular apps surfaced first when the user hasn't typed a search query. */
 const FEATURED_ORDER = [
+  'n8n',
   'linear',
   'notion',
   'slack',
@@ -43,7 +50,6 @@ const FEATURED_ORDER = [
   'google-drive',
   'google-docs',
   'google-sheets',
-  'n8n',
   'atlassian',
   'figma',
   'sentry',
@@ -327,9 +333,11 @@ export function ToolsStep({
 }) {
   const [query, setQuery] = useState('');
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+
+  const discovery = useN8nDiscovery();
+  const [expandedId, expand] = useState<string | null>(null);
 
   const importedClients = useMemo(
     () => new Set(view?.clients ?? []),
@@ -416,22 +424,36 @@ export function ToolsStep({
     [view?.servers],
   );
 
+  const missingSecretsFor = (entry: McpCatalogEntry) => {
+    // A saved value can still be invalid, e.g. an unusable n8n instance URL.
+    const missing = serverByName.get(entry.server)?.missingSecrets;
+
+    return entry.secrets.filter(
+      s => !savedSecrets.has(s.name) || missing?.includes(s.name),
+    );
+  };
+
   const connectEntry = async (
     entry: McpCatalogEntry,
-    {skipClientCheck = false}: {skipClientCheck?: boolean} = {},
+    {
+      skipClientCheck = false,
+      acknowledgedNotice = false,
+    }: {skipClientCheck?: boolean; acknowledgedNotice?: boolean} = {},
   ) => {
     setError(null);
     const missingClient =
       !skipClientCheck &&
       Boolean(entry.client && !importedClients.has(entry.client));
 
-    const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
+    const missingSecrets = missingSecretsFor(entry);
+    const needsNotice = !acknowledgedNotice && isN8nOnlyClient(entry.client);
 
     if (
       missingClient ||
-      (missingSecrets.length > 0 && expandedId !== entry.id)
+      ((needsNotice || missingSecrets.length > 0 || entry.tokenAuth) &&
+        expandedId !== entry.id)
     ) {
-      setExpandedId(entry.id);
+      expand(entry.id);
       setSecretValues({});
 
       return;
@@ -441,11 +463,13 @@ export function ToolsStep({
 
     try {
       if (missingSecrets.length > 0) {
-        await saveSecrets(missingSecrets, secretValues);
+        const values = await discovery.setupValues(entry, secretValues);
+        if (!values) return;
+        await saveSecrets(missingSecrets, values);
       }
 
       await onSaveServer(entry);
-      setExpandedId(null);
+      expand(null);
       setSecretValues({});
 
       if (entry.auth === 'oauth') {
@@ -460,15 +484,23 @@ export function ToolsStep({
 
   const signInEntry = async (
     entry: McpCatalogEntry,
-    {skipClientCheck = false}: {skipClientCheck?: boolean} = {},
+    {
+      skipClientCheck = false,
+      acknowledgedNotice = false,
+    }: {skipClientCheck?: boolean; acknowledgedNotice?: boolean} = {},
   ) => {
     setError(null);
     const missingClient =
       !skipClientCheck &&
       Boolean(entry.client && !importedClients.has(entry.client));
 
-    if (missingClient) {
-      setExpandedId(entry.id);
+    if (
+      missingClient ||
+      (!acknowledgedNotice &&
+        isN8nOnlyClient(entry.client) &&
+        expandedId !== entry.id)
+    ) {
+      expand(entry.id);
 
       return;
     }
@@ -476,7 +508,7 @@ export function ToolsStep({
     setPendingId(entry.id);
 
     try {
-      setExpandedId(null);
+      expand(null);
       await onSignInServer(entry.server);
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -497,9 +529,7 @@ export function ToolsStep({
       }
 
       // Once imported, if no extra secrets are needed, proceed directly to sign-in.
-      const missingSecrets = entry.secrets.filter(
-        s => !savedSecrets.has(s.name),
-      );
+      const missingSecrets = missingSecretsFor(entry);
 
       if (missingSecrets.length === 0) {
         void connectEntry(entry, {skipClientCheck: true});
@@ -520,10 +550,8 @@ export function ToolsStep({
       entry.client && !importedClients.has(entry.client),
     );
 
-    const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
-    const secretsReady = missingSecrets.every(s =>
-      secretValues[s.name]?.trim(),
-    );
+    const missingSecrets = missingSecretsFor(entry);
+    const needsForm = missingSecrets.length > 0 || Boolean(entry.tokenAuth);
 
     return (
       <div
@@ -534,11 +562,29 @@ export function ToolsStep({
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <ServerTile server={entry} className="size-7 shrink-0" />
             <div className="min-w-0">
-              <div className="truncate text-[13px] font-medium text-ink">
-                {entry.name}
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate text-[13px] font-medium text-ink">
+                  {entry.name}
+                </span>
+                {isN8nOnlyClient(entry.client) && (
+                  <N8nOnlyBadge client={entry.client} />
+                )}
               </div>
               <div className="truncate text-[12px] text-muted-soft">
-                {entry.description}
+                {entry.client === 'github' &&
+                status?.state === 'connected' &&
+                status.signedIn ? (
+                  <a
+                    href={GITHUB_INSTALL_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="cursor-pointer underline decoration-dotted underline-offset-2 hover:text-ink"
+                  >
+                    Choose repositories
+                  </a>
+                ) : (
+                  entry.description
+                )}
               </div>
             </div>
           </div>
@@ -550,10 +596,16 @@ export function ToolsStep({
             isExpanded={isExpanded}
             busy={busy}
             hasPending={Boolean(pendingId)}
-            canRestart={missingSecrets.length === 0 && !missingClient}
+            canRestart={
+              missingSecrets.length === 0 &&
+              !entry.tokenAuth?.secrets.some(s =>
+                status?.missingSecrets?.includes(s.name),
+              ) &&
+              !missingClient
+            }
             onConnect={() => void connectEntry(entry)}
             onSignIn={() => void signInEntry(entry)}
-            onCancel={() => setExpandedId(null)}
+            onCancel={() => expand(null)}
             onCancelSignIn={onCancelSignIn}
             onRestartServer={onRestartServer}
             onSignOutServer={onSignOutServer}
@@ -577,61 +629,36 @@ export function ToolsStep({
           </div>
         )}
 
-        {isExpanded && !missingClient && missingSecrets.length > 0 && (
-          <form
-            onSubmit={e => {
-              e.preventDefault();
-              if (secretsReady) void connectEntry(entry);
-            }}
-            className="mt-2.5 space-y-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3 sm:ml-10"
-          >
-            {missingSecrets.map(secret => (
-              <div key={secret.name}>
-                <div className="flex items-center justify-between text-[11px]">
-                  <label
-                    htmlFor={`onboarding-secret-${secret.name}`}
-                    className="font-medium text-muted-ink"
-                  >
-                    {secret.label || secret.name}
-                  </label>
-                  {secret.help && (
-                    <a
-                      href={secret.help}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 text-muted-soft hover:text-ink"
-                    >
-                      Get token
-                      <ExternalLinkIcon className="size-2.5" />
-                    </a>
-                  )}
-                </div>
-                <input
-                  id={`onboarding-secret-${secret.name}`}
-                  autoFocus
-                  type="password"
-                  value={secretValues[secret.name] ?? ''}
-                  onChange={e =>
-                    setSecretValues(prev => ({
-                      ...prev,
-                      [secret.name]: e.target.value,
-                    }))
-                  }
-                  placeholder="Paste token…"
-                  className="mt-1 h-8 w-full rounded-md border border-hairline bg-surface px-2.5 font-mono text-[12px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none"
-                />
-              </div>
-            ))}
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={!secretsReady || Boolean(pendingId)}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-3 text-[12px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
-              >
-                Save & connect
-              </button>
-            </div>
-          </form>
+        {isExpanded && !missingClient && isN8nOnlyClient(entry.client) && (
+          <div className="mt-2.5 sm:ml-10">
+            <N8nOnlyNotice
+              client={entry.client}
+              actionLabel="Continue to sign in"
+              disabled={isPending || Boolean(pendingId)}
+              onAction={() => {
+                if (status?.state === 'needs-auth') {
+                  void signInEntry(entry, {acknowledgedNotice: true});
+                } else {
+                  void connectEntry(entry, {acknowledgedNotice: true});
+                }
+              }}
+            />
+          </div>
+        )}
+
+        {isExpanded && !missingClient && needsForm && (
+          <div className="mt-2.5 space-y-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3 sm:ml-10">
+            <CatalogAuth
+              entry={entry}
+              fieldsFor={missingSecretsFor}
+              values={secretValues}
+              onChange={setSecretValues}
+              disabled={isPending || Boolean(pendingId)}
+              onConnect={selected => void connectEntry(selected)}
+              autoFocus
+            />
+            {entry.id === 'n8n' && discovery.prompt}
+          </div>
         )}
       </div>
     );
@@ -647,7 +674,7 @@ export function ToolsStep({
           Connect your apps
         </h1>
         <p className="mt-1.5 text-[14px] text-muted-soft">
-          Let Loop search, read and act across your tools. Add more anytime.
+          Let n8n Werk search, read and act across your tools. Add more anytime.
         </p>
       </div>
 
@@ -747,8 +774,8 @@ export function ToolsStep({
           {busy && <Loader2Icon className="size-4 animate-spin" />}
           {isLastStep
             ? hasConnectedOrStarting
-              ? 'Open Loop'
-              : 'Continue to Loop'
+              ? 'Open n8n Werk'
+              : 'Continue to n8n Werk'
             : 'Continue'}
         </button>
         <button

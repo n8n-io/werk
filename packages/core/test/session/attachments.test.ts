@@ -5,8 +5,8 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import type {Attachment, CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {Attachment, CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
@@ -65,7 +65,7 @@ function setup(modelInputs: ModelInputs, turns = 1) {
   const session = new Session({
     model,
     sandbox: new LocalSandbox({
-      root: mkdtempSync(path.join(tmpdir(), 'rokura-test-')),
+      root: mkdtempSync(path.join(tmpdir(), 'loop-test-')),
       isolation: 'none',
     }),
     readAttachment: async id => {
@@ -243,6 +243,7 @@ test('a model prefix survives spilling a large result alongside an image', async
       }),
     }),
   );
+
   const {session, toolOutput} = toolImageSession(
     {image: true, pdf: false},
     largeSnap,
@@ -282,7 +283,7 @@ test('a session without a reader refuses attachments', async () => {
   const session = new Session({
     model,
     sandbox: new LocalSandbox({
-      root: mkdtempSync(path.join(tmpdir(), 'rokura-test-')),
+      root: mkdtempSync(path.join(tmpdir(), 'loop-test-')),
       isolation: 'none',
     }),
     onEvent: () => {},

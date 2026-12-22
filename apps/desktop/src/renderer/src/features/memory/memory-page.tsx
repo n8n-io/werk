@@ -5,13 +5,13 @@ import {
   type MemoryProposal,
   type MemoryRevision,
   type MemoryScope,
-} from '@n8n-loop/protocol';
-import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol';
+import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AppSettings,
   Project,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -70,6 +70,8 @@ import {ProjectGlyph} from '@/features/projects';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
+import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
 import {
@@ -234,6 +236,17 @@ export function MemoryPage({
   const place = view.startsWith('scope:')
     ? data.places.find(p => placeView(p.key) === view)
     : undefined;
+
+  const lastTrackedView = useRef<string | null>(null);
+  const resolvedViewKind =
+    view === 'pending' ? 'pending' : (place?.scope.kind ?? 'user');
+
+  useEffect(() => {
+    const key = `${view}:${resolvedViewKind}`;
+    if (lastTrackedView.current === key) return;
+    lastTrackedView.current = key;
+    telemetry.track('memory_page_viewed', {view: resolvedViewKind});
+  }, [view, resolvedViewKind]);
 
   const lookup = useThreadLookup(threads, data.projects, onOpenThread);
 
@@ -592,7 +605,7 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
           onChange={e => setText(e.target.value)}
           onKeyDown={e => {
             if (e.key === 'Escape') onDone();
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void add();
+            if (isShortcut('submit-field', e)) void add();
           }}
           placeholder={
             scope.kind === 'user'
@@ -786,7 +799,7 @@ function EntryRow({
                   setEditing(false);
                 }
 
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void save();
+                if (isShortcut('submit-field', e)) void save();
               }}
               rows={2}
             />
@@ -1241,8 +1254,7 @@ function PendingRow({
                 setEditing(false);
               }
 
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey))
-                setEditing(false);
+              if (isShortcut('submit-field', e)) setEditing(false);
             }}
             rows={2}
           />

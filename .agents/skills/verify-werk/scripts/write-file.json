@@ -1,0 +1,15 @@
+{
+  "turns": [
+    {
+      "expect": "write a hello file",
+      "say": "I'll create it.",
+      "tools": [
+        {
+          "name": "write_file",
+          "args": {"path": "hello.txt", "content": "hello from werkctl\n"}
+        }
+      ]
+    },
+    {"say": "Created `hello.txt`."}
+  ]
+}

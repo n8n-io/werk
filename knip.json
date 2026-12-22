@@ -17,12 +17,6 @@
         "sharp"
       ]
     },
-    "apps/server": {
-      "entry": ["scripts/*.mjs"]
-    },
-    "apps/web": {
-      "ignoreDependencies": ["@fontsource-variable/inter"]
-    },
     "packages/core": {
       "entry": [
         "scripts/*.{mjs,ts}",

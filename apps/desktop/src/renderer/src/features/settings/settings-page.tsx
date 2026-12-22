@@ -1,10 +1,12 @@
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 
 import {Page, PageBody} from '@/components/page';
 import {SettingsHeader} from '@/components/settings-group';
 import {McpPanel} from '@/features/mcp';
+import {ModsTab, type ModsState} from '@/features/mods';
 
 import {AccessibilityTab} from './accessibility-tab';
+import {AdvancedTab} from './advanced-tab';
 import {AgentTab, type Save} from './agent-tab';
 import {CloudTab} from './cloud-tab';
 import {EditorTab} from './editor-tab';
@@ -29,6 +31,8 @@ export function SettingsPage({
   onSave,
   onModels,
   onCredentials,
+  mods,
+  onAskLoopMod,
 }: {
   settings: AppSettings;
   tab: SettingsTabId;
@@ -39,6 +43,8 @@ export function SettingsPage({
   onSave: Save;
   onModels: ModelActions;
   onCredentials: CredentialActions;
+  mods: ModsState;
+  onAskLoopMod: (prompt: string) => void;
 }) {
   const current = SETTINGS_TABS.find(t => t.id === tab)!;
 
@@ -82,11 +88,15 @@ export function SettingsPage({
         )}
         {tab === 'mcp' && <McpPanel />}
         {tab === 'skills' && <SkillsTab blurb={current.blurb} />}
+        {tab === 'mods' && (
+          <ModsTab blurb={current.blurb} mods={mods} onAskLoop={onAskLoopMod} />
+        )}
         {tab === 'cloud' && (
           <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
         {tab === 'updates' && <UpdatesTab blurb={current.blurb} />}
         {tab === 'flags' && <FeatureFlagsTab blurb={current.blurb} />}
+        {tab === 'advanced' && <AdvancedTab blurb={current.blurb} />}
       </PageBody>
     </Page>
   );

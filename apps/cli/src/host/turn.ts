@@ -1,5 +1,5 @@
-import type {HostClient} from '@n8n-loop/host';
-import type {ClientMsg, CoreEvent} from '@n8n-loop/protocol';
+import type {HostClient} from '@n8n-werk/host';
+import type {ClientMsg, CoreEvent} from '@n8n-werk/protocol';
 
 export type CardEvent = Extract<CoreEvent, {type: 'approval.request'}>;
 type TurnFinished = Extract<CoreEvent, {type: 'turn.finished'}>;

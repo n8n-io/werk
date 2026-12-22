@@ -1,5 +1,5 @@
-import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
-import type {Placement} from '@n8n-loop/protocol/host-api/types';
+import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
+import type {Placement} from '@n8n-werk/protocol/host-api/types';
 import {type CSSProperties, type ReactNode, useMemo, useState} from 'react';
 
 import type {useAppState} from '@/app/use-app-state';

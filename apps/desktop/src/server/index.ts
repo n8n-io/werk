@@ -6,6 +6,10 @@
  *
  * Nothing here imports Electron: utility processes only have Node, and `packages/host` never needs more.
  */
+import {appendFileSync, mkdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {inspect} from 'node:util';
+
 import {
   bootHost,
   type BrowserControl,
@@ -21,14 +25,14 @@ import {
   type PortClient,
   serveHostSocket,
   servePort,
-} from '@n8n-loop/host/desktop';
+} from '@n8n-werk/host/desktop';
 import {
   isRpcMessage,
   RpcPeer,
   type RpcPort,
-} from '@n8n-loop/protocol/host-api/port-rpc';
-import {localSandboxes} from '@n8n-loop/sandbox';
-import type {TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/protocol/host-api/port-rpc';
+import {localSandboxes} from '@n8n-werk/sandbox';
+import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import {
   CLIENT_MESSAGE,
@@ -90,7 +94,11 @@ function browserFor(threadId: string): BrowserControl {
     type: (target, text, submit) => call('type', target, text, submit),
     go: where => call('go', where),
     waitFor: (selector, timeoutMs) => call('waitFor', selector, timeoutMs),
-    evaluate: script => call('evaluate', script),
+    evaluate: (script, frame) =>
+      frame === undefined
+        ? call('evaluate', script)
+        : call('evaluate', script, frame),
+    frames: () => call('frames'),
     screenshot: async () => {
       const png = await call<Uint8Array | null>('screenshot');
 
@@ -132,9 +140,12 @@ async function start(config: ServerStart): Promise<void> {
     runtime: 'desktop-server',
     isProduction: Boolean(config.isPackaged) && isReleaseBuild,
     appVersion: config.app?.version,
+    dataDir: config.dataDir,
   });
 
-  telemetry.setDefaultDistinctId(hostId(config.dataDir));
+  const installId = hostId(config.dataDir);
+  telemetry.setDefaultDistinctId(installId);
+  telemetry.setSuperProperties({install_id: installId});
 
   // Use uncaughtExceptionMonitor so Node preserves default fatal crash behavior.
   process.on('uncaughtExceptionMonitor', err => {
@@ -152,10 +163,7 @@ async function start(config: ServerStart): Promise<void> {
   });
 
   if (config.account?.id) {
-    telemetry.identify(config.account.id, {
-      email: config.account.email,
-      name: config.account.name,
-    });
+    telemetry.identify(config.account.id);
   }
 
   const built = await bootHost({
@@ -176,7 +184,9 @@ async function start(config: ServerStart): Promise<void> {
       ...(config.legacyDataDirs && {legacyDataDirs: config.legacyDataDirs}),
       cipher: plainCipher,
       images,
-      sandboxes: localSandboxes('auto'),
+      sandboxes: localSandboxes(
+        process.platform === 'linux' ? 'bubblewrap' : 'auto',
+      ),
       telemetry,
       desktop,
       app: config.app,
@@ -215,11 +225,35 @@ async function start(config: ServerStart): Promise<void> {
   tell('ready');
 }
 
+function writeStartupErrorLog(dataDir: string | undefined, err: unknown): void {
+  if (!dataDir) return;
+
+  try {
+    mkdirSync(dataDir, {recursive: true});
+    const detail =
+      err instanceof Error ? (err.stack ?? err.message) : inspect(err);
+
+    const cause =
+      err instanceof Error && err.cause !== undefined
+        ? `\nCaused by: ${err.cause instanceof Error ? (err.cause.stack ?? err.cause.message) : inspect(err.cause)}`
+        : '';
+
+    appendFileSync(
+      join(dataDir, 'server-error.log'),
+      `[${new Date().toISOString()}] [server] could not start: ${detail}${cause}\n\n`,
+    );
+  } catch {
+    // Best-effort diagnostics only; never block reporting startError to main.
+  }
+}
+
 function onPush(name: string, payload: unknown): void {
-  if (name === 'start')
-    start(payload as ServerStart).catch((err: unknown) => {
+  if (name === 'start') {
+    const config = payload as ServerStart;
+    start(config).catch((err: unknown) => {
       // Main restarts the server after a while; report the error first so the window can show it if retries keep failing.
       console.error('[server] could not start:', err);
+      writeStartupErrorLog(config?.dataDir, err);
       telemetry?.captureError(err, {error_source: 'startup', handled: false});
       void telemetry?.shutdown().catch(() => {});
       let message = 'The local server failed to start.';
@@ -233,7 +267,7 @@ function onPush(name: string, payload: unknown): void {
       tell('startError', message);
       setImmediate(() => process.exit(1));
     });
-  else if (name === 'resume') host?.context.follows?.resume();
+  } else if (name === 'resume') host?.context.resume();
   else if (name === 'windowFocus') {
     focused = payload as boolean;
     host?.context.windowFocus(focused);

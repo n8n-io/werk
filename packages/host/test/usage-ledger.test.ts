@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {priceCall} from '@n8n-loop/core';
-import type {UsageRecord} from '@n8n-loop/protocol';
+import {priceCall} from '@n8n-werk/core';
+import type {UsageRecord} from '@n8n-werk/protocol';
 
 import {botOwner} from '../src/composition/usage.ts';
 import {
@@ -14,7 +14,7 @@ import {
   UsageLedger,
 } from '../src/usage-ledger.ts';
 
-const dataDir = () => mkdtempSync(path.join(tmpdir(), 'rokura-ledger-'));
+const dataDir = () => mkdtempSync(path.join(tmpdir(), 'loop-ledger-'));
 const at = new Date(2026, 10, 21, 10).getTime();
 
 const call = (more: Partial<UsageRecord> = {}): UsageRecord => {
@@ -121,6 +121,36 @@ test('stopped calls and models without prices are counted apart, not as free', a
   );
 
   assert.ok(entries.every(e => e.cost === null));
+});
+
+test('plan calls are kept apart from API calls, and survive a relaunch', async () => {
+  const dir = dataDir();
+  const ledger = new UsageLedger(dir);
+  ledger.record(call());
+  ledger.record(
+    call({
+      modelId: 'claude-subscription/sonnet',
+      subscription: true,
+    }),
+  );
+
+  await ledger.flush();
+
+  const spend = (await ledger.spend('t1'))!;
+  assert.equal(spend.cost, 9);
+  assert.equal(spend.planCost, 4.5);
+
+  const relaunched = new UsageLedger(dir);
+  const entries = await relaunched.report();
+  assert.deepEqual(
+    entries.map(e => [e.modelId, e.subscription ?? false]).sort(),
+    [
+      ['anthropic/sonnet', false],
+      ['claude-subscription/sonnet', true],
+    ],
+  );
+
+  assert.equal((await relaunched.spend('t1'))!.planCost, 4.5);
 });
 
 test("work no thread owns is no project's either", async () => {

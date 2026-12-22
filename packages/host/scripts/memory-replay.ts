@@ -27,9 +27,9 @@ import {
   RECALL_PER_STEP,
   recallMemory,
   searchWords,
-} from '@n8n-loop/core';
-import type {MemoryCall} from '@n8n-loop/core';
-import type {CoreEvent, MemoryEntry} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {MemoryCall} from '@n8n-werk/core';
+import type {CoreEvent, MemoryEntry} from '@n8n-werk/protocol';
 
 import {strengthOf} from '../src/memory-watch/evidence';
 
@@ -42,9 +42,12 @@ const option = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
+const werkDir = join(homedir(), 'Library', 'Application Support', 'n8n Werk');
 const dataDir =
   option('data') ??
-  join(homedir(), 'Library', 'Application Support', 'n8n Loop');
+  (existsSync(werkDir)
+    ? werkDir
+    : join(homedir(), 'Library', 'Application Support', 'n8n Loop'));
 
 const sampleSize = Number(option('sample') ?? 25);
 const appText = flag('app-text');

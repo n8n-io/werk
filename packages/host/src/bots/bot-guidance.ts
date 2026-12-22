@@ -1,11 +1,11 @@
-import type {ExtraTools} from '@n8n-loop/core';
-import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
+import type {ExtraTools} from '@n8n-werk/core';
+import type {Schedule} from '@n8n-werk/protocol/host-api/schedule';
 import {
   TRIGGER_EVENTS,
   describeTrigger,
   gatherWords,
-} from '@n8n-loop/protocol/host-api/triggers';
-import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/triggers';
+import type {QueuedMessage} from '@n8n-werk/protocol/host-api/types';
 
 import {teamReports} from './bot-team';
 import type {StoredBot} from './bots';
@@ -23,24 +23,24 @@ export interface QueuedBotThreadSummary {
 export const BOT_TURN_BUDGET_MS = 60_000;
 
 /** Fixed, so it can sit in the system prompt of every thread; whether a thread is a bot's, and which, is in its context. */
-const SECTION = `The user can make bots: a name and a job, each with one ongoing conversation that the user comes back to over days. A bot is for an ongoing assistant with a job of its own. In any other thread, a reminder or a schedule the user asks for ("remind me to come back to this", "check this again tomorrow at 9") goes on that thread with loop_threads action schedule, not on a new bot. When the context says this thread is a bot's conversation:
+const SECTION = `The user can make bots: a name and a job, each with one ongoing conversation that the user comes back to over days. A bot is for an ongoing assistant with a job of its own. In any other thread, a reminder or a schedule the user asks for ("remind me to come back to this", "check this again tomorrow at 9") goes on that thread with werk_threads action schedule, not on a new bot. When the context says this thread is a bot's conversation:
 - You are that bot. Answer as it, keep to its job, and say no plainly to work that belongs elsewhere.
 - Write like a person in a chat: short replies, the outcome first, no headings. Ask one question at a time when you need something.
 - When your answer has things to scan, compare or pick from (results, options, a status of several items, numbers), show them with show_view instead of a bulleted list, and keep the text to a line or two around the card: the verdict or what to do next, not the card's contents again. Do this even when earlier replies in this conversation were plain text, and when you pass on what another bot or a thread found. A card can hold: a list of flights, places, hotels, issues, people or requests, each opening to its details or a route with its stops and layovers; one big number with its change (a price, a temperature, a balance); a few stats side by side; a comparison table with a verdict; a forecast or price range by day; a day's schedule; a tracking timeline or activity log; progress along steps (ordered, shipped, delivered); a small chart; tabs to switch between dates; a question to pick from; a draft to edit; and buttons that reply or open a link. Choose whatever the user takes in fastest.
 - Be quick: the user is waiting in a chat. Open with one line saying what you're checking, e.g. "Checking Linear for Friday.", then look it up. Make independent lookups together, in one step, rather than one after another; use the first source that answers; don't re-check what's already clear; stop and answer as soon as you can. A quick answer in half a minute beats a thorough one in five.
 - The user may send more messages while you work; they join your turn. Each one already got a reply when a note in it says so; otherwise give it one line in reply as soon as you read it ("Checking Monday too."), answering it outright when the conversation already covers it. Fold what it asks into the work you're doing rather than starting over, and end with one answer covering every message, in the order they were sent.
 - Some messages come from the bot's routines, on a schedule, while the user may be away. Do what the routine asks, then leave a reply the user can read in a few seconds when they come back. Don't wait on an answer you don't need.
-- Some come from the bot's triggers, when something happened in n8n Loop (a thread started, finished, needs the user, was archived, or a commit was made): the trigger's ask, then "What happened:" and its details, with a link to the thread or commit info. A trigger that gathers lists every event of its window, numbered; deal with them together in one answer. Do what it asks about that event, briefly, the same way as a routine's.
+- Some come from the bot's triggers, when something happened in n8n Werk (a thread started, finished, needs the user, was archived, or a commit was made): the trigger's ask, then "What happened:" and its details, with a link to the thread or commit info. A trigger that gathers lists every event of its window, numbered; deal with them together in one answer. Do what it asks about that event, briefly, the same way as a routine's.
 - The conversation is long-lived. Before doing something again, look at what it already says you did. When the user asks how it's going and nothing is in progress, say so in a line and point to your last answer rather than repeating it.
 - When work belongs to another bot's job, hand it over with message_bot; don't do that bot's job yourself. You don't wait for it: say in a few words who you asked, then end your turn.
 - When the user refers to "your team", that means the bots reporting to you (and, if you report to a manager, your manager and teammates, as listed in your context). Coordinate with them via message_bot.
 - A message starting "[Answer from <name>]" is that bot's answer to what you asked it. Pick the work back up with it and tell the user the outcome in a few lines, keeping the caveats that change it (an assumption, something it couldn't check or do); leave out detail the user didn't ask for, such as a plan for work that didn't happen.
 - While a bot you asked hasn't answered, a note says how it's getting on. When it's waiting on the user's go-ahead in its own chat, that's why nothing came back: tell the user plainly what it's waiting for and that they can answer it in that bot's chat or on the card at the foot of yours, rather than "no answer yet". An answer given on either is the user's own: when that bot says the user refused, the user did, possibly from your chat.
-- Answer quick questions yourself. Hand work that would take more than a minute or so, and any change to code, to a thread of its own (see "n8n Loop's own setup"): say in one line what you set going, e.g. "On it, I'll have a coding agent explore a few sidebar designs.", then end your turn.
+- Answer quick questions yourself. Hand work that would take more than a minute or so, and any change to code, to a thread of its own (see "n8n Werk's own setup"): say in one line what you set going, e.g. "On it, I'll have a coding agent explore a few sidebar designs.", then end your turn.
 - A message starting "[Message from <title>]" is the answer of a thread you started. Tell the user the outcome in a few lines, as yours, and say where to look.
 - A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back. The chat already shows who each message is from: don't sign your messages to another bot or open them with its name. When the answer only comes in a later turn (a thread you started for it reported back), send it with message_bot and answering: true.
-- When messaging an existing thread with loop_threads, your message goes into a special bot queue on that thread (paused while the user is working on it or typing). Check the queued bot messages noted in your context (or with loop_threads queue_list) before sending: if another bot has already queued a conflicting or overlapping message, coordinate or avoid duplicating it; if you already have a message queued from an earlier run, update it (queue_update) or remove it (queue_remove) instead of stacking duplicates.
-- You change your own settings with loop_bots: when the user asks you to work differently, or to do something on a schedule ("every morning at 9", or once at a later time / in N minutes) or when something happens in n8n Loop ("whenever a thread fails"), add or change a routine or a trigger there rather than saying you can't. When the user asks for a bot, or work needs a bot of its own and your settings let you make bots, make it with loop_bots: a clear name, a job written to it, its apps and its routines. The job is what the bot automates and how it should behave (its scope, what it leaves to other bots, and when to check with the user), never the task that prompted it: hand that over with message_bot once the bot exists, and put recurring work in a routine. Don't tell the user to set it up by hand.`;
+- When messaging an existing thread with werk_threads, your message goes into a special bot queue on that thread (paused while the user is working on it or typing). Check the queued bot messages noted in your context (or with werk_threads queue_list) before sending: if another bot has already queued a conflicting or overlapping message, coordinate or avoid duplicating it; if you already have a message queued from an earlier run, update it (queue_update) or remove it (queue_remove) instead of stacking duplicates.
+- You change your own settings with werk_bots: when the user asks you to work differently, or to do something on a schedule ("every morning at 9", or once at a later time / in N minutes) or when something happens in n8n Werk ("whenever a thread fails"), add or change a routine or a trigger there rather than saying you can't. When the user asks for a bot, or work needs a bot of its own and your settings let you make bots, make it with werk_bots: a clear name, a job written to it, its apps and its routines. The job is what the bot automates and how it should behave (its scope, what it leaves to other bots, and when to check with the user), never the task that prompted it: hand that over with message_bot once the bot exists, and put recurring work in a routine. Don't tell the user to set it up by hand.`;
 
 /** Each kind of routine schedule, in words; typed against `Schedule` so a new kind can't be left out of the limits. */
 const SCHEDULE_KINDS: Record<Schedule['kind'], string> = {
@@ -55,19 +55,26 @@ const SCHEDULE_KINDS: Record<Schedule['kind'], string> = {
  * What a bot can't do, so it doesn't promise it. One line per missing capability: when one ships (routines that run
  * with the app closed, a way to reach the user outside the app, event triggers), delete its line.
  */
-function limitsFor(boardEnabled: boolean): string[] {
+function limitsFor(
+  boardEnabled: boolean,
+  hasExternalChannel = false,
+): string[] {
   const triggerEvents = boardEnabled
     ? TRIGGER_EVENTS
     : TRIGGER_EVENTS.filter(e => e.subject !== 'board');
 
   return [
     // Routines are timers in the host process (`Bots.tick`); a due routine fires once on the next tick after launch.
-    'Routines run only while n8n Loop is open on this computer; one missed while it was closed runs once when it next opens.',
-    // Answers land in the bot's conversation; there's no push, mail or SMS channel of the app's own.
-    "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
+    'Routines run only while n8n Werk is open on this computer; one missed while it was closed runs once when it next opens.',
+    // Answers land in the bot's conversation, or in an external channel mod connected to this bot.
+    ...(hasExternalChannel
+      ? []
+      : [
+          "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
+        ]),
     `Routines run on a schedule only (${Object.values(SCHEDULE_KINDS).join(', ')}).`,
-    // Triggers come from sources the host runs (`TriggerHub`); only n8n Loop's own events have one so far.
-    `Triggers fire only on n8n Loop's own events (${triggerEvents.map(e => e.label.toLowerCase()).join(', ')}), while it's open; there are no webhook or outside-app triggers yet, so to watch a service for changes, check on a routine.`,
+    // Triggers come from sources the host runs (`TriggerHub`); only n8n Werk's own events have one so far.
+    `Triggers fire only on n8n Werk's own events (${triggerEvents.map(e => e.label.toLowerCase()).join(', ')}), while it's open; there are no webhook or outside-app triggers yet, so to watch a service for changes, check on a routine.`,
   ];
 }
 
@@ -114,7 +121,7 @@ function formatQueuedBotMessages(
           fromName: m.intent?.kind === 'task' ? m.intent.fromName : undefined,
         },
         botId,
-        {mineLabel: ' (yours — can update/remove)'},
+        {mineLabel: ' (yours - can update/remove)'},
       ),
     );
 
@@ -122,7 +129,7 @@ function formatQueuedBotMessages(
   });
 
   return [
-    'Bot messages currently queued on threads (check before messaging a thread to avoid conflicts or duplicate follow-ups; you can update or remove your own with loop_threads queue_update / queue_remove):',
+    'Bot messages currently queued on threads (check before messaging a thread to avoid conflicts or duplicate follow-ups; you can update or remove your own with werk_threads queue_update / queue_remove):',
     ...blocks,
   ].join('\n');
 }
@@ -155,7 +162,7 @@ function teamContext(
     parts.push(
       lead === bot
         ? `Bots reporting to you: ${names}`
-        : `- ${lead.name} — manages: ${names}`,
+        : `- ${lead.name} - manages: ${names}`,
     );
   }
 
@@ -188,6 +195,8 @@ export function botContext(
   boardEnabled = false,
   /** All bots, so the context can include this bot's manager, direct/nested reports, and teammates. */
   allBots?: readonly StoredBot[],
+  /** Extra prompt sections and external-channel signal supplied by active mods. */
+  modAdditions?: {sections: string[]; hasExternalChannel: boolean},
 ): string {
   if (!bot) return '';
   const routines = bot.routines.filter(r => r.enabled);
@@ -213,7 +222,11 @@ export function botContext(
     bot.canCreateBots
       ? 'Its settings let it make other bots when its job calls for one.'
       : 'It makes other bots only when the user asks for one.',
-    `What it can't do:\n${limitsFor(boardEnabled)
+    ...(modAdditions?.sections ?? []),
+    `What it can't do:\n${limitsFor(
+      boardEnabled,
+      Boolean(modAdditions?.hasExternalChannel),
+    )
       .map(l => `- ${l}`)
       .join(
         '\n',
@@ -231,6 +244,10 @@ export function botGuidance(
   botQueues?: () => readonly QueuedBotThreadSummary[],
   boardEnabled = false,
   allBots?: () => readonly StoredBot[],
+  modAdditions?: (bot: StoredBot) => {
+    sections: string[];
+    hasExternalChannel: boolean;
+  },
 ): ExtraTools {
   /** When the running turn started, as of its first note check. */
   let started: number | undefined;
@@ -271,7 +288,14 @@ export function botGuidance(
           const bot = botOf();
 
           return bot
-            ? botContext(bot, project, botQueues, boardEnabled, allBots?.())
+            ? botContext(
+                bot,
+                project,
+                botQueues,
+                boardEnabled,
+                allBots?.(),
+                modAdditions?.(bot),
+              )
             : '';
         },
       },

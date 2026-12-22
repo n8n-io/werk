@@ -16,9 +16,9 @@ import type {
   CodeMatch,
   DirEntry,
   FileArtifact,
-} from '@n8n-loop/protocol/host-api/artifacts';
-import type {ListDirOptions} from '@n8n-loop/protocol/host-api/inputs';
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/artifacts';
+import type {ListDirOptions} from '@n8n-werk/protocol/host-api/inputs';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
 import {editComments, readComments} from '../canvas/comments';
@@ -59,7 +59,7 @@ export function fileHandlers(
     AppContext,
     'store' | 'cloud' | 'env' | 'fileWatch' | 'previewStage'
   > &
-    Partial<Pick<AppContext, 'userEdits' | 'bots'>>,
+    Partial<Pick<AppContext, 'userEdits' | 'bots' | 'telemetry'>>,
 ): Pick<
   Handlers,
   | 'findFile'
@@ -72,6 +72,7 @@ export function fileHandlers(
   | 'editComments'
   | 'readFile'
   | 'saveFile'
+  | 'saveFileAsset'
   | 'listDir'
   | 'searchCode'
   | 'watchFiles'
@@ -247,6 +248,21 @@ export function fileHandlers(
       return {saved: true};
     },
 
+    async saveFileAsset(path, base64) {
+      const fs = activeWorkspaceFS();
+      if (!fs) throw new Error(`${path} isn't in this project.`);
+      const where = await fs.saveFileAsset(path, base64);
+      const savedPath =
+        fs.folderCount > 1
+          ? `${where.folder}/${where.relative}`
+          : where.relative;
+
+      const threadId = store.activeThreadId;
+      if (threadId) ctx.userEdits?.add(threadId, savedPath, true);
+
+      return {path: savedPath, relative: where.relative};
+    },
+
     async listDir(path, options?: ListDirOptions): Promise<DirEntry[]> {
       const fs = activeWorkspaceFS();
 
@@ -390,7 +406,7 @@ export function fileHandlers(
         );
 
         const html = await standalonePage(dir, page);
-        const outDir = join(tmpdir(), 'n8n-loop-previews');
+        const outDir = join(tmpdir(), 'n8n-werk-previews');
         await mkdir(outDir, {recursive: true});
         const outPath = join(
           outDir,
@@ -414,8 +430,21 @@ export function fileHandlers(
 
     async editComments(threadId, op) {
       if (!store.thread(threadId)) throw new Error('That thread is gone.');
+      const result = await editComments(store.attachmentsDir(threadId), op);
 
-      return editComments(store.attachmentsDir(threadId), op);
+      if (op.op === 'add' || op.op === 'reply') {
+        ctx.telemetry?.track('comment_created', {
+          kind: 'page',
+          action: op.op,
+        });
+      } else if (op.op === 'status') {
+        ctx.telemetry?.track('comment_created', {
+          kind: 'page',
+          action: op.status === 'resolved' ? 'resolve' : 'reopen',
+        });
+      }
+
+      return result;
     },
 
     async savePage(threadId, callId, page, title) {

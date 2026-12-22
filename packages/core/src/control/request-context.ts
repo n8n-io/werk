@@ -4,7 +4,7 @@ import {builtinTools} from './capabilities/tools/registry.ts';
 import {catalogTools} from './capabilities/tools/tool-catalog.ts';
 
 /** Where a tool sent with every request comes from. */
-type ToolGroup = 'built-in' | 'rokura' | 'catalog';
+type ToolGroup = 'built-in' | 'loop' | 'catalog';
 
 interface ToolInfo {
   name: string;
@@ -47,7 +47,7 @@ export function requestPreamble(extra: ToolProvider): RequestPreamble {
       ? 'built-in'
       : Object.hasOwn(catalog, name)
         ? 'catalog'
-        : 'rokura';
+        : 'loop';
 
   const tools = assembleTools(extra, builtinTools, true);
 

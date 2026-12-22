@@ -1,4 +1,4 @@
-"""Host-side and in-container Loop agents for Harbor 0.28.0."""
+"""Host-side and in-container n8n Werk agents for Harbor 0.28.0."""
 
 import asyncio
 import json
@@ -20,8 +20,15 @@ from harbor.models.trial.paths import TrialPaths
 CORE = Path(__file__).resolve().parents[2]
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CLI_OUT = REPO_ROOT / "apps" / "cli" / "out"
-NODE_VERSION = os.environ.get("LOOP_CLI_NODE_VERSION", "v24.15.0")
-NODE_CACHE_DIR = Path.home() / ".cache" / "n8n-loop" / "tb41"
+
+
+def _cli_setting(name: str, default: str = "") -> str:
+    return os.environ.get(f"WERK_CLI_{name}", os.environ.get(f"LOOP_CLI_{name}", default))
+
+
+NODE_VERSION = _cli_setting("NODE_VERSION", "v24.15.0")
+NODE_CACHE_DIR = Path.home() / ".cache" / "n8n-werk" / "tb41"
+LEGACY_NODE_CACHE_DIR = Path.home() / ".cache" / "n8n-loop" / "tb41"
 OUTPUT_LIMIT = 16_000
 
 
@@ -88,16 +95,19 @@ def _normalize_node_arch(uname_m: str) -> str:
 
 def _cached_linux_node(arch: str) -> Path:
     """A Linux Node distribution as a .tar.gz (with npm, to install the CLI tarball in the container)."""
-    override = os.environ.get("LOOP_CLI_NODE_TARBALL")
+    override = _cli_setting("NODE_TARBALL")
     if override:
         path = Path(override)
         if not path.is_file():
-            raise RuntimeError(f"LOOP_CLI_NODE_TARBALL not found: {path}")
+            raise RuntimeError(f"Configured Node tarball not found: {path}")
         return path
 
-    NODE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     tarball = NODE_CACHE_DIR / f"node-{NODE_VERSION}-linux-{arch}.tar.gz"
     if not tarball.is_file():
+        legacy = LEGACY_NODE_CACHE_DIR / tarball.name
+        if legacy.is_file():
+            return legacy
+        NODE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         tmp_tar = tarball.with_suffix(".tmp")
         urllib.request.urlretrieve(
             f"https://nodejs.org/dist/{NODE_VERSION}/{tarball.name}", tmp_tar
@@ -108,10 +118,11 @@ def _cached_linux_node(arch: str) -> Path:
 
 def _cli_tarball() -> Path:
     """The CLI as `pnpm cli:package` packs it: the bundle, with ripgrep, PGlite, sharp and Playwright as dependencies."""
-    found = sorted(CLI_OUT.glob("loop-cli-*.tgz"), key=lambda p: p.stat().st_mtime)
-    if not found:
-        raise RuntimeError(f"Missing CLI tarball in {CLI_OUT}. Run: pnpm cli:package")
-    return found[-1]
+    for pattern in ("werk-cli-*.tgz", "loop-cli-*.tgz"):
+        latest = max(CLI_OUT.glob(pattern), key=lambda p: p.stat().st_mtime, default=None)
+        if latest:
+            return latest
+    raise RuntimeError(f"Missing CLI tarball in {CLI_OUT}. Run: pnpm cli:package")
 
 
 class LoopAgent(BaseAgent):
@@ -124,7 +135,7 @@ class LoopAgent(BaseAgent):
 
     async def _check_isolation(self, environment: BaseEnvironment) -> None:
         if type(environment) is not DockerEnvironment:
-            raise RuntimeError("Loop requires Harbor's Docker environment")
+            raise RuntimeError("n8n Werk requires Harbor's Docker environment")
         # Use Harbor's own project and Compose files, exactly as exec() does.
         ps = await environment._run_docker_compose_command(
             ["ps", "-q"], timeout_sec=10
@@ -153,18 +164,18 @@ class LoopAgent(BaseAgent):
                 await proc.stdin.drain()
                 line = await proc.stdout.readline()
                 if not line:
-                    raise RuntimeError("Loop exited without a done message")
+                    raise RuntimeError("n8n Werk exited without a done message")
                 message = json.loads(line)
                 if not isinstance(message, dict):
-                    raise ValueError("Invalid Loop message")
+                    raise ValueError("Invalid n8n Werk message")
                 if message.get("done") is True and len(message) == 1:
                     proc.stdin.close()
                     if await asyncio.wait_for(proc.wait(), timeout=5):
-                        raise RuntimeError("Loop failed during shutdown")
+                        raise RuntimeError("n8n Werk failed during shutdown")
                     return
                 command = message.get("command")
                 if not isinstance(command, str) or len(message) != 1:
-                    raise ValueError("Expected a single Loop command")
+                    raise ValueError("Expected a single n8n Werk command")
                 await self._check_isolation(environment)
                 try:
                     result = await environment.exec(command=command, timeout_sec=120)
@@ -184,7 +195,7 @@ class LoopAgent(BaseAgent):
 
 
 class LoopCliAgent(BaseAgent):
-    """In-container n8n Loop CLI agent talking to a host-side metered Vertex proxy."""
+    """In-container n8n Werk CLI agent talking to a host-side metered Vertex proxy."""
 
     @staticmethod
     def name() -> str:
@@ -218,7 +229,7 @@ class LoopCliAgent(BaseAgent):
             timeout_sec=600,
         )
         if install.return_code != 0:
-            raise RuntimeError(f"Failed to install the Loop CLI: {_output(install)}")
+            raise RuntimeError(f"Failed to install the n8n Werk CLI: {_output(install)}")
 
     async def run(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
@@ -249,20 +260,21 @@ class LoopCliAgent(BaseAgent):
             port = int(info["port"])
 
             base_url = f"http://host.docker.internal:{port}/v1"
-            model = os.environ.get("LOOP_CLI_MODEL", "anthropic/claude-opus-5-5")
-            effort = os.environ.get("LOOP_CLI_EFFORT", "max")
-            # The host's `loop -p`, on a fresh data folder: the model reached through the proxy, nothing asked.
-            loop = "PATH=/opt/loop/node/bin:$PATH /opt/loop/bin/loop"
+            model = _cli_setting("MODEL", "anthropic/claude-opus-5-5")
+            effort = _cli_setting("EFFORT", "max")
+            # Older CLI tarballs only provide the loop binary.
+            cli = 'TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 WERK_TEST=1 PATH=/opt/loop/node/bin:$PATH "$cli_bin"'
             data = "--data-dir /opt/loop/data"
             setup = (
-                f"{loop} settings set featureFlags '{{\"scriptMode\":true}}' {data} >/dev/null && "
-                if os.environ.get("LOOP_CLI_SCRIPT_MODE", "1").lower() not in ("0", "false", "no", "off")
+                f"{cli} settings set featureFlags '{{\"scriptMode\":true}}' {data} >/dev/null && "
+                if _cli_setting("SCRIPT_MODE", "1").lower() not in ("0", "false", "no", "off")
                 else ""
             )
 
-            cmd = setup + " ".join(
+            select_cli = 'cli_bin=/opt/loop/bin/werk; if [ ! -x "$cli_bin" ]; then cli_bin=/opt/loop/bin/loop; fi; '
+            cmd = select_cli + setup + " ".join(
                 [
-                    loop,
+                    cli,
                     "-p",
                     shlex.quote(instruction),
                     "--model",
@@ -291,7 +303,7 @@ class LoopCliAgent(BaseAgent):
             if result.return_code != 0:
                 detail = (result.stderr or "").strip() or (result.stdout or "")[-500:].strip()
                 raise RuntimeError(
-                    f"loop-cli exited with status {result.return_code}: {detail[:500]}"
+                    f"n8n Werk CLI exited with status {result.return_code}: {detail[:500]}"
                 )
         finally:
             with suppress(ProcessLookupError):

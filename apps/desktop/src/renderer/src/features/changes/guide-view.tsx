@@ -1,4 +1,4 @@
-import type {ReviewGuideStep} from '@n8n-loop/protocol/host-api/review';
+import type {ReviewGuideStep} from '@n8n-werk/protocol/host-api/review';
 import {CheckIcon, LoaderIcon, RefreshCwIcon, SparklesIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
@@ -25,6 +25,9 @@ export type ReviewMode = 'files' | 'guide';
 const stepAnchor = (id: string) => `guide-${id}`;
 
 /** The toolbar's left end: which view of the same changes. */
+const MODE_TAB =
+  'h-full cursor-pointer rounded-[calc(var(--radius-control)-2px)] border-0 px-2.5 py-0 text-[12px] text-muted-ink hover:bg-floor-hover hover:text-ink data-active:bg-selected data-active:text-ink data-active:shadow-(--shadow-card-edge) dark:text-muted-ink dark:hover:text-ink dark:data-active:border-transparent dark:data-active:bg-selected dark:data-active:text-ink';
+
 export function ModeTabs({
   mode,
   onMode,
@@ -34,11 +37,14 @@ export function ModeTabs({
 }) {
   return (
     <Tabs value={mode} onValueChange={v => onMode(v as ReviewMode)}>
-      {/* Bordered like the toolbar's other groups: its fill barely shows on the surface, so without an edge the
-          toolbar looks inset further on the left than on the right. Same height as the actions group. */}
-      <TabsList className="border border-hairline group-data-horizontal/tabs:h-[30px]">
-        <TabsTrigger value="files">Files</TabsTrigger>
-        <TabsTrigger value="guide">Guide</TabsTrigger>
+      {/* Same height, corner radius, and recessed track as the toolbar's other segmented controls. */}
+      <TabsList className="rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px] group-data-horizontal/tabs:h-[30px]">
+        <TabsTrigger value="files" className={MODE_TAB}>
+          Files
+        </TabsTrigger>
+        <TabsTrigger value="guide" className={MODE_TAB}>
+          Guide
+        </TabsTrigger>
       </TabsList>
     </Tabs>
   );

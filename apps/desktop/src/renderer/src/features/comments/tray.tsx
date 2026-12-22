@@ -10,8 +10,8 @@ import {Button} from '@/components/ui/button';
 import {Inline} from '@/features/changes/ask-card';
 import {cn} from '@/lib/utils';
 
+import {CommentPin, QUOTE_TAG} from './comment-pin';
 import {reveal} from './highlights';
-import {QuoteExcerpt} from './quote-excerpt';
 import {
   diffLabel,
   type TrayItem,
@@ -24,7 +24,7 @@ import {
 export function CommentsTray() {
   const review = useThreadComments();
   // Folded stays folded as comments are added; the count still moves.
-  const {open, flash} = useTrayUi();
+  const {open, flash, hover} = useTrayUi();
   if (!review) return null;
   const items = trayItems(review);
   if (items.length === 0) return null;
@@ -38,7 +38,8 @@ export function CommentsTray() {
         open ? 'pb-2.5' : 'pb-1.5',
       )}
     >
-      <div className="-mt-1 flex h-6 items-center gap-2">
+      {/* Leave room on the right for the composer's absolute focus-editor button. */}
+      <div className="-mt-1 flex h-6 items-center gap-2 pr-7">
         <button
           type="button"
           aria-expanded={open}
@@ -64,12 +65,14 @@ export function CommentsTray() {
         </Button>
       </div>
       {open && (
-        <ul className="-mr-1 flex max-h-[232px] flex-col gap-1 overflow-y-auto pr-1">
-          {items.map(item => (
-            <TrayCard
+        <ul className="max-h-[216px] divide-y divide-hairline-soft overflow-y-auto rounded-[10px] border border-hairline-soft bg-surface-card/45">
+          {items.map((item, i) => (
+            <TrayRow
               key={item.id}
+              index={i + 1}
               item={item}
               flashing={flash === item.id}
+              hovered={hover === item.id}
               onEdit={text =>
                 item.type === 'quote'
                   ? review.updateQuote(item.id, text)
@@ -88,14 +91,18 @@ export function CommentsTray() {
   );
 }
 
-function TrayCard({
+function TrayRow({
+  index,
   item,
   flashing,
+  hovered,
   onEdit,
   onRemove,
 }: {
+  index: number;
   item: TrayItem;
   flashing: boolean;
+  hovered: boolean;
   onEdit: (text: string) => void;
   onRemove: () => void;
 }) {
@@ -108,6 +115,7 @@ function TrayCard({
   const el = useRef<HTMLLIElement>(null);
   // A diff comment has nothing in the transcript to go to.
   const canReveal = item.type === 'quote' && item.quote.anchor !== undefined;
+  const linked = flashing || hovered;
 
   useEffect(() => {
     if (flashing) el.current?.scrollIntoView({block: 'nearest'});
@@ -121,16 +129,40 @@ function TrayCard({
     setEditing(false);
   };
 
+  // Show the source label only when it adds information (diffs, tools, cards, files — not repeated "Agent's reply").
+  const sourceLabel =
+    item.type === 'diff'
+      ? diffLabel(item.comment)
+      : item.quote.label !== "Agent's reply" &&
+          item.quote.label !== 'Agent’s reply'
+        ? item.quote.label
+        : null;
+
+  const excerpt =
+    item.type === 'quote'
+      ? item.quote.code
+        ? {text: item.quote.code.text, mono: true}
+        : {text: item.quote.quote, mono: false}
+      : item.comment.code
+        ? {text: item.comment.code, mono: true}
+        : null;
+
   return (
     <li
       ref={el}
       className={cn(
-        'group/quote flex flex-col gap-1 rounded-[12px] border border-hairline-soft px-3 py-2 transition-colors duration-300',
-        flashing ? 'bg-floor-hover' : 'bg-surface-card/60',
-        canReveal && !editing && 'cursor-pointer hover:border-hairline',
+        'group/quote flex items-start gap-2.5 px-2.5 py-2 transition-colors duration-150',
+        linked ? 'bg-floor-hover' : 'hover:bg-floor-hover/50',
+        canReveal && !editing && 'cursor-pointer',
       )}
       role={canReveal ? 'button' : undefined}
       tabIndex={canReveal ? 0 : undefined}
+      onMouseEnter={() => {
+        if (canReveal) trayUi.setHover(item.id);
+      }}
+      onMouseLeave={() => {
+        if (canReveal) trayUi.setHover(null);
+      }}
       onClick={() => {
         if (!editing && item.type === 'quote') reveal(item.quote);
       }}
@@ -143,80 +175,86 @@ function TrayCard({
           reveal(item.quote);
       }}
     >
-      <div className="flex h-5 min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate type-caption text-muted-soft">
-          <Inline
-            text={
-              item.type === 'quote' ? item.quote.label : diffLabel(item.comment)
-            }
-          />
-        </span>
-        <span className="ml-auto flex shrink-0 items-center opacity-0 transition-opacity group-hover/quote:opacity-100 focus-within:opacity-100">
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="rounded-full text-muted-soft hover:text-ink"
-            title="Edit comment"
-            onClick={e => {
-              e.stopPropagation();
-              setText(comment);
-              cancelled.current = false;
-              setEditing(true);
-            }}
-          >
-            <PencilIcon />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="rounded-full text-muted-soft hover:text-ink"
-            title="Remove"
-            onClick={e => {
-              e.stopPropagation();
-              onRemove();
-            }}
-          >
-            <XIcon />
-          </Button>
-        </span>
+      <div className="mt-[1px]">
+        <CommentPin n={index} active={linked} />
       </div>
-      {item.type === 'quote' ? (
-        <QuoteExcerpt quote={item.quote.quote} code={item.quote.code} />
-      ) : (
-        item.comment.code && (
-          <QuoteExcerpt quote="" code={{text: item.comment.code}} />
-        )
-      )}
-      {editing ? (
-        <textarea
-          autoFocus
-          value={text}
-          rows={1}
-          placeholder="Add a comment…"
-          className="block min-h-[22px] w-full resize-none bg-transparent type-small text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
-          onClick={e => e.stopPropagation()}
-          onChange={e => setText(e.target.value)}
-          onBlur={save}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              save();
-            }
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+        {editing ? (
+          <textarea
+            autoFocus
+            value={text}
+            rows={1}
+            placeholder="Add a comment…"
+            className="block min-h-[20px] w-full resize-none bg-transparent type-small text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
+            onClick={e => e.stopPropagation()}
+            onChange={e => setText(e.target.value)}
+            onBlur={save}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                save();
+              }
 
-            if (e.key === 'Escape') {
-              e.stopPropagation();
-              cancelled.current = true;
-              setEditing(false);
-            }
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                cancelled.current = true;
+                setEditing(false);
+              }
+            }}
+          />
+        ) : (
+          comment && (
+            <p className="type-small leading-snug whitespace-pre-wrap wrap-break-word text-ink">
+              {comment}
+            </p>
+          )
+        )}
+        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5">
+          {sourceLabel && (
+            <span className="max-w-full truncate type-caption text-muted-soft">
+              <Inline text={sourceLabel} />
+            </span>
+          )}
+          {excerpt && (
+            <span
+              className={cn(
+                QUOTE_TAG,
+                excerpt.mono ? 'font-mono text-[11.5px]' : 'type-caption',
+              )}
+            >
+              {excerpt.mono ? excerpt.text : `“${excerpt.text}”`}
+            </span>
+          )}
+        </div>
+      </div>
+      <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/quote:opacity-100 focus-within:opacity-100">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="rounded-full text-muted-soft hover:text-ink"
+          title="Edit comment"
+          onClick={e => {
+            e.stopPropagation();
+            setText(comment);
+            cancelled.current = false;
+            setEditing(true);
           }}
-        />
-      ) : (
-        comment && (
-          <p className="type-small whitespace-pre-wrap wrap-break-word text-ink">
-            {comment}
-          </p>
-        )
-      )}
+        >
+          <PencilIcon className="size-[11px]" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="rounded-full text-muted-soft hover:text-ink"
+          title="Remove"
+          onClick={e => {
+            e.stopPropagation();
+            onRemove();
+          }}
+        >
+          <XIcon className="size-3.5" />
+        </Button>
+      </span>
     </li>
   );
 }

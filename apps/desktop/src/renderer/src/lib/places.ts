@@ -1,4 +1,4 @@
-import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Placement, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 import {host} from './host';
 import {viewState} from './view-state';
@@ -11,6 +11,13 @@ export interface Place {
   projectId: string;
   worktreeId: string | null;
   placement?: Placement;
+}
+
+/** Project chats have no checkout even when synced with local placement. */
+export function usesLocalCheckout(thread: ThreadSummary | undefined): boolean {
+  return (
+    !!thread && !thread.orchestratorGroupId && thread.placement !== 'cloud'
+  );
 }
 
 /** A checkout's key, e.g. for the conflicts page: its worktree, or the main checkout. */
@@ -60,7 +67,14 @@ export function latestThreadIn(
   let latest: ThreadSummary | null = null;
 
   for (const t of threads) {
-    if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
+    if (
+      t.orchestratorGroupId ||
+      t.archivedAt ||
+      t.automationId ||
+      t.reviewOf ||
+      t.privateTo
+    )
+      continue;
     if (
       !samePlace(
         {
@@ -101,6 +115,9 @@ const viewKey = (place: Place) =>
 const VIEWS_KEY = 'placeViews';
 const PROJECT_PLACES_KEY = 'projectPlaces';
 
+export const MAX_PLACE_VIEWS = 200;
+export const MAX_PROJECT_PLACES = 200;
+
 const kept = <T>(key: string): Record<string, T> => {
   const value = viewState.get(key);
 
@@ -108,6 +125,27 @@ const kept = <T>(key: string): Record<string, T> => {
     ? {...(value as Record<string, T>)}
     : {};
 };
+
+/**
+ * Sets `key` as the most recently used entry in `record` and drops the oldest keys when over `max`.
+ * Deleting before re-inserting moves `key` to the end of insertion order.
+ */
+function putLru<T>(
+  record: Record<string, T>,
+  key: string,
+  value: T,
+  max: number,
+): void {
+  delete record[key];
+  record[key] = value;
+
+  const keys = Object.keys(record);
+
+  if (keys.length > max) {
+    const excess = keys.length - max;
+    for (let i = 0; i < excess; i++) delete record[keys[i]!];
+  }
+}
 
 /** What each place last showed: a thread's id, or null for its new thread view. Kept by the host across restarts. */
 const lastViews = (): Record<string, string | null> => kept(VIEWS_KEY);
@@ -122,9 +160,18 @@ export function rememberPlaceView(place: Place, threadId: string | null): void {
   const places = lastPlaces();
   const prev = places[place.projectId];
   const samePlaceAsBefore = prev !== undefined && samePlace(prev, place);
-  if (key in views && views[key] === threadId && samePlaceAsBefore) return;
-  views[key] = threadId;
-  places[place.projectId] = place;
+
+  if (
+    key in views &&
+    views[key] === threadId &&
+    samePlaceAsBefore &&
+    Object.keys(views).length <= MAX_PLACE_VIEWS &&
+    Object.keys(places).length <= MAX_PROJECT_PLACES
+  )
+    return;
+
+  putLru(views, key, threadId, MAX_PLACE_VIEWS);
+  putLru(places, place.projectId, place, MAX_PROJECT_PLACES);
   viewState.set(VIEWS_KEY, views);
   viewState.set(PROJECT_PLACES_KEY, places);
 }
@@ -174,10 +221,30 @@ export async function returnToPlace(
     return;
   }
 
-  const thread = last ? threads.find(t => t.id === last) : undefined;
+  let thread = last ? threads.find(t => t.id === last) : undefined;
+
+  if (!thread && last && typeof host.listProjectThreads === 'function') {
+    try {
+      let offset = 0;
+
+      for (;;) {
+        const page = await host.listProjectThreads(place.projectId, {
+          limit: 1000,
+          offset,
+        });
+
+        thread = page.threads.find(t => t.id === last);
+        if (thread || !page.hasMore || page.threads.length === 0) break;
+        offset += page.threads.length;
+      }
+    } catch {
+      // Fall back to local threads if the host query fails.
+    }
+  }
 
   if (
     thread &&
+    !thread.orchestratorGroupId &&
     !thread.archivedAt &&
     samePlace(
       {
@@ -203,7 +270,7 @@ export const RESOLVE_CONFLICTS_PROMPT =
 export function resolveConflictsRequest(
   paths: string[] = [],
   operation?: 'merge' | 'rebase',
-): {text: string; intent: import('@n8n-loop/protocol').MessageIntent} {
+): {text: string; intent: import('@n8n-werk/protocol').MessageIntent} {
   return {
     text: RESOLVE_CONFLICTS_PROMPT,
     intent: operation

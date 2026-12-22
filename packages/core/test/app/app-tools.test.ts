@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {APP_TOOLS} from '@n8n-loop/protocol';
+import {APP_TOOLS} from '@n8n-werk/protocol';
 
 import {appTools} from '../../src/control/capabilities/app/app-tools.ts';
 import type {WorktreeHost} from '../../src/control/capabilities/app/worktree-tool.ts';
@@ -37,7 +37,7 @@ test('worktrees are the default, but current requests and saved preferences take
 
 test('threads that start threads, bots included, are told how to link one', () => {
   const threads = {} as NonNullable<Parameters<typeof appTools>[0]['threads']>;
-  const link = /\[its title\]\(loop:\/\/thread\/<id>\)/;
+  const link = /\[its title\]\(werk:\/\/thread\/<id>\)/;
 
   for (const opts of [{threads}, {threads, threadsReportBack: true}]) {
     const body = appTools(opts).sections?.find(s => s.slot === 'app')?.body;
@@ -49,16 +49,57 @@ test('threads that start threads, bots included, are told how to link one', () =
   assert.doesNotMatch(body ?? '', link);
 });
 
+test('agents hear of workspace projects only while they are on', () => {
+  const threads = {} as NonNullable<Parameters<typeof appTools>[0]['threads']>;
+  const told = /move_to_project|between projects|orchestrat|"plan"/;
+
+  const offered = (projects?: boolean) => {
+    const provider = appTools({worktree, threads, projects});
+    const ns = provider.deferred![0]!;
+
+    return {
+      text: JSON.stringify([
+        provider.sections,
+        ns.summary,
+        Object.values(ns.tools).map(t => [
+          t.spec.description,
+          t.spec.inputSchema,
+        ]),
+      ]),
+      takes: (name: string, input: unknown) =>
+        ns.tools[name]!.spec.parse(input).ok,
+    };
+  };
+
+  const move = {action: 'move_to_project', to: 'Launch'};
+  const plan = {
+    action: 'plan',
+    items: [{title: 'A', branch: 'a', prompt: 'Do A'}],
+  };
+
+  for (const off of [offered(), offered(false)]) {
+    assert.doesNotMatch(off.text, told);
+    assert.equal(off.takes(APP_TOOLS.worktree, move), false);
+    assert.equal(off.takes(APP_TOOLS.thread, plan), false);
+    assert.equal(off.takes(APP_TOOLS.worktree, {action: 'show'}), true);
+  }
+
+  const on = offered(true);
+  assert.match(on.text, told);
+  assert.equal(on.takes(APP_TOOLS.worktree, move), true);
+  assert.equal(on.takes(APP_TOOLS.thread, plan), true);
+});
+
 test('hosts without app tools do not get worktree guidance', () => {
   const provider = appTools({});
   assert.equal(provider.sections, undefined);
   assert.equal(provider.deferred, undefined);
 });
 
-test('bots tool is added to the loop deferred namespace with prompt guidance', () => {
+test('bots tool is added to the werk deferred namespace with prompt guidance', () => {
   const bots = {} as NonNullable<Parameters<typeof appTools>[0]['bots']>;
   const provider = appTools({bots});
-  const ns = provider.deferred?.find(n => n.name === 'loop');
+  const ns = provider.deferred?.find(n => n.name === 'werk');
   assert.ok(ns);
   assert.equal(ns.tools[APP_TOOLS.bot], bots);
   assert.match(ns.summary ?? '', /creating and managing bots/);

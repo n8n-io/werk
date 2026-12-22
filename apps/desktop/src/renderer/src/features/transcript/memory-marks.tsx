@@ -2,7 +2,7 @@ import type {
   MemoryLearned,
   MemoryScope,
   RecalledEntry,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {useState} from 'react';
 
 import {BrainIcon, SparkIcon} from '@/components/icons';

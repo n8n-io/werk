@@ -14,9 +14,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
+import {copyStorage} from '../src/data/copy-storage.ts';
+import {DataStore} from '../src/data/data-store.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {
   DATABASE_DIR,
@@ -106,8 +108,7 @@ async function turn(
 
   await client.invoke('sendMessage', {text, attachments: []});
   await finished;
-  const threadId = ((await client.invoke('getSession')) as SessionInfo)
-    .threadId!;
+  const threadId = host.context.store.activeThreadId!;
 
   change?.(host);
   client.close();
@@ -144,7 +145,7 @@ async function said(dataDir: string, storage: Storage, threadId: string) {
 
 // Turning the flag on copies the files in and leaves them; turning it off copies everything back, newer work included.
 test('the database flag copies files in, keeps them, and copies the newer data back out', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -222,7 +223,7 @@ test('the database flag copies files in, keeps them, and copies the newer data b
 
 // Once the database is in use, touching or rewriting legacy flat files must never override or set aside the database.
 test('database always wins once in use even if workspace.json is modified', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-wins-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-wins-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -252,7 +253,7 @@ test('database always wins once in use even if workspace.json is modified', asyn
 
 // The files are the data while the flag is off, so turning it on again starts from them, not the database's old copy.
 test('turning the database on again starts from the files, not what the database had', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-again-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-again-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -290,9 +291,8 @@ test('turning the database on again starts from the files, not what the database
 });
 
 test('recovers a newer pg-set-aside with JSON in-use mark and is idempotent on subsequent launches', async () => {
-  const dataDir = realpathSync(
-    mkdtempSync(join(tmpdir(), 'rokura-pg-recover-')),
-  );
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-recover-')));
+
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -347,7 +347,7 @@ test('recovers a newer pg-set-aside with JSON in-use mark and is idempotent on s
 });
 
 test('recovers pg-set-aside when re-imported pg has zero threads', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-empty-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-empty-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -376,7 +376,7 @@ test('recovers pg-set-aside when re-imported pg has zero threads', async () => {
 });
 
 test('restores newer pg-set-aside AND merges new threads created in pg after in-use', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-merge-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-merge-')));
   const work = join(dataDir, 'project');
   const otherWork = join(dataDir, 'other-project');
   mkdirSync(work);
@@ -448,7 +448,7 @@ test('restores newer pg-set-aside AND merges new threads created in pg after in-
 });
 
 test('does not swap an older pg-set-aside when pg is newer and in-use is newer than both', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-older-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-older-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -488,9 +488,8 @@ test('does not swap an older pg-set-aside when pg is newer and in-use is newer t
 });
 
 test('recovers pg-set-aside if pg is missing while in-use exists (mid-setAside crash)', async () => {
-  const dataDir = realpathSync(
-    mkdtempSync(join(tmpdir(), 'rokura-pg-missing-')),
-  );
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-missing-')));
+
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -519,9 +518,8 @@ test('recovers pg-set-aside if pg is missing while in-use exists (mid-setAside c
 });
 
 test('ignores an unreadable pg-set-aside folder without touching pg', async () => {
-  const dataDir = realpathSync(
-    mkdtempSync(join(tmpdir(), 'rokura-pg-corrupt-')),
-  );
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-corrupt-')));
+
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -554,9 +552,8 @@ test('ignores an unreadable pg-set-aside folder without touching pg', async () =
 });
 
 test('re-migrates from files if pg exists without an in-use mark (interrupted first migration)', async () => {
-  const dataDir = realpathSync(
-    mkdtempSync(join(tmpdir(), 'rokura-pg-partial-')),
-  );
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-partial-')));
+
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -566,6 +563,7 @@ test('re-migrates from files if pg exists without an in-use mark (interrupted fi
     work,
     'from flat files',
   );
+
   const partial = await openStorage(dataDir, true);
   await partial.storage.close();
 
@@ -584,5 +582,113 @@ test('re-migrates from files if pg exists without an in-use mark (interrupted fi
     );
   } finally {
     await retried.storage.close().catch(() => {});
+  }
+});
+
+test('PgRecords write.order does not delete or tombstone rows created concurrently by another writer', async () => {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pg-order-')));
+  const opened = await openStorage(dataDir, true);
+
+  try {
+    const specs = [
+      {kind: 'projects', scope: 'account', ordered: true},
+    ] as const;
+
+    const records = opened.storage.workspace;
+
+    interface Row {
+      id: string;
+      name: string;
+      sources: unknown[];
+    }
+    const writerA = await DataStore.open(records, specs);
+    writerA.records<Row>('projects').push({
+      id: 'p1',
+      name: 'First',
+      sources: [],
+    });
+
+    writerA.commit();
+    await writerA.flush();
+
+    const writerB = await DataStore.open(records, specs);
+    writerB.records<Row>('projects').push({
+      id: 'p2',
+      name: 'From B',
+      sources: [],
+    });
+
+    writerB.commit();
+    await writerB.flush();
+
+    // Writer A adds p3 without having reloaded p2 (emitting write.order: ['p1', 'p3']).
+    writerA.records<Row>('projects').push({
+      id: 'p3',
+      name: 'From A',
+      sources: [],
+    });
+
+    writerA.commit();
+    await writerA.flush();
+
+    const reloaded = await DataStore.open(records, specs);
+    assert.deepEqual(
+      reloaded.records<{id: string}>('projects').map(r => r.id),
+      ['p1', 'p3', 'p2'],
+    );
+
+    assert.deepEqual(await opened.storage.tombstones!('projects'), []);
+  } finally {
+    await opened.storage.close().catch(() => {});
+  }
+});
+
+test('copyStorage removes destination rows deleted in the source when switching back to files', async () => {
+  const dataDir = realpathSync(
+    mkdtempSync(join(tmpdir(), 'loop-copy-delete-')),
+  );
+
+  const files = fileStorage(dataDir);
+  const pg = await openStorage(dataDir, true);
+
+  try {
+    interface Row {
+      id: string;
+      name: string;
+      sources: unknown[];
+    }
+
+    const specs = [
+      {kind: 'projects', scope: 'account', ordered: true},
+    ] as const;
+
+    // Seed project A in files and copy to Postgres.
+    const fileStore = await DataStore.open(files.workspace, specs);
+    fileStore.records<Row>('projects').push({
+      id: 'p-a',
+      name: 'Project A',
+      sources: [],
+    });
+
+    fileStore.commit();
+    await fileStore.flush();
+
+    await copyStorage(files, pg.storage);
+
+    // Delete project A in Postgres only (workspace.json still has it).
+    const pgStore = await DataStore.open(pg.storage.workspace, specs);
+    pgStore.records<Row>('projects').splice(0, 1);
+    pgStore.commit();
+    await pgStore.flush();
+
+    // Switch back to files: copyStorage(db, files) must delete p-a from workspace.json.
+    await copyStorage(pg.storage, files);
+
+    const reloaded = await DataStore.open(files.workspace, specs);
+    assert.deepEqual(reloaded.records<Row>('projects'), []);
+  } finally {
+    await pg.storage.close().catch(() => {});
+    await files.close().catch(() => {});
+    rmSync(dataDir, {recursive: true, force: true});
   }
 });

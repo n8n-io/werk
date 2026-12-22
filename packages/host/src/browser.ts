@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -12,8 +13,8 @@ import {
   toolFromDef,
   type ToolImage,
   type ToolNamespace,
-} from '@n8n-loop/core';
-import {BROWSER_APP} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/core';
+import {BROWSER_APP} from '@n8n-werk/protocol/host-api/bots';
 import {z} from 'zod';
 
 import type {BrowserControl, BrowserPage} from './env';
@@ -189,7 +190,9 @@ const BROWSER_INSTRUCTIONS = `Drive the built-in browser with these 4 tools:
   - \`await page.read({selector?})\` -> \`{url, title, text}\`
   - \`await page.url()\` -> current URL string; \`await page.title()\` -> current page title string
   - \`await page.eval(fnOrScript, ...args)\` -> parsed JSON value from inside the page (pass a function like \`(n) => document.title + n\` with JSON args, an \`async () => { ... }\`, or a JS string)
-  - \`await page.sleep(ms)\` (last resort only — prefer \`waitFor\`, \`waitForText\`, or \`waitForFunction\` instead of fixed sleeps)
+  - \`await page.frames()\` -> list of \`{index, url, name}\` frames in the tab (0 is the main frame; 1..N are iframes, including cross-origin iframes)
+  - \`await page.evalInFrame(frame, fnOrScript, ...args)\` -> run \`fnOrScript\` inside a specific iframe (by frame index from \`page.frames()\` or URL/name substring)
+  - \`await page.sleep(ms)\` (last resort only - prefer \`waitFor\`, \`waitForText\`, or \`waitForFunction\` instead of fixed sleeps)
   Return any value from the script to get it back directly; if you don't return a value, \`browser_run\` returns what changed on the page (or the full new page if it navigated).
 - \`browser_screenshot\`: capture a PNG of the visible viewport.
 
@@ -201,7 +204,7 @@ const clip = (text: string, max: number) =>
     : `${text.slice(0, max)}\n… (${text.length - max} more characters cut)`;
 
 const describePage = (p: BrowserPage) =>
-  `${p.title || '(untitled)'} — ${p.url}`;
+  `${p.title || '(untitled)'} - ${p.url}`;
 
 const errorText = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
@@ -264,7 +267,8 @@ async function runBrowserScript(
       stopWaiters.add(onStop);
     });
 
-  const evalInPage = async (
+  const evalInTarget = async (
+    frame: number | string | undefined,
     fnOrScript: string | ((...args: unknown[]) => unknown),
     ...args: unknown[]
   ): Promise<unknown> => {
@@ -274,7 +278,11 @@ async function runBrowserScript(
         ? `(${fnOrScript.toString()})(...${JSON.stringify(args)})`
         : String(fnOrScript);
 
-    const raw = await browser.evaluate(code);
+    const raw =
+      frame === undefined
+        ? await browser.evaluate(code)
+        : await browser.evaluate(code, frame);
+
     if (raw === 'undefined') return undefined;
 
     try {
@@ -283,6 +291,11 @@ async function runBrowserScript(
       return raw;
     }
   };
+
+  const evalInPage = (
+    fnOrScript: string | ((...args: unknown[]) => unknown),
+    ...args: unknown[]
+  ): Promise<unknown> => evalInTarget(undefined, fnOrScript, ...args);
 
   const pollUntil = async <T>(
     check: () => Promise<T | false | null | undefined>,
@@ -448,6 +461,16 @@ async function runBrowserScript(
         'condition',
       ),
     eval: evalInPage,
+    frames: async () => {
+      checkActive();
+
+      return (await browser.frames?.()) ?? [];
+    },
+    evalInFrame: (
+      frame: number | string,
+      fnOrScript: string | ((...args: unknown[]) => unknown),
+      ...args: unknown[]
+    ) => evalInTarget(frame, fnOrScript, ...args),
     sleep: async (ms: number) => {
       const clamped = Math.max(0, Math.min(Number(ms) || 0, 10_000));
       await waitDelay(clamped);
@@ -661,7 +684,7 @@ export function browserTools({
     }),
     browser_run: browserTool('browser_run', false, {
       description:
-        'Run an async JavaScript script on the host with a `page` helper to batch multi-step browser work into one call (open pages, fill forms, click, loop through pagination, confirm modals, wait for results, and extract data). Methods on `page`: open(url), click(target) (ref or CSS selector), clickText(text), type(target, text, {submit?}), select(target, value), go("back"|"forward"|"reload"), waitFor(selector, timeoutMs?), waitForText(text, timeoutMs?), waitForFunction(fnOrScript, timeoutMs?), read({selector?}), url(), title(), eval(fnOrScript, ...args), and sleep(ms) (last resort only — prefer waitFor/waitForText/waitForFunction over fixed sleeps). Return any value to get it back directly, or return nothing to get what changed on the page.',
+        'Run an async JavaScript script on the host with a `page` helper to batch multi-step browser work into one call (open pages, fill forms, click, loop through pagination, confirm modals, wait for results, and extract data). Methods on `page`: open(url), click(target) (ref or CSS selector), clickText(text), type(target, text, {submit?}), select(target, value), go("back"|"forward"|"reload"), waitFor(selector, timeoutMs?), waitForText(text, timeoutMs?), waitForFunction(fnOrScript, timeoutMs?), read({selector?}), url(), title(), eval(fnOrScript, ...args), frames(), evalInFrame(frame, fnOrScript, ...args), and sleep(ms) (last resort only - prefer waitFor/waitForText/waitForFunction over fixed sleeps). Return any value to get it back directly, or return nothing to get what changed on the page.',
       schema: z.object({
         title: z
           .string()
@@ -710,9 +733,20 @@ export function browserTools({
           );
         // Write scratch copy to tmpdir instead of threadDir/browser so screenshots aren't
         // stored twice in the thread's data dir (the runtime already persists the returned image).
-        const dir = join(tmpdir(), 'n8n-loop-browser');
+        const dir = join(tmpdir(), 'n8n-werk-browser');
         await mkdir(dir, {recursive: true});
-        const file = join(dir, `${callId ?? Date.now()}.png`);
+        // Model tool call IDs can exceed OS filename limits (e.g. Gemini thought-signature IDs > 255 bytes).
+        let fileName: string;
+
+        if (!callId) {
+          fileName = `${Date.now()}.png`;
+        } else if (/^[\w.-]{1,64}$/.test(callId) && !callId.startsWith('.')) {
+          fileName = `${callId}.png`;
+        } else {
+          fileName = `${createHash('sha256').update(callId).digest('hex').slice(0, 24)}.png`;
+        }
+
+        const file = join(dir, fileName);
         await writeFile(file, png);
 
         return {
@@ -739,11 +773,11 @@ export function browserTools({
       {
         slot: 'app',
         title: 'Browser',
-        body: `n8n Loop has a built-in browser the user sees in a tab of this thread, with persistent sign-ins. Drive it with the 4 tools in the tool catalog's ${NAMESPACE} namespace (\`browser_open\`, \`browser_read\`, \`browser_run\`, \`browser_screenshot\`):
+        body: `n8n Werk has a built-in browser the user sees in a tab of this thread, with persistent sign-ins. Drive it with the 4 tools in the tool catalog's ${NAMESPACE} namespace (\`browser_open\`, \`browser_read\`, \`browser_run\`, \`browser_screenshot\`):
 - Prefer \`browser_run\` to batch multi-step flows into as few calls as possible. Combine \`page.open(url)\`, form fills, clicks, pagination loops, modal confirmations, waits, and DOM extraction in one script instead of splitting them across turns. Always pass a short \`title\`.
 - Wait on real DOM signals with \`page.waitFor\`, \`page.waitForText\`, or \`page.waitForFunction\` instead of \`page.sleep()\`; avoid fixed sleeps.
 - Use \`browser_open\` when you need to inspect an unknown page first before deciding what to do, and \`browser_read\` (returns only changes on the same URL unless \`full: true\`, with optional \`selector\`) to re-read without re-opening. Go straight to a direct URL when you know it.
-- Never use the browser for a service that has a connected MCP server (even if its sign-in expired—call \`loop_mcp\` with \`action: "sign_in"\` so the user can sign in here), unless the task specifically needs the page itself (e.g. visual inspection, or a step the MCP tools don't support). Use the browser for web apps you're working on, pages to read, sites with no connected MCP or API, or UI-only steps.`,
+- Never use the browser for a service that has a connected MCP server (even if its sign-in expired - call \`werk_mcp\` with \`action: "sign_in"\` so the user can sign in here), unless the task specifically needs the page itself (e.g. visual inspection, or a step the MCP tools don't support). Use the browser for web apps you're working on, pages to read, sites with no connected MCP or API, or UI-only steps.`,
       },
     ],
   };

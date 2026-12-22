@@ -24,7 +24,7 @@ const git = (cwd: string, ...args: string[]) =>
     encoding: 'utf8',
   }).trim();
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-checks-')));
+const base = realpathSync(mkdtempSync(join(tmpdir(), 'loop-checks-')));
 const log = join(base, 'gh-calls.jsonl');
 
 /**

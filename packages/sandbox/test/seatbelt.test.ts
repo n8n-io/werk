@@ -23,20 +23,20 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 test('a regular checkout needs no extra git dirs', () => {
-  const repo = tempDir('rokura-repo-');
+  const repo = tempDir('loop-repo-');
   git(repo, 'init', '-q');
   assert.deepEqual(externalGitDirs(repo), []);
 });
 
 test('a folder without git needs no extra git dirs', () => {
-  assert.deepEqual(externalGitDirs(tempDir('rokura-plain-')), []);
+  assert.deepEqual(externalGitDirs(tempDir('loop-plain-')), []);
 });
 
 test('a worktree makes its own git dir and the shared repo dir writable', () => {
-  const repo = tempDir('rokura-main-');
+  const repo = tempDir('loop-main-');
   git(repo, 'init', '-q');
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
-  const worktree = path.join(tempDir('rokura-wt-'), 'feature');
+  const worktree = path.join(tempDir('loop-wt-'), 'feature');
   git(repo, 'worktree', 'add', '-q', worktree);
 
   assert.deepEqual(externalGitDirs(worktree), [
@@ -60,7 +60,7 @@ test('a worktree makes its own git dir and the shared repo dir writable', () => 
 });
 
 test('a relative gitdir is resolved against the mount', () => {
-  const root = tempDir('rokura-rel-');
+  const root = tempDir('loop-rel-');
   const mount = path.join(root, 'checkout');
   mkdirSync(mount);
   mkdirSync(path.join(root, 'store'));
@@ -69,13 +69,13 @@ test('a relative gitdir is resolved against the mount', () => {
 });
 
 test('resolveRealPath resolves the deepest existing ancestor for paths that do not exist yet', () => {
-  const root = tempDir('rokura-real-');
+  const root = tempDir('loop-real-');
   const missing = path.join(root, 'not-yet', 'nested', 'cache');
   assert.equal(resolveRealPath(missing), missing);
 });
 
 test('seatbelt profile includes non-existent mount paths and built-in caches without existsSync gating', () => {
-  const root = tempDir('rokura-extra-');
+  const root = tempDir('loop-extra-');
   const missing = path.join(root, 'future-cache', 'sub');
   const profile = seatbeltArgs(
     '/bin/sh',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {type CoreEvent, STEERED} from '@n8n-loop/protocol';
+import {type CoreEvent, STEERED} from '@n8n-werk/protocol';
 
 import type {History} from '../src/stores/workspace-store.ts';
 import {forkThreadData, rewindThreadData} from '../src/threads/fork.ts';

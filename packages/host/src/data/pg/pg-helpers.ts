@@ -52,5 +52,56 @@ export const nextVersion = async (sql: Sql): Promise<number> => {
   return Number(rows[0]!.v);
 };
 
+function replaceNul(value: unknown, changed: {value: boolean}): unknown {
+  if (typeof value === 'string') {
+    if (!value.includes('\0')) return value;
+    changed.value = true;
+
+    return value.replaceAll('\0', '\uFFFD');
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(item => replaceNul(item, changed));
+  }
+
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+
+    for (const [k, v] of Object.entries(value)) {
+      const nextKey = k.includes('\0')
+        ? ((changed.value = true), k.replaceAll('\0', '\uFFFD'))
+        : k;
+
+      out[nextKey] = replaceNul(v, changed);
+    }
+
+    return out;
+  }
+
+  return value;
+}
+
+/**
+ * Replaces NUL (`\u0000`) escapes in a JSON string with U+FFFD without touching literal `\\u0000` text.
+ * Postgres's `json` type accepts `\u0000` on insert, but `->>` and partial-index predicates over it fail with
+ * `unsupported Unicode escape sequence`.
+ */
+export function scrubNulJson(json: string): string {
+  if (!json.includes('\\u0000')) return json;
+
+  const changed = {value: false};
+  const scrubbed = replaceNul(JSON.parse(json) as unknown, changed);
+
+  return changed.value ? JSON.stringify(scrubbed) : json;
+}
+
+/**
+ * A row's body as JSON, with NUL in its strings (and keys) saved as U+FFFD. Tool output can have NUL
+ * (e.g. `git ls-files -z`), and Postgres can't read any field out of a `json` value holding `\u0000`.
+ */
+export function bodyJson(value: unknown): string {
+  return scrubNulJson(JSON.stringify(value));
+}
+
 /** Default tenant id used by local Postgres databases and single-tenant tests. */
 export const LOCAL_ACCOUNT_ID = 'local';

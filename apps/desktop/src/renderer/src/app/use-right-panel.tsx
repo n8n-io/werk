@@ -1,5 +1,13 @@
-import type {Checkout, Place} from '@n8n-loop/protocol/host-api/inputs';
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Checkout, Place} from '@n8n-werk/protocol/host-api/inputs';
+import type {
+  ModPanelContribution,
+  ModRenderContext,
+} from '@n8n-werk/protocol/host-api/mods';
+import type {
+  Project,
+  ThreadSummary,
+  Workspace,
+} from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, useMemo} from 'react';
 
 import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';
@@ -8,12 +16,19 @@ import {SourceControl} from '@/features/changes';
 import type {useFileDiffs} from '@/features/changes/use-file-diffs';
 import type {useGitState} from '@/features/changes/use-git-state';
 import {IssuePanel} from '@/features/issues/issue-panel';
+import {ModSlotRenderer} from '@/features/mods';
 import type {Edge} from '@/features/panes';
 import {PortsPanel} from '@/features/ports/ports-panel';
 import {ScriptsPanel} from '@/features/scripts/scripts-panel';
 import {SchedulesPanel} from '@/features/threads/schedules-panel';
+import {ProjectPRs} from '@/features/workspace-groups/project-prs';
 
-import type {BarPosition, PanelDock, PanelTab} from './panel-state';
+import {
+  type BarPosition,
+  modPanelTabId,
+  type PanelDock,
+  type PanelTab,
+} from './panel-state';
 import {PanelTabs} from './right-panel';
 
 type SourceControlProps = ComponentProps<typeof SourceControl>;
@@ -45,6 +60,7 @@ export interface UseRightPanelOptions {
   localTerminalRunner: ((command: string, split?: Edge) => void) | undefined;
   gitAt: Checkout | null;
   currentProject: Project | undefined;
+  workspace: Workspace | null | undefined;
   localPlace: Place | null;
   changes: SourceControlProps['changes'];
   diffs: ReturnType<typeof useFileDiffs>;
@@ -67,6 +83,10 @@ export interface UseRightPanelOptions {
   scheduleThreadArchived: boolean;
   /** The open thread when it's linked to a Linear issue, for its Issue tab. */
   issueThread: ThreadSummary | null;
+  /** Active mod-registered right/bottom panel tabs. */
+  modPanels?: readonly ModPanelContribution[];
+  /** Active workspace/thread context passed to mod panel renderers. */
+  modContext?: ModRenderContext;
 }
 
 /** Builds the memoized right-panel tab contents, header, and side tab bar for both desktop and mobile sheets. */
@@ -98,6 +118,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
     localTerminalRunner,
     gitAt,
     currentProject,
+    workspace,
     localPlace,
     changes,
     diffs,
@@ -118,6 +139,8 @@ export function useRightPanel(opts: UseRightPanelOptions) {
     scheduleThreadStatus,
     scheduleThreadArchived,
     issueThread,
+    modPanels = [],
+    modContext,
   } = opts;
 
   const panelContents = useMemo(
@@ -210,7 +233,24 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           archived={scheduleThreadArchived}
         />
       ) : null,
+      pulls:
+        currentProject && workspace ? (
+          <ProjectPRs side project={currentProject} workspace={workspace} />
+        ) : null,
       issue: issueThread ? <IssuePanel thread={issueThread} /> : null,
+      ...Object.fromEntries(
+        modPanels.map(p => [
+          modPanelTabId(p.modId, p.id),
+          <ModSlotRenderer
+            key={`${p.modId}:${p.id}`}
+            modId={p.modId}
+            kind="panel"
+            slotId={p.id}
+            title={p.title}
+            context={modContext}
+          />,
+        ]),
+      ),
     }),
     [
       explorerKey,
@@ -232,6 +272,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       localTerminalRunner,
       gitAt,
       currentProject,
+      workspace,
       localPlace,
       changes,
       diffs,
@@ -252,6 +293,8 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       scheduleThreadStatus,
       scheduleThreadArchived,
       issueThread,
+      modPanels,
+      modContext,
     ],
   );
 
@@ -264,6 +307,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           onTab={setPanelTab}
           tabs={shownPanelTabs}
           badges={panelBadges}
+          modPanels={modPanels}
           position={barPosition}
           onPosition={setBarPosition}
           dock={panelDock}
@@ -276,6 +320,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       setPanelTab,
       shownPanelTabs,
       panelBadges,
+      modPanels,
       setBarPosition,
       panelDock,
       setPanelDock,
@@ -290,6 +335,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           onTab={setPanelTab}
           tabs={shownPanelTabs}
           badges={panelBadges}
+          modPanels={modPanels}
           position={barPosition}
           onPosition={setBarPosition}
           dock={panelDock}
@@ -302,6 +348,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       setPanelTab,
       shownPanelTabs,
       panelBadges,
+      modPanels,
       setBarPosition,
       panelDock,
       setPanelDock,

@@ -1,5 +1,5 @@
-// Mock window.n8nLoop for the landing page screenshots: one project with a finished thread, usage and models.
-import type {CoreEvent} from '@n8n-loop/protocol';
+// Mock window.n8nWerk for the landing page screenshots: one project with a finished thread, usage and models.
+import type {CoreEvent} from '@n8n-werk/protocol';
 import type {
   AppSettings,
   SessionInfo,
@@ -226,6 +226,10 @@ const settings: AppSettings = {
   subagentModelId: 'claude-sonnet-4-5',
   observerModelId: null,
   decisionModelId: null,
+  voiceModelId: null,
+  voiceName: null,
+  voiceSpokenReplies: false,
+  voiceInputMode: 'live',
 };
 
 let seq = 0;
@@ -596,7 +600,7 @@ const api: Record<string, unknown> = {
   getThreadContext: () =>
     later({
       system:
-        "You are n8n Loop, an agent that gets work done for the user: in their files and code, in the services they've connected, and in the browser.\n\n# How to work\n- Look before you act…",
+        "You are n8n Werk, an agent that gets work done for the user: in their files and code, in the services they've connected, and in the browser.\n\n# How to work\n- Look before you act…",
       tools: [
         'read_file',
         'search',
@@ -697,7 +701,7 @@ const api: Record<string, unknown> = {
   },
 };
 
-(window as unknown as {n8nLoop: unknown}).n8nLoop = new Proxy(api, {
+(window as unknown as {n8nWerk: unknown}).n8nWerk = new Proxy(api, {
   get(target, name: string) {
     if (name in target) return target[name];
 

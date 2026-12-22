@@ -11,14 +11,14 @@ import {
   resolve,
 } from 'node:path';
 
-import type {OtherPlace, ProjectHost} from '@n8n-loop/core';
+import type {OtherPlace, ProjectHost} from '@n8n-werk/core';
 import type {
   HookTrigger,
   ProjectUpdatePatch,
   ProposalChange,
-} from '@n8n-loop/protocol';
-import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
-import {PROJECT_GLYPHS} from '@n8n-loop/protocol/host-api/project-icons';
+} from '@n8n-werk/protocol';
+import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
+import {PROJECT_GLYPHS} from '@n8n-werk/protocol/host-api/project-icons';
 import {
   MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
@@ -26,7 +26,7 @@ import {
   PROJECT_IMAGE_DATA_URL_RE,
   type ProjectColor,
   type ProjectIcon,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
@@ -193,6 +193,8 @@ export function threadProjectHost(
   function here() {
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
+    if (t.orchestratorGroupId)
+      throw new Error('A project orchestrator cannot move to a checkout.');
     const p = store.project(t.projectId);
     if (!p) throw new Error("This thread's workspace is gone.");
 

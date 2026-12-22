@@ -1,13 +1,13 @@
 import {randomUUID} from 'node:crypto';
 
-import type {BrowserControl, BrowserPage} from '@n8n-loop/host';
+import type {BrowserControl, BrowserFrame, BrowserPage} from '@n8n-werk/host';
 import {
   evaluateExpression,
   findScript,
   readScript,
   toUrl,
-} from '@n8n-loop/host/desktop';
-import type {BrowserState, BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/host/desktop';
+import type {BrowserState, BrowserTab} from '@n8n-werk/protocol/host-api/ipc';
 import {
   type BrowserWindow,
   type BrowserWindowConstructorOptions,
@@ -15,6 +15,7 @@ import {
   shell,
   type WebContents,
   WebContentsView,
+  type WebFrameMain,
 } from 'electron';
 
 import {type FindKey, findKey} from './find-keys';
@@ -214,7 +215,8 @@ export class AppBrowser {
         go: where => tab().control.go(where),
         waitFor: (selector, timeoutMs) =>
           tab().control.waitFor(selector, timeoutMs),
-        evaluate: script => tab().control.evaluate(script),
+        evaluate: (script, frame) => tab().control.evaluate(script, frame),
+        frames: () => tab().control.frames?.() ?? Promise.resolve([]),
         screenshot: async () =>
           (await existing()?.control.screenshot()) ?? null,
       };
@@ -263,6 +265,8 @@ class BrowserTabView {
   private nextRef = 0;
   /** First ref number valid on the current document; anything smaller belongs to a previous page. */
   private pageFirstRef = 1;
+  /** Maps numeric ref IDs from subframes to the `WebFrameMain` they came from, so `click`/`type` route there. */
+  private readonly refFrames = new Map<number, WebFrameMain>();
   /** Real popup windows opened by the page (e.g. Google Sign-In OAuth popups). */
   private readonly popups = new Set<BrowserWindow>();
 
@@ -557,23 +561,56 @@ class BrowserTabView {
         };
 
         this.nextRef = result.nextRef;
+        const sections: string[] = [];
+        if (result.text) sections.push(result.text);
+
+        // Also read child frames (including cross-origin iframes such as embedded artifacts)
+        // and remember which frame owns each ref so click/type route there automatically.
+        const frames = this.liveFrames();
+
+        for (let i = 1; i < frames.length; i++) {
+          const child = frames[i];
+          if (!child || child.isDestroyed()) continue;
+          const prevRef = this.nextRef;
+          const sub = (await this.run(
+            readScript(this.nextRef, selector),
+            child,
+          ).catch(() => null)) as {text: string; nextRef: number} | null;
+
+          if (!sub) continue;
+
+          if (sub.nextRef > prevRef) {
+            for (let r = prevRef + 1; r <= sub.nextRef; r++)
+              this.refFrames.set(r, child);
+            this.nextRef = sub.nextRef;
+          }
+
+          if (sub.text.trim()) {
+            const label = child.url || child.name || '(embedded)';
+            sections.push(`--- iframe [${i}] ${label} ---\n${sub.text}`);
+          }
+        }
 
         return {
           page: this.page(),
-          text: result.text || '(The page has no text.)',
+          text: sections.join('\n\n') || '(The page has no text.)',
         };
       },
       click: async target => {
+        const frame = this.frameForTarget(target);
+        const script = `(() => { const el = ${findScript(target, this.pageFirstRef, this.nextRef)}; el.focus?.(); el.click(); })()`;
         await this.act(
-          `(() => { const el = ${findScript(target, this.pageFirstRef, this.nextRef)}; el.focus?.(); el.click(); })()`,
+          frame ? () => this.run(script, frame).then(() => undefined) : script,
         );
 
         return this.page();
       },
       type: async (target, text, submit) => {
+        const frame = this.frameForTarget(target);
         // Set standard form controls directly in one script (no extra IPC round-trips); fall back to
         // insertText for contenteditable elements where synthetic value setters don't apply.
-        const needsInsert = (await this.run(`(() => {
+        const needsInsert = (await this.run(
+          `(() => {
         const el = ${findScript(target, this.pageFirstRef, this.nextRef)};
         el.focus();
         if (el.isContentEditable) { el.textContent = ''; return true; }
@@ -585,7 +622,9 @@ class BrowserTabView {
         el.dispatchEvent(new Event('input', {bubbles: true}));
         el.dispatchEvent(new Event('change', {bubbles: true}));
         return false;
-      })()`)) as boolean;
+      })()`,
+          frame,
+        )) as boolean;
 
         const wc = this.ensure().webContents;
 
@@ -593,19 +632,23 @@ class BrowserTabView {
           await wc.insertText(text);
           await this.run(
             `(() => { const el = document.activeElement; el?.dispatchEvent(new Event('change', {bubbles: true})); })()`,
+            frame,
           );
         }
 
         if (submit) {
           await this.act(async () => {
-            const submitted = (await this.run(`(() => {
+            const submitted = (await this.run(
+              `(() => {
               const el = document.activeElement;
               if (el && el.form && typeof el.form.requestSubmit === 'function') {
                 el.form.requestSubmit();
                 return true;
               }
               return false;
-            })()`)) as boolean;
+            })()`,
+              frame,
+            )) as boolean;
 
             if (!submitted) {
               wc.sendInputEvent({type: 'keyDown', keyCode: 'Enter'});
@@ -643,13 +686,22 @@ class BrowserTabView {
 
         return this.page();
       },
-      evaluate: async script => {
-        const value = await this.run(evaluateExpression(script));
+      evaluate: async (script, frame) => {
+        const target =
+          frame === undefined ? undefined : this.resolveFrame(frame);
+
+        const value = await this.run(evaluateExpression(script), target);
 
         return value === undefined
           ? 'undefined'
           : JSON.stringify(value, null, 2);
       },
+      frames: async (): Promise<BrowserFrame[]> =>
+        this.liveFrames().map((f, index) => ({
+          index,
+          url: f.url,
+          name: f.name,
+        })),
       screenshot: async () => {
         // The tab comes forward so the user sees what the agent looks at, but the capture doesn't wait on that.
         this.reveal();
@@ -779,6 +831,7 @@ class BrowserTabView {
 
     wc.on('did-navigate', () => {
       this.pageFirstRef = this.nextRef + 1;
+      this.refFrames.clear();
     });
 
     const changed = () => this.push();
@@ -931,33 +984,84 @@ class BrowserTabView {
    * Electron's executeJavaScript replaces thrown page errors with a generic "Script failed to execute"
    * message, so we catch inside the page and return a tagged error object instead.
    */
-  private async run(script: string): Promise<unknown> {
+  private liveFrames(): WebFrameMain[] {
+    const wc = this.ensure().webContents;
+    const main = wc.mainFrame;
+    if (!main || main.isDestroyed()) return [];
+
+    return main.framesInSubtree.filter(f => !f.isDestroyed());
+  }
+
+  private frameForTarget(target: string): WebFrameMain | undefined {
+    const trimmed = target.trim();
+    if (!/^\d+$/.test(trimmed)) return undefined;
+    const frame = this.refFrames.get(Number(trimmed));
+    if (!frame || frame.isDestroyed()) return undefined;
+
+    return frame;
+  }
+
+  private resolveFrame(frame: number | string): WebFrameMain {
+    const frames = this.liveFrames();
+
+    if (typeof frame === 'number') {
+      const hit = frames[frame];
+      if (!hit || hit.isDestroyed())
+        throw new Error(
+          `Frame ${frame} not found (available: 0..${Math.max(0, frames.length - 1)}).`,
+        );
+
+      return hit;
+    }
+
+    const needle = frame.trim();
+    if (!needle) throw new Error('Frame selector must be non-empty.');
+
+    // Prefer exact frame name match, then URL substring match (subframes before main frame).
+    const subframes = frames.slice(1);
+    const hit =
+      subframes.find(f => f.name === needle) ??
+      frames.find(f => f.name === needle) ??
+      subframes.find(f => f.url.includes(needle)) ??
+      frames.find(f => f.url.includes(needle));
+
+    if (!hit || hit.isDestroyed())
+      throw new Error(
+        `No frame matched ${JSON.stringify(needle)}. Available frames: ${frames.map((f, i) => `[${i}] ${f.url || f.name || '(blank)'}`).join(', ') || 'none'}.`,
+      );
+
+    return hit;
+  }
+
+  private async run(script: string, frame?: WebFrameMain): Promise<unknown> {
     const wc = this.ensure().webContents;
     const wrapped = `(async () => {
       try {
-        return { __rokuraOk: true, value: await (${script}) };
+        return { __loopOk: true, value: await (${script}) };
       } catch (e) {
-        return { __rokuraOk: false, message: e instanceof Error ? e.message : String(e) };
+        return { __loopOk: false, message: e instanceof Error ? e.message : String(e) };
       }
     })()`;
 
     let result: unknown;
 
     try {
-      result = await withTimeout(
-        wc.executeJavaScript(wrapped, true),
-        "The page didn't answer within 30s.",
-      );
+      const exec =
+        frame && !frame.isDestroyed()
+          ? frame.executeJavaScript(wrapped, true)
+          : wc.executeJavaScript(wrapped, true);
+
+      result = await withTimeout(exec, "The page didn't answer within 30s.");
     } catch (err) {
       throw new Error(err instanceof Error ? err.message : String(err));
     }
 
-    if (result && typeof result === 'object' && '__rokuraOk' in result) {
+    if (result && typeof result === 'object' && '__loopOk' in result) {
       const tagged = result as
-        | {__rokuraOk: true; value: unknown}
-        | {__rokuraOk: false; message: string};
+        | {__loopOk: true; value: unknown}
+        | {__loopOk: false; message: string};
 
-      if (!tagged.__rokuraOk) throw new Error(tagged.message);
+      if (!tagged.__loopOk) throw new Error(tagged.message);
 
       return tagged.value;
     }

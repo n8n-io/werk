@@ -1,7 +1,7 @@
 import type {
   IssueLinkSource,
   ThreadIssueLink,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 /** Link sources, highest first: one only replaces a link from a source after it. */
 const SOURCES: readonly IssueLinkSource[] = [

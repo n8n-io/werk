@@ -25,7 +25,7 @@ interface EventsFixture {
     jobId: number;
   }[];
   history: {runId: number; status: string; outcome: string}[];
-  inbox: {runId: number; kind: string; since: string}[];
+  inbox: {runId: number; kind: string; since: string; reason?: string}[];
   calls: {name: string; args: Record<string, unknown>}[];
   cursors: (string | null)[];
   gap(): void;
@@ -171,6 +171,7 @@ export async function eventsFixture(): Promise<EventsFixture> {
       'failed',
       'completed',
       'progress',
+      'review_ready',
     ]),
   });
 

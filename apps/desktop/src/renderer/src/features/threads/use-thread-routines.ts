@@ -1,4 +1,4 @@
-import type {ThreadRoutine} from '@n8n-loop/protocol/host-api/thread-routines';
+import type {ThreadRoutine} from '@n8n-werk/protocol/host-api/thread-routines';
 import {useEffect, useState} from 'react';
 
 import {routineScheduleLabel} from '@/features/bots/run-routine';

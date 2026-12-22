@@ -5,7 +5,7 @@ import {
   type MemoryMoment,
   memoryDetailsText,
   systemName,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {searchWords} from '../../shared/bm25.ts';
 import {

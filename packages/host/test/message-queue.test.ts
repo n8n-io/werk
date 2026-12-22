@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
-import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent, TurnStatus} from '@n8n-werk/protocol';
+import type {QueuedMessage} from '@n8n-werk/protocol/host-api/types';
 
 import {
   MessageQueue,

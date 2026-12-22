@@ -5,7 +5,7 @@ import type {
   ScratchpadReadQuery,
   ScratchpadUpsertEntryInput,
   ScratchpadUpsertPadInput,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {ScratchpadStorage} from '../data/scratchpad-storage';
 

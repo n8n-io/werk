@@ -29,6 +29,8 @@ export interface MemoryModelChoices {
   smallModel: ModelConfig | undefined;
   models: readonly ModelConfig[];
   connection(id: string): ModelConnection | undefined;
+  /** Optional provider-specific small-model picker (e.g. checking subscription plan availability). */
+  smallModelFor?(thread: ModelConnection): ModelConfig;
 }
 
 /** Makes a model callable; `resolveModel` by default, or a host's own (e.g. one that goes through a proxy). */
@@ -94,7 +96,9 @@ export function resolveMemoryModel(
     const conn = settings.connection(chosen.id);
     if (conn) candidates.push({...conn, config: minimalReasoning(conn.config)});
   } else {
-    const providerSmall = titleModelConfig(catalog, thread.config);
+    const providerSmall = settings.smallModelFor
+      ? settings.smallModelFor(thread)
+      : titleModelConfig(catalog, thread.config);
 
     if (providerSmall.modelId !== thread.config.modelId) {
       candidates.push({...thread, config: providerSmall});

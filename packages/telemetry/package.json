@@ -1,5 +1,5 @@
 {
-  "name": "@n8n-loop/telemetry",
+  "name": "@n8n-werk/telemetry",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -18,7 +18,7 @@
     "posthog-node": "^5.9.0"
   },
   "devDependencies": {
-    "@n8n-loop/config": "workspace:*",
+    "@n8n-werk/config": "workspace:*",
     "@types/react": "^19.3.0",
     "react": "^19.3.0"
   },

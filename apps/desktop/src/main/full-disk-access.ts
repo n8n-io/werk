@@ -2,7 +2,7 @@ import {closeSync, openSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
-import type {Handlers} from '@n8n-loop/host';
+import type {Handlers} from '@n8n-werk/host';
 import {shell} from 'electron';
 
 const FULL_DISK_ACCESS_URL =

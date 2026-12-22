@@ -1,8 +1,8 @@
 import {
   type Bot,
   DEFAULT_BOT_TEAM_MAX_DEPTH,
-} from '@n8n-loop/protocol/host-api/bots';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/bots';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 export type BotNodeLike = Pick<Bot, 'id' | 'name' | 'parentId'>;
 export type BotWaitingNodeLike = BotNodeLike & Pick<Bot, 'threadId'>;

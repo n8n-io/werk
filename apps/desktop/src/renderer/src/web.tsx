@@ -1,4 +1,4 @@
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 
@@ -20,8 +20,8 @@ import './styles/index.css';
 /** The web client's entry: the desktop renderer, talking to the cloud host that serves this page. */
 
 const LEGACY_TOKEN_KEY = 'rokura.deviceToken';
-const RELOADED_KEY = 'n8n-loop.reloadedForHost';
-const PRELOAD_RELOAD_KEY = 'n8n-loop.reloadedForAssets';
+const RELOADED_KEY = 'n8n-werk.reloadedForHost';
+const PRELOAD_RELOAD_KEY = 'n8n-werk.reloadedForAssets';
 // The cloud host serves this page, so its API is on the same origin.
 const BASE = '';
 
@@ -56,17 +56,24 @@ function clearLegacyToken(): void {
   }
 }
 
-async function readCapabilities(): Promise<SignInMode> {
+async function readCapabilities(): Promise<{
+  signIn: SignInMode;
+  telemetryDisabled: boolean;
+}> {
   const caps = (await fetch(`${BASE}${API_ROUTES.capabilities}`)
     .then(r => (r.ok ? r.json() : {}))
-    .catch(() => ({}))) as {signIn?: SignInMode};
+    .catch(() => ({}))) as {signIn?: SignInMode; telemetryDisabled?: boolean};
 
-  return caps.signIn === 'google' || caps.signIn === 'local'
-    ? caps.signIn
-    : 'pairing';
+  return {
+    signIn:
+      caps.signIn === 'google' || caps.signIn === 'local'
+        ? caps.signIn
+        : 'pairing',
+    telemetryDisabled: caps.telemetryDisabled === true,
+  };
 }
 
-function start(signedInEmail?: string): void {
+function start(signedInEmail?: string, telemetryDisabled = false): void {
   let unauthorizedCheck: Promise<void> | null = null;
   let notified = false;
 
@@ -88,7 +95,7 @@ function start(signedInEmail?: string): void {
       if (isExplicitWebSignOut() || notified) return;
       notified = true;
       clearLegacyToken();
-      const provider = await readCapabilities();
+      const {signIn: provider} = await readCapabilities();
 
       emitUnexpectedWebSignOut({
         reason:
@@ -114,6 +121,7 @@ function start(signedInEmail?: string): void {
       onReconnect: () => {
         window.dispatchEvent(new Event(HOST_RECONNECTED_EVENT));
       },
+      telemetryDisabled,
     }),
   );
 
@@ -126,7 +134,7 @@ async function showFrontDoor(
   root: ReturnType<typeof createRoot>,
   error?: string,
 ): Promise<void> {
-  const mode = await readCapabilities();
+  const {signIn: mode} = await readCapabilities();
 
   root.render(
     <StrictMode>
@@ -148,6 +156,7 @@ async function showFrontDoor(
 
 async function boot(): Promise<void> {
   const root = createRoot(document.getElementById('root')!);
+  const capsPromise = readCapabilities();
 
   try {
     const signedIn = await finishSignIn(BASE);
@@ -155,9 +164,10 @@ async function boot(): Promise<void> {
     if (signedIn) {
       // POST /auth/token already set the HttpOnly session cookie; remove any legacy localStorage token.
       clearLegacyToken();
+      const {telemetryDisabled} = await capsPromise;
       root.unmount();
 
-      return start();
+      return start(undefined, telemetryDisabled);
     }
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
@@ -180,9 +190,10 @@ async function boot(): Promise<void> {
         account?: {email?: string};
       };
 
+      const {telemetryDisabled} = await capsPromise;
       root.unmount();
 
-      return start(body.account?.email);
+      return start(body.account?.email, telemetryDisabled);
     }
 
     if (res.status === 401) {
@@ -194,7 +205,7 @@ async function boot(): Promise<void> {
     root.render(
       <StrictMode>
         <ConnectionErrorPage
-          message={`The server returned ${res.status}. Your session is still saved — try again in a moment.`}
+          message={`The server returned ${res.status}. Your session is still saved. Try again in a moment.`}
           onRetry={() => {
             root.unmount();
             void boot();

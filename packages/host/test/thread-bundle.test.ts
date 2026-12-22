@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import {zipSync} from 'fflate';
 
 import {testEnv} from './host-env.ts';
@@ -23,7 +23,7 @@ const ev = (e: object) => ({sessionId: 'x', seq: seq++, ...e}) as CoreEvent;
 async function samsThread() {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const home = mkdtempSync(path.join(tmpdir(), 'rokura-sam-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'loop-sam-'));
   const repo = path.join(home, 'code', 'shop');
   mkdirSync(repo, {recursive: true});
   const store = await WorkspaceStore.open(null, path.join(home, 'data'));
@@ -97,7 +97,7 @@ async function exportIt(sam: Awaited<ReturnType<typeof samsThread>>) {
 /** My app, with one model enabled, and a project of my own. */
 async function myApp() {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
-  const home = mkdtempSync(path.join(tmpdir(), 'rokura-me-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'loop-me-'));
   const repo = path.join(home, 'work', 'shop');
   mkdirSync(repo, {recursive: true});
   const store = await WorkspaceStore.open(null, path.join(home, 'data'));
@@ -510,4 +510,95 @@ test('re-exporting an import keeps where it came from first', async () => {
   assert.equal(manifest.importedFrom?.threadId, sam.thread.id);
   assert.equal(manifest.importedFrom?.importedFrom, undefined);
   void readFileSync;
+});
+
+test('restorePaths leaves identifiers like $projectName and $threadId untouched while restoring path placeholders', async () => {
+  const {restorePaths} = await import('../src/thread-bundle/scrub.ts');
+  const input =
+    'const $projectName = "app"; const $project_id = 1; const $threadId = 42; ' +
+    'paths: $project/src, $project2/api, $thread/img.png, ~/notes.md';
+
+  const restored = restorePaths(input, {
+    home: '/Users/bob',
+    projects: ['/Users/bob/work/shop', '/Users/bob/work/api'],
+    thread: '/Users/bob/data/attachments/t1',
+  });
+
+  assert.equal(
+    restored,
+    'const $projectName = "app"; const $project_id = 1; const $threadId = 42; ' +
+      'paths: /Users/bob/work/shop/src, /Users/bob/work/api/api, /Users/bob/data/attachments/t1/img.png, /Users/bob/notes.md',
+  );
+});
+
+test('export scrubs secrets from attachment and page filenames, disambiguates collisions, and round-trips on import', async () => {
+  const sam = await samsThread();
+  const {threadPagesRoot} = await import('../src/canvas/preview-files');
+  const keyA = 'AKIAIOSFODNN7EXAMPLE';
+  const keyB = 'AKIAI44QH8DHBEXAMPLE';
+  writeFileSync(
+    path.join(sam.store.attachmentsDir(sam.thread.id), `${keyA}.txt`),
+    'first\n',
+  );
+
+  writeFileSync(
+    path.join(sam.store.attachmentsDir(sam.thread.id), `${keyB}.txt`),
+    'second\n',
+  );
+
+  const pagesDir = threadPagesRoot(sam.repo, sam.thread.id);
+  mkdirSync(pagesDir, {recursive: true});
+  writeFileSync(path.join(pagesDir, `${keyA}.html`), '<p>page</p>');
+
+  const {bytes} = await exportIt(sam);
+  const {readThreadBundle, importThreadBundle} =
+    await import('../src/thread-bundle/import.ts');
+
+  const bundle = readThreadBundle(bytes);
+  const names = [...bundle.files.keys()];
+
+  assert.equal(
+    names.some(n => n.includes(keyA) || n.includes(keyB)),
+    false,
+  );
+
+  const {REDACTED_SECRET} =
+    await import('@n8n-werk/protocol/host-api/thread-bundle');
+
+  assert.ok(names.includes(`attachments/${REDACTED_SECRET}.txt`));
+  assert.ok(names.includes(`attachments/${REDACTED_SECRET}-2.txt`));
+  assert.ok(names.includes(`pages/${REDACTED_SECRET}.html`));
+
+  const me = await myApp();
+  const imported = await importThreadBundle(
+    {store: me.store, settings: me.settings, homeDir: me.home},
+    bundle,
+    me.project.id,
+  );
+
+  assert.ok(
+    existsSync(
+      path.join(me.store.attachmentsDir(imported.id), `${REDACTED_SECRET}.txt`),
+    ),
+  );
+
+  assert.ok(
+    existsSync(
+      path.join(
+        me.store.attachmentsDir(imported.id),
+        `${REDACTED_SECRET}-2.txt`,
+      ),
+    ),
+  );
+
+  assert.equal(
+    readFileSync(
+      path.join(
+        threadPagesRoot(me.repo, imported.id),
+        `${REDACTED_SECRET}.html`,
+      ),
+      'utf8',
+    ),
+    '<p>page</p>',
+  );
 });

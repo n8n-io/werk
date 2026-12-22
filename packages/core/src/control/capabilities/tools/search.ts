@@ -97,7 +97,7 @@ export const search = toolFromDef({
     const multi = sandbox.mounts.length > 1;
     let stdout = '';
     // A saved tool output, outside the workspace, is searched where it is.
-    const targets = (await isToolOutput(p))
+    const targets = (await isToolOutput(p, sandbox.toolOutputFiles))
       ? [{cwd: path.dirname(p), target: path.basename(p), name: ''}]
       : sandbox.locate(p).map(({mount, abs}) => ({
           cwd: mount.path,

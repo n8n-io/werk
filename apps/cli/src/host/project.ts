@@ -1,7 +1,7 @@
 import {basename, isAbsolute, relative} from 'node:path';
 
-import type {HostClient} from '@n8n-loop/host';
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+import type {HostClient} from '@n8n-werk/host';
+import type {Project} from '@n8n-werk/protocol/host-api/types';
 
 /** Whether `dir` is `folder` or inside it. */
 function within(folder: string, dir: string): boolean {

@@ -1,11 +1,17 @@
 import {z} from 'zod';
 
-/** The other coding agents n8n Loop can bring a setup over from. */
+/** The other coding agents n8n Werk can bring a setup over from. */
 export const ImportAppId = z.enum([
   'claude-code',
+  'claude-desktop',
   'codex',
   'cursor',
+  'vscode',
+  'windsurf',
+  'kiro',
+  'gemini-cli',
   'opencode',
+  'orca',
 ]);
 export type ImportAppId = z.infer<typeof ImportAppId>;
 
@@ -13,6 +19,11 @@ export type ImportAppId = z.infer<typeof ImportAppId>;
 export interface ImportApp {
   id: ImportAppId;
   name: string;
+  /**
+   * Some or all of it couldn't be read: only its settings file, likely a mistake in it, or its data, e.g. after it
+   * changed where or how it keeps it.
+   */
+  unreadable?: 'settings' | 'data';
 }
 
 /** One thing that can be imported: an MCP server, a folder to open as a project, or a skill. */
@@ -24,12 +35,14 @@ export interface ImportItem {
   from: ImportAppId[];
   /** A folder, for projects. */
   path?: string;
-  /** n8n Loop already has it: listed so the user sees it was found, never imported again. */
+  /** Unix ms timestamp of the latest local activity, for projects. */
+  lastActiveAt?: number;
+  /** n8n Werk already has it: listed so the user sees it was found, never imported again. */
   existing?: true;
 }
 
 /**
- * What the other agents on this computer have. Anything already in n8n Loop (a server of the same name, a folder that
+ * What the other agents on this computer have. Anything already in n8n Werk (a server of the same name, a folder that
  * is already a project, a skill of the same name) is marked `existing`. Secrets are never part of it.
  */
 export interface ImportScan {
@@ -55,6 +68,8 @@ export interface ImportResult {
   connections: number;
   projects: number;
   skills: number;
-  /** One line per item that failed, for the user. */
-  problems: string[];
+  /** How many of the connections may ask the user to sign in. */
+  signIns: number;
+  /** The items that failed, with why in the user's words. */
+  problems: {name: string; reason: string}[];
 }

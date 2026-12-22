@@ -14,7 +14,7 @@ import {
   type CommentThread,
   isUnsent,
   MAX_COMMENT_THREADS,
-} from '@n8n-loop/protocol/host-api/comments';
+} from '@n8n-werk/protocol/host-api/comments';
 
 /** A thread's comment threads, kept next to its saved pages in its attachments folder. */
 const FILE = 'comments.json';

@@ -4,8 +4,8 @@ import {
   isRecommendedBoardModel,
   RECOMMENDED_BOARD_EFFORT,
   RECOMMENDED_BOARD_MODEL_LABEL,
-} from '@n8n-loop/protocol/host-api/board';
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/board';
+import type {Project} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowRightIcon,
   CheckCircle2Icon,

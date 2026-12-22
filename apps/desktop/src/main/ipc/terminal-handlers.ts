@@ -1,5 +1,5 @@
-import type {Place, TerminalHandlers} from '@n8n-loop/host';
-import {hostTerminalCall} from '@n8n-loop/protocol/host-api/capabilities';
+import type {Place, TerminalHandlers} from '@n8n-werk/host';
+import {hostTerminalCall} from '@n8n-werk/protocol/host-api/capabilities';
 
 import type {Tabs} from '../tabs';
 import type {Terminals} from '../terminals';

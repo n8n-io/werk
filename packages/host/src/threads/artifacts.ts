@@ -1,13 +1,13 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import {
   artifactKind,
   type ThreadArtifact,
-} from '@n8n-loop/protocol/host-api/artifacts';
+} from '@n8n-werk/protocol/host-api/artifacts';
 import {
   CodeGuideInput,
   SHOW_CODE_GUIDE,
-} from '@n8n-loop/protocol/host-api/code-guide';
-import {previewPages} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/code-guide';
+import {previewPages} from '@n8n-werk/protocol/host-api/preview';
 
 /** How many of a project's most recently updated threads listProjectArtifacts reads, so the list stays quick. */
 export const RECENT_THREADS = 30;

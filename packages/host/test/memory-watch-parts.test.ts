@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {MemoryKind} from '@n8n-loop/core';
-import type {CoreEvent, MemoryEntry, MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryKind} from '@n8n-werk/core';
+import type {CoreEvent, MemoryEntry, MemoryScope} from '@n8n-werk/protocol';
 
 import {failPass, idle, redirection} from '../src/memory-watch/detectors.ts';
 import {GUARDS} from '../src/memory-watch/guards.ts';

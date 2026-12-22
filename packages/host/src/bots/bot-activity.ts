@@ -1,9 +1,9 @@
-import {type CoreEvent, parseMcpToolName} from '@n8n-loop/protocol';
+import {type CoreEvent, parseMcpToolName} from '@n8n-werk/protocol';
 import {
   type BotActivity,
   type BotPace,
   MESSAGE_BOT,
-} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bots';
 
 /** Looking around rather than doing: left out of what a bot did. */
 const QUIET = new Set([
@@ -95,6 +95,16 @@ export function botActivity(
       case 'tool.finished': {
         const t = started.get(e.callId);
         if (!t || (!t.app && QUIET.has(t.tool))) break;
+        // Hide run_script only when its trace is complete (strictly below MAX_SCRIPT_STEPS = 64)
+        // and every recorded step is a quiet read/lookup tool.
+        if (
+          !t.app &&
+          t.tool === 'run_script' &&
+          e.scriptSteps?.length &&
+          e.scriptSteps.length < 64 &&
+          e.scriptSteps.every(s => QUIET.has(s.tool))
+        )
+          break;
         const answer = answers.get(e.callId);
         out.push({
           callId: e.callId,

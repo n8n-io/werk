@@ -15,7 +15,8 @@ import './styles/index.css';
 
 document.body.dataset.platform = host.platform;
 applyAccessibility();
-applyTheme();
+// The find bar has a restricted IPC allowlist; theme changes propagate from the main window via localStorage.
+applyTheme({syncHost: false});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

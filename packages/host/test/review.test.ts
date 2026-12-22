@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {EMPTY_REVIEW} from '@n8n-loop/protocol/host-api/review';
+import {EMPTY_REVIEW} from '@n8n-werk/protocol/host-api/review';
 
 import {
   compactDiff,

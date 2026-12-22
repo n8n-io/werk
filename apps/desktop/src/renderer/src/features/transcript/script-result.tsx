@@ -1,4 +1,4 @@
-import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
+import type {ScriptStep, ToolFileEdit} from '@n8n-werk/protocol';
 import {
   Code2Icon,
   CornerDownRightIcon,
@@ -8,7 +8,13 @@ import {
   SearchIcon,
   TerminalIcon,
 } from 'lucide-react';
-import {type ReactElement, type ReactNode, useEffect, useState} from 'react';
+import {
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {CodeBlock, CodePre} from '@/components/code-block';
 import {languageFor} from '@/components/code-languages';
@@ -115,6 +121,7 @@ function isNonZeroExit(step: ScriptStep): boolean {
 
 function stepMeta(step: ScriptStep): string {
   if (step.status === 'running') return 'Unfinished';
+  if (step.status === 'denied') return 'Denied';
 
   if (step.exitCode !== undefined) {
     return step.exitCode === 0 ? 'Passed' : `Exit ${step.exitCode}`;
@@ -135,9 +142,14 @@ function stepMeta(step: ScriptStep): string {
 }
 
 function stepsSummary(steps: ScriptStep[]): string {
-  const c = {edit: 0, read: 0, search: 0, list: 0, cmd: 0, other: 0};
+  const c = {edit: 0, read: 0, search: 0, list: 0, cmd: 0, other: 0, denied: 0};
 
   for (const s of steps) {
+    if (s.status === 'denied') {
+      c.denied++;
+      continue;
+    }
+
     if (s.tool === 'read_file') c.read++;
     else if (s.tool === 'list_files') c.list++;
     else if (s.tool === 'search') c.search++;
@@ -153,6 +165,7 @@ function stepsSummary(steps: ScriptStep[]): string {
     c.list && `${c.list} listed`,
     c.cmd && plural(c.cmd, 'command'),
     c.other && plural(c.other, 'call'),
+    c.denied && `${c.denied} denied`,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -251,7 +264,7 @@ function DiffSquares({
   );
 }
 
-/** Shows the first ~16 lines with a fade and a "Show all" link; shorter content shows whole. */
+/** Shows the first ~16 lines with a fade and a "Show all" link; clicking enables bounded scrolling. */
 function Capped({
   lines,
   unit = 'lines',
@@ -262,25 +275,45 @@ function Capped({
   children: ReactNode;
 }): ReactElement {
   const [all, setAll] = useState(false);
-  const capped = lines > CAP && !all;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const overflows = lines > CAP;
+  const capped = overflows && !all;
+  const scrollable = overflows && all;
+
+  const toggle = () => {
+    setAll(prev => {
+      if (prev && bodyRef.current) bodyRef.current.scrollTop = 0;
+
+      return !prev;
+    });
+  };
 
   return (
     <div className="border-b border-hairline bg-code-bg">
       <div
-        className={cn('relative', capped && 'max-h-[288px] overflow-hidden')}
+        ref={bodyRef}
+        className={cn(
+          'relative',
+          capped && 'max-h-[288px] overflow-hidden',
+          scrollable &&
+            'max-h-[420px] overflow-y-auto [&::-webkit-scrollbar-thumb]:bg-surface-strong [&::-webkit-scrollbar-thumb:hover]:bg-hairline-strong',
+        )}
       >
         {children}
         {capped && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-linear-to-b from-transparent to-code-bg" />
         )}
       </div>
-      {capped && (
+      {overflows && (
         <button
           type="button"
-          onClick={() => setAll(true)}
-          className="w-full cursor-pointer py-1.5 pl-[33px] text-left text-[11.5px] text-muted-soft transition-colors hover:text-ink"
+          onClick={toggle}
+          className={cn(
+            'w-full cursor-pointer py-1.5 pl-[33px] text-left text-[11.5px] text-muted-soft transition-colors hover:text-ink',
+            scrollable && 'border-t border-hairline/70',
+          )}
         >
-          Show all {lines} {unit}
+          {scrollable ? 'Show less' : `Show all ${lines} ${unit}`}
         </button>
       )}
     </div>
@@ -835,7 +868,9 @@ function StepDetail({
           command={step.subject}
           output={termOutput}
           running={step.status === 'running'}
-          failed={step.status === 'error' && !softExit}
+          failed={
+            (step.status === 'error' || step.status === 'denied') && !softExit
+          }
           flush
           padding="py-2.5 pr-3 pl-[33px]"
         />
@@ -909,7 +944,7 @@ function OpenFileButton({
 function stepTone(step: ScriptStep, soft: boolean, boldSoft = false): string {
   if (soft)
     return boldSoft ? 'font-medium text-warning-ink' : 'text-warning-ink';
-  if (step.status === 'error') return 'text-danger';
+  if (step.status === 'error' || step.status === 'denied') return 'text-danger';
 
   return 'text-muted-soft';
 }
@@ -1023,7 +1058,9 @@ function InlineStep({
     canReadPreview ||
     (step.tool === 'run_command' && step.exitCode !== undefined);
 
-  const [open, setOpen] = useState(step.status === 'error' && !soft);
+  const [open, setOpen] = useState(
+    (step.status === 'error' || step.status === 'denied') && !soft,
+  );
 
   const isFileStep = FILE_TOOLS.has(step.tool) && Boolean(step.subject);
   const {name, dir} = isFileStep
@@ -1226,10 +1263,13 @@ function footerStatus(
 function failureSummary(
   steps: ScriptStep[],
   failedCount: number,
+  deniedCount: number,
   timedOut: boolean,
 ): string {
   if (timedOut) return 'Timed out';
   if (steps.length === 1 && steps[0]) return stepMeta(steps[0]);
+  if (deniedCount === failedCount)
+    return `${plural(deniedCount, 'step')} denied`;
 
   return `${plural(failedCount, 'step')} failed`;
 }
@@ -1277,7 +1317,11 @@ function SourceDrawer({
 export function ScriptSummary({item}: {item: ScriptItem}): ReactElement | null {
   const steps = item.scriptSteps;
   if (!steps?.length) return null;
-  const failed = steps.filter(s => s.status === 'error' && !isNonZeroExit(s));
+  const failed = steps.filter(
+    s => (s.status === 'error' && !isNonZeroExit(s)) || s.status === 'denied',
+  );
+
+  const deniedCount = failed.filter(s => s.status === 'denied').length;
   const softExit =
     item.status === 'ok'
       ? steps.find(s => s.exitCode !== undefined && s.exitCode !== 0)
@@ -1288,7 +1332,7 @@ export function ScriptSummary({item}: {item: ScriptItem}): ReactElement | null {
   if (timedOut || failed.length) {
     return (
       <span className="shrink-0 text-[11.5px] text-danger">
-        {failureSummary(steps, failed.length, timedOut)}
+        {failureSummary(steps, failed.length, deniedCount, timedOut)}
       </span>
     );
   }
@@ -1335,7 +1379,9 @@ export function ScriptResult({
   const failed =
     timeout ||
     item.status === 'error' ||
-    steps.some(s => s.status === 'error' && !isNonZeroExit(s));
+    steps.some(
+      s => (s.status === 'error' && !isNonZeroExit(s)) || s.status === 'denied',
+    );
 
   const repeated = steps.some(s => s.output === text);
   const hasReturn =

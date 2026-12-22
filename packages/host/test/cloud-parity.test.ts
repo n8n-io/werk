@@ -5,8 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 
-import {listProviders} from '@n8n-loop/core';
-import {CloudSandbox, localBoxes} from '@n8n-loop/sandbox';
+import {listProviders} from '@n8n-werk/core';
+import {CloudSandbox, localBoxes} from '@n8n-werk/sandbox';
 
 import {CloudGit} from '../src/cloud/cloud-git';
 import {createHost} from '../src/create-host';
@@ -46,7 +46,7 @@ function makeRepo(dir: string): string {
 }
 
 test('cloud file handlers list, search, read text and images from the cloud sandbox', async () => {
-  const dir = tempDir('rokura-cloud-files-');
+  const dir = tempDir('loop-cloud-files-');
   const boxRoot = join(dir, 'boxes');
   const provider = localBoxes(boxRoot);
   const origin = makeRepo(dir);
@@ -116,7 +116,7 @@ test('cloud file handlers list, search, read text and images from the cloud sand
 });
 
 test('localBoxes streaming exec supports onChunk and AbortSignal for background jobs', async () => {
-  const dir = tempDir('rokura-cloud-stream-');
+  const dir = tempDir('loop-cloud-stream-');
   const provider = localBoxes(dir);
 
   try {
@@ -153,7 +153,7 @@ test('localBoxes streaming exec supports onChunk and AbortSignal for background 
 });
 
 test('CloudGit supports branchLog and discard for tracked and untracked files', async () => {
-  const dir = tempDir('rokura-cloud-git-');
+  const dir = tempDir('loop-cloud-git-');
   const provider = localBoxes(dir);
   const origin = makeRepo(dir);
 
@@ -191,7 +191,7 @@ test('CloudGit supports branchLog and discard for tracked and untracked files', 
 });
 
 test('cloud-only host defaults to cloud placement, isolates imports/themes, and supports worktrees + bots', async () => {
-  const dir = tempDir('rokura-cloud-only-fixes-');
+  const dir = tempDir('loop-cloud-only-fixes-');
   const boxRoot = join(dir, 'boxes');
   const provider = localBoxes(boxRoot);
   const origin = makeRepo(dir);

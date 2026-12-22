@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 
 export const usage = {
@@ -74,7 +74,7 @@ export function thinkingStep(
 }
 
 export function tempSandbox() {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-test-'));
 
   return {dir, sandbox: new LocalSandbox({root: dir, isolation: 'none'})};
 }

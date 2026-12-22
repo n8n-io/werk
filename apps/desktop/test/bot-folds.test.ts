@@ -15,7 +15,7 @@ test('bot folds restore valid IDs, persist changes and sync other windows', asyn
     assert.fail('not subscribed');
 
   (globalThis as {window?: unknown}).window = {
-    n8nLoop: {
+    n8nWerk: {
       getViewState: async () => ({
         copiedFromWindow: true,
         botFolds: ['vp', 42, null, '', 'lead', 'vp'],

@@ -1,10 +1,11 @@
 import type {ModelMessage} from 'ai';
 import {z} from 'zod';
 
-import {turnStarts} from '../../intelligence/memory/marks.ts';
+import {latestResume, turnStarts} from '../../intelligence/memory/marks.ts';
 import {
   renderMessage,
   renderPart,
+  resultText,
 } from '../../intelligence/memory/transcript.ts';
 import {errorMessage} from '../../shared/errors.ts';
 import {safeCut, safeSlice} from '../../shared/text.ts';
@@ -21,6 +22,8 @@ const MAX_OUTPUT = 30_000;
 const MAX_MATCHES = 50;
 const DEFAULT_TURN_LIST_LIMIT = 30;
 const MAX_TURN_LIST_LIMIT = 100;
+const DEFAULT_STEP_LIST_LIMIT = 50;
+const MAX_STEP_LIST_LIMIT = 200;
 
 export interface ThreadHistoryReader {
   /** Optional windowed turn reader backed by SQL so giant threads don't load entirely into RAM. */
@@ -41,6 +44,764 @@ export interface ThreadHistoryReader {
   loadFull: (threadId: string) => Promise<readonly ModelMessage[] | null>;
 }
 
+/** Session-scoped access to the current thread's messages and optional cross-thread reader, for `run_script`. */
+export interface HistoryAccess {
+  messages: () => readonly ModelMessage[];
+  reader?: ThreadHistoryReader;
+}
+
+export interface HistoryStepSummary {
+  step: number;
+  role: ModelMessage['role'];
+  tool?: string;
+  toolCallId?: string;
+  title?: string;
+  outputChars?: number;
+  preview: string;
+}
+
+export interface HistorySearchHit {
+  turn: number;
+  step: number;
+  role: ModelMessage['role'];
+  tool?: string;
+  toolCallId?: string;
+  line: string;
+}
+
+export interface HistoryToolCallRecord {
+  turn: number;
+  step: number;
+  toolCallId: string;
+  tool: string;
+  input?: unknown;
+  output?: string;
+}
+
+export interface HistoryListResult {
+  totalTurns?: number;
+  turns?: {turn: number; preview: string; messages: number}[];
+  turn?: number;
+  totalSteps?: number;
+  steps?: HistoryStepSummary[];
+}
+
+export interface HistoryScriptApi {
+  list: (opts?: {
+    threadId?: string;
+    thread_id?: string;
+    turn?: number;
+    offset?: number;
+    limit?: number;
+    tail?: number | boolean;
+    tool?: string;
+  }) => Promise<HistoryListResult>;
+  search: (
+    pattern:
+      | string
+      | RegExp
+      | {
+          pattern?: string | RegExp;
+          query?: string | RegExp;
+          search?: string | RegExp;
+          threadId?: string;
+          thread_id?: string;
+          role?: string;
+          tool?: string;
+          newestFirst?: boolean;
+          newest_first?: boolean;
+          limit?: number;
+          includeCurrentTurn?: boolean;
+        },
+    opts?: {
+      threadId?: string;
+      thread_id?: string;
+      role?: string;
+      tool?: string;
+      newestFirst?: boolean;
+      newest_first?: boolean;
+      limit?: number;
+      includeCurrentTurn?: boolean;
+    },
+  ) => Promise<HistorySearchHit[]>;
+  read: (
+    opts:
+      | string
+      | {
+          threadId?: string;
+          thread_id?: string;
+          turn?: number;
+          toolCallId?: string;
+          tool_call_id?: string;
+          steps?: number | [number] | [number, number];
+          includeToolResults?: boolean;
+          include_tool_results?: boolean;
+        },
+  ) => Promise<string | HistoryToolCallRecord>;
+}
+
+type RawPart = {
+  type: string;
+  toolName?: string;
+  toolCallId?: string;
+  input?: unknown;
+  output?: unknown;
+  text?: string;
+} & Record<string, unknown>;
+
+function normalizeReader(
+  loadThread?:
+    | ((threadId: string) => Promise<readonly ModelMessage[] | null>)
+    | ThreadHistoryReader,
+): ThreadHistoryReader | undefined {
+  return typeof loadThread === 'function' ? {loadFull: loadThread} : loadThread;
+}
+
+function clampInt(
+  value: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const n =
+    typeof value === 'number' && Number.isFinite(value)
+      ? Math.floor(value)
+      : fallback;
+
+  return Math.max(min, Math.min(n, max));
+}
+
+function cloneValue<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+
+  try {
+    return structuredClone(value);
+  } catch {
+    try {
+      return JSON.parse(JSON.stringify(value)) as T;
+    } catch {
+      return value;
+    }
+  }
+}
+
+function summarizeTurnSteps(
+  turnMessages: readonly ModelMessage[],
+  opts: {
+    offset?: number;
+    limit?: number;
+    tail?: number | boolean;
+    tool?: string;
+  } = {},
+): {totalSteps: number; steps: HistoryStepSummary[]} {
+  // Map toolCallId -> output length so each tool-call step carries its result size.
+  const outputCharsByCall = new Map<string, number>();
+
+  for (const m of turnMessages) {
+    if (!Array.isArray(m.content)) continue;
+
+    for (const part of m.content as readonly RawPart[]) {
+      if (part?.type === 'tool-result' && typeof part.toolCallId === 'string') {
+        outputCharsByCall.set(part.toolCallId, resultText(part.output).length);
+      }
+    }
+  }
+
+  const groups: HistoryStepSummary[][] = [];
+  let stepNum = 0;
+
+  for (const m of turnMessages) {
+    if (m.role === 'tool') continue;
+    stepNum++;
+
+    if (Array.isArray(m.content)) {
+      const calls = (m.content as readonly RawPart[]).filter(
+        p => p?.type === 'tool-call',
+      );
+
+      if (calls.length > 0) {
+        const stepGroup: HistoryStepSummary[] = [];
+
+        for (const call of calls) {
+          const toolName =
+            typeof call.toolName === 'string' ? call.toolName : 'tool';
+
+          if (opts.tool && toolName !== opts.tool) continue;
+          const inp = call.input as Record<string, unknown> | undefined;
+          const title =
+            typeof inp?.title === 'string'
+              ? inp.title
+              : typeof inp?.command === 'string'
+                ? clip(inp.command, 100)
+                : typeof inp?.path === 'string'
+                  ? inp.path
+                  : undefined;
+
+          const callId =
+            typeof call.toolCallId === 'string' ? call.toolCallId : undefined;
+
+          stepGroup.push({
+            step: stepNum,
+            role: m.role,
+            tool: toolName,
+            ...(callId ? {toolCallId: callId} : {}),
+            ...(title ? {title} : {}),
+            ...(callId && outputCharsByCall.has(callId)
+              ? {outputChars: outputCharsByCall.get(callId)}
+              : {}),
+            preview: clip(
+              title || JSON.stringify(call.input ?? {}).replace(/\s+/g, ' '),
+              140,
+            ),
+          });
+        }
+
+        if (stepGroup.length > 0) groups.push(stepGroup);
+
+        continue;
+      }
+    }
+
+    if (opts.tool) continue;
+    const text = renderMessage(m, {
+      reasoning: false,
+      stripSystemBlocks: m.role === 'user',
+    })
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    groups.push([
+      {
+        step: stepNum,
+        role: m.role,
+        preview: clip(text, 140),
+      },
+    ]);
+  }
+
+  const totalSteps = stepNum;
+
+  if (opts.tail !== undefined && opts.tail !== false) {
+    const rawTail =
+      opts.tail === true ? (opts.limit ?? DEFAULT_STEP_LIST_LIMIT) : opts.tail;
+
+    const n = clampInt(
+      rawTail,
+      DEFAULT_STEP_LIST_LIMIT,
+      1,
+      MAX_STEP_LIST_LIMIT,
+    );
+
+    return {totalSteps, steps: groups.slice(-n).flat()};
+  }
+
+  const offset = clampInt(opts.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  const limit = clampInt(
+    opts.limit,
+    DEFAULT_STEP_LIST_LIMIT,
+    1,
+    MAX_STEP_LIST_LIMIT,
+  );
+
+  return {totalSteps, steps: groups.slice(offset, offset + limit).flat()};
+}
+
+function compileSearchPattern(pattern: string | RegExp): RegExp {
+  // Handle RegExp objects created inside a vm.createContext realm (where instanceof RegExp is false).
+  if (
+    pattern &&
+    typeof pattern === 'object' &&
+    'source' in pattern &&
+    typeof (pattern as {source: unknown}).source === 'string'
+  ) {
+    const flags =
+      'flags' in pattern &&
+      typeof (pattern as {flags: unknown}).flags === 'string'
+        ? (pattern as {flags: string}).flags.replace(/[gy]/g, '')
+        : 'i';
+
+    return new RegExp((pattern as {source: string}).source, flags);
+  }
+
+  return new RegExp(String(pattern), 'i');
+}
+
+function searchMessagesStructured(
+  messages: readonly ModelMessage[],
+  pattern: string | RegExp,
+  opts: {
+    role?: string;
+    tool?: string;
+    newestFirst?: boolean;
+    limit?: number;
+    excludeCallId?: string;
+    beforeIndex?: number;
+  } = {},
+): HistorySearchHit[] {
+  const re = compileSearchPattern(pattern);
+  const limit = clampInt(opts.limit, MAX_MATCHES, 1, 200);
+  const newestFirst = opts.newestFirst ?? true;
+  const roleFilter =
+    opts.role && !/^(all|\*|any)$/i.test(opts.role.trim())
+      ? opts.role.trim()
+      : undefined;
+
+  const toolFilter =
+    opts.tool && !/^(all|\*|any)$/i.test(opts.tool.trim())
+      ? opts.tool.trim()
+      : undefined;
+
+  const starts = turnStarts(messages);
+
+  // Precompute turn number and 1-based step number within each turn for every message.
+  const turnOfMsg: number[] = Array.from({length: messages.length});
+  const stepOfMsg: number[] = Array.from({length: messages.length});
+  let curTurn = 0;
+  let curStep = 0;
+  let nextStartIdx = 0;
+
+  for (let i = 0; i < messages.length; i++) {
+    if (starts[nextStartIdx] === i) {
+      curTurn++;
+      curStep = 0;
+      nextStartIdx++;
+    }
+
+    if (messages[i]!.role !== 'tool') curStep++;
+    turnOfMsg[i] = curTurn || 1;
+    stepOfMsg[i] = curStep || 1;
+  }
+
+  const effectiveLen =
+    opts.beforeIndex !== undefined
+      ? Math.max(0, Math.min(opts.beforeIndex, messages.length))
+      : messages.length;
+
+  const hits: HistorySearchHit[] = [];
+  const startIdx = newestFirst ? effectiveLen - 1 : 0;
+  const endIdx = newestFirst ? -1 : effectiveLen;
+  const delta = newestFirst ? -1 : 1;
+
+  for (let i = startIdx; i !== endIdx; i += delta) {
+    if (hits.length >= limit) break;
+    const m = messages[i]!;
+    if (roleFilter && m.role !== roleFilter) continue;
+
+    const turn = turnOfMsg[i]!;
+    const step = stepOfMsg[i]!;
+
+    if (typeof m.content === 'string') {
+      if (toolFilter) continue;
+      const rendered = renderMessage(m, {
+        reasoning: false,
+        stripSystemBlocks: m.role === 'user',
+      });
+
+      const lines = rendered.split('\n');
+
+      for (
+        let li = newestFirst ? lines.length - 1 : 0;
+        newestFirst ? li >= 0 : li < lines.length;
+        li += delta
+      ) {
+        if (hits.length >= limit) break;
+        const line = lines[li]!;
+
+        if (re.test(line)) {
+          hits.push({turn, step, role: m.role, line: clip(line, 300)});
+        }
+      }
+
+      continue;
+    }
+
+    const parts = m.content as readonly RawPart[];
+
+    for (
+      let pi = newestFirst ? parts.length - 1 : 0;
+      newestFirst ? pi >= 0 : pi < parts.length;
+      pi += delta
+    ) {
+      if (hits.length >= limit) break;
+      const part = parts[pi]!;
+      const partTool =
+        part.type === 'tool-call' || part.type === 'tool-result'
+          ? typeof part.toolName === 'string'
+            ? part.toolName
+            : undefined
+          : undefined;
+
+      if (toolFilter && partTool !== toolFilter) continue;
+
+      const partCallId =
+        typeof part.toolCallId === 'string' ? part.toolCallId : undefined;
+
+      if (opts.excludeCallId && partCallId === opts.excludeCallId) continue;
+      const rendered = renderPart(part, {
+        reasoning: false,
+        stripSystemBlocks: m.role === 'user',
+      });
+
+      if (!rendered) continue;
+
+      const lines = rendered.split('\n');
+
+      for (
+        let li = newestFirst ? lines.length - 1 : 0;
+        newestFirst ? li >= 0 : li < lines.length;
+        li += delta
+      ) {
+        if (hits.length >= limit) break;
+        const line = lines[li]!;
+
+        if (re.test(line)) {
+          hits.push({
+            turn,
+            step,
+            role: m.role,
+            ...(partTool ? {tool: partTool} : {}),
+            ...(partCallId ? {toolCallId: partCallId} : {}),
+            line: clip(line, 300),
+          });
+        }
+      }
+    }
+  }
+
+  return hits;
+}
+
+function readToolCallStructured(
+  messages: readonly ModelMessage[],
+  toolCallId: string,
+): HistoryToolCallRecord | null {
+  const starts = turnStarts(messages);
+  let curTurn = 0;
+  let curStep = 0;
+  let nextStartIdx = 0;
+
+  let record: HistoryToolCallRecord | null = null;
+
+  for (let i = 0; i < messages.length; i++) {
+    if (starts[nextStartIdx] === i) {
+      curTurn++;
+      curStep = 0;
+      nextStartIdx++;
+    }
+
+    const m = messages[i]!;
+    if (m.role !== 'tool') curStep++;
+    if (!Array.isArray(m.content)) continue;
+
+    for (const part of m.content as readonly RawPart[]) {
+      if (part?.toolCallId !== toolCallId) continue;
+
+      if (!record) {
+        record = {
+          turn: curTurn || 1,
+          step: curStep || 1,
+          toolCallId,
+          tool: typeof part.toolName === 'string' ? part.toolName : 'tool',
+        };
+      }
+
+      if (part.type === 'tool-call') {
+        record.input = cloneValue(part.input);
+      } else if (part.type === 'tool-result') {
+        record.output = resultText(part.output);
+      }
+    }
+  }
+
+  return record;
+}
+
+function sliceTurnBySteps(
+  turnMessages: readonly ModelMessage[],
+  range: number | [number] | [number, number],
+): readonly ModelMessage[] {
+  let a: number;
+  let b: number;
+
+  if (typeof range === 'number' && Number.isFinite(range)) {
+    a = range;
+    b = range;
+  } else if (
+    Array.isArray(range) &&
+    range.length === 1 &&
+    typeof range[0] === 'number' &&
+    Number.isFinite(range[0])
+  ) {
+    a = range[0];
+    b = range[0];
+  } else if (
+    Array.isArray(range) &&
+    range.length === 2 &&
+    typeof range[0] === 'number' &&
+    typeof range[1] === 'number' &&
+    Number.isFinite(range[0]) &&
+    Number.isFinite(range[1])
+  ) {
+    a = range[0];
+    b = range[1];
+  } else {
+    throw new Error(
+      'steps must be a step number or a [fromStep, toStep] numeric pair.',
+    );
+  }
+
+  const fromStep = Math.min(a, b);
+  const toStep = Math.max(a, b);
+  const out: ModelMessage[] = [];
+  let curStep = 0;
+
+  for (const m of turnMessages) {
+    if (m.role !== 'tool') curStep++;
+
+    if (curStep >= fromStep && curStep <= toStep) {
+      out.push(m);
+    }
+  }
+
+  return out;
+}
+
+/** Structured, composable history API exposed as `history` inside `run_script`. */
+export function createHistoryApi(
+  access: HistoryAccess,
+  runtimeOpts: {excludeCallId?: string} = {},
+): HistoryScriptApi {
+  const loadMessages = async (
+    threadId?: string,
+  ): Promise<readonly ModelMessage[]> => {
+    if (!threadId) return access.messages();
+
+    if (!access.reader) {
+      throw new Error(
+        'Reading other threads is not available in this session.',
+      );
+    }
+
+    const loaded = await access.reader.loadFull(threadId);
+    if (!loaded) throw new Error(`Thread ${threadId} was not found.`);
+
+    return loaded;
+  };
+
+  const loadTurnMessages = async (
+    threadId: string | undefined,
+    turn: number,
+  ): Promise<readonly ModelMessage[]> => {
+    if (threadId && access.reader?.readTurn) {
+      const win = await access.reader.readTurn(threadId, turn);
+
+      if (win !== null) {
+        if (win.messages.length === 0) {
+          throw new Error(`There are ${win.totalTurns} turns.`);
+        }
+
+        return win.messages;
+      }
+    }
+
+    const all = await loadMessages(threadId);
+    const starts = turnStarts(all);
+    const start = starts[turn - 1];
+
+    if (start === undefined) {
+      throw new Error(`There are ${starts.length} turns.`);
+    }
+
+    return all.slice(start, starts[turn] ?? all.length);
+  };
+
+  return {
+    list: async rawOpts => {
+      const opts = rawOpts ?? {};
+      const threadId = opts.threadId || opts.thread_id || undefined;
+
+      if (opts.turn !== undefined) {
+        const turnMessages = await loadTurnMessages(threadId, opts.turn);
+        const {totalSteps, steps} = summarizeTurnSteps(turnMessages, opts);
+
+        return {turn: opts.turn, totalSteps, steps};
+      }
+
+      const hasTail = opts.tail !== undefined && opts.tail !== false;
+      const limit = clampInt(
+        typeof opts.tail === 'number' ? opts.tail : opts.limit,
+        DEFAULT_TURN_LIST_LIMIT,
+        1,
+        MAX_TURN_LIST_LIMIT,
+      );
+
+      let offset = clampInt(opts.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+
+      if (threadId && access.reader?.listTurns) {
+        if (hasTail) {
+          const head = await access.reader.listTurns(threadId, 0, 1);
+
+          if (head !== null) {
+            const tailOffset = Math.max(0, head.totalTurns - limit);
+            const listed = await access.reader.listTurns(
+              threadId,
+              tailOffset,
+              limit,
+            );
+
+            if (listed !== null) {
+              return {totalTurns: listed.totalTurns, turns: listed.turns};
+            }
+          }
+        } else {
+          const listed = await access.reader.listTurns(threadId, offset, limit);
+
+          if (listed !== null) {
+            return {totalTurns: listed.totalTurns, turns: listed.turns};
+          }
+        }
+      }
+
+      const all = await loadMessages(threadId);
+      const starts = turnStarts(all);
+
+      if (hasTail) {
+        offset = Math.max(0, starts.length - limit);
+      }
+
+      const slice = starts.slice(offset, offset + limit);
+      const turns = slice.map((start, i) => {
+        const turnNum = offset + i + 1;
+        const end = starts[offset + i + 1] ?? all.length;
+        const first = all[start];
+        const preview = first
+          ? clip(
+              renderMessage(first, {
+                reasoning: false,
+                stripSystemBlocks: true,
+              })
+                .replace(/\s+/g, ' ')
+                .trim(),
+              140,
+            )
+          : '';
+
+        return {turn: turnNum, preview, messages: end - start};
+      });
+
+      return {totalTurns: starts.length, turns};
+    },
+
+    search: async (rawPattern, rawOpts) => {
+      let pattern: string | RegExp;
+      let opts = rawOpts ?? {};
+
+      if (
+        rawPattern &&
+        typeof rawPattern === 'object' &&
+        !(
+          'source' in rawPattern &&
+          typeof (rawPattern as {source: unknown}).source === 'string'
+        )
+      ) {
+        const obj = rawPattern as Record<string, unknown>;
+        const extracted = obj.pattern ?? obj.query ?? obj.search;
+
+        if (
+          typeof extracted !== 'string' &&
+          !(
+            extracted &&
+            typeof extracted === 'object' &&
+            'source' in extracted &&
+            typeof (extracted as {source: unknown}).source === 'string'
+          )
+        ) {
+          throw new Error(
+            'history.search(pattern, opts?) expects a string or RegExp pattern.',
+          );
+        }
+
+        pattern = extracted as string | RegExp;
+        opts = {...(obj as typeof opts), ...opts};
+      } else {
+        pattern = rawPattern as string | RegExp;
+      }
+
+      const threadId = opts.threadId || opts.thread_id || undefined;
+      const messages = await loadMessages(threadId);
+      // For multi-turn current threads, skip the visible uncompacted tail of the active turn by default so hits come
+      // from prior turns AND any mid-turn compacted portion of the current turn, not the current question or earlier
+      // search scripts in this turn. Single-turn threads search the entire turn while excluding this running call.
+      let beforeIndex: number | undefined;
+
+      if (!threadId && !opts.includeCurrentTurn) {
+        const starts = turnStarts(messages);
+
+        if (starts.length > 1) {
+          const lastTurnStart = starts[starts.length - 1]!;
+          const resume = latestResume(messages);
+          beforeIndex =
+            resume && resume.from > lastTurnStart ? resume.from : lastTurnStart;
+        }
+      }
+
+      const newestFirst = opts.newestFirst ?? opts.newest_first;
+
+      return searchMessagesStructured(messages, pattern, {
+        ...opts,
+        ...(newestFirst !== undefined ? {newestFirst} : {}),
+        ...(!threadId && runtimeOpts.excludeCallId
+          ? {excludeCallId: runtimeOpts.excludeCallId}
+          : {}),
+        ...(beforeIndex !== undefined ? {beforeIndex} : {}),
+      });
+    },
+
+    read: async rawOpts => {
+      if (!rawOpts) {
+        throw new Error('Pass turn or toolCallId to history.read().');
+      }
+
+      const opts =
+        typeof rawOpts === 'string' ? {toolCallId: rawOpts} : rawOpts;
+
+      const threadId = opts.threadId || opts.thread_id || undefined;
+      const callId = opts.toolCallId || opts.tool_call_id || undefined;
+
+      if (callId) {
+        const messages = await loadMessages(threadId);
+        const rec = readToolCallStructured(messages, callId);
+
+        if (!rec) {
+          throw new Error(`No tool call with id ${callId}.`);
+        }
+
+        return rec;
+      }
+
+      if (opts.turn === undefined) {
+        throw new Error('Pass turn or toolCallId to history.read().');
+      }
+
+      const turnMessages = await loadTurnMessages(threadId, opts.turn);
+      const hasSteps = opts.steps !== undefined;
+      const selected = hasSteps
+        ? sliceTurnBySteps(turnMessages, opts.steps!)
+        : turnMessages;
+
+      const includeToolResults =
+        opts.includeToolResults ?? opts.include_tool_results ?? hasSteps;
+
+      return selected
+        .map(
+          m =>
+            `[${m.role}]\n${renderMessageCompact(m, includeToolResults, true)}`,
+        )
+        .join('\n\n');
+    },
+  };
+}
+
 /** `read_history`: this thread's or another saved thread's full history, for details observations left out. */
 export function historyTool(
   history: () => readonly ModelMessage[],
@@ -48,8 +809,7 @@ export function historyTool(
     | ((threadId: string) => Promise<readonly ModelMessage[] | null>)
     | ThreadHistoryReader,
 ): Tool {
-  const reader: ThreadHistoryReader | undefined =
-    typeof loadThread === 'function' ? {loadFull: loadThread} : loadThread;
+  const reader = normalizeReader(loadThread);
 
   return toolFromDef({
     description:
@@ -223,9 +983,13 @@ function page(text: string, offset: number, summary: string): ToolResult {
 function renderMessageCompact(
   message: ModelMessage,
   includeToolResults: boolean,
+  scriptMode = false,
 ): string {
   if (includeToolResults || typeof message.content === 'string') {
-    return renderMessage(message);
+    return renderMessage(message, {
+      reasoning: false,
+      stripSystemBlocks: message.role === 'user',
+    });
   }
 
   if (!Array.isArray(message.content)) return renderMessage(message);
@@ -242,13 +1006,18 @@ function renderMessageCompact(
 
       if (rendered.length > 240) {
         parts.push(
-          `[tool-result ${name}${id ? ` id=${id}` : ''}: ${rendered.length} chars omitted; pass include_tool_results=true or toolCallId="${id}" to inspect]`,
+          `[tool-result ${name}${id ? ` id=${id}` : ''}: ${rendered.length} chars omitted; pass ${scriptMode ? 'includeToolResults: true' : 'include_tool_results=true'} or toolCallId="${id}" to inspect]`,
         );
       } else {
         parts.push(rendered);
       }
     } else {
-      parts.push(renderPart(raw as {type: string} & Record<string, unknown>));
+      parts.push(
+        renderPart(raw as {type: string} & Record<string, unknown>, {
+          reasoning: false,
+          stripSystemBlocks: message.role === 'user',
+        }),
+      );
     }
   }
 
@@ -314,24 +1083,26 @@ function searchHistory(
   messages: readonly ModelMessage[],
   search: string,
 ): ToolResult {
-  let re: RegExp;
+  let hits: HistorySearchHit[];
 
   try {
-    re = new RegExp(search, 'i');
+    hits = searchMessagesStructured(messages, search, {
+      newestFirst: true,
+      limit: MAX_MATCHES,
+    });
   } catch (err) {
     return fail(`Invalid regular expression: ${errorMessage(err)}`);
   }
 
-  const turnOf = turnFinder(messages);
-  const hits: string[] = [];
-  messages.forEach((m, i) => {
-    for (const line of renderMessage(m).split('\n')) {
-      if (hits.length >= MAX_MATCHES) return;
-      if (re.test(line)) hits.push(`turn ${turnOf(i)}: ${clip(line, 300)}`);
-    }
-  });
+  const lines = hits.map(
+    h =>
+      `turn ${h.turn}: [step ${h.step}${h.toolCallId ? ` ${h.toolCallId}` : ''}] ${h.line}`,
+  );
 
-  return ok(hits.join('\n') || 'No matches.', `Searched history for ${search}`);
+  return ok(
+    lines.join('\n') || 'No matches.',
+    `Searched history for ${search}`,
+  );
 }
 
 /** The 1-based turn a message index belongs to. */

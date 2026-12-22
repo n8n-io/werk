@@ -1,6 +1,9 @@
 /** Patterns for credentials with a recognisable shape. Kept specific, so ordinary notes about code don't trip them. */
 const PATTERNS: [kind: string, pattern: RegExp][] = [
-  ['private key', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
+  [
+    'private key',
+    /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:[ \t]*\r?\n(?:[A-Za-z0-9+/=]{16,}|(?:Proc-Type|DEK-Info):[^\r\n]*)[ \t]*)+)?/,
+  ],
   ['Anthropic key', /\bsk-ant-[\w-]{20,}/],
   ['OpenAI key', /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}/],
   ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,})/],
@@ -9,10 +12,13 @@ const PATTERNS: [kind: string, pattern: RegExp][] = [
   ['Slack token', /\bxox[abprs]-[\w-]{10,}/],
   ['Stripe key', /\b[rs]k_(?:live|test)_[A-Za-z0-9]{20,}/],
   ['JWT', /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/],
-  ['credentials in a URL', /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{3,}@/i],
+  [
+    'credentials in a URL',
+    /(?<![A-Za-z0-9])[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/:@]*:[^\s/@]{3,}@/i,
+  ],
   [
     'assigned secret',
-    /\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]\s*["']?[^\s"']{12,}/i,
+    /(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:(?:api|access|auth|secret|private|signing)[_-]?key|(?:api|access|auth|client|refresh|session|secret|private|signing)[_-]?(?:secret|token|password|passwd)|secret[_-]access[_-]?key|secret|token|password|passwd|passphrase)\b["']?[ \t]*[:=](?:[ \t]*(?!"(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})"|'(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})'|(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})(?=[;)}]*(?:$|\s)|,(?:$|\s)|[,;](?=[A-Za-z0-9_-]{1,64}[ \t]*[:=])))(?:"[^"\r\n]{12,}"|'[^'\r\n]{12,}'|(?:[^\s"',]|,(?![A-Za-z0-9_-]{1,64}[ \t]*[:=])){12,})|[ \t]*\r?\n(?:[ \t]*(?!"(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})"|'(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})')(?:"[^"\r\n]{12,}"|'[^'\r\n]{12,}')|[ \t]+(?!(?:\$[A-Za-z_][A-Za-z0-9_]{0,64}|\$\{[A-Za-z_][A-Za-z0-9_]{0,64}\}|process\.env\.[A-Za-z_][A-Za-z0-9_]{0,64})[ \t]*(?:\r?\n|$))[^\s"'=:,;]{12,}={0,2})(?=[ \t]*(?:\r?\n|$)))/i,
   ],
 ];
 
@@ -61,12 +67,24 @@ export function redactSecrets(
 
   for (const [kind, global] of GLOBAL_PATTERNS) {
     out = out.replace(global, match => {
-      if (match.includes(placeholder)) return match;
+      if (match.includes(placeholder)) {
+        const after = match.lastIndexOf(placeholder) + placeholder.length;
+        const tail = match.slice(after);
+        if (!tail) return match;
+        const nested = redactSecrets(tail, [], placeholder);
+        count += nested.count;
+
+        return match.slice(0, after) + nested.text;
+      }
+
       count++;
       if (kind !== 'assigned secret') return placeholder;
-      const name = /^[^:=]*[:=]\s*["']?/.exec(match)?.[0] ?? '';
+      const name =
+        /^[^:=]*[:=](?:[ \t]*\r?\n)?[ \t]*["']?/.exec(match)?.[0] ?? '';
 
-      return `${name}${placeholder}`;
+      const quote = name.endsWith('"') ? '"' : name.endsWith("'") ? "'" : '';
+
+      return `${name}${placeholder}${quote}`;
     });
   }
 

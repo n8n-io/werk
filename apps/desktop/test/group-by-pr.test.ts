@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
+import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 
 import {groupByPr} from '../src/renderer/src/features/sidebar/group-by-pr';
 
@@ -51,6 +51,44 @@ describe('groupByPr', () => {
         ['none', ['w-none'], ['t-main'], false],
         ['merged', ['w-merged'], [], true],
       ],
+    );
+  });
+
+  it('lists an empty No PR unless told the main checkout is not there', () => {
+    const input = {
+      worktrees: [{id: 'w-open'}],
+      mainThreads: [],
+      prs: {'w-open': pr({state: 'open'})},
+    };
+
+    assert.deepEqual(
+      groupByPr(input).map(g => g.key),
+      ['open', 'none'],
+    );
+
+    assert.deepEqual(
+      groupByPr({...input, emptyFallback: false}).map(g => g.key),
+      ['open'],
+    );
+
+    assert.deepEqual(
+      groupByPr({
+        worktrees: [],
+        mainThreads: [],
+        prs: {},
+        emptyFallback: false,
+      }),
+      [],
+    );
+
+    assert.deepEqual(
+      groupByPr({
+        worktrees: [{id: 'w-none'}],
+        mainThreads: [],
+        prs: {},
+        emptyFallback: false,
+      }).map(g => g.key),
+      ['none'],
     );
   });
 });

@@ -1,5 +1,5 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {BotIcon} from 'lucide-react';
 import {memo, useMemo} from 'react';
 

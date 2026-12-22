@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {localBoxes} from '@n8n-loop/sandbox';
+import {localBoxes} from '@n8n-werk/sandbox';
 
 import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
@@ -35,7 +35,7 @@ function checkout(dir: string) {
 }
 
 test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, moving work', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-place-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-place-'));
   const {work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
   const host = await createHost({

@@ -1,7 +1,7 @@
 import {realpathSync} from 'node:fs';
 import path from 'node:path';
 
-import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
+import type {CoreEventInput, Usage} from '@n8n-werk/protocol';
 import type {ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
@@ -13,6 +13,7 @@ import {
 import {DEFAULT_MODEL_INPUTS, OUTPUT, PART} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
+import type {HistoryAccess} from '../capabilities/history-tool.ts';
 import {
   fail,
   type SpawnContext,
@@ -50,7 +51,7 @@ function overlapKey(resolved: string): string {
 /** A call the model made, waiting to run. */
 export interface PendingCall {
   toolCallId: string;
-  /** Rokura's name for the tool. */
+  /** n8n Werk's name for the tool. */
   toolName: string;
   /** The name the model called it by, when the model harness renamed it. */
   modelToolName?: string;
@@ -74,6 +75,7 @@ export interface ToolRunnerHost {
   readonly approvals: ApprovalFlow;
   tools(): Tools;
   jobs(): Jobs | undefined;
+  history?(): HistoryAccess | undefined;
   /** Whether the user steered the turn with a message the agent hasn't read yet. */
   steered(): boolean;
   emit(event: CoreEventInput): void;
@@ -87,8 +89,8 @@ export class ToolRunner {
 
   /**
    * Runs a model reply's calls, adding each result to `pending` (and checkpointing) as it comes in. Consecutive calls to
-   * tools that allow it run at the same time—stopping before any call whose target file path overlaps a write in the
-   * current batch—while the rest run one by one so approvals and conflicting writes stay ordered.
+   * tools that allow it run at the same time - stopping before any call whose target file path overlaps a write in the
+   * current batch - while the rest run one by one so approvals and conflicting writes stay ordered.
    */
   async runTools(
     calls: PendingCall[],
@@ -255,6 +257,7 @@ export class ToolRunner {
         // Parallel subagents and concurrent CLI runs can reuse a call id. Give each spill its own file.
         id: undefined,
         ...r.meta?.spill,
+        toolOutputFiles: this.host.opts.sandbox.toolOutputFiles,
       });
 
       const finalResult = spilled === r.output ? r : {...r, output: spilled};
@@ -269,6 +272,9 @@ export class ToolRunner {
         ok: finalResult.ok,
         summary: finalResult.summary,
         output,
+        ...(finalResult.meta?.exitCode !== undefined && {
+          exitCode: finalResult.meta.exitCode,
+        }),
         ...(finalResult.meta?.fileEdits?.length
           ? {fileEdits: finalResult.meta.fileEdits}
           : {}),
@@ -283,14 +289,52 @@ export class ToolRunner {
       );
 
       // Save the decision with this result. The tool catalog can change between turns.
-      if (
+      const isReadOnly =
         r.ok &&
         !r.images?.length &&
         !r.meta?.fileEdits?.length &&
         !def?.policy.writes &&
-        (def?.policy.readOnly || r.meta?.readOnly)
-      ) {
-        result.part.providerOptions = {rokura: {readOnly: true}};
+        (def?.policy.readOnly || r.meta?.readOnly);
+
+      // Only copy script steps whose subject was already visible to the model in its
+      // own tool call input or the script's returned output — never surface dynamic
+      // commands or paths derived from unread file contents out of internal ToolResultMeta.
+      const modelVisibleInput =
+        typeof call.input === 'string'
+          ? call.input
+          : call.input &&
+              typeof call.input === 'object' &&
+              'code' in call.input &&
+              typeof (call.input as Record<string, unknown>).code === 'string'
+            ? ((call.input as Record<string, unknown>).code as string)
+            : JSON.stringify(call.input ?? '');
+
+      const modelVisibleOutput = finalResult.output;
+
+      const ledgerSteps = finalResult.meta?.scriptSteps
+        ?.filter(
+          s =>
+            (s.tool === 'read_file' ||
+              s.tool === 'write_file' ||
+              s.tool === 'edit_file' ||
+              s.tool === 'multi_edit' ||
+              s.tool === 'run_command') &&
+            isSubjectVisible(s.subject, modelVisibleInput, modelVisibleOutput),
+        )
+        .map(s => ({
+          tool: s.tool,
+          subject: s.subject,
+          status: s.status,
+          ...(s.exitCode !== undefined ? {exitCode: s.exitCode} : {}),
+        }));
+
+      if (isReadOnly || ledgerSteps?.length) {
+        result.part.providerOptions = {
+          rokura: {
+            ...(isReadOnly ? {readOnly: true} : {}),
+            ...(ledgerSteps?.length ? {scriptSteps: ledgerSteps} : {}),
+          },
+        };
       }
 
       return result;
@@ -312,6 +356,7 @@ export class ToolRunner {
     if (!parsed.ok) return finish(fail(`Invalid arguments: ${parsed.error}`));
     const {input} = parsed;
     const jobs = this.host.jobs();
+    const history = this.host.history?.();
 
     // Approval and running get different contexts: deciding never touches the sandbox's write side, and running never
     // sees the policy.
@@ -321,6 +366,7 @@ export class ToolRunner {
       signal,
       callId: toolCallId,
       ...(jobs && {jobs}),
+      ...(history && {history}),
       ...(this.host.approvals.parentPolicy && {subagent: true}),
       askApproval: gate =>
         this.host.approvals.request(gate, toolCallId, signal),
@@ -415,4 +461,34 @@ export class ToolRunner {
       return note(`it couldn't be stored (${errorMessage(err)})`);
     }
   }
+}
+
+/**
+ * Checks whether a `run_script` trace subject was already visible to the model in its
+ * own call input or the script's returned output. Handles subjects clipped by `traced()`
+ * (trailing `…` at >=64 chars) and escaped JS/JSON string forms.
+ */
+function isSubjectVisible(
+  subject: string,
+  input: string,
+  output: string,
+): boolean {
+  if (!subject) return false;
+  const unclipped =
+    subject.length >= 64 && subject.endsWith('…')
+      ? subject.slice(0, -1)
+      : subject;
+
+  const candidates = [
+    unclipped,
+    JSON.stringify(unclipped).slice(1, -1),
+    unclipped
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+      .replace(/\t/g, '\\t'),
+  ];
+
+  return candidates.some(c => input.includes(c) || output.includes(c));
 }

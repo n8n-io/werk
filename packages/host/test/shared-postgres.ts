@@ -24,6 +24,7 @@ export function sharePostgresForFile(): void {
       databaseDir: dir,
       persistent: false,
     });
+
     process.env[LOCAL_PG_URL_ENV] = cluster.url;
   });
 

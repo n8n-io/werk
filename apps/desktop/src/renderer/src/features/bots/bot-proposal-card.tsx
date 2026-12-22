@@ -1,4 +1,4 @@
-import type {AppProposal} from '@n8n-loop/protocol';
+import type {AppProposal} from '@n8n-werk/protocol';
 import {useState} from 'react';
 
 import {CheckIcon, SpinnerIcon, XIcon} from '@/components/icons';

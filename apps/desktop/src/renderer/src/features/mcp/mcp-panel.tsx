@@ -3,7 +3,7 @@ import type {
   McpRequest,
   McpServerStatus,
   McpView,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {ChevronRightIcon, CircleAlertIcon, SearchIcon} from 'lucide-react';
 import {useMemo, useState} from 'react';
 
@@ -20,15 +20,17 @@ import {Input} from '@/components/ui/input';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-import {SecretFields} from './secret-fields';
+import {CatalogAuth} from './catalog-auth';
+import {N8nOnlyBadge, N8nOnlyNotice} from './n8n-only';
 import {saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions} from './server-status';
-import {signInFileOf} from './sign-in-clients';
+import {isN8nOnlyClient, signInFileOf} from './sign-in-clients';
 import {SignInFileField} from './sign-in-file';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
+import {useN8nDiscovery} from './use-n8n-discovery';
 
 /** How many catalog apps to show before "Show all", matching Settings → Models. */
 const PREVIEW_COUNT = 6;
@@ -43,10 +45,12 @@ export function McpPanel() {
 
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
+
+  const discovery = useN8nDiscovery();
+  const [expandedId, expand] = useState<string | null>(null);
 
   const trimmed = query.trim();
   const curated = useMcpCatalog({});
@@ -84,6 +88,9 @@ export function McpPanel() {
     () => new Set(view?.secrets ?? []),
     [view?.secrets],
   );
+
+  const missingSecretsFor = (entry: McpCatalogEntry) =>
+    entry.secrets.filter(s => !savedSecrets.has(s.name));
 
   const filteredServers = useMemo(() => {
     if (!trimmed) return servers;
@@ -136,7 +143,7 @@ export function McpPanel() {
 
   const connect = async (
     entry: McpCatalogEntry,
-    opts?: {skipClientCheck?: boolean},
+    opts?: {skipClientCheck?: boolean; acknowledgedNotice?: boolean},
   ) => {
     setConnectError(null);
     const missingClient =
@@ -144,18 +151,35 @@ export function McpPanel() {
       Boolean(entry.client && !signInFile.imported.includes(entry.client));
 
     if (missingClient) {
-      setExpandedId(id => (id === entry.id ? null : entry.id));
+      expand(entry.id);
 
       return;
     }
 
-    const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
+    if (
+      !opts?.acknowledgedNotice &&
+      isN8nOnlyClient(entry.client) &&
+      expandedId !== entry.id
+    ) {
+      expand(entry.id);
+
+      return;
+    }
+
+    const missingSecrets = missingSecretsFor(entry);
+
+    if (entry.tokenAuth && expandedId !== entry.id && view.canSaveSecrets) {
+      expand(entry.id);
+      setSecretValues({});
+
+      return;
+    }
 
     if (missingSecrets.length > 0 && view.canSaveSecrets) {
       const filled = missingSecrets.every(s => secretValues[s.name]?.trim());
 
       if (!filled) {
-        setExpandedId(entry.id);
+        expand(entry.id);
 
         return;
       }
@@ -165,12 +189,14 @@ export function McpPanel() {
 
     try {
       if (missingSecrets.length > 0 && view.canSaveSecrets) {
-        await saveSecrets(missingSecrets, secretValues);
+        const values = await discovery.setupValues(entry, secretValues);
+        if (!values) return;
+        await saveSecrets(missingSecrets, values);
         setSecretValues({});
       }
 
       await send({type: 'mcp.save', name: entry.server, config: entry.config});
-      setExpandedId(null);
+      expand(null);
 
       if (entry.auth === 'oauth' || entry.client) {
         await send({type: 'mcp.signIn', name: entry.server}).catch(() => {});
@@ -264,9 +290,7 @@ export function McpPanel() {
                 entry.client && !signInFile.imported.includes(entry.client),
               );
 
-              const missingSecrets = entry.secrets.filter(
-                s => !savedSecrets.has(s.name),
-              );
+              const missingSecrets = missingSecretsFor(entry);
 
               let buttonLabel = 'Connect';
               if (isPending) buttonLabel = 'Connecting…';
@@ -280,9 +304,14 @@ export function McpPanel() {
                   <div className="flex items-center gap-3">
                     <ServerTile server={entry} className="size-8" />
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="truncate type-small font-medium text-ink">
-                        {entry.name}
-                      </span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate type-small font-medium text-ink">
+                          {entry.name}
+                        </span>
+                        {isN8nOnlyClient(entry.client) && (
+                          <N8nOnlyBadge client={entry.client} />
+                        )}
+                      </div>
                       <span className="truncate type-caption text-muted-ink [--text-caption-size:11px]">
                         {entry.description}
                       </span>
@@ -292,7 +321,7 @@ export function McpPanel() {
                       variant="outline"
                       disabled={Boolean(pendingId)}
                       onClick={() =>
-                        isExpanded ? setExpandedId(null) : void connect(entry)
+                        isExpanded ? expand(null) : void connect(entry)
                       }
                     >
                       {buttonLabel}
@@ -317,36 +346,34 @@ export function McpPanel() {
 
                   {isExpanded &&
                     !missingClient &&
-                    missingSecrets.length > 0 &&
+                    isN8nOnlyClient(entry.client) && (
+                      <div className="ml-11">
+                        <N8nOnlyNotice
+                          client={entry.client}
+                          actionLabel="Continue to sign in"
+                          disabled={Boolean(pendingId)}
+                          onAction={() =>
+                            void connect(entry, {acknowledgedNotice: true})
+                          }
+                        />
+                      </div>
+                    )}
+
+                  {isExpanded &&
+                    !missingClient &&
+                    (missingSecrets.length > 0 || entry.tokenAuth) &&
                     view.canSaveSecrets && (
-                      <form
-                        className="ml-11 flex flex-col gap-2.5"
-                        onSubmit={e => {
-                          e.preventDefault();
-                          void connect(entry);
-                        }}
-                      >
-                        <SecretFields
-                          asks={missingSecrets}
+                      <div className="ml-11 flex flex-col gap-3 rounded-lg border border-hairline-soft bg-surface-card/60 p-3.5">
+                        <CatalogAuth
+                          entry={entry}
+                          fieldsFor={missingSecretsFor}
                           values={secretValues}
                           onChange={setSecretValues}
                           disabled={isPending}
+                          onConnect={selected => void connect(selected)}
                         />
-                        <div>
-                          <Button
-                            type="submit"
-                            size="xs"
-                            disabled={
-                              isPending ||
-                              !missingSecrets.every(s =>
-                                secretValues[s.name]?.trim(),
-                              )
-                            }
-                          >
-                            Save and connect
-                          </Button>
-                        </div>
-                      </form>
+                        {entry.id === 'n8n' && discovery.prompt}
+                      </div>
                     )}
                 </div>
               );

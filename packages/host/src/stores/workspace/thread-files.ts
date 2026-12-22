@@ -3,8 +3,8 @@ import {cp} from 'node:fs/promises';
 import {dirname, join, relative, sep} from 'node:path';
 import {gunzipSync, gzipSync} from 'node:zlib';
 
-import type {AgentRecord, AgentStore} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {AgentRecord, AgentStore} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {
   isStaleJournal,
@@ -275,6 +275,56 @@ export class ThreadFiles {
     const data = await this.load(id, save, beforeRecover);
 
     return {events: data.events, history: data.history, recovered: true};
+  }
+
+  /**
+   * Reads only the last `limit` saved events without loading the full log when the backend supports `readEventTail`
+   * and the thread has no crash-recovery journal. Returns `null` when unsupported or when recovery is needed.
+   */
+  async loadEventTail(
+    id: string,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    omittedFinishedTurns: number;
+    version?: number;
+    size?: number;
+  } | null> {
+    if (!this.log.readEventTail) return null;
+    const res = await this.log.readEventTail(id, limit);
+    if (!res || res.hasJournal) return null;
+
+    return {
+      events: res.events,
+      total: res.total,
+      omittedFinishedTurns: res.omittedFinishedTurns ?? 0,
+      version: res.version,
+      size: res.size,
+    };
+  }
+
+  /** Reads up to `limit` saved events strictly before `beforeSeq` when backed by Postgres/remote storage. */
+  async loadEventsBefore(
+    id: string,
+    beforeSeq: number,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    hasMore: boolean;
+    omittedFinishedTurns: number;
+  } | null> {
+    if (!this.log.readEventsBefore) return null;
+    const res = await this.log.readEventsBefore(id, beforeSeq, limit);
+    if (!res) return null;
+
+    return {
+      events: res.events,
+      total: res.total,
+      hasMore: res.hasMore,
+      omittedFinishedTurns: res.omittedFinishedTurns ?? 0,
+    };
   }
 
   /** The thread's events with a running turn's journal, read only: nothing is recovered or saved. */

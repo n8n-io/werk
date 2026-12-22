@@ -41,9 +41,10 @@ import {
   type SyncThreadBatchResult,
   threadAttachmentsDir,
   transformAuthJson,
+  transformModSecretsJson,
   unwrapPlain,
   writeSyncBlob,
-} from '@n8n-loop/host';
+} from '@n8n-werk/host';
 import {
   type BoxExecOptions,
   type BoxExecResult,
@@ -53,11 +54,11 @@ import {
   dispatchCloudProviderRpc,
   RemotePtyRegistry,
   SandboxError,
-} from '@n8n-loop/sandbox';
+} from '@n8n-werk/sandbox';
 import {
   createScopedTelemetryClient,
   type TelemetryClient,
-} from '@n8n-loop/telemetry';
+} from '@n8n-werk/telemetry';
 
 import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
 import {noAppHandlers} from './no-app';
@@ -283,7 +284,14 @@ export class AccountHosts {
 
     const storage = pgStorage(sql, {
       accountId,
-      workspace: records => new BindingBackend(records, hostId(dataDir)),
+      workspace: records =>
+        new BindingBackend(
+          records,
+          hostId(dataDir),
+          undefined,
+          undefined,
+          dataDir,
+        ),
       sharedWriter: true,
     });
 
@@ -694,17 +702,31 @@ export class AccountHosts {
     const documents: Storage['documents'] = {
       read: async name => {
         const text = await raw.documents.read(name);
-        if (text === undefined || name !== 'auth.json') return text;
+        if (text === undefined) return text;
 
-        return transformAuthJson(text, v =>
-          plainCipher.encrypt(unwrapPlain(cipher.decrypt(v) ?? v)),
-        );
+        if (name === 'auth.json') {
+          return transformAuthJson(text, v =>
+            plainCipher.encrypt(unwrapPlain(cipher.decrypt(v) ?? v)),
+          );
+        }
+
+        if (name === 'mod-secrets.json') {
+          return transformModSecretsJson(text, v =>
+            plainCipher.encrypt(unwrapPlain(cipher.decrypt(v) ?? v)),
+          );
+        }
+
+        return text;
       },
       write: (name, text) => {
         const payload =
           name === 'auth.json'
             ? transformAuthJson(text, v => cipher.encrypt(unwrapPlain(v)))
-            : text;
+            : name === 'mod-secrets.json'
+              ? transformModSecretsJson(text, v =>
+                  cipher.encrypt(unwrapPlain(v)),
+                )
+              : text;
 
         return raw.documents.write(name, payload);
       },

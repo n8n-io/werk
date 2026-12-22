@@ -1,5 +1,5 @@
-import {generateBotDraft} from '@n8n-loop/core';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import {generateBotDraft} from '@n8n-werk/core';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import type {AppContext} from '../app-context';
 import {botActivity, botPace} from '../bots/bot-activity';
@@ -42,15 +42,32 @@ export function botHandlers(
 
       return bot;
     },
-    deleteBot: id => ctx.bots.delete(id),
+    deleteBot: id => {
+      const res = ctx.bots.delete(id);
+      ctx.telemetry.track('bot_interacted', {action: 'deleted'});
+
+      return res;
+    },
     moveBot: (id, index, parentId) => ctx.bots.move(id, index, parentId),
-    muteBot: (id, muted) => ctx.bots.setMuted(id, muted),
+    muteBot: (id, muted) => {
+      const res = ctx.bots.setMuted(id, muted);
+      ctx.telemetry.track('bot_interacted', {
+        action: muted ? 'muted' : 'unmuted',
+      });
+
+      return res;
+    },
     runBotRoutine: (botId, routineId) => {
       ctx.telemetry.track('routine_triggered', {trigger_type: 'schedule'});
 
       return ctx.bots.runRoutine(botId, routineId);
     },
-    draftBot: need => draftBot(ctx, need),
+    draftBot: async need => {
+      const draft = await draftBot(ctx, need);
+      ctx.telemetry.track('bot_interacted', {action: 'drafted'});
+
+      return draft;
+    },
     botActivity: async id => {
       const bot = ctx.bots.all().find(b => b.id === id);
       if (!bot) throw new Error('Bot not found.');

@@ -3,7 +3,7 @@ import type {
   GitJob,
   Placement,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CloudIcon,
   CloudUploadIcon,
@@ -37,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -127,7 +128,7 @@ export function PlaceHeader({
   /** What it is measured against for ahead and behind, if anything. */
   base: string | null;
   merged: boolean;
-  /** The worktree is in the Finished section: either its PR/branch was merged or its folder was deleted on disk. */
+  /** Show a status icon for a merged branch or a folder deleted on disk. */
   finished?: 'merged' | 'deleted' | null;
   /** Quick clean-up action shown on hover for a finished worktree. */
   onCleanup?: () => void;
@@ -169,17 +170,16 @@ export function PlaceHeader({
   /** At the row's right end, always in view (hover actions keep their own slot before it): a worktree's PR mark. */
   trailing?: ReactNode;
 }): ReactNode {
+  const projectsOn = useFeatureFlag('projects');
   const [draft, setDraft] = useState(name);
   const nameRef = useRef<HTMLButtonElement>(null);
   const [truncated, setTruncated] = useState(false);
 
-  // CSS ellipsis leaves up to a character of slack inside the button's box before the clip edge; measure overflow so
-  // the fold chevron pulls in slightly when truncated and sits at a clean gap when the full name fits, and so we know
-  // whether the branch tooltip has clipped text to reveal.
+  // Measure overflow so we know whether the branch tooltip has clipped text to reveal.
   useLayoutEffect(() => {
     const el = nameRef.current;
 
-    if (!el || (!fold && !branchTooltip)) {
+    if (!el || !branchTooltip) {
       setTruncated(false);
 
       return;
@@ -191,7 +191,7 @@ export function PlaceHeader({
     ro.observe(el);
 
     return () => ro.disconnect();
-  }, [fold, branchTooltip, name, title, shortName, alias, renaming]);
+  }, [branchTooltip, name, title, shortName, alias, renaming]);
 
   // A shortened name keeps the full branch in its tooltip, truncated or not.
   const showBranchTooltip =
@@ -259,7 +259,9 @@ export function PlaceHeader({
 
   const iconTone =
     finished === 'merged'
-      ? 'text-unread'
+      ? projectsOn
+        ? 'text-violet-500'
+        : 'text-unread'
       : finished === 'deleted'
         ? 'text-attention-ink'
         : active
@@ -460,32 +462,20 @@ export function PlaceHeader({
                     className={cn(
                       'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
                       fold.folded && '-rotate-90',
-                      truncated && '-ml-1.5',
                     )}
                   />
                 )}
               </span>
-              {/* Heading a list, the actions menu keeps its slot in layout and fades in on hover so hovering never
-              shifts the name or covers the fold chevron, while keeping the status dot pinned at the right edge.
-              For finished rows, the actions share the same grid cell as the row's age so swapping them never jumps. */}
+              {/* Heading a list, the actions reveal inline on hover or focus (like ThreadListRow) so at rest no
+              empty slot is reserved before the trailing badges, while keeping them visible and clickable on hover. */}
               {fold && !removing && (
-                <span
-                  className={cn(
-                    'shrink-0 items-center',
-                    finished ? 'group/actions grid justify-items-end' : 'flex',
-                  )}
-                >
+                <span className="flex shrink-0 items-center">
                   {finished && lastActive > 0 && (
-                    <span className="col-start-1 row-start-1 flex items-center transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-none group-hover/row:opacity-0 group-has-[:focus-visible]/row:pointer-events-none group-has-[:focus-visible]/row:opacity-0 group-has-data-popup-open/actions:pointer-events-none group-has-data-popup-open/actions:opacity-0">
+                    <span className="flex items-center group-hover/row:hidden group-has-[:focus-visible]/row:hidden group-has-data-popup-open/row:hidden">
                       <SidebarMeta>{relativeTime(lastActive)}</SidebarMeta>
                     </span>
                   )}
-                  <span
-                    className={cn(
-                      'pointer-events-none flex shrink-0 items-center opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100',
-                      finished && 'col-start-1 row-start-1',
-                    )}
-                  >
+                  <span className="sr-only flex shrink-0 items-center group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only has-data-popup-open:not-sr-only">
                     {finished && onCleanup && (
                       <Tooltip>
                         <TooltipTrigger
@@ -626,7 +616,7 @@ export function PlaceHeader({
 function ProblemMark({text}: {text: string}) {
   return (
     <span
-      className="flex shrink-0 items-center text-attention-ink"
+      className="flex size-4 shrink-0 items-center justify-center text-attention-ink"
       title={text}
       role="img"
       aria-label={text}
@@ -659,7 +649,7 @@ function ConflictBadge({
       aria-label={`Resolve conflicts in ${label}`}
       disabled={!onConflicts}
       onClick={onConflicts}
-      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 type-caption text-attention-ink tabular-nums hover:bg-hairline-soft"
+      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 type-caption text-attention-ink tabular-nums hover:bg-hairline-soft"
     >
       <GitMergeIcon size={11} />
       {status.conflicts || '!'}
@@ -758,7 +748,7 @@ function CloudUnpushedMark({status}: {status?: BranchStatus}): ReactNode {
         render={
           <span
             aria-label={`Unpushed cloud work: ${parts.join(', ')}`}
-            className="flex shrink-0 items-center gap-0.5 text-attention-ink"
+            className="flex size-4 shrink-0 items-center justify-center text-attention-ink"
           />
         }
       >

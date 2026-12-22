@@ -18,7 +18,7 @@ import {
 } from '../src/index.ts';
 
 function originRepo(): string {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-origin-')));
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-origin-')));
   const git = (...args: string[]) =>
     execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8'}).trim();
 
@@ -35,7 +35,7 @@ function originRepo(): string {
 test('a cloud sandbox makes its box on first use, clones and works on the thread branch', async () => {
   const origin = originRepo();
   const provider = localBoxes(
-    realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-box-'))),
+    realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-box-'))),
   );
 
   const saved: string[] = [];
@@ -43,7 +43,7 @@ test('a cloud sandbox makes its box on first use, clones and works on the thread
   const sandbox = new CloudSandbox({
     provider,
     repos: [{name: 'app', origin: async () => ({url: origin})}],
-    branch: 'rokura/t1',
+    branch: 'loop/t1',
     onBox: id => saved.push(id),
     onProgress: p => progress.push(p),
   });
@@ -61,7 +61,7 @@ test('a cloud sandbox makes its box on first use, clones and works on the thread
   const dir = sandbox.mounts[0]!.path;
   assert.equal(
     await sandbox.git.git(dir, ['branch', '--show-current']),
-    'rokura/t1',
+    'loop/t1',
   );
 
   await sandbox.git.git(dir, ['add', '-A']);
@@ -94,7 +94,7 @@ test('a cloud sandbox makes its box on first use, clones and works on the thread
   const again = new CloudSandbox({
     provider,
     repos: [{name: 'app', origin: async () => ({url: origin})}],
-    branch: 'rokura/t1',
+    branch: 'loop/t1',
     boxId: saved[0],
   });
 
@@ -107,13 +107,13 @@ test('a cloud sandbox makes its box on first use, clones and works on the thread
 
 test('a timed-out command reports it', async () => {
   const provider = localBoxes(
-    realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-box-'))),
+    realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-box-'))),
   );
 
   const sandbox = new CloudSandbox({
     provider,
     repos: [{name: 'app', origin: async () => ({url: originRepo()})}],
-    branch: 'rokura/t2',
+    branch: 'loop/t2',
   });
 
   const res = await sandbox.exec('sleep 5', {timeoutMs: 1000});
@@ -150,7 +150,7 @@ test('daytona splits stdout from stderr and talks to the toolbox', async () => {
 
       if (url.endsWith('/process/execute')) {
         const {command} = JSON.parse(String(init.body)) as {command: string};
-        const marker = /(__rokura_stderr_[\w-]+__)/.exec(command)![1];
+        const marker = /(__loop_stderr_[\w-]+__)/.exec(command)![1];
 
         return Response.json({
           exitCode: 2,
@@ -215,7 +215,7 @@ test('daytona installs zsh on box create, launches pty with SHELL=zsh, and retri
       if (url.endsWith('/process/execute')) {
         const {command} = JSON.parse(String(init.body)) as {command: string};
         executed.push(command);
-        const marker = /(__rokura_stderr_[\w-]+__)/.exec(command)?.[1];
+        const marker = /(__loop_stderr_[\w-]+__)/.exec(command)?.[1];
 
         if (command.includes('ohmyzsh/ohmyzsh.git')) {
           zshSetupCalls += 1;
@@ -318,7 +318,7 @@ test('daytona installs zsh on box create, launches pty with SHELL=zsh, and retri
 test('replacing a dead box recreates missing cloud worktrees', async () => {
   const remote = originRepo();
   const provider = localBoxes(
-    realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-cloud-wt-'))),
+    realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-cloud-wt-'))),
   );
 
   const wtPath = path.join(provider.workdir, '.worktrees', 'wt-1', 'repo');
@@ -352,7 +352,7 @@ test('replacing a dead box recreates missing cloud worktrees', async () => {
 test('auto-stopped box is woken and retried once on stopped/503 errors', async () => {
   const origin = originRepo();
   const inner = localBoxes(
-    realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-autostop-'))),
+    realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-autostop-'))),
   );
 
   let starts = 0;
@@ -380,7 +380,7 @@ test('auto-stopped box is woken and retried once on stopped/503 errors', async (
   const sandbox = new CloudSandbox({
     provider,
     repos: [{name: 'app', origin: async () => ({url: origin})}],
-    branch: 'rokura/autostop',
+    branch: 'loop/autostop',
   });
 
   // Initial read creates and prepares the box.
@@ -804,7 +804,7 @@ test('CloudProviderRegistry registers and instantiates providers generically', (
 });
 
 test('CloudSandbox creates and persists a scratch folder when origin returns null', async () => {
-  const boxes = localBoxes(mkdtempSync(path.join(tmpdir(), 'rokura-boxes-')));
+  const boxes = localBoxes(mkdtempSync(path.join(tmpdir(), 'loop-boxes-')));
   const stages: (string | undefined)[] = [];
   let boxId = '';
 

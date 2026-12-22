@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {describe, test} from 'node:test';
 
-import type {RawToolResult} from '@n8n-loop/mcp';
+import type {RawToolResult} from '@n8n-werk/mcp';
 import {
   type LinkPreviewResult,
   matchLinkPreview,
-} from '@n8n-loop/protocol/host-api/link-preview';
+} from '@n8n-werk/protocol/host-api/link-preview';
 
 import {
   githubResolverWith,

@@ -1,6 +1,6 @@
 /**
- * Self-contained HTML page shown in the browser tab when an OAuth redirect returns to n8n Loop
- * (local loopback for desktop/CLI or the cloud host callback). Uses n8n Loop's light/dark palette,
+ * Self-contained HTML page shown in the browser tab when an OAuth redirect returns to n8n Werk
+ * (local loopback for desktop/CLI or the cloud host callback). Uses n8n Werk's light/dark palette,
  * strips query params from the address bar so authorization codes aren't left in browser history,
  * and requires no external assets.
  */
@@ -8,13 +8,13 @@
 export interface OAuthCallbackPageOptions {
   /** Whether sign-in succeeded. */
   ok: boolean;
-  /** Name of the service just signed in to (e.g. "Gmail", "Linear"); omitted for n8n Loop account sign-in. */
+  /** Name of the service just signed in to (e.g. "Gmail", "Linear"); omitted for n8n Werk account sign-in. */
   service?: string;
   /** Optional icon URL (data:image/* or https://) for the service tile. */
   serviceIcon?: string;
   /** Provider error message when `ok` is false, if one came back. */
   error?: string;
-  /** Where the user should return (default: "n8n Loop"). */
+  /** Where the user should return (default: "n8n Werk"). */
   returnTo?: string;
 }
 
@@ -48,25 +48,25 @@ export function oauthCallbackPage({
   service,
   serviceIcon,
   error,
-  returnTo = 'n8n Loop',
+  returnTo = 'n8n Werk',
 }: OAuthCallbackPageOptions): string {
   const cleanService = service?.trim() || undefined;
   const cleanIcon = safeIconUrl(serviceIcon);
   const cleanError = error?.trim() || undefined;
   const safeReturnTo = escapeHtml(returnTo);
 
-  let pageTitle = 'Sign-in failed · n8n Loop';
+  let pageTitle = 'Sign-in failed · n8n Werk';
   let heading = "Sign-in didn't finish";
   let body = `Return to ${safeReturnTo} to try again.`;
 
   if (ok) {
     pageTitle = cleanService
-      ? `Signed in to ${cleanService} · n8n Loop`
-      : 'Signed in · n8n Loop';
+      ? `Signed in to ${cleanService} · n8n Werk`
+      : 'Signed in · n8n Werk';
 
     heading = cleanService
       ? `Signed in to ${escapeHtml(cleanService)}`
-      : 'Signed in to n8n Loop';
+      : 'Signed in to n8n Werk';
 
     body = `You can close this tab and return to ${safeReturnTo}.`;
   } else if (cleanService) {
@@ -91,7 +91,7 @@ export function oauthCallbackPage({
       : `<span class="monogram" aria-hidden="true">${initial}</span>`;
 
     visual = `<div class="pair">
-    <div class="tile tile-loop" title="n8n Loop">${loopGlyph}</div>
+    <div class="tile tile-loop" title="n8n Werk">${loopGlyph}</div>
     <div class="bridge" aria-hidden="true">
       <span class="line"></span>
       <span class="status-dot">${statusGlyph}</span>
@@ -101,7 +101,7 @@ export function oauthCallbackPage({
   </div>`;
   } else {
     visual = `<div class="solo">
-    <div class="tile tile-loop tile-lg" title="n8n Loop">${loopGlyph}</div>
+    <div class="tile tile-loop tile-lg" title="n8n Werk">${loopGlyph}</div>
     <span class="status-dot status-corner" aria-hidden="true">${statusGlyph}</span>
   </div>`;
   }

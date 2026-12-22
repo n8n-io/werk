@@ -1,4 +1,4 @@
-import type {FindResult} from '@n8n-loop/protocol/host-api/ipc';
+import type {FindResult} from '@n8n-werk/protocol/host-api/ipc';
 import {
   CaseSensitiveIcon,
   ChevronDownIcon,
@@ -16,9 +16,9 @@ import {
 
 import {floatShadowClass} from '@/components/ui/menu-styles';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
+import {shortcutLabel} from '@/lib/shortcut-labels';
 import {cn} from '@/lib/utils';
-
-const isMac = navigator.platform.startsWith('Mac');
 
 /**
  * Chrome's find bar: the query, "2/7", previous, next and close. It drives Chromium's own find in main
@@ -63,7 +63,7 @@ export function FindBar() {
   const close = () => void local()?.findClose();
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    const mod = isMac ? e.metaKey : e.ctrlKey;
+    const mod = IS_MAC ? e.metaKey : e.ctrlKey;
 
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -89,13 +89,13 @@ export function FindBar() {
       <div
         className={cn(
           floatShadowClass,
-          'flex h-11 w-full items-center gap-1 rounded-(--radius-md) border border-hairline bg-surface pr-1.5 pl-3 text-ink',
+          'flex h-8 w-full items-center gap-0.5 rounded-(--radius-md) border border-hairline bg-surface pr-1 pl-2.5 text-ink',
         )}
       >
         <input
           ref={input}
           aria-label="Find in page"
-          className="min-w-0 flex-1 bg-transparent type-small outline-none placeholder:text-muted-ink"
+          className="min-w-0 flex-1 bg-transparent type-caption outline-none placeholder:text-muted-ink"
           placeholder="Find in page"
           spellCheck={false}
           value={query}
@@ -105,13 +105,13 @@ export function FindBar() {
         <span
           aria-live="polite"
           className={cn(
-            'shrink-0 px-1.5 type-small tabular-nums text-muted-ink',
+            'shrink-0 px-1 type-caption tabular-nums text-muted-ink',
             none && 'text-destructive',
           )}
         >
           {query && result ? `${result.active}/${result.matches}` : ''}
         </span>
-        <div className="mx-1 h-5 w-px shrink-0 bg-hairline" />
+        <div className="mx-0.5 h-3.5 w-px shrink-0 bg-hairline" />
         <BarButton
           label="Match case"
           pressed={matchCase}
@@ -124,14 +124,14 @@ export function FindBar() {
           <CaseSensitiveIcon />
         </BarButton>
         <BarButton
-          label={`Previous match (${isMac ? '⇧⌘G' : 'Shift+Ctrl+G'})`}
+          label={`Previous match (${shortcutLabel('find-prev', {mac: IS_MAC})})`}
           disabled={stepDisabled}
           onClick={() => step(false)}
         >
           <ChevronUpIcon />
         </BarButton>
         <BarButton
-          label={`Next match (${isMac ? '⌘G' : 'Ctrl+G'})`}
+          label={`Next match (${shortcutLabel('find-next', {mac: IS_MAC})})`}
           disabled={stepDisabled}
           onClick={() => step(true)}
         >
@@ -169,7 +169,7 @@ function BarButton({
       onMouseDown={e => e.preventDefault()}
       onClick={onClick}
       className={cn(
-        'flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-ink/10 hover:text-ink disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4',
+        'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-ink/10 hover:text-ink disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-3.5',
         pressed && 'bg-ink/10 text-ink',
       )}
     >

@@ -9,7 +9,7 @@ import {hostname} from 'node:os';
 import {promisify} from 'node:util';
 import {gzip} from 'node:zlib';
 
-import {oauthCallbackPage} from '@n8n-loop/host';
+import {oauthCallbackPage} from '@n8n-werk/host';
 import {shell} from 'electron';
 
 export const gzipAsync = promisify(gzip);

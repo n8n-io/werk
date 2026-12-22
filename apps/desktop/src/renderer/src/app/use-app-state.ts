@@ -2,14 +2,14 @@ import type {
   CoreEvent,
   MessageIntent,
   MessageWhileRunning,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   AppSettings,
   BotQueuePauseReason,
   QueuedMessage,
   SessionInfo,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
@@ -34,6 +34,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 import {telemetry} from '@/lib/telemetry';
 
+import {runningTurnPrompt} from './running-turn-prompt';
 import {SessionCache} from './session-cache';
 import {shareStructure} from './share-structure';
 import {onlyProgress, onlyStreams, TranscriptStore} from './transcript-store';
@@ -148,8 +149,8 @@ export function useAppState(callbacks: Callbacks) {
   const attemptRef = useRef<{stopped: boolean} | null>(null);
   // The last message the user sent, with its files, to give back if they stop it before the agent does anything.
   const lastSent = useRef<Restored | null>(null);
-  // The open thread's running turn's message; null when the app wrote it, so it isn't the user's to get back.
-  const startedText = useRef<string | null>(null);
+  // Each thread's running user turn prompt, keyed by thread ID so switching threads never bleeds prompts.
+  const startedText = useRef<Map<string, string>>(new Map());
   // How many turns the open thread has. When a withdrawn turn was its only one, main swaps it for a blank thread, which
   // clears the composer; the message waits here until that blank thread is shown.
   const turns = useRef(0);
@@ -164,6 +165,11 @@ export function useAppState(callbacks: Callbacks) {
   } | null>(null);
 
   const [openingThread, setOpeningThread] = useState<string | null>(null);
+  const [hasEarlierEvents, setHasEarlierEvents] = useState(false);
+  const [loadingEarlierEvents, setLoadingEarlierEvents] = useState(false);
+  const earliestSeqRef = useRef<number | null>(null);
+  const loadingEarlierRef = useRef(false);
+  const sessionCacheRef = useRef<SessionCache | null>(null);
   const shownSession = useRef(session);
   useLayoutEffect(() => {
     shownSession.current = session;
@@ -179,6 +185,7 @@ export function useAppState(callbacks: Callbacks) {
     let catchingUp: CoreEvent[] | null = null;
 
     const sessionCache = new SessionCache();
+    sessionCacheRef.current = sessionCache;
 
     const flush = () => {
       frame = 0;
@@ -223,11 +230,39 @@ export function useAppState(callbacks: Callbacks) {
       openBoard.current =
         info.threadId === null && Boolean(lastWorkspace.current?.board);
 
-      setSession(info);
-      setQueued(info.queued);
+      // On a cache hit, preserve pagination state from the cached session so previously-loaded
+      // earlier pages aren't discarded and offered again as duplicates.
+      const priorCached =
+        cachedHit && info.threadId
+          ? sessionCache.get(info.threadId)
+          : undefined;
+
+      const effectiveInfo: SessionInfo = priorCached
+        ? {
+            ...info,
+            hasEarlierEvents: priorCached.info.hasEarlierEvents,
+            earliestSeq: priorCached.info.earliestSeq,
+            totalEventCount:
+              priorCached.info.totalEventCount ?? info.totalEventCount,
+            omittedFinishedTurns: priorCached.info.omittedFinishedTurns,
+          }
+        : info;
+
+      // Don't retain 10k-100k raw CoreEvents in React state once reduced into Transcript.
+      setSession(
+        effectiveInfo.events.length > 0
+          ? {...effectiveInfo, events: [], eventsOmitted: true}
+          : effectiveInfo,
+      );
+
+      setHasEarlierEvents(Boolean(effectiveInfo.hasEarlierEvents));
+      earliestSeqRef.current = effectiveInfo.earliestSeq ?? null;
+      loadingEarlierRef.current = false;
+      setLoadingEarlierEvents(false);
+      setQueued(effectiveInfo.queued);
       setBotQueueState({
-        paused: Boolean(info.botQueuePaused),
-        reason: info.botQueuePauseReason,
+        paused: Boolean(effectiveInfo.botQueuePaused),
+        reason: effectiveInfo.botQueuePauseReason,
       });
 
       if (!cachedHit) {
@@ -236,7 +271,14 @@ export function useAppState(callbacks: Callbacks) {
 
       lastSeq = incomingLastSeq;
       catchingUp = null;
-      turns.current = sessionCache.save(info, store.get());
+      turns.current = sessionCache.save(effectiveInfo, store.get());
+
+      if (info.threadId && info.events.length > 0) {
+        const prompt = runningTurnPrompt(info.events);
+        if (prompt !== null) startedText.current.set(info.threadId, prompt);
+        else startedText.current.delete(info.threadId);
+      }
+
       latest.current.onSessionShown(info, !first && navigated, replaced);
 
       if (restoreOnShow.current) {
@@ -421,21 +463,26 @@ export function useAppState(callbacks: Callbacks) {
 
       if (event.type === 'turn.started') {
         turns.current++;
-        startedText.current = event.intent ? null : event.text;
+
+        if (event.intent || event.external) {
+          startedText.current.delete(event.sessionId);
+        } else {
+          startedText.current.set(event.sessionId, event.text);
+        }
       }
 
       // Stopped before the agent did anything: main took the turn back, so the message goes back in the box.
-      if (
-        event.type === 'turn.finished' &&
-        event.withdrawn &&
-        startedText.current !== null
-      ) {
-        const text = startedText.current;
-        const sent = lastSent.current;
-        const message = {text, files: sent?.text === text ? sent.files : []};
-        turns.current = Math.max(0, turns.current - 1);
-        if (turns.current === 0) restoreOnShow.current = message;
-        else setRestored(message);
+      if (event.type === 'turn.finished') {
+        const text = startedText.current.get(event.sessionId) ?? null;
+        startedText.current.delete(event.sessionId);
+
+        if (event.withdrawn && text !== null) {
+          const sent = lastSent.current;
+          const message = {text, files: sent?.text === text ? sent.files : []};
+          turns.current = Math.max(0, turns.current - 1);
+          if (turns.current === 0) restoreOnShow.current = message;
+          else setRestored(message);
+        }
       }
     }
 
@@ -473,7 +520,20 @@ export function useAppState(callbacks: Callbacks) {
         const expectedThread = opening.current?.thread ?? info.threadId;
 
         if (!navigated && seenSession.current && !opening.current) {
-          setSession(info);
+          setSession(prev =>
+            prev && prev.threadId === info.threadId
+              ? {
+                  ...info,
+                  hasEarlierEvents:
+                    info.hasEarlierEvents ?? prev.hasEarlierEvents,
+                  earliestSeq: info.earliestSeq ?? prev.earliestSeq,
+                  totalEventCount: info.totalEventCount ?? prev.totalEventCount,
+                  omittedFinishedTurns:
+                    info.omittedFinishedTurns ?? prev.omittedFinishedTurns,
+                }
+              : info,
+          );
+
           setQueued(info.queued);
           setBotQueueState({
             paused: Boolean(info.botQueuePaused),
@@ -514,6 +574,11 @@ export function useAppState(callbacks: Callbacks) {
         type: 'restore',
         transcript: cached?.transcript ?? emptyTranscript,
       });
+
+      setHasEarlierEvents(Boolean(cached?.info.hasEarlierEvents));
+      earliestSeqRef.current = cached?.info.earliestSeq ?? null;
+      loadingEarlierRef.current = false;
+      setLoadingEarlierEvents(false);
 
       return cached;
     };
@@ -741,29 +806,49 @@ export function useAppState(callbacks: Callbacks) {
             }
           : pushed;
 
-      const next = lastWorkspace.current
-        ? shareStructure(lastWorkspace.current, adjusted)
-        : adjusted;
+      // When deltas are applied inside the renderer, applyWorkspaceDelta already preserves object identity
+      // for untouched projects and threads; only run shareStructure when a full clone came across the bridge.
+      const rendererDeltas = Boolean(
+        (
+          (window.n8nWerk ?? window.n8nLoop) as
+            | {onWorkspaceUpdate?: unknown}
+            | undefined
+        )?.onWorkspaceUpdate,
+      );
+
+      const next =
+        lastWorkspace.current && !rendererDeltas
+          ? shareStructure(lastWorkspace.current, adjusted)
+          : adjusted;
 
       if (next === lastWorkspace.current) return showWorkspace(next);
       // Main marks a finished turn unread only when the user wasn't watching it; that's when to chime.
-      const before = new Map(
-        lastWorkspace.current?.threads.map(t => [t.id, t]),
-      );
+      // Only non-idle threads (typically 0-5) can transition to idle+unread, avoiding an O(T) Map allocation per tick.
+      const prevThreads = lastWorkspace.current?.threads;
+      let prevNonIdle: Set<string> | null = null;
 
-      const finished = next.threads.filter(t => {
-        const prev = before.get(t.id);
+      if (prevThreads && prevThreads !== next.threads) {
+        for (let i = 0; i < prevThreads.length; i++) {
+          const t = prevThreads[i]!;
 
-        return (
-          t.unread &&
-          t.status === 'idle' &&
-          prev &&
-          !prev.unread &&
-          prev.status !== 'idle' &&
-          !mutedBotProjects.current.has(t.projectId) &&
-          !(t.privateTo && mutedBotIds.current.has(t.privateTo))
-        );
-      });
+          if (t.status !== 'idle' && !t.unread) {
+            if (!prevNonIdle) prevNonIdle = new Set();
+            prevNonIdle.add(t.id);
+          }
+        }
+      }
+
+      const finished =
+        prevNonIdle && prevNonIdle.size > 0
+          ? next.threads.filter(
+              t =>
+                prevNonIdle!.has(t.id) &&
+                t.unread &&
+                t.status === 'idle' &&
+                !mutedBotProjects.current.has(t.projectId) &&
+                !(t.privateTo && mutedBotIds.current.has(t.privateTo)),
+            )
+          : [];
 
       // Negative finishes (failed, stuck in a loop / step limit, context full) win so errors aren't masked by a
       // happy chime. Otherwise a bot's own work chimes as a bot, and a user's project thread wins when both finish.
@@ -918,6 +1003,7 @@ export function useAppState(callbacks: Callbacks) {
       attachments: PendingAttachment[],
       intent?: MessageIntent,
       mode?: MessageWhileRunning,
+      threadId?: string | null,
     ): Promise<boolean> => {
       try {
         await host.queueMessage({
@@ -925,6 +1011,7 @@ export function useAppState(callbacks: Callbacks) {
           attachments: await toAttachmentInputs(attachments),
           ...(intent ? {intent} : {}),
           ...(mode ? {mode} : {}),
+          ...(threadId ? {threadId} : {}),
         });
 
         return true;
@@ -997,18 +1084,75 @@ export function useAppState(callbacks: Callbacks) {
 
   /** Branches the open thread after its first `turns` turns; main opens the new thread. */
   const fork = useCallback(
-    async (turns: number) => {
+    async (turns: number): Promise<boolean> => {
       const threadId = openThread.current;
-      if (!threadId) return;
+      if (!threadId) return false;
 
       try {
         await host.forkThread(threadId, turns);
+
+        return true;
       } catch (err) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
+
+        return false;
       }
     },
     [dispatch],
   );
+
+  /** Fetches the next earlier page of events for a truncated huge thread and prepends them. */
+  const loadEarlierEvents = useCallback(async () => {
+    const threadId = openThread.current;
+    const beforeSeq = earliestSeqRef.current;
+    if (!threadId || beforeSeq === null || loadingEarlierRef.current) return;
+
+    loadingEarlierRef.current = true;
+    setLoadingEarlierEvents(true);
+
+    try {
+      const page = await host.getEarlierThreadEvents(threadId, beforeSeq);
+      if (openThread.current !== threadId) return;
+
+      if (page.events.length > 0) {
+        dispatch({type: 'prepend', events: page.events});
+      }
+
+      earliestSeqRef.current = page.earliestSeq;
+      setHasEarlierEvents(page.hasMore);
+      setSession(s =>
+        s && s.threadId === threadId
+          ? {
+              ...s,
+              hasEarlierEvents: page.hasMore,
+              earliestSeq: page.earliestSeq ?? undefined,
+              totalEventCount: page.totalCount,
+              omittedFinishedTurns: page.omittedFinishedTurns ?? 0,
+            }
+          : s,
+      );
+
+      const cached = sessionCacheRef.current?.get(threadId);
+
+      if (cached) {
+        cached.info = {
+          ...cached.info,
+          hasEarlierEvents: page.hasMore,
+          earliestSeq: page.earliestSeq ?? undefined,
+          totalEventCount: page.totalCount,
+          omittedFinishedTurns: page.omittedFinishedTurns ?? 0,
+        };
+
+        cached.transcript = store.get();
+      }
+    } catch (err) {
+      if (openThread.current === threadId)
+        dispatch({type: 'error', text: ipcErrorMessage(err)});
+    } finally {
+      loadingEarlierRef.current = false;
+      setLoadingEarlierEvents(false);
+    }
+  }, [dispatch, store]);
 
   /** Rewinds the open thread to its first `turns` turns and resends `text` as the next turn. */
   const rewind = useCallback(
@@ -1035,6 +1179,9 @@ export function useAppState(callbacks: Callbacks) {
     skipLoad,
     /** The thread being opened is shown and its session is on its way: the transcript is empty only until then. */
     opening: openingThread !== null,
+    hasEarlierEvents,
+    loadingEarlierEvents,
+    loadEarlierEvents,
     transcript,
     transcriptStore: store,
     queued,

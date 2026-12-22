@@ -94,7 +94,7 @@ test('expandWithSubthreads collects transitive active descendants and guards aga
 });
 
 test('archiveThreads cascades to subthreads and leaves already-archived or unrelated threads alone', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-archive-sub-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-archive-sub-'));
   const projectDir = join(dir, 'project');
   mkdirSync(projectDir, {recursive: true});
   const host = await createHost({

@@ -4,7 +4,7 @@ import type {
   Project,
   ThreadSummary,
   WorktreeResult,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {type Dispatch, type SetStateAction, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';

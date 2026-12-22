@@ -16,7 +16,7 @@ import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
 async function setup() {
-  const base = mkdtempSync(join(tmpdir(), 'rokura-explorer-'));
+  const base = mkdtempSync(join(tmpdir(), 'loop-explorer-'));
   const app = join(base, 'app');
   const host = await createHost({
     env: testEnv(join(base, 'data')),
@@ -248,7 +248,7 @@ test('deletePath removes a file for good when there is no desktop shell to trash
 
 test('New File refuses a dangling link instead of writing where it points', async () => {
   const {host, app} = await setup();
-  const outside = mkdtempSync(join(tmpdir(), 'rokura-outside-'));
+  const outside = mkdtempSync(join(tmpdir(), 'loop-outside-'));
   mkdirSync(app, {recursive: true});
   symlinkSync(join(outside, 'planted.txt'), join(app, 'new.txt'));
 
@@ -263,7 +263,7 @@ test('New File refuses a dangling link instead of writing where it points', asyn
 
 test('a link inside the project to a folder elsewhere lets nothing be created, moved, copied or deleted there', async () => {
   const {host, app} = await setup();
-  const outside = mkdtempSync(join(tmpdir(), 'rokura-outside-'));
+  const outside = mkdtempSync(join(tmpdir(), 'loop-outside-'));
   writeFileSync(join(outside, 'keep.txt'), 'keep');
   mkdirSync(app, {recursive: true});
   symlinkSync(outside, join(app, 'link'));

@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {connectInMemory, createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
@@ -52,7 +52,7 @@ function fakeModel(words: string[]) {
 }
 
 test('a client that drops mid-turn catches up from its last seq to the same events', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'rokura-resume-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'loop-resume-'));
   const work = join(dataDir, 'project');
   mkdirSync(work);
 

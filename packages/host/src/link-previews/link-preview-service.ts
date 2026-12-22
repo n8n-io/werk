@@ -3,7 +3,7 @@ import {
   type LinkPreviewResult,
   type LinkPreviewSource,
   matchLinkPreview,
-} from '@n8n-loop/protocol/host-api/link-preview';
+} from '@n8n-werk/protocol/host-api/link-preview';
 
 import {githubResolver} from './github';
 import {linearResolver} from './linear';

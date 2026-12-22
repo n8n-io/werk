@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {PermissionRule} from '@n8n-loop/protocol';
+import type {PermissionRule} from '@n8n-werk/protocol';
 
 import {suggestRules} from '../../src/control/policy/permission-rules.ts';
 import {checkRules} from '../../src/index.ts';
@@ -54,6 +54,14 @@ test('deny wins over allow, anywhere in a chain', () => {
 
   assert.equal(checkRules(rules, exec('git commit -m x')), 'allow');
   assert.equal(checkRules(rules, exec('ls && git push origin')), 'deny');
+  assert.equal(checkRules(rules, exec("git 'push' origin main")), 'deny');
+  assert.equal(
+    checkRules(
+      [{decision: 'deny', match: {kind: 'exec', command: 'rm *'}}],
+      exec('"rm" -rf build'),
+    ),
+    'deny',
+  );
 });
 
 test('write rules match paths by glob', () => {

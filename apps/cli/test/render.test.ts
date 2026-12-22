@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 
 import {createRenderer} from '../src/render.ts';
 
@@ -103,9 +103,9 @@ test('show_view renders as a text card: header, bands, buttons and source', () =
   assert.equal(
     out,
     `  › show_view Berlin → Chennai
-┌ Berlin → Chennai · 1 adult — Cheapest Sat
+┌ Berlin → Chennai · 1 adult - Cheapest Sat
 │  Nonstop (1)
-│  • 2:35 PM → 5:10 AM +1 TK [Cheapest] — €548 (return)
+│  • 2:35 PM → 5:10 AM +1 TK [Cheapest] - €548 (return)
 │    1 stop · IST
 │    Fare:
 │      Bag: 23 kg

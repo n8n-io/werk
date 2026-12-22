@@ -1,5 +1,5 @@
-import type {StartThreadsIn} from '@n8n-loop/protocol';
-import type {Placement} from '@n8n-loop/protocol/host-api/types';
+import type {StartThreadsIn} from '@n8n-werk/protocol';
+import type {Placement} from '@n8n-werk/protocol/host-api/types';
 import {useSyncExternalStore} from 'react';
 
 /**

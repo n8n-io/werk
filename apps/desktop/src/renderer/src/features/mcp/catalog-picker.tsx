@@ -1,4 +1,4 @@
-import type {McpCatalogEntry} from '@n8n-loop/protocol';
+import type {McpCatalogEntry} from '@n8n-werk/protocol';
 import {SearchIcon} from 'lucide-react';
 import {useState} from 'react';
 
@@ -7,10 +7,12 @@ import {ItemDetail, ItemName, ItemText} from '@/components/item-row';
 import {buttonVariants} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
+import {N8nOnlyBadge} from './n8n-only';
 import {ServerTile} from './server-row';
+import {isN8nOnlyClient} from './sign-in-clients';
 import {useMcpCatalog} from './use-mcp-catalog';
 
-/** A searchable list of known servers; Rokura's checked ones first, then the public MCP registry's. */
+/** A searchable list of known servers; n8n Werk's checked ones first, then the public MCP registry's. */
 export function CatalogPicker({
   onPick,
   onCustom,
@@ -59,7 +61,7 @@ export function CatalogPicker({
           ))}
           {registry.length > 0 && (
             <p className="mt-3 border-t border-hairline-soft px-2 pt-4 pb-2 type-caption text-muted-ink">
-              From the public MCP registry. n8n Loop hasn't checked these;
+              From the public MCP registry. n8n Werk hasn't checked these;
               review them before adding.
             </p>
           )}
@@ -118,7 +120,10 @@ function CatalogItem({
     >
       <ServerTile server={e} className="size-7" />
       <ItemText className="min-w-0 flex-1">
-        <ItemName>{e.name}</ItemName>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ItemName>{e.name}</ItemName>
+          {isN8nOnlyClient(e.client) && <N8nOnlyBadge client={e.client} />}
+        </div>
         <ItemDetail title={e.description}>
           {e.description || e.config.url || e.config.command}
         </ItemDetail>

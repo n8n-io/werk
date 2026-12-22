@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
+import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 
 import {
   prSignals,
@@ -55,16 +55,10 @@ test('a merged or closed PR shows only its state', () => {
     );
 });
 
-test('the tooltip reads state and number, title, review, CI, then where a click goes, one per line', () => {
+test('the tooltip summary reads state and number, title, review, and CI, one per line', () => {
   assert.deepEqual(
     prTooltipLines(pr({review: 'approved', checks: 'success'})),
-    [
-      'Open #42',
-      'Add the PR mark',
-      'Approved',
-      'CI passed',
-      'Click to open on GitHub',
-    ],
+    ['Open #42', 'Add the PR mark', 'Approved', 'CI passed'],
   );
 
   assert.deepEqual(
@@ -85,7 +79,6 @@ test('the tooltip reads state and number, title, review, CI, then where a click 
       '✕ lint',
       '✕ e2e',
       'and 2 more failed',
-      'Click to open on GitHub',
     ],
   );
 });
@@ -94,7 +87,6 @@ test('a draft skips Awaiting review, and a finished PR skips review and CI', () 
   assert.deepEqual(prTooltipLines(pr({state: 'draft', review: 'awaiting'})), [
     'Draft #42',
     'Add the PR mark',
-    'Click to open on GitHub',
   ]);
 
   assert.deepEqual(
@@ -106,6 +98,6 @@ test('a draft skips Awaiting review, and a finished PR skips review and CI', () 
         failedChecks: ['unit'],
       }),
     ),
-    ['Merged #42', 'Add the PR mark', 'Click to open on GitHub'],
+    ['Merged #42', 'Add the PR mark'],
   );
 });

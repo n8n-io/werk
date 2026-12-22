@@ -1,5 +1,5 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
-import type {Source} from '@n8n-loop/protocol/host-api/types';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
+import type {Source} from '@n8n-werk/protocol/host-api/types';
 import type {ReactElement} from 'react';
 
 import {FolderIcon} from '@/components/icons';
@@ -25,7 +25,12 @@ export function FoldersPanel({
   /** Its place's sources: its own folder and the ones it also works in. */
   sources: readonly Source[];
 }): ReactElement {
-  const folders = sources.flatMap(s => (s.kind === 'folder' ? [s.path] : []));
+  const folders = [
+    ...new Set(
+      sources.flatMap(s => (s.kind === 'folder' && s.path ? [s.path] : [])),
+    ),
+  ];
+
   const given = new Set(bot.folders ?? []);
   const own = folders.filter(f => !given.has(f));
   const others = folders.filter(f => given.has(f));

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import {APICallError, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -145,12 +145,14 @@ test('detectModelReroute catches model family swaps and ignores prefixes and sna
     detectModelReroute('bifrost/openai/gpt-6.3-astra', 'gpt-5.6-luna'),
     true,
   );
+
   assert.equal(detectModelReroute('gpt-6-astra', 'gpt-5.6-luna'), true);
 
   assert.equal(
     detectModelReroute('bifrost/openai/gpt-6.3-astra', 'gpt-6.3-astra'),
     false,
   );
+
   assert.equal(
     detectModelReroute('anthropic/claude-opus-5-5', 'claude-opus-5-5-20260514'),
     false,
@@ -327,6 +329,7 @@ test('Session: Safety limit marker emits safety.notice(held-back), normal reply 
     notices1[0]?.type === 'safety.notice' && notices1[0].kind,
     'held-back',
   );
+
   assert.equal(
     notices1[0]?.type === 'safety.notice' && notices1[0].message,
     HELD_BACK_MESSAGE,
@@ -338,5 +341,6 @@ test('Session: Safety limit marker emits safety.notice(held-back), normal reply 
   const notices2 = events
     .slice(countBefore)
     .filter(e => e.type === 'safety.notice');
+
   assert.equal(notices2.length, 0);
 });

@@ -1,11 +1,11 @@
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import {
   createTelemetryClient,
   NoopTelemetryAdapter,
   resolveBrowserTelemetryConfig,
   type TelemetryClient,
-} from '@n8n-loop/telemetry';
-import {createPostHogBrowserAdapter} from '@n8n-loop/telemetry/posthog-browser';
+} from '@n8n-werk/telemetry';
+import {createPostHogBrowserAdapter} from '@n8n-werk/telemetry/posthog-browser';
 import {useEffect, useRef, useState} from 'react';
 
 import {useAccountStatus} from '@/lib/account';
@@ -33,7 +33,9 @@ const config = resolveBrowserTelemetryConfig({
     ? !import.meta.env.DEV
     : Boolean(host.isPackaged) && isReleaseBuild,
   env: {
-    VITE_TELEMETRY_DISABLED: viteEnv.VITE_TELEMETRY_DISABLED,
+    VITE_TELEMETRY_DISABLED: host.telemetryDisabled
+      ? '1'
+      : viteEnv.VITE_TELEMETRY_DISABLED,
     VITE_POSTHOG_ENABLE_IN_DEV: viteEnv.VITE_POSTHOG_ENABLE_IN_DEV,
     VITE_POSTHOG_KEY: viteEnv.VITE_POSTHOG_KEY,
     VITE_POSTHOG_HOST: viteEnv.VITE_POSTHOG_HOST,
@@ -63,7 +65,6 @@ export const telemetry: TelemetryClient = createTelemetryClient({
     platform: host.platform,
   },
   enabled: false,
-  aiObservabilityEnabled: config.aiObservabilityEnabled,
 });
 
 /**
@@ -89,8 +90,14 @@ export function TelemetrySync() {
       featureFlags?: Record<string, boolean>;
     }) => {
       if (!live) return;
+
       // Set hostId before enabling so posthog-browser bootstraps with the persistent install ID.
-      if (s.hostId) telemetry.setDefaultDistinctId(s.hostId);
+      if (s.hostId) {
+        telemetry.setDefaultDistinctId(s.hostId);
+
+        // The web client's hostId is the server's, not an install.
+        if (!isWeb) telemetry.setSuperProperties({install_id: s.hostId});
+      }
 
       if (s.featureFlags) {
         telemetry.setSuperProperties({feature_flags: s.featureFlags});
@@ -127,10 +134,7 @@ export function TelemetrySync() {
         lastIdentified.current !== accountStatus.account.id
       ) {
         lastIdentified.current = accountStatus.account.id;
-        telemetry.identify(accountStatus.account.id, {
-          email: accountStatus.account.email,
-          name: accountStatus.account.name,
-        });
+        telemetry.identify(accountStatus.account.id);
       }
     } else if (lastIdentified.current) {
       lastIdentified.current = null;
@@ -145,30 +149,23 @@ export function TelemetrySync() {
 
     void fetch(API_ROUTES.me, {credentials: 'same-origin'})
       .then(res => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {account?: {id?: string; email?: string; name?: string}} | null,
-        ) => {
-          if (!live) return;
-          const acct = data?.account;
+      .then((data: {account?: {id?: string}} | null) => {
+        if (!live) return;
+        const acct = data?.account;
 
-          if (acct?.id && lastIdentified.current !== acct.id) {
-            lastIdentified.current = acct.id;
-            telemetry.identify(acct.id, {
-              ...(acct.email ? {email: acct.email} : {}),
-              ...(acct.name ? {name: acct.name} : {}),
-            });
-          }
+        if (acct?.id && lastIdentified.current !== acct.id) {
+          lastIdentified.current = acct.id;
+          telemetry.identify(acct.id);
+        }
 
-          if (!webOpenedTracked.current) {
-            webOpenedTracked.current = true;
-            telemetry.track('app_opened', {
-              is_signed_in: Boolean(acct?.id),
-              host_mode: 'web',
-            });
-          }
-        },
-      )
+        if (!webOpenedTracked.current) {
+          webOpenedTracked.current = true;
+          telemetry.track('app_opened', {
+            is_signed_in: Boolean(acct?.id),
+            host_mode: 'web',
+          });
+        }
+      })
       .catch(() => {});
 
     return () => {

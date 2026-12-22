@@ -10,15 +10,15 @@ import {
   Session,
   skillsForSession,
   type Tool,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 
 type RunContext = Parameters<Tool['run']>[1];
 import {
   type CoreEvent,
   LOAD_SKILL,
   type PendingAction,
-} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -44,7 +44,7 @@ function setupService(servers: Record<string, object>): {
   projectDir: string;
   homeDir: string;
 } {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-skills-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-skills-'));
   dirs.push(base);
   const projectDir = path.join(base, 'project');
   const homeDir = path.join(base, 'home');

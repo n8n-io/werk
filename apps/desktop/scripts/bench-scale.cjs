@@ -4,6 +4,9 @@
 // tasks for each. BENCH_SCALE=k clones every thread k times, to see how the app grows with thread count.
 // Usage: pnpm build && BENCH_LABEL=x BENCH_SCALE=1 pnpm bench:scale
 // Nothing reaches a real model: every model role is pointed at the fake server before a turn runs.
+process.env.TELEMETRY_DISABLED = '1';
+process.env.DO_NOT_TRACK = '1';
+process.env.WERK_TEST = '1';
 const {app} = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -16,8 +19,12 @@ const label = process.env.BENCH_LABEL || 'scale';
 const scale = Number(process.env.BENCH_SCALE || 1);
 const only = (process.env.BENCH_ONLY || '').split(',').filter(Boolean);
 const root = path.resolve(__dirname, '..');
-const realData = path.join(app.getPath('appData'), 'n8n Loop');
-const tmp = path.join(os.tmpdir(), `n8n-loop-bench-scale-${scale}`);
+const werkData = path.join(app.getPath('appData'), 'n8n Werk');
+const realData = fs.existsSync(werkData)
+  ? werkData
+  : path.join(app.getPath('appData'), 'n8n Loop');
+
+const tmp = path.join(os.tmpdir(), `n8n-werk-bench-scale-${scale}`);
 // BENCH_COLD_USAGE=1 leaves the usage cache and ledger behind, so launch rereads every thread file and imports their
 // usage into a new ledger, as the first launch after the ledger shipped did.
 const coldUsage = process.env.BENCH_COLD_USAGE === '1';
@@ -25,6 +32,7 @@ const coldUsage = process.env.BENCH_COLD_USAGE === '1';
 // --- Data copy -----------------------------------------------------------------------------------------------------
 fs.rmSync(tmp, {recursive: true, force: true});
 fs.mkdirSync(tmp, {recursive: true});
+fs.writeFileSync(path.join(tmp, 'telemetry-disabled'), '1\n', 'utf8');
 
 for (const f of [
   'settings.json',
@@ -597,7 +605,7 @@ async function run() {
     `[startup] window ${loadMs}ms, renderer quiet after +${Math.round(startupQuietMs)}ms, main cpu ${startupCpuMs}ms, main lag max ${startupLag}ms`,
   );
 
-  const ws = await js('window.n8nLoop.getWorkspace()');
+  const ws = await js('window.n8nWerk.getWorkspace()');
   const sizes = new Map();
 
   for (const t of ws.threads) {
@@ -625,19 +633,19 @@ async function run() {
 
   // Workspace-wide operations: each scales with the number of threads.
   if (want('workspace')) {
-    ops.push(await repeat('getWorkspace', 'window.n8nLoop.getWorkspace()'));
-    ops.push(await repeat('getUsage', 'window.n8nLoop.getUsage()'));
+    ops.push(await repeat('getWorkspace', 'window.n8nWerk.getWorkspace()'));
+    ops.push(await repeat('getUsage', 'window.n8nWerk.getUsage()'));
     ops.push(
       await repeat(
         'markThreadsRead(all)',
-        `window.n8nLoop.markThreadsRead(${all}, true)`,
+        `window.n8nWerk.markThreadsRead(${all}, true)`,
       ),
     );
 
     ops.push(
       await repeat(
         'renameThread',
-        `window.n8nLoop.renameThread(${JSON.stringify(biggest)}, 'bench ' + Math.random())`,
+        `window.n8nWerk.renameThread(${JSON.stringify(biggest)}, 'bench ' + Math.random())`,
       ),
     );
   }
@@ -657,14 +665,14 @@ async function run() {
     for (const [id, bytes] of uniq) {
       const name = `open ${r1(bytes / 1048576)}MB`;
       const step = () =>
-        measure(name, `window.n8nLoop.openThread(${JSON.stringify(id)})`, {
+        measure(name, `window.n8nWerk.openThread(${JSON.stringify(id)})`, {
           quietMs: 800,
         });
 
       const o =
         bytes >= 7 * 1048576 ? await profiled(name, step) : await step();
 
-      const session = await js('window.n8nLoop.getSession()');
+      const session = await js('window.n8nWerk.getSession()');
       result.opens.push({
         id,
         archived: !!threadOf(id)?.archivedAt,
@@ -681,7 +689,7 @@ async function run() {
       ...(await profiled('reopen biggest (warm)', () =>
         measure(
           'reopen biggest (warm)',
-          `window.n8nLoop.openThread(${JSON.stringify(biggest)})`,
+          `window.n8nWerk.openThread(${JSON.stringify(biggest)})`,
           {quietMs: 800},
         ),
       )),
@@ -692,7 +700,7 @@ async function run() {
 
   // Scrolling back through the biggest thread, 20 turns at a time.
   if (want('scroll')) {
-    await js(`window.n8nLoop.openThread(${JSON.stringify(biggest)})`);
+    await js(`window.n8nWerk.openThread(${JSON.stringify(biggest)})`);
     await js('window.__bench.settle(800)');
     result.scroll = [];
 
@@ -725,7 +733,7 @@ async function run() {
     ops.push(
       await repeat(
         'threadEventsSince(biggest,-1)',
-        `window.n8nLoop.threadEventsSince(${b}, -1)`,
+        `window.n8nWerk.threadEventsSince(${b}, -1)`,
         2,
         {settle: false},
       ),
@@ -734,7 +742,7 @@ async function run() {
     ops.push(
       await repeat(
         'getThreadContext(biggest)',
-        `window.n8nLoop.getThreadContext(${b})`,
+        `window.n8nWerk.getThreadContext(${b})`,
         2,
         {settle: false},
       ),
@@ -743,7 +751,7 @@ async function run() {
     ops.push(
       await repeat(
         'memoryLearned(biggest)',
-        `window.n8nLoop.memoryLearned(${b})`,
+        `window.n8nWerk.memoryLearned(${b})`,
         2,
         {settle: false},
       ),
@@ -752,7 +760,7 @@ async function run() {
     ops.push(
       await repeat(
         'memoryFind(user, text)',
-        `window.n8nLoop.memoryFind({scopes: [{kind: 'user'}], text: 'memory model thread', limit: 50})`,
+        `window.n8nWerk.memoryFind({scopes: [{kind: 'user'}], text: 'memory model thread', limit: 50})`,
         3,
         {settle: false},
       ),
@@ -761,7 +769,7 @@ async function run() {
     ops.push(
       await repeat(
         'memoryFind(user, all)',
-        `window.n8nLoop.memoryFind({scopes: [{kind: 'user'}], all: true, limit: 500})`,
+        `window.n8nWerk.memoryFind({scopes: [{kind: 'user'}], all: true, limit: 500})`,
         3,
         {settle: false},
       ),
@@ -770,7 +778,7 @@ async function run() {
     ops.push(
       await repeat(
         'prepareThreadExport(biggest)',
-        `window.n8nLoop.prepareThreadExport(${b}).then(s => window.n8nLoop.discardThreadExport(s.token).then(() => s))`,
+        `window.n8nWerk.prepareThreadExport(${b}).then(s => window.n8nWerk.discardThreadExport(s.token).then(() => s))`,
         1,
         {settle: false},
       ),
@@ -780,7 +788,7 @@ async function run() {
       ops.push(
         await repeat(
           'listProjectArtifacts(Loop)',
-          `window.n8nLoop.listProjectArtifacts(${JSON.stringify(loop_.id)}, null)`,
+          `window.n8nWerk.listProjectArtifacts(${JSON.stringify(loop_.id)}, null)`,
           2,
           {settle: false},
         ),
@@ -789,7 +797,7 @@ async function run() {
       ops.push(
         await repeat(
           'getWorktreeStatus(Loop)',
-          `window.n8nLoop.getWorktreeStatus(${JSON.stringify(loop_.id)})`,
+          `window.n8nWerk.getWorktreeStatus(${JSON.stringify(loop_.id)})`,
           2,
           {settle: false},
         ),
@@ -797,14 +805,14 @@ async function run() {
     }
 
     if (n8n && n8nThread) {
-      await js(`window.n8nLoop.openThread(${JSON.stringify(n8nThread.id)})`);
+      await js(`window.n8nWerk.openThread(${JSON.stringify(n8nThread.id)})`);
       await js('window.__bench.settle(800)');
       const dir = JSON.stringify(n8n.sources[0].name);
       const pid = JSON.stringify(n8n.id);
       ops.push(
         await repeat(
           'searchFiles(n8n)',
-          `window.n8nLoop.searchFiles(${dir}, 'nodeexec')`,
+          `window.n8nWerk.searchFiles(${dir}, 'nodeexec')`,
           3,
           {settle: false},
         ),
@@ -813,7 +821,7 @@ async function run() {
       ops.push(
         await repeat(
           'searchCode(n8n)',
-          `window.n8nLoop.searchCode(${dir}, 'getNodeParameter')`,
+          `window.n8nWerk.searchCode(${dir}, 'getNodeParameter')`,
           3,
           {settle: false},
         ),
@@ -822,7 +830,7 @@ async function run() {
       ops.push(
         await repeat(
           'listBranches(n8n, "")',
-          `window.n8nLoop.listBranches(${pid}, '')`,
+          `window.n8nWerk.listBranches(${pid}, '')`,
           3,
           {settle: false},
         ),
@@ -831,7 +839,7 @@ async function run() {
       ops.push(
         await repeat(
           'listBranches(n8n, "fix")',
-          `window.n8nLoop.listBranches(${pid}, 'fix')`,
+          `window.n8nWerk.listBranches(${pid}, 'fix')`,
           3,
           {settle: false},
         ),
@@ -840,7 +848,7 @@ async function run() {
       ops.push(
         await repeat(
           'listLocalBranches(n8n)',
-          `window.n8nLoop.listLocalBranches(${pid})`,
+          `window.n8nWerk.listLocalBranches(${pid})`,
           3,
           {settle: false},
         ),
@@ -849,7 +857,7 @@ async function run() {
       ops.push(
         await repeat(
           'getWorktreeStatus(n8n)',
-          `window.n8nLoop.getWorktreeStatus(${pid})`,
+          `window.n8nWerk.getWorktreeStatus(${pid})`,
           2,
           {settle: false},
         ),
@@ -864,21 +872,21 @@ async function run() {
       // Owned by a new thread's page in the project, as the terminal button there opens it.
       const owner = JSON.stringify(`new:${loop_.id}`);
       const tab = await js(
-        `window.n8nLoop.openTerminalTab(${place}, ${owner})`,
+        `window.n8nWerk.openTerminalTab(${place}, ${owner})`,
       );
 
       await sleep(1500);
       await js(
-        `(() => { window.__termEnd = 0; window.__termChunks = 0; window.__termDone = new Promise(r => { const off = window.n8nLoop.onTerminalData(d => { if (d.id !== ${JSON.stringify(tab.id)}) return; window.__termChunks++; window.__termTail = ((window.__termTail || '') + d.data).slice(-200); if (window.__termTail.includes('BENCH_2END')) { off(); r(); } }); setTimeout(r, 60000); }); })()`,
+        `(() => { window.__termEnd = 0; window.__termChunks = 0; window.__termDone = new Promise(r => { const off = window.n8nWerk.onTerminalData(d => { if (d.id !== ${JSON.stringify(tab.id)}) return; window.__termChunks++; window.__termTail = ((window.__termTail || '') + d.data).slice(-200); if (window.__termTail.includes('BENCH_2END')) { off(); r(); } }); setTimeout(r, 60000); }); })()`,
       );
 
       const t = await measure(
         'terminal flood (seq 1 300000)',
-        `window.n8nLoop.terminalWrite(${JSON.stringify(tab.id)}, 'seq 1 300000; echo BENCH_$((1+1))END\\r').then(() => window.__termDone)`,
+        `window.n8nWerk.terminalWrite(${JSON.stringify(tab.id)}, 'seq 1 300000; echo BENCH_$((1+1))END\\r').then(() => window.__termDone)`,
       );
 
       result.terminal = {...t, chunks: await js('window.__termChunks')};
-      await js(`window.n8nLoop.closeTab(${place}, ${JSON.stringify(tab.id)})`);
+      await js(`window.n8nWerk.closeTab(${place}, ${JSON.stringify(tab.id)})`);
     } catch (e) {
       result.terminal = {error: String(e.message || e)};
     }
@@ -889,19 +897,19 @@ async function run() {
     const server = await startFake();
     const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
     let settings = await js(
-      `window.n8nLoop.addCredential({name: 'Bench fake', providerId: 'custom', adapter: 'openai-compatible', baseURL: ${JSON.stringify(baseURL)}, apiKey: 'bench'})`,
+      `window.n8nWerk.addCredential({name: 'Bench fake', providerId: 'custom', adapter: 'openai-compatible', baseURL: ${JSON.stringify(baseURL)}, apiKey: 'bench'})`,
     );
 
     // Match on this run's address: the copied settings may hold stale 'Bench fake' entries from older runs.
     const cred = settings.credentials.find(c => c.baseURL === baseURL);
     settings = await js(
-      `window.n8nLoop.addModels([{kind: 'custom', name: 'Bench fake', modelId: 'fake', credentialId: ${JSON.stringify(cred.id)}, contextWindow: 200000, reasoning: []}])`,
+      `window.n8nWerk.addModels([{kind: 'custom', name: 'Bench fake', modelId: 'fake', credentialId: ${JSON.stringify(cred.id)}, contextWindow: 200000, reasoning: []}])`,
     );
 
     const model = settings.models.find(m => m.credentialId === cred.id);
     const mid = JSON.stringify(model.id);
     await js(
-      `window.n8nLoop.updateSettings({defaultModelId: ${mid}, smallModelId: ${mid}, subagentModelId: ${mid}, observerModelId: ${mid}, policy: 'yolo'})`,
+      `window.n8nWerk.updateSettings({defaultModelId: ${mid}, smallModelId: ${mid}, subagentModelId: ${mid}, observerModelId: ${mid}, policy: 'yolo'})`,
     );
 
     const turn = async (name, open) => {
@@ -918,17 +926,17 @@ async function run() {
       await trace('open');
       await js('window.__bench.settle(800)');
       await trace('settle');
-      await js(`window.n8nLoop.selectModel(${mid})`);
+      await js(`window.n8nWerk.selectModel(${mid})`);
       await trace('selectModel');
       fake.requests = [];
       fake.streamMs = 0;
       await js(
-        "window.__turnEvents = []; window.__turnDone = new Promise(r => { const off = window.n8nLoop.onEvent(e => { const t = e?.type ?? e?.event?.type; if (window.__turnEvents.length < 400) window.__turnEvents.push(t === 'turn.finished' || /error|fail/.test(t) ? JSON.stringify(e).slice(0, 300) : t); if (t === 'turn.finished') { off(); r(); } }); setTimeout(r, 180000); })",
+        "window.__turnEvents = []; window.__turnDone = new Promise(r => { const off = window.n8nWerk.onEvent(e => { const t = e?.type ?? e?.event?.type; if (window.__turnEvents.length < 400) window.__turnEvents.push(t === 'turn.finished' || /error|fail/.test(t) ? JSON.stringify(e).slice(0, 300) : t); if (t === 'turn.finished') { off(); r(); } }); setTimeout(r, 180000); })",
       );
 
       const t = await measure(
         name,
-        "window.n8nLoop.sendMessage({text: 'Benchmark turn: read the transcript view and explain it.', attachments: []}).then(() => window.__turnDone)",
+        "window.n8nWerk.sendMessage({text: 'Benchmark turn: read the transcript view and explain it.', attachments: []}).then(() => window.__turnDone)",
       );
 
       await trace('turn');
@@ -955,7 +963,7 @@ async function run() {
     result.stream.push(
       await turn(
         'turn in new thread',
-        `window.n8nLoop.newThread(${JSON.stringify(loop_.id)})`,
+        `window.n8nWerk.newThread(${JSON.stringify(loop_.id)})`,
       ),
     );
 
@@ -964,7 +972,7 @@ async function run() {
       await profiled('turn in biggest thread', () =>
         turn(
           'turn in biggest thread',
-          `window.n8nLoop.openThread(${JSON.stringify(biggest)})`,
+          `window.n8nWerk.openThread(${JSON.stringify(biggest)})`,
         ),
       ),
     );

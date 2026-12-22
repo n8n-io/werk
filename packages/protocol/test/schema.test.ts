@@ -24,6 +24,74 @@ import {
   toolCallSubject,
 } from '../src/index.ts';
 
+test('orchestrator IPC requires a project, group and explicit boolean settings', () => {
+  const open = invokes.openProjectOrchestrator.args;
+  const set = invokes.setProjectOrchestration.args;
+  const settings = {autoReplies: false, askBeforeStart: true};
+  assert.deepEqual(open.parse(['p', 'g']), ['p', 'g']);
+  assert.equal(open.safeParse(['p', '']).success, false);
+  assert.deepEqual(set.parse(['p', 'g', settings])[2], settings);
+  assert.equal(set.safeParse(['p', 'g', {autoReplies: true}]).success, false);
+  assert.equal(
+    set.safeParse(['p', 'g', {...settings, autoReplies: 1}]).success,
+    false,
+  );
+});
+
+test('workspace group IPC trims names, normalizes issue keys and rejects malformed groups', () => {
+  const schema = invokes.saveWorkspaceGroup.args;
+  const group = {
+    id: 'default',
+    name: ' Home ',
+    description: '',
+    notes: '',
+    worktreeIds: [],
+    issueIds: ['cet-123'],
+    taskIds: ['github:123'],
+    linearProjectIds: ['P-ENG-1'],
+  };
+
+  assert.deepEqual(schema.parse(['project', group])[1], {
+    ...group,
+    name: 'Home',
+    issueIds: ['CET-123'],
+  });
+
+  for (const patch of [
+    {name: ' '},
+    {id: ''},
+    {issueIds: ['bad']},
+    {taskIds: [' ']},
+    {worktreeIds: ['']},
+    {linearProjectIds: [' ']},
+  ]) {
+    assert.equal(
+      schema.safeParse(['project', {...group, ...patch}]).success,
+      false,
+    );
+  }
+
+  assert.deepEqual(
+    invokes.groupLinearIssues.args.parse(['project', {query: ' '}]),
+    ['project', {query: ''}],
+  );
+});
+
+test('project task starts require a valid new branch and task id', () => {
+  const schema = invokes.startProjectTask.args;
+  const args = ['p', 'default', 'local:123', 'feat/task', 'Task'];
+  assert.deepEqual(schema.parse(args), args);
+  assert.equal(
+    schema.safeParse(['p', 'g', '', 'branch', 'Task']).success,
+    false,
+  );
+
+  assert.equal(
+    schema.safeParse(['p', 'g', 't', '-bad', 'Task']).success,
+    false,
+  );
+});
+
 test('client messages round-trip and reject empty text', () => {
   const message = ClientMsg.parse({type: 'session.message', text: 'hello'});
   assert.deepEqual(
@@ -192,7 +260,7 @@ test("app proposals carry a domain's own request, and approvals may carry the us
     false,
   );
 
-  assert.equal(APP_TOOLS.mcp, 'loop_mcp');
+  assert.equal(APP_TOOLS.mcp, 'werk_mcp');
 });
 
 test('settings proposals never carry an API key; clients send keys straight to the host', () => {
@@ -260,7 +328,7 @@ test('settings proposals never carry an API key; clients send keys straight to t
     'Switch to Claude Opus 4.5 (max effort)',
   );
 
-  assert.equal(APP_TOOLS.settings, 'loop_settings');
+  assert.equal(APP_TOOLS.settings, 'werk_settings');
 });
 
 test('secret references are found in every part of a server config', () => {

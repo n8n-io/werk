@@ -1,0 +1,7 @@
+{
+  "turns": [
+    {
+      "say": "Read the [release notes](https://example.com/releases/v2?ref=loop) first, or write to [Ana](mailto:ana%40example.com?subject=Hi)."
+    }
+  ]
+}

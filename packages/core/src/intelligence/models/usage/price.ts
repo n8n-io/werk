@@ -4,7 +4,7 @@ import type {
   CallUsage,
   ModelPrice,
   StepUsage,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 const count = (v: unknown): number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : 0;

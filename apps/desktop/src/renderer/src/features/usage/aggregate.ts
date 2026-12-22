@@ -2,7 +2,7 @@ import type {
   UsageEntry,
   UsageHourlyEntry,
   UsageReport,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {kindOf, type UsageKind} from './kinds';
 
@@ -218,6 +218,8 @@ export interface WindowUnitCosts {
 export interface DayTotal {
   day: string;
   cost: number;
+  /** The part of `cost` made on a Claude or ChatGPT plan, at API rates. */
+  planCost: number;
   calls: number;
   tokens: number;
   cacheReadTokens: number;
@@ -227,6 +229,8 @@ export interface ChartBucket {
   /** Unique bucket key: YYYY-MM-DD for daily ranges, String(hourStartMs) for hourly ranges. */
   key: string;
   cost: number;
+  /** The part of `cost` made on a subscription plan, estimated at pay-as-you-go rates. */
+  planCost: number;
   calls: number;
   tokens: number;
   cacheReadTokens: number;
@@ -255,6 +259,7 @@ function emptyUnitCostStat(): UnitCostStat {
 
 interface BucketAccumulator {
   cost: number;
+  planCost: number;
   calls: number;
   tokens: number;
   cacheReadTokens: number;
@@ -273,6 +278,7 @@ interface BucketAccumulator {
 function makeBucketAccumulator(): BucketAccumulator {
   return {
     cost: 0,
+    planCost: 0,
     calls: 0,
     tokens: 0,
     cacheReadTokens: 0,
@@ -291,7 +297,10 @@ function makeBucketAccumulator(): BucketAccumulator {
 
 function addEntryToBucket(
   acc: BucketAccumulator,
-  e: Pick<UsageEntry, 'threadId' | 'botId' | 'cost' | 'calls' | 'usage'>,
+  e: Pick<
+    UsageEntry,
+    'threadId' | 'botId' | 'cost' | 'calls' | 'usage' | 'subscription'
+  >,
 ): void {
   acc.calls += e.calls;
   if (!e.cost) return;
@@ -299,6 +308,7 @@ function addEntryToBucket(
   const c = e.cost.total;
   const tok = e.usage.inputTokens + e.usage.outputTokens;
   acc.cost += c;
+  if (e.subscription) acc.planCost += c;
   acc.tokens += tok;
   acc.cacheReadTokens += e.usage.cacheReadTokens;
 
@@ -352,7 +362,7 @@ export function dailyTotals(
   const totals = new Map(
     days.map(day => [
       day,
-      {day, cost: 0, calls: 0, tokens: 0, cacheReadTokens: 0},
+      {day, cost: 0, planCost: 0, calls: 0, tokens: 0, cacheReadTokens: 0},
     ]),
   );
 
@@ -360,6 +370,7 @@ export function dailyTotals(
     const t = totals.get(e.day);
     if (!t) continue;
     t.cost += e.cost?.total ?? 0;
+    if (e.subscription) t.planCost += e.cost?.total ?? 0;
     t.calls += e.calls;
 
     if (e.cost) {
@@ -391,6 +402,7 @@ export function dailyBuckets(
     return {
       key: day,
       cost: acc.cost,
+      planCost: acc.planCost,
       calls: acc.calls,
       tokens: acc.tokens,
       cacheReadTokens: acc.cacheReadTokens,
@@ -425,6 +437,7 @@ export function hourlyBuckets(
     return {
       key: String(hourStartMs),
       cost: acc.cost,
+      planCost: acc.planCost,
       calls: acc.calls,
       tokens: acc.tokens,
       cacheReadTokens: acc.cacheReadTokens,
@@ -450,6 +463,8 @@ export interface Slice {
   id: string;
   label: string;
   cost: number;
+  /** The part of `cost` made on a subscription plan, estimated at pay-as-you-go rates. */
+  planCost: number;
   calls: number;
   tokens: number;
   inputTokens: number;
@@ -459,6 +474,12 @@ export interface Slice {
 
 export interface Breakdown {
   total: number;
+  /** Of `total`, what calls covered by a subscription plan would have cost at API rates. */
+  planTotal: number;
+  /** Models whose calls all ran on a subscription plan. */
+  planModels: Set<string>;
+  /** Models with calls on both a plan and an API key, e.g. Claude Sonnet signed in both ways. */
+  mixedModels: Set<string>;
   tokens: number;
   inputTokens: number;
   outputTokens: number;
@@ -495,6 +516,7 @@ function emptySlice(id: string, label: string): Slice {
     id,
     label,
     cost: 0,
+    planCost: 0,
     calls: 0,
     tokens: 0,
     inputTokens: 0,
@@ -510,6 +532,9 @@ function breakdownEntries<E extends UsageSample>(
 ): Breakdown {
   const result: Breakdown = {
     total: 0,
+    planTotal: 0,
+    planModels: new Set(),
+    mixedModels: new Set(),
     tokens: 0,
     inputTokens: 0,
     outputTokens: 0,
@@ -528,6 +553,8 @@ function breakdownEntries<E extends UsageSample>(
   };
 
   const models = new Map<string, Slice>();
+  const planSeen = new Set<string>();
+  const apiSeen = new Set<string>();
   const bots = new Map<string, Slice>();
   const projects = new Map<string, Slice>();
   const threads = new Map<
@@ -540,11 +567,13 @@ function breakdownEntries<E extends UsageSample>(
     make: () => S,
     id: K,
     cost: number,
+    planCost: number,
     calls: number,
     usage: UsageEntry['usage'],
   ) => {
     const s = map.get(id) ?? make();
     s.cost += cost;
+    s.planCost += planCost;
     s.calls += calls;
     s.tokens += usage.inputTokens + usage.outputTokens;
     s.inputTokens += usage.inputTokens;
@@ -565,7 +594,9 @@ function breakdownEntries<E extends UsageSample>(
     }
 
     const cost = e.cost.total;
+    const planCost = e.subscription ? cost : 0;
     result.total += cost;
+    result.planTotal += planCost;
     result.tokens += e.usage.inputTokens + e.usage.outputTokens;
     result.inputTokens += e.usage.inputTokens;
     result.outputTokens += e.usage.outputTokens;
@@ -577,6 +608,7 @@ function breakdownEntries<E extends UsageSample>(
       () => emptySlice(kind, kind),
       kind,
       cost,
+      planCost,
       e.calls,
       e.usage,
     );
@@ -584,7 +616,17 @@ function breakdownEntries<E extends UsageSample>(
     result.estimated ||= e.cost.estimated;
     for (const p of COST_PARTS) result.parts[p.key] += e.cost[p.key];
     const model = e.modelName || 'Unknown model';
-    add(models, () => emptySlice(model, model), model, cost, e.calls, e.usage);
+    if (e.subscription) planSeen.add(model);
+    else apiSeen.add(model);
+    add(
+      models,
+      () => emptySlice(model, model),
+      model,
+      cost,
+      planCost,
+      e.calls,
+      e.usage,
+    );
 
     // Work no project owns (dreaming, memory upkeep) counts under no project, and as one row, '', among threads. A
     // bot's work counts under the bot instead of the project its thread is in, so the two never add up to more.
@@ -597,6 +639,7 @@ function breakdownEntries<E extends UsageSample>(
         () => emptySlice(botId, names.bot(botId)),
         botId,
         cost,
+        planCost,
         e.calls,
         e.usage,
       );
@@ -606,6 +649,7 @@ function breakdownEntries<E extends UsageSample>(
         () => emptySlice(projectId, names.project(projectId)),
         projectId,
         cost,
+        planCost,
         e.calls,
         e.usage,
       );
@@ -619,11 +663,14 @@ function breakdownEntries<E extends UsageSample>(
       }),
       threadId,
       cost,
+      planCost,
       e.calls,
       e.usage,
     );
   }
 
+  for (const m of planSeen)
+    (apiSeen.has(m) ? result.mixedModels : result.planModels).add(m);
   const byCost = (a: Slice, b: Slice) => b.cost - a.cost;
   result.models = [...models.values()].sort(byCost);
   result.bots = [...bots.values()].sort(byCost);

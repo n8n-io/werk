@@ -5,9 +5,9 @@ import {
   hasConflicts,
   type PrStack,
   type PullRequestInfo,
-} from '@n8n-loop/protocol/host-api/checks';
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/checks';
+import type {Place} from '@n8n-werk/protocol/host-api/inputs';
+import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckCircle2Icon,
   CheckIcon,
@@ -841,7 +841,7 @@ export function SourceControlPrTab({
                     }
                   />
                 )}
-                {summary.total > 0 ? `${summary.passed}/${summary.total}` : '—'}
+                {summary.total > 0 ? `${summary.passed}/${summary.total}` : '-'}
               </div>
             </div>
             <div className="rounded-(--radius-sm) bg-surface px-2.5 py-2">

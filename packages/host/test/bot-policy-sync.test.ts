@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, mock, test} from 'node:test';
 
-import {listProviders, snapshotCatalog} from '@n8n-loop/core';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import {listProviders, snapshotCatalog} from '@n8n-werk/core';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import type {AppContext} from '../src/app-context.ts';
 import {botGate} from '../src/bots/bot-gate.ts';
@@ -24,7 +24,7 @@ after(() => {
 });
 
 async function setup() {
-  const home = mkdtempSync(join(tmpdir(), 'rokura-bot-policy-'));
+  const home = mkdtempSync(join(tmpdir(), 'loop-bot-policy-'));
   tempDirs.push(home);
   const dataDir = join(home, 'data');
   const repoDir = join(home, 'repo');
@@ -433,4 +433,41 @@ test('per-app botGate read and ask controls stay intact when bot policy is synce
   } as never);
 
   assert.equal(slackWrite?.decision, 'ask');
+});
+
+test('syncPlace reuses an unbound bot folder source id and composeBots heals duplicate bot folder sources on startup', async () => {
+  const s = await setup();
+  const bot = s.bots.save(null, s.baseInput);
+  const project = s.store.project(bot.projectId)!;
+  const originalSource = project.sources[0]!;
+  assert.equal(originalSource.kind, 'folder');
+
+  // Simulate another host having synced this bot with an unbound own-folder source (empty path).
+  project.sources = [{...originalSource, path: ''}];
+  s.bots.save(bot.id, {...s.baseInput, name: 'Mira Synced'});
+
+  const afterSync = s.store.project(bot.projectId)!;
+  assert.equal(afterSync.sources.length, 1);
+  assert.equal(afterSync.sources[0]!.id, originalSource.id);
+  assert.equal(afterSync.sources[0]!.kind, 'folder');
+  assert.ok(afterSync.sources[0]!.path.endsWith(bot.id));
+
+  // Simulate an already-corrupted bot project with duplicate folder sources and reopen composeBots.
+  afterSync.sources = [
+    {...afterSync.sources[0]!},
+    {id: 'dup-1', kind: 'folder', name: bot.id, path: ''},
+    {
+      id: 'dup-2',
+      kind: 'folder',
+      name: bot.id,
+      path: afterSync.sources[0]!.path,
+    },
+  ];
+
+  await s.bots.flush();
+  await composeBots(s.ctx);
+
+  const healed = s.store.project(bot.projectId)!;
+  assert.equal(healed.sources.length, 1);
+  assert.equal(healed.sources[0]!.id, originalSource.id);
 });

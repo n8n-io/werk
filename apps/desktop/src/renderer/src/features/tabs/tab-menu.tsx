@@ -1,4 +1,4 @@
-import {canOpenInBrowser} from '@n8n-loop/protocol/host-api/preview';
+import {canOpenInBrowser} from '@n8n-werk/protocol/host-api/preview';
 import {
   BanIcon,
   CopyIcon,
@@ -30,11 +30,10 @@ import {menuMetaClass} from '@/components/ui/menu-styles';
 import {host, local as localApi} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {TAB_COLORS, type TabColor} from './tab-marks';
-
-const MAC = navigator.platform.startsWith('Mac');
 
 /** Where a tab's file or saved `show_page` HTML sits on this computer, for its right-click menu. */
 export type StripMenuTarget =
@@ -141,7 +140,7 @@ export function WithTabMenu({
   const moves = actions?.moves.filter(group => group.length > 0) ?? [];
 
   // Cmd+W is the app's on this computer; in a browser, which keeps it for itself, Alt+W stands in.
-  const closeKey = local ? (MAC ? '⌘W' : 'Ctrl+W') : MAC ? '⌥W' : 'Alt+W';
+  const closeKey = shortcutHint('close-tab');
 
   const sections = (
     [

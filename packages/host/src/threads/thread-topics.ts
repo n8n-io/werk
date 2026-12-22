@@ -2,9 +2,9 @@ import {
   detectTopicShift,
   extractThreadTopics,
   isTrivialFollowUp,
-} from '@n8n-loop/core';
-import type {CoreEvent, MessageIntent} from '@n8n-loop/protocol';
-import type {ThreadTopic} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/core';
+import type {CoreEvent, MessageIntent} from '@n8n-werk/protocol';
+import type {ThreadTopic} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {smallThreadModel} from '../thread-model';

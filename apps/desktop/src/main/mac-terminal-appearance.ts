@@ -3,9 +3,14 @@ import {stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 
-import type {TerminalAppearance} from '@n8n-loop/protocol/host-api/types';
+import type {TerminalAppearance} from '@n8n-werk/protocol/host-api/types';
 
 import {ANSI, APPLE_TERMINAL_BASIC} from '../shared/terminal-themes';
+import {
+  type RawITermKeyEntry,
+  parseAppleTerminalKeyMap,
+  parseITerm2KeyMap,
+} from './terminal-key-parsers';
 import type {DetectedProfile} from './terminal-profiles';
 
 const run = promisify(execFile);
@@ -166,7 +171,52 @@ function run([path, app, requested, ansi]) {
     if (Object.keys(colors).length) result.colors = colors;
   }
 
-  return JSON.stringify({appearance: result, profileName});
+  function readITermKeyMap(dict) {
+    if (!dict) return null;
+    const keys = dict.allKeys;
+    if (!keys || !keys.count) return null;
+    const out = {};
+    for (let i = 0; i < keys.count; i++) {
+      const k = ObjC.unwrap(keys.objectAtIndex(i));
+      const entry = get(dict, k);
+      if (!entry) continue;
+      const action = value(entry, 'Action');
+      const text = value(entry, 'Text');
+      const label = value(entry, 'Label');
+      if (typeof action === 'number') {
+        out[k] = {
+          Action: action,
+          Text: typeof text === 'string' ? text : '',
+          Label: typeof label === 'string' ? label : '',
+        };
+      }
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  function readAppleKeyMap(dict) {
+    if (!dict) return null;
+    const keys = dict.allKeys;
+    if (!keys || !keys.count) return null;
+    const out = {};
+    for (let i = 0; i < keys.count; i++) {
+      const k = ObjC.unwrap(keys.objectAtIndex(i));
+      const v = value(dict, k);
+      if (typeof v === 'string') out[k] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  const keyMaps = iterm
+    ? {
+        profile: readITermKeyMap(get(profile, 'Keyboard Map')),
+        global: readITermKeyMap(get(root, 'GlobalKeyMap')),
+      }
+    : {
+        apple: readAppleKeyMap(get(profile, 'keyMapBoundKeys')),
+      };
+
+  return JSON.stringify({appearance: result, profileName, keyMaps});
 }
 `;
 
@@ -194,16 +244,27 @@ export async function macTerminalProfile(
       requested,
       ANSI.join(','),
     ],
-    {timeout: 1500, maxBuffer: 32768},
+    {timeout: 1500, maxBuffer: 256 * 1024},
   );
 
   if (!stdout.trim()) return null;
   const parsed = JSON.parse(stdout) as {
     appearance: TerminalAppearance;
     profileName?: string;
+    keyMaps?: {
+      profile?: Record<string, RawITermKeyEntry> | null;
+      global?: Record<string, RawITermKeyEntry> | null;
+      apple?: Record<string, unknown> | null;
+    };
   };
 
   const appearance = parsed.appearance;
+  const keyBindings =
+    app === 'iTerm2'
+      ? parseITerm2KeyMap(parsed.keyMaps?.profile, parsed.keyMaps?.global)
+      : parseAppleTerminalKeyMap(parsed.keyMaps?.apple);
+
+  if (keyBindings.length > 0) appearance.keyBindings = keyBindings;
 
   // Apple omits default colors from the built-in "Basic" profile. Fill them in so Terminal.app
   // users get Terminal.app's real light appearance instead of a dark fallback.

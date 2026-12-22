@@ -1,4 +1,4 @@
-import {displayText} from '@n8n-loop/protocol';
+import {displayText} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {clock, type Job} from '../../../execution/jobs.ts';
@@ -247,6 +247,8 @@ export function runCommandTool({
           output: `${whole || '(no output)'}\n\n[${status}]${denied}${hint}`,
           summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
           meta: {
+            ...(ended !== 'aborted' &&
+              r.exitCode != null && {exitCode: r.exitCode}),
             spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})},
           },
         };
@@ -287,7 +289,10 @@ export function runCommandTool({
         ok: !r.timedOut,
         output,
         summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
-        meta: {spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})}},
+        meta: {
+          ...(!r.timedOut && r.exitCode != null && {exitCode: r.exitCode}),
+          spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})},
+        },
       };
     },
   });

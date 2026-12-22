@@ -1,5 +1,5 @@
-import type {BoardStage} from '@n8n-loop/protocol/host-api/board';
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {BoardStage} from '@n8n-werk/protocol/host-api/board';
+import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -32,6 +32,7 @@ import {archiveThreads} from '@/lib/archive';
 import {formatArchiveAge} from '@/lib/archive-time';
 import {host} from '@/lib/host';
 import {notify} from '@/lib/notify';
+import {shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 /** Matches the title bar's breadcrumb items, so the path reads as one line. */
@@ -234,7 +235,7 @@ function ThreadStep({
               onViewArchived ? (
                 <button
                   type="button"
-                  aria-label="Archived thread — view all threads"
+                  aria-label="Archived thread: view all threads"
                   onClick={onViewArchived}
                   className={cn(
                     badgeClass,
@@ -315,7 +316,7 @@ function ThreadStep({
                     <ComposeIcon size={13} />
                     New thread
                     <span className={menuMetaClass}>
-                      {navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N'}
+                      {shortcutHint('new-thread')}
                     </span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />

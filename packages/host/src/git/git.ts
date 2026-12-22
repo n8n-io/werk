@@ -471,11 +471,19 @@ export class Git {
 
   /** Removes a worktree whatever it holds, or just forgets one whose folder is already gone. */
   async removeWorktree(cwd: string, path: string): Promise<void> {
+    const real = await this.host.realpath(path).catch(() => path);
+
     try {
-      await this.git(cwd, ['worktree', 'remove', '--force', path]);
+      await this.git(cwd, ['worktree', 'remove', '--force', real]);
     } catch (err) {
       await this.git(cwd, ['worktree', 'prune']);
-      if ((await this.listWorktrees(cwd)).some(w => w.path === path)) throw err;
+
+      if (
+        (await this.listWorktrees(cwd)).some(
+          w => w.path === real || w.path === path,
+        )
+      )
+        throw err;
     }
   }
 

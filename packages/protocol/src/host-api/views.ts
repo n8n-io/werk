@@ -474,6 +474,14 @@ export const viewCatalog = defineCatalog(schema, {
       params: z.object({url: z.string()}),
       description: 'Opens a link in the browser.',
     },
+    rpc: {
+      params: z.object({
+        method: z.string().min(1),
+        payload: z.unknown().optional(),
+      }),
+      description:
+        'Calls a mod RPC method with an optional payload (used by mod UI views).',
+    },
   },
 });
 

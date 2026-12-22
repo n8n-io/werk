@@ -4,7 +4,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import path from 'node:path';
 import {Script, createContext} from 'node:vm';
 
-import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
+import type {ScriptStep, ToolFileEdit} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {Job} from '../../../execution/jobs.ts';
@@ -14,6 +14,7 @@ import type {
   ToolResultMeta,
   ToolSpillHint,
 } from '../../../shared/tool-result.ts';
+import {createHistoryApi} from '../history-tool.ts';
 import {
   type RunContext,
   type Tool,
@@ -137,13 +138,6 @@ function unwrapToolReturn(raw: unknown): unknown {
   return tryParseJson(raw);
 }
 
-function parseExitCode(output: string, succeeded: boolean): number | null {
-  const m = /\[exit code (\d+)\]\s*$/m.exec(output);
-  if (m) return Number(m[1]);
-
-  return succeeded ? 0 : null;
-}
-
 /** Strips the trailing `[exit code N]` / `[timed out]` / `[stopped]` footer added by `run_command` so `sh().output` is clean stdout/stderr. */
 function stripCommandFooter(raw: string): string {
   const stripped = raw.replace(
@@ -225,8 +219,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
   return toolFromDef({
     description:
       'Run an async JavaScript program to execute multi-step coding, search, edit, shell, or MCP workflows in ONE step so large raw payloads never bloat context. ' +
-      'All `fs.*`, `sh`, and `call` helpers are async—always `await` them. Inside the script you have: ' +
-      '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]`—pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
+      'All `fs.*`, `sh`, `call`, and `history.*` helpers are async - always `await` them. Inside the script you have: ' +
+      '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
       '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
       '`fs.readImage(path)` -> Promise<string> (attaches PNG/JPEG/GIF/WebP to view), ' +
       '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?}?)` -> Promise<Array<{path, line, text}>> (or Promise<string[]> with filesOnly), ' +
@@ -239,7 +233,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       'for long test runs, builds and installs, wait on it with `bg.wait(job, ms)` in this or a later run_script rather than detaching with nohup or &), ' +
       '`call(namespace, tool, args)` (and shorthand `ns.tool(args)` for any catalog/MCP namespace), ' +
       'persistent `state` object (kept in memory across `run_script` calls in this session), ' +
-      "`bg.{list, status, wait, stop}` for background scripts and sh() jobs (`bg.wait(id, ms?)` returns a job's {status, exitCode, output since last read}), `log(...args)`, and `Promise.all(...)`. " +
+      "`bg.{list, status, wait, stop}` for background scripts and sh() jobs (`bg.wait(id, ms?)` returns a job's {status, exitCode, output since last read}), " +
+      '`history.{list({turn?, threadId?, offset?, limit?, tail?}), search(pattern, {threadId?, role?, tool?, newestFirst?, limit?}), read({turn?, toolCallId?, steps?, threadId?, includeToolResults?})}` for compacted/past thread history (`history.read({toolCallId})` returns raw `{turn, step, toolCallId, tool, input, output}`), ' +
+      '`log(...args)`, and `Promise.all(...)`. ' +
       'JSON MCP outputs are auto-parsed into JS objects. Store raw records in `state` and `return` only a compact summary.',
     concurrent: false,
     schema: z.object({
@@ -332,6 +328,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         };
       };
 
+      class StepDeniedError extends Error {}
+
       // Reserve slots before validation/approval so parallel calls retain start order.
       // Only shell commands opt into output capture, never files or catalog payloads.
       const traced = <Args extends unknown[], Result>(
@@ -363,7 +361,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
             return result;
           } catch (err) {
-            step.status = 'error';
+            step.status = err instanceof StepDeniedError ? 'denied' : 'error';
             throw err;
           }
         });
@@ -449,7 +447,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             const auth = await baseCtx.authorizeTool(tool, parsed.input, name);
 
             if ('refused' in auth) {
-              throw new Error(auth.refused.reason);
+              throw new StepDeniedError(auth.refused.reason);
             }
 
             if (auth.approved) {
@@ -462,7 +460,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             tool.policy.approval ||
             !tool.policy.readOnly
           ) {
-            throw new Error(
+            throw new StepDeniedError(
               `Tool ${name} requires approval and cannot run without session authorization`,
             );
           }
@@ -476,7 +474,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           args: Record<string, unknown> = {},
         ): Promise<unknown> => {
           bumpCalls();
-          const ns = currentByName().get(namespace);
+          const byName = currentByName();
+          const ns =
+            byName.get(namespace) ??
+            [...byName.values()].find(n => n.aliases?.includes(namespace));
 
           if (!ns) {
             throw new Error(
@@ -485,7 +486,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }
 
           if (ns.ready) await ns.ready();
-          const tool = ns.tools[toolName];
+          const canonicalTool = ns.toolAliases?.[toolName] ?? toolName;
+          const tool = ns.tools[canonicalTool];
 
           if (!tool || typeof tool.run !== 'function') {
             throw new Error(
@@ -625,7 +627,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 }
               }
 
-              const text = (await isToolOutput(filePath))
+              const text = (await isToolOutput(
+                filePath,
+                scriptCtx.sandbox.toolOutputFiles,
+              ))
                 ? await scriptCtx.sandbox.readAbsolute(filePath)
                 : await scriptCtx.sandbox.readFile(filePath);
 
@@ -751,7 +756,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               if (opts?.glob) args.push('-g', opts.glob);
 
               const multi = scriptCtx.sandbox.mounts.length > 1;
-              const targets = (await isToolOutput(dir))
+              const targets = (await isToolOutput(
+                dir,
+                scriptCtx.sandbox.toolOutputFiles,
+              ))
                 ? [
                     {
                       cwd: path.dirname(dir),
@@ -1102,7 +1110,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               job: res.meta.job,
             };
 
-          const exitCode = parseExitCode(res.output, res.ok);
+          const exitCode = res.meta?.exitCode ?? null;
 
           return {
             ok: res.ok && exitCode === 0,
@@ -1137,7 +1145,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
           throw new Error(
             lost
-              ? `${id} (\`${lost.command}\`) ended when n8n Loop closed.${lost.logFile ? ` What it printed is in ${lost.logFile}.` : ''}`
+              ? `${id} (\`${lost.command}\`) ended when n8n Werk closed.${lost.logFile ? ` What it printed is in ${lost.logFile}.` : ''}`
               : `Unknown job "${id}"`,
           );
         };
@@ -1240,42 +1248,56 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 logFile: s.logFile,
               };
             },
-            wait: guarded(async (id: string, waitMs: number = 60_000) => {
-              usedJobs = true;
-              if (isJobId(id)) return waitJob(id, waitMs);
-              const s = bgScripts.get(id);
-              if (!s) throw new Error(`Unknown background script "${id}"`);
+            wait: traced(
+              'bg_wait',
+              async (id: string, waitMs: number = 60_000) => {
+                usedJobs = true;
+                if (isJobId(id)) return waitJob(id, waitMs);
+                const s = bgScripts.get(id);
+                if (!s) throw new Error(`Unknown background script "${id}"`);
 
-              if (s.status === 'running') {
-                let t: ReturnType<typeof setTimeout> | undefined;
-                await Promise.race([
-                  s.done,
-                  new Promise<void>(resolve => {
-                    t = setTimeout(resolve, Math.min(waitMs, MAX_TIMEOUT_MS));
-                    t.unref();
-                  }),
-                ]);
+                if (s.status === 'running') {
+                  let t: ReturnType<typeof setTimeout> | undefined;
+                  await Promise.race([
+                    s.done,
+                    new Promise<void>(resolve => {
+                      t = setTimeout(resolve, Math.min(waitMs, MAX_TIMEOUT_MS));
+                      t.unref();
+                    }),
+                  ]);
 
-                if (t) clearTimeout(t);
-              }
+                  if (t) clearTimeout(t);
+                }
 
-              if (s.fileEdits.length) fileEdits.push(...s.fileEdits.splice(0));
-              if (s.images.length) images.push(...s.images.splice(0));
+                if (s.fileEdits.length)
+                  fileEdits.push(...s.fileEdits.splice(0));
+                if (s.images.length) images.push(...s.images.splice(0));
 
-              return {
-                id: s.id,
-                title: s.title,
-                status: s.status,
-                calls: s.calls,
-                elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
-                logs: s.logs.slice(-50),
-                ...(s.status === 'completed' ? {result: s.result} : {}),
-                ...(s.error ? {error: s.error} : {}),
-                logFile: s.logFile,
-              };
-            }),
+                return {
+                  id: s.id,
+                  title: s.title,
+                  status: s.status,
+                  calls: s.calls,
+                  elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
+                  logs: s.logs.slice(-50),
+                  ...(s.status === 'completed' ? {result: s.result} : {}),
+                  ...(s.error ? {error: s.error} : {}),
+                  logFile: s.logFile,
+                };
+              },
+              ([id]) => id,
+            ),
             stop: (id: string) => {
               usedJobs = true;
+
+              if (!background && scriptSteps.length < MAX_SCRIPT_STEPS) {
+                scriptSteps.push({
+                  tool: 'bg_stop',
+                  subject: clip(String(id), MAX_STEP_SUBJECT_CHARS),
+                  status: 'ok',
+                });
+              }
+
               if (isJobId(id)) return guarded(stopJob)(id);
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);
@@ -1299,6 +1321,81 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           if (logs.length < 200) logs.push(line);
         };
 
+        const rawHistoryApi = ctx.history
+          ? createHistoryApi(
+              ctx.history,
+              ctx.callId ? {excludeCallId: ctx.callId} : {},
+            )
+          : undefined;
+
+        const historyApi = rawHistoryApi
+          ? Object.freeze(
+              Object.assign(Object.create(null) as Record<string, unknown>, {
+                list: traced(
+                  'read_history',
+                  async (opts?: Parameters<typeof rawHistoryApi.list>[0]) => {
+                    bumpCalls();
+
+                    return rawHistoryApi.list(opts);
+                  },
+                  ([opts]) =>
+                    opts?.turn !== undefined
+                      ? `list turn ${opts.turn}`
+                      : opts?.threadId || opts?.thread_id
+                        ? `list ${opts.threadId ?? opts.thread_id}`
+                        : 'list turns',
+                ),
+                search: traced(
+                  'read_history',
+                  async (
+                    pattern: Parameters<typeof rawHistoryApi.search>[0],
+                    opts?: Parameters<typeof rawHistoryApi.search>[1],
+                  ) => {
+                    bumpCalls();
+
+                    return rawHistoryApi.search(pattern, opts);
+                  },
+                  ([pattern]) => {
+                    if (typeof pattern === 'string') return pattern;
+
+                    if (pattern && typeof pattern === 'object') {
+                      if ('source' in pattern)
+                        return String((pattern as {source: unknown}).source);
+                      const p =
+                        (pattern as Record<string, unknown>).pattern ??
+                        (pattern as Record<string, unknown>).query ??
+                        (pattern as Record<string, unknown>).search;
+
+                      if (typeof p === 'string') return p;
+                    }
+
+                    return '';
+                  },
+                ),
+                read: traced(
+                  'read_history',
+                  async (opts: Parameters<typeof rawHistoryApi.read>[0]) => {
+                    bumpCalls();
+
+                    return rawHistoryApi.read(opts);
+                  },
+                  ([opts]) => {
+                    if (typeof opts === 'string') return opts;
+                    const callId = opts?.toolCallId || opts?.tool_call_id;
+                    if (callId) return callId;
+                    const tid = opts?.threadId || opts?.thread_id;
+                    if (opts?.turn !== undefined)
+                      return tid
+                        ? `${tid} turn ${opts.turn}`
+                        : `turn ${opts.turn}`;
+
+                    return tid ?? '';
+                  },
+                ),
+              }),
+            )
+          : undefined;
+
         const globals: Record<string, unknown> = Object.assign(
           Object.create(null) as Record<string, unknown>,
           {
@@ -1306,6 +1403,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             fs: fsApi,
             sh: shFn,
             bg: bgApi,
+            ...(historyApi ? {history: historyApi} : {}),
             state: sessionState,
             log: logFn,
             setTimeout,
@@ -1327,22 +1425,27 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           },
         );
 
-        for (const nsName of currentByName().keys()) {
-          if (
-            /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(nsName) &&
-            !(nsName in globals)
-          ) {
-            globals[nsName] = new Proxy(
+        const bindNamespaceGlobal = (name: string) => {
+          if (/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) && !(name in globals)) {
+            globals[name] = new Proxy(
               Object.create(null) as Record<string, unknown>,
               {
                 get(_target, prop) {
                   if (typeof prop !== 'string') return undefined;
 
                   return (args?: Record<string, unknown>) =>
-                    callNamespaceTool(nsName, prop, args ?? {});
+                    callNamespaceTool(name, prop, args ?? {});
                 },
               },
             );
+          }
+        };
+
+        for (const ns of currentByName().values()) {
+          bindNamespaceGlobal(ns.name);
+
+          for (const alias of ns.aliases ?? []) {
+            bindNamespaceGlobal(alias);
           }
         }
 
@@ -1358,7 +1461,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
       if (background) {
         const scriptId = `scr_${randomBytes(3).toString('hex')}`;
-        const logFile = path.join(TOOL_OUTPUT_DIR, `${scriptId}.json`);
+        const logFile = path.join(
+          TOOL_OUTPUT_DIR,
+          `${scriptId}-${randomBytes(12).toString('hex')}.json`,
+        );
+
         const abort = new AbortController();
         const record: BgScriptRecord = {
           id: scriptId,
@@ -1393,8 +1500,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 null,
                 2,
               ),
-              'utf8',
+              {flag: 'wx', mode: 0o600},
             );
+
+            ctx.sandbox.toolOutputFiles?.add(logFile);
           } catch {
             // Best-effort log persistence.
           }

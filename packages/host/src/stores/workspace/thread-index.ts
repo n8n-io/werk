@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
+import type {ImportedFrom} from '@n8n-werk/protocol/host-api/thread-bundle';
 
 import type {ThreadMeta, ThreadRunOptions} from './types';
 import type {WorkspaceRecords} from './workspace-records';
@@ -19,6 +19,7 @@ export type ThreadPatch = Partial<
     | 'subagentEffort'
     | 'archivedAt'
     | 'unread'
+    | 'catchUp'
     | 'interrupted'
     | 'failed'
     | 'cloudBoxId'
@@ -33,6 +34,7 @@ export type ThreadPatch = Partial<
     | 'topics'
     | 'topicsCheckedTurns'
     | 'issue'
+    | 'linearProgress'
   >
 >;
 
@@ -47,18 +49,52 @@ export interface ImportedMeta {
 
 /** The threads listed in workspace.json: their metadata, not their conversations (see ThreadFiles). */
 export class ThreadIndex {
+  private indexedArray: readonly ThreadMeta[] | null = null;
+  private indexedLength = -1;
+  private byId = new Map<string, ThreadMeta>();
+  private byProject = new Map<string, ThreadMeta[]>();
+
   constructor(private readonly file: WorkspaceRecords) {}
+
+  private ensureIndex(): void {
+    const threads = this.file.data.threads;
+    if (this.indexedArray === threads && this.indexedLength === threads.length)
+      return;
+    this.byId.clear();
+    this.byProject.clear();
+
+    for (let i = 0; i < threads.length; i++) {
+      const t = threads[i]!;
+      this.byId.set(t.id, t);
+      let list = this.byProject.get(t.projectId);
+
+      if (!list) {
+        list = [];
+        this.byProject.set(t.projectId, list);
+      }
+
+      list.push(t);
+    }
+
+    this.indexedArray = threads;
+    this.indexedLength = threads.length;
+  }
 
   get all(): readonly ThreadMeta[] {
     return this.file.data.threads;
   }
 
   get(id: string | null): ThreadMeta | undefined {
-    return this.file.data.threads.find(t => t.id === id);
+    if (!id) return undefined;
+    this.ensureIndex();
+
+    return this.byId.get(id);
   }
 
   inProject(projectId: string): ThreadMeta[] {
-    return this.file.data.threads.filter(t => t.projectId === projectId);
+    this.ensureIndex();
+
+    return [...(this.byProject.get(projectId) ?? [])];
   }
 
   /** Where a thread runs; this computer for one that doesn't exist. */
@@ -76,6 +112,8 @@ export class ThreadIndex {
   ): ThreadMeta {
     this.file.refresh();
     const now = Date.now();
+    if (run?.orchestratorGroupId && worktreeId)
+      throw new Error('A project orchestrator cannot work in a checkout.');
     const line = firstMessage.trim().split('\n')[0]!.trim();
     const title =
       line.length > MAX_TITLE
@@ -92,8 +130,12 @@ export class ThreadIndex {
       placement,
       worktreeId: worktreeId || null,
       owner: this.owner(now),
+      ...(run?.orchestratorGroupId && {
+        orchestratorGroupId: run.orchestratorGroupId,
+      }),
       ...(run?.automationId && {automationId: run.automationId}),
       ...(run?.startedBy && {startedBy: run.startedBy}),
+      ...(run?.fromBot && {fromBot: true}),
       ...(run?.privateTo && {privateTo: run.privateTo}),
       ...(run?.reviewOf && {reviewOf: run.reviewOf}),
       ...(run?.policy && {policy: run.policy}),
@@ -206,7 +248,7 @@ export class ThreadIndex {
       changed = true;
     }
 
-    if (changed) this.file.save();
+    if (changed) this.file.save({kind: 'threads', ids});
 
     return changed;
   }
@@ -215,12 +257,15 @@ export class ThreadIndex {
   setWorktree(threadIds: readonly string[], worktreeId: string | null): void {
     this.file.refresh();
 
+    if (threadIds.some(id => this.get(id)?.orchestratorGroupId))
+      throw new Error('A project orchestrator cannot move to a checkout.');
+
     for (const id of threadIds) {
       const t = this.get(id);
       if (t) t.worktreeId = worktreeId;
     }
 
-    this.file.save();
+    this.file.save({kind: 'threads', ids: threadIds});
   }
 
   /** Sets or clears a thread's board state. */
@@ -231,7 +276,7 @@ export class ThreadIndex {
     if (board) t.board = board;
     else delete t.board;
     t.updatedAt = Date.now();
-    this.file.save();
+    this.file.save({kind: 'threads', ids: [threadId]});
   }
 
   /** Moves a thread to another project's main checkout. */
@@ -239,10 +284,13 @@ export class ThreadIndex {
     this.file.refresh();
     const t = this.get(threadId);
     if (!t) return;
+    if (t.orchestratorGroupId)
+      throw new Error('A project orchestrator cannot move projects.');
     t.projectId = projectId;
     t.worktreeId = null;
     delete t.board;
-    this.file.save();
+    this.indexedArray = null;
+    this.file.save({kind: 'threads', ids: [threadId]});
   }
 
   /** Moves a removed worktree's threads to Local, unsaved. */

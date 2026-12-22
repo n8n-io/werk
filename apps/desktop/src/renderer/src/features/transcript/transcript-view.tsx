@@ -1,13 +1,12 @@
-import type {MemoryLearned, RecalledEntry} from '@n8n-loop/protocol';
-import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+import type {MemoryLearned, RecalledEntry} from '@n8n-werk/protocol';
+import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
   ModelPricing,
   ThreadTopic,
-} from '@n8n-loop/protocol/host-api/types';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
+} from '@n8n-werk/protocol/host-api/types';
+import {SHOW_VIEW} from '@n8n-werk/protocol/host-api/view-tool';
 import {
   ArrowDownIcon,
-  BellIcon,
   BotIcon,
   CalendarClockIcon,
   CircleAlertIcon,
@@ -44,10 +43,11 @@ import {parseGitErrorFixPrompt} from '@/features/changes/git-error-summary';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
-import {totalCost} from '@/lib/cost';
+import {costLabel, hasSubscriptionCost, totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {scrollBehavior, flash} from '@/lib/motion';
 import {parsePageCommentsMessage} from '@/lib/page-comments-message';
+import {parsePreviewErrorMessage} from '@/lib/preview-error-message';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
@@ -81,6 +81,7 @@ import {
   formatDuration,
   type GroupCache,
   type Grouped,
+  groupedPrefixOf,
   groupItems,
   groupItemsCached,
 } from './group-items';
@@ -88,12 +89,14 @@ import {jobIndex, JobIndexContext, sameJobIndex} from './job-refs';
 import {KeyErrorCard} from './key-error-card';
 import {type KeyFix, KeyFixContext} from './key-fix';
 import {LiveProposals, liveProposalIds} from './live-proposals';
+import {McpUpdate} from './mcp-update';
 import {MemoryChip, MemoryDivider} from './memory-chips';
 import {MemoryMarks} from './memory-marks';
 import {type MemoryItem, memorySummary} from './memory-summary';
 import {learnedByTurn} from './memory-turns';
 import {PageCommentsRequestCard} from './page-comments-request';
 import {parseBoardStageMessage} from './parse-board-stage-message';
+import {PreviewErrorRequestCard} from './preview-error-request';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {type ResolveOutcome, resolveOutcomes} from './resolve-outcomes';
@@ -112,6 +115,7 @@ import {
   awaitingUser,
   type Item,
   type ModelStatus,
+  snapshotsOf,
 } from './transcript-reducer';
 import {useLearned} from './use-learned';
 import {
@@ -516,6 +520,10 @@ export function TranscriptView({
   bot,
   topics,
   loading = false,
+  hasEarlierEvents = false,
+  loadingEarlierEvents = false,
+  omittedFinishedTurns = 0,
+  onLoadEarlierEvents,
 }: {
   /** The thread shown. Its artifacts' cards come from the ArtifactsContext around it. */
   threadId?: string | null;
@@ -548,6 +556,14 @@ export function TranscriptView({
   /** Fixes a rejected API key from its error; absent shows the error without a fix. */
   keyFix?: KeyFix;
   onAnswer: Answer;
+  /** True when the host only sent the latest tail of a huge thread and earlier pages can be fetched. */
+  hasEarlierEvents?: boolean;
+  /** True while an earlier page of events is being fetched from the host. */
+  loadingEarlierEvents?: boolean;
+  /** Number of finished turns omitted before `items[0]` when only a tail page is loaded. */
+  omittedFinishedTurns?: number;
+  /** Loads the next earlier page of events from the host and prepends them. */
+  onLoadEarlierEvents?: () => void;
   /** Shown above the first turn, e.g. where an imported thread came from; hidden while earlier turns aren't loaded. */
   header?: ReactNode;
   /** Stays stuck to the top of the scroll area over the turns, e.g. a bot's name; shown however far back it's loaded. */
@@ -587,8 +603,8 @@ export function TranscriptView({
   const groupWithCache = useMemo(() => {
     const cache: {current: GroupCache | null} = {current: null};
 
-    return (list: Item[], fn: typeof groupItems) =>
-      groupItemsCached(list, cache, fn);
+    return (list: Item[], fn: typeof groupItems, finishedBefore: number) =>
+      groupItemsCached(list, cache, fn, finishedBefore);
   }, []);
 
   const isBot = bot !== undefined;
@@ -599,8 +615,13 @@ export function TranscriptView({
   );
 
   const grouped = useMemo(
-    () => groupWithCache(items, isBot ? groupBotItems : groupItems),
-    [groupWithCache, items, isBot],
+    () =>
+      groupWithCache(
+        items,
+        isBot ? groupBotItems : groupItems,
+        omittedFinishedTurns,
+      ),
+    [groupWithCache, items, isBot, omittedFinishedTurns],
   );
 
   const lastWorked = grouped.findLast(g => g.kind === 'worked')?.id;
@@ -608,29 +629,60 @@ export function TranscriptView({
   const streamingId =
     running && lastItem?.kind === 'assistant' ? lastItem.id : undefined;
 
-  const segments = useMemo(() => segmentsOf(grouped), [grouped]);
+  const segmentsWithCache = useMemo(() => {
+    const cache: {current: SegmentCache | null} = {current: null};
+
+    return (rows: Grouped[]) => segmentsOfCached(rows, cache);
+  }, []);
+
+  const segments = useMemo(
+    () => segmentsWithCache(grouped),
+    [segmentsWithCache, grouped],
+  );
 
   // Initial turn count for a thread: latest few turns, or enough to include a saved scroll place plus buffer.
-  const initialShownFor = (id: string | null, total: number) => {
+  const initialShownFor = (
+    id: string | null,
+    total: number,
+    omitted: number,
+  ) => {
     const saved = id ? places.get(id) : undefined;
 
-    if (saved && total > 0 && saved.turn < total) {
-      return Math.max(FIRST_TURNS, total - saved.turn + KEEP_PLACE_BUFFER);
+    if (saved && total > 0) {
+      const localTurn = saved.turn - omitted;
+
+      if (localTurn >= 0 && localTurn < total) {
+        return Math.max(FIRST_TURNS, total - localTurn + KEEP_PLACE_BUFFER);
+      }
     }
 
     return FIRST_TURNS;
   };
 
   const [shown, setShown] = useState(() =>
-    initialShownFor(threadId, segments.length),
+    initialShownFor(threadId, segments.length, omittedFinishedTurns),
   );
 
   const [shownFor, setShownFor] = useState(threadId);
+  const loadingKey =
+    loading && segments.length === 0 ? (threadId ?? '__loading__') : null;
+
+  const [shownLoadingKey, setShownLoadingKey] = useState<string | null>(null);
+  const showLoading = loadingKey !== null && shownLoadingKey === loadingKey;
+
+  // Delay the "Loading thread…" spinner slightly so fast opens (<150ms) never flash an empty loading state.
+  useEffect(() => {
+    if (loadingKey === null) return;
+
+    const timer = setTimeout(() => setShownLoadingKey(loadingKey), 150);
+
+    return () => clearTimeout(timer);
+  }, [loadingKey]);
 
   // Another thread starts from its latest few turns (or its saved place), set before rendering so the old count is never drawn for it.
   if (shownFor !== threadId) {
     setShownFor(threadId);
-    setShown(initialShownFor(threadId, segments.length));
+    setShown(initialShownFor(threadId, segments.length, omittedFinishedTurns));
   }
 
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
@@ -649,7 +701,9 @@ export function TranscriptView({
     setRestart({...restart, lastUser});
   }
 
-  const awaiting = awaitingUser(items);
+  const snapshots = snapshotsOf(items);
+  const approvalItems = snapshots?.approvals ?? items;
+  const awaiting = useMemo(() => awaitingUser(approvalItems), [approvalItems]);
   // Back at the end, earlier turns brought in by scrolling up are let go again, so a long read doesn't stay mounted.
   const atEnd = useCallback(
     () => setShown(n => (n > TURNS_SHOWN ? TURNS_SHOWN : n)),
@@ -687,42 +741,179 @@ export function TranscriptView({
 
   const observeTurn = useTurnObserver(follow, threadId);
 
-  const [pendingTurn, setPendingTurn] = useState<number | null>(null);
+  const [pendingTurn, setPendingTurn] = useState<{
+    threadId: string;
+    turn: number;
+  } | null>(null);
+
+  // Track the last omittedFinishedTurns value at which a jump triggered load-earlier so a failed
+  // load-earlier request (where omittedFinishedTurns doesn't decrease) stops retrying instead of looping.
+  const jumpLoadAttempt = useRef<{
+    threadId: string;
+    omitted: number;
+    sawLoading: boolean;
+  } | null>(null);
 
   const jumpToTurn = useCallback(
     (turnIndex: number) => {
-      if (segments.length === 0) return;
-      const clamped = Math.max(0, Math.min(turnIndex, segments.length - 1));
-      const needed = segments.length - clamped + KEEP_PLACE_BUFFER;
+      if (segments.length === 0 || !threadId) return;
+
+      // Target turn is in an omitted earlier page: queue it and start loading earlier events.
+      if (turnIndex < omittedFinishedTurns) {
+        setPendingTurn({threadId, turn: turnIndex});
+
+        if (hasEarlierEvents && onLoadEarlierEvents && !loadingEarlierEvents) {
+          jumpLoadAttempt.current = {
+            threadId,
+            omitted: omittedFinishedTurns,
+            sawLoading: false,
+          };
+
+          onLoadEarlierEvents();
+        }
+
+        return;
+      }
+
+      jumpLoadAttempt.current = null;
+
+      const localIdx = Math.max(
+        0,
+        Math.min(turnIndex - omittedFinishedTurns, segments.length - 1),
+      );
+
+      const needed = segments.length - localIdx + KEEP_PLACE_BUFFER;
       setShown(n => (n < needed ? needed : n));
-      setPendingTurn(clamped);
+      setPendingTurn({threadId, turn: omittedFinishedTurns + localIdx});
     },
-    [segments.length],
+    [
+      threadId,
+      segments.length,
+      omittedFinishedTurns,
+      hasEarlierEvents,
+      loadingEarlierEvents,
+      onLoadEarlierEvents,
+    ],
   );
 
   // Pick up topic jumps dispatched from the sidebar hover card (same thread or after opening another thread).
   useEffect(() => {
     const check = () => {
       const target = peekTopicJump(threadId);
-      if (target !== null && segments.length > 0) jumpToTurn(target);
+
+      if (
+        target !== null &&
+        segments.length > 0 &&
+        target < omittedFinishedTurns + segments.length
+      ) {
+        if (threadId) clearTopicJump(threadId, target);
+        jumpToTurn(target);
+      }
     };
 
     check();
     window.addEventListener(TOPIC_JUMP_EVENT, check);
 
     return () => window.removeEventListener(TOPIC_JUMP_EVENT, check);
-  }, [threadId, segments.length, jumpToTurn]);
+  }, [threadId, segments.length, omittedFinishedTurns, jumpToTurn]);
 
   useEffect(() => {
-    if (pendingTurn === null || !threadId) return;
+    if (!pendingTurn || !threadId) return;
+
+    // Thread changed while a jump was pending: clear it so it cannot carry over to the next thread.
+    if (pendingTurn.threadId !== threadId) {
+      jumpLoadAttempt.current = null;
+      let cancelled = false;
+
+      const raf = requestAnimationFrame(() => {
+        if (!cancelled) setPendingTurn(null);
+      });
+
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(raf);
+      };
+    }
+
+    const targetTurn = pendingTurn.turn;
+
+    // Keep loading earlier pages until the target turn is within the loaded tail.
+    if (
+      targetTurn < omittedFinishedTurns &&
+      hasEarlierEvents &&
+      onLoadEarlierEvents
+    ) {
+      const attempt = jumpLoadAttempt.current;
+
+      if (loadingEarlierEvents) {
+        if (attempt && attempt.threadId === threadId) {
+          attempt.sawLoading = true;
+        }
+
+        return;
+      }
+
+      // If a previous load attempt finished without reducing omittedFinishedTurns, it failed: stop retrying.
+      if (
+        attempt &&
+        attempt.threadId === threadId &&
+        attempt.sawLoading &&
+        attempt.omitted === omittedFinishedTurns
+      ) {
+        jumpLoadAttempt.current = null;
+        clearTopicJump(threadId, targetTurn);
+        let cancelled = false;
+
+        const raf = requestAnimationFrame(() => {
+          if (!cancelled) setPendingTurn(null);
+        });
+
+        return () => {
+          cancelled = true;
+          cancelAnimationFrame(raf);
+        };
+      }
+
+      jumpLoadAttempt.current = {
+        threadId,
+        omitted: omittedFinishedTurns,
+        sawLoading: false,
+      };
+
+      onLoadEarlierEvents();
+
+      return;
+    }
+
+    jumpLoadAttempt.current = null;
     let cancelled = false;
 
     const raf = requestAnimationFrame(() => {
       if (cancelled) return;
-      const el = turnEl(end.current, pendingTurn);
+
+      if (targetTurn < omittedFinishedTurns) {
+        setPendingTurn({threadId, turn: omittedFinishedTurns});
+
+        return;
+      }
+
+      const localIdx = Math.max(
+        0,
+        Math.min(targetTurn - omittedFinishedTurns, segments.length - 1),
+      );
+
+      const needed = segments.length - localIdx + KEEP_PLACE_BUFFER;
+
+      if (shown < needed) {
+        setShown(needed);
+
+        return;
+      }
+
+      const el = turnEl(end.current, targetTurn);
       if (!el) return;
       flash(el);
-      clearTopicJump(threadId, pendingTurn);
+      clearTopicJump(threadId, targetTurn);
       setPendingTurn(null);
     });
 
@@ -730,7 +921,16 @@ export function TranscriptView({
       cancelled = true;
       cancelAnimationFrame(raf);
     };
-  }, [pendingTurn, shown, threadId]);
+  }, [
+    pendingTurn,
+    shown,
+    segments.length,
+    omittedFinishedTurns,
+    hasEarlierEvents,
+    loadingEarlierEvents,
+    onLoadEarlierEvents,
+    threadId,
+  ]);
 
   // Bots this one asked that haven't answered: what they're stuck on goes at the foot of the chat.
   const askedOpen = useMemo(
@@ -778,37 +978,47 @@ export function TranscriptView({
   );
 
   const stopId = useMemo(() => lastStopId(items), [items]);
-  // These are worked out again each frame a reply streams, and every row that reads them re-renders when they're new
-  // objects, so an unchanged result keeps its old object.
+  const commitItems = snapshots?.commits ?? items;
+  const resolveItems = snapshots?.resolves ?? items;
+  const proposalItems = snapshots?.proposals ?? items;
+  const jobItems = snapshots?.jobs ?? items;
+
+  // Snapshot arrays stay referentially identical across ordinary text/tool deltas, skipping full scans during
+  // streaming; `useStable` also keeps the previous object when a relevant event produces the same derived map/set.
   const commits = useStable(
     useMemo(
-      () => ({outcomes: commitOutcomes(items), running}),
-      [items, running],
+      () => ({outcomes: commitOutcomes(commitItems), running}),
+      [commitItems, running],
     ),
     (a, b) => a.running === b.running && sameMap(a.outcomes, b.outcomes),
   );
 
   const resolves = useStable(
     useMemo(
-      () => ({outcomes: resolveOutcomes(items), running}),
-      [items, running],
+      () => ({outcomes: resolveOutcomes(resolveItems), running}),
+      [resolveItems, running],
     ),
     (a, b) => a.running === b.running && sameMap(a.outcomes, b.outcomes),
   );
 
   const liveProposals = useStable(
-    useMemo(() => liveProposalIds(items), [items]),
+    useMemo(() => liveProposalIds(proposalItems), [proposalItems]),
     sameSet,
   );
 
   const jobs = useStable(
-    useMemo(() => jobIndex(items), [items]),
+    useMemo(() => jobIndex(jobItems), [jobItems]),
     sameJobIndex,
   );
 
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
-  const prevHidden = useRef({threadId, hidden});
+  const prevHidden = useRef({threadId, hidden, segCount: segments.length});
+  const prepending = useRef<{
+    threadId: string | null;
+    prevCount: number;
+    prevHeight: number;
+  } | null>(null);
 
   const captureAnchor = useCallback(() => {
     if (follow.following()) {
@@ -822,22 +1032,92 @@ export function TranscriptView({
     liveAnchor.current = firstVisibleTurn(end.current, scroller);
   }, [follow]);
 
+  // Track the last scroll-triggered load so a failed fetch (neither segments nor omittedFinishedTurns changed)
+  // stops auto-retrying and falls back to the manual "Load earlier messages" button.
+  const autoLoadAttempt = useRef<{
+    threadId: string | null;
+    omitted: number;
+    segCount: number;
+    sawLoading: boolean;
+    failed: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const attempt = autoLoadAttempt.current;
+    if (!attempt) return;
+
+    if (
+      attempt.threadId !== threadId ||
+      attempt.omitted !== omittedFinishedTurns ||
+      attempt.segCount !== segments.length
+    ) {
+      autoLoadAttempt.current = null;
+
+      return;
+    }
+
+    if (loadingEarlierEvents) {
+      attempt.sawLoading = true;
+    } else if (attempt.sawLoading && hasEarlierEvents) {
+      attempt.failed = true;
+    }
+  }, [
+    threadId,
+    loadingEarlierEvents,
+    omittedFinishedTurns,
+    segments.length,
+    hasEarlierEvents,
+  ]);
+
+  const handleLoadEarlier = useCallback(() => {
+    if (!onLoadEarlierEvents || loadingEarlierEvents) return;
+    autoLoadAttempt.current = null;
+    captureAnchor();
+    const scroller = follow.scroller();
+    prepending.current = {
+      threadId,
+      prevCount: segments.length,
+      prevHeight: scroller?.scrollHeight ?? 0,
+    };
+
+    onLoadEarlierEvents();
+  }, [
+    onLoadEarlierEvents,
+    loadingEarlierEvents,
+    captureAnchor,
+    follow,
+    threadId,
+    segments.length,
+  ]);
+
   // Runs before the follow/anchor layout effect below so a saved place holds following before paint.
   useKeepPlace(
     end,
     follow,
     threadId,
     segments.length,
+    omittedFinishedTurns,
     setShown,
     getAnchor,
     setAnchor,
     onPlaceRestored,
   );
 
+  // When earlier events are prepended from the host, mount up to a page of the newly arrived turns right away.
+  useLayoutEffect(() => {
+    const p = prepending.current;
+    if (!p || p.threadId !== threadId) return;
+    const added = segments.length - p.prevCount;
+
+    if (added > 0) {
+      setShown(n => n + Math.min(added, TURNS_SHOWN));
+    }
+  }, [threadId, segments.length]);
+
   // Keeps the viewport pinned to the bottom when following, or anchored to the same turn when earlier turns prepend or unload above.
   useLayoutEffect(() => {
     const prev = prevHidden.current;
-    prevHidden.current = {threadId, hidden};
+    prevHidden.current = {threadId, hidden, segCount: segments.length};
 
     const scroller = follow.scroller();
     if (!scroller) return;
@@ -868,10 +1148,21 @@ export function TranscriptView({
       return;
     }
 
-    if (prev.threadId === threadId && hidden !== prev.hidden) {
+    const prepended =
+      prepending.current &&
+      prepending.current.threadId === threadId &&
+      segments.length > prepending.current.prevCount;
+
+    if (prev.threadId === threadId && (hidden !== prev.hidden || prepended)) {
+      const prevHeight = prepended
+        ? prepending.current!.prevHeight
+        : follow.lastHeight();
+
+      if (prepended) prepending.current = null;
+
       const anchor = liveAnchor.current;
 
-      if (anchor) {
+      if (anchor && !prepended) {
         const el = turnEl(end.current, anchor.turn, anchor.key);
 
         if (el) {
@@ -885,8 +1176,8 @@ export function TranscriptView({
         }
       }
 
-      // Fallback when the anchor element isn't mounted: compensate by scrollHeight delta rather than jumping to prev.hidden.
-      const delta = scroller.scrollHeight - follow.lastHeight();
+      // Compensate by scrollHeight delta when earlier turns are prepended so the viewport stays anchored.
+      const delta = scroller.scrollHeight - prevHeight;
 
       if (delta !== 0) {
         scroller.scrollTop += delta;
@@ -894,7 +1185,7 @@ export function TranscriptView({
         liveAnchor.current = firstVisibleTurn(end.current, scroller);
       }
     }
-  }, [follow, threadId, hidden, items]);
+  }, [follow, threadId, hidden, segments.length, items]);
 
   // A bot's work is never in view while it runs, so there's no place to keep when it folds.
   useKeepReading(
@@ -937,17 +1228,76 @@ export function TranscriptView({
 
   useEffect(() => {
     const el = top.current;
-    if (!el || hidden === 0) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting) return;
-      captureAnchor();
-      startTransition(() => setShown(n => n + TURNS_SHOWN));
-    });
+    const canAutoLoadEarlier =
+      hidden === 0 &&
+      hasEarlierEvents &&
+      Boolean(onLoadEarlierEvents) &&
+      !loadingEarlierEvents;
+
+    if (!el || (hidden === 0 && !canAutoLoadEarlier)) return;
+
+    const scroller = follow.scroller();
+    const root =
+      scroller && scroller !== document.scrollingElement ? scroller : null;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        if (scroller && scroller.clientHeight === 0) return;
+
+        if (hidden > 0) {
+          captureAnchor();
+          startTransition(() => setShown(n => n + TURNS_SHOWN));
+
+          return;
+        }
+
+        // Wait until the reader scrolls up so short tails don't eagerly fetch older pages on open.
+        if (follow.following()) return;
+
+        const attempt = autoLoadAttempt.current;
+
+        if (
+          attempt?.failed &&
+          attempt.threadId === threadId &&
+          attempt.omitted === omittedFinishedTurns &&
+          attempt.segCount === segments.length
+        ) {
+          return;
+        }
+
+        handleLoadEarlier();
+
+        autoLoadAttempt.current = {
+          threadId,
+          omitted: omittedFinishedTurns,
+          segCount: segments.length,
+          sawLoading: false,
+          failed: false,
+        };
+      },
+      {
+        root,
+        rootMargin: '240px 0px 0px 0px',
+      },
+    );
 
     observer.observe(el);
 
     return () => observer.disconnect();
-  }, [hidden, captureAnchor]);
+  }, [
+    hidden,
+    hasEarlierEvents,
+    onLoadEarlierEvents,
+    loadingEarlierEvents,
+    away,
+    follow,
+    threadId,
+    omittedFinishedTurns,
+    segments.length,
+    captureAnchor,
+    handleLoadEarlier,
+  ]);
 
   const outerPeers = useContext(BotPeersContext);
   const peers = bot?.peers ?? outerPeers;
@@ -1023,15 +1373,36 @@ export function TranscriptView({
                                           )}
                                           {hidden > 0 ? (
                                             <div ref={top} className="h-px" />
+                                          ) : hasEarlierEvents &&
+                                            onLoadEarlierEvents ? (
+                                            <div
+                                              ref={top}
+                                              className="flex justify-center py-2"
+                                            >
+                                              <button
+                                                type="button"
+                                                disabled={loadingEarlierEvents}
+                                                onClick={handleLoadEarlier}
+                                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface-raised px-3 py-1 type-small text-muted-ink transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-default disabled:opacity-60"
+                                              >
+                                                {loadingEarlierEvents && (
+                                                  <SpinnerIcon size={12} />
+                                                )}
+                                                {loadingEarlierEvents
+                                                  ? 'Loading earlier messages…'
+                                                  : 'Load earlier messages'}
+                                              </button>
+                                            </div>
                                           ) : (
                                             header
                                           )}
-                                          {loading && segments.length === 0 && (
-                                            <output className="flex items-center justify-center gap-2 py-4 type-small text-muted-ink">
-                                              <SpinnerIcon size={14} />
-                                              Loading thread…
-                                            </output>
-                                          )}
+                                          {showLoading &&
+                                            segments.length === 0 && (
+                                              <output className="flex items-center justify-center gap-2 py-4 type-small text-muted-ink">
+                                                <SpinnerIcon size={14} />
+                                                Loading thread…
+                                              </output>
+                                            )}
                                           {segments
                                             .slice(hidden)
                                             .map((seg, i, visible) => {
@@ -1050,7 +1421,11 @@ export function TranscriptView({
                                                 <TurnRow
                                                   key={seg.key}
                                                   seg={seg}
-                                                  turnIndex={hidden + i}
+                                                  turnIndex={
+                                                    omittedFinishedTurns +
+                                                    hidden +
+                                                    i
+                                                  }
                                                   isLatest={isLatest}
                                                   hasLastWorked={hasLastWorked}
                                                   threadId={threadId}
@@ -1577,11 +1952,23 @@ interface Segment {
   recalled?: RecalledEntry[];
 }
 
-function segmentsOf(grouped: Grouped[]): Segment[] {
-  const segments: Segment[] = [];
-  let current: Segment | null = null;
+interface SegmentCache {
+  prefix: Grouped[];
+  segments: Segment[];
+  open: boolean;
+}
 
-  for (const item of grouped) {
+function appendSegments(
+  grouped: readonly Grouped[],
+  from: number,
+  segments: Segment[],
+  initialCurrent: Segment | null,
+): Segment | null {
+  let current = initialCurrent;
+
+  for (let i = from; i < grouped.length; i++) {
+    const item = grouped[i]!;
+
     if (item.kind === 'memory') {
       // Memory saved after a turn ended belongs to that turn's footer.
       const owner = current ?? segments.at(-1);
@@ -1620,7 +2007,53 @@ function segmentsOf(grouped: Grouped[]): Segment[] {
     }
   }
 
+  return current;
+}
+
+function segmentsOf(grouped: readonly Grouped[]): Segment[] {
+  const segments: Segment[] = [];
+  appendSegments(grouped, 0, segments, null);
+
   return segments;
+}
+
+/**
+ * Like `segmentsOf`, but reuses the segments of the unchanged prefix from `groupItemsCached` so streaming a reply
+ * only segments the active turn instead of rescanning every earlier turn on each frame.
+ */
+function segmentsOfCached(
+  grouped: Grouped[],
+  cache: {current: SegmentCache | null},
+): Segment[] {
+  const prefix = groupedPrefixOf(grouped);
+
+  if (!prefix || prefix.length === 0 || prefix.length > grouped.length) {
+    cache.current = null;
+
+    return segmentsOf(grouped);
+  }
+
+  if (cache.current?.prefix !== prefix) {
+    const segments: Segment[] = [];
+    const current = appendSegments(prefix, 0, segments, null);
+    cache.current = {prefix, segments, open: current !== null};
+  }
+
+  const cached = cache.current;
+
+  if (cached.open) return segmentsOf(grouped);
+
+  const out = cached.segments.slice();
+
+  // Clone the last prefix segment only if a leading memory item in the tail will attach to its footer.
+  if (grouped[prefix.length]?.kind === 'memory' && out.length > 0) {
+    const last = out[out.length - 1]!;
+    out[out.length - 1] = {...last, memory: [...last.memory]};
+  }
+
+  appendSegments(grouped, prefix.length, out, null);
+
+  return out;
 }
 
 /** How many turns render at first, and how many more each time the reader scrolls to the top. */
@@ -2059,6 +2492,11 @@ function GroupedItemBody({
           ? null
           : parseGitErrorFixPrompt(item.text);
 
+      const previewError =
+        comments || pageComments || review || gitError
+          ? null
+          : parsePreviewErrorMessage(item.text);
+
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
       const resolve = item.intent?.kind === 'resolve' ? item.intent : null;
 
@@ -2104,6 +2542,8 @@ function GroupedItemBody({
             <ReviewMessageCard review={review} />
           ) : gitError ? (
             <GitErrorRequestCard error={gitError} />
+          ) : previewError ? (
+            <PreviewErrorRequestCard message={previewError} />
           ) : (
             item.text && (
               <UserMessage
@@ -2239,12 +2679,7 @@ function GroupedItemBody({
       if (item.safety)
         return <SafetyNotice kind={item.safety.kind} text={item.text} />;
       if (item.mcpUpdate)
-        return (
-          <div className="flex max-w-[540px] items-start gap-2.5 rounded-[12px] border border-hairline-soft bg-surface-card px-3.5 py-2.5 type-small text-ink wrap-anywhere">
-            <BellIcon size={14} className="mt-0.5 shrink-0 text-muted-ink" />
-            <div className="min-w-0 whitespace-pre-wrap">{item.text}</div>
-          </div>
-        );
+        return <McpUpdate update={item.mcpUpdate} text={item.text} />;
 
       if (item.tone === 'info') {
         const row = (
@@ -2520,10 +2955,11 @@ function WorkedGroup({
           {cost !== null && (
             <CostTag
               usd={cost}
+              subscription={hasSubscriptionCost(item.steps)}
               className="dark:opacity-70"
               onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
             >
-              Cost of this message
+              {costLabel(item.steps, 'Cost of this message')}
             </CostTag>
           )}
         </span>
@@ -2594,10 +3030,11 @@ function BotWork({
             {cost !== null && (
               <CostTag
                 usd={cost}
+                subscription={hasSubscriptionCost(item.steps)}
                 className="dark:opacity-70"
                 onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
               >
-                Cost of this message
+                {costLabel(item.steps, 'Cost of this message')}
               </CostTag>
             )}
           </span>
@@ -2637,8 +3074,8 @@ function ResumeNotice({resumed}: {resumed: boolean}) {
       action={onResume && {label: 'Continue', onClick: onResume}}
     >
       {resumed
-        ? 'n8n Loop closed mid-turn. The agent continued from the last finished step.'
-        : `n8n Loop closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
+        ? 'n8n Werk closed mid-turn. The agent continued from the last finished step.'
+        : `n8n Werk closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
     </TranscriptNotice>
   );
 }

@@ -1,5 +1,5 @@
-import {latestObservation} from '@n8n-loop/core';
-import type {MemoryLearned} from '@n8n-loop/protocol';
+import {latestObservation} from '@n8n-werk/core';
+import type {MemoryLearned} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -40,6 +40,15 @@ export function memoryHandlers(
     memoryApprove: async (id, revised) => {
       const entry = await memory.approve(id, 'user', revised);
       ctx.memoryWatch.feedback(id, true, entry?.id);
+      ctx.telemetry.track('memory_proposal_responded', {decision: 'approve'});
+
+      if (entry) {
+        ctx.telemetry.track('memory_updated', {
+          action: entry.version === 1 ? 'remember' : 'update',
+          source: 'user',
+          scope_kind: entry.scope.kind,
+        });
+      }
 
       return entry;
     },
@@ -47,6 +56,7 @@ export function memoryHandlers(
       await memory.reject(id);
       // Memory watch learns from it: the text isn't suggested again, and a source rejected often is paused.
       ctx.memoryWatch.feedback(id, false);
+      ctx.telemetry.track('memory_proposal_responded', {decision: 'reject'});
     },
     memoryApply: async (scope, change, source) => {
       // Removing an entry by hand says it shouldn't have been learned: memory watch won't suggest it again.
@@ -69,6 +79,7 @@ export function memoryHandlers(
               ? 'forget'
               : 'update',
         source: 'user',
+        scope_kind: scope.kind,
       });
 
       if (removed) ctx.memoryWatch.removedByUser(removed);
@@ -76,7 +87,12 @@ export function memoryHandlers(
       return entry;
     },
     memoryHistory: id => memory.history(id),
-    memoryRevert: (id, version) => memory.revert(id, version, 'user'),
+    memoryRevert: async (id, version) => {
+      const entry = await memory.revert(id, version, 'user');
+      ctx.telemetry.track('memory_proposal_responded', {decision: 'revert'});
+
+      return entry;
+    },
     memoryLearned: async threadId => {
       const changes = await memory.changes({
         actor: `thread:${threadId}`,
@@ -115,11 +131,16 @@ export function memoryHandlers(
       const entry = await memory.undo(id, version, 'user');
       // Undoing an add says it shouldn't have been learned: it isn't suggested again.
       if (before && !entry) ctx.memoryWatch.removedByUser(before);
+      ctx.telemetry.track('memory_proposal_responded', {decision: 'undo'});
 
       return entry;
     },
-    memoryNotRelevant: (_threadId, entryId) =>
-      ctx.memoryWatch.notRelevant(entryId),
+    memoryNotRelevant: (_threadId, entryId) => {
+      ctx.memoryWatch.notRelevant(entryId);
+      ctx.telemetry.track('memory_proposal_responded', {
+        decision: 'not_relevant',
+      });
+    },
     memoryCleanup: async projectId => {
       // Filing first (topics, cues, merges, what the code no longer has), so the check that follows sees memory as
       // it will be. A run already under way, or no model to call, leaves this at nothing done.
@@ -137,6 +158,11 @@ export function memoryHandlers(
         });
 
       const report = await ctx.memoryWatch.cleanup(projectId);
+
+      ctx.telemetry.track('memory_updated', {
+        action: 'cleanup',
+        source: 'user',
+      });
 
       return {
         ...report,

@@ -1,7 +1,7 @@
 import {lstat, readdir, readFile, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {SkillInfo} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {parseSkill} from './skills.ts';

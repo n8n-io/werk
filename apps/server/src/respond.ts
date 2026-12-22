@@ -1,15 +1,17 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import {gunzipSync, gzipSync} from 'node:zlib';
+import {gunzipSync, gzip, gzipSync} from 'node:zlib';
 
 import {
   API_VERSION_HEADER,
   HOST_API_VERSION,
-} from '@n8n-loop/protocol/host-api/wire';
+} from '@n8n-werk/protocol/host-api/wire';
 
 /** Largest request body accepted: attachments travel inside calls. */
 const MAX_BODY = 25 * 1024 * 1024;
 /** Minimum JSON response size before applying gzip compression. */
 const GZIP_THRESHOLD = 1024;
+/** Payloads at or above this size are gzipped asynchronously on libuv's threadpool so they never block the event loop. */
+const ASYNC_GZIP_THRESHOLD = 32 * 1024;
 
 export class HttpError extends Error {
   constructor(
@@ -31,12 +33,35 @@ export function send(
   const useGzip =
     raw.length >= GZIP_THRESHOLD && /\bgzip\b/i.test(acceptEncoding);
 
-  const payload = useGzip ? gzipSync(raw, {level: 6}) : raw;
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'cache-control': 'no-store',
     [API_VERSION_HEADER]: String(HOST_API_VERSION),
   };
+
+  if (useGzip && raw.length >= ASYNC_GZIP_THRESHOLD) {
+    headers['content-encoding'] = 'gzip';
+    headers.vary = 'accept-encoding';
+    gzip(raw, {level: 1}, (err, payload) => {
+      if (res.destroyed || res.writableEnded || res.headersSent) return;
+
+      if (err) {
+        delete headers['content-encoding'];
+        delete headers.vary;
+        res.writeHead(status, headers);
+        res.end(raw);
+
+        return;
+      }
+
+      res.writeHead(status, headers);
+      res.end(payload);
+    });
+
+    return;
+  }
+
+  const payload = useGzip ? gzipSync(raw, {level: 1}) : raw;
 
   if (useGzip) {
     headers['content-encoding'] = 'gzip';

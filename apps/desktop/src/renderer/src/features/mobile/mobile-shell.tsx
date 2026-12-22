@@ -1,9 +1,9 @@
-import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
 import type {
   Project,
   ThreadSummary,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   AlertTriangleIcon,
   BotIcon,
@@ -38,6 +38,7 @@ import {
 } from '@/features/artifacts';
 import {BotFace} from '@/features/bots/bot-face';
 import {moodOf} from '@/features/bots/bot-palette';
+import {useModUiContext} from '@/features/mods';
 import {type ProjectTabId, useProjectTabs} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
@@ -126,6 +127,7 @@ export function MobileShell({
   changesCount,
   conflictsCount,
   panelAllowed,
+  orchestratorPanel,
   shownPanelTabs,
   activePanelTab,
   onPanelTab,
@@ -193,6 +195,7 @@ export function MobileShell({
   changesCount: number;
   conflictsCount: number;
   panelAllowed: boolean;
+  orchestratorPanel: ReactNode;
   shownPanelTabs: readonly PanelTab[];
   activePanelTab: PanelTab;
   onPanelTab: (tab: PanelTab) => void;
@@ -213,6 +216,7 @@ export function MobileShell({
   const [origin, setOrigin] = useState<ThreadOrigin>('cloud');
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
 
+  const {snapshot: modUi} = useModUiContext();
   const [gitSheetOpen, setGitSheetOpen] = useState(false);
   const [uncontrolledToolsSheetOpen, setUncontrolledToolsSheetOpen] =
     useState(false);
@@ -246,8 +250,9 @@ export function MobileShell({
   const showingArtifactsTab =
     toolsTabOverride === 'artifacts' && artifactList.length > 0;
 
-  const hasToolsSheet =
-    (panelAllowed && shownPanelTabs.length > 0) || artifactList.length > 0;
+  const hasToolsSheet = orchestratorPanel
+    ? panelAllowed
+    : (panelAllowed && shownPanelTabs.length > 0) || artifactList.length > 0;
 
   // Preserve scroll position of each root tab when navigating away & back.
   const rootScrollRef = useRef<HTMLDivElement>(null);
@@ -1038,7 +1043,11 @@ export function MobileShell({
 
                     setToolsSheetOpen(true);
                   }}
-                  aria-label="Workspace tools & artifacts"
+                  aria-label={
+                    orchestratorPanel
+                      ? 'Project orchestrator'
+                      : 'Workspace tools & artifacts'
+                  }
                   className="relative flex h-9 min-w-9 items-center justify-center gap-1 rounded-full bg-floor px-2.5 text-[12px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                 >
                   <LayersIcon size={15} />
@@ -1068,11 +1077,17 @@ export function MobileShell({
                   aria-label={
                     railNav.title === 'Memory'
                       ? 'Memory topics'
-                      : 'Scratchpad pads'
+                      : railNav.title === 'Bots'
+                        ? 'Bots navigation'
+                        : 'Scratchpad pads'
                   }
                   className="flex h-9 items-center gap-1 rounded-full bg-floor px-3 text-[12px] font-medium text-ink ring-1 ring-inset ring-hairline-soft"
                 >
-                  {railNav.title === 'Memory' ? 'Topics' : 'Pads'}
+                  {railNav.title === 'Memory'
+                    ? 'Topics'
+                    : railNav.title === 'Bots'
+                      ? 'Bots'
+                      : 'Pads'}
                 </button>
               )}
 
@@ -1164,7 +1179,7 @@ export function MobileShell({
         <MobileSheet
           open={toolsSheetOpen}
           onClose={() => setToolsSheetOpen(false)}
-          title="Workspace"
+          title={orchestratorPanel ? 'Project orchestrator' : 'Workspace'}
           subtitle={
             project
               ? `${project.name}${placeLabel ? ` · ${placeLabel}` : ''}`
@@ -1207,7 +1222,12 @@ export function MobileShell({
                         : 'bg-floor text-muted-ink hover:bg-floor-hover hover:text-ink',
                     )}
                   >
-                    <span>{PANEL_TAB_LABELS[t]}</span>
+                    <span>
+                      {PANEL_TAB_LABELS[t as keyof typeof PANEL_TAB_LABELS] ??
+                        modUi.panels.find(p => `mod:${p.modId}:${p.id}` === t)
+                          ?.title ??
+                        t}
+                    </span>
                     {t === 'changes' && changesCount > 0 && (
                       <span className="tabular-nums opacity-75">
                         {changesCount}
@@ -1223,6 +1243,7 @@ export function MobileShell({
               className="flex min-h-0 flex-1 flex-col overflow-hidden"
               onClick={e => {
                 if (
+                  !orchestratorPanel &&
                   !showingArtifactsTab &&
                   activePanelTab === 'files' &&
                   (e.target as HTMLElement).closest('button[data-file-path]')
@@ -1289,7 +1310,7 @@ export function MobileShell({
                   })}
                 </div>
               ) : (
-                panels[activePanelTab]
+                (orchestratorPanel ?? panels[activePanelTab])
               )}
             </div>
           )}

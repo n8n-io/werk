@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, mock, test} from 'node:test';
 
-import type {AccountStatus} from '@n8n-loop/protocol/host-api/types';
+import type {AccountStatus} from '@n8n-werk/protocol/host-api/types';
 
 interface RecordedImport {
   kind: 'meta' | 'threads';
@@ -44,7 +44,7 @@ mock.module('electron', {
   },
 });
 
-mock.module('@n8n-loop/host/desktop', {
+mock.module('@n8n-werk/host/desktop', {
   namedExports: {
     EAGER_BLOB_PREFIXES: ['themes', 'skills', 'bots'],
     SYNC_BLOB_BATCH_BYTES: 2 * 1024 * 1024,

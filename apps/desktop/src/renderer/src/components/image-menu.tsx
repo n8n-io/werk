@@ -11,9 +11,7 @@ import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
-
-const MAC = navigator.platform.startsWith('Mac');
-const MOD = MAC ? '⌘' : 'Ctrl+';
+import {type ShortcutId, isShortcut, shortcutHint} from '@/lib/shortcuts';
 
 const EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
@@ -45,23 +43,22 @@ export function ImageMenu({
         <ContextMenuItem onClick={() => void copy()}>
           <CopyIcon />
           Copy image
-          <Shortcut keys="C" />
+          <Shortcut id="image-copy" />
         </ContextMenuItem>
         <ContextMenuItem onClick={() => void save()}>
           <DownloadIcon />
           Save image as…
-          <Shortcut keys="S" />
+          <Shortcut id="image-save" />
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   );
 }
 
-function Shortcut({keys}: {keys: string}) {
+function Shortcut({id}: {id: ShortcutId}) {
   return (
     <span className="ml-auto pl-4 text-xs tracking-widest text-muted-ink">
-      {MOD}
-      {keys}
+      {shortcutHint(id)}
     </span>
   );
 }
@@ -105,16 +102,13 @@ function useImageActions(name: string, src: string) {
   const keys = useLatest({copy, save});
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      if (!mod || e.altKey || e.shiftKey) return;
-
-      if (e.code === 'KeyC') {
+      if (isShortcut('image-copy', e)) {
         // Selected text (the image's name) copies as text, as usual.
         if (window.getSelection()?.toString()) return;
         e.preventDefault();
         e.stopPropagation();
         void keys.current.copy();
-      } else if (e.code === 'KeyS') {
+      } else if (isShortcut('image-save', e)) {
         e.preventDefault();
         e.stopPropagation();
         void keys.current.save();

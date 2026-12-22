@@ -5,14 +5,14 @@ export type StatusTone = 'good' | 'bad' | 'warn' | 'idle';
 const RING: Record<StatusTone, string> = {
   good: 'bg-emerald-500/20',
   bad: 'bg-red-500/20',
-  warn: 'bg-amber-500/20',
+  warn: 'bg-warning-ink/20',
   idle: 'bg-ink/10',
 };
 
 const DOT: Record<StatusTone, string> = {
   good: 'bg-emerald-500/70',
   bad: 'bg-red-500/70',
-  warn: 'bg-amber-500/70',
+  warn: 'bg-warning-ink/70',
   idle: 'bg-ink/30',
 };
 

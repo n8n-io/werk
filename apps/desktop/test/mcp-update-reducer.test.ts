@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import {CoreEvent} from '@n8n-werk/protocol';
 
 import {
   emptyTranscript,
@@ -12,6 +12,29 @@ function apply(events: CoreEvent[]) {
   return reduce(emptyTranscript, {type: 'events', events});
 }
 
+test('structured updates survive protocol parsing and transcript reload', () => {
+  const card = {
+    server: 'fixture',
+    subject: 'Run 123',
+    label: 'Review',
+    link: {label: 'Review PR', url: 'https://example.com/pr/1'},
+  };
+
+  const event = CoreEvent.parse({
+    type: 'mcp.update',
+    sessionId: 's1',
+    seq: 1,
+    key: 'k',
+    message: 'Review PR',
+    card,
+  });
+
+  const state = reduce(emptyTranscript, {type: 'load', events: [event]});
+  const [item] = state.items;
+  assert.ok(item?.kind === 'notice');
+  assert.deepEqual(item.mcpUpdate, card);
+});
+
 test('mcp.update produces an info notice marked mcpUpdate and dedupes by key', () => {
   const state = apply([
     {
@@ -19,21 +42,21 @@ test('mcp.update produces an info notice marked mcpUpdate and dedupes by key', (
       seq: 1,
       type: 'mcp.update',
       key: 'k1',
-      message: 'fixture · Conveyor run 123 — Question: Which branch?',
+      message: 'fixture · Conveyor run 123 - Question: Which branch?',
     },
     {
       sessionId: 's1',
       seq: 2,
       type: 'mcp.update',
       key: 'k1',
-      message: 'fixture · Conveyor run 123 — Question: Which branch?',
+      message: 'fixture · Conveyor run 123 - Question: Which branch?',
     },
     {
       sessionId: 's1',
       seq: 3,
       type: 'mcp.update',
       key: 'k2',
-      message: 'fixture · Conveyor run 124 — Completed: ok',
+      message: 'fixture · Conveyor run 124 - Completed: ok',
     },
   ]);
 

@@ -117,12 +117,66 @@ export interface GitHost {
   remove(abs: string): Promise<void>;
 }
 
+/**
+ * Short read-only git subcommands that are safe to bound with a timeout.
+ * Commands that run user hooks (commit, push, rebase, merge, checkout) or transfer large
+ * amounts of data (fetch, pull, clone) are intentionally left unbounded.
+ */
+const READONLY_GIT_CMDS = new Set([
+  'status',
+  'rev-parse',
+  'symbolic-ref',
+  'show-ref',
+  'for-each-ref',
+  'diff',
+  'diff-index',
+  'diff-tree',
+  'log',
+  'show',
+  'ls-files',
+  'ls-tree',
+  'branch',
+  'tag',
+  'config',
+  'merge-base',
+  'rev-list',
+  'cat-file',
+  'check-ignore',
+  'remote',
+  'describe',
+  'shortlog',
+]);
+
+const READONLY_GIT_TIMEOUT_MS = 60_000;
+
+function gitTimeoutMs(args: readonly string[]): number | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+
+    if (a === '-c' || a === '-C' || a === '--git-dir' || a === '--work-tree') {
+      i++;
+      continue;
+    }
+
+    if (!a.startsWith('-')) {
+      if (a === 'worktree') {
+        return args[i + 1] === 'list' ? READONLY_GIT_TIMEOUT_MS : undefined;
+      }
+
+      return READONLY_GIT_CMDS.has(a) ? READONLY_GIT_TIMEOUT_MS : undefined;
+    }
+  }
+
+  return undefined;
+}
+
 export const localGit: GitHost = {
   async git(cwd, args, env = {}) {
     return withGitSlot(async () => {
       const {stdout} = await run('git', ['-C', cwd, ...args], {
         env: gitEnv(args, env),
         maxBuffer: 256 * 1024 * 1024,
+        timeout: gitTimeoutMs(args),
       });
 
       return stdout.trim();
@@ -135,6 +189,7 @@ export const localGit: GitHost = {
           cwd,
           maxBuffer: 20 * 1024 * 1024,
           env: gitEnv(args, env),
+          timeout: gitTimeoutMs(args),
         });
 
         return stdout;
@@ -178,7 +233,7 @@ export const localGit: GitHost = {
       return undefined;
     }
   },
-  tempPath: () => join(tmpdir(), `rokura-${randomUUID()}`),
+  tempPath: () => join(tmpdir(), `n8n-werk-${randomUUID()}`),
   async writeFile(abs, data) {
     mkdirSync(dirname(abs), {recursive: true});
     writeFileSync(abs, data);
@@ -199,7 +254,7 @@ export const localGit: GitHost = {
 
 /*
  * The few git calls GitHost's string-in, string-out shape can't carry, all on this computer. With localGit they are
- * the only places Rokura starts git, so how it's run (environment, buffers, error wording) is decided here.
+ * the only places n8n Werk starts git, so how it's run (environment, buffers, error wording) is decided here.
  */
 
 /** git's stdout as bytes, for binary output such as bundles and binary diffs. Fails with git's stderr. */

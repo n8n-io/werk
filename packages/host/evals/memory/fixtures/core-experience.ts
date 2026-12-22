@@ -1,4 +1,4 @@
-import type {MemoryScope} from '@n8n-loop/protocol';
+import type {MemoryScope} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 /**
@@ -450,7 +450,7 @@ function buildSignalThreads(rng: () => number): SeedThread[] {
       history: [
         ...dialogueTurn(
           'We dropped the git submodule approach for Skill Sync right?',
-          'Yes — P-CONTEXT-1416 abandoned git submodules because self-hosted air-gapped customers could not clone external repos. Skill Sync now distributes versioned SHA-256 signed skill bundles stored in Postgres + S3, gated behind PostHog flag 136_skill_sync.',
+          'Yes - P-CONTEXT-1416 abandoned git submodules because self-hosted air-gapped customers could not clone external repos. Skill Sync now distributes versioned SHA-256 signed skill bundles stored in Postgres + S3, gated behind PostHog flag 136_skill_sync.',
         ),
       ],
     },
@@ -610,7 +610,7 @@ function buildSignalThreads(rng: () => number): SeedThread[] {
       history: [
         ...dialogueTurn(
           'Notion RFC-412 says working memory budget is 4096 tokens, is that what shipped?',
-          'No — RFC-412 is outdated. In actual code (`MEMORY_CONTEXT_CHARS`), we shipped 2,000 characters (~500 tokens) to protect prompt cache hit rate and defer details to on-demand search.',
+          'No - RFC-412 is outdated. In actual code (`MEMORY_CONTEXT_CHARS`), we shipped 2,000 characters (~500 tokens) to protect prompt cache hit rate and defer details to on-demand search.',
         ),
       ],
     },
@@ -693,7 +693,7 @@ function buildSignalThreads(rng: () => number): SeedThread[] {
       giant1History.push(
         ...dialogueTurn(
           `Turn ${t}: Should we roll back the KNO-914 semantic chunker after the OOM spike?`,
-          `Turn ${t} preliminary note: Not rolling back yet — testing chunker memory limit bump first before considering a chunker OOM rollback.`,
+          `Turn ${t} preliminary note: Not rolling back yet - testing chunker memory limit bump first before considering a chunker OOM rollback.`,
         ),
       );
     } else if (t % 5 === 0) {
@@ -881,8 +881,8 @@ function buildNoiseThreads(count: number, rng: () => number): SeedThread[] {
  * Generates adversarial near-duplicate distractor threads: realistic org standups,
  * RFC drafts, incident follow-ups, and Slack digests that share the SAME project codes,
  * flags, and squad vocabulary as signal threads (e.g. `P-RLY-1556`, `P-AST-1635`,
- * `136_skill_sync`, `n8n-gateway-prod`, `Engine v2`, `Hex`, `KNO-914`) — and are often
- * NEWER than the authoritative decision thread — to stress-test recency vs relevance.
+ * `136_skill_sync`, `n8n-gateway-prod`, `Engine v2`, `Hex`, `KNO-914`) - and are often
+ * NEWER than the authoritative decision thread - to stress-test recency vs relevance.
  */
 function buildAdversarialDistractors(
   rng: () => number,
@@ -1144,7 +1144,7 @@ function buildAdversarialDistractors(
         acl: 'org',
         history: [
           ...dialogueTurn(
-            `Quick ${kind.toLowerCase()} check on ${topic.terms} — anything blocking this week?`,
+            `Quick ${kind.toLowerCase()} check on ${topic.terms} - anything blocking this week?`,
             `No changes in this ${kind.toLowerCase()} for ${topic.terms}; just a routine status ping pointing back to the original decision thread.`,
           ),
         ],

@@ -1,7 +1,9 @@
 import {
   BrainIcon,
+  BugIcon,
   CloudIcon,
   DollarSignIcon,
+  LightbulbIcon,
   NotebookTextIcon,
   SearchIcon,
   SettingsIcon,
@@ -9,6 +11,7 @@ import {
 } from 'lucide-react';
 import {memo} from 'react';
 
+import {openFeedback} from '@/features/feedback';
 import type {SettingsTabId} from '@/features/settings';
 
 import {SectionHeader} from './mobile-primitives';
@@ -118,6 +121,26 @@ export const MobileMoreView = memo(function MobileMoreView({
               onClick={() => onOpenSettings('cloud')}
             />
           )}
+        </div>
+      </section>
+
+      {/* Feedback */}
+      <section className="pt-2">
+        <SectionHeader label="Feedback" />
+        <div className="flex flex-col">
+          <MoreRow
+            icon={<BugIcon size={16} />}
+            label="Report a bug"
+            subtitle="Tell us what went wrong"
+            onClick={() => openFeedback('bug')}
+          />
+          <MoreRow
+            icon={<LightbulbIcon size={16} />}
+            label="Suggest an idea"
+            subtitle="Share a feature request"
+            divider={false}
+            onClick={() => openFeedback('idea')}
+          />
         </div>
       </section>
     </div>

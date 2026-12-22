@@ -53,7 +53,7 @@ const backends: Backend[] = [
   {
     name: 'files',
     async open() {
-      const dir = mkdtempSync(join(tmpdir(), 'rokura-contract-'));
+      const dir = mkdtempSync(join(tmpdir(), 'loop-contract-'));
 
       return {storage: fileStorage(dir), reopen: () => fileStorage(dir)};
     },

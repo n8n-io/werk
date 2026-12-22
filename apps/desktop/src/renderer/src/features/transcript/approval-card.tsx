@@ -2,7 +2,7 @@ import {
   describeRule,
   type PendingAction,
   type PermissionRule,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {ClockIcon} from 'lucide-react';
 import {useState} from 'react';
 

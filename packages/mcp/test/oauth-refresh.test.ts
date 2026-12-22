@@ -48,7 +48,7 @@ async function finishAuthorization(
 
 async function setupSignedIn(opts: OAuthTestServerOptions = {}) {
   const oauth = await startOAuthServer(opts);
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-refresh-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-refresh-'));
   const globalFile = path.join(base, 'home', 'mcp.json');
   const auth = new FileAuthStore(path.join(base, 'home', 'auth.json'));
   const opened: string[] = [];
@@ -307,7 +307,7 @@ test('a revoked refresh token (invalid_grant) clears dead tokens and transitions
 });
 
 test('two OAuthProviders sharing the same AuthStore and key coalesce concurrent refresh_token POSTs', async () => {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-shared-refresh-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-shared-refresh-'));
   after(() => rmSync(base, {recursive: true, force: true}));
   const auth = new FileAuthStore(path.join(base, 'auth.json'));
   const key = 'https://shared.example/mcp';

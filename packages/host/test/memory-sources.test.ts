@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent, MemoryEntry, MemoryScope} from '@n8n-loop/protocol';
+import type {CoreEvent, MemoryEntry, MemoryScope} from '@n8n-werk/protocol';
 
 import {judge} from '../src/memory-watch/index.ts';
 import {plan} from '../src/memory-watch/policy.ts';

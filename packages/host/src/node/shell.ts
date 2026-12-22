@@ -8,7 +8,8 @@ import {PlaywrightBrowser} from './playwright-browser';
 
 /** Whether the host runs on a machine the user isn't sitting at: over SSH, or `LOOP_REMOTE=1`. */
 export function isRemote(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env.LOOP_REMOTE) return env.LOOP_REMOTE !== '0';
+  const remote = env.WERK_REMOTE ?? env.LOOP_REMOTE;
+  if (remote) return remote !== '0';
 
   return Boolean(env.SSH_CONNECTION || env.SSH_TTY);
 }
@@ -21,7 +22,8 @@ export function browserHeadless(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  if (env.LOOP_BROWSER_HEADLESS) return env.LOOP_BROWSER_HEADLESS !== '0';
+  const headless = env.WERK_BROWSER_HEADLESS ?? env.LOOP_BROWSER_HEADLESS;
+  if (headless) return headless !== '0';
   if (isRemote(env)) return true;
 
   return platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY;

@@ -2,9 +2,9 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, rmSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
-import type {AgentStore} from '@n8n-loop/core';
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {AgentStore} from '@n8n-werk/core';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   CreateHookInput,
   CreateScriptInput,
@@ -13,8 +13,12 @@ import type {
   ProjectScript,
   UpdateHookInput,
   UpdateScriptInput,
-} from '@n8n-loop/protocol/host-api/scripts';
-import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/scripts';
+import type {
+  Project,
+  RepoIdentity,
+  WorkspaceGroup,
+} from '@n8n-werk/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
@@ -232,7 +236,11 @@ export class WorkspaceStore {
     const project = this.project(projectId);
     if (!project) return [];
     // A cloud thread's folders are on its machine, not on this computer.
-    if (this.placement(threadId) === 'cloud') return [];
+    if (
+      this.placement(threadId) === 'cloud' ||
+      this.thread(threadId)?.orchestratorGroupId
+    )
+      return [];
 
     return sandboxMounts(project.sources, this.worktreeOf(projectId, threadId));
   }
@@ -315,6 +323,45 @@ export class WorkspaceStore {
 
   markWorktreeBoardManaged(projectId: string, worktreeId: string): void {
     this.projectRepo.markWorktreeBoardManaged(projectId, worktreeId);
+  }
+
+  moveWorktreesToGroup(
+    projectId: string,
+    groupId: string,
+    worktreeIds: string[],
+  ): void {
+    this.projectRepo.moveWorktreesToGroup(projectId, groupId, worktreeIds);
+  }
+
+  deleteWorkspaceGroup(projectId: string, groupId: string): string[] {
+    const ids = this.threadIndex
+      .inProject(projectId)
+      .filter(t => t.orchestratorGroupId === groupId)
+      .map(t => t.id);
+
+    this.batch(() => {
+      this.projectRepo.deleteWorkspaceGroup(projectId, groupId);
+
+      // Retain the marker: history must never become an ordinary Local thread.
+      if (ids.length) {
+        for (const id of ids) this.selection.closeThread(id);
+        this.updateThreads(ids, {archivedAt: Date.now()});
+      }
+    });
+
+    return ids;
+  }
+
+  setProjectOrchestration(
+    projectId: string,
+    groupId: string,
+    settings: NonNullable<WorkspaceGroup['orchestration']>,
+  ): void {
+    this.projectRepo.setProjectOrchestration(projectId, groupId, settings);
+  }
+
+  saveWorkspaceGroup(projectId: string, group: WorkspaceGroup): void {
+    this.projectRepo.saveWorkspaceGroup(projectId, group);
   }
 
   updateBoard(projectId: string, board: StoredProject['board']): void {
@@ -511,6 +558,10 @@ export class WorkspaceStore {
     this.file.refresh();
     const source = this.thread(sourceId);
     if (!source) throw new Error('Thread not found.');
+    if (source.orchestratorGroupId)
+      throw new Error(
+        'A project orchestrator cannot be forked into a checkout.',
+      );
     const id = randomUUID();
     const data = cut(id);
     const thread = this.threadIndex.fork(source, id, turns, title);
@@ -538,7 +589,11 @@ export class WorkspaceStore {
     }
 
     // Its snapshots, kept in the repositories it worked in: the worktree's, or the project's own for Local.
-    const project = meta ? this.project(meta.projectId) : undefined;
+    const project =
+      meta && !meta.orchestratorGroupId
+        ? this.project(meta.projectId)
+        : undefined;
+
     const worktree = meta
       ? this.projectRepo.worktree(meta.projectId, meta.worktreeId)
       : undefined;
@@ -642,6 +697,32 @@ export class WorkspaceStore {
       data => this.saveThread(id, data),
       () => this.prepareRecover(id),
     );
+  }
+
+  async loadThreadEventTail(
+    id: string,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    omittedFinishedTurns: number;
+    version?: number;
+    size?: number;
+  } | null> {
+    return this.files.loadEventTail(id, limit);
+  }
+
+  async loadThreadEventsBefore(
+    id: string,
+    beforeSeq: number,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    hasMore: boolean;
+    omittedFinishedTurns: number;
+  } | null> {
+    return this.files.loadEventsBefore(id, beforeSeq, limit);
   }
 
   async peekEvents(id: string): Promise<CoreEvent[]> {

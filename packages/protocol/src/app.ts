@@ -118,7 +118,7 @@ const ThreadPlace = z.object({
 });
 
 /**
- * A change to Rokura's own setup that the agent proposes, one kind per domain. Clients show it as a card,
+ * A change to n8n Werk's own setup that the agent proposes, one kind per domain. Clients show it as a card,
  * the user may adjust it, and approving it applies it on the host with the same request the client's own UI sends.
  */
 export const AppProposal = z.discriminatedUnion('domain', [
@@ -152,28 +152,43 @@ export const AppProposal = z.discriminatedUnion('domain', [
     /** The entry's text now, for changes to one, so the card can show before and after. */
     current: z.string().max(1000).optional(),
   }),
-  z.object({
-    domain: z.literal('worktree'),
-    /** Make a new worktree and move the thread into it, or move the thread to an existing place. */
-    action: z.enum(['create', 'switch']),
-    /** create: the new branch, or the existing one to check out. switch: the branch the target is on. */
-    branch: z.string().min(1).max(200),
-    /** create: the branch it starts from; null when it opens an existing branch. */
-    base: z.string().max(200).nullable(),
-    /** create: open `branch` as it exists rather than cutting a new one from `base`. */
-    existing: z.boolean().optional(),
-    /** switch: the worktree, or null for the main checkout. */
-    worktreeId: z.string().nullable().optional(),
-    /** Where the thread works now and where it would go, as the user knows them, e.g. "Local" or a worktree's name. */
-    from: z.string().max(200),
-    to: z.string().max(200),
-    /** Uncommitted files in the checkout being left, workspace-relative; the card asks whether to bring them. */
-    changes: z.array(z.string().max(500)).max(200),
-    /** The user's answer: bring `changes` along (stash and apply). Only ever true when they ticked it. */
-    carry: z.boolean(),
-    /** Why the agent wants to move, in its words. */
-    reason: z.string().max(500).optional(),
-  }),
+  z.discriminatedUnion('action', [
+    z.object({
+      domain: z.literal('worktree'),
+      action: z.literal('move_to_project'),
+      workspaceId: z.string().min(1),
+      worktreeId: z.string().min(1),
+      worktreeName: z.string().min(1),
+      branches: z.array(z.string()),
+      fromGroupId: z.string().min(1),
+      groupId: z.string().min(1),
+      from: z.string().min(1),
+      to: z.string().min(1),
+      reason: z.string().max(500).optional(),
+    }),
+    z.object({
+      domain: z.literal('worktree'),
+      /** Make a new worktree and move the thread into it, or move the thread to an existing place. */
+      action: z.enum(['create', 'switch']),
+      /** create: the new branch, or the existing one to check out. switch: the branch the target is on. */
+      branch: z.string().min(1).max(200),
+      /** create: the branch it starts from; null when it opens an existing branch. */
+      base: z.string().max(200).nullable(),
+      /** create: open `branch` as it exists rather than cutting a new one from `base`. */
+      existing: z.boolean().optional(),
+      /** switch: the worktree, or null for the main checkout. */
+      worktreeId: z.string().nullable().optional(),
+      /** Where the thread works now and where it would go, as the user knows them, e.g. "Local" or a worktree's name. */
+      from: z.string().max(200),
+      to: z.string().max(200),
+      /** Uncommitted files in the checkout being left, workspace-relative; the card asks whether to bring them. */
+      changes: z.array(z.string().max(500)).max(200),
+      /** The user's answer: bring `changes` along (stash and apply). Only ever true when they ticked it. */
+      carry: z.boolean(),
+      /** Why the agent wants to move, in its words. */
+      reason: z.string().max(500).optional(),
+    }),
+  ]),
   z.object({
     domain: z.literal('project'),
     /** Move this thread to an existing workspace, register a new workspace, or update a workspace's settings. */
@@ -296,22 +311,24 @@ export type AppProposal = z.infer<typeof AppProposal>;
 export type ThreadPlace = z.infer<typeof ThreadPlace>;
 export type AppDomain = AppProposal['domain'];
 
-/** The names of the tools that change Rokura's own setup, by domain. */
+/** The names of the tools that change n8n Werk's own setup, by domain. */
 export const APP_TOOLS = {
-  mcp: 'loop_mcp',
-  settings: 'loop_settings',
+  mcp: 'werk_mcp',
+  settings: 'werk_settings',
   memory: 'memory',
-  worktree: 'loop_worktree',
-  project: 'loop_workspace',
-  thread: 'loop_threads',
-  bot: 'loop_bots',
-  board: 'loop_board',
+  worktree: 'werk_worktree',
+  project: 'werk_workspace',
+  thread: 'werk_threads',
+  bot: 'werk_bots',
+  board: 'werk_board',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
 export function describeProposal(p: AppProposal): string {
   if (p.domain === 'mcp') return describeMcp(p.request);
   if (p.domain === 'memory') return describeMemory(p);
+  if (p.domain === 'worktree' && p.action === 'move_to_project')
+    return `Move worktree ${p.worktreeName} from ${p.from} to ${p.to}`;
   if (p.domain === 'worktree')
     return p.action === 'create'
       ? `Move this thread to a new worktree on ${p.branch}`

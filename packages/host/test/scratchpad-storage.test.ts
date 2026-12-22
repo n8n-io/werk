@@ -16,7 +16,7 @@ import {
   MAX_SCRATCHPAD_ENTRY_DATA_CHARS,
   MAX_SCRATCHPAD_READ_LIMIT,
   MAX_SCRATCHPAD_TTL_MS,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {copyStorage} from '../src/data/copy-storage.ts';
 import {fileStorage} from '../src/data/file-storage.ts';

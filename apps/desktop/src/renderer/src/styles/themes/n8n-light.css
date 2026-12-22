@@ -1,33 +1,33 @@
 /*
- * Maps Rokura's semantic roles to n8n's current design-system palette.
+ * Maps n8n Werk's semantic roles to n8n's current design-system palette.
  * Source: n8n/packages/frontend/@n8n/design-system/src/css/{_primitives,_tokens}.scss.
  * Surface = neutral-white, subtle = neutral-100, text = neutral-950/700/600.
- * Rokura keeps pink for its CTA role (n8n background--brand, not color--primary).
+ * n8n Werk keeps pink for its CTA role (n8n background--brand, not color--primary).
  */
 :root[data-theme='n8n']:not([data-color-mode='dark']) {
   color-scheme: light;
   /* Toned down from n8n's pure white so large panels don't glare. */
-  --color-canvas: oklch(95.5% 0.002 90);
-  --color-surface: oklch(97.6% 0.002 90);
-  --color-surface-soft: oklch(94.8% 0.002 90);
-  --color-surface-card: oklch(91% 0.002 90);
-  --color-surface-strong: oklch(89.6% 0.002 90);
-  --color-floor: oklch(93% 0.002 90);
-  --color-floor-hover: rgb(0 0 0 / 5%);
-  --color-selected: rgb(0 0 0 / 10%);
+  --color-canvas: oklch(97.5% 0.002 90);
+  --color-surface: oklch(99.5% 0.001 90);
+  --color-surface-soft: oklch(96% 0.002 90);
+  --color-surface-card: oklch(94.5% 0.002 90);
+  --color-surface-strong: oklch(92% 0.002 90);
+  --color-floor: oklch(95.5% 0.002 90);
+  --color-floor-hover: rgb(0 0 0 / 4.5%);
+  --color-selected: rgb(0 0 0 / 7%);
   --color-on-selected: oklch(20.46% 0 89.88);
-  --color-on-selected-muted: oklch(38.67% 0 89.88);
+  --color-on-selected-muted: oklch(44% 0 89.88);
   --color-ink: oklch(20.46% 0 89.88);
   --color-body-strong: oklch(20.46% 0 89.88);
-  --color-body: oklch(20.46% 0 89.88);
-  --color-prose: var(--color-body-strong);
-  --color-muted: oklch(38.67% 0 89.88);
-  /* Darker than n8n's neutral-600 so 12px meta text clears 4.5:1 on the sidebar and hovered rows. */
-  --color-muted-soft: oklch(46% 0 89.88);
-  --color-hairline: rgb(0 0 0 / 10%);
-  --color-hairline-soft: rgb(0 0 0 / 8%);
-  --color-hairline-strong: rgb(0 0 0 / 20%);
-  --color-input-border: rgb(0 0 0 / 48%);
+  --color-body: oklch(24% 0 89.88);
+  /* Softened slightly from full ink so long replies read comfortably, matching dark mode's 88% prose. */
+  --color-prose: oklch(27% 0 89.88);
+  --color-muted: oklch(44% 0 89.88);
+  --color-muted-soft: oklch(53% 0 89.88);
+  --color-hairline: rgb(0 0 0 / 9%);
+  --color-hairline-soft: rgb(0 0 0 / 6%);
+  --color-hairline-strong: rgb(0 0 0 / 16%);
+  --color-input-border: rgb(0 0 0 / 20%);
   --color-primary: oklch(78.07% 0.136 5.02);
   --color-primary-active: oklch(68.08% 0.148 5.02);
   --color-primary-border: var(--color-primary);
@@ -58,8 +58,8 @@
   --color-unread-ring: oklch(79.14% 0.2091 151.66 / 0.45);
   --color-success-ink: oklch(44.68% 0.1187 151.4);
   --color-success-soft: oklch(98.19% 0.0181 155.83);
-  --color-warning-ink: oklch(47.76% 0.1115 60.43);
-  --color-warning-soft: oklch(97.27% 0.0706 103.29);
+  --color-warning-ink: oklch(44% 0.03 240);
+  --color-warning-soft: oklch(50% 0.035 240 / 0.11);
   --color-error-ink: oklch(44.46% 0.1774 26.79);
   --color-error-soft: oklch(97.05% 0.0129 17.38);
 
@@ -80,7 +80,7 @@
   --color-diff-delete-word: oklch(44.46% 0.1774 26.79 / 0.14);
   --color-diff-delete-ink: var(--color-error-ink);
   --color-selection: oklch(78.07% 0.136 5.02 / 0.4);
-  --color-focus-ring: oklch(44% 0.16 260);
+  --color-focus-ring: rgb(0 0 0 / 40%);
   --color-overlay: rgb(0 0 0 / 40%);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 6%);
   --shadow-md: 0 8px 24px rgb(0 0 0 / 6%);

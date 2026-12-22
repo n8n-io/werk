@@ -7,6 +7,8 @@
 const EMAIL =
   /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/;
 
+const EMAIL_GLOBAL = new RegExp(EMAIL.source, 'g');
+
 /** Runs of 13 to 19 digits, optionally grouped by single spaces or dashes, as card numbers are written. */
 const DIGIT_RUN = /\b\d(?:[ -]?\d){12,18}\b/g;
 
@@ -45,4 +47,16 @@ export function findPersonalData(text: string): string[] {
   }
 
   return kinds;
+}
+
+/** Replaces personal data detected by `findPersonalData` (email addresses and Luhn-valid card numbers) with placeholders. */
+export function redactPersonalData(text: string): string {
+  return text
+    .replace(EMAIL_GLOBAL, '[REDACTED:email]')
+    .replace(DIGIT_RUN, match => {
+      const digits = match.replace(/\D/g, '');
+      if (/^(\d)\1+$/.test(digits)) return match;
+
+      return luhn(digits) ? '[REDACTED:card]' : match;
+    });
 }

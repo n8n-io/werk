@@ -1,10 +1,10 @@
-import {pushCapability} from '@n8n-loop/protocol/host-api/capabilities';
+import {pushCapability} from '@n8n-werk/protocol/host-api/capabilities';
 import type {
   InvokeName,
   InvokeResult,
   Pushes,
-} from '@n8n-loop/protocol/host-api/ipc';
-import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+} from '@n8n-werk/protocol/host-api/ipc';
+import {decodeWire, encodeWire} from '@n8n-werk/protocol/host-api/wire';
 
 import type {DispatchOptions, Dispatcher} from '../dispatcher.ts';
 import type {HostEvents, PushName} from '../events.ts';

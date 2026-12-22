@@ -4,7 +4,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
-import {historyTool} from '@n8n-loop/core';
+import {historyTool} from '@n8n-werk/core';
+import {scriptModeProvider} from '@n8n-werk/core';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {startEmbeddedPostgres} from '../../src/data/pg/local-pg';
 import {migrate} from '../../src/data/pg/migrations';
@@ -13,6 +15,7 @@ import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
 import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';
 import {SharedPgPool} from '../../src/data/pg/server-sql';
 import {
+  memoryScriptNamespace,
   memorySqlTool,
   runMemorySql,
   validateMemorySql,
@@ -201,7 +204,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           team: 'RLY',
           visibility: 'org',
           authorId: 'alice',
-          title: 'P-RLY-1556 Relay OAuth credential proxy — Canceled',
+          title: 'P-RLY-1556 Relay OAuth credential proxy - Canceled',
           body: 'Canceled in favor of direct MCP OAuth refresh.',
           sourceUrl: 'https://linear.app/n8n/project/p-rly-1556',
           occurredAt: Date.now() - 5 * 86_400_000,
@@ -667,6 +670,419 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       await appPool?.close().catch(() => {});
       await superPool.close().catch(() => {});
       await cluster.stop().catch(() => {});
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('stores per-message occurred_at across saves/rewrites/patches and enforces until + exclusions in search_events', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-org-mem-m14-'));
+    const {storage} = await openStorage(dir, true);
+
+    try {
+      const pgStorage = storage as unknown as {
+        sql: import('../../src/data/pg/sql').Sql;
+        accountId: string;
+      };
+
+      const jan1 = Date.UTC(2026, 0, 1, 10, 0, 0);
+      const mar1 = Date.UTC(2026, 2, 1, 10, 0, 0);
+      const jun1 = Date.UTC(2026, 5, 1, 10, 0, 0);
+      const threadUpdated = Date.UTC(2026, 6, 1, 10, 0, 0);
+
+      await pgStorage.sql.query(
+        `insert into records (account_id, kind, id, rev, pos, data)
+         values ($1, 'threads', 't-multiday', 1, 1, $2::json),
+                ($1, 'threads', 't-legacy', 1, 2, $3::json)`,
+        [
+          pgStorage.accountId,
+          JSON.stringify({
+            id: 't-multiday',
+            title: 'Multi-day thread',
+            projectId: 'p1',
+            updatedAt: threadUpdated,
+            visibility: 'org',
+          }),
+          JSON.stringify({
+            id: 't-legacy',
+            title: 'Legacy null timestamp thread',
+            projectId: 'p1',
+            updatedAt: mar1,
+            visibility: 'org',
+          }),
+        ],
+      );
+
+      // 1. Legacy row with occurred_at IS NULL falls back to thread updatedAt in events view.
+      await pgStorage.sql.query(
+        `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+         values ($1, 't-legacy', 0, 'h-leg', '{"role":"user"}'::json, 'legacyfallbacktoken alpha beta', 1, null)`,
+        [pgStorage.accountId],
+      );
+
+      const sqlOpts = {
+        sql: pgStorage.sql,
+        accountId: pgStorage.accountId,
+        visibilities: ['org'] as const,
+      };
+
+      const legacyRes = await runMemorySql(
+        sqlOpts,
+        "SELECT occurred_at FROM events WHERE container_id = 't-legacy'",
+      );
+
+      assert.equal(legacyRes.rows.length, 1);
+      assert.equal(Number(legacyRes.rows[0]!.occurred_at), mar1);
+
+      // 2. Multi-day thread with rokura.at marks gets per-message occurred_at on save + incremental append.
+      const day1History = [
+        {
+          role: 'user' as const,
+          content: 'januaryneedle alpha beta',
+          providerOptions: {rokura: {at: jan1}},
+        },
+        {role: 'assistant' as const, content: 'Noted januaryneedle.'},
+      ];
+
+      await storage.threadLog.write('t-multiday', {
+        events: [],
+        history: day1History,
+      });
+
+      const day2History = [
+        ...day1History,
+        {
+          role: 'user' as const,
+          content: 'juneneedle update',
+          providerOptions: {rokura: {at: jun1}},
+        },
+        {role: 'assistant' as const, content: 'Noted juneneedle.'},
+      ];
+
+      await storage.threadLog.write('t-multiday', {
+        events: [],
+        history: day2History,
+      });
+
+      const multiRows = await runMemorySql(
+        sqlOpts,
+        "SELECT turn_num, occurred_at, body FROM events WHERE container_id = 't-multiday' ORDER BY seq",
+      );
+
+      assert.equal(multiRows.rows.length, 4);
+      assert.equal(Number(multiRows.rows[0]!.occurred_at), jan1);
+      assert.equal(Number(multiRows.rows[1]!.occurred_at), jan1);
+      assert.equal(Number(multiRows.rows[2]!.occurred_at), jun1);
+      assert.equal(Number(multiRows.rows[3]!.occurred_at), jun1);
+
+      // 3. search_events with p_until_ms = mar1 still finds jan1 message even though thread updatedAt is jul1.
+      const untilHits = await runMemorySql(
+        sqlOpts,
+        `SELECT container_id, occurred_at FROM search_events('januaryneedle', 'thread', null, ${mar1}, 10)`,
+      );
+
+      assert.equal(untilHits.rows.length, 2);
+      assert.ok(untilHits.rows.every(r => Number(r.occurred_at) === jan1));
+
+      // 4. OR fallback must not turn excluded `-beta` into a required match when all `alpha` rows contain `beta`.
+      const excludedHits = await runMemorySql(
+        sqlOpts,
+        "SELECT id FROM search_events('alpha -beta', 'thread', null, null, 10)",
+      );
+
+      assert.equal(excludedHits.rows.length, 0);
+
+      // 5. End-to-end script-mode mem namespace against Postgres: JSON rows, Promise.all, read_history, ACL isolation, and telemetry.
+      await pgStorage.sql.query(
+        `insert into records (account_id, kind, id, rev, pos, data)
+         values ($1, 'threads', 't-private-secret', 1, 3, $2::json)`,
+        [
+          pgStorage.accountId,
+          JSON.stringify({
+            id: 't-private-secret',
+            title: 'Private secret thread',
+            projectId: 'p1',
+            updatedAt: jun1,
+            visibility: 'team:restricted-only',
+          }),
+        ],
+      );
+
+      await storage.threadLog.write('t-private-secret', {
+        events: [],
+        history: [
+          {
+            role: 'user' as const,
+            content: 'januaryneedle SECRET_ACL_TOKEN_7721',
+            providerOptions: {rokura: {at: jun1}},
+          },
+        ],
+      });
+
+      const telemetry: Array<{ok: boolean; rows: number}> = [];
+      const memNs = memoryScriptNamespace(
+        {
+          ...sqlOpts,
+          onQuery: stats => telemetry.push({ok: stats.ok, rows: stats.rows}),
+        },
+        {
+          readTurn: async (id, turn) =>
+            id === 't-private-secret'
+              ? null
+              : storage.threadLog.readTurnWindow!(id, turn),
+          listTurns: async (id, offset, limit) =>
+            id === 't-private-secret'
+              ? null
+              : storage.threadLog.listTurnSummaries!(id, offset, limit),
+          loadFull: async id => {
+            if (id === 't-private-secret') return null;
+            const loaded = await storage.threadLog.read(id);
+
+            return loaded?.history ?? null;
+          },
+        },
+      );
+
+      const scriptProvider = scriptModeProvider({namespaces: [memNs]});
+      const runScript = scriptProvider.tools.run_script!;
+      const sandbox = new LocalSandbox({root: dir, allowNetwork: 'off'});
+
+      const scriptRes = await runScript.run(
+        {
+          title: 'Query org memory and read full turn',
+          code: `
+            const [jan, jun] = await Promise.all([
+              mem.query({ sql: "SELECT id, container_id, turn_num, body, occurred_at FROM search_events('januaryneedle', 'thread', null, null, 10)" }),
+              mem.query({ sql: "SELECT id, container_id, turn_num, body, occurred_at FROM search_events('juneneedle', 'thread', null, null, 10)" }),
+            ]);
+            const fullTurn = await mem.read_history({
+              thread_id: jun.rows[0].container_id,
+              turn: jun.rows[0].turn_num,
+            });
+            const deniedTurn = await mem
+              .read_history({
+                thread_id: 't-private-secret',
+                turn: 1,
+              })
+              .catch(e => String(e));
+            return {
+              janCount: jan.rows.length,
+              junCount: jun.rows.length,
+              janBodies: jan.rows.map(r => r.body),
+              fullTurn,
+              deniedTurn,
+            };
+          `,
+        },
+        {sandbox, signal: new AbortController().signal, onOutput: () => {}},
+      );
+
+      assert.equal(scriptRes.ok, true, scriptRes.output);
+      const parsed = JSON.parse(scriptRes.output) as {
+        result: {
+          janCount: number;
+          junCount: number;
+          janBodies: string[];
+          fullTurn: string;
+          deniedTurn: string;
+        };
+      };
+
+      assert.ok(parsed.result.janCount >= 1);
+      assert.ok(parsed.result.junCount >= 1);
+      assert.doesNotMatch(
+        parsed.result.janBodies.join('\n'),
+        /SECRET_ACL_TOKEN_7721/,
+      );
+
+      assert.match(parsed.result.fullTurn, /juneneedle/);
+      assert.match(parsed.result.deniedTurn, /not found/i);
+      assert.doesNotMatch(parsed.result.deniedTurn, /SECRET_ACL_TOKEN_7721/);
+      assert.equal(telemetry.length, 2);
+      assert.ok(telemetry.every(t => t.ok && t.rows >= 1));
+    } finally {
+      await storage.close();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('keeps recent summaries in chronological order and bounds broad OR fallback in search_events', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-org-mem-v2-bound-'));
+    const {storage} = await openStorage(dir, true);
+
+    try {
+      const pgStorage = storage as unknown as {
+        sql: import('../../src/data/pg/sql').Sql;
+        accountId: string;
+      };
+
+      const orgEvents = new PgOrgEventStore(pgStorage.sql, pgStorage.accountId);
+      const baseMs = Date.UTC(2026, 0, 1);
+      const dayMs = 86_400_000;
+
+      // Seed 45 days of session_summary rows and >500 thread messages matching common tokens.
+      for (let d = 1; d <= 45; d++) {
+        const tid = `t-bound-${String(d).padStart(2, '0')}`;
+        const at = baseMs + d * dayMs;
+
+        await pgStorage.sql.query(
+          `insert into records (account_id, kind, id, pos, data)
+           values ($1, 'threads', $2, $3, $4::jsonb)
+           on conflict (account_id, kind, id) do update set data = excluded.data`,
+          [
+            pgStorage.accountId,
+            tid,
+            d,
+            JSON.stringify({
+              id: tid,
+              title: `Day ${d} work`,
+              updatedAt: at,
+              visibility: 'private',
+            }),
+          ],
+        );
+
+        const history = Array.from({length: 14}, (_, i) => ({
+          role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+          content: `Day ${d} step ${i}: gateway retry policy update`,
+          providerOptions: {rokura: {at: at + i * 1000}},
+        }));
+
+        await storage.threadLog.write(tid, {events: [], history});
+
+        await orgEvents.upsert({
+          id: `sum-${tid}`,
+          sourceType: 'session_summary',
+          externalId: tid,
+          title: `Summary Day ${d}`,
+          body: `Milestones for Day ${d}.`,
+          visibility: 'private',
+          occurredAt: at,
+        });
+      }
+
+      const sqlOpts = {sql: pgStorage.sql, accountId: pgStorage.accountId};
+
+      // Session summaries remain queryable in chronological order via events view.
+      const recentSummaries = await runMemorySql(
+        sqlOpts,
+        "SELECT title FROM (SELECT title, occurred_at FROM events WHERE source_type = 'session_summary' ORDER BY occurred_at DESC LIMIT 30) s ORDER BY occurred_at ASC",
+      );
+
+      assert.equal(recentSummaries.rows.length, 30);
+      assert.equal(recentSummaries.rows[0]?.title, 'Summary Day 16');
+      assert.equal(recentSummaries.rows[29]?.title, 'Summary Day 45');
+
+      // Broad OR fallback (>= 500 single-term matches, 0 strict AND hits) returns ranked >=2-term hits.
+      const orRes = await runMemorySql(
+        sqlOpts,
+        "SELECT id, container_id FROM search_events('gateway retry nonexistent_token_zzz', null, null, null, 10)",
+      );
+
+      assert.equal(orRes.rows.length, 10);
+      assert.ok(
+        orRes.rows.some(r => String(r.container_id) === 't-bound-45'),
+        'broad OR fallback should surface recent matching threads',
+      );
+
+      // Broad OR fallback with >1000 newer threads:
+      // 1) respects `until` before the 1000-thread cutoff so older matching threads before `until` are still found
+      // 2) falls through to the full OR search when the 1000 newest threads only have single-term matches
+      const oldAt = baseMs - 10 * dayMs;
+      await pgStorage.sql.query(
+        `insert into records (account_id, kind, id, pos, data, rev)
+         values ($1, 'threads', 't-ancient-or-hit', 10000, $2::json, 1)`,
+        [
+          pgStorage.accountId,
+          JSON.stringify({
+            id: 't-ancient-or-hit',
+            title: 'Ancient OR hit',
+            updatedAt: oldAt,
+            visibility: 'private',
+          }),
+        ],
+      );
+
+      await pgStorage.sql.query(
+        `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+         values ($1, 't-ancient-or-hit', 0, 'h-anc-0', '{"role":"user"}'::json, 'orfallbacksolo orfallbackpair', 1, $2)`,
+        [pgStorage.accountId, oldAt],
+      );
+
+      // Insert 1005 newer threads after day 50; 510 of them contain only the single term `orfallbacksolo`.
+      await pgStorage.sql.query(
+        `insert into records (account_id, kind, id, pos, data, rev)
+         select
+           $1,
+           'threads',
+           't-newer-or-' || g,
+           20000 + g,
+           json_build_object(
+             'id', 't-newer-or-' || g,
+             'title', 'Newer OR ' || g,
+             'visibility', 'private',
+             'updatedAt', $2::bigint + g * 1000
+           ),
+           1
+         from generate_series(1, 1005) g`,
+        [pgStorage.accountId, baseMs + 60 * dayMs],
+      );
+
+      await pgStorage.sql.query(
+        `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num, occurred_at)
+         select
+           $1,
+           't-newer-or-' || g,
+           0,
+           'h-nor-' || g,
+           '{"role":"user"}'::json,
+           'orfallbacksolo unrelated noise ' || g,
+           1,
+           $2::bigint + g * 1000
+         from generate_series(1, 510) g`,
+        [pgStorage.accountId, baseMs + 60 * dayMs],
+      );
+
+      // (a) No until: >500 single-term matches trigger broad OR probe, but 0 >=2-term matches exist in the 1000 newest threads;
+      // must fall through to the full OR search and find t-ancient-or-hit.
+      const orFallthrough = await runMemorySql(
+        sqlOpts,
+        "SELECT id, container_id FROM search_events('orfallbacksolo orfallbackpair nonexistent_token_zzz', 'thread', null, null, 10)",
+      );
+
+      assert.equal(orFallthrough.rows.length, 1);
+      assert.equal(
+        String(orFallthrough.rows[0]?.container_id),
+        't-ancient-or-hit',
+      );
+
+      // (b) With until before the 1005 newer threads: >500 older messages in t-bound-01..45 match gateway+retry,
+      // and the 1005 newer threads must not crowd them out of recent_threads.
+      const untilBeforeNewer = baseMs + 50 * dayMs;
+      const orUntil = await runMemorySql(
+        sqlOpts,
+        `SELECT id, container_id FROM search_events('gateway retry nonexistent_token_zzz', 'thread', null, ${untilBeforeNewer}, 10)`,
+      );
+
+      assert.equal(orUntil.rows.length, 10);
+      assert.ok(
+        orUntil.rows.some(r => String(r.container_id) === 't-bound-45'),
+        'broad OR fallback with until should exclude threads updated after until before applying the 1000-thread limit',
+      );
+
+      // (c) Same-stem terms ('retry retrying') must be deduplicated after stemming so a single-stem match
+      // does not satisfy the >= 2 distinct terms rule in OR fallback.
+      const sameStemRes = await runMemorySql(
+        sqlOpts,
+        "SELECT id, container_id FROM search_events('retry retrying nonexistent_token_zzz', 'thread', null, null, 10)",
+      );
+
+      assert.equal(
+        sameStemRes.rows.length,
+        0,
+        'OR fallback should deduplicate same-stem tokens before enforcing >= 2 matching terms',
+      );
+    } finally {
+      await storage.close();
       rmSync(dir, {recursive: true, force: true});
     }
   });

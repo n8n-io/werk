@@ -1,4 +1,4 @@
-import type {RepoIdentity} from '@n8n-loop/protocol/host-api/types';
+import type {RepoIdentity} from '@n8n-werk/protocol/host-api/types';
 
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {defaultBranch, git, repoRoot} from './git';

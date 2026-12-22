@@ -1,4 +1,4 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
+import type {MessageIntent} from '@n8n-werk/protocol';
 
 /**
  * The message asking the agent to commit a thread's changes, which the app has staged already, and push them too when
