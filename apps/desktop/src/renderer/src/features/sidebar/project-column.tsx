@@ -961,6 +961,7 @@ export function HomeColumn({
   useArchiveOrder(archiveOrder);
 
   // New threads being shaped, across projects: above the recent ones, the last edited first.
+  const projectsOn = useFeatureFlag('projects');
   const draftKeys = useNewThreadDraftKeys();
 
   const drafting =
@@ -990,7 +991,7 @@ export function HomeColumn({
       // A removed project or worktree leaves its page behind; it has nowhere to open.
       if (
         !project ||
-        (groupId && !group) ||
+        (groupId && (!projectsOn || !group)) ||
         (place !== 'local' &&
           place !== 'cloud' &&
           !project.worktrees.some(w => w.id === place))
@@ -1009,7 +1010,7 @@ export function HomeColumn({
 
       return [{id: key, project, place, parentId, groupId}];
     });
-  }, [draftKeys, projectById, normalizedQuery]);
+  }, [draftKeys, projectById, normalizedQuery, projectsOn]);
 
   const shown = activeRecent.slice(0, limit);
   const list = useRef<HTMLUListElement>(null);

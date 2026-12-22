@@ -240,8 +240,9 @@ export function rememberPlaceView(place: Place, threadId: string | null): void {
 export async function returnToProject(
   threads: readonly ThreadSummary[],
   projectId: string,
+  projectsOn: boolean,
 ): Promise<void> {
-  const id = viewState.get(orchestratorKey(projectId));
+  const id = projectsOn && viewState.get(orchestratorKey(projectId));
 
   if (typeof id === 'string') {
     const chat = await findThread(threads, projectId, id);
@@ -266,7 +267,8 @@ export async function returnToProject(
   let latest: ThreadSummary | null = null;
 
   for (const t of threads) {
-    if (t.projectId !== projectId) continue;
+    if (t.projectId !== projectId || (!projectsOn && t.orchestratorGroupId))
+      continue;
     if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
     if (!latest || t.updatedAt > latest.updatedAt) latest = t;
   }

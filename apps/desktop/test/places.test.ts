@@ -208,12 +208,19 @@ test('workspace return restores project chat without replacing the checkout sele
 
   rememberPlaceView(main, 'regular');
   rememberOrchestrator('p', 'chat');
-  await returnToProject(threads, 'p');
+  await returnToProject(threads, 'p', true);
+  await returnToProject(threads, 'p', false);
   await returnToPlace(threads, main);
-  await returnToProject([threads[0]!], 'p');
+  await returnToProject([threads[0]!], 'p', true);
   rememberPlaceView(main, 'regular');
-  await returnToProject(threads, 'p');
-  assert.deepEqual(selected, ['chat', 'regular', 'regular', 'regular']);
+  await returnToProject(threads, 'p', true);
+  assert.deepEqual(selected, [
+    'chat',
+    'regular',
+    'regular',
+    'regular',
+    'regular',
+  ]);
 });
 
 test('cloud-only sidebar never returns blank when cloud git is not ready and keeps synced threads visible', () => {
