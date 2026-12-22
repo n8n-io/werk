@@ -840,6 +840,67 @@ test('recall reloads when a thread moves to another project before context refre
   assert.doesNotMatch(note.text, /Rule from project A/);
 });
 
+test('recall and context reload when a thread moves during session setup', async () => {
+  const groupA: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'a'};
+  const groupB: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'b'};
+  let current: MemoryScope | undefined = groupA;
+  const make = (id: string, scope: MemoryScope, text: string): MemoryEntry => ({
+    id,
+    scope,
+    topic: 'general',
+    text,
+    when: ['commit'],
+    confidence: 'observed',
+    status: 'active',
+    source: 'thread:t1',
+    origin: 'agent',
+    createdAt: 1,
+    updatedAt: 1,
+    version: 1,
+  });
+
+  const entries = new Map<string, MemoryEntry[]>([
+    [memoryScopeKey(groupA), [make('rule-a', groupA, 'Rule from project A')]],
+    [memoryScopeKey(groupB), [make('rule-b', groupB, 'Rule from project B')]],
+  ]);
+
+  let moved = false;
+  const store = {
+    find: async (query: {scopes?: MemoryScope[]}) => {
+      const found = (query.scopes ?? []).flatMap(
+        s => entries.get(memoryScopeKey(s)) ?? [],
+      );
+
+      if (!moved) {
+        // Simulate the thread moving to project B while setup's initial load is in flight.
+        moved = true;
+        current = groupB;
+      }
+
+      return found;
+    },
+    scopes: async () => [],
+    watch: () => () => {},
+  } as unknown as MemoryStore;
+
+  const provider = await memoryTools({
+    store,
+    threadId: 't1',
+    project: {kind: 'project', projectId: 'p'},
+    group: () => current,
+  });
+
+  const recall = provider.notes!.find(n => n.id === 'memory-recall')!;
+  const note = await recall.check({moment: 'turn', text: 'please commit this'});
+  assert.ok(note);
+  assert.match(note.text, /Rule from project B/);
+  assert.doesNotMatch(note.text, /Rule from project A/);
+
+  const ctx = provider.sections![0]!.context!;
+  assert.match(ctx, /Rule from project B/);
+  assert.doesNotMatch(ctx, /Rule from project A/);
+});
+
 test('stale pending proposals are excluded from duplicate checks', async () => {
   const group: MemoryScope = {kind: 'group', projectId: 'p', groupId: 'a'};
   const held: MemoryProposal[] = [

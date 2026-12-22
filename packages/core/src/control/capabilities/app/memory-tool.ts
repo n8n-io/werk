@@ -334,9 +334,18 @@ export async function memoryTools(
     return entries;
   };
 
-  const load = () =>
-    Promise.all(
-      scopesNow().map(async scope => ({
+  const load = async () => {
+    const group = groupNow();
+    const key = group ? memoryScopeKey(group) : '';
+    const scopes = [
+      user,
+      ...(group ? [group] : []),
+      project,
+      ...(opts.alsoRead ?? []),
+    ].filter((s, i, all) => all.findIndex(o => sameScope(o, s)) === i);
+
+    const sections = await Promise.all(
+      scopes.map(async scope => ({
         title: titleOf(scope),
         flat: scope.kind === 'group',
         entries: remember(
@@ -345,13 +354,17 @@ export async function memoryTools(
       })),
     );
 
-  const sections = await load();
+    return {key, sections};
+  };
+
+  const initial = await load();
+  const sections = initial.sections;
   /**
    * What recall picks from: kept up to date with what's saved during the session, so an entry saved in one thread can
    * come up in another already open. The context block stays as it was rendered, to keep the prompt's cache.
    */
   let pool: MemoryEntry[] | undefined = sections.flatMap(s => s.entries);
-  let poolFor = groupKey();
+  let poolFor = initial.key;
   let loadedAt = Date.now();
 
   // A write or project move invalidates the pool even between steps; otherwise refresh only at turn boundaries.
@@ -363,14 +376,32 @@ export async function memoryTools(
       (moment === 'step' || Date.now() - loadedAt < POOL_FRESH_MS)
     )
       return pool;
-    loadedAt = Date.now();
-    pool = await load()
-      .then(s => {
-        poolFor = key;
+    const loaded = await load()
+      .then(result => {
+        loadedAt = Date.now();
+        pool = result.sections.flatMap(x => x.entries);
+        poolFor = result.key;
 
-        return s.flatMap(x => x.entries);
+        return result;
       })
-      .catch(() => (poolFor === key ? pool : undefined));
+      .catch(() => {
+        if (poolFor !== key) pool = undefined;
+
+        return undefined;
+      });
+
+    // If the thread moved while the load was in flight, reload once for the current project.
+    if (loaded && loaded.key !== groupKey()) {
+      const retry = await load().catch(() => undefined);
+
+      if (retry) {
+        loadedAt = Date.now();
+        pool = retry.sections.flatMap(x => x.entries);
+        poolFor = retry.key;
+      } else {
+        pool = undefined;
+      }
+    }
 
     return pool ?? [];
   };
@@ -405,16 +436,17 @@ export async function memoryTools(
       .join('\n');
 
   let rendered = render(sections);
-  let renderedFor = groupKey();
+  let renderedFor = initial.key;
 
   // Rendered again only when the thread moved to another named project (or out of one): what it reads changed.
   const context = async () => {
-    const key = groupKey();
-
-    if (key !== renderedFor) {
-      rendered = render(await load());
-      renderedFor = key;
-      pool = undefined;
+    if (groupKey() !== renderedFor) {
+      const loaded = await load();
+      rendered = render(loaded.sections);
+      renderedFor = loaded.key;
+      pool = loaded.sections.flatMap(x => x.entries);
+      poolFor = loaded.key;
+      loadedAt = Date.now();
     }
 
     return `<memory>\n${rendered || '(empty)'}\n</memory>`;
