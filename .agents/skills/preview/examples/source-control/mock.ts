@@ -50,6 +50,7 @@ const branchLog = {
   files: [],
   commits: [],
 };
+
 const fixtures: Record<string, unknown> = {
   platform: 'darwin',
   getSettings: {theme: 'n8n'},
@@ -67,7 +68,7 @@ const fixtures: Record<string, unknown> = {
   },
 };
 
-(window as any).n8nLoop = new Proxy(
+(window as unknown as {n8nWerk: unknown}).n8nWerk = new Proxy(
   {},
   {
     get: (_, k: string) => {

@@ -853,6 +853,7 @@ export const SourceControl = memo(function SourceControl({
           status={status}
           additions={lines?.additions}
           deletions={lines?.deletions}
+          showLineCounts={showLineCounts}
           showDir={showDir}
           indented={grouped}
           seen={seen}
@@ -870,6 +871,7 @@ export const SourceControl = memo(function SourceControl({
       diffs,
       notesByPath,
       viewed,
+      showLineCounts,
       showDir,
       grouped,
       openUnstaged,
@@ -892,6 +894,7 @@ export const SourceControl = memo(function SourceControl({
           status={status}
           additions={lines?.additions}
           deletions={lines?.deletions}
+          showLineCounts={showLineCounts}
           showDir={showDir}
           indented={grouped}
           badge={partial ? 'partly' : undefined}
@@ -902,7 +905,7 @@ export const SourceControl = memo(function SourceControl({
         />
       );
     },
-    [showDir, grouped, openStaged, unstageOne, busy],
+    [showLineCounts, showDir, grouped, openStaged, unstageOne, busy],
   );
 
   const renderBranchListRow = useCallback(
@@ -921,6 +924,7 @@ export const SourceControl = memo(function SourceControl({
               status={status}
               additions={lines?.additions}
               deletions={lines?.deletions}
+              showLineCounts={showLineCounts}
               showDir={showDir}
               indented={grouped}
               onSelect={openBranch}
@@ -929,7 +933,7 @@ export const SourceControl = memo(function SourceControl({
         </WithSplitMenu>
       );
     },
-    [showDir, grouped, openBranch, canSplit],
+    [showLineCounts, showDir, grouped, openBranch, canSplit],
   );
 
   const tabs = [
@@ -1944,6 +1948,7 @@ const FileRow = memo(function FileRow({
   status,
   additions,
   deletions,
+  showLineCounts = false,
   showDir = 'below',
   indented = false,
   seen,
@@ -1961,6 +1966,7 @@ const FileRow = memo(function FileRow({
   status: FileStatus | undefined;
   additions?: number;
   deletions?: number;
+  showLineCounts?: boolean;
   showDir?: 'below' | 'none';
   indented?: boolean;
   seen?: boolean;
@@ -1975,7 +1981,6 @@ const FileRow = memo(function FileRow({
   discardDisabled?: boolean;
 }) {
   const {name, dir} = splitPath(path);
-  const {showLineCounts} = useAccessibility();
   const hasActions = Boolean(onStage || onUnstage || onDiscard);
 
   return (

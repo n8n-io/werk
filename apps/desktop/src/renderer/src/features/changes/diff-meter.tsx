@@ -99,7 +99,10 @@ export function LineStat({
 }): ReactNode {
   return (
     <span
-      className={cn('shrink-0 font-mono tabular-nums', className)}
+      className={cn(
+        'shrink-0 font-mono whitespace-nowrap tabular-nums',
+        className,
+      )}
       aria-hidden={ariaHidden}
     >
       {additions > 0 && (
@@ -141,80 +144,84 @@ export function DiffMeter({
   if (additions === 0 && deletions === 0) return null;
 
   const label = formatLineStat(additions, deletions);
-  const meter = renderMeter();
+  const counts = showCounts ? (
+    <LineStat
+      additions={additions}
+      deletions={deletions}
+      className={cn('text-[11px]', countsClassName)}
+      // The meter's own label already reads these out.
+      aria-hidden
+    />
+  ) : null;
 
-  if (!showCounts) return meter;
-
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
-      <LineStat
-        additions={additions}
-        deletions={deletions}
-        className={cn('text-[11px]', countsClassName)}
-        // The meter's own label already reads these out.
-        aria-hidden
-      />
-      {meter}
-    </span>
-  );
-
-  function renderMeter(): ReactNode {
-    if (nativeTooltip) {
-      return (
-        <span
-          className="inline-flex shrink-0 items-center py-0.5"
-          title={detail ? `${label} - ${detail}` : label}
-        >
-          <DiffBar
-            additions={additions}
-            deletions={deletions}
-            scale="magnitude"
-          />
-          <span className="sr-only">{label}</span>
-        </span>
-      );
-    }
-
+  if (nativeTooltip) {
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            onClick ? (
-              <button
-                type="button"
-                onClick={onClick}
-                className="inline-flex shrink-0 cursor-pointer items-center py-1"
-                aria-label={label}
-              />
-            ) : (
-              <span className="inline-flex shrink-0 items-center py-0.5" />
-            )
-          }
-        >
-          <DiffBar
-            additions={additions}
-            deletions={deletions}
-            scale="magnitude"
-          />
-          {!onClick && <span className="sr-only">{label}</span>}
-        </TooltipTrigger>
-        <TooltipContent
-          side={side}
-          align={align}
-          className={cn(detail && 'flex-col items-start gap-0.5 py-1.5')}
-        >
-          <LineStat
-            additions={additions}
-            deletions={deletions}
-            className="text-[11px]"
-          />
-          {detail && (
-            <span className="text-[11px] font-normal text-muted-soft">
-              {detail}
-            </span>
-          )}
-        </TooltipContent>
-      </Tooltip>
+      <span
+        className={cn(
+          'inline-flex shrink-0 items-center py-0.5',
+          showCounts && 'gap-1.5',
+        )}
+        title={detail ? `${label} - ${detail}` : label}
+      >
+        {counts}
+        <DiffBar
+          additions={additions}
+          deletions={deletions}
+          scale="magnitude"
+        />
+        <span className="sr-only">{label}</span>
+      </span>
     );
   }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          onClick ? (
+            <button
+              type="button"
+              onClick={onClick}
+              className={cn(
+                'inline-flex shrink-0 cursor-pointer items-center py-1',
+                showCounts && 'gap-1.5',
+              )}
+              aria-label={label}
+            />
+          ) : (
+            <span
+              className={cn(
+                'inline-flex shrink-0 items-center py-0.5',
+                showCounts && 'gap-1.5',
+              )}
+            />
+          )
+        }
+      >
+        {counts}
+        <DiffBar
+          additions={additions}
+          deletions={deletions}
+          scale="magnitude"
+        />
+        {!onClick && <span className="sr-only">{label}</span>}
+      </TooltipTrigger>
+      <TooltipContent
+        side={side}
+        align={align}
+        className={cn(detail && 'flex-col items-start gap-0.5 py-1.5')}
+      >
+        <LineStat
+          additions={additions}
+          deletions={deletions}
+          className="text-[11px]"
+        />
+        {detail && (
+          <span className="text-[11px] font-normal text-muted-soft">
+            {detail}
+          </span>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  );
 }

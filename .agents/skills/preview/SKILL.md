@@ -84,7 +84,7 @@ Build one preview twice from the same working tree, so no second checkout or Ele
 
 ```sh
 cd apps/desktop
-CFG=../../.n8n-loop/pages/<thread>/<name>/vite.config.mts
+CFG=../../.n8n-werk/pages/<thread>/<name>/vite.config.mts
 pnpm exec vite build --config $CFG                       # after  -> out/
 PREVIEW_OUT=out-before PREVIEW_STRIP='/features/changes/source-control.tsx:^\s*showCounts=\{showLineCounts\}\n' \
   pnpm exec vite build --config $CFG                     # before -> out-before/
@@ -94,7 +94,7 @@ PREVIEW_OUT=out-before PREVIEW_STRIP='/features/changes/source-control.tsx:^\s*s
 `PREVIEW_STRIP=<file suffix>:<regex>` deletes the matching lines from that one real source file, so design the change
 behind a small prop or flag whose call sites the regex can remove (the change's own diff is the guide). When the
 change can't be stripped that way, build "before" in a worktree of `main` instead. Then call `show_page` with
-`dir: '.n8n-loop/pages/<thread>/<name>'` (the preview folder itself, not its `out/`) and
+`dir: '.n8n-werk/pages/<thread>/<name>'` (the preview folder itself, not its `out/`) and
 `pages: [{file: 'out-before/index.html', label: 'Before', width}, {file: 'out/index.html', label: 'After', width}]`.
 
 Self-loading panels: mock the host calls the real component makes, not the component. `examples/source-control/` renders the
