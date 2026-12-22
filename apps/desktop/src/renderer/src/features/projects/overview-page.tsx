@@ -386,8 +386,8 @@ export function OverviewPage({
         </header>
 
         {hasThreads && (
-          <div className="flex items-center gap-4 border-b border-hairline-soft">
-            <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-hairline-soft">
+            <div className="flex shrink-0 items-center gap-4">
               {tabs.map(tab => {
                 const on = filter === tab.id;
 
@@ -420,8 +420,8 @@ export function OverviewPage({
 
             <span className="flex-1" />
 
-            <div className="mb-1.5 flex items-center gap-2">
-              <div className="relative w-44">
+            <div className="mb-1.5 flex flex-wrap items-center justify-end gap-2">
+              <div className="relative w-44 min-w-0">
                 <SearchIcon
                   size={12}
                   className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-soft"
