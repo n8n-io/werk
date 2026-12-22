@@ -153,7 +153,7 @@ export const ThreadListRow = memo(function ThreadListRow({
     <SidebarRow
       active={active}
       className={cn(
-        'h-[28px] in-[[data-project-group]]:h-auto in-[[data-project-group]]:min-h-[29px] in-[[data-project-group]]:py-1 has-[[data-thread-row]:focus-visible]:ring-1 has-[[data-thread-row]:focus-visible]:ring-inset has-[[data-thread-row]:focus-visible]:ring-focus-ring/50',
+        'h-[28px] has-[[data-thread-row]:focus-visible]:ring-1 has-[[data-thread-row]:focus-visible]:ring-inset has-[[data-thread-row]:focus-visible]:ring-focus-ring/50',
         dimmed &&
           !active &&
           !needsYou &&
@@ -192,10 +192,7 @@ export const ThreadListRow = memo(function ThreadListRow({
             <span className="flex w-4 shrink-0 justify-center">{icon}</span>
           )}
           <SidebarLabel
-            className={cn(
-              'text-[12.5px] in-[[data-project-group]]:line-clamp-2 in-[[data-project-group]]:leading-[17px] in-[[data-project-group]]:whitespace-normal in-[[data-project-group]]:wrap-anywhere',
-              needsYou && 'font-medium text-ink',
-            )}
+            className={cn('text-[12.5px]', needsYou && 'font-medium text-ink')}
           >
             {thread.title}
           </SidebarLabel>
