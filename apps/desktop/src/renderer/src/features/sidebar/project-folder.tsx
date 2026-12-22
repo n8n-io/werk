@@ -237,7 +237,7 @@ function ProjectFolder({
             type="button"
             onClick={details}
             title={group.name}
-            className="flex flex-1 items-center min-w-0 h-full gap-1.5 type-small font-[560] tracking-[-0.012em] text-body-strong hover:text-ink cursor-pointer"
+            className="flex flex-1 items-center min-w-0 h-full gap-1.5 type-caption font-[560] tracking-[-0.012em] text-body-strong hover:text-ink cursor-pointer"
           >
             <span className="truncate">{group.name}</span>
             {!open && visibleThreads.some(t => t.unread) && (
@@ -282,7 +282,7 @@ function ProjectFolder({
             aria-current={orchestrating ? 'page' : undefined}
             onClick={openOrchestrator}
             className={cn(
-              'flex h-[26px] cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-1 type-small font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
+              'flex h-[26px] cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-1 type-caption font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
               orchestrating
                 ? 'bg-selected text-ink'
                 : 'text-body-strong hover:bg-floor-hover hover:text-ink',
@@ -395,7 +395,7 @@ export function NewProjectRow({
               onEscape();
             }
           }}
-          className="min-w-0 flex-1 type-small font-medium text-ink outline-none"
+          className="min-w-0 flex-1 type-caption font-medium text-ink outline-none"
         />
         <SidebarAction
           type="submit"

@@ -192,7 +192,10 @@ export const ThreadListRow = memo(function ThreadListRow({
             <span className="flex w-4 shrink-0 justify-center">{icon}</span>
           )}
           <SidebarLabel
-            className={cn('text-[12.5px]', needsYou && 'font-medium text-ink')}
+            className={cn(
+              'text-[12.5px] in-[[data-project-group]]:text-[11.5px]',
+              needsYou && 'font-medium text-ink',
+            )}
           >
             {thread.title}
           </SidebarLabel>
@@ -357,7 +360,7 @@ function RenameInput({
       aria-label="Thread name"
       value={value}
       maxLength={200}
-      className="mx-1 h-[22px] min-w-0 flex-1 rounded-(--radius-xs) bg-surface px-1.5 text-[12.5px] text-ink ring-1 ring-hairline-strong outline-none"
+      className="mx-1 h-[22px] min-w-0 flex-1 rounded-(--radius-xs) bg-surface px-1.5 text-[12.5px] in-[[data-project-group]]:text-[11.5px] text-ink ring-1 ring-hairline-strong outline-none"
       onChange={e => setValue(e.target.value)}
       onFocus={e => e.target.select()}
       onBlur={() => onDone(value.trim() || null)}

@@ -355,10 +355,10 @@ export function PlaceHeader({
           // Heading its threads, the place sits back as a quiet monospace section divider so the thread titles lead.
           fold
             ? cn(
-                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink in-[[data-project-group]]:font-sans in-[[data-project-group]]:text-xs in-[[data-project-group]]:font-[450]',
+                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink in-[[data-project-group]]:font-sans in-[[data-project-group]]:text-[11px] in-[[data-project-group]]:font-[450]',
                 active ? 'text-ink' : 'text-muted-soft',
               )
-            : 'type-small text-body-strong',
+            : 'type-small text-body-strong in-[[data-project-group]]:type-caption',
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming &&
             !removing &&
@@ -390,7 +390,7 @@ export function PlaceHeader({
         {placeIcon}
         {renaming ? (
           <input
-            className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
+            className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small in-[[data-project-group]]:type-caption text-ink outline-3 outline-focus-ring outline-solid"
             aria-label="Worktree name"
             value={draft}
             // Renaming starts from an explicit action, so the field should take focus.
