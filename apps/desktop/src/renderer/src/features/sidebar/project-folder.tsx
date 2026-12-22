@@ -350,33 +350,43 @@ function ProjectFolder({
       )}
       <div hidden={!open} className="project-tree">
         {open && group.id !== 'default' && (
-          <ContextMenu>
-            <ContextMenuTrigger
-              render={
-                <button
-                  type="button"
-                  data-thread-row=""
-                  aria-current={orchestrating ? 'page' : undefined}
-                  onClick={openOrchestrator}
-                  className={cn(
-                    'mt-0.5 mb-1.5 flex h-[26px] cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-1 type-caption font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
-                    orchestrating
-                      ? 'bg-selected text-ink'
-                      : 'text-body-strong hover:bg-floor-hover hover:text-ink',
-                  )}
-                />
-              }
+          <div className="group/orch relative mt-0.5 mb-1.5 ml-[7px]">
+            <ContextMenu>
+              <ContextMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    data-thread-row=""
+                    aria-current={orchestrating ? 'page' : undefined}
+                    onClick={openOrchestrator}
+                    className={cn(
+                      'flex h-[26px] w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-7 pl-0.5 type-caption font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
+                      orchestrating
+                        ? 'bg-selected text-ink'
+                        : 'text-body-strong hover:bg-floor-hover hover:text-ink',
+                    )}
+                  />
+                }
+              >
+                <WorkflowIcon size={14} className="text-attention-ink" />
+                Orchestrator
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem onClick={() => setRestarting(true)}>
+                  <MessageSquarePlusIcon size={13} />
+                  New conversation
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+            <SidebarAction
+              title="New conversation"
+              aria-label={'New Orchestrator conversation in ' + name}
+              className="absolute top-[3px] right-1 opacity-0 group-hover/orch:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+              onClick={() => setRestarting(true)}
             >
-              <WorkflowIcon size={14} className="text-attention-ink" />
-              Orchestrator
-            </ContextMenuTrigger>
-            <ContextMenuContent>
-              <ContextMenuItem onClick={() => setRestarting(true)}>
-                <MessageSquarePlusIcon size={13} />
-                New conversation
-              </ContextMenuItem>
-            </ContextMenuContent>
-          </ContextMenu>
+              <PlusIcon size={14} />
+            </SidebarAction>
+          </div>
         )}
         {count === 0 && group.id !== 'default' && !creating && canCreate && (
           <button
