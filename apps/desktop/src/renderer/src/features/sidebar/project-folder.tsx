@@ -35,6 +35,8 @@ import {ProjectDropZone} from './project-drop-zone';
 import type {groupPlaces} from './project-places';
 import {SidebarAction} from './sidebar-parts';
 
+import './project-tree.css';
+
 export type FolderSection = {group: WorkspaceGroup} & ReturnType<
   typeof groupPlaces
 >;
@@ -240,7 +242,7 @@ function ProjectFolder({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div hidden={!open} className="ml-1.5 pb-1">
+      <div hidden={!open} className="project-tree pb-1">
         {open && group.id !== 'default' && (
           <button
             type="button"
@@ -248,7 +250,7 @@ function ProjectFolder({
             aria-current={orchestrating ? 'page' : undefined}
             onClick={openOrchestrator}
             className={cn(
-              'mt-0.5 mb-1 flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 type-small font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
+              'mt-0.5 mb-1 flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-[9px] type-small font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
               orchestrating
                 ? 'bg-selected text-ink'
                 : 'text-body-strong hover:bg-floor-hover hover:text-ink',

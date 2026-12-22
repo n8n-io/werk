@@ -24,8 +24,7 @@ const EASE =
   'duration-180 ease-(--ease-sidebar) motion-reduce:transition-none';
 
 /** Under a place's row, its threads hang on a quiet guide line, so the groups read apart without rules between them. */
-const GUIDE =
-  'ml-[15px] border-l border-hairline-soft pl-1 in-[[data-project-group]]:ml-2 in-[[data-project-group]]:pl-2.5';
+const GUIDE = 'place-threads ml-[15px] border-l border-hairline-soft pl-1';
 
 /**
  * A place and its threads, newest first, under its row. Every place starts open; folding one is remembered (see
@@ -193,7 +192,7 @@ export function PlaceGroup({
   };
 
   return (
-    <div className="mb-1.5">
+    <div data-tree-place={header ? true : undefined} className="mb-1.5">
       {header?.({
         folded,
         onToggle: () => {
