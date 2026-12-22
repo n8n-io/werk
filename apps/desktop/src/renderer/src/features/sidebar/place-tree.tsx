@@ -14,16 +14,27 @@ import {
   CloudIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  InfoIcon,
 } from 'lucide-react';
 import {type ReactNode, useContext, useState} from 'react';
 
 import {MoreIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
+import {Button} from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {
   groupWorktreesByIssue,
@@ -200,6 +211,7 @@ export function PlaceTree({
   const projectsOn = useFeatureFlag('projects');
   const issues = useContext(ProjectIssuesContext);
   const dragProject = useContext(ProjectDrag);
+  const [swapId, setSwapId] = useState<string | null>(null);
   const [linkingWorktree, setLinkingWorktree] = useState<{
     threadId: string;
     current: string | null;
@@ -490,6 +502,9 @@ export function PlaceTree({
     const branch = branchesOf(w);
     const base = w.repos[0]?.baseBranch ?? null;
     const blocked = stuck(w);
+    const reviewSwap =
+      blocked && localBranch ? () => setSwapId(w.id) : undefined;
+
     const last = Math.max(0, ...own.map(t => t.updatedAt));
     const going = shared.removing.find(r => r.worktreeId === w.id);
     /** Its git actions, in its row's actions picker. */
@@ -561,10 +576,18 @@ export function PlaceTree({
               shortName={issue?.title}
               alias={alias}
               trailing={
-                pr &&
-                !(projectsOn && merged && pr.state === 'merged') && (
-                  <PrMark pr={pr} />
-                )
+                <>
+                  {pr && !(projectsOn && merged && pr.state === 'merged') && (
+                    <PrMark pr={pr} />
+                  )}
+                  {blocked && defaultBranch && (
+                    <SwapInfo
+                      main={main}
+                      branch={defaultBranch}
+                      onReview={reviewSwap}
+                    />
+                  )}
+                </>
               }
               tooltip={[
                 `${w.name} · ${isBoardWorktree ? 'board worktree' : 'worktree'}`,
@@ -641,12 +664,7 @@ export function PlaceTree({
                   ? () => confirmAndRemove(w, branch, ws, own)
                   : undefined
               }
-              problem={
-                w.problem ??
-                (blocked
-                  ? `${defaultBranch} is checked out here, so ${main} can't use it`
-                  : null)
-              }
+              problem={w.problem}
               onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
               iconPicker={icon => (
                 <PlaceActionsPicker
@@ -658,6 +676,7 @@ export function PlaceTree({
               )}
               onNewThread={() => void host.newThread(project.id, w.id)}
               menu={worktreeMenu({
+                onSwap: reviewSwap,
                 project,
                 worktree: w,
                 projectsOn,
@@ -698,20 +717,23 @@ export function PlaceTree({
                     : undefined,
               })}
             />
-            {blocked && localBranch && (
-              <RepairCard
-                text={`${defaultBranch} is checked out in this worktree, so ${main} can't switch to it or merge into it. Swap them: ${main} takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
-                action={`Swap with ${main}`}
-                disabled={busy}
-                onRun={() =>
+            {swapId === w.id && blocked && localBranch && (
+              <SwapDialog
+                main={main}
+                branch={branch}
+                localBranch={localBranch}
+                busy={busy}
+                onClose={() => setSwapId(null)}
+                onSwap={() => {
+                  setSwapId(null);
                   void run(() => host.swapWithLocal(project.id, w.id), {
                     activity: {
                       at: w.id,
                       text: `Swapping with ${main}…`,
                       title: `Swapping branches with ${main}`,
                     },
-                  })
-                }
+                  });
+                }}
               />
             )}
           </>
@@ -1339,29 +1361,94 @@ function RemovingLine({
   );
 }
 
-/** Something to fix in a project's layout, under the place it concerns, with the one action that fixes it. */
-function RepairCard({
-  text,
-  action,
-  disabled,
-  onRun,
+function SwapInfo({
+  main,
+  branch,
+  onReview,
 }: {
-  text: string;
-  action: string;
-  disabled: boolean;
-  onRun: () => void;
-}) {
+  main: string;
+  branch: string;
+  onReview?: () => void;
+}): ReactNode {
+  const reason = `${main} can’t use ${branch} while it’s checked out here.`;
+
   return (
-    <div className="my-1 mr-1 ml-[26px] rounded-(--radius-sm) border border-hairline-soft bg-surface-card px-2 py-1.5 type-caption text-body-strong">
-      <p>{text}</p>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onRun}
-        className="mt-1.5 cursor-pointer rounded-(--radius-xs) border border-hairline-soft bg-surface px-2 py-0.5 text-ink transition-colors hover:bg-hairline-soft disabled:cursor-default disabled:opacity-50"
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            className="relative z-10 flex size-5 shrink-0 items-center justify-center rounded-full text-amber-500 in-[[data-color-mode=light]]:text-amber-700 hover:bg-hairline-soft cursor-pointer aria-disabled:cursor-help"
+            aria-label={onReview ? 'Review swap with ' + main : reason}
+            aria-disabled={!onReview}
+            onClick={onReview}
+          />
+        }
       >
-        {action}
-      </button>
-    </div>
+        <InfoIcon size={13} />
+      </TooltipTrigger>
+      <TooltipContent
+        side="right"
+        className="max-w-60 whitespace-normal wrap-anywhere"
+      >
+        <span>
+          {reason}
+          {onReview && ' Click to review the swap.'}
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function SwapDialog({
+  main,
+  branch,
+  localBranch,
+  busy,
+  onClose,
+  onSwap,
+}: {
+  main: string;
+  branch: string;
+  localBranch: string;
+  busy: boolean;
+  onClose: () => void;
+  onSwap: () => void;
+}): ReactNode {
+  return (
+    <Dialog
+      open
+      onOpenChange={open => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Swap branches with {main}?</DialogTitle>
+          <DialogDescription>
+            Each thread stays with its branch. No branches are merged or
+            deleted.
+          </DialogDescription>
+        </DialogHeader>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-md bg-floor-hover p-3 type-small text-muted-ink">
+          <dt>{main} gets</dt>
+          <dd className="font-mono type-caption wrap-anywhere text-ink">
+            {branch}
+          </dd>
+          <dt>Worktree gets</dt>
+          <dd className="font-mono type-caption wrap-anywhere text-ink">
+            {localBranch}
+          </dd>
+        </dl>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={busy} onClick={onSwap}>
+            Swap branches
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
