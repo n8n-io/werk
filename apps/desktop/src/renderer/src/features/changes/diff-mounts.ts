@@ -78,12 +78,12 @@ export interface MountEnv {
   idle(run: (timeRemaining: () => number) => void): () => void;
   later(run: () => void, ms: number): () => void;
   /**
-   * Starts watching the container `el` scrolls in: `scrolled` on every scroll, `shown` when it may have become
-   * visible again. `view` is its visible span, or null while it's hidden.
+   * Starts watching the container `el` scrolls in: `scrolled` on every scroll, `toggled` when it was hidden or shown.
+   * `view` is its visible span, or null while it's hidden.
    */
   watch(
     el: MountTarget['el'],
-    on: {scrolled(): void; shown(): void},
+    on: {scrolled(): void; toggled(): void},
   ): {view(): Span | null; stop(): void};
 }
 
@@ -171,7 +171,7 @@ export class DiffMounts {
           // Scrolling inside one tall diff changes no card, so nothing else would look again once it stops.
           this.wait(QUIET_MS);
         },
-        shown: () => this.shown(),
+        toggled: () => this.toggled(),
       });
     } else {
       const stale = slot.content !== target.content;
@@ -211,12 +211,18 @@ export class DiffMounts {
     this.watcher = null;
   }
 
-  /** The page may show again: stop waiting out the hidden time and look now. */
-  private shown() {
-    if (this.hiddenSince === null) return;
-    this.hiddenSince = null;
-    this.cancel?.();
-    this.cancel = null;
+  /**
+   * Shown again: stop waiting out the hidden time and look now. Hidden: a turn starts the hidden time, even when the
+   * queue had gone quiet.
+   */
+  private toggled() {
+    if (this.watcher?.view()) {
+      if (this.hiddenSince === null) return;
+      this.hiddenSince = null;
+      this.cancel?.();
+      this.cancel = null;
+    }
+
     this.schedule();
   }
 
@@ -364,14 +370,19 @@ export function browserMountEnv(
       const hidden = () =>
         document.visibilityState === 'hidden' || scroller.clientHeight === 0;
 
-      const onShown = () => {
-        if (!hidden()) on.shown();
+      let wasHidden = hidden();
+
+      const onToggle = () => {
+        if (hidden() === wasHidden) return;
+        wasHidden = !wasHidden;
+        on.toggled();
       };
 
-      // An inactive tab shows again by getting its size back, a background window by turning visible.
-      const resized = new ResizeObserver(onShown);
+      // An inactive tab hides by losing its size (display:none) and shows by getting it back; a window, by turning
+      // hidden or visible.
+      const resized = new ResizeObserver(onToggle);
       resized.observe(scroller);
-      document.addEventListener('visibilitychange', onShown);
+      document.addEventListener('visibilitychange', onToggle);
       target.addEventListener('scroll', on.scrolled, {passive: true});
 
       return {
@@ -384,7 +395,7 @@ export function browserMountEnv(
         },
         stop: () => {
           target.removeEventListener('scroll', on.scrolled);
-          document.removeEventListener('visibilitychange', onShown);
+          document.removeEventListener('visibilitychange', onToggle);
           resized.disconnect();
         },
       };

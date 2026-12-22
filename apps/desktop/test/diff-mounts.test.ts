@@ -20,7 +20,7 @@ function fakePage() {
   let time = 1000;
   let shown: Span | null = {top: 0, bottom: 1000};
 
-  let on = {scrolled: () => {}, shown: () => {}};
+  let on = {scrolled: () => {}, toggled: () => {}};
 
   const idles: Array<(timeRemaining: () => number) => void> = [];
   const timers: Array<{at: number; run: () => void}> = [];
@@ -71,7 +71,7 @@ function fakePage() {
     },
     hide(hidden: boolean): void {
       shown = hidden ? null : {top: 0, bottom: 1000};
-      if (!hidden) on.shown();
+      on.toggled();
     },
     /** How many timers are waiting. */
     timers(): number {
@@ -403,6 +403,24 @@ describe('DiffMounts', () => {
 
     page.settle(() => mounts.settled('close'));
     assert.deepEqual(built(mounts, ['close', 'far']), ['close']);
+  });
+
+  it('starts the hidden time when hidden after the queue went quiet', () => {
+    const page = fakePage();
+    const mounts = new DiffMounts(page.env, budget(10_000));
+    const away = card(0);
+    mounts.set('away', {...away.target(), near: true});
+    away.box.top = -3000;
+    mounts.set('away', away.target());
+    page.settle();
+    assert.equal(page.idle(), false);
+    assert.equal(page.timers(), 0);
+
+    page.hide(true);
+    page.idle();
+    page.advance(HIDDEN_DROP_MS);
+    page.idle();
+    assert.equal(mounts.isBuilt('away'), false);
   });
 
   it('does nothing while hidden, and drops editors away from the view once hidden long enough', () => {
