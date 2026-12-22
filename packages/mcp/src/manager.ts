@@ -63,10 +63,18 @@ export interface Launch {
   config: McpServerConfig;
   /** Where a stdio server runs. */
   cwd: string;
+  /** The project checkout this server belongs to, when scoped to a repository. */
+  projectId?: string;
+  worktreeId?: string;
 }
 
 export interface Connection {
   readonly server: string;
+  /** The project checkout this server belongs to, when scoped to a repository. */
+  readonly projectId?: string;
+  readonly worktreeId?: string;
+  /** The remote endpoint, when this is a URL server; used to refresh shared OAuth sign-ins. */
+  readonly url?: string;
   /** Identifies the launch, so a changed config gets a new connection. */
   readonly hash: string;
   /** Exact HTTP launch endpoint, never a display name or a stdio configuration. */
@@ -152,7 +160,12 @@ export class McpManager {
     let resolveReady!: () => void;
     const conn: Connection = {
       server,
-      ...(this.eventsEnabled && launch.config.url && {active: new Set()}),
+      ...(launch.projectId && {projectId: launch.projectId}),
+      ...(launch.worktreeId && {worktreeId: launch.worktreeId}),
+      ...(launch.config.url && {
+        url: launch.config.url,
+        ...(this.eventsEnabled && {active: new Set()}),
+      }),
       hash: launchHash,
       endpoint: launch.config.command ? undefined : launch.config.url,
       googleApproval:
@@ -208,7 +221,12 @@ export class McpManager {
                     kind: 'app',
                     proposal: {
                       domain: 'mcp',
-                      request: {type: 'mcp.signIn', name: conn.server},
+                      request: {
+                        type: 'mcp.signIn',
+                        name: conn.server,
+                        ...(conn.projectId && {projectId: conn.projectId}),
+                        ...(conn.worktreeId && {worktreeId: conn.worktreeId}),
+                      },
                     },
                   },
                 });
@@ -884,7 +902,15 @@ function mcpTool(
         return {
           decision: decideMcp(policy, readOnly, parentPolicy),
           readOnly,
-          action: {kind: 'mcp', server: conn.server, tool: info.name, input},
+          action: {
+            kind: 'mcp',
+            server: conn.server,
+            tool: info.name,
+            input,
+            ...(conn.url && signInClientFor(conn.url)
+              ? {client: signInClientFor(conn.url)}
+              : {}),
+          },
         };
       },
     },

@@ -577,6 +577,7 @@ export function threadStarterHost(
       const unmake = async () => {
         if (!made) return;
         const m = machineFor(p.projectId, place.placement);
+        await ctx.mcp?.closeWorktree?.(p.projectId, made.id);
         store.removeWorktree(p.projectId, made.id);
         await wt
           .removeWorktrees(

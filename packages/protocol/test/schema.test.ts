@@ -280,6 +280,41 @@ test("app proposals carry a domain's own request, and approvals may carry the us
   assert.equal(APP_TOOLS.mcp, 'werk_mcp');
 });
 
+test('repository MCP trust proposals carry the checkout and exact file hashes', () => {
+  const action = {
+    kind: 'app',
+    proposal: {
+      domain: 'mcp',
+      request: {
+        type: 'mcp.trust',
+        projectId: 'p1',
+        worktreeId: 'w1',
+        files: [{file: '/repo/.mcp.json', hash: 'a'.repeat(64)}],
+      },
+    },
+  };
+
+  assert.deepEqual(PendingAction.parse(action), action);
+  assert.match(
+    describeProposal(AppProposal.parse(action.proposal)),
+    /Allow MCP servers from \/repo\/\.mcp\.json/,
+  );
+
+  assert.equal(
+    PendingAction.safeParse({
+      ...action,
+      proposal: {
+        ...action.proposal,
+        request: {
+          ...action.proposal.request,
+          files: [{file: '/repo/.mcp.json', hash: 'stale'}],
+        },
+      },
+    }).success,
+    false,
+  );
+});
+
 test('settings proposals never carry an API key; clients send keys straight to the host', () => {
   const credential = {name: 'OpenAI', providerId: 'openai'};
   const proposal = {

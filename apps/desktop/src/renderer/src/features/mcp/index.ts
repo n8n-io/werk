@@ -9,3 +9,4 @@ export {serverRowActions} from './server-status';
 export {signInFileOf} from './sign-in-clients';
 export {McpIconsContext, useMcpIcons} from './use-mcp-icons';
 export {useMcpView} from './use-mcp-view';
+export {WorkspaceMcpSection} from './workspace-mcp-section';

@@ -187,6 +187,7 @@ async function forceRemoveLocalWorktreeFallback(
     ctx.terminals.closePlace({projectId, worktreeId});
   }
 
+  await ctx.mcp?.closeWorktree?.(projectId, worktreeId);
   ctx.store.removeWorktree(projectId, worktreeId);
 }
 

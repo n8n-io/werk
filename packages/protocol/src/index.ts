@@ -2,7 +2,7 @@ import {z} from 'zod';
 
 import {AppProposal} from './app.ts';
 import {MemoryProposalRef, RecalledEntry} from './long-term-memory.ts';
-import {McpUpdateCard} from './mcp.ts';
+import {McpSignInClient, McpUpdateCard} from './mcp.ts';
 import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 import {
@@ -40,6 +40,8 @@ export const PendingAction = z.discriminatedUnion('kind', [
     server: z.string(),
     tool: z.string(),
     input: z.unknown(),
+    /** Known OAuth provider identity of the live connection (never the raw URL, which may carry secrets). */
+    client: McpSignInClient.optional(),
     /** What the call would do, in one plain sentence, when one was written for the card. */
     summary: z.string().max(300).optional(),
     /** Host-verified context of a one-time reply. The actual text lives in input[textField]. */

@@ -1,5 +1,11 @@
 export {McpRegistry, type McpRegistryOptions} from './catalog.ts';
-export {globalMcpFile, loopHome, parseMcpFile} from './config.ts';
+export {
+  globalMcpFile,
+  loopHome,
+  parseMcpFile,
+  PROJECT_MCP_FILE,
+  projectMcpFiles,
+} from './config.ts';
 export {
   DocumentMcpConfig,
   type DocumentMcpConfigOptions,
@@ -32,6 +38,10 @@ export {
 export {readRunConfig} from './run-config.ts';
 export {
   type McpProject,
+  type McpServerStatus,
+  type McpTrustRequest,
+  type McpUntrustedFile,
+  type McpView,
   McpService,
   type McpServiceOptions,
 } from './service.ts';
@@ -44,3 +54,4 @@ export {
   SKILLS_EXTENSION_ID,
   supportsSkillsExtension,
 } from './skills.ts';
+export {FileTrustStore, type TrustStore} from './trust.ts';

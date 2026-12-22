@@ -40,7 +40,7 @@ function syncBotProjectSources(
   bot: Pick<StoredBot, 'id' | 'name' | 'projectId' | 'folders' | 'icon'>,
 ) {
   const project = store.project(bot.projectId);
-  if (!project) return;
+  if (!project) return false;
 
   const own = botFolder(env.dataDir, bot.id);
   mkdirSync(own, {recursive: true});
@@ -57,7 +57,7 @@ function syncBotProjectSources(
     folderSources.find(s => s.name === bot.id && s.path)?.id ??
     folderSources.find(s => s.name === bot.id)?.id;
 
-  store.updateProject(bot.projectId, {
+  return store.updateProject(bot.projectId, {
     name: bot.name,
     // The folders it works in, then its own; a folder it already had keeps its id.
     sources: placeSources(own, env.cloudOnly ? [] : bot.folders).map(s => {
@@ -138,7 +138,8 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
       };
     },
     syncPlace: (bot, previous) => {
-      syncBotProjectSources(store, env, bot);
+      const sourcesChanged = syncBotProjectSources(store, env, bot);
+      if (sourcesChanged) void ctx.mcp?.closeProject?.(bot.projectId);
 
       const thread = store.thread(bot.threadId);
       const policyChanged = Boolean(
@@ -204,6 +205,7 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
         ctx.threads.liveSession(bot.threadId)?.cancel();
 
       if (store.project(bot.projectId)) {
+        void ctx.mcp?.closeProject?.(bot.projectId);
         for (const threadId of store.deleteProject(bot.projectId))
           ctx.threads.discard(threadId);
       }

@@ -15,7 +15,7 @@ import {
   HardDriveIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import {type FormEvent, useEffect, useRef, useState} from 'react';
+import {type FormEvent, useEffect, useMemo, useRef, useState} from 'react';
 
 import {
   ChevronDownIcon,
@@ -55,6 +55,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {UnsavedChanges} from '@/components/unsaved-changes';
+import {WorkspaceMcpSection} from '@/features/mcp';
 import {useSettings} from '@/features/settings';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host, local} from '@/lib/host';
@@ -218,6 +219,17 @@ function ProjectEditor({
   const onLaptop = !!local();
   const firstFolder = drafts.find(d => d.input.kind === 'folder');
   const folderCount = drafts.filter(d => d.input.kind === 'folder').length;
+  const draftDirs = useMemo(
+    () =>
+      drafts.flatMap(d => (d.input.kind === 'folder' ? [d.input.path] : [])),
+    [drafts],
+  );
+
+  const savedDirs = (project?.sources ?? []).flatMap(s =>
+    s.kind === 'folder' ? [s.path] : [],
+  );
+
+  const dirsChanged = draftDirs.join('\0') !== savedDirs.join('\0');
   const hasKnownGit = Boolean(
     project &&
     (project.worktrees.length > 0 ||
@@ -449,6 +461,10 @@ function ProjectEditor({
               />
             </SettingsGroup>
 
+            {draftDirs.length > 0 && (
+              <WorkspaceMcpSection projectId="draft" projectDirs={draftDirs} />
+            )}
+
             {error && (
               <Alert variant="destructive">
                 <CircleAlertIcon />
@@ -651,6 +667,11 @@ function ProjectEditor({
               )}
             </SettingsCard>
           </SettingsGroup>
+
+          <WorkspaceMcpSection
+            projectId={project.id}
+            projectDirs={dirsChanged ? draftDirs : undefined}
+          />
 
           {!dirty && error && (
             <Alert variant="destructive">

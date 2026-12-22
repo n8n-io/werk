@@ -710,8 +710,14 @@ export class AppContext {
           fullAccessGate(this, threadId),
           createGithubWriteGate({
             isBot: () => Boolean(owner()),
-            isGithub: server =>
-              this.mcpService?.signInClientOf(server) === 'github',
+            isGithub: (server, client) =>
+              client === 'github' ||
+              this.mcpService?.signInClientOf(
+                server,
+                this.isCloudThread(threadId)
+                  ? null
+                  : (this.mcpProject(projectId, threadId) ?? null),
+              ) === 'github',
           }),
         ];
 
@@ -1561,7 +1567,7 @@ export class AppContext {
     );
   }
 
-  /** The project's folders, where its skills folders live; in a thread's worktree when given one. */
+  /** The project's folders, where skills and `.mcp.json` live; in a thread's worktree when given one. */
   mcpProject(projectId: string, threadId?: string): McpProject | undefined {
     const worktree = threadId
       ? this.store.worktreeOf(projectId, threadId)
@@ -1587,6 +1593,7 @@ export class AppContext {
     return (
       project && {
         id: project.id,
+        ...(worktree && {worktreeId: worktree.id}),
         dirs: sandboxMounts(project.sources, worktree)
           .map(m => m.path)
           .filter(Boolean),

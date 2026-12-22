@@ -530,6 +530,7 @@ export function worktreeService(ctx: AppContext) {
       }
     }
 
+    await ctx.mcp?.closeWorktree?.(projectId, worktreeId);
     store.removeWorktree(projectId, worktreeId);
 
     if (
