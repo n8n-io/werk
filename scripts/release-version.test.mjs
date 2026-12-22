@@ -60,26 +60,19 @@ test('local version checks require push access before listing drafts', async () 
   }
 });
 
-test('GitHub Actions tokens without .permissions are allowed, while explicit push: false is rejected', async () => {
+test('GitHub Actions jobs skip the repo.permissions.push check', async () => {
   const actionsEnv = {GITHUB_ACTIONS: 'true'};
-  const actionsApi = {
-    get: async () => ({}),
-    all: async path =>
-      path === '/tags' ? [] : [{tag_name: 'v0.1.97', draft: false}],
-  };
 
-  const state = await history(actionsApi, undefined, undefined, actionsEnv);
-  assert.equal(state.previous.tag, 'v0.1.97');
+  for (const repoResponse of [{}, {permissions: {push: false}}]) {
+    const actionsApi = {
+      get: async () => repoResponse,
+      all: async path =>
+        path === '/tags' ? [] : [{tag_name: 'v0.1.97', draft: false}],
+    };
 
-  const readOnlyApi = {
-    get: async () => ({permissions: {push: false}}),
-    all: () => assert.fail('Cannot trust a partial catalog'),
-  };
-
-  await assert.rejects(
-    history(readOnlyApi, undefined, undefined, actionsEnv),
-    /Push access/,
-  );
+    const state = await history(actionsApi, undefined, undefined, actionsEnv);
+    assert.equal(state.previous.tag, 'v0.1.97');
+  }
 });
 
 test('bootstrap uses the highest shipped stable version across the rename', async () => {

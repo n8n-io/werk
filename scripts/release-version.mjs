@@ -80,14 +80,14 @@ export async function history(
 ) {
   // The read-only planner gets a separate snapshot from the protected
   // drafts job. Local preparation and publication must see drafts directly.
-  // GitHub Actions installation tokens omit .permissions on GET /repos/{owner}/{repo}
-  // even when contents: write is granted by the job's permissions block.
+  // GitHub Actions installation tokens either omit .permissions or report
+  // permissions.push: false on GET /repos/{owner}/{repo} even when the job
+  // grants contents: write. Release workflow jobs declare contents: write
+  // explicitly (verified by scripts/release-plan.test.mjs); local callers
+  // still verify push access before trusting the draft catalog.
   if (draftTags === undefined) {
-    const repo = await api.get('');
-    const actionsToken =
-      env.GITHUB_ACTIONS === 'true' && repo.permissions === undefined;
-
-    if (!actionsToken) {
+    if (env.GITHUB_ACTIONS !== 'true') {
+      const repo = await api.get('');
       assert.equal(
         repo.permissions?.push,
         true,

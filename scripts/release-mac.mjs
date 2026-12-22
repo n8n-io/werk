@@ -1,10 +1,10 @@
 // Build, sign and verify the macOS app, then stage it and the CLI for the shared release.
 import assert from 'node:assert/strict';
-import {execFile, execFileSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {copyFileSync, existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {basename, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {parseEnv, promisify} from 'node:util';
+import {parseEnv} from 'node:util';
 
 import {verifyPackagedFeed} from './release-assets.mjs';
 import {
@@ -12,8 +12,6 @@ import {
   signedMacVersion,
 } from './release-mac-metadata.mjs';
 import {resolveVersion} from './release-version.mjs';
-
-const execFileAsync = promisify(execFile);
 
 const stage = process.env.WERK_STAGE_DIR;
 
@@ -135,52 +133,53 @@ if (posthogCliKey) {
   };
 
   const posthogHost = process.env.POSTHOG_CLI_HOST || 'https://eu.posthog.com';
-  const envWithPosthog = {...process.env, ...posthogEnv};
 
-  const runPosthog = async args => {
-    console.log(`\n$ pnpm exec posthog-cli ${args.join(' ')}`);
-    const {stdout, stderr} = await execFileAsync(
+  // Run sequentially: @posthog/cli lazily downloads and extracts its native
+  // binary into a shared .bin_real directory on first invocation, so parallel
+  // calls race on the executable and fail with EBADMACHO on macOS.
+  for (const dir of [
+    join(root, 'out', 'main'),
+    join(root, 'out', 'renderer'),
+  ]) {
+    run(
       'pnpm',
-      ['exec', 'posthog-cli', ...args],
-      {cwd: root, env: envWithPosthog},
+      [
+        'exec',
+        'posthog-cli',
+        '--host',
+        posthogHost,
+        'sourcemap',
+        'inject',
+        '-d',
+        dir,
+        '--release-name',
+        'n8n-werk',
+        '--release-version',
+        version,
+      ],
+      posthogEnv,
     );
 
-    if (stdout) process.stdout.write(stdout);
-    if (stderr) process.stderr.write(stderr);
-  };
-
-  await Promise.all(
-    [join(root, 'out', 'main'), join(root, 'out', 'renderer')].map(
-      async dir => {
-        await runPosthog([
-          '--host',
-          posthogHost,
-          'sourcemap',
-          'inject',
-          '-d',
-          dir,
-          '--release-name',
-          'n8n-werk',
-          '--release-version',
-          version,
-        ]);
-
-        await runPosthog([
-          '--host',
-          posthogHost,
-          'sourcemap',
-          'upload',
-          '-d',
-          dir,
-          '--release-name',
-          'n8n-werk',
-          '--release-version',
-          version,
-          '--delete-after',
-        ]);
-      },
-    ),
-  );
+    run(
+      'pnpm',
+      [
+        'exec',
+        'posthog-cli',
+        '--host',
+        posthogHost,
+        'sourcemap',
+        'upload',
+        '-d',
+        dir,
+        '--release-name',
+        'n8n-werk',
+        '--release-version',
+        version,
+        '--delete-after',
+      ],
+      posthogEnv,
+    );
+  }
 } else {
   console.log(
     '\nSkipping PostHog source map upload (set POSTHOG_CLI_API_KEY or POSTHOG_CLI_TOKEN to enable).',
