@@ -15,11 +15,16 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {dismissNotice} from '@/lib/notify';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 
 import {CategoryTabs} from './category-tabs';
 import {closeFeedback, type FeedbackTopic} from './feedback-store';
-import {interviewFlow, markInterviewAsked} from './interview';
+import {
+  INTERVIEW_NOTICE_ID,
+  interviewFlow,
+  markInterviewAsked,
+} from './interview';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -49,7 +54,7 @@ export function InterviewForm({
     if (!ready || submitting) return;
     setSubmitting(true);
     setError(null);
-    interviewFlow.submitting();
+    const attempt = interviewFlow.submitting();
     submissionId.current ??= crypto.randomUUID();
     let problem: string | null;
 
@@ -72,14 +77,15 @@ export function InterviewForm({
     setSubmitting(false);
 
     if (problem) {
-      interviewFlow.submitFailed();
+      attempt.failed();
       setError(problem);
 
       return;
     }
 
-    interviewFlow.completed();
+    attempt.completed();
     markInterviewAsked();
+    dismissNotice(INTERVIEW_NOTICE_ID);
     setSent(true);
   };
 
@@ -140,6 +146,7 @@ export function InterviewForm({
             autoComplete="name"
             autoFocus
             maxLength={200}
+            readOnly={submitting}
             value={name}
             onChange={e => edit(setName, e.target.value)}
           />
@@ -151,6 +158,7 @@ export function InterviewForm({
             type="email"
             autoComplete="email"
             maxLength={254}
+            readOnly={submitting}
             value={email}
             onChange={e => edit(setEmail, e.target.value)}
           />

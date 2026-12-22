@@ -11,28 +11,35 @@ type Track = <E extends InterviewEvent>(
 /** Where the form was opened from: the one-time notice, or Send feedback. */
 export type InterviewSource = 'prompt' | 'feedback';
 
+/** One pass through the form, from opening it to its end. */
+interface FormPass {
+  id: string;
+  source: InterviewSource;
+  submitting: boolean;
+  closed: boolean;
+  failed: boolean;
+}
+
 /**
  * Tracks how far someone gets in signing up for a user interview. Each pass, from the notice or the opened form to its
  * end, has a random ID of its own, so its events make a funnel without saying whose install it was.
  */
 export function createInterviewFlow(track: Track) {
   let promptId: string | null = null;
-  let form: {
-    id: string;
-    source: InterviewSource;
-    submitting: boolean;
-    closed: boolean;
-    failed: boolean;
-  } | null = null;
+  let form: FormPass | null = null;
 
-  const abandon = () => {
-    if (!form) return;
+  const abandon = (pass: FormPass) =>
     track(
       'user_interview_form_abandoned',
-      {source: form.source, submit_failed: form.failed},
-      form.id,
+      {source: pass.source, submit_failed: pass.failed},
+      pass.id,
     );
 
+  /** While a sign-up is being sent, its result decides how the pass ended. */
+  const leaveForm = () => {
+    if (!form) return;
+    if (form.submitting) form.closed = true;
+    else abandon(form);
     form = null;
   };
 
@@ -50,11 +57,8 @@ export function createInterviewFlow(track: Track) {
     },
 
     formOpened(source: InterviewSource) {
-      if (form) {
-        form.closed = false;
-
-        return;
-      }
+      if (form && !form.submitting) return;
+      leaveForm();
 
       const id =
         source === 'prompt' && promptId ? promptId : crypto.randomUUID();
@@ -64,27 +68,35 @@ export function createInterviewFlow(track: Track) {
       track('user_interview_form_opened', {source}, id);
     },
 
+    /** Returns where to report the result, so it counts for this pass even if the form was opened again meanwhile. */
     submitting() {
-      if (form) form.submitting = true;
+      const pass = form;
+      if (pass) pass.submitting = true;
+
+      return {
+        failed() {
+          if (!pass) return;
+          pass.submitting = false;
+          pass.failed = true;
+          if (pass.closed) abandon(pass);
+        },
+
+        completed() {
+          // Signing up answers a notice that's still showing.
+          promptId = null;
+          if (!pass) return;
+          track(
+            'user_interview_form_completed',
+            {source: pass.source},
+            pass.id,
+          );
+
+          if (form === pass) form = null;
+        },
+      };
     },
 
-    submitFailed() {
-      if (!form) return;
-      form.submitting = false;
-      form.failed = true;
-      if (form.closed) abandon();
-    },
-
-    completed() {
-      if (!form) return;
-      track('user_interview_form_completed', {source: form.source}, form.id);
-      form = null;
-    },
-
-    /** The form was closed or left. While a sign-up is being sent, its result decides how the pass ended. */
-    formClosed() {
-      if (form?.submitting) form.closed = true;
-      else abandon();
-    },
+    /** The form was closed or left. */
+    formClosed: leaveForm,
   };
 }

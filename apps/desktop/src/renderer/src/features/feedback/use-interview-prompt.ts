@@ -3,9 +3,13 @@ import {useEffect, useRef} from 'react';
 import {dismissNotice, showNotice} from '@/lib/notify';
 
 import {openFeedback} from './feedback-store';
-import {interviewAsked, interviewFlow, markInterviewAsked} from './interview';
+import {
+  INTERVIEW_NOTICE_ID,
+  interviewAsked,
+  interviewFlow,
+  markInterviewAsked,
+} from './interview';
 
-const NOTICE_ID = 'user-interview';
 /** Lets the app settle first, and setup show after a factory reset, which is only known a moment after loading. */
 const DELAY_MS = 3000;
 
@@ -32,7 +36,7 @@ export function useInterviewPrompt({
       markInterviewAsked();
       interviewFlow.promptShown();
       showNotice({
-        id: NOTICE_ID,
+        id: INTERVIEW_NOTICE_ID,
         sticky: true,
         tone: 'info',
         title: 'Help us improve n8n Werk',
@@ -43,14 +47,14 @@ export function useInterviewPrompt({
             primary: true,
             onClick: () => {
               openFeedback('interview', 'prompt');
-              dismissNotice(NOTICE_ID);
+              dismissNotice(INTERVIEW_NOTICE_ID);
             },
           },
           {
             label: 'No thanks',
             onClick: () => {
               interviewFlow.promptDismissed('no_thanks');
-              dismissNotice(NOTICE_ID);
+              dismissNotice(INTERVIEW_NOTICE_ID);
             },
           },
         ],

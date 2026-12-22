@@ -269,6 +269,27 @@ describe('user interview sign-ups', () => {
     assert.equal(receipt.status, 'rejected');
   });
 
+  it('sends its own token, never the feedback one', async () => {
+    const tokens: (string | null)[] = [];
+
+    const request = (async (_url: unknown, init: RequestInit) => {
+      tokens.push(new Headers(init.headers).get('x-werk-feedback-token'));
+
+      return Response.json({submissionId: SAMPLE_ID, status: 'submitted'});
+    }) as typeof fetch;
+
+    const feedbackOnly = {WERK_FEEDBACK_TOKEN: 'feedback-token'};
+    const both = {...feedbackOnly, WERK_INTERVIEW_TOKEN: 'interview-token'};
+
+    for (const env of [feedbackOnly, both])
+      await createInterviewDelivery(env, request).submit({
+        schemaVersion: 1,
+        ...details,
+      });
+
+    assert.deepEqual(tokens, [null, 'interview-token']);
+  });
+
   it('trims details and rejects an invalid email', () => {
     const parsed = InterviewRequestInput.parse({
       ...details,

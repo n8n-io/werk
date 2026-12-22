@@ -22,8 +22,8 @@ test('signing up from the notice is one funnel under one ID', () => {
   flow.promptShown();
   flow.formOpened('prompt');
   flow.promptDismissed('closed'); // The notice goes as the form opens.
-  flow.submitting();
-  flow.completed();
+  const attempt = flow.submitting();
+  attempt.completed();
   flow.formClosed();
 
   assert.deepEqual(names(), ['prompt_shown', 'form_opened', 'form_completed']);
@@ -44,8 +44,8 @@ test('No thanks counts once, apart from closing the notice', () => {
 test('leaving the form is abandoning it, and the next try has its own ID', () => {
   const {flow, events, names, ids} = setup();
   flow.formOpened('feedback');
-  flow.submitting();
-  flow.submitFailed();
+  const attempt = flow.submitting();
+  attempt.failed();
   flow.formClosed();
   flow.formClosed();
   flow.formOpened('feedback');
@@ -62,15 +62,47 @@ test('leaving the form is abandoning it, and the next try has its own ID', () =>
 test('closing while the sign-up is being sent waits for its result', () => {
   const sent = setup();
   sent.flow.formOpened('feedback');
-  sent.flow.submitting();
+  const sentAttempt = sent.flow.submitting();
   sent.flow.formClosed();
-  sent.flow.completed();
+  sentAttempt.completed();
   assert.deepEqual(sent.names(), ['form_opened', 'form_completed']);
 
   const failed = setup();
   failed.flow.formOpened('feedback');
-  failed.flow.submitting();
+  const failedAttempt = failed.flow.submitting();
   failed.flow.formClosed();
-  failed.flow.submitFailed();
+  failedAttempt.failed();
   assert.deepEqual(failed.names(), ['form_opened', 'form_abandoned']);
+});
+
+test('a result counts for the pass that sent it, not the form opened since', () => {
+  const {flow, events} = setup();
+  flow.formOpened('feedback');
+  const first = flow.submitting();
+  flow.formClosed();
+  flow.formOpened('feedback');
+  first.failed();
+  flow.submitting().completed();
+
+  const [firstId, secondId] = [events[0]?.id, events[1]?.id];
+  assert.notEqual(firstId, secondId);
+  assert.deepEqual(
+    events.map(e => [e.event, e.id]),
+    [
+      ['form_opened', firstId],
+      ['form_opened', secondId],
+      ['form_abandoned', firstId],
+      ['form_completed', secondId],
+    ],
+  );
+});
+
+test("signing up another way isn't dismissing the notice", () => {
+  const {flow, names} = setup();
+  flow.promptShown();
+  flow.formOpened('feedback');
+  flow.submitting().completed();
+  flow.promptDismissed('closed'); // The notice goes once they've signed up.
+
+  assert.deepEqual(names(), ['prompt_shown', 'form_opened', 'form_completed']);
 });

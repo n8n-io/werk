@@ -440,7 +440,10 @@ export function createFeedbackDelivery(
   });
 }
 
-/** Creates delivery for user interview sign-ups; `WERK_INTERVIEW_URL` points it at another webhook. */
+/**
+ * Creates delivery for user interview sign-ups; `WERK_INTERVIEW_URL` points it at another webhook. It has a token of its
+ * own, so a private feedback webhook's token is never sent to it.
+ */
 export function createInterviewDelivery(
   env: Record<string, string | undefined> = process.env,
   request?: typeof fetch,
@@ -448,7 +451,7 @@ export function createInterviewDelivery(
   return createN8nFeedback<InterviewEnvelope>({
     enabled: env.WERK_FEEDBACK_ENABLED !== 'false',
     url: env.WERK_INTERVIEW_URL ?? DEFAULT_INTERVIEW_URL,
-    token: env.WERK_FEEDBACK_TOKEN,
+    token: env.WERK_INTERVIEW_TOKEN,
     request,
   });
 }
