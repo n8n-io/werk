@@ -4,14 +4,38 @@
  * - a card near the view builds at once, as before;
  * - while the page is idle and not scrolling, the nearest cards below and above the view build one at a time, so
  *   scrolling reaches editors that already exist;
- * - built editors stay until their total height passes a budget, and then the ones furthest from the view go first.
+ * - built editors stay until their total height or count passes a limit, and then the ones furthest from the view go
+ *   first;
+ * - while the page is hidden nothing happens, and once it has been hidden a while the editors away from the view go.
  */
 
-/**
- * The most diff height, in px (about 19 a line), kept built at once. Every built line costs memory (about 0.1 MB of
- * renderer memory per line on PR #166), so this holds a large PR's diffs, not every file of a huge one.
- */
-export const KEEP_BUDGET_PX = 100_000;
+export interface MountLimits {
+  /**
+   * The most diff height, in px (about 19 a line), kept built at once. Every built line costs memory (about 0.1 MB
+   * of renderer memory per line on PR #166), so this holds the diffs around the view, not a whole large PR.
+   */
+  budget: number;
+  /**
+   * The most editors kept built at once, however small: each one's DOM, listeners and resize work cost something of
+   * their own, so thirty tiny files would add up where the height budget doesn't see it.
+   */
+  maxEditors: number;
+  /** How far from the view, in px, a card builds ahead; further ones build when they come near. */
+  reach: number;
+}
+
+/** Unified diffs. */
+export const UNIFIED_LIMITS: MountLimits = {
+  budget: 25_000,
+  maxEditors: 10,
+  reach: 5000,
+};
+/** Side-by-side diffs build two editors for the same height, so they keep half as much. */
+export const SPLIT_LIMITS: MountLimits = {
+  budget: 12_500,
+  maxEditors: 6,
+  reach: 5000,
+};
 /** How long scrolling must have stopped before a card builds ahead: a build mid-scroll would be the hitch itself. */
 export const QUIET_MS = 200;
 /**
@@ -19,12 +43,12 @@ export const QUIET_MS = 200;
  * animating (a spinner, a blinking avatar) caps idle periods at the frame time left, ~8 ms at 120 Hz.
  */
 export const MIN_IDLE_MS = 5;
-/** While scrolling goes on, editors over the budget wait for a pause to drop, unless the overshoot passes this. */
+/** While scrolling goes on, editors over a limit wait for a pause to drop, unless the overshoot passes this. */
 export const HARD_CAP = 1.5;
 /** How long to wait for a build to finish (its diff folded and measured) before starting the next anyway. */
 export const SETTLE_MS = 1000;
-/** How often to look again while the page is hidden. */
-const HIDDEN_RETRY_MS = 1000;
+/** How long the page stays hidden (another tab, a background window) before the editors away from the view go. */
+export const HIDDEN_DROP_MS = 45_000;
 
 export interface Span {
   top: number;
@@ -53,10 +77,13 @@ export interface MountEnv {
   /** Runs `run` when the page is next idle; returns a cancel. */
   idle(run: (timeRemaining: () => number) => void): () => void;
   later(run: () => void, ms: number): () => void;
-  /** Starts watching the container `el` scrolls in. `view` is its visible span, or null while it's hidden. */
+  /**
+   * Starts watching the container `el` scrolls in: `scrolled` on every scroll, `shown` when it may have become
+   * visible again. `view` is its visible span, or null while it's hidden.
+   */
   watch(
     el: MountTarget['el'],
-    onScroll: () => void,
+    on: {scrolled(): void; shown(): void},
   ): {view(): Span | null; stop(): void};
 }
 
@@ -98,16 +125,18 @@ export class DiffMounts {
   private readonly slots = new Map<string, Slot>();
   private readonly listeners = new Map<string, Set<() => void>>();
   private readonly env: MountEnv;
-  private readonly budget: number;
+  private readonly limits: MountLimits;
   private watcher: ReturnType<MountEnv['watch']> | null = null;
   private lastScroll = -Infinity;
   private cancel: (() => void) | null = null;
   /** The card built ahead last, until its diff settles. */
   private settling: {id: string; since: number} | null = null;
+  /** When a turn first found the page hidden; null while it shows. */
+  private hiddenSince: number | null = null;
 
-  constructor(env: MountEnv, budget = KEEP_BUDGET_PX) {
+  constructor(env: MountEnv, limits: MountLimits = UNIFIED_LIMITS) {
     this.env = env;
-    this.budget = budget;
+    this.limits = limits;
   }
 
   /** Whether the card's editor is built, for `content` when given: built for older text, it's due a rebuild. */
@@ -136,10 +165,13 @@ export class DiffMounts {
     if (!slot) {
       slot = {...target, built: false};
       this.slots.set(id, slot);
-      this.watcher ??= this.env.watch(target.el, () => {
-        this.lastScroll = this.env.now();
-        // Scrolling inside one tall diff changes no card, so nothing else would look again once it stops.
-        this.wait(QUIET_MS);
+      this.watcher ??= this.env.watch(target.el, {
+        scrolled: () => {
+          this.lastScroll = this.env.now();
+          // Scrolling inside one tall diff changes no card, so nothing else would look again once it stops.
+          this.wait(QUIET_MS);
+        },
+        shown: () => this.shown(),
       });
     } else {
       const stale = slot.content !== target.content;
@@ -179,6 +211,25 @@ export class DiffMounts {
     this.watcher = null;
   }
 
+  /** The page may show again: stop waiting out the hidden time and look now. */
+  private shown() {
+    if (this.hiddenSince === null) return;
+    this.hiddenSince = null;
+    this.cancel?.();
+    this.cancel = null;
+    this.schedule();
+  }
+
+  /** Hidden, nothing builds; once hidden long enough, every editor that isn't near the view or holding a draft goes. */
+  private whileHidden(now: number) {
+    this.hiddenSince ??= now;
+    const left = HIDDEN_DROP_MS - (now - this.hiddenSince);
+    if (left > 0) return this.wait(left);
+
+    for (const [id, slot] of this.slots)
+      if (!slot.near && !slot.pinned) this.mark(id, false);
+  }
+
   private mark(id: string, built: boolean) {
     const slot = this.slots.get(id);
     if (!slot || slot.built === built) return;
@@ -204,41 +255,60 @@ export class DiffMounts {
 
   private tick(timeRemaining: () => number) {
     if (this.slots.size === 0) return;
-    const view = this.watcher?.view();
-    if (!view) return this.wait(HIDDEN_RETRY_MS);
-
     const now = this.env.now();
-    const ranked = rankByDistance(this.slots, view);
+    const view = this.watcher?.view();
+    if (!view) return this.whileHidden(now);
+    this.hiddenSince = null;
+
+    // What's built, from the slots alone: ranking measures every card, so it waits until there's work and time.
+    const {budget, maxEditors, reach} = this.limits;
     let kept = 0;
-    for (const r of ranked) if (r.slot.built) kept += r.slot.cost;
+    let count = 0;
+    let unbuilt = false;
+
+    for (const slot of this.slots.values()) {
+      if (!slot.built) unbuilt = true;
+      else {
+        kept += slot.cost;
+        count++;
+      }
+    }
+
+    const over = kept > budget || count > maxEditors;
+    const farOver =
+      kept > budget * HARD_CAP || count > Math.floor(maxEditors * HARD_CAP);
+
+    if (!over && !unbuilt) return;
+
+    const sinceScroll = now - this.lastScroll;
+    const quiet = sinceScroll >= QUIET_MS;
+    // Over a limit, the furthest editor goes, one a turn, once scrolling pauses (sooner when far over).
+    if (!quiet && !farOver) return this.wait(QUIET_MS - sinceScroll);
+    const settle = this.settling ? SETTLE_MS - (now - this.settling.since) : 0;
+    if (!over && settle > 0) return this.wait(settle);
+    if (timeRemaining() < MIN_IDLE_MS) return this.schedule();
+
+    const ranked = rankByDistance(this.slots, view);
     const droppable = ranked.filter(
       r => r.slot.built && !r.slot.near && !r.slot.pinned,
     );
 
-    const sinceScroll = now - this.lastScroll;
-    const quiet = sinceScroll >= QUIET_MS;
-
-    // Over budget: the furthest editor goes, one a turn, once scrolling pauses (sooner when far over).
     const furthest = droppable.at(-1);
 
-    if (kept > this.budget && furthest) {
-      if (!quiet && kept <= this.budget * HARD_CAP)
-        return this.wait(QUIET_MS - sinceScroll);
+    if (over && furthest) {
       this.mark(furthest.id, false);
 
       return this.schedule();
     }
 
-    if (!ranked.some(r => !r.slot.built)) return;
     if (!quiet) return this.wait(QUIET_MS - sinceScroll);
-    if (this.settling && now - this.settling.since < SETTLE_MS)
-      return this.wait(SETTLE_MS - (now - this.settling.since));
-    if (timeRemaining() < MIN_IDLE_MS) return this.schedule();
+    if (settle > 0) return this.wait(settle);
 
     for (const next of ranked) {
+      if (next.distance > reach) return;
       if (next.slot.built) continue;
 
-      if (kept + next.slot.cost <= this.budget) {
+      if (kept + next.slot.cost <= budget && count < maxEditors) {
         this.settling = {id: next.id, since: now};
         this.mark(next.id, true);
 
@@ -252,7 +322,11 @@ export class DiffMounts {
 
       const victim = farther.at(-1);
 
-      if (victim && kept - freeable + next.slot.cost <= this.budget) {
+      if (
+        victim &&
+        kept - freeable + next.slot.cost <= budget &&
+        count - farther.length < maxEditors
+      ) {
         this.mark(victim.id, false);
 
         return this.schedule();
@@ -279,30 +353,40 @@ export function browserMountEnv(
 
       return () => clearTimeout(handle);
     },
-    watch: (el, onScroll) => {
+    watch: (el, on) => {
       const scroller = scrollParent(el as HTMLElement);
       const page =
         scroller === document.documentElement ||
         scroller === document.scrollingElement;
 
       const target: EventTarget = page ? window : scroller;
+      // Hidden: a background window, or an inactive tab with display:none.
+      const hidden = () =>
+        document.visibilityState === 'hidden' || scroller.clientHeight === 0;
 
-      target.addEventListener('scroll', onScroll, {passive: true});
+      const onShown = () => {
+        if (!hidden()) on.shown();
+      };
+
+      // An inactive tab shows again by getting its size back, a background window by turning visible.
+      const resized = new ResizeObserver(onShown);
+      resized.observe(scroller);
+      document.addEventListener('visibilitychange', onShown);
+      target.addEventListener('scroll', on.scrolled, {passive: true});
 
       return {
         view: () => {
-          // Hidden: a background window, or an inactive tab with display:none.
-          if (
-            document.visibilityState === 'hidden' ||
-            scroller.clientHeight === 0
-          )
-            return null;
+          if (hidden()) return null;
           if (page) return {top: 0, bottom: window.innerHeight};
           const box = scroller.getBoundingClientRect();
 
           return {top: box.top, bottom: box.bottom};
         },
-        stop: () => target.removeEventListener('scroll', onScroll),
+        stop: () => {
+          target.removeEventListener('scroll', on.scrolled);
+          document.removeEventListener('visibilitychange', onShown);
+          resized.disconnect();
+        },
       };
     },
   };

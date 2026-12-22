@@ -4,8 +4,10 @@ import {describe, it} from 'node:test';
 import {
   DiffMounts,
   HARD_CAP,
+  HIDDEN_DROP_MS,
   MIN_IDLE_MS,
   type MountEnv,
+  type MountLimits,
   type MountTarget,
   QUIET_MS,
   rankByDistance,
@@ -18,7 +20,7 @@ function fakePage() {
   let time = 1000;
   let shown: Span | null = {top: 0, bottom: 1000};
 
-  let onScroll = () => {};
+  let on = {scrolled: () => {}, shown: () => {}};
 
   const idles: Array<(timeRemaining: () => number) => void> = [];
   const timers: Array<{at: number; run: () => void}> = [];
@@ -36,8 +38,8 @@ function fakePage() {
 
       return () => timers.splice(timers.indexOf(timer), 1);
     },
-    watch: (_el, scrolled) => {
-      onScroll = scrolled;
+    watch: (_el, handlers) => {
+      on = handlers;
 
       return {view: () => shown, stop: () => {}};
     },
@@ -65,10 +67,15 @@ function fakePage() {
       }
     },
     scroll(): void {
-      onScroll();
+      on.scrolled();
     },
     hide(hidden: boolean): void {
       shown = hidden ? null : {top: 0, bottom: 1000};
+      if (!hidden) on.shown();
+    },
+    /** How many timers are waiting. */
+    timers(): number {
+      return timers.length;
     },
   };
 }
@@ -93,6 +100,11 @@ function card(top: number, height = 500, more: Partial<MountTarget> = {}) {
       ...more,
     }),
   };
+}
+
+/** Only a height budget: no editor cap, and building ahead reaches any distance. */
+function budget(px: number, more: Partial<MountLimits> = {}): MountLimits {
+  return {budget: px, maxEditors: Infinity, reach: Infinity, ...more};
 }
 
 function built(mounts: DiffMounts, ids: string[]): string[] {
@@ -125,7 +137,7 @@ describe('rankByDistance', () => {
 describe('DiffMounts', () => {
   it('builds a card near the view at once, and others only when the page is idle', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 10_000);
+    const mounts = new DiffMounts(page.env, budget(10_000));
     mounts.set('near', {...card(0).target(), near: true});
     mounts.set('far', card(3000).target());
 
@@ -136,7 +148,7 @@ describe('DiffMounts', () => {
 
   it('builds ahead one card at a time, nearest first, each after the last one settles', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 10_000);
+    const mounts = new DiffMounts(page.env, budget(10_000));
     const ids = ['b3', 'b1', 'a1', 'b2'];
     mounts.set('b3', card(4000).target());
     mounts.set('b1', card(1500).target());
@@ -161,7 +173,7 @@ describe('DiffMounts', () => {
 
   it('waits while the page scrolls, is hidden or is busy', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 10_000);
+    const mounts = new DiffMounts(page.env, budget(10_000));
     mounts.set('far', card(3000).target());
 
     page.scroll();
@@ -173,7 +185,6 @@ describe('DiffMounts', () => {
     page.idle();
     assert.equal(mounts.isBuilt('far'), false);
     page.hide(false);
-    page.advance(1000);
 
     page.idle(MIN_IDLE_MS - 1);
     assert.equal(mounts.isBuilt('far'), false);
@@ -184,7 +195,7 @@ describe('DiffMounts', () => {
 
   it('keeps built cards when they scroll away while under budget', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 10_000);
+    const mounts = new DiffMounts(page.env, budget(10_000));
     const a = card(0);
     mounts.set('a', {...a.target(), near: true});
     a.box.top = -8000;
@@ -196,7 +207,7 @@ describe('DiffMounts', () => {
 
   it('drops the furthest cards once over budget, never near ones or ones holding a draft', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 1500);
+    const mounts = new DiffMounts(page.env, budget(1500));
     const ids = ['draft', 'far', 'mid', 'near'];
     const draft = card(0);
     const far = card(0);
@@ -220,7 +231,7 @@ describe('DiffMounts', () => {
 
   it('drops a far card to build a nearer one ahead, but never a nearer one for a far one', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 800);
+    const mounts = new DiffMounts(page.env, budget(800));
     const ids = ['old', 'next', 'later'];
     const old = card(0);
     mounts.set('old', {...old.target(), near: true});
@@ -248,7 +259,7 @@ describe('DiffMounts', () => {
 
     // 1000 px built against 700: within HARD_CAP, so it waits for the pause.
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 700);
+    const mounts = new DiffMounts(page.env, budget(700));
     away(mounts, ['near', 'far']);
     page.scroll();
     page.idle();
@@ -259,7 +270,7 @@ describe('DiffMounts', () => {
 
     // 1500 px against 600 is past HARD_CAP: the furthest goes mid-scroll.
     const busy = fakePage();
-    const crowded = new DiffMounts(busy.env, 600);
+    const crowded = new DiffMounts(busy.env, budget(600));
     assert.ok(1500 > 600 * HARD_CAP);
     away(crowded, ['a', 'b', 'c']);
     busy.scroll();
@@ -269,7 +280,7 @@ describe('DiffMounts', () => {
 
   it('skips a diff too big to fit even after dropping farther ones, and builds the next that fits', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 1000);
+    const mounts = new DiffMounts(page.env, budget(1000));
     const ids = ['kept', 'tall', 'small'];
     const kept = card(0, 300);
     mounts.set('kept', {...kept.target(), near: true});
@@ -285,7 +296,7 @@ describe('DiffMounts', () => {
 
   it('looks again once scrolling stops, even when no card came near', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 1000);
+    const mounts = new DiffMounts(page.env, budget(1000));
     const ids = ['below', 'above'];
     const below = card(0, 600);
     mounts.set('below', {...below.target(), near: true});
@@ -310,7 +321,7 @@ describe('DiffMounts', () => {
 
   it('drops a kept editor whose text changed and rebuilds it while idle, one at a time', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 10_000);
+    const mounts = new DiffMounts(page.env, budget(10_000));
     const ids = ['a', 'b', 'shown', 'draft'];
     const a = card(0);
     const b = card(0);
@@ -354,7 +365,7 @@ describe('DiffMounts', () => {
 
   it('tells a card when it is built or dropped', () => {
     const page = fakePage();
-    const mounts = new DiffMounts(page.env, 10_000);
+    const mounts = new DiffMounts(page.env, budget(10_000));
     let calls = 0;
     const unsubscribe = mounts.subscribe('far', () => calls++);
     mounts.set('far', card(3000).target());
@@ -364,5 +375,66 @@ describe('DiffMounts', () => {
     unsubscribe();
     mounts.remove('far');
     assert.equal(mounts.isBuilt('far'), false);
+  });
+
+  it('keeps no more editors than its cap, however small, dropping the furthest first', () => {
+    const page = fakePage();
+    const mounts = new DiffMounts(page.env, budget(10_000, {maxEditors: 2}));
+    const ids = ['a', 'b', 'c'];
+    const cards = ids.map(() => card(0, 100));
+    ids.forEach((id, i) => mounts.set(id, {...cards[i]!.target(), near: true}));
+
+    cards.forEach((c, i) => (c.box.top = -2000 * (i + 1)));
+    ids.forEach((id, i) => mounts.set(id, cards[i]!.target()));
+    page.settle();
+    assert.deepEqual(built(mounts, ids), ['a', 'b']);
+
+    // At the cap, a nearer card builds ahead by dropping the furthest kept one.
+    mounts.set('next', card(1500, 100).target());
+    page.settle(() => mounts.settled('next'));
+    assert.deepEqual(built(mounts, [...ids, 'next']), ['a', 'next']);
+  });
+
+  it('builds ahead only within its reach of the view', () => {
+    const page = fakePage();
+    const mounts = new DiffMounts(page.env, budget(10_000, {reach: 2000}));
+    mounts.set('close', card(2500).target());
+    mounts.set('far', card(4000).target());
+
+    page.settle(() => mounts.settled('close'));
+    assert.deepEqual(built(mounts, ['close', 'far']), ['close']);
+  });
+
+  it('does nothing while hidden, and drops editors away from the view once hidden long enough', () => {
+    const page = fakePage();
+    const mounts = new DiffMounts(page.env, budget(10_000));
+    const ids = ['away', 'near', 'draft'];
+    const away = card(0);
+    mounts.set('away', {...away.target(), near: true});
+    away.box.top = -3000;
+    mounts.set('away', away.target());
+    mounts.set('near', {...card(0).target(), near: true});
+    mounts.set('draft', {...card(4000).target(), pinned: true});
+    page.settle();
+
+    page.hide(true);
+    mounts.set('later', card(2000).target());
+    page.idle();
+    // One timer for the hidden time, not a poll.
+    assert.equal(page.timers(), 1);
+    page.advance(HIDDEN_DROP_MS - 1);
+    assert.equal(page.idle(), false);
+    assert.deepEqual(built(mounts, ids), ids);
+
+    page.advance(1);
+    page.idle();
+    assert.deepEqual(built(mounts, ids), ['near', 'draft']);
+    assert.equal(page.idle(), false);
+    assert.equal(page.timers(), 0);
+
+    // Showing again builds ahead as before.
+    page.hide(false);
+    page.settle(() => mounts.settled('later'));
+    assert.equal(mounts.isBuilt('later'), true);
   });
 });

@@ -57,7 +57,12 @@ import {AskCard} from './ask-card';
 import {OpenablePath} from './change-card';
 import {CommitWarning} from './commit-flow';
 import {DiffLayoutToggle} from './diff-layout';
-import {browserMountEnv, DiffMounts} from './diff-mounts';
+import {
+  browserMountEnv,
+  DiffMounts,
+  SPLIT_LIMITS,
+  UNIFIED_LIMITS,
+} from './diff-mounts';
 import {DiffStat, FilePath} from './diff-stat';
 import type {Draft} from './diff-viewer';
 import type {FileChange} from './file-changes';
@@ -159,13 +164,13 @@ export function ChangesPage({
   // Switching layout rebuilds every built diff, so it starts a fresh set: only the cards near the view build at once.
   const [built, setBuilt] = useState(() => ({
     split: splitDiffs,
-    mounts: new DiffMounts(browserMountEnv(scrollParent)),
+    mounts: newMounts(splitDiffs),
   }));
 
   if (built.split !== splitDiffs) {
     setBuilt({
       split: splitDiffs,
-      mounts: new DiffMounts(browserMountEnv(scrollParent)),
+      mounts: newMounts(splitDiffs),
     });
   }
 
@@ -580,6 +585,14 @@ export function ChangesPage({
   }
 }
 
+/** The scheduler for one diff layout: side-by-side diffs keep fewer editors. */
+function newMounts(split: boolean): DiffMounts {
+  return new DiffMounts(
+    browserMountEnv(scrollParent),
+    split ? SPLIT_LIMITS : UNIFIED_LIMITS,
+  );
+}
+
 /** How far outside the scroll container a file's diff builds at once if it wasn't built ahead. */
 const MOUNT_MARGIN = '1200px 0px';
 
@@ -895,6 +908,7 @@ function FileCard({
               original={diff.original}
               modified={diff.modified}
               sideBySide={sideBySide}
+              offscreen={!near}
               initialHeight={expectedHeight}
               onHeightChange={h => {
                 setMeasuredHeight(prev => (prev === h ? prev : h));
