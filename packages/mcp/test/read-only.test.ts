@@ -53,6 +53,7 @@ test('only native non-destructive reads or exact official service operations qua
   assert.ok(!fixture(linear, 'get_anything').read);
   assert.ok(!fixture(notion, 'notion-create-pages').read);
   assert.ok(fixture(notion, 'notion-fetch').read);
+  assert.ok(fixture(linear, 'get_issue', {openWorldHint: true}).read);
   const {original, read} = fixture(linear, 'get_issue');
   assert.ok(read);
   assert.equal(read.policy.readOnly, original.policy.readOnly);

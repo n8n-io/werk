@@ -11,7 +11,13 @@ import {
   Trash2Icon,
   WorkflowIcon,
 } from 'lucide-react';
-import {type ReactNode, type RefObject, useContext, useState} from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useRef,
+  useState,
+} from 'react';
 
 import {MoreIcon} from '@/components/icons';
 import {
@@ -81,7 +87,11 @@ export function ProjectFolders({
 }): ReactNode {
   return (
     <ProjectDropZone
-      threadGroups={sections.map(s => s.group)}
+      threadGroups={sections.map(s =>
+        s.group.id === 'default'
+          ? {...s.group, name: defaultGroup.name}
+          : s.group,
+      )}
       project={project}
       onReveal={folders.reveal}
     >
@@ -142,6 +152,15 @@ function ProjectFolder({
 }): ReactNode {
   const [deleting, setDeleting] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  const skipMenuFocus = useRef(false);
+
+  const menuFinalFocus = () => {
+    if (!skipMenuFocus.current) return true;
+    skipMenuFocus.current = false;
+
+    return false;
+  };
+
   const {group, visibleWorktrees, visibleThreads} = section;
   const count = onNewThread ? visibleThreads.length : visibleWorktrees.length;
   const action = onNewThread ? 'New thread' : 'New worktree';
@@ -201,7 +220,7 @@ function ProjectFolder({
     <SidebarAction
       title={action}
       aria-label={action + ' in ' + name}
-      className="sr-only group-hover/head:not-sr-only group-has-[:focus-visible]/head:not-sr-only"
+      className="sr-only group-hover/head:not-sr-only group-has-[:focus-visible]/head:not-sr-only [@media(hover:none)]:not-sr-only"
       onClick={add}
     >
       <PlusIcon size={14} />
@@ -236,7 +255,12 @@ function ProjectFolder({
         </DropdownMenuItem>
       )}
       <DropdownMenuSeparator />
-      <DropdownMenuItem onClick={onNewProject}>
+      <DropdownMenuItem
+        onClick={() => {
+          skipMenuFocus.current = true;
+          onNewProject();
+        }}
+      >
         <FolderPlusIcon size={13} />
         New project
       </DropdownMenuItem>
@@ -314,10 +338,14 @@ function ProjectFolder({
               >
                 <MoreIcon size={14} />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">{actions}</DropdownMenuContent>
+              <DropdownMenuContent align="end" finalFocus={menuFinalFocus}>
+                {actions}
+              </DropdownMenuContent>
             </DropdownMenu>
           </ContextMenuTrigger>
-          <ContextMenuContent>{actions}</ContextMenuContent>
+          <ContextMenuContent finalFocus={menuFinalFocus}>
+            {actions}
+          </ContextMenuContent>
         </ContextMenu>
       )}
       <div hidden={!open} className="project-tree">
@@ -339,7 +367,7 @@ function ProjectFolder({
                 />
               }
             >
-              <WorkflowIcon size={14} className="text-accent-3" />
+              <WorkflowIcon size={14} className="text-attention-ink" />
               Orchestrator
             </ContextMenuTrigger>
             <ContextMenuContent>

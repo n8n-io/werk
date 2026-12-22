@@ -6,6 +6,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, type ReactNode, useContext, useMemo} from 'react';
 
+import {useFeatureFlag} from '@/features/feature-flags';
 import {groupByStatus} from '@/features/issues/group-by-status';
 import {StatusIcon} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
@@ -31,6 +32,7 @@ export function StatusGroupedTree(
   const {project, threads, activeThreadId, draftPlace} = shared;
   const issues = useContext(ProjectIssuesContext);
   const [folds, setFolded] = usePlaceFolds(project.id);
+  const projectsOn = useFeatureFlag('projects');
 
   const placementWorktrees = useMemo(
     () => shared.visibleWorktrees.filter(w => (w.placement ?? 'local') === pl),
@@ -116,7 +118,8 @@ export function StatusGroupedTree(
           <div
             key={g.key}
             className={cn(
-              i > 0 && 'mt-1 -ml-2 border-t border-hairline-soft pt-1 pl-2',
+              i > 0 && 'mt-1 border-t border-hairline-soft pt-1',
+              i > 0 && !projectsOn && '-ml-2 pl-2',
             )}
           >
             <SidebarFoldRow
@@ -190,6 +193,7 @@ export function PlainStatusGroupedList({
   onOpenThread?: () => void;
 }): ReactNode {
   const [folds, setFolded] = usePlaceFolds(project.id);
+  const projectsOn = useFeatureFlag('projects');
 
   const groups = useMemo(() => {
     return groupByStatus({
@@ -222,7 +226,8 @@ export function PlainStatusGroupedList({
           <div
             key={g.key}
             className={cn(
-              i > 0 && 'mt-1 -ml-2 border-t border-hairline-soft pt-1 pl-2',
+              i > 0 && 'mt-1 border-t border-hairline-soft pt-1',
+              i > 0 && !projectsOn && '-ml-2 pl-2',
             )}
           >
             <SidebarFoldRow

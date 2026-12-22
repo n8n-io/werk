@@ -180,7 +180,9 @@ async function git(place: ReturnType<typeof checkout>, input: Request) {
   if (
     dir !== metadata &&
     (dirname(dir) !== join(common, 'worktrees') ||
-      resolve((await read(join(dir, 'gitdir'))).trimEnd()) !== metadata)
+      (await realpath(
+        resolve(dir, (await read(join(dir, 'gitdir'))).trimEnd()),
+      )) !== metadata)
   )
     throw new Error();
   if (

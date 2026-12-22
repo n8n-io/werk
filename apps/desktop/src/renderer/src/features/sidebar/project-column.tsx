@@ -356,8 +356,10 @@ export const ProjectColumn = memo(function ProjectColumn({
 
   const newProject = () => {
     setNaming(true);
-    nameInput.current?.focus();
-    nameInput.current?.scrollIntoView({block: 'nearest'});
+    requestAnimationFrame(() => {
+      nameInput.current?.focus();
+      nameInput.current?.scrollIntoView({block: 'nearest'});
+    });
   };
 
   const reveal = useCallback(
@@ -584,6 +586,9 @@ export const ProjectColumn = memo(function ProjectColumn({
                     <SidebarAction
                       ref={addButton}
                       aria-label="New project"
+                      onMouseDown={event => {
+                        if (naming) event.preventDefault();
+                      }}
                       onClick={newProject}
                     >
                       <PlusIcon size={16} />
@@ -897,7 +902,7 @@ function PlainThreadList({
         <button
           type="button"
           onClick={() => setShowAll(v => !v)}
-          className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-body-strong"
+          className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-caption text-muted-ink hover:bg-floor-hover hover:text-body-strong"
         >
           {showAll
             ? 'Show fewer'
