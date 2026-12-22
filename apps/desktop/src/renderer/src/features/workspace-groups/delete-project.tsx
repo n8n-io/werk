@@ -94,6 +94,16 @@ export function DeleteProject({
               {impact.hasOrchestrator &&
                 ' Its Orchestrator conversation will be archived.'}
             </p>
+            {impact.memories > 0 && (
+              <p>
+                <strong>
+                  {impact.memories === 1
+                    ? '1 memory'
+                    : impact.memories + ' memories'}
+                </strong>{' '}
+                will be deleted.
+              </p>
+            )}
             <p className="text-muted-ink">
               {impact.worktrees > 0 ? 'Git branches, files' : 'Files'},
               conversation history, and source tasks will not change.

@@ -1,16 +1,20 @@
 import {
+  MAX_MEMORY_TOPIC,
   type MemoryChange,
   type MemoryEntry,
   type MemoryDetail,
   type MemoryProposal,
   type MemoryRevision,
   type MemoryScope,
+  memoryScopeKey,
+  topicName,
 } from '@n8n-werk/protocol';
 import type {SettingsUpdate} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   AppSettings,
   Project,
   ThreadSummary,
+  WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
 import {
   ArchiveIcon,
@@ -18,6 +22,7 @@ import {
   BlocksIcon,
   BrainIcon,
   CheckCircle2Icon,
+  FolderIcon,
   HistoryIcon,
   MessageSquareTextIcon,
   PinIcon,
@@ -28,6 +33,7 @@ import {
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -76,6 +82,7 @@ import {cn} from '@/lib/utils';
 
 import {
   findAll,
+  groupPlace,
   type MemoryData,
   type MemoryPlace,
   type MemoryView,
@@ -268,6 +275,75 @@ export function MemoryPage({
   );
 }
 
+/**
+ * One named project's memory, for the project's own Memory tab: what waits for the user's review, then the same
+ * list the Memory page shows for a place.
+ */
+export function ScopeMemory({
+  project,
+  group,
+  projects,
+  threads,
+}: {
+  /** The workspace the project is in. */
+  project: Project;
+  group: Pick<WorkspaceGroup, 'id' | 'name'>;
+  /** Every workspace, to name the one a thread ran in. */
+  projects: readonly Project[];
+  /** To name the thread a memory came from. */
+  threads: readonly ThreadSummary[];
+}): ReactNode {
+  const {id: groupId, name} = group;
+  const place = useMemo(
+    () => groupPlace(project, {id: groupId, name}),
+    [project, groupId, name],
+  );
+
+  // Keyed on the scope, so a workspace push (a new `project` object) doesn't fetch the entries again.
+  const {key} = place;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the key is the scope
+  const scope = useMemo(() => place.scope, [key]);
+  const stable = useMemo(() => ({...place, scope}), [place, scope]);
+  const places = useMemo(() => [stable], [stable]);
+  const [pending, setPending] = useState<MemoryProposal[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      void host
+        .memoryProposals([scope])
+        .then(
+          found =>
+            live &&
+            setPending(found.filter(p => memoryScopeKey(p.scope) === key)),
+        )
+        // The list below shows its own error when memory can't be read.
+        .catch(() => undefined);
+
+    load();
+    const off = host.onMemoryChanged(load);
+
+    return () => {
+      live = false;
+      off();
+    };
+  }, [scope, key]);
+
+  const openThread = useCallback((id: string) => void host.openThread(id), []);
+  const lookup = useThreadLookup(threads, projects, openThread);
+
+  return (
+    <ThreadsContext.Provider value={lookup}>
+      <PendingList
+        title="Needs your review"
+        pending={pending}
+        places={places}
+      />
+      <PlaceView place={stable} onOpenThread={openThread} embedded />
+    </ThreadsContext.Provider>
+  );
+}
+
 /* ------------------------------------------------------ Where it came from */
 
 interface ThreadLookup {
@@ -333,13 +409,7 @@ function SourceLine({
       {place ? (
         <>
           <span className="flex shrink-0 items-center gap-1 text-body">
-            {place.project ? (
-              <ProjectGlyph icon={place.project.icon} size={13} />
-            ) : place.scope.kind === 'system' ? (
-              <BlocksIcon size={13} />
-            ) : (
-              <UserRoundIcon size={13} />
-            )}
+            <PlaceIcon place={place} />
             {place.name}
           </span>
           {(thread || origin) && (
@@ -386,14 +456,55 @@ function SourceLine({
   );
 }
 
+/** What a kind of place says about itself: under its title, when it's empty, and as the example for a new entry. */
+const PLACE_COPY = {
+  user: {
+    description: 'What the agent remembers about you, in every workspace.',
+    empty: 'Tell the agent how you like to work, or add a memory here.',
+    example: 'For example: I prefer small commits with short messages',
+  },
+  group: {
+    description: 'What every thread in this project should know.',
+    empty: '',
+    example:
+      'For example: Approvals stay behind the review flag until the audit is done',
+  },
+  other: {
+    description: 'What the agent remembers about this workspace.',
+    empty:
+      'The agent suggests facts worth keeping as it works in this workspace.',
+    example: 'For example: Run tests with pnpm test, not npm',
+  },
+};
+
+function placeCopy(scope: MemoryScope) {
+  if (scope.kind === 'user') return PLACE_COPY.user;
+  if (scope.kind === 'group') return PLACE_COPY.group;
+
+  return PLACE_COPY.other;
+}
+
+/** A place's icon, the same in the sidebar and on every row. */
+function PlaceIcon({place}: {place: MemoryPlace}) {
+  if (place.group) return <FolderIcon size={13} />;
+  if (place.project)
+    return <ProjectGlyph icon={place.project.icon} size={13} />;
+  if (place.scope.kind === 'system') return <BlocksIcon size={13} />;
+
+  return <UserRoundIcon size={13} />;
+}
+
 /* ---------------------------------------------------------------- A place */
 
 function PlaceView({
   place,
   onOpenThread,
+  embedded = false,
 }: {
   place: MemoryPlace;
   onOpenThread: (threadId: string) => void;
+  /** Shown inside another page that already names the place: no header of its own. */
+  embedded?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [archived, setArchived] = useState(false);
@@ -444,27 +555,31 @@ function PlaceView({
   }, [entries, searching]);
 
   const isUser = place.scope.kind === 'user';
+  const group = place.group;
+  const copy = placeCopy(place.scope);
+
+  const addButton = (
+    <Button
+      size="sm"
+      onClick={() => setAdding(true)}
+      disabled={adding}
+      className="h-7 gap-1.5 px-3 text-[12px]"
+    >
+      <PlusIcon size={12} />
+      Add memory
+    </Button>
+  );
 
   return (
     <>
-      <SettingsHeader
-        title={isUser ? 'Your memory' : place.name}
-        description={
-          isUser
-            ? 'What the agent remembers about you, in every workspace.'
-            : 'What the agent remembers about this workspace.'
-        }
-      >
-        <Button
-          size="sm"
-          onClick={() => setAdding(true)}
-          disabled={adding}
-          className="h-7 gap-1.5 px-3 text-[12px]"
+      {!embedded && (
+        <SettingsHeader
+          title={isUser ? 'Your memory' : place.name}
+          description={copy.description}
         >
-          <PlusIcon size={12} />
-          Add memory
-        </Button>
-      </SettingsHeader>
+          {addButton}
+        </SettingsHeader>
+      )}
 
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
@@ -502,6 +617,7 @@ function PlaceView({
             {value: 'archived', label: 'Archived'},
           ]}
         />
+        {embedded && addButton}
       </div>
 
       <ErrorLine error={error} />
@@ -528,11 +644,15 @@ function PlaceView({
         ) : (
           <MemoryEmptyState
             icon={<BrainIcon size={20} className="mb-2.5 text-muted-soft" />}
-            title="Nothing remembered yet"
+            title={
+              group
+                ? 'This project has no memory yet'
+                : 'Nothing remembered yet'
+            }
             detail={
-              isUser
-                ? 'Tell the agent how you like to work, or add a memory here.'
-                : 'The agent suggests facts worth keeping as it works in this workspace.'
+              group
+                ? `Decisions, constraints and learnings that every thread in ${group.name} should know.`
+                : copy.empty
             }
             action={
               adding
@@ -575,14 +695,25 @@ const isThread = (source: string) => threadIdOf(source) !== undefined;
 
 function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
   const [text, setText] = useState('');
+  const [topic, setTopic] = useState('');
   const {busy, error, run} = useAction();
+  // A named project's memory is read by topic, so the topic is asked for there; elsewhere tidying files entries.
+  const asksTopic = scope.kind === 'group';
 
   const add = async () => {
+    if (!text.trim()) return;
+    // Free text becomes the stored shape ("Git workflow" → "git-workflow"); "general" when left empty.
+    const filed = asksTopic ? topicName(topic) : undefined;
+
     const ok = await run(
       () =>
         host.memoryApply(scope, {
           kind: 'add',
-          fields: {text: text.trim(), confidence: 'observed'},
+          fields: {
+            text: text.trim(),
+            confidence: 'observed',
+            ...(filed && {topic: filed}),
+          },
         }),
       'Memory added',
     );
@@ -607,14 +738,24 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
             if (e.key === 'Escape') onDone();
             if (isShortcut('submit-field', e)) void add();
           }}
-          placeholder={
-            scope.kind === 'user'
-              ? 'For example: I prefer small commits with short messages'
-              : 'For example: Run tests with pnpm test, not npm'
-          }
+          placeholder={placeCopy(scope).example}
           rows={2}
           maxLength={500}
         />
+        {asksTopic && (
+          <Input
+            value={topic}
+            onChange={e => setTopic(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Escape') onDone();
+            }}
+            placeholder="Topic, e.g. decisions, constraints, architecture, learnings, direction"
+            aria-label="Topic"
+            maxLength={MAX_MEMORY_TOPIC}
+            className="h-8 text-[12.5px]"
+            spellCheck={false}
+          />
+        )}
         <div className="flex items-center gap-2">
           <span className="flex-1 type-caption text-muted-ink">
             One fact, in a sentence. Never paste keys or passwords.
@@ -757,8 +898,12 @@ function EntryRow({
 }) {
   const lookup = useContext(ThreadsContext);
   // Your own memories came from a thread in some project: name that project, not "You".
+  // A named project's entries all belong to that project, whichever thread they came from.
   const threadId = threadIdOf(entry.source);
-  const project = (threadId && lookup?.projectOf(threadId)) || place.project;
+  const project = place.group
+    ? undefined
+    : (threadId && lookup?.projectOf(threadId)) || place.project;
+
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(entry.text);
   const [history, setHistory] = useState<MemoryRevision[] | null>(null);
@@ -821,11 +966,7 @@ function EntryRow({
                 </>
               ) : (
                 <>
-                  {place.scope.kind === 'system' ? (
-                    <BlocksIcon size={13} />
-                  ) : (
-                    <UserRoundIcon size={13} />
-                  )}
+                  <PlaceIcon place={place} />
                   <span className="truncate">{place.name}</span>
                 </>
               )}
@@ -1110,20 +1251,29 @@ function PendingView({
           detail="New suggestions show up here as the agent works."
         />
       ) : (
-        <PendingList data={data} />
+        <PendingList pending={data.pending} places={data.places} />
       )}
     </>
   );
 }
 
 /** The suggestions themselves: each to keep, reword or dismiss, or all accepted at once. */
-function PendingList({data}: {data: MemoryData}) {
+function PendingList({
+  pending,
+  places,
+  title = 'Suggestions',
+}: {
+  pending: readonly MemoryProposal[];
+  /** To name the memory each suggestion goes into. */
+  places: readonly MemoryPlace[];
+  title?: string;
+}) {
   const {busy, error, run} = useAction();
   // The entries that changes and removals are about, to show what they replace.
   const [targets, setTargets] = useState<Map<string, string>>(new Map());
 
   useEffect(() => {
-    const scopes = data.pending
+    const scopes = pending
       .filter(p => p.change.kind !== 'add')
       .map(p => p.scope);
 
@@ -1136,37 +1286,35 @@ function PendingList({data}: {data: MemoryData}) {
     return () => {
       live = false;
     };
-  }, [data.pending]);
+  }, [pending]);
 
-  const {visible, pager} = usePage(data.pending, INBOX_PAGE_SIZE);
+  const {visible, pager} = usePage(pending, INBOX_PAGE_SIZE);
 
-  const placeOf = (scope: MemoryScope) =>
-    data.places.find(
-      p =>
-        p.scope.kind === scope.kind &&
-        JSON.stringify(p.scope) === JSON.stringify(scope),
-    );
+  const placeOf = (scope: MemoryScope) => {
+    const key = memoryScopeKey(scope);
 
-  if (data.pending.length === 0) return null;
+    return places.find(p => p.key === key);
+  };
+
+  if (pending.length === 0) return null;
 
   return (
     <SettingsGroup>
       <SettingsGroupHead>
         <SettingsGroupTitle>
-          Suggestions <SettingsCount>{data.pending.length}</SettingsCount>
+          {title} <SettingsCount>{pending.length}</SettingsCount>
         </SettingsGroupTitle>
         <span className="flex-1" />
         <ErrorLine error={error} />
-        {data.pending.length > 1 && (
+        {pending.length > 1 && (
           <Button
             size="sm"
             variant="outline"
             disabled={busy}
             onClick={() =>
               void run(
-                () =>
-                  Promise.all(data.pending.map(p => host.memoryApprove(p.id))),
-                `Accepted ${data.pending.length} suggestions`,
+                () => Promise.all(pending.map(p => host.memoryApprove(p.id))),
+                `Accepted ${pending.length} suggestions`,
               )
             }
           >

@@ -42,6 +42,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
+import {ScopeMemory} from '@/features/memory';
 import {requestNewWorktree} from '@/features/sidebar/new-worktree-request';
 import {
   groupPlaces,
@@ -274,6 +275,8 @@ function Details({
   );
 
   const git = plain === false;
+  // "No project" has no memory of its own, and a workspace with memory off keeps none.
+  const hasMemory = group.id !== 'default' && !project.memoryOff;
 
   async function startWork(task: LinearIssue | TodoItem) {
     const direct = await read();
@@ -423,6 +426,7 @@ function Details({
                 'Tasks',
                 ...(git ? ['Worktrees'] : []),
                 'Threads',
+                ...(hasMemory ? ['Memory'] : []),
                 'Resources',
               ].map(tab => (
                 <TabsTrigger value={tab} key={tab}>
@@ -459,6 +463,16 @@ function Details({
             <TabsContent value="Threads">
               <ThreadRows threads={threads} />
             </TabsContent>
+            {hasMemory && (
+              <TabsContent value="Memory" className="flex flex-col gap-4">
+                <ScopeMemory
+                  project={project}
+                  group={group}
+                  projects={workspace.projects}
+                  threads={workspace.threads}
+                />
+              </TabsContent>
+            )}
             <TabsContent value="Resources" className="space-y-3">
               <label htmlFor="group-notes">Project notes</label>
               <Textarea
