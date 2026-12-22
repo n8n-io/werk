@@ -662,7 +662,8 @@ const notionReads = new Set([
 
 function readable(conn: Connection, info: McpToolInfo): boolean {
   const hints = info.annotations;
-  if (hints) return hints.readOnlyHint === true && !hints.destructiveHint;
+  if (hints?.destructiveHint) return false;
+  if (hints?.readOnlyHint !== undefined) return hints.readOnlyHint === true;
 
   // Only these native operations on the official transports may omit the hint.
   return (
