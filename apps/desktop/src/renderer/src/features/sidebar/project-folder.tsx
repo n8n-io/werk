@@ -1,6 +1,7 @@
 import type {Project, WorkspaceGroup} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronDownIcon,
+  CornerDownLeftIcon,
   FolderPlusIcon,
   GitBranchPlusIcon,
   InfoIcon,
@@ -8,7 +9,7 @@ import {
   Trash2Icon,
   WorkflowIcon,
 } from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {type ReactNode, type RefObject, useState} from 'react';
 
 import {MoreIcon} from '@/components/icons';
 import {
@@ -19,7 +20,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {DeleteProject} from '@/features/workspace-groups/delete-project';
-import {openGroupPage, selectGroup} from '@/features/workspace-groups/state';
+import {
+  defaultGroup,
+  openGroupPage,
+  selectGroup,
+} from '@/features/workspace-groups/state';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
@@ -38,6 +43,7 @@ export interface FolderState {
   folds: ReadonlySet<string>;
   setFolded: (key: string, folded: boolean) => void;
   reveal: (id: string) => void;
+  newProject: () => void;
 }
 
 export function ProjectFolders({
@@ -80,6 +86,7 @@ export function ProjectFolders({
             orchestrating={orchestratorGroupId === id}
             onOpenThread={onOpenThread}
             open={open}
+            onNewProject={folders.newProject}
             onToggle={() => folders.setFolded(key, open)}
             onReveal={() => folders.reveal(id)}
             onNewThread={onNewThread}
@@ -90,19 +97,12 @@ export function ProjectFolders({
           </ProjectFolder>
         );
       })}
-      <button
-        type="button"
-        onClick={() => openGroupPage(project.id, true)}
-        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 type-small text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
-      >
-        <PlusIcon size={14} />
-        New project
-      </button>
     </ProjectDropZone>
   );
 }
 
 function ProjectFolder({
+  onNewProject,
   onNewThread,
   project,
   section,
@@ -118,6 +118,7 @@ function ProjectFolder({
   project: Project;
   onNewThread?: (group: WorkspaceGroup) => void;
   section: FolderSection;
+  onNewProject: () => void;
   orchestrating: boolean;
   onOpenThread?: () => void;
   open: boolean;
@@ -226,7 +227,7 @@ function ProjectFolder({
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => openGroupPage(project.id, true)}>
+            <DropdownMenuItem onClick={onNewProject}>
               <FolderPlusIcon size={13} />
               New project
             </DropdownMenuItem>
@@ -284,5 +285,99 @@ function ProjectFolder({
         />
       )}
     </section>
+  );
+}
+
+export function NewProjectRow({
+  project,
+  inputRef,
+  onClose,
+  onEscape,
+}: {
+  project: Project;
+  inputRef: RefObject<HTMLInputElement | null>;
+  onClose: () => void;
+  onEscape: () => void;
+}): ReactNode {
+  const [value, setValue] = useState('');
+  const [saving, setSaving] = useState(false);
+  const name = value.trim();
+  const duplicate = [defaultGroup, ...(project.groups ?? [])].some(
+    g => g.name.toLowerCase() === name.toLowerCase(),
+  );
+
+  async function create() {
+    if (!name || duplicate || saving) return;
+    setSaving(true);
+    const id = crypto.randomUUID();
+
+    try {
+      await host.saveWorkspaceGroup(
+        project.id,
+        {...defaultGroup, id, name},
+        'create',
+      );
+
+      onClose();
+      requestAnimationFrame(() =>
+        document
+          .querySelector('[data-project-group="' + id + '"]')
+          ?.scrollIntoView({block: 'nearest'}),
+      );
+    } catch (err) {
+      setSaving(false);
+      showNotice({tone: 'error', title: ipcErrorMessage(err)});
+    }
+  }
+
+  return (
+    <form
+      className="py-1"
+      onSubmit={event => {
+        event.preventDefault();
+        void create();
+      }}
+    >
+      <div className="flex min-h-[30px] items-center gap-2 rounded-(--radius-sm) border border-hairline-strong bg-surface pr-1 pl-2 text-muted-ink focus-within:border-primary/65">
+        <FolderPlusIcon size={14} className="shrink-0" />
+        <input
+          autoFocus
+          ref={inputRef}
+          aria-label="Project name"
+          placeholder="Project name"
+          maxLength={200}
+          aria-invalid={duplicate}
+          disabled={saving}
+          value={value}
+          onChange={e => setValue(e.target.value)}
+          onBlur={() => {
+            if (!name) onClose();
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+              event.stopPropagation();
+              event.preventDefault();
+              onClose();
+              onEscape();
+            }
+          }}
+          className="min-w-0 flex-1 type-small font-medium text-ink outline-none"
+        />
+        <SidebarAction
+          type="submit"
+          aria-label="Create project"
+          title="Create project (Enter)"
+          disabled={saving || !name || duplicate}
+          className="size-5 bg-floor-hover"
+        >
+          <CornerDownLeftIcon size={13} />
+        </SidebarAction>
+      </div>
+      {duplicate && (
+        <p role="alert" className="mt-1 type-caption text-attention-ink">
+          This project name is already in use.
+        </p>
+      )}
+    </form>
   );
 }

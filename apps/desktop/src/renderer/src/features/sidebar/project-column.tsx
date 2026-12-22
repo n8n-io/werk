@@ -13,6 +13,7 @@ import {
   FolderGit2Icon,
   GitBranchPlusIcon,
   LayoutGridIcon,
+  PlusIcon,
   Rows3Icon,
   SearchIcon,
   XIcon,
@@ -87,7 +88,11 @@ import {
 } from './new-worktree-request';
 import {usePlaceFolds} from './place-folds';
 import {worktreeFinished} from './place-format';
-import {ProjectFolders, type FolderSection} from './project-folder';
+import {
+  NewProjectRow,
+  ProjectFolders,
+  type FolderSection,
+} from './project-folder';
 import {
   cloudFallbackThreads,
   groupPlaces,
@@ -345,6 +350,16 @@ export const ProjectColumn = memo(function ProjectColumn({
   const {threads, signature, group, sections} = places;
   const own = useMemo(() => [...threads].sort(byRecent), [threads]);
   const [folds, setFolded] = usePlaceFolds(project.id);
+  const [naming, setNaming] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+
+  const newProject = () => {
+    setNaming(true);
+    nameInput.current?.focus();
+    nameInput.current?.scrollIntoView({block: 'nearest'});
+  };
+
   const reveal = useCallback(
     (id: string) => setFolded('group:' + id, false),
     [setFolded],
@@ -562,6 +577,22 @@ export const ProjectColumn = memo(function ProjectColumn({
         }
         actions={
           <>
+            {projectsOn && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <SidebarAction
+                      ref={addButton}
+                      aria-label="New project"
+                      onClick={newProject}
+                    >
+                      <PlusIcon size={16} />
+                    </SidebarAction>
+                  }
+                />
+                <TooltipContent side="bottom">New project</TooltipContent>
+              </Tooltip>
+            )}
             <NewThreadAction active={drafting} onClick={newThread} />
             <ProjectMenu
               project={project}
@@ -661,6 +692,14 @@ export const ProjectColumn = memo(function ProjectColumn({
         )}
       </div>
       <SidebarScroll className="pt-1">
+        {projectsOn && naming && (
+          <NewProjectRow
+            project={project}
+            inputRef={nameInput}
+            onClose={() => setNaming(false)}
+            onEscape={() => addButton.current?.focus()}
+          />
+        )}
         {showToolbar && !projectsOn && (
           <div className="flex h-7 items-center justify-between pr-1">
             {showMachineSwitch ? (
@@ -741,7 +780,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             {...places}
             project={project}
             workspace={workspace}
-            folders={{folds, setFolded, reveal}}
+            folders={{folds, setFolded, reveal, newProject}}
             home={local}
             onOpenThread={onOpenThread}
             onOpenConflicts={onOpenConflicts}
@@ -754,7 +793,7 @@ export const ProjectColumn = memo(function ProjectColumn({
               <ProjectFolders
                 project={project}
                 sections={sections}
-                folders={{folds, setFolded, reveal}}
+                folders={{folds, setFolded, reveal, newProject}}
                 orchestratorGroupId={activeThread?.orchestratorGroupId}
                 onOpenThread={onOpenThread}
                 onNewThread={startThread}
