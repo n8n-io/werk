@@ -118,6 +118,7 @@ test('Loop follows device changes, then keeps an explicit preference across wind
     increaseContrast: true,
     screenReader: true,
     announceProgress: true,
+    showLineCounts: false,
   });
 
   motion.matches = false;
@@ -240,6 +241,25 @@ test('Increase contrast style stays after user theme styles in document head', a
     styles.map(s => s.id),
     ['user-theme', 'accessibility-contrast'],
   );
+});
+
+test('showLineCounts persists and syncs across windows via storage events', () => {
+  const key = 'rokura:accessibility';
+  setAccessibility({showLineCounts: true});
+  assert.equal(JSON.parse(values.get(key) ?? '{}').showLineCounts, true);
+
+  let notified = 0;
+  const unsubscribe = subscribeAccessibility(() => {
+    notified++;
+  });
+
+  values.set(key, JSON.stringify({showLineCounts: false}));
+  view.dispatchEvent(Object.assign(new Event('storage'), {key}));
+  assert.equal(notified, 1);
+
+  setAccessibility({reduceMotion: false});
+  assert.equal(JSON.parse(values.get(key) ?? '{}').showLineCounts, false);
+  unsubscribe();
 });
 
 test('Preferences still work when the browser blocks storage', t => {
