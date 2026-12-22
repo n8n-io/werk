@@ -355,7 +355,7 @@ export function PlaceHeader({
           // Heading its threads, the place sits back as a quiet monospace section divider so the thread titles lead.
           fold
             ? cn(
-                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink in-[[data-project-group]]:font-sans in-[[data-project-group]]:text-[11px] in-[[data-project-group]]:font-[450]',
+                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink in-[[data-project-group]]:type-caption in-[[data-project-group]]:font-[450]',
                 active ? 'text-ink' : 'text-muted-soft',
               )
             : 'type-small text-body-strong in-[[data-project-group]]:type-caption',
