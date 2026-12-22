@@ -19,7 +19,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useLayoutEffect, useMemo, useRef, useState} from 'react';
 
 import {Page, PageHeader, PageTitle, PageDescription} from '@/components/page';
 import {Button} from '@/components/ui/button';
@@ -83,13 +83,7 @@ export function GroupPage(props: Props): React.ReactNode {
 
   return (
     <Details
-      key={JSON.stringify([
-        props.project.id,
-        group.id,
-        homePlacement(props.workspace),
-        isPlainProject(null, props.project),
-        props.project.sources,
-      ])}
+      key={JSON.stringify([props.project.id, group.id])}
       {...props}
       group={group}
     />
@@ -115,14 +109,27 @@ function useProjectMode(
 ) {
   const candidate = isPlainProject(null, project);
   const home = homePlacement(workspace);
-  const [plain, setPlain] = useState<boolean | null>(null);
+  const sources = JSON.stringify(project.sources);
+
+  // A new checkout needs a fresh answer, even when switching back to one
+  // we saw before. Keep the rest of the page (including drafts) mounted.
+  const checkout = useMemo(
+    () => ({candidate, home, sources}),
+    [candidate, home, sources],
+  );
+
+  const [result, setResult] = useState<{
+    checkout: typeof checkout;
+    plain: boolean | null;
+  }>();
+
   const latest = useRef({seq: 0});
   const read = useCallback(async () => {
-    if (!candidate) return false;
+    if (!checkout.candidate) return false;
     const seq = ++latest.current.seq;
 
     const status = await host
-      .getWorktreeStatus(project.id, home)
+      .getWorktreeStatus(project.id, checkout.home)
       .catch(error => {
         if (seq === latest.current.seq) failed(error);
 
@@ -131,17 +138,17 @@ function useProjectMode(
 
     if (seq !== latest.current.seq) return null;
     const direct = status ? !status.git : null;
-    setPlain(direct);
+    setResult({checkout, plain: direct});
 
     return direct;
-  }, [candidate, home, project.id]);
+  }, [checkout, project.id]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!candidate) return;
     const requests = latest.current;
 
     const refresh = () => {
-      setPlain(prev => (prev === true ? null : prev));
+      setResult(prev => (prev?.plain ? undefined : prev));
       void read();
     };
 
@@ -153,6 +160,8 @@ function useProjectMode(
       window.removeEventListener('focus', refresh);
     };
   }, [candidate, read, signature]);
+
+  const plain = result?.checkout === checkout ? result.plain : null;
 
   return {plain: candidate ? plain : false, read};
 }
