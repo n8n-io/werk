@@ -381,7 +381,7 @@ function ProjectFolder({
             <SidebarAction
               title="New conversation"
               aria-label={'New Orchestrator conversation in ' + name}
-              className="absolute top-[3px] right-1 opacity-0 group-hover/orch:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+              className="absolute top-px right-1 opacity-0 group-hover/orch:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
               onClick={() => setRestarting(true)}
             >
               <PlusIcon size={14} />
