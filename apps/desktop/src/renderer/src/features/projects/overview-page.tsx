@@ -12,11 +12,13 @@ import {
   SettingsIcon,
   XIcon,
 } from 'lucide-react';
-import {useMemo, useState} from 'react';
+import {useMemo, useRef, useState} from 'react';
 
 import {PlusIcon, TrashIcon} from '@/components/icons';
+import {Pager} from '@/components/pager';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {usePage} from '@/components/use-page';
 import {PixelDither} from '@/features/home/home';
 import {ProjectGlyph} from '@/features/projects/project-icon';
 import {isPlainProject} from '@/features/sidebar/project-places';
@@ -36,6 +38,8 @@ import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
 type Filter = 'active' | 'archived' | 'all';
+
+const THREADS_PAGE_SIZE = 25;
 
 type ThreadState =
   | 'waiting'
@@ -258,6 +262,7 @@ export function OverviewPage({
 }) {
   const [filter, setFilter] = useState<Filter>('active');
   const [query, setQuery] = useState('');
+  const topRef = useRef<HTMLDivElement>(null);
 
   const localStatus = cachedWorktreeStatus(project.id, 'local');
   const plain = isPlainProject(localStatus, project);
@@ -304,16 +309,36 @@ export function OverviewPage({
     {id: 'all', label: 'All', count: counts.all},
   ];
 
+  const {visible, pager, reset} = usePage(sorted, THREADS_PAGE_SIZE);
+
+  const selectFilter = (next: Filter) => {
+    setFilter(next);
+    reset();
+  };
+
+  const updateQuery = (next: string) => {
+    setQuery(next);
+    reset();
+  };
+
+  const handlePage: typeof pager.onPage = next => {
+    pager.onPage(next);
+    topRef.current?.scrollIntoView({block: 'start'});
+  };
+
   const activeShown = useMemo(
-    () => sorted.filter(t => !t.archivedAt),
-    [sorted],
+    () => visible.filter(t => !t.archivedAt),
+    [visible],
   );
 
   const prs = useThreadPrs(activeShown);
   const hasThreads = all.length > 0;
 
   return (
-    <div className="relative isolate flex min-h-full w-full flex-col">
+    <div
+      ref={topRef}
+      className="relative isolate flex min-h-full w-full flex-col"
+    >
       <PixelDither />
       <div className="mx-auto flex min-h-full w-full max-w-[800px] flex-1 flex-col px-6 pt-8 pb-10">
         <header
@@ -370,7 +395,7 @@ export function OverviewPage({
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setFilter(tab.id)}
+                    onClick={() => selectFilter(tab.id)}
                     className={cn(
                       'relative inline-flex cursor-pointer items-center gap-1.5 pb-2.5 type-caption font-medium transition-colors duration-(--duration-fast)',
                       on ? 'text-ink' : 'text-muted-ink hover:text-ink',
@@ -395,29 +420,32 @@ export function OverviewPage({
 
             <span className="flex-1" />
 
-            <div className="relative mb-1.5 w-44">
-              <SearchIcon
-                size={12}
-                className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-soft"
-              />
-              <input
-                value={query}
-                onChange={e => setQuery(e.target.value)}
-                placeholder="Filter…"
-                aria-label="Filter threads"
-                spellCheck={false}
-                className="h-6.5 w-full rounded-(--radius-sm) border border-transparent bg-transparent pr-6 pl-6.5 type-caption text-ink outline-none placeholder:text-muted-soft hover:bg-floor-hover/60 focus:border-hairline focus:bg-floor-hover"
-              />
-              {query && (
-                <button
-                  type="button"
-                  aria-label="Clear filter"
-                  onClick={() => setQuery('')}
-                  className="absolute top-1/2 right-1.5 flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:text-ink"
-                >
-                  <XIcon size={11} />
-                </button>
-              )}
+            <div className="mb-1.5 flex items-center gap-2">
+              <div className="relative w-44">
+                <SearchIcon
+                  size={12}
+                  className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-soft"
+                />
+                <input
+                  value={query}
+                  onChange={e => updateQuery(e.target.value)}
+                  placeholder="Filter…"
+                  aria-label="Filter threads"
+                  spellCheck={false}
+                  className="h-6.5 w-full rounded-(--radius-sm) border border-transparent bg-transparent pr-6 pl-6.5 type-caption text-ink outline-none placeholder:text-muted-soft hover:bg-floor-hover/60 focus:border-hairline focus:bg-floor-hover"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="Clear filter"
+                    onClick={() => updateQuery('')}
+                    className="absolute top-1/2 right-1.5 flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:text-ink"
+                  >
+                    <XIcon size={11} />
+                  </button>
+                )}
+              </div>
+              <Pager {...pager} />
             </div>
           </div>
         )}
@@ -448,18 +476,25 @@ export function OverviewPage({
             </div>
           </div>
         ) : sorted.length > 0 ? (
-          <ul className="-mx-2.5 mt-2 flex flex-1 flex-col gap-px">
-            {sorted.map(t => (
-              <ThreadListRow
-                key={t.id}
-                thread={t}
-                pr={t.worktreeId ? prs[t.worktreeId] : null}
-                project={project}
-                localBranch={localBranch}
-                cloudBranch={cloudBranch}
-              />
-            ))}
-          </ul>
+          <>
+            <ul className="-mx-2.5 mt-2 flex flex-col gap-px">
+              {visible.map(t => (
+                <ThreadListRow
+                  key={t.id}
+                  thread={t}
+                  pr={t.worktreeId ? prs[t.worktreeId] : null}
+                  project={project}
+                  localBranch={localBranch}
+                  cloudBranch={cloudBranch}
+                />
+              ))}
+            </ul>
+            {pager.count > 1 && (
+              <div className="mt-4 border-t border-hairline-soft pt-3">
+                <Pager {...pager} onPage={handlePage} />
+              </div>
+            )}
+          </>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
             <div className="flex max-w-[340px] flex-col items-center gap-3">
@@ -486,7 +521,7 @@ export function OverviewPage({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => setQuery('')}
+                    onClick={() => updateQuery('')}
                   >
                     Clear search
                   </Button>
@@ -508,7 +543,7 @@ export function OverviewPage({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => setFilter('all')}
+                      onClick={() => selectFilter('all')}
                     >
                       Show all threads
                     </Button>
