@@ -169,8 +169,49 @@ const lastViews = (): Record<string, string | null> => kept(VIEWS_KEY);
 /** The place each project was last in, so going back to a project lands in its checkout as it was left. */
 const lastPlaces = (): Record<string, Place> => kept(PROJECT_PLACES_KEY);
 
+/** Project chat has no checkout. Preserve the last place as a fallback if the chat is removed. */
+const orchestratorKey = (projectId: string) => 'lastOrchestrator.' + projectId;
+
+export function rememberOrchestrator(
+  projectId: string,
+  threadId: string | undefined,
+): void {
+  const key = orchestratorKey(projectId);
+  if (viewState.get(key) !== threadId) viewState.set(key, threadId);
+}
+
+async function findThread(
+  threads: readonly ThreadSummary[],
+  projectId: string,
+  last: string,
+): Promise<ThreadSummary | undefined> {
+  let thread = threads.find(t => t.id === last);
+
+  if (!thread && typeof host.listProjectThreads === 'function') {
+    try {
+      let offset = 0;
+
+      for (;;) {
+        const page = await host.listProjectThreads(projectId, {
+          limit: 1000,
+          offset,
+        });
+
+        thread = page.threads.find(t => t.id === last);
+        if (thread || !page.hasMore || page.threads.length === 0) break;
+        offset += page.threads.length;
+      }
+    } catch {
+      // Fall back to local threads if the host query fails.
+    }
+  }
+
+  return thread;
+}
+
 /** Notes what a place shows now (a thread, or null for its new thread view), so going back to it returns there. */
 export function rememberPlaceView(place: Place, threadId: string | null): void {
+  rememberOrchestrator(place.projectId, undefined);
   const key = viewKey(place);
   const views = lastViews();
   const places = lastPlaces();
@@ -200,6 +241,25 @@ export async function returnToProject(
   threads: readonly ThreadSummary[],
   projectId: string,
 ): Promise<void> {
+  const id = viewState.get(orchestratorKey(projectId));
+
+  if (typeof id === 'string') {
+    const chat = await findThread(threads, projectId, id);
+
+    if (
+      chat?.projectId === projectId &&
+      chat.orchestratorGroupId &&
+      !chat.archivedAt &&
+      !chat.privateTo &&
+      !chat.automationId &&
+      !chat.reviewOf
+    ) {
+      await host.openThread(chat.id);
+
+      return;
+    }
+  }
+
   const last = lastPlaces()[projectId];
   if (last) return returnToPlace(threads, last);
 
@@ -237,26 +297,9 @@ export async function returnToPlace(
     return;
   }
 
-  let thread = last ? threads.find(t => t.id === last) : undefined;
-
-  if (!thread && last && typeof host.listProjectThreads === 'function') {
-    try {
-      let offset = 0;
-
-      for (;;) {
-        const page = await host.listProjectThreads(place.projectId, {
-          limit: 1000,
-          offset,
-        });
-
-        thread = page.threads.find(t => t.id === last);
-        if (thread || !page.hasMore || page.threads.length === 0) break;
-        offset += page.threads.length;
-      }
-    } catch {
-      // Fall back to local threads if the host query fails.
-    }
-  }
+  const thread = last
+    ? await findThread(threads, place.projectId, last)
+    : undefined;
 
   if (
     thread &&

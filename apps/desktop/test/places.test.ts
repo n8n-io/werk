@@ -24,7 +24,10 @@ import {
   newThreadKey,
   parseNewThreadKey,
   openPlace,
+  rememberOrchestrator,
   rememberPlaceView,
+  returnToPlace,
+  returnToProject,
   samePlace,
 } from '../src/renderer/src/lib/places.ts';
 import {viewState} from '../src/renderer/src/lib/view-state.ts';
@@ -185,6 +188,32 @@ test('opening a place goes to its latest thread, or starts one there', async () 
     ['new', 'p', undefined, 'cloud'],
     ['new', 'p', 'w', undefined],
   ]);
+});
+
+test('workspace return restores project chat without replacing the checkout selection', async () => {
+  const selected: string[] = [];
+  (globalThis as {window?: unknown}).window = {
+    dispatchEvent: () => true,
+    n8nWerk: {
+      openThread: async (id: string) => void selected.push(id),
+      setViewState: async () => {},
+    },
+  };
+
+  const main = {projectId: 'p', worktreeId: null};
+  const threads = [
+    t('regular', 1),
+    t('chat', 2, {orchestratorGroupId: 'group'}),
+  ];
+
+  rememberPlaceView(main, 'regular');
+  rememberOrchestrator('p', 'chat');
+  await returnToProject(threads, 'p');
+  await returnToPlace(threads, main);
+  await returnToProject([threads[0]!], 'p');
+  rememberPlaceView(main, 'regular');
+  await returnToProject(threads, 'p');
+  assert.deepEqual(selected, ['chat', 'regular', 'regular', 'regular']);
 });
 
 test('cloud-only sidebar never returns blank when cloud git is not ready and keeps synced threads visible', () => {
