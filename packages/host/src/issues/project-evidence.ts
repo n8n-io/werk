@@ -302,7 +302,7 @@ export async function projectEvidence(
   }
 
   return {
-    name: excerpt(group?.name ?? 'Default project', 160),
+    name: isDefault ? 'No project' : excerpt(group?.name ?? '', 160),
     goal: excerpt(group?.description ?? '', 2000),
     notes: excerpt(group?.notes ?? '', 4000),
     memories: await memoryEvidence(),

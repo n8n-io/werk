@@ -422,7 +422,8 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       const name = group.name.toLowerCase();
       if (
         mode &&
-        (name === 'default project' ||
+        (name === 'no project' ||
+          name === 'default project' ||
           groups.some(g => g.id !== group.id && g.name.toLowerCase() === name))
       )
         throw new Error('This project name is already in use.');

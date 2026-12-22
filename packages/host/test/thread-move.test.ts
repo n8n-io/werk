@@ -57,7 +57,7 @@ test('werk_worktree lists memberships and moves only the approved tree, without 
   const {host, writes, tool} = fixture();
   const shown = await host.show();
   assert.match(shown, /Search .*current.* in Launch/);
-  assert.match(shown, /API .*feat\/api.* in Default project/);
+  assert.match(shown, /API .*feat\/api.* in No project/);
   const chat = tool();
   const approval = await chat.policy.approval!(move, {} as never);
   assert.ok(approval?.action.kind === 'app');
@@ -87,7 +87,7 @@ test('with projects off, show lists other worktrees without memberships, and mov
     /Other places: main \(the main checkout\), API \(feat\/api\)\./,
   );
 
-  assert.doesNotMatch(shown, /Launch|Default project|Projects in workspace/);
+  assert.doesNotMatch(shown, /Launch|No project|Projects in workspace/);
   thread.worktreeId = null;
   assert.match(await host.show(), /Other places: Search .*API/);
   assert.equal(tool().spec.parse(move).ok, false);
