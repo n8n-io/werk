@@ -75,16 +75,24 @@ export function savedWindowBounds():
 
 export function rememberWindowBounds(win: BrowserWindow): void {
   let timer: NodeJS.Timeout | undefined;
-  // On Windows isMaximized() returns false while minimized.
+  // While minimized, isMaximized() returns false on Windows and macOS, and on macOS
+  // getNormalBounds() falls back to the maximized frame.
   let maximized = win.isMaximized();
+  let normalBounds = win.getNormalBounds();
+
+  function refresh() {
+    if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
+    maximized = win.isMaximized();
+    normalBounds = win.getNormalBounds();
+  }
 
   function save() {
     clearTimeout(timer);
     if (win.isDestroyed()) return;
+    refresh();
 
     try {
-      const state = {...win.getNormalBounds(), maximized};
-      writeFileSync(file(), JSON.stringify(state));
+      writeFileSync(file(), JSON.stringify({...normalBounds, maximized}));
     } catch {
       // A read-only profile must not prevent closing the window.
     }
@@ -97,6 +105,8 @@ export function rememberWindowBounds(win: BrowserWindow): void {
 
   win.on('maximize', () => {
     maximized = true;
+    if (!win.isMinimized() && !win.isFullScreen())
+      normalBounds = win.getNormalBounds();
     schedule();
   });
 
@@ -106,8 +116,16 @@ export function rememberWindowBounds(win: BrowserWindow): void {
     schedule();
   });
 
-  win.on('move', schedule);
-  win.on('resize', schedule);
+  win.on('move', () => {
+    refresh();
+    schedule();
+  });
+
+  win.on('resize', () => {
+    refresh();
+    schedule();
+  });
+
   win.on('close', save);
   win.on('closed', () => clearTimeout(timer));
 }

@@ -43,8 +43,12 @@ class TestWindow extends EventEmitter {
     this.maximized = false;
     this.emit('unmaximize');
   }
+  fullscreen = false;
   isMinimized() {
     return this.minimized;
+  }
+  isFullScreen() {
+    return this.fullscreen;
   }
   close() {
     this.emit('close');
@@ -127,15 +131,41 @@ test('closing before first paint leaves the saved maximized state intact', () =>
   assert.equal(open().isMaximized(), true);
 });
 
-test('closing while minimized remembers whether the window was maximized', () => {
+test('closing while minimized remembers maximized state and pre-maximized bounds', () => {
   const first = open();
+  first.bounds = {x: 100, y: 80, width: 960, height: 640};
   first.maximize();
   first.minimized = true;
+  // Simulate macOS where getNormalBounds() falls back to the maximized frame while minimized.
+  first.bounds = {...primary};
   first.close();
   const second = open();
   assert.equal(second.isMaximized(), true);
+  const {x, y, width, height} = second.options;
+  assert.deepEqual(
+    {x, y, width, height},
+    {x: 100, y: 80, width: 960, height: 640},
+  );
+
   second.unmaximize();
   second.minimized = true;
   second.close();
   assert.equal(open().isMaximized(), false);
+});
+
+test('resizing a maximized window without an unmaximize event clears maximized', () => {
+  const first = open();
+  first.maximize();
+  // Simulate macOS manual resize/drag of a maximized window (no unmaximize event).
+  first.maximized = false;
+  first.bounds = {x: 120, y: 90, width: 900, height: 600};
+  first.emit('resize');
+  first.close();
+  const second = open();
+  assert.equal(second.isMaximized(), false);
+  const {x, y, width, height} = second.options;
+  assert.deepEqual(
+    {x, y, width, height},
+    {x: 120, y: 90, width: 900, height: 600},
+  );
 });

@@ -119,10 +119,15 @@ export class MainWindow {
 
   /** On macOS the window may have been closed while the app kept running. */
   show(): void {
-    if (!this.win) this.open();
-    if (this.win?.isMinimized()) this.win.restore();
-    this.win?.show();
-    this.win?.focus();
+    if (!this.win) {
+      this.open();
+
+      return;
+    }
+
+    if (this.win.isMinimized()) this.win.restore();
+    this.win.show();
+    this.win.focus();
   }
 
   open(): void {
