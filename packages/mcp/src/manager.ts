@@ -64,6 +64,8 @@ export interface Connection {
   readonly server: string;
   /** Identifies the launch, so a changed config gets a new connection. */
   readonly hash: string;
+  /** Exact HTTP launch endpoint, never a display name or a stdio configuration. */
+  readonly endpoint?: string;
   state: Extract<
     McpServerState,
     'starting' | 'connected' | 'needs-auth' | 'error'
@@ -145,6 +147,7 @@ export class McpManager {
       server,
       ...(this.eventsEnabled && launch.config.url && {active: new Set()}),
       hash: launchHash,
+      endpoint: launch.config.command ? undefined : launch.config.url,
       googleApproval:
         !!launch.config.url && signInClientFor(launch.config.url) === 'google',
       state: 'starting',
@@ -623,10 +626,83 @@ export function connectionTools(
 ): Tools {
   const out: Tools = {};
   if (conn.state !== 'connected') return out;
-  for (const info of conn.tools)
-    out[info.name] ??= mcpTool(conn, info, beforeCall);
+
+  for (const info of conn.tools) {
+    if (out[info.name]) continue;
+    const tool = mcpTool(conn, info, beforeCall);
+    sources.set(tool, {conn, info, beforeCall});
+    out[info.name] = tool;
+  }
 
   return out;
+}
+
+// Don't infer provenance from namespace names, descriptions or a generic Tool's policy.
+const sources = new WeakMap<
+  Tool,
+  {conn: Connection; info: McpToolInfo; beforeCall?: BeforeCall}
+>();
+
+const linearReads = new Set([
+  'get_issue',
+  'list_issues',
+  'get_project',
+  'list_projects',
+  'list_comments',
+  'get_document',
+  'list_documents',
+  'list_issue_statuses',
+]);
+
+const notionReads = new Set([
+  'notion-search',
+  'notion-fetch',
+  'notion-get-comments',
+]);
+
+function readable(conn: Connection, info: McpToolInfo): boolean {
+  const hints = info.annotations;
+  if (hints) return hints.readOnlyHint === true && !hints.destructiveHint;
+
+  // Only these native operations on the official transports may omit the hint.
+  return (
+    (conn.endpoint === 'https://mcp.linear.app/mcp' &&
+      linearReads.has(info.name)) ||
+    (conn.endpoint === 'https://mcp.notion.com/mcp' &&
+      notionReads.has(info.name))
+  );
+}
+
+/** Preserve normal MCP approval, but never replay a read on a replacement connection. */
+export function readOnlyMcpTool(
+  tool: Tool,
+  allowed: (server: string) => boolean,
+): Tool | undefined {
+  const source = sources.get(tool);
+  if (!source) return;
+  const {conn, info, beforeCall} = source;
+  const client = conn.client;
+  const current = () =>
+    !!client &&
+    conn.client === client &&
+    conn.state === 'connected' &&
+    conn.current?.() === conn &&
+    conn.tools.includes(info) &&
+    !conn.tools.some(other => other !== info && other.name === info.name) &&
+    readable(conn, info) &&
+    allowed(conn.server);
+
+  if (!current()) return;
+
+  return mcpTool(conn, info, async (server, name, input, ctx) => {
+    if (!current()) throw new Error('This MCP read is no longer available.');
+    const guard = await beforeCall?.(server, name, input, ctx);
+
+    return {
+      input: guard?.input ?? input,
+      pinned: () => current() && (!guard || guard.pinned()),
+    };
+  });
 }
 
 function mcpTool(

@@ -18,7 +18,11 @@ export {
   oauthCallbackPage,
   type OAuthCallbackPageOptions,
 } from './oauth-page.ts';
-export type {BeforeCall, RawToolResult} from './manager.ts';
+export {
+  type BeforeCall,
+  type RawToolResult,
+  readOnlyMcpTool,
+} from './manager.ts';
 export {
   connectRunMcp,
   emptyMcpRuntime,
