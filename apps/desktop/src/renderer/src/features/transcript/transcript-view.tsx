@@ -92,11 +92,13 @@ import {LiveProposals, liveProposalIds} from './live-proposals';
 import {McpUpdate} from './mcp-update';
 import {MemoryChip, MemoryDivider} from './memory-chips';
 import {MemoryMarks} from './memory-marks';
+import {memoryProposalsIn} from './memory-proposals';
 import {type MemoryItem, memorySummary} from './memory-summary';
 import {learnedByTurn} from './memory-turns';
 import {PageCommentsRequestCard} from './page-comments-request';
 import {parseBoardStageMessage} from './parse-board-stage-message';
 import {PreviewErrorRequestCard} from './preview-error-request';
+import {ProjectMemoryCard} from './project-memory-card';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {type ResolveOutcome, resolveOutcomes} from './resolve-outcomes';
@@ -1718,6 +1720,8 @@ function TurnRowBody({
   const rowRef = useRef<HTMLDivElement>(null);
   const [unmountedHeight, setUnmountedHeight] = useState<number | null>(null);
   const keepMounted = isLatest || hasLastWorked;
+  // Memory the turn proposed for its named project: cards after its last words, which don't hold the turn.
+  const proposed = useMemo(() => memoryProposalsIn(seg.items), [seg.items]);
   const collapsed = !keepMounted && unmountedHeight !== null;
 
   useEffect(() => {
@@ -1881,6 +1885,9 @@ function TurnRowBody({
           />
         ),
       )}
+      {proposed.map(id => (
+        <ProjectMemoryCard key={id} proposalId={id} />
+      ))}
       {!botWorked &&
         footer &&
         // A bot's tucks into the space before the next message, as its "Show work" does.
