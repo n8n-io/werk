@@ -1,21 +1,18 @@
-import {execFile} from 'node:child_process';
 import {constants} from 'node:fs';
 import {lstat, open, opendir, realpath} from 'node:fs/promises';
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
-import {promisify} from 'node:util';
 
 import {fail, ok, toolFromDef, type ToolProvider} from '@n8n-werk/core';
 import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
-import {withGitSlot} from '../git/git-host';
 import {redactSecrets} from '../secret-scan';
 import {sandboxMounts} from '../sources';
 import {projectScope} from './project-evidence';
+import {checkGitFilters, projectGit} from './project-git';
 import {requireProjects} from './projects-flag';
 
-const run = promisify(execFile);
 const limit = 64 * 1024;
 const schema = z.strictObject({
   action: z.enum(['list', 'read', 'log', 'diff']),
@@ -172,39 +169,12 @@ async function git(place: ReturnType<typeof checkout>, input: Request) {
   const cwd = await realpath(root);
   const metadata = join(cwd, '.git');
   if ((await lstat(metadata)).isSymbolicLink()) throw new Error();
-  const cmd = async (...args: string[]) =>
-    withGitSlot(async () => {
-      const {stdout} = await run(
-        'git',
-        [
-          '--no-pager',
-          '--literal-pathspecs',
-          '-c',
-          'core.fsmonitor=false',
-          '-c',
-          'log.showSignature=false',
-          ...args,
-        ],
-        {
-          cwd,
-          timeout: 4000,
-          maxBuffer: limit,
-          env: {
-            PATH: process.env.PATH,
-            GIT_DIR: metadata,
-            GIT_WORK_TREE: cwd,
-            GIT_CONFIG_NOSYSTEM: '1',
-            GIT_CONFIG_GLOBAL: '/dev/null',
-            GIT_OPTIONAL_LOCKS: '0',
-            GIT_NO_LAZY_FETCH: '1',
-            GIT_ALLOW_PROTOCOL: '',
-            GIT_NO_REPLACE_OBJECTS: '1',
-          },
-        },
-      );
-
-      return stdout;
-    });
+  const cmd = projectGit(
+    cwd,
+    {GIT_DIR: metadata, GIT_WORK_TREE: cwd},
+    4000,
+    limit,
+  );
 
   // A linked checkout's gitfile must belong to the recorded main repository, not a sibling.
   const common = await realpath(join(main, '.git'));
@@ -246,10 +216,7 @@ async function git(place: ReturnType<typeof checkout>, input: Request) {
     );
   if (input.commits)
     return cmd('diff', ...flags, 'HEAD~' + input.commits, 'HEAD', '--', path);
-  // Working-tree diffs can run arbitrary clean/process filters even with --no-ext-diff.
-  const keys = await cmd('config', '--null', '--name-only', '--list');
-  if (keys.split('\0').some(key => /^filter\..*\.(clean|process)$/is.test(key)))
-    throw new Error();
+  await checkGitFilters(cmd);
 
   return cmd('diff', ...flags, 'HEAD', '--', path);
 }

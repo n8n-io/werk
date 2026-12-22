@@ -1,6 +1,4 @@
-import {execFile} from 'node:child_process';
 import {dirname, isAbsolute} from 'node:path';
-import {promisify} from 'node:util';
 
 import type {
   ProjectBrief,
@@ -8,7 +6,6 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import {withGitSlot} from '../git/git-host';
 import {findSecrets} from '../secret-scan';
 import type {StoredWorktree} from '../sources';
 import type {
@@ -16,8 +13,8 @@ import type {
   StoredProject,
   ThreadMeta,
 } from '../stores/workspace/types';
+import {checkGitFilters, projectGit} from './project-git';
 
-const run = promisify(execFile);
 const maxFiles = 40;
 
 interface Checkout {
@@ -32,37 +29,13 @@ async function inspect(repo: Checkout, managed: boolean) {
   if (!isAbsolute(cwd)) throw new Error('Missing checkout.');
   // Never fall through to a parent checkout if a managed worktree disappeared.
   // A project folder may sit inside a larger repository, so it keeps Git's normal discovery.
-  const git = (...args: string[]) =>
-    withGitSlot(async () => {
-      const {stdout} = await run(
-        'git',
-        [
-          '-c',
-          'core.fsmonitor=false',
-          '-c',
-          'filter.lfs.process=',
-          '-c',
-          'filter.lfs.clean=',
-          '-c',
-          'filter.lfs.required=false',
-          ...args,
-        ],
-        {
-          cwd,
-          timeout: 3000,
-          env: {
-            ...process.env,
-            GIT_OPTIONAL_LOCKS: '0',
-            GIT_NO_LAZY_FETCH: '1',
-            GIT_ALLOW_PROTOCOL: '',
-            ...(managed && {GIT_CEILING_DIRECTORIES: dirname(cwd)}),
-          },
-        },
-      );
+  const git = projectGit(
+    cwd,
+    managed ? {GIT_CEILING_DIRECTORIES: dirname(cwd)} : {},
+    3000,
+  );
 
-      return stdout;
-    });
-
+  await checkGitFilters(git);
   const status = await git(
     'status',
     '--porcelain=v1',
