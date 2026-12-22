@@ -584,18 +584,21 @@ export class McpService {
   ): Promise<ToolProvider> {
     const picked = (name: string) => !only || only.includes(name);
     const all = await this.started(only);
-    let timer: NodeJS.Timeout | undefined;
 
-    if (waitMs > 0) {
+    const withinBudget = async (pending: (Promise<void> | undefined)[]) => {
+      if (waitMs <= 0) return;
+      let timer: NodeJS.Timeout | undefined;
       await Promise.race([
-        Promise.all(all.map(c => c.ready)),
+        Promise.all(pending),
         new Promise<void>(resolve => {
           timer = setTimeout(resolve, waitMs);
         }),
       ]);
 
       clearTimeout(timer);
-    }
+    };
+
+    await withinBudget(all.map(c => c.ready));
 
     const conns = all.filter(
       c => c.state === 'connected' || c.state === 'starting',
@@ -608,31 +611,30 @@ export class McpService {
       let ns = namespaceCache.get(conn);
 
       if (!ns) {
-        ns =
-          conn.state === 'starting'
-            ? {
-                name: conn.server,
-                get summary() {
-                  return conn.state === 'starting'
-                    ? 'MCP server, still connecting; its tools are listed once it connects'
-                    : mcpSummary(conn);
-                },
-                get instructions() {
-                  return conn.instructions;
-                },
-                get tools() {
-                  return connectionTools(conn, beforeCall);
-                },
-                ready: () => conn.ready,
-                displayName: tool => mcpToolName(conn.server, tool),
-              }
-            : {
-                name: conn.server,
-                summary: mcpSummary(conn),
-                instructions: conn.instructions,
-                tools: connectionTools(conn, beforeCall),
-                displayName: tool => mcpToolName(conn.server, tool),
-              };
+        let listed = conn.state === 'connected' ? conn.tools : undefined;
+        let tools = connectionTools(conn, beforeCall);
+        ns = {
+          name: conn.server,
+          get summary() {
+            return conn.state === 'starting'
+              ? 'MCP server, still connecting; its tools are listed once it connects'
+              : mcpSummary(conn);
+          },
+          get instructions() {
+            return conn.instructions;
+          },
+          get tools() {
+            if (conn.state === 'connected' && listed !== conn.tools) {
+              listed = conn.tools;
+              tools = connectionTools(conn, beforeCall);
+            }
+
+            return tools;
+          },
+          ...(conn.state === 'starting' && {ready: () => conn.ready}),
+          refresh: async targeted => conn.refreshTools?.(targeted),
+          displayName: tool => mcpToolName(conn.server, tool),
+        };
 
         namespaceCache.set(conn, ns);
       }
@@ -718,7 +720,18 @@ export class McpService {
       liveDeferred,
       ...(onChange && {onChange}),
       sections: [
-        {slot: 'mcp', title: 'MCP servers', context: lines.join('\n')},
+        {
+          slot: 'mcp',
+          title: 'MCP servers',
+          context: lines.join('\n'),
+          async refreshContext() {
+            // Inline signatures can skip find_tools. Refresh stale connections before rendering them.
+            if (waitMs > 0)
+              await withinBudget(liveDeferred().map(ns => ns.refresh?.(false)));
+
+            return lines.join('\n');
+          },
+        },
       ],
     };
   }

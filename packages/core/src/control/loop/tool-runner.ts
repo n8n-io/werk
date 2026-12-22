@@ -250,6 +250,8 @@ export class ToolRunner {
       ...(meta ? {meta} : {}),
     });
 
+    let timing: {startedAt: number; finishedAt: number} | undefined;
+
     const finish = async (
       r: ToolResult,
     ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> => {
@@ -269,6 +271,7 @@ export class ToolRunner {
       emit({
         type: 'tool.finished',
         callId: toolCallId,
+        ...timing,
         ok: finalResult.ok,
         summary: finalResult.summary,
         output,
@@ -428,7 +431,15 @@ export class ToolRunner {
           this.host.opts.middleware ?? [],
           m => m.tool,
           info,
-          () => def.run(input, runCtx),
+          async () => {
+            const startedAt = Date.now();
+
+            try {
+              return await def.run(input, runCtx);
+            } finally {
+              timing = {startedAt, finishedAt: Math.max(startedAt, Date.now())};
+            }
+          },
         ),
       );
     } catch (err) {

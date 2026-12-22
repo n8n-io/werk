@@ -83,6 +83,7 @@ import {
 } from '@/features/changes';
 import {
   appCommands,
+  THREADS_PAGE,
   threadSearchCommand,
 } from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
@@ -134,6 +135,7 @@ import {
   McpIconsContext,
   OpenMcpSettingsContext,
   useMcpIcons,
+  useMcpInstallListener,
 } from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
 import {
@@ -222,6 +224,9 @@ import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
+import {TRANSCRIPT_TARGET} from '@/features/vim/nav-targets';
+import {useVimNavigation} from '@/features/vim/use-vim-navigation';
+import {VimIndicator, VimModeSlot} from '@/features/vim/vim-indicator';
 import {useActiveEditorSelection} from '@/features/voice/active-selection';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
 import {findBestByName} from '@/features/voice/voice-actions';
@@ -278,6 +283,7 @@ import {setThemePreference} from '@/lib/theme';
 import {transcriptLink} from '@/lib/transcript-links';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
+import {useVimMode} from '@/lib/vim-mode';
 
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
@@ -1807,6 +1813,30 @@ export function App() {
     onPickWorkspace: n => keys.current.pickWorkspace(n),
   });
 
+  // Vim-style navigation, off unless chosen in Settings. Set up after the shortcuts above, so theirs run first.
+  const vimMode = useVimMode();
+
+  useVimNavigation(vimMode, {
+    openPalette: () => {
+      setQuickOpen(false);
+      palette.current?.open();
+    },
+    switchThread: () => {
+      setQuickOpen(false);
+      palette.current?.close();
+      palette.current?.toggle(THREADS_PAGE);
+    },
+    newThread: () => keys.current.newThread(),
+    findFile: () => {
+      // As Cmd+P: with no project open there are no files to find, and a finder asked for now would open later.
+      if (!canQuickOpen) return;
+      palette.current?.close();
+      setQuickOpen(true);
+    },
+    toggleTerminal: () => keys.current.toggleTerminal(),
+    toggleSidebar: () => toggleSidebarIn('main'),
+  });
+
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
   const findView = JSON.stringify([
     session?.threadId ?? null,
@@ -1839,6 +1869,7 @@ export function App() {
 
   // A server's name on its sign-in card opens it here.
   const openMcpSettings = () => openSettings('mcp');
+  useMcpInstallListener(local, openMcpSettings);
 
   // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings),
   // brings the conversation in front of any open tab, and moves focus into the prompt box.
@@ -3060,6 +3091,7 @@ export function App() {
         // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
         // now. A fork's copied turns are its source's spend, not this thread's.
         cost={threadCost(session.spend)}
+        indicator={vimMode ? <VimModeSlot /> : undefined}
         planCost={session.spend?.planCost}
         onShowCost={() => {
           threadContext.selectFromEnd(0);
@@ -5665,7 +5697,11 @@ export function App() {
                 style={
                   projectsOn && mainKind === 'overview' ? undefined : pageFade
                 }
-                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]"
+                // Where Vim-style navigation's normal mode puts the keyboard, which only then can be put here: it scrolls
+                // from here, and its indicator says so.
+                {...TRANSCRIPT_TARGET}
+                tabIndex={vimMode ? -1 : undefined}
+                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none md:[scrollbar-gutter:stable_both-edges]"
               >
                 <MainPage
                   kind={mainKind}
@@ -6579,6 +6615,7 @@ export function App() {
                   : undefined
               }
             />
+            {vimMode && <VimIndicator />}
             {voiceControlOn && (
               <VoiceHud
                 voice={voice}

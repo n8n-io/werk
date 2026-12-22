@@ -551,7 +551,12 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       }),
       displayTools({
         guide: codeGuideTools({
+          threadId,
           threadDir: store.attachmentsDir(threadId),
+          designDir: project.dirs[0],
+          projectKey: project.id,
+          choices: ctx.themeChoices,
+          blobs: ctx.storage.blobs,
           deferred: true,
           onShown: () =>
             ctx.telemetry.track('artifact_shown', {

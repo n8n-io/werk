@@ -127,6 +127,10 @@ export interface TelemetryEventMap {
     provider: string;
     model: string;
     effort?: string;
+    /** Effective context cap in tokens for this turn (model's window lowered by model/thread cap). */
+    context_limit?: number;
+    /** Model's full native context window in tokens. */
+    context_window?: number;
     has_attachments: boolean;
     is_bot: boolean;
     source: 'user' | 'bot' | 'agent' | 'schedule' | 'event';

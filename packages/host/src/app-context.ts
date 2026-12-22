@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {
   type Catalog,
   CommitAttributionTracker,
+  effectiveContextWindow,
   formatAttributionLabel,
   loadCatalog,
   type SettingsHost,
@@ -931,6 +932,15 @@ export class AppContext {
             provider: modelCfg?.providerId ?? 'unknown',
             model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
             ...(meta?.effort ? {effort: meta.effort} : {}),
+            ...(modelCfg
+              ? {
+                  context_limit: effectiveContextWindow(
+                    modelCfg,
+                    meta?.contextLimit,
+                  ),
+                  context_window: modelCfg.contextWindow,
+                }
+              : {}),
             has_attachments: (event.attachments?.length ?? 0) > 0,
             is_bot: isBot,
             source: isBot ? 'bot' : 'user',
