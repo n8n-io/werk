@@ -141,7 +141,6 @@ function ProjectFolder({
   const {group, visibleWorktrees, visibleThreads} = section;
   const count = onNewThread ? visibleThreads.length : visibleWorktrees.length;
   const action = onNewThread ? 'New thread' : 'New worktree';
-  const waiting = visibleThreads.filter(t => t.status === 'waiting').length;
 
   const openOrchestrator = () => {
     onOpenThread?.();
@@ -325,7 +324,7 @@ function ProjectFolder({
             aria-current={orchestrating ? 'page' : undefined}
             onClick={openOrchestrator}
             className={cn(
-              'flex h-[26px] cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-1 type-caption font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
+              'mt-0.5 mb-1.5 flex h-[26px] cursor-pointer items-center gap-2 rounded-(--radius-sm) pr-2 pl-1 type-caption font-[450] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
               orchestrating
                 ? 'bg-selected text-ink'
                 : 'text-body-strong hover:bg-floor-hover hover:text-ink',
@@ -333,14 +332,6 @@ function ProjectFolder({
           >
             <WorkflowIcon size={14} className="text-accent-3" />
             Orchestrator
-            {waiting > 0 && (
-              <span
-                className="ml-auto rounded-full bg-attention-ring px-1.5 type-caption tabular-nums text-attention-ink"
-                title="Threads waiting for input"
-              >
-                {waiting}
-              </span>
-            )}
           </button>
         )}
         {count === 0 && group.id !== 'default' && !creating && canCreate && (
