@@ -113,6 +113,12 @@ export function topicName(raw: string | undefined): string | undefined {
  */
 export const PROFILE_TOPIC = 'profile';
 
+/**
+ * The one topic every entry of a named project's memory has. That memory is a flat list, so the store sets this
+ * whatever a writer sends; entries saved before it keep the topic they had.
+ */
+export const PROJECT_MEMORY_TOPIC = 'project';
+
 /** Who said it: the user, the agent concluding it, or text from a tool result (which could be anyone's). */
 export const MemoryOrigin = z.enum(['user', 'agent', 'tool']);
 export type MemoryOrigin = z.infer<typeof MemoryOrigin>;
@@ -315,6 +321,8 @@ export interface MemoryLearned {
   inferred: boolean;
   /** Still the entry's latest state, so undoing it takes back exactly this and nothing made since. */
   current: boolean;
+  /** The named project's name, when the entry is in the memory of one that still exists. */
+  projectName?: string;
 }
 
 /** One change to an entry. `after` is null when it was removed; `before` is null when it was added. */
@@ -464,13 +472,17 @@ export interface MemoryStore {
   ): Promise<MemoryEntry | null>;
   /** `because`: why, when it is rejected for the user rather than by them (see `rejectedBecause`). */
   reject(proposalId: string, because?: string): Promise<void>;
-  /** A change made directly, e.g. by the user in the Memory view. `source` defaults to the actor. */
+  /**
+   * A change made directly, e.g. by the user in the Memory view. `source` defaults to the actor, `origin` to
+   * `user`.
+   */
   apply(
     scope: MemoryScope,
     change: MemoryChange,
     actor: MemoryActor,
     reason?: string,
     source?: string,
+    origin?: MemoryOrigin,
   ): Promise<MemoryEntry | null>;
   /** Every scope that has active entries, with how many. */
   scopes(): Promise<{scope: MemoryScope; count: number}[]>;

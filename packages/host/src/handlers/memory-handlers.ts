@@ -166,6 +166,14 @@ export function memoryHandlers(
         const now = await memory.get(r.entryId);
         // Gone since, e.g. undone or merged into another: nothing left to show.
         if (!now || now.status !== 'active') continue;
+        const {scope} = r.after;
+        const projectName =
+          scope.kind === 'group'
+            ? ctx.store
+                .project(scope.projectId)
+                ?.groups?.find(g => g.id === scope.groupId)?.name
+            : undefined;
+
         learned.push({
           entryId: r.entryId,
           version: r.version,
@@ -176,6 +184,7 @@ export function memoryHandlers(
           background: /\(memory watch: /.test(r.reason ?? ''),
           inferred: r.after.confidence === 'inferred',
           current: now.version === r.version,
+          ...(projectName && {projectName}),
         });
       }
 

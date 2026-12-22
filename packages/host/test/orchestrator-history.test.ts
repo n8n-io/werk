@@ -64,6 +64,7 @@ function fixture() {
       secretValues: () => ['saved-credential'],
     },
     mcp: {},
+    telemetry: {track() {}},
     memory: {
       find: async () => [
         {scope: {kind: 'project', projectId: 'p'}, text: 'allowed'},
@@ -99,7 +100,13 @@ function fixture() {
   } as unknown as AppContext;
 
   const proposed: {id: string; status: string; change: unknown}[] = [];
+  const applied: unknown[][] = [];
   Object.assign(ctx.memory, {
+    apply: async (...args: unknown[]) => {
+      applied.push(args);
+
+      return null;
+    },
     proposals: async (_scopes: unknown, status = 'pending') =>
       proposed.filter(p => p.status === status),
     propose: async (input: {change: unknown}) => {
@@ -125,8 +132,9 @@ function fixture() {
     existing,
     group,
     memory: tools.search_workspace_memory,
-    propose: tools.propose_project_memory,
+    remember: tools.remember_in_project,
     proposed,
+    applied,
     turn,
   };
 }
@@ -145,11 +153,87 @@ test('workspace search filters scope and loses access with the project', async (
   assert.equal((await memory.run({query: 'find'}, runCtx)).ok, false);
 });
 
-test('an orchestrator write is always a proposal for its own project, never a save', async () => {
-  const {propose, proposed, turn, parent} = fixture();
-  assert.ok(propose);
-  const said = await propose.run(
+test('in a turn the user started, an orchestrator write to its own project is saved at once', async () => {
+  const {remember, proposed, applied} = fixture();
+  assert.ok(remember);
+  const said = await remember.run(
     {text: 'Releases ship on Fridays', from: 'user'},
+    runCtx,
+  );
+
+  assert.equal(said.ok, true);
+  assert.match(said.output, /^Saved/);
+  assert.equal(said.meta, undefined);
+  assert.equal(proposed.length, 0);
+  assert.deepEqual(applied[0], [
+    {kind: 'group', projectId: 'p', groupId: 'g'},
+    {
+      kind: 'add',
+      fields: {
+        text: 'Releases ship on Fridays',
+        confidence: 'observed',
+        evidence: {kind: 'user-said', from: 'user', turn: 1},
+      },
+    },
+    'thread:parent',
+    undefined,
+    undefined,
+    'user',
+  ]);
+
+  // What the Orchestrator concluded itself is the agent's, with a reason for the history.
+  await remember.run({text: 'Fridays are busy', reason: 'Follows.'}, runCtx);
+  assert.deepEqual(applied[1]?.slice(1), [
+    {
+      kind: 'add',
+      fields: {
+        text: 'Fridays are busy',
+        confidence: 'inferred',
+        evidence: {kind: 'transcript', turn: 1},
+      },
+    },
+    'thread:parent',
+    'Follows.',
+    undefined,
+    'agent',
+  ]);
+
+  // An entry the project's memory already has isn't added again.
+  const twice = await remember.run({text: 'own.'}, runCtx);
+  assert.match(twice.output, /^Already/);
+  assert.equal(applied.length, 2);
+
+  // What waits on a card is the user's to answer, and what they dismissed is refused.
+  proposed.push({
+    id: 'mp_0',
+    status: 'pending',
+    change: {kind: 'add', fields: {text: 'Ship behind a flag'}},
+  });
+
+  const waiting = await remember.run({text: 'ship behind a flag.'}, runCtx);
+  assert.equal(waiting.meta?.memoryProposal?.id, 'mp_0');
+  proposed[0]!.status = 'rejected';
+  const refused = await remember.run({text: 'Ship behind a flag'}, runCtx);
+  assert.equal(refused.ok, false);
+  assert.match(refused.output, /already dismissed/);
+  assert.equal(applied.length, 2);
+  assert.equal(proposed.length, 1);
+
+  // No topic: the project's memory is one list.
+  assert.ok(!remember.spec.parse({text: 'Anything', topic: 'launch'}).ok);
+});
+
+test('in a turn nobody typed, an orchestrator write is a proposal, never a save', async () => {
+  const {remember, proposed, applied, turn, parent} = fixture();
+  assert.ok(remember);
+  // A child's report started the turn: "the user said it" doesn't hold either.
+  turn.events = [
+    {type: 'turn.started', text: 'We ship on Fridays.'},
+    {type: 'turn.started', text: 'Child outcome', intent: {kind: 'thread'}},
+  ];
+
+  const said = await remember.run(
+    {text: 'Children finish by noon', from: 'user'},
     runCtx,
   );
 
@@ -160,11 +244,7 @@ test('an orchestrator write is always a proposal for its own project, never a sa
     scope: {kind: 'group', projectId: 'p', groupId: 'g'},
     change: {
       kind: 'add',
-      fields: {
-        text: 'Releases ship on Fridays',
-        confidence: 'observed',
-        evidence: {kind: 'user-said', from: 'user'},
-      },
+      fields: {text: 'Children finish by noon', confidence: 'inferred'},
     },
     source: 'thread:parent',
     origin: 'agent',
@@ -173,31 +253,32 @@ test('an orchestrator write is always a proposal for its own project, never a sa
   });
 
   // The same text while it waits is the same card.
-  const twice = await propose.run({text: 'releases ship on fridays.'}, runCtx);
+  const twice = await remember.run({text: 'children finish by noon.'}, runCtx);
   assert.equal(twice.meta?.memoryProposal?.id, 'mp_0');
-  assert.equal(proposed.length, 1);
 
-  // "The user said it" doesn't hold in a turn a child's report started.
+  // A message from an outside channel, or one with no text, doesn't save directly either.
   turn.events = [
-    {type: 'turn.started', text: 'Child outcome', intent: {kind: 'thread'}},
+    {type: 'turn.started', text: 'From a channel', external: {modId: 'm'}},
   ];
 
-  await propose.run({text: 'Children finish by noon', from: 'user'}, runCtx);
+  await remember.run({text: 'Channel fact', from: 'user'}, runCtx);
   assert.deepEqual(proposed[1]?.change, {
     kind: 'add',
-    fields: {text: 'Children finish by noon', confidence: 'inferred'},
+    fields: {
+      text: 'Channel fact',
+      confidence: 'observed',
+      evidence: {kind: 'user-said', from: 'user'},
+    },
   });
 
-  // Dismissed text is refused.
-  proposed[0]!.status = 'rejected';
-  const refused = await propose.run({text: 'Releases ship on Fridays'}, runCtx);
-  assert.equal(refused.ok, false);
-  assert.match(refused.output, /already dismissed/);
-  assert.equal(proposed.length, 2);
+  turn.events = [{type: 'turn.started', text: ' '}];
+  await remember.run({text: 'Automatic fact'}, runCtx);
+  assert.equal(proposed.length, 3);
+  assert.equal(applied.length, 0);
 
   parent.archivedAt = 1;
-  assert.equal((await propose.run({text: 'Anything'}, runCtx)).ok, false);
-  assert.equal(proposed.length, 2);
+  assert.equal((await remember.run({text: 'Anything'}, runCtx)).ok, false);
+  assert.equal(proposed.length, 3);
 });
 
 test('list and search use the same scope as reads, including existing non-child threads', async () => {

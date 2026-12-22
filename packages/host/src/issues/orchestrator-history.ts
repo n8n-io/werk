@@ -4,6 +4,7 @@ import {
   MEMORY_SUMMARY_CHARS,
   type MemoryChange,
   memoryScopeKey,
+  normalizeMemoryText,
   sameMemoryProposal,
 } from '@n8n-werk/protocol';
 import {z} from 'zod';
@@ -129,21 +130,15 @@ export function orchestratorHistoryTools(
           }
         },
       }),
-      propose_project_memory: toolFromDef({
+      remember_in_project: toolFromDef({
         description:
-          'Propose one lasting fact or decision for this project\'s memory, which every thread in the project reads. It is never saved directly: the user sees a card in this chat and decides. Use from "user" when the user stated it in their latest message. One subject per call. Never secrets or personal data.',
+          "Remember one lasting fact or decision in this project's memory, which every thread in the project reads. In a turn the user's own message started it is saved at once; in any other turn (a child's report, an automatic message) it waits for the user on a card in this chat, and the result says which. Use from \"user\" when the user stated it in their latest message. One subject per call. Adds only: it cannot change or remove an entry. Never secrets or personal data.",
         schema: z.strictObject({
           text: z.string().trim().min(1).max(MEMORY_SUMMARY_CHARS),
-          topic: z
-            .string()
-            .trim()
-            .regex(/^[a-z0-9][a-z0-9-]*$/)
-            .max(60)
-            .optional(),
           reason: z.string().trim().max(1000).optional(),
           from: z.enum(['user']).optional(),
         }),
-        async run({text, topic, reason, from}) {
+        async run({text, reason, from}) {
           const unavailable = 'Project memory unavailable.';
 
           try {
@@ -162,25 +157,34 @@ export function orchestratorHistoryTools(
 
             if (!scope) return fail(unavailable);
 
-            // "The user said it" is kept only when the turn was started by a message of theirs, not by a child's
-            // report or the app. Whether the text follows from that message isn't checked: the user's card is.
-            const started = ctx.threads
-              .cachedEvents(threadId)
-              .findLast(e => e.type === 'turn.started');
-
-            const userSaid =
-              from === 'user' &&
+            // Whether a message the user typed started the turn, rather than a child's report or the app. Whether
+            // the text follows from that message isn't checked.
+            const events = ctx.threads.cachedEvents(threadId);
+            const started = events.findLast(e => e.type === 'turn.started');
+            const typed =
               started?.type === 'turn.started' &&
               !started.intent &&
               Boolean(started.text.trim());
+
+            const userSaid = from === 'user' && typed;
+            // Only such a turn saves without asking; one that came in through an outside channel still asks.
+            const direct = typed && !started.external;
+            const turn = events.filter(e => e.type === 'turn.started').length;
 
             const change: MemoryChange = {
               kind: 'add',
               fields: {
                 text,
-                ...(topic && {topic}),
                 confidence: userSaid ? 'observed' : 'inferred',
-                ...(userSaid && {evidence: {kind: 'user-said', from: 'user'}}),
+                ...(userSaid
+                  ? {
+                      evidence: {
+                        kind: 'user-said',
+                        from: 'user',
+                        ...(direct && {turn}),
+                      },
+                    }
+                  : direct && {evidence: {kind: 'transcript', turn}}),
               },
             };
 
@@ -193,16 +197,52 @@ export function orchestratorHistoryTools(
 
             if (dismissed)
               return fail(
-                "Not proposed: the user already dismissed this for the project's memory. Don't propose it again, reworded or not.",
+                "Not saved: the user already dismissed this for the project's memory. Don't try it again, reworded or not.",
               );
 
-            const made =
-              sameMemoryProposal(
-                (await ctx.memory.proposals([scope])).filter(
-                  p => p.status === 'pending',
-                ),
+            const pending = sameMemoryProposal(
+              (await ctx.memory.proposals([scope])).filter(
+                p => p.status === 'pending',
+              ),
+              change,
+            );
+
+            // What already waits on a card stays the user's to answer, so it is never saved twice.
+            if (direct && !pending) {
+              const same = normalizeMemoryText(text);
+              const known = (
+                await ctx.memory.find({scopes: [scope], limit: 500})
+              ).some(e => normalizeMemoryText(e.text) === same);
+
+              if (known)
+                return ok(
+                  "Already in the project's memory: nothing was added.",
+                  'Already remembered',
+                );
+
+              await ctx.memory.apply(
+                scope,
                 change,
-              ) ??
+                `thread:${threadId}`,
+                reason,
+                undefined,
+                userSaid ? 'user' : 'agent',
+              );
+
+              ctx.telemetry.track('memory_updated', {
+                action: 'remember',
+                source: 'agent',
+                scope_kind: scope.kind,
+              });
+
+              return ok(
+                "Saved in the project's memory. The user sees it in this chat and in the project's Memory tab.",
+                'Remembered in project',
+              );
+            }
+
+            const made =
+              pending ??
               (await ctx.memory.propose({
                 scope,
                 change,
@@ -214,7 +254,7 @@ export function orchestratorHistoryTools(
 
             return {
               ...ok(
-                "Not saved yet: it waits for the user's review on a card in this chat. Don't assume it is saved, and don't propose it again.",
+                "Not saved yet: it waits for the user's review on a card in this chat. Don't assume it is saved, and don't try it again.",
                 'Waiting for approval',
               ),
               meta: {memoryProposal: {id: made.id}},

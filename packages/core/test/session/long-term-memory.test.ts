@@ -205,6 +205,29 @@ test('the index shows two entries per topic, then a pointer to open the rest', (
   assert.match(text, /- \(3 more: open topic testing\)/);
 });
 
+test('a flat section lists its entries without topic headings', () => {
+  const text = renderMemory(
+    [
+      {
+        title: 'This named project',
+        flat: true,
+        entries: [
+          {...entry('p', 'Pinned fact', 'launch'), pinned: true},
+          ...['a', 'b', 'c'].map(id => entry(id, `Fact ${id}`, 'project')),
+          entry('old', 'Filed before', 'launch'),
+        ],
+      },
+    ],
+    2000,
+  );
+
+  assert.doesNotMatch(text, /###|open topic/);
+  assert.match(
+    text,
+    /^## This named project\n- Pinned fact .*\n- Fact a .*\n- Fact b .*\n- Fact c .*\n- Filed before .*$/,
+  );
+});
+
 test('a saved file shows by name in the index and in full when read', () => {
   const e = {
     ...entry('q', 'Weekly active users query', 'analytics'),
@@ -660,7 +683,14 @@ test("a change to the named project's memory is proposed without holding the tur
   ).tools.memory!;
 
   const propose = async (text: string) => {
-    const input = {action: 'remember', scope: 'named-project', text};
+    // A topic is left out: the named project's memory has none.
+    const input = {
+      action: 'remember',
+      scope: 'named-project',
+      text,
+      topic: 'launch',
+    };
+
     const approval = await tool.policy.approval!(input, {} as never);
     assert.equal(approval!.decision, 'allow');
     assert.ok(!approval!.needsUser);
@@ -673,6 +703,11 @@ test("a change to the named project's memory is proposed without holding the tur
   assert.match(first.output, /Not saved yet/);
   assert.deepEqual(first.meta, {memoryProposal: {id: 'mp_0'}});
   assert.deepEqual(held[0]?.scope, group);
+  assert.deepEqual(held[0]?.change, {
+    kind: 'add',
+    fields: {text: 'Ship behind a flag', confidence: 'observed'},
+  });
+
   assert.equal(held[0]?.source, 'thread:t1');
 
   assert.deepEqual((await propose('ship behind a  flag!')).meta, {

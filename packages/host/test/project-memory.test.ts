@@ -5,7 +5,11 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 
 import {memoryTools} from '@n8n-werk/core';
-import {type MemoryScope, memoryScopeKey} from '@n8n-werk/protocol';
+import {
+  type MemoryScope,
+  memoryScopeKey,
+  PROJECT_MEMORY_TOPIC,
+} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../src/app-context.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
@@ -269,6 +273,12 @@ test('a proposal comes back at once with its id, and its card state follows the 
   const pending = await handlers.memoryProposal(proposalId);
   assert.equal(pending?.proposal.status, 'pending');
   assert.equal(pending?.proposal.reason, 'The user set the date.');
+  // The topic the agent sent is left out: the project's memory has none.
+  assert.deepEqual(pending?.proposal.change, {
+    kind: 'add',
+    fields: {text: 'Launch A ships in March', confidence: 'observed'},
+  });
+
   assert.equal(pending?.projectName, 'A');
   assert.equal(pending?.stale, undefined);
 
@@ -292,6 +302,7 @@ test('a proposal comes back at once with its id, and its card state follows the 
 
   assert.equal(entry?.text, 'Launch A ships on March 3');
   assert.deepEqual(entry?.scope, scope('a'));
+  assert.equal(entry?.topic, PROJECT_MEMORY_TOPIC);
   const approved = await handlers.memoryProposal(proposalId);
   assert.equal(approved?.proposal.status, 'approved');
   assert.equal(
@@ -458,4 +469,49 @@ test('deleting a named project deletes its memory and pending proposals, and not
   assert.deepEqual(await memory.history(gone!.id), []);
   assert.equal((await memory.find({scopes: [scope('b')]}))[0]?.id, kept!.id);
   assert.equal((await memory.find({scopes: [workspace]})).length, 1);
+});
+
+test("a named project's entries all get the one topic, and a thread's direct save names its project", async () => {
+  const {id, memory, scope, ctx} = await fixture();
+  const filed = {
+    kind: 'add',
+    fields: {text: 'A ships in March', topic: 'launch', confidence: 'observed'},
+  } as const;
+
+  const entry = await memory.apply(
+    scope('a'),
+    filed,
+    'thread:t1',
+    undefined,
+    undefined,
+    'agent',
+  );
+
+  assert.equal(entry?.topic, PROJECT_MEMORY_TOPIC);
+  assert.equal(entry?.origin, 'agent');
+  assert.equal(entry?.source, 'thread:t1');
+  assert.equal(entry?.writer?.actor, 'thread:t1');
+
+  const moved = await memory.apply(
+    scope('a'),
+    {kind: 'update', entryId: entry!.id, fields: {topic: 'dates'}},
+    'user',
+  );
+
+  assert.equal(moved?.topic, PROJECT_MEMORY_TOPIC);
+
+  // Elsewhere topics work as before, and a direct change is the user's unless said otherwise.
+  const workspace = await memory.apply(
+    {kind: 'project', projectId: id},
+    filed,
+    'user',
+  );
+
+  assert.equal(workspace?.topic, 'launch');
+  assert.equal(workspace?.origin, 'user');
+
+  const learned = await memoryHandlers(ctx).memoryLearned('t1');
+  assert.equal(learned.length, 1);
+  assert.equal(learned[0]?.projectName, 'A');
+  assert.deepEqual(learned[0]?.scope, scope('a'));
 });

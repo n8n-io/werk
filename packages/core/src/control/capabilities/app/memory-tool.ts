@@ -118,7 +118,7 @@ const Input = z.object({
     .max(60)
     .optional()
     .describe(
-      'remember/update: lowercase words joined by -, e.g. "testing"; reuse an existing topic when one fits. open: the topic to open.',
+      'remember/update: lowercase words joined by -, e.g. "testing"; reuse an existing topic when one fits. Leave it out for scope \'named-project\', whose memory has no topics. open: the topic to open.',
     ),
   artifact: MemoryArtifact.optional().describe(
     'remember/update: a reusable file to keep with the entry, e.g. a SQL query or script that took work to get right: {name: "keep_rate.sql", body: "..."}. The summary says what it is for.',
@@ -329,6 +329,7 @@ export async function memoryTools(
     Promise.all(
       scopesNow().map(async scope => ({
         title: titleOf(scope),
+        flat: scope.kind === 'group',
         entries: remember(
           await store.find({scopes: [scope], ...visFilter, limit: 200}),
         ),
@@ -603,7 +604,8 @@ export async function memoryTools(
               text: input.text!,
               ...(input.details?.length && {details: input.details}),
               ...(input.artifact && {artifact: input.artifact}),
-              ...(input.topic && {topic: input.topic}),
+              // A named project's memory has no topics.
+              ...(input.topic && !group && {topic: input.topic}),
               ...(input.when?.length && {when: input.when}),
               confidence: input.inferred ? 'inferred' : 'observed',
               ...(from && {evidence: evidenceFrom(from)}),
@@ -637,7 +639,8 @@ export async function memoryTools(
               ...(input.text && {text: input.text}),
               ...(input.details && {details: input.details}),
               ...(input.artifact && {artifact: input.artifact}),
-              ...(input.topic && {topic: input.topic}),
+              ...(input.topic &&
+                entry.scope.kind !== 'group' && {topic: input.topic}),
               ...(input.when && {when: input.when}),
               ...(from && {evidence: evidenceFrom(from)}),
               ...(from === 'user' && {confidence: 'observed'}),

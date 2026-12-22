@@ -127,6 +127,7 @@ export async function longTermForObserver(
       all.map(async scope => ({
         title: memoryScopeKey(scope),
         entries: await memory.find({scopes: [scope], limit: 200}),
+        flat: scope.kind === 'group',
       })),
     ),
   );

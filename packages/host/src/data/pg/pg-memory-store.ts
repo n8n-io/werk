@@ -17,6 +17,7 @@ import {
   MemorySecretError,
   type MemoryStore,
   memoryWriter,
+  PROJECT_MEMORY_TOPIC,
   PROPOSAL_TTL_MS,
 } from '@n8n-werk/protocol';
 
@@ -440,13 +441,14 @@ export class PgMemoryStore implements MemoryStore {
     actor: MemoryActor,
     reason?: string,
     source?: string,
+    origin: MemoryOrigin = 'user',
   ): Promise<MemoryEntry | null> {
     await this.ensureMigrated();
     const entry = await this.writeEntry(
       scope,
       change,
       source ?? actor,
-      'user',
+      origin,
       actor,
       reason,
     );
@@ -745,7 +747,11 @@ export class PgMemoryStore implements MemoryStore {
     if (change.kind === 'add') {
       const entry: MemoryEntry = {
         ...change.fields,
-        topic: change.fields.topic ?? 'general',
+        // A named project's memory has no topics.
+        topic:
+          scope.kind === 'group'
+            ? PROJECT_MEMORY_TOPIC
+            : (change.fields.topic ?? 'general'),
         id: `m_${randomUUID()}`,
         scope,
         source,
@@ -779,7 +785,10 @@ export class PgMemoryStore implements MemoryStore {
       ...before,
       ...change.fields,
       writer: memoryWriter(change.fields, actor, now, before),
-      topic: change.fields.topic ?? before.topic,
+      topic:
+        scope.kind === 'group'
+          ? before.topic
+          : (change.fields.topic ?? before.topic),
       status: change.status ?? before.status,
       updatedAt: now,
       version: before.version + 1,
