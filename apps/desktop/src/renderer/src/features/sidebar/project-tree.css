@@ -1,7 +1,8 @@
 /* The chevron center is 12.5px from the project edge. Worktree icons
    sit 16px inside their row (8px inset plus half the icon slot). */
 .project-tree {
-  --guide: color-mix(in srgb, var(--color-ink) 23%, transparent);
+  /* Mix once against the sidebar so overlapping elbows cannot double the tint. */
+  --guide: color-mix(in srgb, var(--color-ink) 23%, var(--color-canvas));
   --indent: 14px;
   --axis: 12px;
   position: relative;
