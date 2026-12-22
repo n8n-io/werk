@@ -11,17 +11,17 @@ import {
   symlinkSync,
   unlinkSync,
 } from 'node:fs';
-import {delimiter, dirname, join} from 'node:path';
+import {basename, delimiter, dirname, join} from 'node:path';
 
-import type {Handlers} from '@n8n-loop/host';
-import type {CliInstallStatus} from '@n8n-loop/protocol/host-api/ipc';
+import type {Handlers} from '@n8n-werk/host';
+import type {CliInstallStatus} from '@n8n-werk/protocol/host-api/ipc';
 import {app} from 'electron';
 
-/** Where `loop` goes: on every Mac's PATH through `/etc/paths`, as VS Code's `code` does. */
-const CLI_LINK_PATH = '/usr/local/bin/loop';
+/** Where `werk` goes: on every Mac's PATH through `/etc/paths`, as VS Code's `code` does. */
+const CLI_LINK_PATH = '/usr/local/bin/werk';
 
-/** The app's launcher for its agent CLI, inside the bundle (`resources/bin/loop`, shipped by electron-builder.yml). */
-const LAUNCHER = 'bin/loop';
+/** The app's launcher for its agent CLI, inside the bundle (`resources/bin/werk`, shipped by electron-builder.yml). */
+const LAUNCHER = 'bin/werk';
 
 /**
  * Runs as root, with the paths as `$1`… so no path is ever pasted into the script. `-n` replaces a link to a folder
@@ -53,7 +53,7 @@ export interface CliInstallEnv {
   runAsAdmin: (script: string, args: string[]) => Promise<void>;
 }
 
-/** `loop` on PATH: what's there, and putting this app's link there or taking it off. */
+/** `werk` on PATH: what's there, and putting this app's link there or taking it off. */
 interface CliInstall {
   status(): CliInstallStatus;
   /** Rejects, with nothing written, when something else is there and `replace` is false. */
@@ -79,7 +79,7 @@ function isExecutableFile(path: string): boolean {
 }
 
 /**
- * Puts `loop` on PATH as a link to this app's launcher, so it runs the agent CLI that ships in the app and follows it
+ * Puts `werk` on PATH as a link to this app's launcher, so it runs the agent CLI that ships in the app and follows it
  * through updates. Every call ends by reading the disk again, so callers show what's there, not what was meant.
  */
 export function cliInstall(env: CliInstallEnv): CliInstall {
@@ -97,11 +97,13 @@ export function cliInstall(env: CliInstallEnv): CliInstall {
     return undefined;
   }
 
-  /** The first `loop` a new terminal finds before the target, when it isn't the target. */
+  /** The first `werk` a new terminal finds before the target, when it isn't the target. */
   function shadowedBy(): string | undefined {
+    const commandName = basename(target);
+
     for (const dir of env.searchPath()?.split(delimiter) ?? []) {
       if (!dir) continue;
-      const found = join(dir, 'loop');
+      const found = join(dir, commandName);
       if (found === target || dir === dirname(target)) return undefined;
       if (isExecutableFile(found)) return found;
     }
@@ -145,7 +147,7 @@ export function cliInstall(env: CliInstallEnv): CliInstall {
     }
   }
 
-  /** `ln -sfn` as this user: a new link beside the target, renamed over it, so `loop` is never missing midway. */
+  /** `ln -sfn` as this user: a new link beside the target, renamed over it, so `werk` is never missing midway. */
   function link(): void {
     const temp = `${target}.${process.pid}.tmp`;
     mkdirSync(dirname(target), {recursive: true});
@@ -164,11 +166,12 @@ export function cliInstall(env: CliInstallEnv): CliInstall {
     const before = status();
 
     if (before.state === 'unavailable')
-      throw new Error(`n8n Loop can't install ${target} (${before.reason}).`);
+      throw new Error(`n8n Werk can't install ${target} (${before.reason}).`);
+    if (before.state === 'installed') return before;
 
     if (before.state === 'other') {
       if (lstatSync(target).isDirectory())
-        throw new Error(`${target} is a folder, so n8n Loop won't replace it.`);
+        throw new Error(`${target} is a folder, so n8n Werk won't replace it.`);
       if (!replace)
         throw new Error(`${target} already exists. Replace it to install.`);
     }
@@ -192,7 +195,7 @@ export function cliInstall(env: CliInstallEnv): CliInstall {
     if (before.state === 'missing' || before.state === 'unavailable')
       return before;
     if (before.state === 'other')
-      throw new Error(`${target} isn't n8n Loop's, so it stays.`);
+      throw new Error(`${target} isn't n8n Werk's, so it stays.`);
 
     try {
       unlinkSync(target);
@@ -209,12 +212,12 @@ export function cliInstall(env: CliInstallEnv): CliInstall {
 
 /**
  * Runs `script` as root through the system's password prompt. AppleScript quotes each argument itself (`quoted
- * form of`), so paths with spaces, like `n8n Loop.app`, pass through whole.
+ * form of`), so paths with spaces, like `n8n Werk.app`, pass through whole.
  */
 function runAsAdmin(script: string, args: string[]): Promise<void> {
   const apple = [
     'on run argv',
-    'set cmd to "/bin/sh -c " & quoted form of item 1 of argv & " loop"',
+    'set cmd to "/bin/sh -c " & quoted form of item 1 of argv & " werk"',
     'repeat with arg in rest of argv',
     'set cmd to cmd & " " & quoted form of arg',
     'end repeat',

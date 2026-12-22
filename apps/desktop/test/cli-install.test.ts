@@ -34,7 +34,7 @@ const cliInstall = (env: Env) => mod.cliInstall(env);
 /** A fake machine: the app's launcher and a `bin` folder in a temp folder, with an admin runner that runs as this user. */
 function machine(overrides: Partial<Env> = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cli-install-')));
-  const launcher = join(root, 'n8n Loop.app/Contents/Resources/bin/loop');
+  const launcher = join(root, 'n8n Werk.app/Contents/Resources/bin/werk');
   mkdirSync(join(launcher, '..'), {recursive: true});
   writeFileSync(launcher, '#!/bin/sh\necho app\n', {mode: 0o755});
   const bin = join(root, 'usr/local/bin');
@@ -45,11 +45,11 @@ function machine(overrides: Partial<Env> = {}) {
     isPackaged: true,
     inApplications: true,
     launcher,
-    target: join(bin, 'loop'),
+    target: join(bin, 'werk'),
     searchPath: () => bin,
     runAsAdmin: async (script, args) => {
       admin.push(args);
-      await promisify(execFile)('/bin/sh', ['-c', script, 'loop', ...args]);
+      await promisify(execFile)('/bin/sh', ['-c', script, 'werk', ...args]);
     },
     ...overrides,
   };
@@ -102,7 +102,7 @@ test("uninstall removes only this app's link", async () => {
 
   // Someone else's file stays, and so does a link to another app.
   writeFileSync(m.target, 'other');
-  await assert.rejects(command.uninstall(), /isn't n8n Loop's/);
+  await assert.rejects(command.uninstall(), /isn't n8n Werk's/);
   assert.equal(onDisk(m.target), 'file: other');
 });
 
@@ -149,14 +149,14 @@ test('a link to another app is other, with where it points', () => {
   const m = machine();
   mkdirSync(m.bin, {recursive: true});
   symlinkSync(
-    '/Applications/Old Loop.app/Contents/Resources/bin/loop',
+    '/Applications/Old Werk.app/Contents/Resources/bin/werk',
     m.target,
   );
 
   assert.deepEqual(cliInstall(m.env).status(), {
     state: 'other',
     path: m.target,
-    target: '/Applications/Old Loop.app/Contents/Resources/bin/loop',
+    target: '/Applications/Old Werk.app/Contents/Resources/bin/werk',
   });
 });
 
@@ -196,8 +196,15 @@ test('install and uninstall can run twice with the same result', async () => {
   const command = cliInstall(m.env);
 
   await command.install(false);
-  assert.equal((await command.install(false)).state, 'installed');
-  assert.equal(onDisk(m.target), `link → ${m.launcher}`);
+  chmodSync(m.bin, 0o555);
+
+  try {
+    assert.equal((await command.install(false)).state, 'installed');
+    assert.deepEqual(m.admin, [], 'already-installed link needs no password');
+    assert.equal(onDisk(m.target), `link → ${m.launcher}`);
+  } finally {
+    chmodSync(m.bin, 0o755);
+  }
 
   await command.uninstall();
   assert.equal((await command.uninstall()).state, 'missing');
@@ -211,15 +218,15 @@ test('a folder at the target is never replaced', async () => {
   assert.ok(lstatSync(m.target).isDirectory());
 });
 
-test('installed names an earlier loop on PATH that a new terminal runs instead', async () => {
+test('installed names an earlier werk on PATH that a new terminal runs instead', async () => {
   const m = machine();
   const npm = join(m.root, 'npm/bin');
   mkdirSync(npm, {recursive: true});
-  writeFileSync(join(npm, 'loop'), '#!/bin/sh\n', {mode: 0o755});
+  writeFileSync(join(npm, 'werk'), '#!/bin/sh\n', {mode: 0o755});
   const plain = join(m.root, 'plain');
   mkdirSync(plain);
   // Not executable, so a shell skips it.
-  writeFileSync(join(plain, 'loop'), 'text');
+  writeFileSync(join(plain, 'werk'), 'text');
 
   const command = cliInstall({
     ...m.env,
@@ -229,10 +236,10 @@ test('installed names an earlier loop on PATH that a new terminal runs instead',
   assert.deepEqual(await command.install(false), {
     state: 'installed',
     path: m.target,
-    shadowedBy: join(npm, 'loop'),
+    shadowedBy: join(npm, 'werk'),
   });
 
-  // After the target on PATH, another loop doesn't shadow it.
+  // After the target on PATH, another werk doesn't shadow it.
   const after = cliInstall({
     ...m.env,
     searchPath: () => [m.bin, npm].join(':'),

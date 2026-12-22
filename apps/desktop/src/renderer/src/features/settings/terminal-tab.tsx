@@ -1,4 +1,4 @@
-import type {CliInstallStatus} from '@n8n-loop/protocol/host-api/ipc';
+import type {CliInstallStatus} from '@n8n-werk/protocol/host-api/ipc';
 import type {
   InstalledFont,
   TerminalShellConfig,
@@ -145,17 +145,17 @@ const TerminalSample = deferred(() =>
   import('./terminal-sample').then(m => m.TerminalSample),
 );
 
-/** Why this app can't put `loop` on PATH, by `CliInstallStatus` reason. */
+/** Why this app can't put `werk` on PATH, by `CliInstallStatus` reason. */
 const CLI_UNAVAILABLE: Record<
   Extract<CliInstallStatus, {state: 'unavailable'}>['reason'],
   string
 > = {
-  'not-mac': 'Available in n8n Loop for macOS.',
+  'not-mac': 'Available in n8n Werk for macOS.',
   'not-packaged': 'Available in the installed app, not in a dev build.',
-  'not-in-applications': 'Move n8n Loop to Applications to install it.',
+  'not-in-applications': 'Move n8n Werk to Applications to install it.',
 };
 
-/** What the Loop CLI row says for `status`. */
+/** What the Werk CLI row says for `status`. */
 function cliDescription(status: CliInstallStatus | null): string {
   switch (status?.state) {
     case 'unavailable':
@@ -165,13 +165,15 @@ function cliDescription(status: CliInstallStatus | null): string {
         ? `Installed at ${status.path}, but a new terminal runs ${status.shadowedBy} first.`
         : `Installed at ${status.path}.`;
     case 'other':
-      return `${status.path} belongs to something else.`;
+      return status.target
+        ? `${status.path} points to ${status.target}.`
+        : `${status.path} belongs to something else.`;
     default:
-      return 'Run n8n Loop from any terminal as loop.';
+      return 'Run n8n Werk from any terminal as werk.';
   }
 }
 
-/** Puts `loop` on PATH as this app's agent CLI, or takes it off; read again when the window regains focus. */
+/** Puts `werk` on PATH as this app's agent CLI, or takes it off; read again when the window regains focus. */
 function CliInstallRow({
   api,
 }: {
@@ -222,7 +224,7 @@ function CliInstallRow({
     if (
       replace &&
       !confirm(
-        `Replace ${status.path}? It isn't n8n Loop's. n8n Loop puts its own loop command there instead.`,
+        `Replace ${status.path}? It isn't n8n Werk's. n8n Werk puts its own werk command there instead.`,
       )
     )
       return;
@@ -233,7 +235,7 @@ function CliInstallRow({
   return (
     // After the Environment list, which isn't a row, so the rows' own divider doesn't apply.
     <SettingsRow
-      title="Loop CLI"
+      title="Werk CLI"
       className="border-t border-hairline-soft"
       description={
         <>

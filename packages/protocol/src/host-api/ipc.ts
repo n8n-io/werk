@@ -1866,7 +1866,7 @@ export interface KeepAwakeState {
 }
 
 /**
- * Whether `loop` is on PATH as this app's agent CLI: `installed` is a link at `path` to this app's launcher,
+ * Whether `werk` is on PATH as this app's agent CLI: `installed` is a link at `path` to this app's launcher,
  * `other` is anything else there (`target` when it's a link), and `unavailable` says why this app can't install it.
  */
 export type CliInstallStatus =
@@ -1875,7 +1875,7 @@ export type CliInstallStatus =
       reason: 'not-mac' | 'not-packaged' | 'not-in-applications';
     }
   | {state: 'missing'; path: string}
-  /** `shadowedBy`: another `loop` earlier on the login shell's PATH, which a new terminal runs instead. */
+  /** `shadowedBy`: another `werk` earlier on the login shell's PATH, which a new terminal runs instead. */
   | {state: 'installed'; path: string; shadowedBy?: string}
   | {state: 'other'; path: string; target?: string};
 

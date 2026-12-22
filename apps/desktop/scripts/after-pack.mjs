@@ -309,12 +309,8 @@ export default async function afterPack(context) {
     }
   }
 
-  // 4. Ensure the `loop` launcher (Resources/bin/loop, electron-builder.yml) is executable before signing.
-  if (
-    ensureExecutable(
-      join(context.appOutDir, appName, 'Contents', 'Resources', 'bin', 'loop'),
-    )
-  ) {
+  // 4. Ensure the `werk` launcher (Resources/bin/werk, electron-builder.yml) is executable before signing.
+  if (mac && ensureExecutable(join(resources, 'bin', 'werk'))) {
     chmodCount += 1;
   }
 

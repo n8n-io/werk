@@ -1,5 +1,5 @@
 #!/bin/sh
-# `loop` in a terminal: Settings › Terminal › Shell links /usr/local/bin/loop here (src/main/cli-install.ts). Runs
+# `werk` in a terminal: Settings › Terminal › Shell links /usr/local/bin/werk here (src/main/cli-install.ts). Runs
 # the agent CLI that ships in this app (Resources/cli) with the app's own binary as Node, so it needs no Node on PATH
 # and runs the app's version after every update. Resources/cli/app-modules.mjs finds the CLI's packages in app.asar.
 set -e
@@ -18,6 +18,6 @@ done
 resources=$(cd "$(dirname "$self")/.." && pwd -P)
 
 export ELECTRON_RUN_AS_NODE=1
-exec "$(dirname "$resources")/MacOS/n8n Loop" \
+exec "$(dirname "$resources")/MacOS/n8n Werk" \
   --import "$resources/cli/app-modules.mjs" \
-  "$resources/cli/loop.mjs" "$@"
+  "$resources/cli/werk.mjs" "$@"
