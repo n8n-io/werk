@@ -49,12 +49,17 @@ export interface MemoryDeps {
 }
 
 /** Long-term memory store implemented by either `PgMemoryStore` (Postgres) or `JsonMemoryStore` (files/memory). */
-type HostMemoryStore = MemoryStore & {
+export type HostMemoryStore = MemoryStore & {
   adopt(
     entries: readonly MemoryEntry[],
     reason: string,
   ): Promise<MemoryEntry[]>;
   rescope(from: MemoryScope, to: MemoryScope, reason: string): Promise<number>;
+  /**
+   * Removes a named project's entries and pending proposals for good, with their history, when the named project is
+   * deleted. Only takes a `group` scope. Returns how many entries it removed.
+   */
+  deleteGroupMemory(scope: MemoryScope): Promise<number>;
   ensureMigrated?(): Promise<void>;
 };
 

@@ -10,6 +10,7 @@ import {
 import {rm} from 'node:fs/promises';
 import path from 'node:path';
 
+import {memoryScopeKey} from '@n8n-werk/protocol';
 import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
@@ -149,6 +150,12 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         !t.archivedAt,
     );
 
+    const memoryKey = memoryScopeKey({kind: 'group', projectId: id, groupId});
+    const memories =
+      (await ctx.memory.scopes()).find(
+        s => memoryScopeKey(s.scope) === memoryKey,
+      )?.count ?? 0;
+
     const revision = createHash('sha256')
       .update(
         JSON.stringify([
@@ -156,6 +163,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
           group,
           threads.map(t => t.id).sort(),
           orchestrator?.id ?? null,
+          memories,
         ]),
       )
       .digest('hex');
@@ -165,6 +173,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       worktrees: trees.size,
       threads: threads.length,
       hasOrchestrator: Boolean(orchestrator),
+      memories,
       links:
         group.issueIds.length +
         group.linearProjectIds.length +
@@ -391,6 +400,13 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
         for (const threadId of archived) ctx.threads.discard(threadId);
         await store.flush();
+        // The project's own memory goes with it; the workspace's stays.
+        await ctx.memory.deleteGroupMemory({
+          kind: 'group',
+          projectId: id,
+          groupId,
+        });
+
         await forgetLinearGroup(ctx, id, groupId).catch(err =>
           console.warn(
             'Could not clear the deleted project’s ticket cache.',

@@ -3,7 +3,11 @@ import type {MemoryLearned} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {projectMemoryScopes} from '../memory/long-term-memory';
+import {projectsEnabled} from '../issues/projects-flag';
+import {
+  projectMemoryScopes,
+  staleGroupProposal,
+} from '../memory/long-term-memory';
 
 type MemoryHandlers = Pick<
   Handlers,
@@ -26,7 +30,13 @@ type MemoryHandlers = Pick<
 export function memoryHandlers(
   ctx: Pick<
     AppContext,
-    'memory' | 'dreamer' | 'memoryWatch' | 'store' | 'threads' | 'telemetry'
+    | 'memory'
+    | 'dreamer'
+    | 'memoryWatch'
+    | 'store'
+    | 'threads'
+    | 'telemetry'
+    | 'settings'
   >,
 ): MemoryHandlers {
   const {memory} = ctx;
@@ -38,6 +48,18 @@ export function memoryHandlers(
     memoryScopes: () => memory.scopes(),
     memoryProposals: scopes => memory.proposals(scopes),
     memoryApprove: async (id, revised) => {
+      // A change to a named project's memory may have waited while its thread moved on, or the project was deleted.
+      const proposal = (await memory.proposals()).find(p => p.id === id);
+      const stale =
+        proposal &&
+        staleGroupProposal(ctx.store, proposal, projectsEnabled(ctx));
+
+      if (stale) {
+        await memory.reject(id);
+
+        throw new Error(`Not saved: ${stale}`);
+      }
+
       const entry = await memory.approve(id, 'user', revised);
       ctx.memoryWatch.feedback(id, true, entry?.id);
       ctx.telemetry.track('memory_proposal_responded', {decision: 'approve'});

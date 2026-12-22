@@ -63,6 +63,8 @@ function fixture() {
       find: async () => [
         {scope: {kind: 'project', projectId: 'p'}, text: 'allowed'},
         {scope: {kind: 'project', projectId: 'other'}, text: 'foreign'},
+        {scope: {kind: 'group', projectId: 'p', groupId: 'g'}, text: 'own'},
+        {scope: {kind: 'group', projectId: 'p', groupId: 'x'}, text: 'sibling'},
         {
           scope: {kind: 'project', projectId: 'p'},
           visibility: 'team:other',
@@ -114,7 +116,7 @@ test('workspace search filters scope and loses access with the project', async (
   assert.ok(memory);
   assert.deepEqual(
     JSON.parse((await memory.run({query: 'find'}, runCtx)).output),
-    ['allowed'],
+    ['allowed', 'own'],
   );
 
   parent.archivedAt = 1;

@@ -24,7 +24,6 @@ import {
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
-import type {MemoryStore} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   ModelPricing,
@@ -54,7 +53,7 @@ import {
   composeBots,
   moveOldAutomations,
 } from './composition/bots';
-import {composeMemory} from './composition/memory';
+import {composeMemory, type HostMemoryStore} from './composition/memory';
 import {composeMods} from './composition/mods';
 import {composeThreadRoutines} from './composition/thread-routines';
 import {sessionTools} from './composition/tools';
@@ -77,6 +76,7 @@ import {readThemes, themesDir} from './handlers/theme-handlers';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
 import {reportChildOutcome} from './issues/orchestrator-context';
+import {projectsEnabled} from './issues/projects-flag';
 import {createThreadOutcomes} from './issues/thread-outcomes';
 import type {MemoryWatch} from './memory-watch';
 import type {MemoryCallLog} from './memory-watch/call-log';
@@ -85,6 +85,7 @@ import {
   longTermForObserver,
   memoryOn,
   projectMemoryScopes,
+  threadMemoryScopes,
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
 import {modelPrice} from './model-price';
@@ -184,7 +185,7 @@ export class AppContext {
   /** Durable threads only: a Git ref and turn history would outlive an ephemeral host. */
   readonly snapshots?: ThreadSnapshots;
   /** Long-term memory: facts every thread of every project can use, kept by the host. */
-  readonly memory!: MemoryStore;
+  readonly memory!: HostMemoryStore;
   /** Tidies long-term memory once a day, as proposals the user approves. */
   readonly dreamer!: Dreamer;
   /** Skills the agent learned for each project, kept in the data folder rather than the repository. */
@@ -649,12 +650,17 @@ export class AppContext {
         : undefined,
       images: this.env.images,
       longTerm: {
-        render: async projectId =>
+        render: async (projectId, threadId) =>
           !memoryOn(store, projectId)
             ? ''
             : longTermForObserver(
                 this.memory,
-                projectMemoryScopes(store, projectId),
+                threadMemoryScopes(
+                  store,
+                  projectId,
+                  threadId,
+                  projectsEnabled(this),
+                ),
               ),
         durable: () => {},
         sessionSummary: (projectId, threadId, title, observations) => {
@@ -1169,7 +1175,7 @@ export class AppContext {
       telemetry: ctx.telemetry,
     });
 
-    (ctx as {memory: MemoryStore}).memory = mem.memory;
+    (ctx as {memory: HostMemoryStore}).memory = mem.memory;
     (ctx as {memoryCalls: MemoryCallLog}).memoryCalls = mem.memoryCalls;
     (ctx as {learnedSkills: SkillStores}).learnedSkills = mem.learnedSkills;
     (ctx as {skillWatch: SkillWatch}).skillWatch = mem.skillWatch;

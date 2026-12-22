@@ -410,6 +410,7 @@ test('group deletion drains an orchestrator waiting for approval before discardi
   const ctx = Object.assign(Object.create(AppContext.prototype), {
     settings: {featureFlag: (id: string) => id === 'projects'},
     store,
+    memory: {scopes: async () => [], deleteGroupMemory: async () => 0},
     threads,
     storage: fileStorage(dir),
     queue: {

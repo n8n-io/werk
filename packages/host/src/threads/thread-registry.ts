@@ -112,7 +112,7 @@ export interface ThreadRegistryDeps {
   ): Promise<ExtraTools>;
   /** Long-term memory: what the Observer is shown, and where the facts it finds worth keeping go. */
   longTerm?: {
-    render(projectId: string): Promise<string>;
+    render(projectId: string, threadId: string): Promise<string>;
     durable(
       projectId: string,
       threadId: string,
@@ -839,7 +839,7 @@ export class ThreadRegistry {
       memory: {
         ...(typeof harness.memory === 'object' && harness.memory),
         ...(this.deps.longTerm && {
-          longTerm: () => this.deps.longTerm!.render(meta.projectId),
+          longTerm: () => this.deps.longTerm!.render(meta.projectId, threadId),
         }),
       },
       onMemory: event => {

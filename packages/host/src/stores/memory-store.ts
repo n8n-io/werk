@@ -244,6 +244,36 @@ export class JsonMemoryStore implements MemoryStore {
     return entry;
   }
 
+  /**
+   * Removes a named project's entries and pending proposals for good, with their history, so nothing of it can be
+   * undone back. Returns how many entries it removed.
+   */
+  async deleteGroupMemory(scope: MemoryScope): Promise<number> {
+    if (scope.kind !== 'group')
+      throw new Error("Only a named project's memory can be deleted.");
+    const key = memoryScopeKey(scope);
+    const inScope = (e: MemoryEntry | null) =>
+      e !== null && memoryScopeKey(e.scope) === key;
+
+    const history = await this.logs.read<MemoryRevision>(HISTORY);
+    const kept = history.filter(r => !inScope(r.after ?? r.before));
+    if (kept.length !== history.length) await this.logs.replace(HISTORY, kept);
+
+    await this.refresh();
+    const entries = this.data.entries.filter(e => !inScope(e));
+    const removed = this.data.entries.length - entries.length;
+    const proposals = this.data.proposals.filter(
+      p => memoryScopeKey(p.scope) !== key,
+    );
+
+    if (removed || proposals.length !== this.data.proposals.length) {
+      this.data = {...this.data, entries, proposals};
+      await this.save();
+    }
+
+    return removed;
+  }
+
   async history(entryId: string): Promise<MemoryRevision[]> {
     return (await this.logs.read<MemoryRevision>(HISTORY)).filter(
       r => r.entryId === entryId,

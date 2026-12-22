@@ -441,6 +441,42 @@ export class PgMemoryStore implements MemoryStore {
     return entry;
   }
 
+  /**
+   * Removes a named project's entries and pending proposals for good, with their history, so nothing of it can be
+   * undone back. Returns how many entries it removed.
+   */
+  async deleteGroupMemory(scope: MemoryScope): Promise<number> {
+    if (scope.kind !== 'group')
+      throw new Error("Only a named project's memory can be deleted.");
+    const key = memoryScopeKey(scope);
+    await this.ensureMigrated();
+
+    const removed = await this.sql.transaction(async tx => {
+      await tx.query(
+        'delete from memory_proposals where account_id = $1 and scope_key = $2',
+        [this.accountId, key],
+      );
+
+      const entries = await tx.query<{id: string}>(
+        'delete from memories where account_id = $1 and scope_key = $2 returning id',
+        [this.accountId, key],
+      );
+
+      // The scope changes() goes by; a removal only has a before snapshot.
+      await tx.query(
+        `delete from log_entries where account_id = $1 and stream = $2
+           and coalesce(entry #> '{after,scope}', entry #> '{before,scope}')::jsonb = $3::jsonb`,
+        [this.accountId, HISTORY_LOG, JSON.stringify(scope)],
+      );
+
+      return entries.length;
+    });
+
+    this.notify();
+
+    return removed;
+  }
+
   async history(entryId: string): Promise<MemoryRevision[]> {
     return (await this.logs.read<MemoryRevision>(HISTORY_LOG)).filter(
       r => r.entryId === entryId,

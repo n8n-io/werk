@@ -1,11 +1,13 @@
 import {fail, ok, toolFromDef, type ToolProvider} from '@n8n-werk/core';
-import type {CoreEvent} from '@n8n-werk/protocol';
+import {type CoreEvent, memoryScopeKey} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
+import {threadMemoryScopes} from '../memory/long-term-memory';
 import {findSecrets} from '../secret-scan';
 import {threadStarterHost} from '../threads/thread-starter';
 import {projectScope} from './project-evidence';
+import {projectsEnabled} from './projects-flag';
 
 const page = {
   offset: z.int().nonnegative().optional(),
@@ -73,7 +75,7 @@ export function orchestratorHistoryTools(
     tools: {
       search_workspace_memory: toolFromDef({
         description:
-          'Find saved memories for this workspace only. No writes or conversation search.',
+          'Find saved memories for this workspace and this project only. No writes or conversation search.',
         concurrent: true,
         readOnly: true,
         schema: z.strictObject({query: z.string().trim().min(1).max(500)}),
@@ -89,8 +91,17 @@ export function orchestratorHistoryTools(
           try {
             if (!projectId || !groupId || !allowed()) return fail(unavailable);
             const visibilities = ['private', 'org'];
+            // The workspace's, and this orchestrator's own project's; never another project's.
+            const s = threadMemoryScopes(
+              ctx.store,
+              projectId,
+              threadId,
+              projectsEnabled(ctx),
+            );
+
+            const keys = [s.project, ...s.alsoRead].map(memoryScopeKey);
             const entries = await ctx.memory.find({
-              scopes: [{kind: 'project', projectId}],
+              scopes: [s.project, ...s.alsoRead],
               text: query,
               visibilities,
               limit: 20,
@@ -102,8 +113,7 @@ export function orchestratorHistoryTools(
               .filter(
                 e =>
                   visibilities.includes(e.visibility ?? 'private') &&
-                  e.scope.kind === 'project' &&
-                  e.scope.projectId === projectId,
+                  keys.includes(memoryScopeKey(e.scope)),
               )
               .map(e => safe(e.text).slice(0, 800));
 

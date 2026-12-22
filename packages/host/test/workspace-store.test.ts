@@ -292,6 +292,7 @@ test('named project orchestrators stay unique, checkout-free and scoped across s
     projectHandlers({
       store,
       storage: fileStorage(dataDir),
+      memory: {scopes: async () => [], deleteGroupMemory: async () => 0},
       bots: {ofProject: () => undefined},
       settings: {
         featureFlag: (id: string) => id === 'projects',
@@ -384,6 +385,7 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   const handlers = projectHandlers({
     store,
     storage: fileStorage(dataDir),
+    memory: {scopes: async () => [], deleteGroupMemory: async () => 0},
     bots: {ofProject: () => undefined},
     settings: {
       featureFlag: (id: string) => id === 'projects',
