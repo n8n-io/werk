@@ -462,6 +462,8 @@ export function boardService(ctx: AppContext) {
   function requireThread(threadId: string): ThreadMeta {
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
+    if (t.orchestratorGroupId)
+      throw new Error('A project orchestrator cannot move to a checkout.');
 
     return t;
   }

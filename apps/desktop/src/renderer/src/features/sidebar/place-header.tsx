@@ -37,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -127,7 +128,7 @@ export function PlaceHeader({
   /** What it is measured against for ahead and behind, if anything. */
   base: string | null;
   merged: boolean;
-  /** The worktree is in the Finished section: either its PR/branch was merged or its folder was deleted on disk. */
+  /** Show a status icon for a merged branch or a folder deleted on disk. */
   finished?: 'merged' | 'deleted' | null;
   /** Quick clean-up action shown on hover for a finished worktree. */
   onCleanup?: () => void;
@@ -169,6 +170,7 @@ export function PlaceHeader({
   /** At the row's right end, always in view (hover actions keep their own slot before it): a worktree's PR mark. */
   trailing?: ReactNode;
 }): ReactNode {
+  const projectsOn = useFeatureFlag('projects');
   const [draft, setDraft] = useState(name);
   const nameRef = useRef<HTMLButtonElement>(null);
   const [truncated, setTruncated] = useState(false);
@@ -257,7 +259,9 @@ export function PlaceHeader({
 
   const iconTone =
     finished === 'merged'
-      ? 'text-unread'
+      ? projectsOn
+        ? 'text-violet-500'
+        : 'text-unread'
       : finished === 'deleted'
         ? 'text-attention-ink'
         : active
@@ -351,10 +355,10 @@ export function PlaceHeader({
           // Heading its threads, the place sits back as a quiet monospace section divider so the thread titles lead.
           fold
             ? cn(
-                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink',
+                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink in-[[data-project-group]]:type-caption in-[[data-project-group]]:font-[450]',
                 active ? 'text-ink' : 'text-muted-soft',
               )
-            : 'type-small text-body-strong',
+            : 'type-small text-body-strong in-[[data-project-group]]:type-caption',
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming &&
             !removing &&
@@ -386,7 +390,7 @@ export function PlaceHeader({
         {placeIcon}
         {renaming ? (
           <input
-            className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
+            className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small in-[[data-project-group]]:type-caption text-ink outline-3 outline-focus-ring outline-solid"
             aria-label="Worktree name"
             value={draft}
             // Renaming starts from an explicit action, so the field should take focus.

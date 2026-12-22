@@ -124,7 +124,7 @@ export class HostRuntime {
   resume(): void {
     if (this.remote) return;
     if (this.deps.server) this.deps.server.push('resume', null);
-    else this.host?.context.follows?.resume();
+    else this.host?.context.resume();
   }
 
   windowFocus(focused: boolean): void {

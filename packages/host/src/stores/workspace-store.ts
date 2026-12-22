@@ -14,7 +14,11 @@ import type {
   UpdateHookInput,
   UpdateScriptInput,
 } from '@n8n-werk/protocol/host-api/scripts';
-import type {Project, RepoIdentity} from '@n8n-werk/protocol/host-api/types';
+import type {
+  Project,
+  RepoIdentity,
+  WorkspaceGroup,
+} from '@n8n-werk/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
@@ -184,6 +188,10 @@ export class WorkspaceStore {
     return this.selection.draftPlacement;
   }
 
+  get draftGroupId(): string | undefined {
+    return this.selection.draftGroupId;
+  }
+
   get draftParentId(): string | null {
     return this.selection.draftParentId;
   }
@@ -232,7 +240,11 @@ export class WorkspaceStore {
     const project = this.project(projectId);
     if (!project) return [];
     // A cloud thread's folders are on its machine, not on this computer.
-    if (this.placement(threadId) === 'cloud') return [];
+    if (
+      this.placement(threadId) === 'cloud' ||
+      this.thread(threadId)?.orchestratorGroupId
+    )
+      return [];
 
     return sandboxMounts(project.sources, this.worktreeOf(projectId, threadId));
   }
@@ -271,8 +283,16 @@ export class WorkspaceStore {
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = 'local',
     parentId: string | null = null,
+    groupId?: string,
   ): void {
-    this.selection.set(projectId, threadId, worktreeId, placement, parentId);
+    this.selection.set(
+      projectId,
+      threadId,
+      worktreeId,
+      placement,
+      parentId,
+      groupId,
+    );
   }
 
   /** Opens a project's Overview: no thread open, and no blank one. */
@@ -317,6 +337,81 @@ export class WorkspaceStore {
     this.projectRepo.markWorktreeBoardManaged(projectId, worktreeId);
   }
 
+  /** Resolve Default to an omitted membership, and reject foreign project ids. */
+  threadGroup(projectId: string, groupId: string): string | undefined {
+    const project = this.project(projectId);
+    if (!project) throw new Error('Workspace not found.');
+    if (groupId === 'default') return undefined;
+    if (!project.groups?.some(g => g.id === groupId))
+      throw new Error('Destination project not found.');
+
+    return groupId;
+  }
+
+  moveThreadToGroup(
+    projectId: string,
+    groupId: string,
+    threadId: string,
+  ): void {
+    this.file.refresh();
+    const target = this.threadGroup(projectId, groupId);
+    const thread = this.thread(threadId);
+    if (!thread || thread.projectId !== projectId)
+      throw new Error('Thread not found in this workspace.');
+    if (thread.worktreeId || thread.orchestratorGroupId)
+      throw new Error(
+        'Cannot move a worktree thread or orchestrator independently.',
+      );
+    if (target) thread.workspaceGroupId = target;
+    else delete thread.workspaceGroupId;
+    this.file.save({kind: 'threads', ids: [threadId]});
+  }
+
+  moveWorktreesToGroup(
+    projectId: string,
+    groupId: string,
+    worktreeIds: string[],
+  ): void {
+    this.projectRepo.moveWorktreesToGroup(projectId, groupId, worktreeIds);
+  }
+
+  deleteWorkspaceGroup(projectId: string, groupId: string): string[] {
+    const threads = this.threadIndex.inProject(projectId);
+    const ids = threads
+      .filter(t => t.orchestratorGroupId === groupId)
+      .map(t => t.id);
+
+    this.batch(() => {
+      this.projectRepo.deleteWorkspaceGroup(projectId, groupId);
+
+      for (const thread of threads) {
+        if (thread.workspaceGroupId === groupId) delete thread.workspaceGroupId;
+      }
+
+      this.selection.check();
+
+      // Retain the marker: history must never become an ordinary Local thread.
+      if (ids.length) {
+        for (const id of ids) this.selection.closeThread(id);
+        this.updateThreads(ids, {archivedAt: Date.now()});
+      }
+    });
+
+    return ids;
+  }
+
+  setProjectOrchestration(
+    projectId: string,
+    groupId: string,
+    settings: NonNullable<WorkspaceGroup['orchestration']>,
+  ): void {
+    this.projectRepo.setProjectOrchestration(projectId, groupId, settings);
+  }
+
+  saveWorkspaceGroup(projectId: string, group: WorkspaceGroup): void {
+    this.projectRepo.saveWorkspaceGroup(projectId, group);
+  }
+
   updateBoard(projectId: string, board: StoredProject['board']): void {
     this.projectRepo.updateBoard(projectId, board);
   }
@@ -346,8 +441,12 @@ export class WorkspaceStore {
     this.threadIndex.setProject(threadId, projectId);
   }
 
-  createProject(input: ProjectInput): StoredProject {
-    return this.projectRepo.create(input);
+  createProject(input: ProjectInput, opts?: {botId?: string}): StoredProject {
+    return this.projectRepo.create(input, opts);
+  }
+
+  setProjectBotId(id: string, botId: string): boolean {
+    return this.projectRepo.setBotId(id, botId);
   }
 
   /** An account project's folder for `remote` that has no place on this host yet. */
@@ -442,6 +541,21 @@ export class WorkspaceStore {
     placement: 'local' | 'cloud' = 'local',
     run?: ThreadRunOptions,
   ): ThreadMeta {
+    const parent = run?.startedBy ? this.thread(run.startedBy) : undefined;
+    const groupId =
+      run?.workspaceGroupId ??
+      (!worktreeId && parent?.projectId === projectId
+        ? parent.workspaceGroupId
+        : undefined);
+
+    if (groupId !== undefined) {
+      if (worktreeId || run?.orchestratorGroupId)
+        throw new Error(
+          'Cannot assign a worktree thread or orchestrator to a project.',
+        );
+      run = {...run, workspaceGroupId: this.threadGroup(projectId, groupId)};
+    }
+
     return this.threadIndex.create(
       projectId,
       firstMessage,
@@ -511,6 +625,10 @@ export class WorkspaceStore {
     this.file.refresh();
     const source = this.thread(sourceId);
     if (!source) throw new Error('Thread not found.');
+    if (source.orchestratorGroupId)
+      throw new Error(
+        'A project orchestrator cannot be forked into a checkout.',
+      );
     const id = randomUUID();
     const data = cut(id);
     const thread = this.threadIndex.fork(source, id, turns, title);
@@ -538,7 +656,11 @@ export class WorkspaceStore {
     }
 
     // Its snapshots, kept in the repositories it worked in: the worktree's, or the project's own for Local.
-    const project = meta ? this.project(meta.projectId) : undefined;
+    const project =
+      meta && !meta.orchestratorGroupId
+        ? this.project(meta.projectId)
+        : undefined;
+
     const worktree = meta
       ? this.projectRepo.worktree(meta.projectId, meta.worktreeId)
       : undefined;
