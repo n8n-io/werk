@@ -3,6 +3,7 @@ import {
   startAnalyserLevelMeter,
   type RealtimeClientCallbacks,
 } from './realtime-client';
+import {openMic} from './use-mic';
 import {
   buildVoiceContextUpdate,
   buildVoiceInstructions,
@@ -30,7 +31,7 @@ export interface VoiceRealtimeClient {
   disconnect: (keepError?: boolean) => void;
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunkSize = 0x8000;
 
@@ -81,7 +82,7 @@ function downsampleToPcm16(
 }
 
 /** Shared PCM16 audio capture + scheduled playback + level meter for WebSocket realtime voice clients. */
-class PcmAudioBridge {
+export class PcmAudioBridge {
   private stream: MediaStream | null = null;
   private captureCtx: AudioContext | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
@@ -102,13 +103,7 @@ class PcmAudioBridge {
   }): Promise<void> {
     const gen = ++this.startGen;
     this.stopped = false;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    const stream = await openMic();
 
     if (this.stopped || this.startGen !== gen) {
       for (const track of stream.getTracks()) track.stop();
@@ -1211,6 +1206,7 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
             this.pendingSnapshot = null;
             this.sendInstructionsUpdate(next);
           }
+
           this.finishTurn();
         }
 

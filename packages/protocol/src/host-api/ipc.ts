@@ -193,6 +193,7 @@ import type {
   CloudProgressEvent,
   ConflictState,
   DevDataState,
+  DictationEvent,
   EarlierEventsPage,
   FileDiff,
   GhTokenSyncResult,
@@ -1620,10 +1621,21 @@ export const invokes = {
   voiceRealtimeSession: returns<VoiceRealtimeSessionResult>()(
     z.tuple([VoiceRealtimeSessionInput]),
   ),
+  /**
+   * Starts dictation on a `dictationModels` entry (null or an unlisted one takes the first). Resolves once it listens;
+   * what the user says comes back on `dictationEvent`.
+   */
+  dictationStart: returns<{id: string}>()(z.tuple([Id.nullable()])),
+  /** One chunk of the user's speech: 16-bit mono PCM at 24 kHz, base64. */
+  dictationAudio: returns()(z.tuple([Id, z.string().max(1_000_000)])),
+  /** Stops listening. Text for what was said still arrives, then `end`; with `cancel` true it is dropped. */
+  dictationStop: returns()(z.tuple([Id, z.boolean()])),
   /** Checks macOS microphone permission status without prompting. */
   voiceMicStatus: returns<VoiceMicStatus>()(none),
   /** Requests macOS microphone access (or opens Privacy settings when already denied). */
   voiceRequestMicPermission: returns<VoiceMicStatus>()(none),
+  /** macOS only: opens System Settings to Privacy & Security > Microphone. */
+  voiceOpenMicSettings: returns()(none),
   /** Lists discovered user and workspace mods, their groups, and global pause state. */
   modsList: returns<ModsView>()(none),
   /** Rescans mod folders on disk and returns the updated mods view. */
@@ -1694,6 +1706,8 @@ export interface Pushes {
   };
   /** Streamed output or completion of an ephemeral `/btw` side question on a thread. */
   btwEvent: BtwEvent;
+  /** Text, an error, or the end of a dictation session started with `dictationStart`. */
+  dictationEvent: DictationEvent;
   /** A model call for a thread was recorded in the usage ledger: what the thread has cost so far. */
   threadSpendChanged: ThreadSpend & {call?: UsageRecord};
   /** The host changed a thread's review: an agent review started, found something, or ended. */

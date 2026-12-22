@@ -86,6 +86,7 @@ export {
   modelFastMode,
   modelFromSpec,
   modelInputs,
+  modelTakesAudio,
   SUBSCRIPTION_CAPABILITIES,
   type SubscriptionCapabilities,
   subscriptionKindOf,
@@ -121,6 +122,8 @@ export {
   cleanCommitMessage,
   generateCommitMessage,
 } from './intelligence/models/commit-message.ts';
+export {transcribeAudio} from './intelligence/models/transcribe.ts';
+export {providerHeadersFor} from './intelligence/models/headers.ts';
 export {
   generatePullRequest,
   parsePullRequestSuggestion,

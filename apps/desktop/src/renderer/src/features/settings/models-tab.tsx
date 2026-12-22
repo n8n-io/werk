@@ -66,6 +66,7 @@ import {
   modelGroupLabel,
 } from './credential-state';
 import {CredentialStatusDot} from './credential-status';
+import {DictationSettingsSection} from './dictation-settings-section';
 import {ModelControls} from './model-controls';
 import {ProviderAvatar} from './provider-avatar';
 import {ProviderPage} from './provider-page';
@@ -813,6 +814,13 @@ export function ModelsTab({
           setConnecting(providerId);
         }}
       />
+
+      {settings.featureFlags.dictation && (
+        <DictationSettingsSection
+          settings={settings}
+          onSave={update => run(() => onSave(update))}
+        />
+      )}
 
       {alert}
 

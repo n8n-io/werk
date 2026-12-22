@@ -39,7 +39,7 @@ function isModelUnavailable(status: number, body: string): boolean {
   return false;
 }
 
-function extractApiError(
+export function extractApiError(
   providerLabel: string,
   status: number,
   body: string,
@@ -57,7 +57,7 @@ function extractApiError(
   return `${providerLabel} request failed (${status}).`;
 }
 
-function toWebSocketBase(httpUrl: string): string {
+export function toWebSocketBase(httpUrl: string): string {
   return httpUrl.replace(/\/+$/, '').replace(/^http/i, 'ws');
 }
 

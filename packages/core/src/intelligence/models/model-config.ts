@@ -315,16 +315,32 @@ export function modelFastMode(
   );
 }
 
-export function modelInputs(
+function catalogInput(
   catalog: Catalog,
   config: Pick<ModelConfig, 'providerId' | 'modelId'>,
-): ModelInputs {
-  const input =
+): string[] | undefined {
+  return (
     catalog[config.providerId]?.models.find(m => m.id === config.modelId)
       ?.input ??
     (config.providerId === BIFROST_PROVIDER_ID
       ? bifrostModelLookup(catalog, config.modelId).model?.input
-      : undefined);
+      : undefined)
+  );
+}
+
+/** Whether the catalog lists audio among what the model takes in, so it can transcribe speech. */
+export function modelTakesAudio(
+  catalog: Catalog,
+  config: Pick<ModelConfig, 'providerId' | 'modelId'>,
+): boolean {
+  return catalogInput(catalog, config)?.includes('audio') ?? false;
+}
+
+export function modelInputs(
+  catalog: Catalog,
+  config: Pick<ModelConfig, 'providerId' | 'modelId'>,
+): ModelInputs {
+  const input = catalogInput(catalog, config);
 
   if (!input) return {...DEFAULT_MODEL_INPUTS};
 

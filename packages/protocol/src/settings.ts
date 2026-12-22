@@ -2,6 +2,17 @@ import {z} from 'zod';
 
 import {PermissionRule} from './permissions.ts';
 
+/** The `dictationModels` entry for OpenAI's transcription model, itself or through a gateway; every other entry is a model id. */
+export const OPENAI_DICTATION_ID = 'openai-transcribe:gpt-4o-mini-transcribe';
+
+/** A model that can dictate. `live` ones type as the user speaks; the rest transcribe once the user stops. */
+export const DictationModel = z.object({
+  id: z.string(),
+  name: z.string(),
+  live: z.boolean(),
+});
+export type DictationModel = z.infer<typeof DictationModel>;
+
 export const VoiceInputMode = z.enum(['live', 'ptt']);
 export type VoiceInputMode = z.infer<typeof VoiceInputMode>;
 
@@ -187,6 +198,7 @@ export const FeatureFlagId = z.enum([
   'scriptMode',
   'todos',
   'voiceControl',
+  'dictation',
   'mods',
   'projects',
 ]);
@@ -220,6 +232,11 @@ export const FEATURE_FLAGS: Record<
     label: 'Voice control',
     description:
       'Control n8n Werk hands-free with realtime voice commands (requires an OpenAI, Google, or xAI API key and microphone access).',
+  },
+  dictation: {
+    label: 'Dictation',
+    description:
+      'Type with your voice: the mic button in the composer turns speech into text, with a model you already connected (OpenAI, Google, OpenRouter or a gateway) and microphone access.',
   },
   mods: {
     label: 'Mods',
@@ -295,6 +312,13 @@ export const SettingsView = z.object({
   decisionModelId: z.string().nullable(),
   /** Realtime voice model id (e.g. 'openai/gpt-realtime-2.1', 'google/gemini-live-1', 'xai/grok-voice-2.0'); null picks automatically. */
   voiceModelId: z.string().nullable(),
+  /** The dictation model the user picked, one of `dictationModels`; null, or one no longer listed, takes the first. */
+  dictationModelId: z.string().nullable(),
+  /**
+   * Models that can dictate with the connections the user has, best first: live transcription (OpenAI Realtime, itself
+   * or through a gateway) when there is one, then models that take audio in, which transcribe once the user stops.
+   */
+  dictationModels: z.array(DictationModel).optional(),
   /** Preferred spoken voice name for the selected voice provider; null uses that provider's default. */
   voiceName: z.string().nullable(),
   /** Whether voice mode reads short confirmations and replies aloud by default. */

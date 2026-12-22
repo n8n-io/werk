@@ -1301,6 +1301,15 @@ export type BtwEvent =
   | {threadId: string; id: string; type: 'done'}
   | {threadId: string; id: string; type: 'error'; message: string};
 
+/**
+ * Progress of a dictation session (`dictationStart`). `text` is a piece of what the user said; `segmentStart` marks the
+ * first piece of an utterance. `end` comes once, last; errors can come before it.
+ */
+export type DictationEvent =
+  | {id: string; type: 'text'; text: string; segmentStart: boolean}
+  | {id: string; type: 'error'; message: string}
+  | {id: string; type: 'end'};
+
 /** Live progress reported during chunked sign-in upload or sign-out copy-down. */
 export interface AccountSyncProgress {
   direction: 'upload' | 'download';

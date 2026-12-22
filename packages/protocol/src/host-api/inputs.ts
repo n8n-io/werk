@@ -77,6 +77,7 @@ export const SettingsUpdate = z.strictObject({
   observerModelId: Id.nullable().optional(),
   decisionModelId: Id.nullable().optional(),
   voiceModelId: text(120).nullable().optional(),
+  dictationModelId: Id.nullable().optional(),
   voiceName: text(60).nullable().optional(),
   voiceSpokenReplies: z.boolean().optional(),
   voiceInputMode: VoiceInputMode.optional(),

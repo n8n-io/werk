@@ -99,6 +99,7 @@ const LOCAL_ONLY_INVOKES = [
   'cancelSubscriptionSignIn',
   'voiceMicStatus',
   'voiceRequestMicPermission',
+  'voiceOpenMicSettings',
   'contextMenuAction',
 ] as const satisfies readonly InvokeName[];
 

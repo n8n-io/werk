@@ -6,6 +6,7 @@ import {
   GitPullRequestIcon,
   type LucideIcon,
   MessageCircleIcon,
+  MicIcon,
   MoonIcon,
   NetworkIcon,
   SparklesIcon,
@@ -18,6 +19,7 @@ export type UsageKind =
   | 'subagent'
   | 'review'
   | 'title'
+  | 'dictation'
   | 'bots'
   | 'other'
   | 'observer'
@@ -35,6 +37,7 @@ const KIND_OF: Record<UsageFeature, UsageKind> = {
   'bot-status': 'bots',
   'bot-reply': 'bots',
   'connection-test': 'other',
+  dictation: 'dictation',
   btw: 'other',
   'prompt-suggestion': 'other',
   other: 'other',
@@ -101,6 +104,14 @@ export const KINDS: readonly KindInfo[] = [
     icon: MessageCircleIcon,
     group: 'work',
     color: 'bg-[#c46fa8]',
+  },
+  {
+    id: 'dictation',
+    label: 'Dictation',
+    about: 'Speech typed into the composer from its mic button',
+    icon: MicIcon,
+    group: 'work',
+    color: 'bg-[#d9b53d]',
   },
   {
     id: 'other',

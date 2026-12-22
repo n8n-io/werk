@@ -1,4 +1,5 @@
 import {host} from '../../lib/host';
+import {openMic} from './use-mic';
 import {buildVoiceInstructions, VOICE_TOOLS} from './voice-tools';
 import type {
   VoiceAppSnapshot,
@@ -122,13 +123,7 @@ export class OpenAIRealtimeClient {
     this.cb.onStatus('connecting');
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      const stream = await openMic();
 
       if (this.closed) {
         stream.getTracks().forEach(t => t.stop());

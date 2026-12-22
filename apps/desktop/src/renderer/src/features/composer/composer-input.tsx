@@ -382,6 +382,11 @@ export interface ComposerInputHandle {
   focus(): void;
   /** Puts a chip for each image where the caret is, or at the end when the box isn't being typed in. */
   insertImages(keys: string[]): void;
+  /**
+   * Types text where the caret is, or at the end when the box isn't being typed in, as if typed. `segmentStart` puts
+   * a space before it when it would run into the word before.
+   */
+  insertText(text: string, segmentStart?: boolean): void;
 }
 
 const BTW_COMMAND: SkillInfo = {
@@ -706,6 +711,36 @@ export const ComposerInput = forwardRef<
       insertAtCaret(node, nodes);
       refreshImageChips(node, imagesRef.current);
       sync('insertImage');
+    },
+    insertText(text, segmentStart) {
+      const node = el.current;
+      if (!node || disabled || !text) return;
+      const sel = window.getSelection();
+      const kept =
+        sel?.rangeCount && node.contains(sel.getRangeAt(0).startContainer)
+          ? sel.getRangeAt(0)
+          : null;
+
+      // Focus moves to whatever was clicked (the mic button), and execCommand only types into the focused box.
+      node.focus();
+      const range = kept ?? document.createRange();
+
+      if (!kept) {
+        range.selectNodeContents(node);
+        range.collapse(false);
+      }
+
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      const before = textBeforeCaret(node);
+      const typed = segmentStart
+        ? (before && !/\s$/.test(before) ? ' ' : '') + text.trimStart()
+        : text;
+
+      // Each spoken phrase is its own undo step.
+      if (segmentStart) history.breakRun();
+      document.execCommand('insertText', false, typed);
+      history.breakRun();
     },
   }));
 

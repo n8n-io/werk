@@ -200,6 +200,7 @@ export const UsageFeature = z.enum([
   'btw',
   'prompt-suggestion',
   'connection-test',
+  'dictation',
   'other',
 ]);
 export type UsageFeature = z.infer<typeof UsageFeature>;

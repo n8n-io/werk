@@ -63,6 +63,7 @@ export const MAIN_CALLS = [
   'syncGhToken',
   'voiceMicStatus',
   'voiceRequestMicPermission',
+  'voiceOpenMicSettings',
   'contextMenuAction',
 ] as const;
 

@@ -1,4 +1,5 @@
 import type {MessageWhileRunning, SkillInfo} from '@n8n-werk/protocol';
+import type {DictationModel} from '@n8n-werk/protocol';
 import {fileView} from '@n8n-werk/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {
@@ -32,6 +33,7 @@ import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
+import {DictationButton} from './dictation-button';
 import {keptDrafts, onResetDraft} from './kept-drafts';
 import {keepSentPast, shownPromptSuggestion} from './prompt-suggestion';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
@@ -169,6 +171,7 @@ export function Composer({
   onQueue,
   onBtw,
   onStop,
+  dictation,
   left,
   above,
   right,
@@ -222,6 +225,12 @@ export function Composer({
   /** Handles a `/btw <question>` ephemeral side question without interrupting or queueing on the thread. */
   onBtw?: (question: string) => void;
   onStop: () => void;
+  /** Shows the mic button for dictation. */
+  dictation?: {
+    model?: DictationModel;
+    onOpenSettings: () => void;
+    blockedBy?: string;
+  };
   /** Controls in the bottom-left of the composer, e.g. model and policy. */
   left?: React.ReactNode;
   /** Shown directly above the text box, e.g. context usage. */
@@ -523,6 +532,16 @@ export function Composer({
       </div>
       <div className="flex shrink-0 items-center justify-end gap-1.5">
         {right}
+        {dictation && (
+          <DictationButton
+            key={draftKey}
+            {...dictation}
+            disabled={disabled}
+            onText={(text, segmentStart) =>
+              input.current?.insertText(text, segmentStart)
+            }
+          />
+        )}
         {/* While the agent works, typing something brings back the send button, which queues it (or sends /btw). */}
         {(!running || ((queueing || Boolean(btwQuestion)) && canSend)) && (
           <Button

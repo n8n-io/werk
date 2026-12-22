@@ -25,6 +25,7 @@ import {
   type ModelSubscription,
   modelFastMode,
   modelFromSpec,
+  modelTakesAudio,
   normalizeBifrostGatewayURL,
   parseChatGptOAuth,
   snapshotCatalog,
@@ -33,6 +34,8 @@ import {
 import type {AuthStore, SecretStore} from '@n8n-werk/mcp';
 import {
   type AdapterId,
+  type DictationModel,
+  OPENAI_DICTATION_ID,
   type VoiceInputMode,
   type ApprovalPolicy,
   type CredentialAuthKind,
@@ -67,6 +70,7 @@ import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
 import type {HostEnv} from '../env';
 import {hostId} from '../host-id';
+import {modelPrice} from '../model-price';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
 export const PRESET_PROVIDERS = [
@@ -178,6 +182,7 @@ interface StoredSettings {
   observerModelId?: string | null;
   decisionModelId?: string | null;
   voiceModelId?: string | null;
+  dictationModelId?: string | null;
   voiceName?: string | null;
   voiceSpokenReplies?: boolean;
   voiceInputMode?: VoiceInputMode;
@@ -1126,6 +1131,8 @@ export class SettingsStore {
     }
 
     if (u.voiceModelId !== undefined) this.data.voiceModelId = u.voiceModelId;
+    if (u.dictationModelId !== undefined)
+      this.data.dictationModelId = u.dictationModelId;
     if (u.voiceName !== undefined) this.data.voiceName = u.voiceName;
     if (u.voiceSpokenReplies !== undefined)
       this.data.voiceSpokenReplies = u.voiceSpokenReplies;
@@ -2151,6 +2158,8 @@ export class SettingsStore {
       observerModelId: this.observerModel?.id ?? null,
       decisionModelId: this.decisionModel?.id ?? null,
       voiceModelId: this.data.voiceModelId ?? null,
+      dictationModelId: this.data.dictationModelId ?? null,
+      dictationModels: this.dictationModels(),
       voiceName: this.data.voiceName ?? null,
       voiceSpokenReplies: this.data.voiceSpokenReplies ?? false,
       voiceInputMode: this.data.voiceInputMode ?? 'live',
@@ -2253,6 +2262,70 @@ export class SettingsStore {
           : {project: credential.project, location: credential.location},
       fingerprint: this.credentialFingerprint(credential),
     };
+  }
+
+  /**
+   * An endpoint that speaks OpenAI's API for OpenAI's models, for dictation: any usable model on the `openai` adapter
+   * with a key, OpenAI's own first, else one a gateway routes. `modelPrefix` is how that endpoint names OpenAI's models
+   * (e.g. `openai/`), taken from the model's own id.
+   */
+  openaiDictationConnection(): {
+    providerId: string;
+    apiKey: string;
+    baseURL?: string;
+    modelPrefix: string;
+  } | null {
+    const candidates = this.usableModels
+      .filter(m => m.adapter === 'openai')
+      .sort(
+        (a, b) =>
+          Number(b.providerId === 'openai') - Number(a.providerId === 'openai'),
+      );
+
+    for (const m of candidates) {
+      const conn = this.connection(m.id);
+      const apiKey =
+        conn && findApiKey(conn.config, conn.keys, conn.env)?.key?.trim();
+
+      if (!conn || !apiKey) continue;
+
+      return {
+        providerId: m.providerId,
+        apiKey,
+        baseURL: conn.config.baseURL,
+        modelPrefix: m.modelId.slice(0, m.modelId.lastIndexOf('/') + 1),
+      };
+    }
+
+    return null;
+  }
+
+  /**
+   * What can dictate, best first: OpenAI's live transcription model, itself or through a gateway, then the usable models
+   * that take audio in, cheapest first.
+   * Cheapest is a stand-in for "good at transcription"; rank by a benchmark if a cheap model transcribes badly.
+   */
+  dictationModels(): DictationModel[] {
+    const openai = this.openaiDictationConnection();
+    const transcribe = openai
+      ? [
+          {
+            id: OPENAI_DICTATION_ID,
+            name: 'GPT-4o mini Transcribe',
+            live: true,
+          },
+        ]
+      : [];
+
+    const cost = (m: ModelConfig) =>
+      modelPrice(this.catalog, m)?.input ?? Number.POSITIVE_INFINITY;
+
+    const batch = this.usableModels
+      .filter(m => modelTakesAudio(this.catalog, m))
+      .sort((a, b) => cost(a) - cost(b))
+      .map(m => ({id: m.id, name: m.name, live: false}));
+
+    return [...transcribe, ...batch];
   }
 
   /**

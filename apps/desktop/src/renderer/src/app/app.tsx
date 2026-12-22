@@ -423,6 +423,7 @@ export function App() {
 
   const boardOn = useFeatureFlag('board');
   const voiceControlOn = useFeatureFlag('voiceControl');
+  const dictationOn = useFeatureFlag('dictation');
   const modsOn = useFeatureFlag('mods');
   const projectsOn = useFeatureFlag('projects');
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
@@ -3169,6 +3170,20 @@ export function App() {
         }
         comments={pendingComments}
         onStop={stop}
+        dictation={
+          dictationOn
+            ? {
+                model:
+                  settings?.dictationModels?.find(
+                    m => m.id === settings.dictationModelId,
+                  ) ?? settings?.dictationModels?.[0],
+                onOpenSettings: () => openSettings('models'),
+                blockedBy: voice.active
+                  ? 'Voice control is listening. Stop it to dictate.'
+                  : undefined,
+              }
+            : undefined
+        }
         left={
           openBotOf ? undefined : (
             <ComposerControls

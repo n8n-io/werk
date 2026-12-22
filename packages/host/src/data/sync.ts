@@ -341,6 +341,7 @@ function mergeSettingsJson(
     'observerModelId',
     'decisionModelId',
     'voiceModelId',
+    'dictationModelId',
     'voiceName',
   ] as const) {
     const prev = merged[field];
@@ -391,6 +392,7 @@ function mergeSettingsJson(
       k === 'observerModelId' ||
       k === 'decisionModelId' ||
       k === 'voiceModelId' ||
+      k === 'dictationModelId' ||
       k === 'voiceName' ||
       k === 'featureFlags'
     ) {

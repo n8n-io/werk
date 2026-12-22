@@ -31,7 +31,7 @@ export function voiceAccelerator(platform: string = process.platform): string {
 
 type VoiceMainHandlers = Pick<
   Handlers,
-  'voiceMicStatus' | 'voiceRequestMicPermission'
+  'voiceMicStatus' | 'voiceRequestMicPermission' | 'voiceOpenMicSettings'
 >;
 
 function getMicStatus(): VoiceMicStatus {
@@ -51,6 +51,10 @@ function getMicStatus(): VoiceMicStatus {
 export function voiceHandlers(): VoiceMainHandlers {
   return {
     voiceMicStatus: () => getMicStatus(),
+    voiceOpenMicSettings: async () => {
+      if (process.platform === 'darwin')
+        await shell.openExternal(MICROPHONE_SETTINGS_URL);
+    },
     voiceRequestMicPermission: async () => {
       if (process.platform !== 'darwin') return 'granted';
       const current = getMicStatus();
