@@ -34,7 +34,7 @@ export function useStoredState<T>(
   initial: T,
   valid: (value: unknown) => value is T,
 ): [T, (next: SetStateAction<T>) => void] {
-  const [value, setValue] = useState<T>(() => {
+  const read = (): T => {
     try {
       const raw = readMigratedStorage(key);
       if (raw === null) return initial;
@@ -44,7 +44,19 @@ export function useStoredState<T>(
     } catch {
       return initial;
     }
-  });
+  };
+
+  const [value, setValue] = useState<T>(read);
+  const [loadedKey, setLoadedKey] = useState(key);
+
+  // A new key means a different stored value: load it now, so the old one never shows under it.
+  let current = value;
+
+  if (loadedKey !== key) {
+    current = read();
+    setLoadedKey(key);
+    setValue(current);
+  }
 
   const update = useCallback(
     (next: SetStateAction<T>) =>
@@ -60,7 +72,7 @@ export function useStoredState<T>(
     [key, initial],
   );
 
-  return [value, update];
+  return [current, update];
 }
 
 export const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';

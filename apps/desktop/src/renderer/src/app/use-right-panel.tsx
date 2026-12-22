@@ -9,7 +9,6 @@ import {type ComponentProps, useMemo} from 'react';
 import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';
 import {ProjectTree} from '@/features/artifacts';
 import {SourceControl} from '@/features/changes';
-import {checkoutKeyOf} from '@/features/changes/checkout-key';
 import type {useFileDiffs} from '@/features/changes/use-file-diffs';
 import type {useGitState} from '@/features/changes/use-git-state';
 import {IssuePanel} from '@/features/issues/issue-panel';
@@ -174,8 +173,6 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       ),
       changes: (
         <SourceControl
-          // Remount per checkout so the saved compare base is read for the worktree being shown.
-          key={checkoutKeyOf(localPlace ?? undefined, gitAt) ?? ''}
           at={gitAt}
           project={currentProject ?? undefined}
           place={localPlace ?? undefined}
