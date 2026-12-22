@@ -1092,18 +1092,24 @@ export function threadHandlers(
       ctx.checkoutWatch.stop();
     },
 
-    async getBranchPr(threadId) {
-      const pr = await shareGitRead(`branchPr:${threadId}`, () =>
-        threadGit(threadId).branchPr(),
+    async getBranchPr(at) {
+      const key =
+        typeof at === 'string'
+          ? at
+          : `${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
+
+      const pr = await shareGitRead(`branchPr:${key}`, () =>
+        threadGit(at).branchPr(),
       );
 
-      if (pr) void ctx.linearTriggers.threadPr(threadId, pr);
+      if (pr && typeof at === 'string')
+        void ctx.linearTriggers.threadPr(at, pr);
 
       return pr;
     },
 
-    async postPrReview(threadId, input) {
-      return threadGit(threadId).postPrReview(input);
+    async postPrReview(at, input) {
+      return threadGit(at).postPrReview(input);
     },
 
     async commitStaged(at, message) {
@@ -1130,8 +1136,11 @@ export function threadHandlers(
       return threadGit(at).diff(path, stage, base);
     },
 
-    async getFileDiffs(threadId, paths, scope) {
-      return threadGit(threadId).diffs(paths, scope);
+    async getFileDiffs(at, paths, scope) {
+      if (!scope && typeof at !== 'string')
+        throw new Error('A checkout with no thread needs a scope.');
+
+      return threadGit(at).diffs(paths, scope);
     },
 
     async attachmentPreview(threadId, id) {

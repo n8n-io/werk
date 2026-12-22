@@ -112,9 +112,8 @@ export interface ChangesScopeProps {
   onMode: (mode: ChangesScopeMode) => void;
   uncommittedCount: number;
   branchCount: number;
-  /** Hide the Uncommitted tab when viewing a PR-only diff with no checkout changes switcher. */
-  hideUncommitted?: boolean;
-  reviewUnavailable?: string;
+  /** Starts a review thread on a threadless checkout so comments, Guide, and Agent review unlock. */
+  onStartThread?: () => void | Promise<void>;
   baseLabel?: string;
   basePicker?: ReactNode;
   pr?: BranchPr | null;
@@ -185,6 +184,17 @@ export function ChangesPage({
   // a viewed file can be opened again without unmarking it, and "expand all" leaves viewed files closed. Files with
   // an in-progress draft stay open by default so returning to the review shows the draft right away.
   const [folds, setFolds] = useState<Map<string, boolean>>(() => new Map());
+  const [startingThread, setStartingThread] = useState(false);
+  const canReview = Boolean(review.threadId);
+
+  const startThread = () => {
+    if (!scope?.onStartThread || startingThread) return;
+    setStartingThread(true);
+    void Promise.resolve(scope.onStartThread()).finally(() =>
+      setStartingThread(false),
+    );
+  };
+
   const isOpen = (path: string) =>
     folds.has(path)
       ? !folds.get(path)
@@ -246,37 +256,38 @@ export function ChangesPage({
               aria-label="Diff scope"
               className="flex h-[30px] items-center rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px]"
             >
-              {!scope.hideUncommitted && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scope.mode === 'uncommitted'}
-                  disabled={
-                    scope.uncommittedCount === 0 && scope.mode !== 'uncommitted'
-                  }
-                  title={
-                    scope.uncommittedCount === 0
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scope.mode === 'uncommitted'}
+                disabled={
+                  !canReview ||
+                  (scope.uncommittedCount === 0 && scope.mode !== 'uncommitted')
+                }
+                title={
+                  !canReview
+                    ? 'Start a thread to review uncommitted changes'
+                    : scope.uncommittedCount === 0
                       ? 'No uncommitted changes'
                       : undefined
-                  }
-                  onClick={() => scope.onMode('uncommitted')}
-                  className={cn(
-                    'flex h-full items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 transition-colors',
-                    scope.mode === 'uncommitted'
-                      ? 'cursor-pointer bg-surface font-medium text-ink shadow-(--shadow-card-edge) dark:bg-surface-strong'
-                      : scope.uncommittedCount === 0
-                        ? 'cursor-not-allowed text-muted-soft opacity-50'
-                        : 'cursor-pointer text-muted-ink hover:bg-floor-hover hover:text-ink',
-                  )}
-                >
-                  <span>Uncommitted</span>
-                  {scope.uncommittedCount > 0 && (
-                    <span className="font-mono text-[11px] text-muted-soft tabular-nums">
-                      {scope.uncommittedCount}
-                    </span>
-                  )}
-                </button>
-              )}
+                }
+                onClick={() => scope.onMode('uncommitted')}
+                className={cn(
+                  'flex h-full items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 transition-colors',
+                  scope.mode === 'uncommitted'
+                    ? 'cursor-pointer bg-surface font-medium text-ink shadow-(--shadow-card-edge) dark:bg-surface-strong'
+                    : !canReview || scope.uncommittedCount === 0
+                      ? 'cursor-not-allowed text-muted-soft opacity-50'
+                      : 'cursor-pointer text-muted-ink hover:bg-floor-hover hover:text-ink',
+                )}
+              >
+                <span>Uncommitted</span>
+                {scope.uncommittedCount > 0 && (
+                  <span className="font-mono text-[11px] text-muted-soft tabular-nums">
+                    {scope.uncommittedCount}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 role="tab"
@@ -346,56 +357,71 @@ export function ChangesPage({
           className={cn(
             'flex w-full shrink-0 items-center justify-between gap-2',
             showScope
-              ? '@3xl/toolbar:ml-auto @3xl/toolbar:w-auto @3xl/toolbar:justify-end'
+              ? '@2xl/toolbar:ml-auto @2xl/toolbar:w-auto @2xl/toolbar:justify-end'
               : '@lg/toolbar:ml-auto @lg/toolbar:w-auto @lg/toolbar:justify-end',
           )}
         >
-          <div className="flex shrink-0 items-center gap-2">
-            {changes.length > 0 && (
-              <>
-                <span
-                  className="flex shrink-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-ink tabular-nums"
-                  title={`${viewedCount} of ${changes.length} files viewed`}
-                >
-                  <ViewedRing done={viewedCount} total={changes.length} />
-                  {viewedCount}/{changes.length}
-                  <span className="hidden @6xl/toolbar:inline">viewed</span>
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="h-3.5 w-px shrink-0 bg-hairline-soft"
-                />
-              </>
-            )}
-            <DiffLayoutToggle layout={diffLayout} onChange={setDiffLayout} />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-[30px] text-muted-ink"
-              disabled={changes.length === 0 || (allCollapsed && allViewed)}
-              title={allCollapsed ? 'Expand all files' : 'Collapse all files'}
-              aria-label={
-                allCollapsed ? 'Expand all files' : 'Collapse all files'
-              }
-              onClick={() =>
-                setFolds(
-                  allCollapsed
-                    ? new Map()
-                    : new Map(changes.map(c => [c.path, true])),
-                )
-              }
-            >
-              {allCollapsed ? (
-                <ChevronsUpDownIcon size={14} />
-              ) : (
-                <ChevronsDownUpIcon size={14} />
+          {!(mode === 'guide' && !canReview) && (
+            <div className="flex shrink-0 items-center gap-2">
+              {changes.length > 0 && canReview && (
+                <>
+                  <span
+                    className="flex shrink-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-ink tabular-nums"
+                    title={`${viewedCount} of ${changes.length} files viewed`}
+                  >
+                    <ViewedRing done={viewedCount} total={changes.length} />
+                    {viewedCount}/{changes.length}
+                    <span className="hidden @6xl/toolbar:inline">viewed</span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="h-3.5 w-px shrink-0 bg-hairline-soft"
+                  />
+                </>
               )}
-            </Button>
-          </div>
-          {scope?.reviewUnavailable ? (
-            <span className="type-caption text-muted-ink">
-              {scope.reviewUnavailable}
-            </span>
+              <DiffLayoutToggle layout={diffLayout} onChange={setDiffLayout} />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="size-[30px] text-muted-ink"
+                disabled={changes.length === 0 || (allCollapsed && allViewed)}
+                title={allCollapsed ? 'Expand all files' : 'Collapse all files'}
+                aria-label={
+                  allCollapsed ? 'Expand all files' : 'Collapse all files'
+                }
+                onClick={() =>
+                  setFolds(
+                    allCollapsed
+                      ? new Map()
+                      : new Map(changes.map(c => [c.path, true])),
+                  )
+                }
+              >
+                {allCollapsed ? (
+                  <ChevronsUpDownIcon size={14} />
+                ) : (
+                  <ChevronsDownUpIcon size={14} />
+                )}
+              </Button>
+            </div>
+          )}
+          {!canReview ? (
+            scope?.onStartThread && mode !== 'guide' ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-[30px] gap-1.5 px-2.5 text-[12px]"
+                disabled={startingThread}
+                onClick={startThread}
+              >
+                {startingThread ? (
+                  <LoaderIcon size={13} className="animate-spin" />
+                ) : (
+                  <SparklesIcon size={13} />
+                )}
+                Start thread to review
+              </Button>
+            ) : null
           ) : (
             <div className={ACTIONS}>
               <AgentReview
@@ -423,7 +449,7 @@ export function ChangesPage({
               )}
               <GroupSeparator />
               <ReviewMenu
-                key={review.threadId}
+                key={`${review.threadId}:${Boolean(scope?.pr)}`}
                 review={review}
                 onSelect={onSelect}
                 grouped
@@ -464,7 +490,36 @@ export function ChangesPage({
               </span>
             </div>
           )}
-          {mode === 'guide' && own.length > 0 ? (
+          {mode === 'guide' && !canReview ? (
+            <div className="flex flex-col items-center gap-3 rounded-(--radius-card) border border-dashed border-hairline py-16 text-center text-muted-ink">
+              <SparklesIcon size={24} strokeWidth={1.5} />
+              <div className="flex flex-col gap-1">
+                <span className="text-[14px] font-medium text-ink">
+                  Start a thread to generate a guide
+                </span>
+                <span className="text-[12px]">
+                  Review guides, inline comments, and agent review belong to a
+                  thread in this checkout.
+                </span>
+              </div>
+              {scope?.onStartThread && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-1 gap-1.5"
+                  disabled={startingThread}
+                  onClick={startThread}
+                >
+                  {startingThread ? (
+                    <LoaderIcon size={13} className="animate-spin" />
+                  ) : (
+                    <SparklesIcon size={13} />
+                  )}
+                  Start thread to review
+                </Button>
+              )}
+            </div>
+          ) : mode === 'guide' && own.length > 0 ? (
             <GuideBody
               review={review}
               paths={own.map(c => c.path)}
@@ -477,14 +532,10 @@ export function ChangesPage({
           ) : (
             treeOrder(tree).map(change => fileCard(change, false))
           )}
-          {changes.length > 0 && allViewed && (
+          {changes.length > 0 && canReview && allViewed && (
             <AllReviewed
               files={changes.length}
-              comments={
-                scope?.reviewUnavailable
-                  ? 0
-                  : comments.length + review.quotes.length
-              }
+              comments={comments.length + review.quotes.length}
               running={running}
               onSend={onSend}
             />
@@ -513,7 +564,7 @@ export function ChangesPage({
         viewed={viewed.has(path)}
         open={isOpen(path)}
         onToggleOpen={() => toggleOpen(path)}
-        onToggleViewed={() => toggleViewed(path)}
+        onToggleViewed={canReview ? () => toggleViewed(path) : undefined}
         comments={comments.filter(c =>
           isBranchScope
             ? c.path === path && c.stage === 'branch'
@@ -522,9 +573,7 @@ export function ChangesPage({
         commentNumbers={new Map(comments.map((c, i) => [c.id, i + 1]))}
         reviewing={comments.length > 0}
         drafts={drafts.filter(d => d.path === path)}
-        onStartDraft={
-          scope?.reviewUnavailable ? undefined : d => review.startDraft(path, d)
-        }
+        onStartDraft={canReview ? d => review.startDraft(path, d) : undefined}
         onChangeDraft={review.changeDraft}
         onCancelDraft={review.cancelDraft}
         onAddComment={review.addComment}
@@ -665,7 +714,8 @@ function FileCard({
   viewed: boolean;
   open: boolean;
   onToggleOpen: () => void;
-  onToggleViewed: () => void;
+  /** Absent on a threadless checkout where viewed state can't be saved yet. */
+  onToggleViewed?: () => void;
   comments: ReviewComment[];
   commentNumbers?: Map<string, number>;
   reviewing: boolean;
@@ -788,12 +838,14 @@ function FileCard({
           >
             <DiffStat {...lineStats(change, diff)} />
           </span>
-          <ViewedToggle
-            viewed={viewed}
-            onToggle={() =>
-              viewed ? onToggleViewed() : keepInView(onToggleViewed)
-            }
-          />
+          {onToggleViewed && (
+            <ViewedToggle
+              viewed={viewed}
+              onToggle={() =>
+                viewed ? onToggleViewed() : keepInView(onToggleViewed)
+              }
+            />
+          )}
         </div>
       </header>
       {open && (

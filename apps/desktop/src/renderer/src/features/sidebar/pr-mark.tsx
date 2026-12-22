@@ -68,30 +68,30 @@ export function PrMark({
     <Tooltip>
       <TooltipTrigger
         render={
-          onOpen ? (
-            <button
-              type="button"
-              // The row folds or starts a drag on its own clicks; this one only opens the PR diff viewer.
-              onClick={e => {
-                e.stopPropagation();
+          <a
+            href={pr.url}
+            target="_blank"
+            rel="noreferrer"
+            // The row folds or starts a drag on its own clicks; plain click opens the PR in Code Review while
+            // Cmd/Ctrl/middle-click still opens it on GitHub.
+            onClick={e => {
+              e.stopPropagation();
+
+              if (
+                onOpen &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.shiftKey &&
+                !e.altKey
+              ) {
+                e.preventDefault();
                 onOpen();
-              }}
-              onPointerDown={e => e.stopPropagation()}
-              aria-label={`Open pull request diff: ${lines.join(', ')}`}
-              className={triggerClass}
-            />
-          ) : (
-            <a
-              href={pr.url}
-              target="_blank"
-              rel="noreferrer"
-              // The row folds or starts a drag on its own clicks; this one only opens the PR.
-              onClick={e => e.stopPropagation()}
-              onPointerDown={e => e.stopPropagation()}
-              aria-label={`Open pull request: ${lines.join(', ')}`}
-              className={triggerClass}
-            />
-          )
+              }
+            }}
+            onPointerDown={e => e.stopPropagation()}
+            aria-label={`Open pull request: ${lines.join(', ')}`}
+            className={triggerClass}
+          />
         }
       >
         <span className="relative flex">

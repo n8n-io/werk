@@ -15,7 +15,6 @@ export {
   withOtherFiles,
 } from './file-changes';
 export {GuideNav, type ReviewMode} from './guide-view';
-export {PrDiffView, type PrTarget} from './pr-diff-view';
 export {SourceControl} from './source-control';
 export {useIndex} from './use-index';
 export {formatReview} from './review';

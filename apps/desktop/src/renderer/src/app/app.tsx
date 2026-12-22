@@ -3,6 +3,7 @@ import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
 import type {
+  BranchPr,
   ChangeStage,
   Project,
   ThreadSummary,
@@ -72,8 +73,6 @@ import {
   touchesFiles,
   fileStatus,
   GuideNav,
-  PrDiffView,
-  type PrTarget,
   type ReviewMode,
   useBranchLog,
   useBranchPr,
@@ -542,11 +541,10 @@ export function App() {
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
   const [fileSearch, setFileSearch] = useState(0);
-  // The pull request opened in the in-app diff viewer from the sidebar, tied to the thread active when opened.
-  const [openPrState, setOpenPrState] = useState<{
-    target: PrTarget;
-    threadId: string | null;
-  } | null>(null);
+  // Bumped when opening a PR from the sidebar so Source Control brings its PR tab to the front.
+  const [prTabSignal, setPrTabSignal] = useState(0);
+  // Pending PR review to open once returnToPlace finishes switching to the PR's checkout.
+  const prReviewAfterSwitch = useRef<string | null>(null);
 
   // In a bot's conversation the right panel holds the requests it handed other bots, opened apart from the files panel.
   const [requestsOpen, setRequestsOpen] = useStoredState(
@@ -669,6 +667,18 @@ export function App() {
       ) {
         artifactsAfterSwitch.current = null;
         dispatch({type: 'open-page', page: {kind: 'new-artifact'}});
+      }
+
+      if (
+        prReviewAfterSwitch.current &&
+        prReviewAfterSwitch.current === info.projectId
+      ) {
+        prReviewAfterSwitch.current = null;
+        setSavedChangesScope('branch');
+        setChangesCompareBase(null);
+        dispatch({type: 'open-page', page: {kind: 'changes'}});
+        showPanelForReview();
+        setPrTabSignal(n => n + 1);
       }
     },
   });
@@ -1603,7 +1613,7 @@ export function App() {
   );
 
   const branchPr = useBranchPr(
-    readOnlyLocal ? null : (session?.threadId ?? null),
+    readOnlyLocal ? null : gitAt,
     branchLog?.branch ?? null,
     git.version,
     branchCheckoutKey,
@@ -1646,7 +1656,9 @@ export function App() {
   );
 
   const diffs = useFileDiffs(
-    readOnlyLocal ? null : (session?.threadId ?? null),
+    readOnlyLocal
+      ? null
+      : (session?.threadId ?? (activeDiffScope ? gitAt : null)),
     activeReviewChanges,
     git.version,
     changesPageOpen || sourceControlOpen,
@@ -2209,6 +2221,7 @@ export function App() {
     onReviewBranch,
     onAskAgentText,
     onOpenConflicts,
+    prTabSignal,
     onOpenPortUrl,
     scheduleThreadId: scheduleThread?.id ?? null,
     scheduleThreadStatus: scheduleThread?.status,
@@ -2302,7 +2315,8 @@ export function App() {
     (pageChanges.length > 0 ||
       branchChanges.length > 0 ||
       (effectiveChangesScope === 'branch' && branchLog === null)) &&
-    Boolean(session.threadId);
+    (Boolean(session.threadId) ||
+      (effectiveChangesScope === 'branch' && Boolean(gitAt)));
 
   // An open page shows when it's the one in front and the chat wasn't brought in front of it; it stays a tab either way.
   const showingConflicts = conflictsOpen && pageInFront('conflicts');
@@ -2925,30 +2939,36 @@ export function App() {
   const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
   const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});
 
-  /** Opens the in-app PR diff viewer with build status & review in the right panel. */
-  const openPr = (target: PrTarget) => {
+  /** Opens a worktree's PR in the Code Review artefact (branch scope) with Source Control on the PR tab. */
+  const openPr = async (target: {
+    place: Place;
+    pr: BranchPr;
+    branch: string;
+  }) => {
     dispatch({type: 'to-thread'});
-    setOpenPrState({target, threadId: session.threadId});
+    setSavedChangesScope('branch');
+    setChangesCompareBase(null);
+    openPage({kind: 'changes'});
+    showPanelForReview();
+    setPrTabSignal(n => n + 1);
+
+    if (place && samePlace(place, target.place)) return;
+
+    prReviewAfterSwitch.current = target.place.projectId;
+
+    try {
+      await returnToPlace(workspace.threads, target.place);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      if (prReviewAfterSwitch.current === target.place.projectId)
+        prReviewAfterSwitch.current = null;
+    }
   };
-
-  const openPrTarget =
-    openPrState && openPrState.threadId === session.threadId
-      ? openPrState.target
-      : null;
-
-  const showingPrDiff =
-    Boolean(openPrTarget) &&
-    Boolean(currentProject) &&
-    !front &&
-    !showSettings &&
-    editingProject === undefined &&
-    !rail &&
-    !showingUsage;
 
   /** Opens the conflicts page for a checkout, going to it first (as it was left) if it isn't in view. */
   const openConflicts = (target: Place) => {
     dispatch({type: 'to-thread'});
-    setOpenPrState(null);
     openPage({
       kind: 'conflicts',
       place: placeKey(target.projectId, target.worktreeId),
@@ -5811,6 +5831,34 @@ export function App() {
                         session.threadId && !readOnlyLocal
                           ? input => host.postPrReview(session.threadId!, input)
                           : undefined,
+                      onStartThread:
+                        !session.threadId && currentProject && !readOnlyLocal
+                          ? async () => {
+                              const label = branchPr
+                                ? `PR #${branchPr.number}: ${branchPr.title}`.slice(
+                                    0,
+                                    200,
+                                  )
+                                : branchLog?.branch
+                                  ? `Review ${branchLog.branch}`
+                                  : 'Code review';
+
+                              const id = await host.createReviewThread(
+                                currentProject.id,
+                                placeWorktreeId ?? undefined,
+                                label,
+                              );
+
+                              openReviews.current.set(id, {
+                                mode: reviewMode,
+                                behind: false,
+                              });
+
+                              setSavedChangesScope('branch');
+                              openPage({kind: 'changes'});
+                              showPanelForReview();
+                            }
+                          : undefined,
                     },
                   }}
                   threadContext={threadContext}
@@ -6048,10 +6096,7 @@ export function App() {
                 showingContext={showingContextPage}
                 showingNewArtifact={showingNewArtifact}
                 onNewThread={newThread}
-                onOpenThread={() => {
-                  setOpenPrState(null);
-                  dispatch({type: 'to-thread'});
-                }}
+                onOpenThread={() => dispatch({type: 'to-thread'})}
                 readOnly={readOnlyLocal}
                 hasGit={workspaceHasGit && !orchestratorId}
                 onNewProject={() => openProject(null)}
@@ -6067,7 +6112,6 @@ export function App() {
                 }
                 onOpenPalette={() => palette.current?.open()}
                 onLeaveCovers={() => {
-                  setOpenPrState(null);
                   dispatch({type: 'leave'});
                   if (showingChanges) closePage('changes');
                   if (showingConflicts) closePage('conflicts');
@@ -6296,30 +6340,25 @@ export function App() {
                     creatingProject={editingProject === null}
                     onBots={openBotsOverview}
                     onHome={() => {
-                      setOpenPrState(null);
                       column.openHome();
                       dispatch({type: 'leave'});
                     }}
                     onProject={id => {
-                      setOpenPrState(null);
                       column.openProject(id);
                       dispatch({type: 'leave'});
                     }}
                     onNewProject={() => openProject(null)}
                     onNewThreadInProject={p => {
-                      setOpenPrState(null);
                       column.openProject(p.id);
                       dispatch({type: 'leave'});
                       newThread(p.id);
                     }}
                     onOpenProjectOverview={p => {
-                      setOpenPrState(null);
                       column.openProject(p.id);
                       dispatch({type: 'leave'});
                       void host.openOverview(p.id);
                     }}
                     onOpenProjectBoard={p => {
-                      setOpenPrState(null);
                       column.openProject(p.id);
                       dispatch({type: 'leave'});
                       void host.openBoard(p.id);
@@ -6402,14 +6441,13 @@ export function App() {
                         />
                       }
                       onOpenThread={() => {
-                        setOpenPrState(null);
                         dispatch({type: 'uncover', kind: 'usage'});
                         dispatch({type: 'uncover', kind: 'project'});
                         dispatch({type: 'uncover', kind: 'hub'});
                         dispatch({type: 'uncover', kind: 'mod'});
                       }}
                       onOpenConflicts={openConflicts}
-                      onOpenPr={openPr}
+                      onOpenPr={target => void openPr(target)}
                       onOpenTerminal={target => void openArtifactsAt(target)}
                       changesView={
                         // The files are in the right panel; the guide's steps or the review's findings take the sidebar.
@@ -6615,46 +6653,6 @@ export function App() {
                           panels={panelContents}
                         />
                       ))}
-                    {showingPrDiff && openPrTarget && (
-                      <div className="absolute inset-0 z-20 flex min-h-0 min-w-0 bg-surface">
-                        <PrDiffView
-                          key={`${openPrTarget.place.projectId}:${openPrTarget.place.worktreeId ?? ''}:${openPrTarget.place.placement ?? 'local'}:#${openPrTarget.pr.number}`}
-                          target={openPrTarget}
-                          threads={workspace.threads}
-                          activeThreadId={session.threadId}
-                          readOnly={
-                            // The PR's own checkout decides, not the active thread: on a cloud-only host only cloud checkouts take sends.
-                            workspace.local === false &&
-                            (openPrTarget.place.placement ?? 'local') !==
-                              'cloud' &&
-                            !botProjectIds.has(openPrTarget.place.projectId)
-                          }
-                          dock={panelDock}
-                          onClose={() => setOpenPrState(null)}
-                          activeReview={reviewState.store}
-                          onSent={threadId => {
-                            setOpenPrState(null);
-                            if (threadId !== session.threadId)
-                              void host.openThread(threadId);
-                          }}
-                          renderPanel={(header, content) => (
-                            <PanelAside
-                              dock={panelDock}
-                              size={{
-                                ...panelSize,
-                                width:
-                                  panelDock === 'right'
-                                    ? Math.max(panelSize.width, 336)
-                                    : panelSize.width,
-                              }}
-                              header={header}
-                            >
-                              {content}
-                            </PanelAside>
-                          )}
-                        />
-                      </div>
-                    )}
                   </div>
                 </div>
               </div>

@@ -126,8 +126,7 @@ export function useReview(
   diffs: Map<string, LoadedDiff>,
   paths: string[],
   scope?: DiffScope,
-  activeStore?: ReviewStore,
-): ReviewApi & {store: ReviewStore} {
+): ReviewApi {
   // All mounted tabs share the same drafts. Typing stays local to the editor.
   const [, refreshDrafts] = useState(0);
 
@@ -181,11 +180,7 @@ export function useReview(
   );
 
   const [asking, setAsking] = useState<Set<string>>(() => new Set());
-  // The PR overlay and chat can show different diffs of the same thread. Only one may load and save its drafts.
-  const shared = activeStore?.threadId === threadId ? activeStore : undefined;
-  const local = useReviewStore(shared ? null : threadId);
-  const store = shared ?? local;
-  const {review, setState, latest, update, flush} = store;
+  const {review, setState, latest, update, flush} = useReviewStore(threadId);
 
   const viewed = useMemo(() => new Set(review.viewed), [review.viewed]);
   // Hashing every diff takes tens of milliseconds in a thread that changed many files, so it's worked out only when a
@@ -378,7 +373,6 @@ export function useReview(
   };
 
   return {
-    store,
     threadId,
     comments: review.comments,
     drafts: getReviewDrafts(threadId),

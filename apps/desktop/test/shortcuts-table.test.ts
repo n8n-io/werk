@@ -29,6 +29,8 @@ const SRC = join(import.meta.dirname, '..', 'src');
 const NOT_SHORTCUTS: Record<string, string> = {
   'renderer/src/lib/transcript-links.ts':
     'a modified click opens a link elsewhere',
+  'renderer/src/features/sidebar/pr-mark.tsx':
+    'a modified click opens the PR on GitHub instead of in-app',
   'renderer/src/features/terminal/terminal-links.ts':
     'Cmd/Ctrl-click opens a terminal link',
   'renderer/src/features/terminal/command-terminal.tsx':
