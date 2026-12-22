@@ -44,6 +44,15 @@ test('a named project follows a blank thread through first send and sub-thread c
   );
 
   handlers.newThread(id, null, undefined, null, 'g');
+  // A cloud-only host moves a local draft to Cloud; a disconnected desktop moves it back.
+  ctx.env.cloudOnly = true;
+  assert.equal(ctx.cloudChanged(), true);
+  assert.equal(ctx.store.draftPlacement, 'cloud');
+  assert.equal(ctx.workspace().activeDraftGroupId, 'g');
+  ctx.env.cloudOnly = false;
+  assert.equal(ctx.cloudChanged(), true);
+  assert.equal(ctx.store.draftPlacement, 'local');
+  assert.equal(ctx.workspace().activeDraftGroupId, 'g');
   await handlers.sendMessage({text: 'Parent', attachments: []});
   const parent = ctx.store.activeThreadId;
   assert.ok(parent);

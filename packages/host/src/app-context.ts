@@ -1799,6 +1799,8 @@ export class AppContext {
           null,
           store.draftWorktreeId,
           'cloud',
+          null,
+          store.draftGroupId,
         );
 
         return true;
@@ -1815,7 +1817,14 @@ export class AppContext {
 
     if (store.draftPlacement !== 'cloud' && worktree?.placement !== 'cloud')
       return moved;
-    store.setActive(store.activeProjectId, null, null, 'local');
+    store.setActive(
+      store.activeProjectId,
+      null,
+      null,
+      'local',
+      null,
+      store.draftGroupId,
+    );
 
     return true;
   }

@@ -3020,7 +3020,19 @@ export function App() {
         placement={placement}
         // Only a blank thread can still change where it runs.
         placements={session.threadId ? undefined : workspace.placements}
-        onPlacement={p => void host.newThread(project.id, undefined, p)}
+        onPlacement={p =>
+          void host.newThread(
+            project.id,
+            undefined,
+            p,
+            null,
+            projectsOn &&
+              !session.threadId &&
+              workspace.activeProjectId === project.id
+              ? workspace.activeDraftGroupId
+              : undefined,
+          )
+        }
         onPlace={
           session.threadId
             ? undefined
