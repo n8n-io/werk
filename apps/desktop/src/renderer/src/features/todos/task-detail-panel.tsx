@@ -175,6 +175,11 @@ function TodoRightSidebarBody({
   const hasWorkflowStatus =
     statusOptions.length > 0 && capabilities?.completionMode !== 'checkbox';
 
+  // A tracker task whose source offers it no statuses shows its status but can't change it.
+  const statusReadOnly =
+    capabilities?.completionMode === 'workflow' &&
+    capabilities.statusOptions?.length === 0;
+
   const runUpdate = async (
     key: string,
     patch: TodoPatch,
@@ -444,7 +449,12 @@ function TodoRightSidebarBody({
         <SidebarSection title="Details">
           <div className="flex flex-col">
             <DetailRow label="Status">
-              {hasWorkflowStatus ? (
+              {statusReadOnly ? (
+                <span className="truncate text-ink">
+                  {task.remoteStatus?.label ??
+                    (task.completed ? 'Completed' : 'Open')}
+                </span>
+              ) : hasWorkflowStatus ? (
                 <SettingsSelect
                   small
                   label={
