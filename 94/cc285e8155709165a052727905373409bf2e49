@@ -1,0 +1,20 @@
+packages/host/src/git/branch-pr.ts
+  h_8a472ace01776f 6,928-944,979-983,997-1321
+packages/host/test/branch-pr.test.ts
+  h_8a472ace01776f 397-399,405-431,459-475,783-1167
+packages/protocol/src/host-api/inputs.ts
+  h_8a472ace01776f 346-354
+packages/protocol/src/host-api/types.ts
+  h_8a472ace01776f 892-904,907-909
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "94cc285e8155709165a052727905373409bf2e49",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
