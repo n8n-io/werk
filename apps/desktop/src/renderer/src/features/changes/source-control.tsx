@@ -636,8 +636,14 @@ export const SourceControl = memo(function SourceControl({
   const pl = place?.placement ?? 'local';
 
   const goTo = (name: string) => {
+    if (project?.botId) return;
     const w = worktrees.find(x => x.name === name);
-    if (place && w) void host.newThread(place.projectId, w.id);
+
+    if (place && w) {
+      void host
+        .newThread(place.projectId, w.id)
+        .catch((err: unknown) => setNote(ipcErrorMessage(err)));
+    }
   };
 
   const switchBranch = async (branch: string, create?: boolean) => {
@@ -681,11 +687,19 @@ export const SourceControl = memo(function SourceControl({
     await checks.reload();
   };
 
-  /** Hands a git job to the agent, in a new thread in Local. */
+  /** Hands a git job to the agent, in a new thread in Local (or the bot's own conversation). */
   const askAgent = async (text: string) => {
     if (!local) return;
-    await host.newThread(local.projectId, undefined, pl);
-    await host.sendMessage({text, attachments: []});
+
+    try {
+      if (!project?.botId) {
+        await host.newThread(local.projectId, undefined, pl);
+      }
+
+      await host.sendMessage({text, attachments: []});
+    } catch (err) {
+      setNote(ipcErrorMessage(err));
+    }
   };
 
   /** Runs a branch-level git action (merge/rebase) and refreshes both the panel and place status. */
