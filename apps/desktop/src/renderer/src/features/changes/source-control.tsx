@@ -58,6 +58,7 @@ import {
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {VirtualRows} from '@/components/virtual-rows';
 import {useArtifacts} from '@/features/artifacts/context';
+import {fileTabId} from '@/features/artifacts/file-tabs';
 import {useChecks} from '@/features/checks/use-checks';
 import {ModMenuItems, useModUiContext} from '@/features/mods';
 import {
@@ -923,6 +924,7 @@ export const SourceControl = memo(function SourceControl({
           indented={grouped}
           seen={seen}
           notes={notes}
+          tabId={fileTabId(path, 'unstaged')}
           onSelect={openUnstaged}
           onStage={cloud ? undefined : stageOne}
           onDiscard={discardOne}
@@ -964,6 +966,7 @@ export const SourceControl = memo(function SourceControl({
           indented={grouped}
           badge={partial ? 'partly' : undefined}
           badgeTitle="It has changes that aren't staged too"
+          tabId={fileTabId(path, 'staged')}
           onSelect={openStaged}
           onUnstage={unstageOne}
           stageDisabled={busy}
@@ -992,13 +995,14 @@ export const SourceControl = memo(function SourceControl({
               showLineCounts={showLineCounts}
               showDir={showDir}
               indented={grouped}
+              tabId={fileTabId(path, 'branch', logBase)}
               onSelect={openBranch}
             />
           </div>
         </WithSplitMenu>
       );
     },
-    [showLineCounts, showDir, grouped, openBranch, canSplit],
+    [showLineCounts, showDir, grouped, openBranch, logBase, canSplit],
   );
 
   const tabs = [
@@ -2015,6 +2019,7 @@ const FolderRow = memo(function FolderRow({dir}: {dir: string}) {
 });
 
 const FileRow = memo(function FileRow({
+  tabId,
   path,
   status,
   additions,
@@ -2034,6 +2039,7 @@ const FileRow = memo(function FileRow({
   discardDisabled = false,
 }: {
   path: string;
+  tabId: string;
   status: FileStatus | undefined;
   additions?: number;
   deletions?: number;
@@ -2058,6 +2064,9 @@ const FileRow = memo(function FileRow({
 }) {
   const {name, dir} = splitPath(path);
   const drag = usePaneDrag();
+  // Virtualization can remove the source button before it receives dragend.
+  const cancelDrag = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => cancelDrag.current?.(), [tabId]);
   const hasActions = Boolean(onStage || onUnstage || onDiscard);
 
   return (
@@ -2072,13 +2081,13 @@ const FileRow = memo(function FileRow({
       <button
         type="button"
         draggable={Boolean(drag)}
-        onDragStart={e =>
-          drag?.start(
-            {open: (pane, edge) => onSelect(path, true, edge, pane)},
+        onDragStart={e => {
+          cancelDrag.current = drag?.start(
+            {id: tabId, open: (pane, edge) => onSelect(path, true, edge, pane)},
             e,
-          )
-        }
-        onDragEnd={drag?.end}
+          );
+        }}
+        onDragEnd={() => cancelDrag.current?.()}
         onPointerEnter={preloadDiffViewer}
         onClick={e => onSelect(path, e.metaKey || e.ctrlKey)}
         onContextMenu={e => {

@@ -3,10 +3,12 @@ import {createContext, type DragEvent, useContext} from 'react';
 import type {Edge} from './layout';
 
 // Existing tabs move by id. A drag from outside the strip opens its tab only on drop.
-export type Held = string | {open: (pane: string, edge?: Edge) => void};
+export type Held =
+  | string
+  | {id: string; open: (pane: string, edge?: Edge) => void};
 
 export interface TabDrag<T = string> {
-  start: (tab: T, e: DragEvent) => void;
+  start: (tab: T, e: DragEvent) => () => void;
   end: () => void;
 }
 

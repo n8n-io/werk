@@ -89,7 +89,9 @@ export function PaneDragProvider({
   const timer = useMemo(() => createHoldTimer(), []);
   useEffect(() => timer.cancel, [timer]);
 
+  const active = useRef<Held | null>(null);
   const endDrag = useCallback(() => {
+    active.current = null;
     timer.cancel();
     setHeld(null);
   }, [timer]);
@@ -100,7 +102,13 @@ export function PaneDragProvider({
         e.dataTransfer.setData(TAB_TYPE, typeof tab === 'string' ? tab : 'new');
         e.dataTransfer.effectAllowed = 'move';
         // Once the drag is under way: drawing over the page as it starts would end it.
+        active.current = tab;
         timer.schedule(() => setHeld(tab));
+
+        // A virtual row may unmount after a different drag has started.
+        return () => {
+          if (active.current === tab) endDrag();
+        };
       },
       end: endDrag,
     }),
@@ -136,6 +144,7 @@ export function PaneFrames({
   const dragging =
     typeof held === 'string' && !layout.paneOf(held) ? null : held;
 
+  const draggingId = typeof dragging === 'string' ? dragging : dragging?.id;
   const canDrag = panes.length > 1 || (panes[0]?.tabs.length ?? 0) > 1;
 
   return (
@@ -154,8 +163,8 @@ export function PaneFrames({
             {strip(pane, canDrag && drag ? drag : undefined)}
             {drag &&
               dragging &&
-              (typeof dragging === 'object' ||
-                layout.paneOf(dragging)?.id !== pane.id) && (
+              draggingId &&
+              layout.paneOf(draggingId)?.id !== pane.id && (
                 <StripZone
                   onDrop={() => {
                     dropTab(layout, dragging, pane.id);
@@ -248,11 +257,11 @@ function DropZone({
       e.clientY,
     );
 
-    if (typeof tab === 'object') return at;
+    const id = typeof tab === 'string' ? tab : tab.id;
+    const source = layout.paneOf(id);
+    if (!source) return at;
     const allowed =
-      at === 'center'
-        ? layout.paneOf(tab)?.id !== pane.id
-        : layout.canSplit(tab, pane.id);
+      at === 'center' ? source.id !== pane.id : layout.canSplit(id, pane.id);
 
     return allowed ? at : null;
   };

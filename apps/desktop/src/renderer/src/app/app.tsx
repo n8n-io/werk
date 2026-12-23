@@ -2151,8 +2151,9 @@ export function App() {
       base?: string,
       newTab?: boolean,
       split?: Edge,
-      pane = focusedPane,
+      targetPane?: string,
     ) => {
+      const pane = targetPane ?? focusedPane;
       const id = openFileTab(path, {
         from: newTab || split ? undefined : 'tree',
         keep: isFileTabDirty,
@@ -2163,7 +2164,14 @@ export function App() {
 
       if (split) openInSplit(id, split, pane);
       else {
-        if (explorerKey) putIn(id, {key: explorerKey, pane});
+        // A click activates an existing diff where it lives. Only a drop moves it.
+        if (
+          explorerKey &&
+          (targetPane !== undefined || !paneOfTab.current(id))
+        ) {
+          putIn(id, {key: explorerKey, pane});
+        }
+
         setActiveTabId(id);
       }
     },
