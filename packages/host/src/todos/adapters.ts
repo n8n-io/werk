@@ -38,6 +38,8 @@ export interface RemoteTodoRecord {
   labels?: string[];
   statusOptions?: TodoStatusOption[];
   sourceMeta?: TodoSourceMeta;
+  /** The property status is read from and written to, where the source names one (Notion). */
+  statusProperty?: {name: string; checkbox: boolean};
   updatedAt: number;
 }
 
@@ -569,7 +571,15 @@ const NOTION_MAX_ITEMS = 50;
 const NOTION_PEOPLE_TYPES = new Set(['person', 'people']);
 const NOTION_ASSIGNEE_NAME = /assign|owner|responsible|person|people/i;
 const NOTION_STATUS_NAME = /status|stage|state/i;
-const NOTION_DONE_NAME = /done|complete|finished|closed/i;
+/** A checkbox named like this marks a task done when ticked. */
+const NOTION_DONE_NAME = /done|complete|finished|closed|resolved|status/i;
+/** Names and labels that say a task isn't done, such as Not done, Incomplete or Unresolved. */
+const NOTION_NOT_DONE =
+  /\b(?:not|un|in)[\s_-]*(?:done|complete|finished|closed|resolved)/i;
+/** A checkbox is ticked or not, so it holds no in-between status. */
+const NOTION_CHECKBOX_STATUSES = NOTION_DEFAULT_STATUSES.filter(
+  s => s.type !== 'started',
+);
 const NOTION_DATABASE_TYPE = /database|data_source|data-source/i;
 const NOTION_DATA_SOURCE_TAG =
   /<data-source\s+url="(collection:\/\/[0-9a-z-]+)"/gi;
@@ -772,7 +782,12 @@ function notionStatusProp(
   return (
     names.find(n => schema.get(n) === 'status') ??
     names.find(n => schema.get(n) === 'select' && NOTION_STATUS_NAME.test(n)) ??
-    names.find(n => schema.get(n) === 'checkbox' && NOTION_DONE_NAME.test(n))
+    names.find(
+      n =>
+        schema.get(n) === 'checkbox' &&
+        NOTION_DONE_NAME.test(n) &&
+        !NOTION_NOT_DONE.test(n),
+    )
   );
 }
 
@@ -796,7 +811,9 @@ function notionStatus(
     known ?? {
       id: label.toLowerCase().replace(/\s+/g, '-'),
       label,
-      type: mapLinearStatusType(label),
+      type: NOTION_NOT_DONE.test(label)
+        ? 'unstarted'
+        : mapLinearStatusType(label),
     }
   );
 }
@@ -833,9 +850,13 @@ function notionRowRecord(
   if (!externalId || !title) return null;
 
   const statusProp = notionStatusProp(Object.keys(row), source.schema);
+  const checkbox = Boolean(
+    statusProp && source.schema?.get(statusProp) === 'checkbox',
+  );
+
   const remoteStatus = notionStatus(
     statusProp ? row[statusProp] : undefined,
-    Boolean(statusProp && source.schema?.get(statusProp) === 'checkbox'),
+    checkbox,
   );
 
   return {
@@ -845,7 +866,10 @@ function notionRowRecord(
     remoteStatus,
     completed:
       remoteStatus?.type === 'completed' || remoteStatus?.type === 'canceled',
-    statusOptions: NOTION_DEFAULT_STATUSES,
+    statusOptions: checkbox
+      ? NOTION_CHECKBOX_STATUSES
+      : NOTION_DEFAULT_STATUSES,
+    statusProperty: statusProp ? {name: statusProp, checkbox} : undefined,
     updatedAt: now,
   };
 }
@@ -855,6 +879,13 @@ async function syncNotionAssigned(
   mcp: McpService,
   server: string,
 ): Promise<AdapterSyncResult> {
+  // A call starts an idle server, which lists no tools until then, so tools are picked after it.
+  const search = await mcp.callToolRaw(server, 'notion-search', {
+    query: NOTION_TASK_DATABASE_QUERY,
+    query_type: 'internal',
+  });
+
+  if (!search.ok) return notionFailure(search);
   const rowsTool = pickTool(mcp, server, ['notion-query-data-sources']);
 
   if (!rowsTool) {
@@ -873,12 +904,6 @@ async function syncNotionAssigned(
   }
 
   const me = notionIdKey(self.id);
-  const search = await mcp.callToolRaw(server, 'notion-search', {
-    query: NOTION_TASK_DATABASE_QUERY,
-    query_type: 'internal',
-  });
-
-  if (!search.ok) return notionFailure(search);
 
   const candidates = extractArray(
     parseJsonLoose(search.text, search.structuredContent),
@@ -1036,6 +1061,8 @@ const notionAdapter: TodoAdapter = {
   async update(mcp, config, item, patch) {
     if (!patch.statusId && patch.completed === undefined) return;
     const server = config.mcpServer ?? 'notion';
+    // Records cached before the property was kept, and search results, name none.
+    const prop = item.statusProperty ?? {name: 'Status', checkbox: false};
     const opt = patch.statusId
       ? NOTION_DEFAULT_STATUSES.find(s => s.id === patch.statusId)
       : patch.completed
@@ -1044,19 +1071,26 @@ const notionAdapter: TodoAdapter = {
 
     if (!opt) return;
 
+    const value = !prop.checkbox
+      ? opt.label
+      : opt.type === 'completed'
+        ? '__YES__'
+        : '__NO__';
+
     const res = await mcp.callToolRaw(server, 'notion-update-page', {
       data: {
         page_id: item.externalId,
         command: 'update_properties',
-        properties: {Status: opt.label},
+        properties: {[prop.name]: value},
       },
     });
 
     if (!res.ok) throw new Error(res.error ?? 'Failed to update Notion page.');
+    const written = notionStatus(value, prop.checkbox) ?? opt;
 
     return {
-      remoteStatus: opt,
-      completed: opt.type === 'completed',
+      remoteStatus: written,
+      completed: written.type === 'completed',
     };
   },
 };
