@@ -1,0 +1,32 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8fb27e0cdf6d1e 1298,1469,1471,1528
+apps/desktop/src/renderer/src/app/thread-tab-deck.tsx
+  h_8fb27e0cdf6d1e 253-254
+apps/desktop/src/renderer/src/features/artifacts/context.ts
+  h_8fb27e0cdf6d1e 39
+apps/desktop/src/renderer/src/features/artifacts/file-view.tsx
+  h_8fb27e0cdf6d1e 103-104,120-121,340-351
+apps/desktop/src/renderer/src/features/artifacts/use-file-tabs.ts
+  h_8fb27e0cdf6d1e 1,24-38,116-125
+apps/desktop/src/renderer/src/features/checks/review-threads.tsx
+  h_8fb27e0cdf6d1e 41-42,54-57,61-62,65-67,77,80-82
+packages/host/src/handlers/checks-gh.ts
+  h_8fb27e0cdf6d1e 182-183,204
+packages/host/src/handlers/checks-handlers.ts
+  h_8fb27e0cdf6d1e 67-68
+packages/host/test/checks-gh.test.ts
+  h_8fb27e0cdf6d1e 182-183,210,219-242
+packages/protocol/src/host-api/checks.ts
+  h_8fb27e0cdf6d1e 59-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7c22dcc6ac0fcd9a9180e66105c400702614c4bf",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}
