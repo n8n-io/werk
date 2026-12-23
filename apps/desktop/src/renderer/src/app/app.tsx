@@ -257,6 +257,7 @@ import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {
   clearSteppedSidebarRow,
+  COMPOSER_INPUT,
   focusComposerIn,
   isSteppedSidebarRowFocused,
   isSteppingSidebarRow,
@@ -272,6 +273,7 @@ import {
   OPEN_THREAD_EVENT,
   terminals,
 } from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 import {
   newThreadKey,
@@ -1302,6 +1304,7 @@ export function App() {
   }, [threadId]);
 
   const openFileTab = fileTabs.open;
+  const revealFileLine = fileTabs.revealLine;
   const openCommandTab = commandTabs.open;
   const revealPath = tabs.revealPath;
   const openInSplit = panes.openInSplit;
@@ -1434,7 +1437,7 @@ export function App() {
       if (
         at instanceof HTMLElement &&
         box?.contains(at) &&
-        at.matches('[data-composer-input]')
+        at.matches(COMPOSER_INPUT)
       )
         return;
 
@@ -1472,8 +1475,9 @@ export function App() {
       // A project file opens shown in the file tree; a cloud thread has no tree, so its tab names the path as given. A
       // folder's tab says it's a folder and where its files are, and the right panel opens on the tree with it open.
       openFile: threadId
-        ? (path, split) => {
+        ? (path, split, line) => {
             const show = (id: string) => {
+              if (line) revealFileLine(id, line);
               if (split) openInSplit(id, split);
               else setActiveTabId(id);
             };
@@ -1530,6 +1534,7 @@ export function App() {
       commentsRevision,
       openArtifactTab,
       openFileTab,
+      revealFileLine,
       openCommandTab,
       openProjectFile,
       openInSplit,
@@ -2033,7 +2038,7 @@ export function App() {
       if (
         at instanceof HTMLElement &&
         box?.contains(at) &&
-        at.matches('[data-composer-input]')
+        at.matches(COMPOSER_INPUT)
       )
         return;
       focusComposerIn(box);
@@ -2556,10 +2561,14 @@ export function App() {
     dispatch({type: 'uncover', kind: 'rail'});
     void host
       .newThread(targetProjectId)
-      .then(() => {
-        void host.sendMessage({text: prompt, attachments: []});
-      })
-      .catch((err: unknown) => console.error(err));
+      .then(() => host.sendMessage({text: prompt, attachments: []}))
+      .catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't start the thread",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
   }
 
   const rightOpen =
@@ -2995,9 +3004,13 @@ export function App() {
     }
 
     dispatch({type: 'to-thread'});
-    void host
-      .newThread(target.id, nextWorktree, nextPlacement)
-      .catch((err: unknown) => console.error(err));
+    void host.newThread(target.id, nextWorktree, nextPlacement).catch(err =>
+      showNotice({
+        tone: 'error',
+        title: "Couldn't open the thread",
+        lines: [ipcErrorMessage(err)],
+      }),
+    );
   };
 
   // The path's place step, for a git checkout only: a project without git never reads of branches.
@@ -3209,7 +3222,13 @@ export function App() {
                 ? workspace.activeDraftGroupId
                 : undefined,
             )
-            .catch((err: unknown) => console.error(err))
+            .catch(err =>
+              showNotice({
+                tone: 'error',
+                title: "Couldn't switch place",
+                lines: [ipcErrorMessage(err)],
+              }),
+            )
         }
         onPlace={
           session.threadId
@@ -3217,7 +3236,13 @@ export function App() {
             : id =>
                 void host
                   .newThread(project.id, id ?? undefined, placement)
-                  .catch((err: unknown) => console.error(err))
+                  .catch(err =>
+                    showNotice({
+                      tone: 'error',
+                      title: "Couldn't switch place",
+                      lines: [ipcErrorMessage(err)],
+                    }),
+                  )
         }
         onNewWorktree={
           canNewWorktree(project.id)

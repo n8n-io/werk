@@ -638,12 +638,10 @@ export const SourceControl = memo(function SourceControl({
   const goTo = (name: string) => {
     if (project?.botId) return;
     const w = worktrees.find(x => x.name === name);
-
-    if (place && w) {
+    if (place && w)
       void host
         .newThread(place.projectId, w.id)
-        .catch((err: unknown) => setNote(ipcErrorMessage(err)));
-    }
+        .catch(err => setActionNotice({error: ipcErrorMessage(err)}));
   };
 
   const switchBranch = async (branch: string, create?: boolean) => {
@@ -698,7 +696,7 @@ export const SourceControl = memo(function SourceControl({
 
       await host.sendMessage({text, attachments: []});
     } catch (err) {
-      setNote(ipcErrorMessage(err));
+      setActionNotice({error: ipcErrorMessage(err)});
     }
   };
 
@@ -1125,14 +1123,22 @@ export const SourceControl = memo(function SourceControl({
                     }
                     onAgent={text => void askAgent(text)}
                     onWorktree={branch =>
-                      void host.createWorktree(local.projectId, {
-                        existing: branch,
-                        placement: pl,
-                      })
+                      void host
+                        .createWorktree(local.projectId, {
+                          existing: branch,
+                          placement: pl,
+                        })
+                        .catch(err =>
+                          setActionNotice({error: ipcErrorMessage(err)}),
+                        )
                     }
                     onGoTo={goTo}
                     onNewWorktree={() =>
-                      void host.createWorktree(local.projectId, {placement: pl})
+                      void host
+                        .createWorktree(local.projectId, {placement: pl})
+                        .catch(err =>
+                          setActionNotice({error: ipcErrorMessage(err)}),
+                        )
                     }
                     actions={panelActions}
                   />
