@@ -3108,7 +3108,7 @@ export function App() {
     },
     // Cmd+N starts a new thread in the open one's project, on its branch or worktree, from wherever the user is.
     newThread: () => {
-      if (project && !botProjectIds.has(project.id)) newThread();
+      if (listedWorkspace.projects.length > 0) newThread();
     },
     // Cmd+T opens the new-artefact tab, from the chat or any other tab.
     newTab: () => {
@@ -3611,7 +3611,7 @@ export function App() {
           ? step => keys.current.cycleTab(step)
           : undefined,
       newThread:
-        project && !botProjectIds.has(project.id)
+        listedWorkspace.projects.length > 0
           ? () => {
               toThread();
               newThread();
@@ -5791,8 +5791,7 @@ export function App() {
       dispatch({type: 'uncover', kind}),
     openPage,
     closePage,
-    newThread:
-      project && !botProjectIds.has(project.id) ? newThread : undefined,
+    newThread: listedWorkspace.projects.length > 0 ? newThread : undefined,
     showFiles: () => showFiles(),
     openModPanel,
     showTab: setActiveTabId,
