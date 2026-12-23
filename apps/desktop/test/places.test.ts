@@ -224,7 +224,7 @@ test('workspace return restores project chat without replacing the checkout sele
   ]);
 });
 
-test('opening or returning to a removed worktree falls back to the main checkout without rejecting', async () => {
+test('returning to a removed worktree falls back to the main checkout, while openPlace still rejects', async () => {
   const calls: unknown[][] = [];
   (globalThis as {window?: unknown}).window = {
     dispatchEvent: () => true,
@@ -245,13 +245,15 @@ test('opening or returning to a removed worktree falls back to the main checkout
   const gone = {projectId: 'p', worktreeId: 'wt-gone'};
   rememberPlaceView(gone, null);
   await returnToProject([], 'p', false);
-  await openPlace([], gone);
+  await returnToPlace([], gone);
+  await assert.rejects(() => openPlace([], gone), /Worktree not found/);
 
   assert.deepEqual(calls, [
     ['new', 'p', 'wt-gone', undefined],
     ['new', 'p', undefined, undefined],
     ['new', 'p', 'wt-gone', undefined],
     ['new', 'p', undefined, undefined],
+    ['new', 'p', 'wt-gone', undefined],
   ]);
 });
 

@@ -240,7 +240,7 @@ test('classifyGhError sorts gh failures by their own wording', () => {
       undefined,
       'could not determine current branch: failed to run git: not on any branch',
     ),
-    {kind: 'no-pr'},
+    {kind: 'detached-head'},
   );
 
   assert.deepEqual(

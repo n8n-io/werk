@@ -235,15 +235,19 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
     if (!pr.ok) {
       const fail = classifyGhError(pr.code, pr.stderr);
 
+      if (fail.kind === 'detached-head')
+        return {kind: 'unavailable', reason: 'detached-head'};
+
       if (fail.kind === 'no-pr') {
         const [current, base] = await Promise.all([
           currentBranch(dir),
           defaultBranch(dir),
         ]);
 
-        if (current && current === base)
+        if (!current) return {kind: 'unavailable', reason: 'detached-head'};
+        if (current === base)
           return {kind: 'unavailable', reason: 'default-branch'};
-        const stack = current ? await stackOf(dir, repo) : undefined;
+        const stack = await stackOf(dir, repo);
 
         return {kind: 'no-pr', ...(stack && {stack})};
       }

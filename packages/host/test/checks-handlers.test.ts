@@ -350,13 +350,16 @@ test('the repository is looked up once per checkout, but only once gh has found 
   await host.dispose(0);
 });
 
-test('getChecks returns no-pr cleanly on a detached HEAD', async () => {
+test('getChecks returns unavailable detached-head cleanly on a detached HEAD', async () => {
   const {host, worktree, feat} = await setup();
   git(worktree, 'checkout', '--detach', 'HEAD');
   process.env.FAKE_GH_MODE = 'detached';
 
   try {
-    assert.deepEqual(await host.handlers.getChecks(feat), {kind: 'no-pr'});
+    assert.deepEqual(await host.handlers.getChecks(feat), {
+      kind: 'unavailable',
+      reason: 'detached-head',
+    });
   } finally {
     delete process.env.FAKE_GH_MODE;
   }

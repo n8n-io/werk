@@ -1,7 +1,6 @@
-import {existsSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 
-import {type DirWatch, watchDir} from './dir-watch';
+import {dirExists, type DirWatch, watchDir} from './dir-watch';
 import {git} from './git/git';
 
 /** How long changes are gathered before the folders they touched are pushed. */
@@ -277,7 +276,7 @@ export class CheckoutWatch {
   async start(roots: {name: string; abs: string}[]): Promise<void> {
     this.stop();
     const generation = this.generation;
-    const existing = roots.filter(r => existsSync(r.abs));
+    const existing = roots.filter(r => dirExists(r.abs));
     if (existing.length === 0) return;
 
     try {

@@ -108,20 +108,6 @@ export function latestThreadIn(
   return latest;
 }
 
-async function openNewThreadInPlace(place: Place): Promise<void> {
-  try {
-    await host.newThread(
-      place.projectId,
-      place.worktreeId ?? undefined,
-      place.placement,
-    );
-  } catch (err) {
-    if (!place.worktreeId || !/worktree not found/i.test(String(err)))
-      throw err;
-    await host.newThread(place.projectId, undefined, place.placement);
-  }
-}
-
 /** Goes to a place: its latest thread, or a new one there when it has none. */
 export async function openPlace(
   threads: readonly ThreadSummary[],
@@ -130,7 +116,12 @@ export async function openPlace(
   const latest = latestThreadIn(threads, place);
 
   if (latest) await host.openThread(latest.id);
-  else await openNewThreadInPlace(place);
+  else
+    await host.newThread(
+      place.projectId,
+      place.worktreeId ?? undefined,
+      place.placement,
+    );
 }
 
 /** A place's key for what it last showed: Local and Cloud's main checkouts are two places. */
@@ -308,7 +299,17 @@ export async function returnToPlace(
   const last = views[key];
 
   if (key in views && last === null) {
-    await openNewThreadInPlace(place);
+    try {
+      await host.newThread(
+        place.projectId,
+        place.worktreeId ?? undefined,
+        place.placement,
+      );
+    } catch (err) {
+      if (!place.worktreeId || !/worktree not found/i.test(String(err)))
+        throw err;
+      await host.newThread(place.projectId, undefined, place.placement);
+    }
 
     return;
   }
@@ -331,7 +332,19 @@ export async function returnToPlace(
     )
   )
     await host.openThread(thread.id);
-  else await openPlace(threads, place);
+  else {
+    try {
+      await openPlace(threads, place);
+    } catch (err) {
+      if (!place.worktreeId || !/worktree not found/i.test(String(err)))
+        throw err;
+      await openPlace(threads, {
+        projectId: place.projectId,
+        worktreeId: null,
+        placement: place.placement,
+      });
+    }
+  }
 }
 
 /** What the agent is asked when a merge or rebase hit conflicts, from the sidebar's notice or the conflicts page. */
