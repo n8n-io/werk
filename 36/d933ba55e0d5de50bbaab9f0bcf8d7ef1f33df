@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/changes/changes-page.tsx
+  h_8a472ace01776f 73-79,1259-1296,1328-1332,1370,1497-1503,1513-1524,1529-1531
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "36d933ba55e0d5de50bbaab9f0bcf8d7ef1f33df",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

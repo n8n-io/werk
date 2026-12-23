@@ -1,0 +1,38 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 1528,1532-1536,1538,5587
+apps/desktop/src/renderer/src/features/changes/changes-page.tsx
+  h_8a472ace01776f 67-72,127-128,487-488,1229-1232,1255-1256,1281-1292,1303-1306,1309,1317,1322,1336,1556-1558
+apps/desktop/src/renderer/src/features/changes/review.ts
+  h_8a472ace01776f 67-90
+apps/desktop/src/renderer/src/features/changes/use-file-diffs.ts
+  h_8a472ace01776f 96,99-103
+apps/desktop/test/github-review-blocked.test.ts
+  h_8a472ace01776f 1-44
+packages/host/src/cloud/cloud-git.ts
+  h_8a472ace01776f 382
+packages/host/src/git/branch-pr.ts
+  h_8a472ace01776f 10-11,740-837,839-841,863-896,898,904-907,946-1031
+packages/host/src/git/thread-commit.ts
+  h_8a472ace01776f 386,391,393,398,1030-1036
+packages/host/src/git/thread-git/local.ts
+  h_8a472ace01776f 412-414,440,449-454,605-611,614-632,645,664
+packages/host/test/branch-log.test.ts
+  h_8a472ace01776f 51,55,75-76,84-88,149-169
+packages/host/test/branch-pr.test.ts
+  h_8a472ace01776f 2-14,17-24,348-636
+packages/protocol/src/host-api/inputs.ts
+  h_8a472ace01776f 310-314,318,324-326,331-343
+packages/protocol/src/host-api/types.ts
+  h_8a472ace01776f 694-695,793-794
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2a355bc418a5e7c57ef3f4ab0a7c17e56df21566",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
