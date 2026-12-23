@@ -110,6 +110,12 @@ test('stale project focus-burst RPCs reject without reporting telemetry errors',
       new Error(
         'No OpenAI API key found. Add an OpenAI key in Settings → Models or set OPENAI_API_KEY.',
       ),
+      new Error(
+        'No Google API key found. Add a Google API key in Settings → Models or set GEMINI_API_KEY.',
+      ),
+      new Error(
+        'No xAI API key found. Add an xAI key in Settings → Models or set XAI_API_KEY.',
+      ),
       new Error('Another worktree operation on this project is still running.'),
     ];
 

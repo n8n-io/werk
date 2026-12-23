@@ -218,7 +218,7 @@ const EXPECTED_RPC_ERROR_PATTERNS = [
   /^Enter the key again\b/i,
   /^The agent is still working\b/i,
   /^Folders can['’]t be attached\b/i,
-  /^No OpenAI API key found\b/i,
+  /^No (?:OpenAI|Google|xAI) API key found\b/i,
   /^Another worktree operation\b.*still running/i,
 ];
 

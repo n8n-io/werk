@@ -153,6 +153,10 @@ describe('createTelemetryAiObserver', () => {
           code: 'claude-cli.not-logged-in',
         }),
       },
+      // Streaming provider error objects without an HTTP status
+      {error: {code: 'rate_limit_exceeded', message: 'Slow down'}},
+      {error: {type: 'rate_limit_error', message: 'Please retry later'}},
+      {error: {error: {code: 'rate_limit_exceeded', message: 'Slow down'}}},
     ];
 
     for (const item of filtered) {
