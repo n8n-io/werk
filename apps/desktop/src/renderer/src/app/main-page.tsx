@@ -217,6 +217,8 @@ interface Props {
   send: Send;
   askAgent: (text: string, intent?: MessageIntent) => Promise<void>;
   answer: Answer;
+  /** The named project the open place is in; absent in none. */
+  placeGroupId?: string;
   fork(turns: number): Promise<unknown>;
   rewind(turns: number, text: string): Promise<unknown>;
   nav: {
@@ -235,6 +237,8 @@ interface Props {
     closePage(kind: ThreadPage['kind']): void;
     /** Starts a new thread where the open one works; absent without a project. */
     newThread?: () => void;
+    /** Changes where the blank thread on screen starts: a worktree, or the main checkout for null. */
+    placeThread(worktreeId: string | null): void;
     showFiles(): void;
     /** Opens a mod's panel beside the conversation. */
     openModPanel(modId: string, panelId: string): void;
@@ -685,11 +689,10 @@ export function MainPage(props: Props): ReactNode {
                     : workspace.activeDraftGroupId),
               )?.name
             }
+            groupId={props.placeGroupId}
             onPlace={id => {
               if (botProjectIds.has(project.id)) return;
-              void host
-                .newThread(project.id, id ?? undefined, placement)
-                .catch((err: unknown) => console.error(err));
+              nav.placeThread(id);
             }}
             onNewWorktree={
               canNewWorktree(project.id)
