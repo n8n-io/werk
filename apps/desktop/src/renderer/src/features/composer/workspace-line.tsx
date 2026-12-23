@@ -76,8 +76,8 @@ export function WorkspaceLine({
   /** The blank thread was started in a project with no worktree: it stays in the main checkout, so none is made for it. */
   inProject?: boolean;
   onPlacement?: (placement: Placement) => void;
-  /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. */
-  onPlace?: (worktreeId: string | null) => void;
+  /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. Returns false when it can't. `fresh` is for a new worktree of its own. */
+  onPlace?: (worktreeId: string | null, fresh?: boolean) => boolean;
   /** The named project a blank thread is in, which a new worktree made for it joins; absent in none. */
   groupId?: string;
   /** Offers a new worktree as a button beside the place, not only in its menu. */
@@ -632,8 +632,8 @@ export function WorkspaceLine({
             // A click leaves the caret in the message, so Enter sends it rather than pressing this again.
             onMouseDown={e => e.preventDefault()}
             onClick={() => {
-              fresh.onPick(!freshNow);
-              if (worktreeId) onPlace(null);
+              // Picked only once the draft has moved: one it couldn't join there keeps its own pick.
+              if (!worktreeId || onPlace(null, true)) fresh.onPick(!freshNow);
             }}
           >
             {freshNow ? (
