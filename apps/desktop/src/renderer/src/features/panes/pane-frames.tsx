@@ -3,6 +3,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -12,6 +13,13 @@ import {
 import {cn} from '@/lib/utils';
 
 import type {Divider, Edge, PaneResize, ShownPane} from './layout';
+import {
+  DragContext,
+  type Held,
+  HeldContext,
+  type TabDrag,
+  usePaneDrag,
+} from './pane-drag';
 import {paneStyle, pct} from './pane-style';
 import type {PaneLayoutState} from './use-pane-layout';
 
@@ -20,12 +28,6 @@ const TAB_TYPE = 'application/x-n8n-werk-tab';
 
 /** No pane is dragged narrower or shorter than this. */
 const MIN_PANE = 240;
-
-/** Makes a strip's tabs draggable to other panes and to their edges. */
-export interface TabDrag {
-  start: (tab: string, e: DragEvent) => void;
-  end: () => void;
-}
 
 type Zone = Edge | 'center';
 
@@ -54,11 +56,6 @@ const ZONE: Record<Zone, string> = {
   bottom: 'inset-x-0 bottom-0 h-1/2',
 };
 
-/**
- * The panes' frames over the thread area: each one's tab strip, the lines between them that drag to resize, and,
- * while a tab is dragged, where it can be dropped. What the panes show is drawn under these, placed by
- * `paneBodyStyle`.
- */
 function createHoldTimer() {
   let id: ReturnType<typeof setTimeout> | null = null;
 
@@ -81,35 +78,26 @@ function createHoldTimer() {
   };
 }
 
-export function PaneFrames({
-  layout,
-  strip,
+export function PaneDragProvider({
+  children,
+  enabled,
 }: {
-  layout: PaneLayoutState;
-  /** A pane's tab strip. `drag` is absent when there's nowhere to drag a tab to. */
-  strip: (pane: ShownPane, drag: TabDrag | undefined) => ReactNode;
+  children: ReactNode;
+  enabled: boolean;
 }) {
-  const [held, setHeld] = useState<string | null>(null);
+  const [held, setHeld] = useState<Held | null>(null);
   const timer = useMemo(() => createHoldTimer(), []);
-  const {panes} = layout;
-  // A tab that went while it was dragged (the agent closed its page, its terminal ended) never says the drag is
-  // over: with it gone there's nothing held, and the panes are theirs again.
-  const dragging = held !== null && layout.paneOf(held) ? held : null;
-
   useEffect(() => timer.cancel, [timer]);
-
-  // With one tab in all there's nothing to split it from.
-  const canDrag = panes.length > 1 || (panes[0]?.tabs.length ?? 0) > 1;
 
   const endDrag = useCallback(() => {
     timer.cancel();
     setHeld(null);
   }, [timer]);
 
-  const drag = useMemo<TabDrag>(
+  const drag = useMemo<TabDrag<Held>>(
     () => ({
       start: (tab, e) => {
-        e.dataTransfer.setData(TAB_TYPE, tab);
+        e.dataTransfer.setData(TAB_TYPE, typeof tab === 'string' ? tab : 'new');
         e.dataTransfer.effectAllowed = 'move';
         // Once the drag is under way: drawing over the page as it starts would end it.
         timer.schedule(() => setHeld(tab));
@@ -118,6 +106,37 @@ export function PaneFrames({
     }),
     [timer, endDrag],
   );
+
+  return (
+    <DragContext.Provider value={enabled ? drag : null}>
+      <HeldContext.Provider value={enabled ? held : null}>
+        {children}
+      </HeldContext.Provider>
+    </DragContext.Provider>
+  );
+}
+
+/**
+ * The panes' frames over the thread area: each one's tab strip, the lines between them that drag to resize, and,
+ * while a tab is dragged, where it can be dropped. What the panes show is drawn under these, placed by
+ * `paneBodyStyle`.
+ */
+export function PaneFrames({
+  layout,
+  strip,
+}: {
+  layout: PaneLayoutState;
+  /** A pane's tab strip. `drag` is absent when there's nowhere to drag a tab to. */
+  strip: (pane: ShownPane, drag: TabDrag | undefined) => ReactNode;
+}) {
+  const drag = usePaneDrag();
+  const held = useContext(HeldContext);
+  const {panes} = layout;
+  // A tab that closed while dragged never reports the end of its drag.
+  const dragging =
+    typeof held === 'string' && !layout.paneOf(held) ? null : held;
+
+  const canDrag = panes.length > 1 || (panes[0]?.tabs.length ?? 0) > 1;
 
   return (
     <>
@@ -132,22 +151,25 @@ export function PaneFrames({
           className="pointer-events-none absolute z-10 flex flex-col"
         >
           <div className="pointer-events-auto relative shrink-0">
-            {strip(pane, canDrag ? drag : undefined)}
-            {dragging && layout.paneOf(dragging)?.id !== pane.id && (
-              <StripZone
-                onDrop={() => {
-                  layout.moveTo(dragging, pane.id);
-                  endDrag();
-                }}
-              />
-            )}
+            {strip(pane, canDrag && drag ? drag : undefined)}
+            {drag &&
+              dragging &&
+              (typeof dragging === 'object' ||
+                layout.paneOf(dragging)?.id !== pane.id) && (
+                <StripZone
+                  onDrop={() => {
+                    dropTab(layout, dragging, pane.id);
+                    drag.end();
+                  }}
+                />
+              )}
           </div>
-          {dragging && (
+          {drag && dragging && (
             <DropZone
               pane={pane}
               tab={dragging}
               layout={layout}
-              onDone={endDrag}
+              onDone={drag.end}
             />
           )}
         </div>
@@ -163,6 +185,22 @@ export function PaneFrames({
       ))}
     </>
   );
+}
+
+function dropTab(
+  layout: PaneLayoutState,
+  held: Held,
+  pane: string,
+  zone: Zone = 'center',
+) {
+  if (typeof held === 'string') {
+    if (zone === 'center') layout.moveTo(held, pane);
+    else layout.splitOff(held, pane, zone);
+
+    return;
+  }
+
+  held.open(pane, zone === 'center' ? undefined : zone);
 }
 
 const DROP = 'bg-cta/12 ring-1 ring-cta/40 ring-inset';
@@ -196,7 +234,7 @@ function DropZone({
   onDone,
 }: {
   pane: ShownPane;
-  tab: string;
+  tab: Held;
   layout: PaneLayoutState;
   onDone: () => void;
 }) {
@@ -210,6 +248,7 @@ function DropZone({
       e.clientY,
     );
 
+    if (typeof tab === 'object') return at;
     const allowed =
       at === 'center'
         ? layout.paneOf(tab)?.id !== pane.id
@@ -234,8 +273,7 @@ function DropZone({
       onDrop={e => {
         e.preventDefault();
         const at = over(e);
-        if (at === 'center') layout.moveTo(tab, pane.id);
-        else if (at) layout.splitOff(tab, pane.id, at);
+        if (at) dropTab(layout, tab, pane.id, at);
         onDone();
       }}
     >
