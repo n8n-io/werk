@@ -22,7 +22,8 @@ export function classifyGhError(
 ): GhFailure {
   if (code === 'ENOENT') return {kind: 'no-gh'};
   if (/gh auth login/i.test(stderr)) return {kind: 'no-auth'};
-  if (/no pull requests found/i.test(stderr)) return {kind: 'no-pr'};
+  if (/no pull requests found|not on any branch|detached HEAD/i.test(stderr))
+    return {kind: 'no-pr'};
   if (/no checks reported/i.test(stderr)) return {kind: 'no-checks'};
 
   return {kind: 'other', message: stderr.trim() || 'gh failed.'};

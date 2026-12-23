@@ -243,7 +243,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
 
         if (current && current === base)
           return {kind: 'unavailable', reason: 'default-branch'};
-        const stack = await stackOf(dir, repo);
+        const stack = current ? await stackOf(dir, repo) : undefined;
 
         return {kind: 'no-pr', ...(stack && {stack})};
       }

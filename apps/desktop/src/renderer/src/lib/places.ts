@@ -108,6 +108,20 @@ export function latestThreadIn(
   return latest;
 }
 
+async function openNewThreadInPlace(place: Place): Promise<void> {
+  try {
+    await host.newThread(
+      place.projectId,
+      place.worktreeId ?? undefined,
+      place.placement,
+    );
+  } catch (err) {
+    if (!place.worktreeId || !/worktree not found/i.test(String(err)))
+      throw err;
+    await host.newThread(place.projectId, undefined, place.placement);
+  }
+}
+
 /** Goes to a place: its latest thread, or a new one there when it has none. */
 export async function openPlace(
   threads: readonly ThreadSummary[],
@@ -116,12 +130,7 @@ export async function openPlace(
   const latest = latestThreadIn(threads, place);
 
   if (latest) await host.openThread(latest.id);
-  else
-    await host.newThread(
-      place.projectId,
-      place.worktreeId ?? undefined,
-      place.placement,
-    );
+  else await openNewThreadInPlace(place);
 }
 
 /** A place's key for what it last showed: Local and Cloud's main checkouts are two places. */
@@ -262,7 +271,16 @@ export async function returnToProject(
   }
 
   const last = lastPlaces()[projectId];
-  if (last) return returnToPlace(threads, last);
+
+  if (last) {
+    try {
+      await returnToPlace(threads, last);
+
+      return;
+    } catch {
+      // Stale saved place (e.g. a removed worktree): fall back to the project's latest thread or main checkout.
+    }
+  }
 
   let latest: ThreadSummary | null = null;
 
@@ -290,11 +308,7 @@ export async function returnToPlace(
   const last = views[key];
 
   if (key in views && last === null) {
-    await host.newThread(
-      place.projectId,
-      place.worktreeId ?? undefined,
-      place.placement,
-    );
+    await openNewThreadInPlace(place);
 
     return;
   }

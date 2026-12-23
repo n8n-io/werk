@@ -272,6 +272,7 @@ import {
   OPEN_THREAD_EVENT,
   terminals,
 } from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 import {
   newThreadKey,
@@ -2544,9 +2545,16 @@ export function App() {
     const targetProjectId = project?.id ?? listedWorkspace.projects[0]?.id;
     if (!targetProjectId) return;
     dispatch({type: 'uncover', kind: 'rail'});
-    void host.newThread(targetProjectId).then(() => {
-      void host.sendMessage({text: prompt, attachments: []});
-    });
+    void host
+      .newThread(targetProjectId)
+      .then(() => host.sendMessage({text: prompt, attachments: []}))
+      .catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't start the thread",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
   }
 
   const rightOpen =
@@ -2982,7 +2990,13 @@ export function App() {
     }
 
     dispatch({type: 'to-thread'});
-    void host.newThread(target.id, nextWorktree, nextPlacement);
+    void host.newThread(target.id, nextWorktree, nextPlacement).catch(err =>
+      showNotice({
+        tone: 'error',
+        title: "Couldn't open the thread",
+        lines: [ipcErrorMessage(err)],
+      }),
+    );
   };
 
   // The path's place step, for a git checkout only: a project without git never reads of branches.
@@ -3176,22 +3190,39 @@ export function App() {
         // Only a blank thread can still change where it runs.
         placements={session.threadId ? undefined : workspace.placements}
         onPlacement={p =>
-          void host.newThread(
-            project.id,
-            undefined,
-            p,
-            null,
-            projectsOn &&
-              !session.threadId &&
-              workspace.activeProjectId === project.id
-              ? workspace.activeDraftGroupId
-              : undefined,
-          )
+          void host
+            .newThread(
+              project.id,
+              undefined,
+              p,
+              null,
+              projectsOn &&
+                !session.threadId &&
+                workspace.activeProjectId === project.id
+                ? workspace.activeDraftGroupId
+                : undefined,
+            )
+            .catch(err =>
+              showNotice({
+                tone: 'error',
+                title: "Couldn't switch place",
+                lines: [ipcErrorMessage(err)],
+              }),
+            )
         }
         onPlace={
           session.threadId
             ? undefined
-            : id => void host.newThread(project.id, id ?? undefined, placement)
+            : id =>
+                void host
+                  .newThread(project.id, id ?? undefined, placement)
+                  .catch(err =>
+                    showNotice({
+                      tone: 'error',
+                      title: "Couldn't switch place",
+                      lines: [ipcErrorMessage(err)],
+                    }),
+                  )
         }
         onNewWorktree={
           canNewWorktree(project.id)

@@ -654,13 +654,15 @@ export function MainPage(props: Props): ReactNode {
             project={project}
             projects={workspace.projects}
             onProject={id => {
-              if (id !== project.id) void host.newThread(id);
+              if (id !== project.id) void host.newThread(id).catch(() => {});
             }}
             onNewProject={() => nav.openProject(null)}
             worktreeId={worktreeId}
             placement={placement}
             onPlace={id =>
-              void host.newThread(project.id, id ?? undefined, placement)
+              void host
+                .newThread(project.id, id ?? undefined, placement)
+                .catch(() => {})
             }
             onNewWorktree={
               canNewWorktree(project.id)
