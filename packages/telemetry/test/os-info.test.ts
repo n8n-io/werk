@@ -150,7 +150,7 @@ describe('detectNodeOsInfo', () => {
 });
 
 describe('unlinkProperties', () => {
-  it('preserves coarse OS and distribution build properties while stripping identifiers', () => {
+  it('strips OS version, distro, distribution, and identifiers from unlinked events', () => {
     const cleaned = unlinkProperties({
       app_version: '0.1.96',
       runtime: 'desktop-renderer',
@@ -167,9 +167,6 @@ describe('unlinkProperties', () => {
       app_version: '0.1.96',
       runtime: 'desktop-renderer',
       platform: 'linux',
-      os_version: '24.04',
-      os_distro: 'ubuntu',
-      distribution: 'appimage',
       how: 'no_thanks',
     });
   });
