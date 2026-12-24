@@ -16,7 +16,7 @@ import {readJsonFile} from '../stores/json-file';
 import {deviceGate} from './device-gate';
 import {DeviceStore} from './devices';
 import {createHttpServer, type Reached} from './http-server';
-import {LOOPBACK, privateAddresses} from './network-addresses';
+import {LOOPBACK, privateAddresses, privateKind} from './network-addresses';
 
 /** What's saved, in the data folder: it belongs to this computer, not to the account. */
 const Saved = z.object({
@@ -82,6 +82,7 @@ export class MobileAccess {
       ...(this.error && {error: this.error}),
       port,
       address,
+      addressKind: privateKind(address),
       publicUrl,
       url:
         publicUrl ??

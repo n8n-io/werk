@@ -175,6 +175,12 @@ function DeviceRow({
 const lastSeen = (at: number, ago: string) =>
   Date.now() - at < 7 * 24 * 60 * 60_000 ? `${ago} ago` : ago;
 
+/** Asks before serving on a local network, where others can read the traffic; loopback and Tailscale need no asking. */
+const confirmUnencrypted = (address: string): boolean =>
+  confirm(
+    `Serve n8n Werk on your local network at ${address}? The connection isn't encrypted: others on this network could read your threads and take over a paired phone's access. Only do this on a network you trust.`,
+  );
+
 /** Settings → Mobile: serves the app to the user's phone on their own network, and says which phones may use it. */
 export function MobileTab({blurb}: {blurb: string}) {
   const [state, setState] = useMobileAccess();
@@ -192,6 +198,25 @@ export function MobileTab({blurb}: {blurb: string}) {
 
       return false;
     }
+  };
+
+  const enable = (enabled: boolean) => {
+    if (!state) return;
+    if (
+      enabled &&
+      state.addressKind === 'network' &&
+      !confirmUnencrypted(state.address)
+    )
+      return;
+    void save({enabled});
+  };
+
+  const selectAddress = (address: string) => {
+    if (!state || address === state.address) return;
+    const kind = state.addresses.find(a => a.address === address)?.kind;
+    if (state.enabled && kind === 'network' && !confirmUnencrypted(address))
+      return;
+    void save({address});
   };
 
   const pair = async () => {
@@ -244,7 +269,7 @@ export function MobileTab({blurb}: {blurb: string}) {
             <Switch
               checked={state.enabled}
               disabled={!state.available && !state.enabled}
-              onCheckedChange={enabled => void save({enabled})}
+              onCheckedChange={enable}
               aria-label="Mobile access"
             />
           </SettingsRow>
@@ -259,7 +284,7 @@ export function MobileTab({blurb}: {blurb: string}) {
               aria-label="Reachable from"
               label={options.find(o => o.value === state.address)?.label}
               value={state.address}
-              onValueChange={address => void save({address})}
+              onValueChange={selectAddress}
               options={options}
             />
           </SettingsRow>

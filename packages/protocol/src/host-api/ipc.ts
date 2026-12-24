@@ -2116,6 +2116,8 @@ export interface MobileAccessState {
   port: number;
   /** Where it listens: `127.0.0.1`, or one of `addresses`. */
   address: string;
+  /** The kind of network `address` is on, also while this computer isn't on it; null for `127.0.0.1`. */
+  addressKind: MobileAddress['kind'] | null;
   publicUrl: string | null;
   /** What to open on the phone; null while it only listens on this computer and nothing in front is set. */
   url: string | null;
