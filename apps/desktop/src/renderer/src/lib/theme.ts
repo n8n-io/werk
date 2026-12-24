@@ -1,6 +1,7 @@
 import type {UserTheme} from '@n8n-werk/protocol/host-api/ipc';
 
 import {host, local} from './host';
+import {syncNativeTitleBarOverlay} from './titlebar-overlay';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ColorMode = 'light' | 'dark';
@@ -111,6 +112,8 @@ function updateTheme(): void {
   }
 
   if (style && style.textContent !== themeCss) style.textContent = themeCss;
+
+  syncNativeTitleBarOverlay(mode === 'dark');
 
   for (const listener of listeners) listener();
 }

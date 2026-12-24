@@ -439,6 +439,9 @@ function bootApp(): void {
     contextMenuAction: action => {
       window.runContextMenuAction(action);
     },
+    setTitleBarOverlay: appearance => {
+      window.setTitleBarOverlay(appearance);
+    },
     takePendingMcpInstall: () => takePendingMcpInstall(),
     ...accountHandlers(account, {
       beforeExportLocal: async () => {

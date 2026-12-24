@@ -366,6 +366,7 @@ export const invokeChannels = {
   modsUiRender: 'mods:ui-render',
   modsUiAction: 'mods:ui-action',
   contextMenuAction: 'window:context-menu-action',
+  setTitleBarOverlay: 'window:set-title-bar-overlay',
   previewFeedbackReport: 'feedback:preview-report',
   submitFeedback: 'feedback:submit',
   requestInterview: 'feedback:request-interview',

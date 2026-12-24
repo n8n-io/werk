@@ -110,6 +110,7 @@ const LOCAL_ONLY_INVOKES = [
   'voiceMicStatus',
   'voiceRequestMicPermission',
   'contextMenuAction',
+  'setTitleBarOverlay',
   'takePendingMcpInstall',
 ] as const satisfies readonly InvokeName[];
 

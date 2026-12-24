@@ -398,6 +398,18 @@ export const ContextMenuActionInput = z.discriminatedUnion('kind', [
 ]);
 export type ContextMenuAction = z.infer<typeof ContextMenuActionInput>;
 
+const HexColor = z.string().regex(/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/);
+
+export const TitleBarOverlayAppearanceInput = z.object({
+  dark: z.boolean(),
+  color: HexColor.optional(),
+  symbolColor: HexColor.optional(),
+});
+
+export type TitleBarOverlayAppearance = z.infer<
+  typeof TitleBarOverlayAppearanceInput
+>;
+
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
@@ -1775,6 +1787,8 @@ export const invokes = {
   modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
   /** Runs an action chosen from the renderer's fallback right-click context menu. */
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
+  /** Syncs the Windows/Linux Window Controls Overlay colours with the active renderer theme. */
+  setTitleBarOverlay: returns()(z.tuple([TitleBarOverlayAppearanceInput])),
   /** Returns the anonymized diagnostic snapshot that will be attached to feedback if opted in. */
   previewFeedbackReport: returns<FeedbackDiagnosticReport>()(none),
   /** Sends a bug report, feature idea, or other feedback to the configured n8n feedback webhook. */

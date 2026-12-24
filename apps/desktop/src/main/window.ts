@@ -2,17 +2,23 @@ import {existsSync, statSync} from 'node:fs';
 import {extname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-import type {ContextMenuAction, Pushes} from '@n8n-werk/protocol/host-api/ipc';
+import type {
+  ContextMenuAction,
+  Pushes,
+  TitleBarOverlayAppearance,
+} from '@n8n-werk/protocol/host-api/ipc';
 import {pushChannels} from '@n8n-werk/protocol/host-api/ipc-channels';
 import {PREVIEW_SCHEME} from '@n8n-werk/protocol/host-api/preview';
 import {
   BrowserWindow,
   clipboard,
   type IpcMainInvokeEvent,
+  nativeTheme,
   shell,
 } from 'electron';
 
 import {rememberWindowBounds, savedWindowBounds} from './window-bounds';
+import {syncTitleBarOverlay, windowChromeOptions} from './window-chrome';
 import {windowKeyPush, windowMouseNav, windowTabKey} from './window-keys';
 
 /**
@@ -106,6 +112,7 @@ export const hiddenWindow = process.env.WERK_HIDE_WINDOW === '1';
 /** The app's single window, and the only page allowed to talk to the main process. */
 export class MainWindow {
   private win: BrowserWindow | null = null;
+  private overlayAppearance: TitleBarOverlayAppearance | null = null;
 
   /** `preloadArgs` reach the page's preload as `process.argv`, e.g. that the host runs in the local server. */
   constructor(private readonly preloadArgs: string[] = []) {}
@@ -147,25 +154,20 @@ export class MainWindow {
       minWidth: 800,
       minHeight: 480,
       title: 'n8n Werk',
-      // macOS gets a glass shell: native vibrancy behind a transparent page, with the floor tinted in CSS (base.css).
-      // EXPERIMENT: glass shell off, to test whether the transparent window costs text its font smoothing.
-      ...(process.platform === 'darwin' &&
-      (process.env.WERK_GLASS === '1' || process.env.LOOP_GLASS === '1')
-        ? {
-            vibrancy: 'under-window' as const,
-            visualEffectState: 'followWindow' as const,
-            backgroundColor: '#00000000',
-          }
-        : {backgroundColor: '#ece9e2'}),
       // macOS takes its icon from the dock instead (see index.ts).
       ...(process.platform !== 'darwin' && existsSync(APP_ICON)
         ? {icon: APP_ICON}
         : {}),
-      // The window controls sit centred in the renderer's 40px top bar (see window-bar.tsx).
-      titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
-      ...(process.platform === 'darwin'
-        ? {trafficLightPosition: {x: 16, y: 13}}
-        : {}),
+      // Platform chrome: macOS inset traffic lights; Windows/Linux hidden title bar + Window Controls Overlay
+      // centred in the renderer's 40px top bar (see window-chrome.ts and window-bar.tsx).
+      ...windowChromeOptions(
+        process.platform,
+        nativeTheme.shouldUseDarkColors,
+        {
+          glass:
+            process.env.WERK_GLASS === '1' || process.env.LOOP_GLASS === '1',
+        },
+      ),
       webPreferences: {
         preload: PRELOAD,
         additionalArguments: this.preloadArgs,
@@ -279,9 +281,28 @@ export class MainWindow {
 
     win.on('focus', () => this.onFocusChange?.(true));
     win.on('blur', () => this.onFocusChange?.(false));
+
+    const resyncOverlay = () => {
+      syncTitleBarOverlay(
+        win,
+        this.overlayAppearance ?? {dark: nativeTheme.shouldUseDarkColors},
+      );
+    };
+
+    const onNativeThemeUpdated = () => {
+      if (!this.overlayAppearance) resyncOverlay();
+    };
+
+    nativeTheme.on('updated', onNativeThemeUpdated);
+    win.webContents.on('zoom-changed', resyncOverlay);
     win.on('enter-full-screen', () => this.push('fullscreenChanged', true));
-    win.on('leave-full-screen', () => this.push('fullscreenChanged', false));
+    win.on('leave-full-screen', () => {
+      this.push('fullscreenChanged', false);
+      resyncOverlay();
+    });
+
     win.on('closed', () => {
+      nativeTheme.off('updated', onNativeThemeUpdated);
       this.win = null;
       this.onFocusChange?.(false);
       this.onClosed?.();
@@ -311,6 +332,12 @@ export class MainWindow {
     if (!input.isAutoRepeat) this.push('tabKey', tab);
 
     return true;
+  }
+
+  /** Syncs the Windows/Linux Window Controls Overlay to the renderer's active theme. */
+  setTitleBarOverlay(appearance: TitleBarOverlayAppearance): void {
+    this.overlayAppearance = appearance;
+    syncTitleBarOverlay(this.win, appearance);
   }
 
   /** Gives the keyboard to the app's own page, from a browser tab's page drawn over it. */
