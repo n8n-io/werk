@@ -1150,14 +1150,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               );
             }
 
-            const defaultTimeout = Number.isFinite(remaining)
-              ? Math.max(1000, remaining)
-              : DEFAULT_TIMEOUT_MS;
+            const requested =
+              opts?.timeoutMs ??
+              (Number.isFinite(remaining) ? remaining : DEFAULT_TIMEOUT_MS);
 
-            timeoutMs = Math.max(
-              1000,
-              Math.min(opts?.timeoutMs ?? defaultTimeout, defaultTimeout),
-            );
+            timeoutMs = Math.max(1000, Math.min(requested, remaining));
           }
 
           const res = await track(label, () =>
