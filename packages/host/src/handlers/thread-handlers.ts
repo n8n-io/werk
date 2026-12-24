@@ -1367,6 +1367,8 @@ export function threadHandlers(
       events: () => ctx.threads.peekEvents(threadId),
       others: () => otherThreads(threadId),
       locks: ctx.gitLocks,
+      // A PR review's diff is its commits, readable before its files are checked out.
+      committedOnly: !!meta.prReview,
     });
   }
 }

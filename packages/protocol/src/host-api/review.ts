@@ -1,5 +1,7 @@
 import {z} from 'zod';
 
+import {PrDiagram} from './pr-diagram.ts';
+
 /** A review comment waiting to be sent, as the review page keeps it. */
 export const SavedReviewComment = z.object({
   id: z.string().max(100),
@@ -16,7 +18,12 @@ export const SavedReviewComment = z.object({
   text: z.string().max(20_000),
   /** When it was made, so it takes its place among the thread's quotes in the tray; older saves have none. */
   at: z.number().optional(),
+  /** The PR head commit it was made on, so a comment for an old head can be held back from Submit. */
+  sha: z.string().max(64).optional(),
+  /** Set when the head moved and the comment needs another look before it goes out. */
+  recheck: z.boolean().optional(),
 });
+export type SavedReviewComment = z.infer<typeof SavedReviewComment>;
 
 /** Where a quote came from in the thread, which decides how it's labelled and how the agent is told. */
 export const QuoteKind = z.enum([
@@ -85,8 +92,20 @@ export const ReviewGuide = z.object({
 });
 export type ReviewGuide = z.infer<typeof ReviewGuide>;
 
-/** How much a review finding matters: must fix before merging, should fix, a nit, or something done well. */
-export const FindingSeverity = z.enum(['must', 'should', 'nit', 'good']);
+/**
+ * How much a review finding matters: must fix before merging, should fix, a nit, or something done well. PR Review
+ * mode uses the P levels (P0 blocker to P3 nit) instead.
+ */
+export const FindingSeverity = z.enum([
+  'must',
+  'should',
+  'nit',
+  'good',
+  'P0',
+  'P1',
+  'P2',
+  'P3',
+]);
 export type FindingSeverity = z.infer<typeof FindingSeverity>;
 
 /** Something the model's review found on lines of the changed files, and what the reviewer did with it. */
@@ -105,6 +124,8 @@ export const ReviewFinding = z.object({
   decision: z.enum(['added', 'dismissed']).optional(),
   /** The pending comment it became, so undoing removes it. */
   commentId: z.string().max(100).optional(),
+  /** The PR head commit it was found on. */
+  sha: z.string().max(64).optional(),
 });
 export type ReviewFinding = z.infer<typeof ReviewFinding>;
 
@@ -132,6 +153,8 @@ export const AgentReviewRun = z.object({
   error: z.string().max(4000).optional(),
   /** What it did so far, a line per step ("Read packages/host/src/app.ts", "Ran pnpm test"), newest last. */
   activity: z.array(z.string().max(300)).max(40).default([]),
+  /** Ran with guidelines the user edited for this run only, rather than the saved ones; absent otherwise. */
+  editedGuidelines: z.boolean().optional(),
 });
 export type AgentReviewRun = z.infer<typeof AgentReviewRun>;
 
@@ -170,6 +193,26 @@ export const ReviewAsk = z.object({
 });
 export type ReviewAsk = z.infer<typeof ReviewAsk>;
 
+/** What one generated PR result (the diagram) is doing, and the head commit it was made for. */
+export const PrSlotState = z.enum(['working', 'done', 'not-needed', 'failed']);
+export type PrSlotState = z.infer<typeof PrSlotState>;
+
+export const PrSlot = z.object({
+  state: PrSlotState,
+  /** Why it isn't needed or failed. */
+  reason: z.string().max(2000).optional(),
+  sha: z.string().max(64),
+  /** Shown failed because its run stopped before it finished (it's saved as working): Resume starts it again. */
+  cutOff: z.boolean().optional(),
+});
+export type PrSlot = z.infer<typeof PrSlot>;
+
+/** The generated results of a PR review: the diagram. Unknown keys are dropped when parsing. */
+export const PrSlots = z.object({
+  diagram: PrSlot.optional(),
+});
+export type PrSlots = z.infer<typeof PrSlots>;
+
 /** A thread's review page, kept with the thread so a reload or a thread switch doesn't lose it. */
 export const ReviewState = z.object({
   viewed: z.array(z.string().max(4096)).max(10_000),
@@ -182,6 +225,21 @@ export const ReviewState = z.object({
   findings: ReviewFindings.nullable().default(null),
   /** The latest agent review, running or finished; the host's to change. */
   agentReview: AgentReviewRun.nullable().default(null),
+  /** Why the host's last try at a PR review's guide failed; cleared when it starts again. Absent outside PR Review. */
+  guideError: z.string().max(2000).optional(),
+  /** PR Review mode's generated results; absent outside it. */
+  prSlots: PrSlots.optional(),
+  /**
+   * The PR's diagram, with the head SHA it was made for; absent until the diagram run reports. One saved in a shape
+   * this build can't draw reads as absent, so the Diagram tab offers Retry.
+   */
+  prDiagram: z
+    .object({
+      sha: z.string().max(64),
+      diagram: PrDiagram,
+    })
+    .optional()
+    .catch(undefined),
 });
 export type ReviewState = z.infer<typeof ReviewState>;
 
@@ -224,3 +282,32 @@ export const ReviewQuestion = ReviewAsk.pick({
     .optional(),
 });
 export type ReviewQuestion = z.infer<typeof ReviewQuestion>;
+
+/**
+ * A short fingerprint of the diffs, so a saved guide or review knows when the files moved on. The window and the host
+ * make it the same way, so what the host made in the background isn't shown as stale.
+ */
+export function diffFingerprint(
+  diffs: Iterable<
+    readonly [string, {original: string; modified: string} | {error: string}]
+  >,
+  scope?: {base: string},
+): string {
+  let h = 5381;
+
+  const feed = (s: string) => {
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  };
+
+  if (scope) feed(`scope:branch:${scope.base}\0`);
+  const byPath = new Map(diffs);
+
+  for (const path of [...byPath.keys()].sort()) {
+    const d = byPath.get(path)!;
+    feed(path);
+    if ('error' in d) continue;
+    feed(`\0${d.original.length}\0${d.modified}`);
+  }
+
+  return `${byPath.size}-${(h >>> 0).toString(36)}`;
+}
