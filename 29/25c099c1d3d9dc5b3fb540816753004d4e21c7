@@ -1,0 +1,14 @@
+apps/desktop/test/account-manager.test.ts
+  h_8a472ace01776f 2,9-10,115-122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2925c099c1d3d9dc5b3fb540816753004d4e21c7",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
