@@ -21,17 +21,29 @@ import {
 } from 'electron';
 
 import {
+  DISTRIBUTION_ARG_PREFIX,
   HOST_PORT_CHANNEL,
   HOST_PORT_REQUEST,
   MAIN_CALLS,
   MOVING_DATA_ARG,
+  OS_DISTRO_ARG_PREFIX,
+  OS_VERSION_ARG_PREFIX,
   PACKAGED_ARG,
   SERVER_ARG,
   TELEMETRY_DISABLED_ARG,
 } from '../shared/main-calls';
 
+function readArgValue(prefix: string): string | undefined {
+  const match = process.argv.find(arg => arg.startsWith(prefix));
+
+  return match ? match.slice(prefix.length) || undefined : undefined;
+}
+
 const api: Record<string, unknown> = {
   platform: process.platform,
+  osVersion: readArgValue(OS_VERSION_ARG_PREFIX),
+  osDistro: readArgValue(OS_DISTRO_ARG_PREFIX),
+  distribution: readArgValue(DISTRIBUTION_ARG_PREFIX),
   // The desktop app's host runs on the user's machine: in main, or in the local server main started.
   capabilities: {local: true},
   pathForFile: (file: File) => webUtils.getPathForFile(file),

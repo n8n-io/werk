@@ -26,12 +26,16 @@ import {
   APP_DATA_DIR,
   LEGACY_APP_DATA_DIR,
 } from '@n8n-werk/protocol/constants';
+import {detectNodeOsInfo} from '@n8n-werk/telemetry/os-info';
 import {app, BrowserWindow, dialog, ipcMain, powerMonitor} from 'electron';
 
 import {
+  DISTRIBUTION_ARG_PREFIX,
   HOST_PORT_REQUEST,
   type MainCall,
   MOVING_DATA_ARG,
+  OS_DISTRO_ARG_PREFIX,
+  OS_VERSION_ARG_PREFIX,
   PACKAGED_ARG,
   SERVER_ARG,
   TELEMETRY_DISABLED_ARG,
@@ -231,9 +235,18 @@ function movingData(): boolean {
   );
 }
 
+const osInfo = detectNodeOsInfo({isPackaged: app.isPackaged});
+
 const window = new MainWindow([
   ...(app.isPackaged ? [PACKAGED_ARG] : []),
   ...(isTelemetryDisabledByEnv() ? [TELEMETRY_DISABLED_ARG] : []),
+  ...(osInfo.os_version
+    ? [`${OS_VERSION_ARG_PREFIX}${osInfo.os_version}`]
+    : []),
+  ...(osInfo.os_distro ? [`${OS_DISTRO_ARG_PREFIX}${osInfo.os_distro}`] : []),
+  ...(osInfo.distribution
+    ? [`${DISTRIBUTION_ARG_PREFIX}${osInfo.distribution}`]
+    : []),
   ...(useServer
     ? [SERVER_ARG, ...(movingData() ? [MOVING_DATA_ARG] : [])]
     : []),

@@ -203,7 +203,15 @@ const UNLINKED_VALUES = new Map<string, readonly unknown[]>([
   ['submit_failed', [true, false]],
 ]);
 
-const BUILD_PROPERTIES = new Set(['app_version', 'env', 'platform', 'runtime']);
+const BUILD_PROPERTIES = new Set([
+  'app_version',
+  'distribution',
+  'env',
+  'os_distro',
+  'os_version',
+  'platform',
+  'runtime',
+]);
 
 export function unlinkProperties(
   properties: Record<string, unknown>,

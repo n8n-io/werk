@@ -2098,6 +2098,12 @@ export type InvokeResult<K extends InvokeName> =
 /** The API the preload script exposes to the renderer as `window.n8nWerk` (with `window.n8nLoop` as a legacy alias). */
 export type N8nWerkApi = {
   platform: string;
+  /** Coarse OS version (major.minor on macOS, '11'/'10' on Windows, VERSION_ID on Linux). */
+  osVersion?: string;
+  /** Normalized Linux distribution ID from `/etc/os-release`. */
+  osDistro?: string;
+  /** Desktop packaging distribution (e.g. 'dmg', 'nsis', 'appimage', 'dev'). */
+  distribution?: string;
   /** What this host can do; a client hides features the host can't serve. */
   capabilities: HostCapabilities;
   /** The path of a dropped or picked file, or "" for one with no path, such as a pasted image. */
