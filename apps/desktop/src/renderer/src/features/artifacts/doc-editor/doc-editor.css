@@ -48,6 +48,15 @@
   color: var(--color-ink);
 }
 
+.loop-doc-editor .ProseMirror h5,
+.loop-doc-editor .ProseMirror h6 {
+  margin: 0.8em 0 0.2em;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--color-muted-ink);
+}
+
 .loop-doc-editor .ProseMirror strong {
   font-weight: 600;
   color: var(--color-ink);

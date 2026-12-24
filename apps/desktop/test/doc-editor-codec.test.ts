@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   parseInlineMarkdown,
   parseMarkdownToDoc,
+  parseMarkdownWithSource,
   serializeDocToMarkdown,
 } from '../src/renderer/src/features/artifacts/doc-editor/markdown-codec';
 
@@ -164,4 +165,213 @@ test('parses the repository README.md cleanly and round-trips all major sections
   }
 
   assert.equal(serializeDocToMarkdown(parseMarkdownToDoc(out)), out);
+});
+
+test('issue #258: editing one paragraph preserves untouched table, list code block, list start, and escapes', () => {
+  const md = [
+    'Intro line',
+    '',
+    '| Col A | Col B |',
+    '|:-----|------:|',
+    '| a    |     1 |',
+    '| b    |     2 |',
+    '',
+    '- A list item with code:',
+    '',
+    '  ```js',
+    '  const a = 1;',
+    '  const b = 2;',
+    '  ```',
+    '',
+    '5. Five',
+    '6. Six',
+    '',
+    'Literal asterisks: \\*args\\*',
+    '',
+  ].join('\n');
+
+  const {doc, source} = parseMarkdownWithSource(md);
+  // Zero-edit round-trip is byte-for-byte identical
+  assert.equal(serializeDocToMarkdown(doc, source), md);
+
+  // Simulate editing only the first paragraph ("Intro line" -> "Intro line x")
+  const edited = structuredClone(doc);
+  const firstText = edited.content?.[0]?.content?.[0];
+  assert.ok(firstText);
+  firstText.text = 'Intro line x';
+
+  const expected = md.replace('Intro line', 'Intro line x');
+  assert.equal(serializeDocToMarkdown(edited, source), expected);
+});
+
+test('issue #258: canonical round-trip preserves table alignment, list code blocks, list start, and escapes even when edited', () => {
+  const md = [
+    '| Left | Center | Right | Default |',
+    '| :--- | :---: | ---: | --- |',
+    '| a | b | c | d |',
+    '',
+    '- A list item with code:',
+    '',
+    '  ```js',
+    '  const a = 1;',
+    '  const b = 2;',
+    '  ```',
+    '',
+    '5. Five',
+    '6. Six',
+    '',
+    'Literal asterisks: \\*args\\*, math 2 * 3 = 6, and snake_case_name.',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  const blocks = doc.content ?? [];
+
+  // Verify table alignment attrs
+  const headerCells = blocks[0]?.content?.[0]?.content ?? [];
+  assert.equal(blocks[0]?.type, 'table');
+  assert.deepEqual(
+    headerCells.map(c => c.attrs?.textAlign),
+    ['left', 'center', 'right', undefined],
+  );
+
+  // Verify code block stays inside the listItem without stray 2-space indentation
+  const codeBlock = blocks[1]?.content?.[0]?.content?.[1];
+  assert.equal(blocks[1]?.type, 'bulletList');
+  assert.equal(codeBlock?.type, 'codeBlock');
+  assert.equal(codeBlock?.content?.[0]?.text, 'const a = 1;\nconst b = 2;');
+
+  // Verify ordered list start=5
+  assert.equal(blocks[2]?.type, 'orderedList');
+  assert.equal(blocks[2]?.attrs?.start, 5);
+
+  // Canonical serialization (no source) still preserves all constructs cleanly
+  assert.equal(serializeDocToMarkdown(doc), md);
+});
+
+test('parses H5/H6 headings, underscore italic, links with parens, and nested raw HTML', () => {
+  const md = [
+    '##### Heading Five',
+    '',
+    '###### Heading Six',
+    '',
+    'Word _italic_ and snake_case_var and [Wiki](https://en.wikipedia.org/wiki/Foo_(bar)).',
+    '',
+    '<div>',
+    '  <div>nested</div>',
+    '</div>',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  const blocks = doc.content ?? [];
+  assert.equal(blocks[0]?.type, 'heading');
+  assert.equal(blocks[0]?.attrs?.level, 5);
+  assert.equal(blocks[1]?.type, 'heading');
+  assert.equal(blocks[1]?.attrs?.level, 6);
+
+  const paraContent = blocks[2]?.content ?? [];
+  assert.equal(paraContent[1]?.text, 'italic');
+  assert.deepEqual(paraContent[1]?.marks, [{type: 'italic'}]);
+  assert.equal(paraContent[2]?.text, ' and snake_case_var and ');
+  assert.equal(
+    paraContent[3]?.marks?.[0]?.attrs?.href,
+    'https://en.wikipedia.org/wiki/Foo_(bar)',
+  );
+
+  assert.equal(blocks[3]?.type, 'rawHtml');
+  assert.equal(blocks[3]?.attrs?.content, '<div>\n  <div>nested</div>\n</div>');
+});
+
+test('keeps loose lists together and preserves multi-paragraph list items', () => {
+  const md = [
+    '1. First item',
+    '',
+    '   Second paragraph in first item.',
+    '',
+    '2. Second item',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(doc.content?.length, 1);
+  assert.equal(doc.content?.[0]?.type, 'orderedList');
+  assert.equal(doc.content?.[0]?.content?.length, 2);
+  assert.equal(doc.content?.[0]?.content?.[0]?.content?.length, 2);
+});
+
+test('preserves CRLF, custom markers, and separators across insert/delete/edit', () => {
+  const md = [
+    '# Title',
+    '',
+    '* star bullet',
+    '',
+    '***',
+    '',
+    'Paragraph to edit',
+    '',
+    'Footer',
+  ].join('\r\n');
+
+  const {doc, source} = parseMarkdownWithSource(md);
+  assert.equal(serializeDocToMarkdown(doc, source), md);
+
+  // Edit middle paragraph + insert a new paragraph after it
+  const edited = structuredClone(doc);
+  const target = edited.content?.[3]?.content?.[0];
+  assert.ok(target && edited.content);
+  target.text = 'Edited paragraph';
+  edited.content.splice(4, 0, {
+    type: 'paragraph',
+    content: [{type: 'text', text: 'Inserted paragraph'}],
+  });
+
+  const out = serializeDocToMarkdown(edited, source);
+  assert.equal(
+    out,
+    [
+      '# Title',
+      '',
+      '* star bullet',
+      '',
+      '***',
+      '',
+      'Edited paragraph',
+      '',
+      'Inserted paragraph',
+      '',
+      'Footer',
+    ].join('\r\n'),
+  );
+});
+
+test('round-trips code blocks containing triple backticks with a longer fence', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      {
+        type: 'codeBlock',
+        attrs: {language: 'md'},
+        content: [{type: 'text', text: '```js\nconst x = 1;\n```'}],
+      },
+    ],
+  };
+
+  const md = serializeDocToMarkdown(doc);
+  assert.ok(md.startsWith('````md\n'));
+  const reparsed = parseMarkdownToDoc(md);
+  assert.equal(
+    reparsed.content?.[0]?.content?.[0]?.text,
+    '```js\nconst x = 1;\n```',
+  );
+});
+
+test('parses inline images inside paragraphs as inlineImage and round-trips them', () => {
+  const md = 'See ![logo](./assets/icon.svg) inline.\n';
+  const doc = parseMarkdownToDoc(md);
+  const para = doc.content?.[0];
+  assert.equal(para?.type, 'paragraph');
+  assert.equal(para?.content?.[1]?.type, 'inlineImage');
+  assert.equal(para?.content?.[1]?.attrs?.src, './assets/icon.svg');
+  assert.equal(serializeDocToMarkdown(doc), md);
 });
