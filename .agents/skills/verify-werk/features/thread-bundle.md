@@ -13,3 +13,13 @@ commands or evidence. The native file picker is a different entry point.
 - `click button Cancel`, then `call getWorkspace`: no new thread. Open the same link again.
 - `click button Import`, `wait-settle`, `reload`: the imported thread and its history persist in the chosen
   workspace, with no new worktree. `requests --last 3` should show no model calls on a fresh run.
+- Workspace choice: seed two projects, give each repo a different `origin` (then relaunch without `--fresh`, which
+  refreshes repo identities), and import from the inactive one. `button "Workspace <name>"` should name the workspace
+  whose remote matches. A bundle with no `remote` in `manifest.repos` opens on `button "Workspace Choose…"` with
+  `button "Import" (disabled)` until one is picked.
+- Export: `click button "Thread actions"`, `wait-for menuitem "Report a problem…"` (clicking before the menu opens
+  fails), click it, `wait-for button "Export…"`, `snapshot --root dialog`. With a server `origin` on the first folder,
+  Included lists `Repository: <host/owner/repo>` without credentials; a local-path origin lists none. `call
+  prepareThreadExport` then `call readThreadExport` gives the file's bytes, to read `manifest.repos`.
+- werkctl can't reach the main process. Add `--inspect=<port>` to `LOOPCTL_ELECTRON_ARGS`, then `Runtime.evaluate`
+  with `includeCommandLineAPI: true` to stub `globalThis.fetch` and `require('electron').app.emit('second-instance', …)`.

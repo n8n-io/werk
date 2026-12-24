@@ -6932,8 +6932,7 @@ export function App() {
               }
             />
             <ImportDialog
-              projects={workspace.projects}
-              activeProjectId={workspace.activeProjectId}
+              projects={(listed ?? workspace).projects}
               settings={settings}
             />
             <UnexpectedSignOutDialog />

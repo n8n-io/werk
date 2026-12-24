@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -13,6 +14,7 @@ import {test} from 'node:test';
 import type {CoreEvent} from '@n8n-werk/protocol';
 import {zipSync} from 'fflate';
 
+import type {ExportDeps} from '../src/thread-bundle/export.ts';
 import {testEnv} from './host-env.ts';
 
 const enc = new TextEncoder();
@@ -68,7 +70,10 @@ async function samsThread() {
   return {home, repo, store, settings, thread, key};
 }
 
-async function exportIt(sam: Awaited<ReturnType<typeof samsThread>>) {
+async function exportIt(
+  sam: Awaited<ReturnType<typeof samsThread>>,
+  repo: ExportDeps['repo'] = async () => ({branch: 'main', commit: 'abc1234'}),
+) {
   const {buildThreadExport, finishExport} =
     await import('../src/thread-bundle/export.ts');
 
@@ -83,7 +88,7 @@ async function exportIt(sam: Awaited<ReturnType<typeof samsThread>>) {
       dataDir: path.join(sam.home, 'data'),
       app: {version: '0.1.5', os: 'darwin', arch: 'arm64'},
       context: async () => ({system: `cwd ${sam.repo}`}) as never,
-      repo: async () => ({branch: 'main', commit: 'abc1234'}),
+      repo,
     },
     sam.thread.id,
   );
@@ -143,6 +148,132 @@ test('an export hides folders, redacts secrets, keeps binaries and flags persona
   );
 
   assert.equal(JSON.parse(context).system, 'cwd $project');
+});
+
+test("an export records its repository's remote, so an import can find the same repository", async () => {
+  const sam = await samsThread();
+  const {bytes} = await exportIt(sam, async () => ({
+    branch: 'main',
+    commit: 'abc1234',
+    remote: 'github.com/acme/shop',
+  }));
+
+  const {readThreadBundle, importPreview} =
+    await import('../src/thread-bundle/import.ts');
+
+  const bundle = readThreadBundle(bytes);
+  const repos = [
+    {
+      folder: '$project',
+      branch: 'main',
+      commit: 'abc1234',
+      remote: 'github.com/acme/shop',
+    },
+  ];
+
+  assert.deepEqual(bundle.manifest.repos, repos);
+  assert.deepEqual(
+    importPreview((await myApp()).settings, bundle, 't').repos,
+    repos,
+  );
+});
+
+test("an export records only its first folder's remote, the repository their $project was", async () => {
+  const sam = await samsThread();
+  const api = path.join(sam.home, 'code', 'api');
+  mkdirSync(api, {recursive: true});
+  sam.store.updateProject(sam.thread.projectId, {
+    name: 'shop',
+    sources: [
+      {kind: 'folder', path: sam.repo},
+      {kind: 'folder', path: api},
+    ],
+  });
+
+  const {bytes} = await exportIt(sam, async dir => ({
+    branch: 'main',
+    commit: 'abc1234',
+    remote: `github.com/acme/${path.basename(dir)}`,
+  }));
+
+  const {readThreadBundle} = await import('../src/thread-bundle/import.ts');
+
+  assert.deepEqual(readThreadBundle(bytes).manifest.repos, [
+    {
+      folder: '$project',
+      branch: 'main',
+      commit: 'abc1234',
+      remote: 'github.com/acme/shop',
+    },
+    {folder: '$project2', branch: 'main', commit: 'abc1234'},
+  ]);
+});
+
+test('the review before saving shows the remote the file records, and none when it records none', async () => {
+  const sam = await samsThread();
+  const {bytes, summary} = await exportIt(sam, async () => ({
+    branch: 'main',
+    commit: 'abc1234',
+    remote: 'github.com/acme/shop',
+  }));
+
+  const {readThreadBundle} = await import('../src/thread-bundle/import.ts');
+
+  assert.equal(summary.remote, 'github.com/acme/shop');
+  assert.equal(
+    readThreadBundle(bytes).manifest.repos[0]?.remote,
+    summary.remote,
+  );
+
+  assert.equal((await exportIt(sam)).summary.remote, undefined);
+});
+
+test("an export reads the remote from the folder's origin, and only a server's, without credentials", async () => {
+  const {repoState} = await import('../src/handlers/bundle-handlers.ts');
+  const {readThreadBundle} = await import('../src/thread-bundle/import.ts');
+  const sam = await samsThread();
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {cwd: sam.repo, stdio: 'ignore'});
+
+  git('init', '-q', '-b', 'main');
+  git(
+    '-c',
+    'user.email=a@b',
+    '-c',
+    'user.name=a',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'init',
+  );
+
+  for (const [origin, remote] of [
+    ['https://user:tok3n@github.com/acme/api.git', 'github.com/acme/api'],
+    ['git@github.com:acme/api.git', 'github.com/acme/api'],
+    [sam.home, undefined],
+    ['file:///srv/api', undefined],
+    ['gcrypt::https://bob:tok3n@github.com/acme/api', undefined],
+    ['hg::https://alice:tok3n@hg.example.com/api', undefined],
+    ['gcrypt::/home/alice/private.git', undefined],
+    ['codecommit::us-east-1://api', undefined],
+  ] as const) {
+    try {
+      git('remote', 'remove', 'origin');
+    } catch {
+      // The first round has no origin yet.
+    }
+
+    git('remote', 'add', 'origin', origin);
+    const {bytes} = await exportIt(sam, repoState);
+    const [repo] = readThreadBundle(bytes).manifest.repos;
+
+    assert.equal(repo?.folder, '$project', origin);
+    assert.equal(repo?.branch, 'main', origin);
+    assert.equal(repo?.remote, remote, origin);
+    assert.equal('remote' in repo!, remote !== undefined, origin);
+    assert.ok(!JSON.stringify(repo).includes('tok3n'), origin);
+  }
 });
 
 test('an import is a new thread of mine, on my folders, with their turns kept out of my usage', async () => {

@@ -38,6 +38,22 @@ export function canonicalRemote(url: string): string {
   return `${host.toLowerCase()}/${path}`;
 }
 
+/**
+ * `canonicalRemote` when the remote is on a server, so it names the same repository on any machine; null for local paths,
+ * `file://` remotes, remote helpers (`gcrypt::https://…`, `hg::…`) and anything else that doesn't come out as `host/path`.
+ * It goes into files that are shared, so only that shape passes: no `:`, `@`, backslash or space that could carry a
+ * credential or a path on this machine.
+ */
+export function serverRemote(url: string): string | null {
+  const trimmed = url.trim();
+  if (/^[a-z][\w+.-]*::/i.test(trimmed)) return null;
+  const remote = canonicalRemote(trimmed);
+
+  return remote !== trimmed && /^[a-z0-9.-]+\/[^\s:@\\]+$/.test(remote)
+    ? remote
+    : null;
+}
+
 /** Which repository `dir` is a checkout of, or undefined when it isn't in one. */
 export async function repoIdentity(
   dir: string,
