@@ -6382,8 +6382,6 @@ export function App() {
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
                   panelDock={panelDock}
-                  nextNeedy={needy.next}
-                  onNextNeedy={openNextNeedy}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
                   onTogglePanel={
