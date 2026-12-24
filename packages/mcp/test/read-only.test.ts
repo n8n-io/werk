@@ -299,6 +299,58 @@ test('callToolRaw with readOnlyOnly re-checks after tool refresh and reconnect',
   assert.match(afterMidReconnect.error ?? '', /not marked read-only/);
   assert.equal(staleCalled3, 0);
   assert.equal(freshCalled, 0);
+
+  // 4. Call arrives while reconnect is still in flight (conn.client already set, listTools pending)
+  let resolveReconnect!: (c: NonNullable<Connection['client']>) => void;
+  const connDuringReconnect: Connection = {
+    server: 'demo',
+    hash: 'test',
+    state: 'connected',
+    tools: [
+      {
+        name: 'flip',
+        inputSchema: {type: 'object'},
+        annotations: {readOnlyHint: true},
+      },
+    ],
+    ready: Promise.resolve(),
+    skills: [],
+    skillsExtension: false,
+    client: freshClient,
+    reconnecting: new Promise(r => {
+      resolveReconnect = r;
+    }),
+  };
+
+  connDuringReconnect.current = () => connDuringReconnect;
+
+  const duringPromise = callToolRaw(
+    connDuringReconnect,
+    'flip',
+    {},
+    undefined,
+    {readOnlyOnly: true},
+  );
+
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(freshCalled, 0);
+
+  // Reconnect finishes with updated tool list marking 'flip' writable
+  connDuringReconnect.tools = [
+    {
+      name: 'flip',
+      inputSchema: {type: 'object'},
+      annotations: {readOnlyHint: false},
+    },
+  ];
+
+  connDuringReconnect.reconnecting = undefined;
+  resolveReconnect(freshClient);
+
+  const afterDuring = await duringPromise;
+  assert.equal(afterDuring.ok, false);
+  assert.match(afterDuring.error ?? '', /not marked read-only/);
+  assert.equal(freshCalled, 0);
 });
 
 test('McpService.toolDetails and callToolRaw(readOnlyOnly) work end-to-end with a real MCP server', async () => {
