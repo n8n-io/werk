@@ -96,8 +96,10 @@ export function HtmlCommentView({
   selected,
 }: ReactNodeViewProps) {
   const content = String(node.attrs.content ?? '');
-  const isMultiline = content.includes('\n');
-  const lineCount = isMultiline ? content.split('\n').length : 1;
+  const hasNewline = content.includes('\n');
+  const [keepMultiline, setKeepMultiline] = useState(hasNewline);
+  const isMultiline = hasNewline || keepMultiline;
+  const lineCount = hasNewline ? content.split('\n').length : 1;
 
   if (isMultiline) {
     return (
@@ -125,7 +127,14 @@ export function HtmlCommentView({
             rows={Math.max(2, Math.min(10, lineCount))}
             spellCheck={false}
             placeholder="HTML comment…"
-            onChange={e => updateAttributes({content: e.target.value})}
+            onChange={e => {
+              const next = e.target.value;
+              if (next.includes('\n')) setKeepMultiline(true);
+              updateAttributes({content: next});
+            }}
+            onBlur={() => {
+              if (!content.includes('\n')) setKeepMultiline(false);
+            }}
             onKeyDown={e => {
               if (e.key === 'Escape' || isShortcut('submit-field', e)) {
                 e.preventDefault();

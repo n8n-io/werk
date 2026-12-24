@@ -194,7 +194,7 @@ export const InlineImageNode = Node.create({
   },
 
   parseHTML() {
-    return [{tag: 'img[data-inline-image]'}];
+    return [{tag: 'img[data-inline-image]', priority: 60}];
   },
 
   renderHTML({HTMLAttributes}) {

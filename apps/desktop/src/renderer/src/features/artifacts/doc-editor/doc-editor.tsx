@@ -38,9 +38,9 @@ import {
   WorkspaceImageNode,
 } from './extensions';
 import {
+  blockStructuralKey,
   type MarkdownDocumentSource,
   parseMarkdownWithSource,
-  serializeBlock,
   serializeDocToMarkdown,
 } from './markdown-codec';
 import {OutlineMinimap} from './outline-minimap';
@@ -131,7 +131,7 @@ export function DocEditor({
       if (!docContent || docContent.length !== blocks.length) return;
 
       for (let i = 0; i < blocks.length; i++) {
-        blocks[i]!.canonical = serializeBlock(docContent[i]!);
+        blocks[i]!.canonical = blockStructuralKey(docContent[i]!);
       }
     },
     [],

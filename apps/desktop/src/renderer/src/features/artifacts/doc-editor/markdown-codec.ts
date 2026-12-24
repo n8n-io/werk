@@ -692,7 +692,11 @@ function parseListBlock(
 
     const innerBlocks = parseBlocks(itemLines, false).map(b => b.node);
     const itemContent =
-      innerBlocks.length > 0 ? innerBlocks : [{type: 'paragraph'}];
+      innerBlocks.length === 0
+        ? [{type: 'paragraph'}]
+        : innerBlocks[0]!.type === 'paragraph'
+          ? innerBlocks
+          : [{type: 'paragraph'}, ...innerBlocks];
 
     items.push(
       kind === 'task'
@@ -860,18 +864,19 @@ function parseBlocks(
       const tag = htmlOpen[1]!.toLowerCase();
       const rawLines: string[] = [line];
 
-      if (tag === 'img') {
-        while (
-          !rawLines[rawLines.length - 1]!.includes('>') &&
-          i + 1 < lines.length
-        ) {
-          i++;
-          rawLines.push(lines[i]!);
-        }
-      } else {
-        const openRe = new RegExp(`<${tag}\\b[^>]*>`, 'gi');
+      // First finish the opening tag itself if it spans multiple lines (e.g. <div\n  align="center">)
+      while (
+        !rawLines[rawLines.length - 1]!.includes('>') &&
+        i + 1 < lines.length
+      ) {
+        i++;
+        rawLines.push(lines[i]!);
+      }
+
+      if (tag !== 'img') {
+        const openRe = new RegExp(`<${tag}\\b[\\s\\S]*?>`, 'gi');
         const closeRe = new RegExp(`</${tag}\\s*>`, 'gi');
-        const selfCloseRe = new RegExp(`<${tag}\\b[^>]*/>`, 'gi');
+        const selfCloseRe = new RegExp(`<${tag}\\b[\\s\\S]*?/>`, 'gi');
 
         const countDelta = (s: string) => {
           const opens = (s.match(openRe) ?? []).length;
@@ -881,7 +886,7 @@ function parseBlocks(
           return opens - selfCloses - closes;
         };
 
-        let depth = countDelta(trimmed);
+        let depth = countDelta(rawLines.join('\n'));
 
         while (depth > 0 && i + 1 < lines.length) {
           i++;
@@ -1017,7 +1022,7 @@ function parseBlocks(
     }
 
     // Blockquote
-    if (/^>\s?/.test(trimmed)) {
+    if (/^\s{0,3}>\s?/.test(line)) {
       const qLines: string[] = [];
 
       while (i < lines.length && /^\s{0,3}>\s?/.test(lines[i]!)) {
@@ -1125,7 +1130,7 @@ export function parseMarkdownWithSource(
     return {
       raw,
       separatorAfter,
-      canonical: serializeBlock(b.node),
+      canonical: blockStructuralKey(b.node),
     };
   });
 
@@ -1179,6 +1184,40 @@ function escapeInlineMarkdown(text: string): string {
   return out;
 }
 
+/**
+ * Escape backslashes and unbalanced parentheses in a Markdown link/image destination
+ * so `parseLinkTarget` always decodes it back to the exact original URL/path.
+ */
+function serializeLinkDest(url: string): string {
+  const balanced = new Set<number>();
+  const stack: number[] = [];
+
+  for (let i = 0; i < url.length; i++) {
+    if (url[i] === '(') {
+      stack.push(i);
+    } else if (url[i] === ')' && stack.length > 0) {
+      balanced.add(stack.pop()!);
+      balanced.add(i);
+    }
+  }
+
+  let out = '';
+
+  for (let i = 0; i < url.length; i++) {
+    const ch = url[i]!;
+
+    if (ch === '\\') {
+      out += '\\\\';
+    } else if ((ch === '(' || ch === ')') && !balanced.has(i)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+
+  return out;
+}
+
 /** Serialize inline Tiptap nodes to Markdown. */
 function serializeInline(nodes?: JSONContent[]): string {
   if (!nodes || nodes.length === 0) return '';
@@ -1189,7 +1228,7 @@ function serializeInline(nodes?: JSONContent[]): string {
 
       if (node.type === 'image' || node.type === 'inlineImage') {
         const alt = String(node.attrs?.alt ?? '');
-        const src = String(node.attrs?.src ?? '');
+        const src = serializeLinkDest(String(node.attrs?.src ?? ''));
         const title = node.attrs?.title ? ` "${String(node.attrs.title)}"` : '';
 
         return `![${alt}](${src}${title})`;
@@ -1214,8 +1253,15 @@ function serializeInline(nodes?: JSONContent[]): string {
       }
 
       if (hasCode) {
-        const fence = out.includes('`') ? '``' : '`';
-        const pad = out.startsWith('`') || out.endsWith('`') ? ' ' : '';
+        const runs = out.match(/`+/g) ?? [];
+        const maxTicks = runs.reduce((m, r) => Math.max(m, r.length), 0);
+        const fence = '`'.repeat(maxTicks + 1);
+        const needsPad =
+          out.startsWith('`') ||
+          out.endsWith('`') ||
+          (out.startsWith(' ') && out.endsWith(' ') && out.trim().length > 0);
+
+        const pad = needsPad ? ' ' : '';
         out = `${fence}${pad}${out}${pad}${fence}`;
       } else {
         out = escapeInlineMarkdown(out);
@@ -1231,7 +1277,7 @@ function serializeInline(nodes?: JSONContent[]): string {
         else if (m.type === 'superscript') out = `<sup>${out}</sup>`;
         else if (m.type === 'kbd') out = `<kbd>${out}</kbd>`;
         else if (m.type === 'link') {
-          const href = String(m.attrs?.href ?? '');
+          const href = serializeLinkDest(String(m.attrs?.href ?? ''));
           out = `[${out}](${href})`;
         }
       }
@@ -1366,7 +1412,7 @@ export function serializeBlock(node: JSONContent): string {
 
     case 'image': {
       const alt = String(node.attrs?.alt ?? '');
-      const src = String(node.attrs?.src ?? '');
+      const src = serializeLinkDest(String(node.attrs?.src ?? ''));
       const title = node.attrs?.title ? ` "${String(node.attrs.title)}"` : '';
 
       return `![${alt}](${src}${title})`;
@@ -1439,8 +1485,20 @@ function matchBlocksByCanonical(orig: string[], curr: string[]): number[] {
   const n = currEnd - prefix;
   if (m === 0 || n === 0) return result;
 
-  // Guard against quadratic blowup on massive multi-hundred-block rewrites.
-  if (m * n > 250_000) return result;
+  // Guard against quadratic blowup on massive multi-hundred-block rewrites:
+  // fall back to linear same-position matching for equal-length spans so distant
+  // edits at both ends of a large file still preserve all untouched middle blocks.
+  if (m * n > 250_000) {
+    if (m === n) {
+      for (let k = 0; k < m; k++) {
+        if (orig[prefix + k] === curr[prefix + k]) {
+          result[prefix + k] = prefix + k;
+        }
+      }
+    }
+
+    return result;
+  }
 
   const dp = new Int32Array((m + 1) * (n + 1));
   const cols = n + 1;
@@ -1480,15 +1538,73 @@ function matchBlocksByCanonical(orig: string[], curr: string[]): number[] {
  * When `source` (from `parseMarkdownWithSource`) is provided, untouched top-level
  * blocks keep their exact original Markdown, separators, and line endings.
  */
+function normalizeNodeForKey(node: JSONContent): unknown {
+  const type = node.type ?? '';
+
+  if (type === 'text') {
+    const marks = (node.marks ?? [])
+      .map(m =>
+        m.type === 'link'
+          ? {type: 'link', href: String(m.attrs?.href ?? '')}
+          : {type: m.type},
+      )
+      .sort((a, b) => a.type.localeCompare(b.type));
+
+    return marks.length > 0
+      ? {t: 'text', v: node.text ?? '', m: marks}
+      : {t: 'text', v: node.text ?? ''};
+  }
+
+  const attrs: Record<string, unknown> = {};
+  const raw = node.attrs ?? {};
+
+  if (type === 'heading') attrs.level = Number(raw.level ?? 1);
+  else if (type === 'codeBlock') attrs.language = raw.language ?? null;
+  else if (type === 'orderedList') attrs.start = Number(raw.start ?? 1);
+  else if (type === 'taskItem') attrs.checked = Boolean(raw.checked);
+  else if (type === 'tableHeader' || type === 'tableCell') {
+    if (raw.textAlign) attrs.textAlign = raw.textAlign;
+  } else if (type === 'image' || type === 'inlineImage') {
+    attrs.src = String(raw.src ?? '');
+    attrs.alt = String(raw.alt ?? '');
+    if (raw.title) attrs.title = String(raw.title);
+  } else if (
+    type === 'frontmatter' ||
+    type === 'htmlComment' ||
+    type === 'rawHtml'
+  ) {
+    attrs.content = String(raw.content ?? '');
+  }
+
+  const content = (node.content ?? []).map(normalizeNodeForKey);
+
+  return {
+    t: type,
+    ...(Object.keys(attrs).length > 0 ? {a: attrs} : {}),
+    ...(content.length > 0 ? {c: content} : {}),
+  };
+}
+
+/**
+ * Structural key for a top-level Tiptap block node (type, semantic attrs, content, marks)
+ * so blocks with different AST types (e.g. a paragraph `\# Title` vs heading `# Title`)
+ * never collide during source-preserving diff matching.
+ */
+export function blockStructuralKey(node: JSONContent): string {
+  return JSON.stringify(normalizeNodeForKey(node));
+}
+
 export function serializeDocToMarkdown(
   doc: JSONContent,
   source?: MarkdownDocumentSource,
 ): string {
-  const blocks = (doc.content ?? []).map(serializeBlock);
+  const nodes = [...(doc.content ?? [])];
+  const blocks = nodes.map(serializeBlock);
 
   // Drop trailing empty paragraphs so files don't grow blank lines, while preserving intentional single newline at EOF.
   while (blocks.length > 1 && blocks[blocks.length - 1] === '') {
     blocks.pop();
+    nodes.pop();
   }
 
   if (!source) {
@@ -1509,7 +1625,7 @@ export function serializeDocToMarkdown(
 
   const match = matchBlocksByCanonical(
     source.blocks.map(b => b.canonical),
-    blocks,
+    nodes.map(blockStructuralKey),
   );
 
   const parts: string[] = [];

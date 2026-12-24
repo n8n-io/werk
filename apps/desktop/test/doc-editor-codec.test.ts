@@ -375,3 +375,84 @@ test('parses inline images inside paragraphs as inlineImage and round-trips them
   assert.equal(para?.content?.[1]?.attrs?.src, './assets/icon.svg');
   assert.equal(serializeDocToMarkdown(doc), md);
 });
+
+test('does not hang on 4-space indented blockquote-like lines', () => {
+  const md = '    > indented quote\n';
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(doc.content?.length, 1);
+  assert.equal(doc.content?.[0]?.type, 'paragraph');
+});
+
+test('deleting escaped-hash paragraph before heading keeps heading intact', () => {
+  const md = '\\# Title\n\n# Title\n';
+  const {doc, source} = parseMarkdownWithSource(md);
+  assert.equal(doc.content?.[0]?.type, 'paragraph');
+  assert.equal(doc.content?.[1]?.type, 'heading');
+
+  const edited = structuredClone(doc);
+  edited.content?.shift();
+  assert.equal(serializeDocToMarkdown(edited, source), '# Title\n');
+});
+
+test('list item starting with heading prepends paragraph and preserves list marker', () => {
+  const md = '- # Heading\n- Text\n';
+  const doc = parseMarkdownToDoc(md);
+  const firstItem = doc.content?.[0]?.content?.[0];
+  assert.equal(firstItem?.content?.[0]?.type, 'paragraph');
+  assert.equal(firstItem?.content?.[1]?.type, 'heading');
+  const out = serializeDocToMarkdown(doc);
+  assert.ok(out.startsWith('- '), `expected list marker, got: ${out}`);
+  assert.ok(out.includes('# Heading'));
+  assert.ok(out.includes('- Text'));
+});
+
+test('parses multiline HTML opening tags as a single rawHtml block', () => {
+  const md = ['<div', '  align="center">', '  <p>Hello</p>', '</div>', ''].join(
+    '\n',
+  );
+
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(doc.content?.length, 1);
+  assert.equal(doc.content?.[0]?.type, 'rawHtml');
+  assert.equal(serializeDocToMarkdown(doc), md);
+});
+
+test('round-trips escaped parentheses and backslashes in link and image destinations', () => {
+  const md = 'See ![icon](foo\\)bar.png) and [doc](a\\)b.md).\n';
+  const doc = parseMarkdownToDoc(md);
+  const out = serializeDocToMarkdown(doc);
+  assert.equal(out, md);
+  const reparsed = parseMarkdownToDoc(out);
+  assert.equal(reparsed.content?.[0]?.content?.[1]?.attrs?.src, 'foo)bar.png');
+  assert.equal(
+    reparsed.content?.[0]?.content?.[3]?.marks?.[0]?.attrs?.href,
+    'a)b.md',
+  );
+});
+
+test('preserves surrounding spaces inside inline code spans across round-trips', () => {
+  const md = 'Use `  x  ` here.\n';
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(doc.content?.[0]?.content?.[1]?.text, ' x ');
+  const out = serializeDocToMarkdown(doc);
+  assert.equal(out, md);
+  assert.equal(parseMarkdownToDoc(out).content?.[0]?.content?.[1]?.text, ' x ');
+});
+
+test('preserves untouched middle blocks on distant edits in large files (>500 blocks)', () => {
+  const paragraphs = Array.from({length: 505}, (_, i) => `Item _${i}_`);
+  const md = paragraphs.join('\n\n') + '\n';
+  const {doc, source} = parseMarkdownWithSource(md);
+
+  const edited = structuredClone(doc);
+  const first = edited.content?.[0]?.content?.[0];
+  const last = edited.content?.[504]?.content?.[0];
+  assert.ok(first && last);
+  first.text = 'Changed first ';
+  last.text = 'Changed last ';
+
+  const out = serializeDocToMarkdown(edited, source);
+  // Middle blocks must still have original underscore italics, not canonical *...*
+  assert.ok(out.includes('Item _250_'));
+  assert.ok(!out.includes('Item *250*'));
+});
