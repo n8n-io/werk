@@ -30,6 +30,20 @@ export function isWindowsHolderImage(csvLine: string): boolean {
   return WINDOWS_HOLDER_IMAGE.test(csvLine.trim());
 }
 
+function isWindowsPidHeldByApp(pid: number): boolean {
+  try {
+    const out = execFileSync(
+      'tasklist',
+      ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
+      {encoding: 'utf8', windowsHide: true, timeout: 3000},
+    );
+
+    return isWindowsHolderImage(out);
+  } catch {
+    return true;
+  }
+}
+
 function alive(holder: Holder): boolean {
   // Two readings of the boot time differ by rounding; a restart moves it by far more.
   if (Math.abs(holder.boot - bootMinute()) > 2) return false;
@@ -37,25 +51,19 @@ function alive(holder: Holder): boolean {
   try {
     process.kill(holder.pid, 0);
 
+    // On Windows, PIDs are aggressively reused even within the same user session;
+    // verify the process image name so a recycled PID never locks the user out.
+    if (process.platform === 'win32') return isWindowsPidHeldByApp(holder.pid);
+
     return true;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ESRCH') return false;
 
-    // On Windows, PIDs are aggressively reused; a standard user hitting EPERM on a PID
-    // recycled by a SYSTEM/admin process shouldn't be locked out of its own data folder.
+    // On Windows, a standard user hitting EPERM on a PID recycled by a SYSTEM/admin
+    // process shouldn't be locked out of its own data folder.
     if (process.platform === 'win32' && code === 'EPERM') {
-      try {
-        const out = execFileSync(
-          'tasklist',
-          ['/FI', `PID eq ${holder.pid}`, '/FO', 'CSV', '/NH'],
-          {encoding: 'utf8', windowsHide: true, timeout: 3000},
-        );
-
-        return isWindowsHolderImage(out);
-      } catch {
-        return true;
-      }
+      return isWindowsPidHeldByApp(holder.pid);
     }
 
     // EPERM on POSIX: it runs, as another user. Only "no such process" frees the lock.

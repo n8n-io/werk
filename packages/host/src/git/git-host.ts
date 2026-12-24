@@ -307,19 +307,45 @@ export const localGit: GitHost = {
  * the only places n8n Werk starts git, so how it's run (environment, buffers, error wording) is decided here.
  */
 
+function wslGitExec(
+  cwd: string,
+  args: readonly string[],
+): {cmd: string; argv: string[]; cwd?: string} {
+  const wsl = process.platform === 'win32' ? parseWslUncPath(cwd) : null;
+
+  if (wsl) {
+    const mapped = args.map(a => {
+      const u = parseWslUncPath(a);
+
+      return u && u.distro.toLowerCase() === wsl.distro.toLowerCase()
+        ? u.linuxPath
+        : a;
+    });
+
+    return {
+      cmd: 'wsl.exe',
+      argv: ['-d', wsl.distro, '--exec', 'git', '-C', wsl.linuxPath, ...mapped],
+    };
+  }
+
+  return {cmd: 'git', argv: gitArgs(args), cwd};
+}
+
 /** git's stdout as bytes, for binary output such as bundles and binary diffs. Fails with git's stderr. */
 export function localGitBuffer(
   cwd: string,
   args: readonly string[],
 ): Promise<Buffer> {
+  const spec = wslGitExec(cwd, args);
+
   return withGitSlot(
     () =>
       new Promise((resolve, reject) =>
         execFile(
-          'git',
-          gitArgs(args),
+          spec.cmd,
+          spec.argv,
           {
-            cwd,
+            ...(spec.cwd ? {cwd: spec.cwd} : {}),
             encoding: 'buffer',
             maxBuffer: 512 * 1024 * 1024,
             env: gitEnv(args),
@@ -340,11 +366,13 @@ export function localGitWithInput(
   args: readonly string[],
   input: string,
 ): Promise<Buffer> {
+  const spec = wslGitExec(cwd, args);
+
   return withGitSlot(
     () =>
       new Promise((resolve, reject) => {
-        const child = spawn('git', gitArgs(args), {
-          cwd,
+        const child = spawn(spec.cmd, spec.argv, {
+          ...(spec.cwd ? {cwd: spec.cwd} : {}),
           env: gitEnv(args),
           windowsHide: true,
         });
@@ -375,12 +403,18 @@ export function localGitProbe(
   args: readonly string[],
   timeoutMs: number,
 ): Promise<{code: number | null; stdout: string}> {
+  const wsl = process.platform === 'win32' ? parseWslUncPath(cwd) : null;
+  const cmd = wsl ? 'wsl.exe' : 'git';
+  const argv = wsl
+    ? ['-d', wsl.distro, '--exec', 'git', '-C', wsl.linuxPath, ...args]
+    : gitArgs(['-C', cwd, ...args]);
+
   return withGitSlot(
     () =>
       new Promise(done =>
         execFile(
-          'git',
-          gitArgs(['-C', cwd, ...args]),
+          cmd,
+          argv,
           {timeout: timeoutMs, env: gitEnv(args), windowsHide: true},
           (error, stdout) => {
             if (!error) return done({code: 0, stdout});

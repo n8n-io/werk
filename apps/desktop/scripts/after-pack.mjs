@@ -25,7 +25,10 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+
+import {WINDOWS_SANDBOX_CS} from '../../../packages/sandbox/src/windows-sandbox-source.mjs';
 
 /**
  * electron-builder Arch enum values (from builder-util): ia32=0, x64=1, armv7l=2, arm64=3, universal=4.
@@ -282,6 +285,45 @@ const STEPS = [
     platforms: ['darwin', 'linux', 'win32'],
     run({unpackedModules, platform, targetArch}) {
       return preparePostgres(unpackedModules, platform, targetArch);
+    },
+  },
+  {
+    name: 'compile-win-sandbox',
+    platforms: ['win32'],
+    run({resources}) {
+      const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+      const csc = [
+        join(sysRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+        join(sysRoot, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe'),
+      ].find(p => existsSync(p));
+
+      if (!csc) {
+        throw new Error(
+          'Missing .NET Framework csc.exe required to pre-compile werk-win-sandbox.exe',
+        );
+      }
+
+      const outDir = join(resources, 'win-sandbox');
+      mkdirSync(outDir, {recursive: true});
+      const outExe = join(outDir, 'werk-win-sandbox.exe');
+      const csPath = join(tmpdir(), `werk-win-sandbox-${process.pid}.cs`);
+
+      try {
+        writeFileSync(csPath, WINDOWS_SANDBOX_CS, 'utf8');
+        execFileSync(
+          csc,
+          ['/nologo', '/optimize+', '/target:exe', `/out:${outExe}`, csPath],
+          {stdio: 'inherit', windowsHide: true, timeout: 30_000},
+        );
+      } finally {
+        try {
+          unlinkSync(csPath);
+        } catch {}
+      }
+
+      console.log(`  • pre-compiled win-sandbox/werk-win-sandbox.exe`);
+
+      return 0;
     },
   },
   {

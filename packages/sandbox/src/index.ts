@@ -11,6 +11,10 @@ export {
   windowsSandboxArgs,
   windowsSandboxAvailable,
 } from './windows-sandbox.ts';
+export {
+  type PreparedWindowsShell,
+  prepareWindowsShellCommand,
+} from './windows-shell.ts';
 export type {
   DirEntry,
   ExecOptions,

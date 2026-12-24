@@ -285,3 +285,31 @@ test(
     }
   },
 );
+
+test('parseWindowsListeners marks relative-path dev servers owned when PEB cwd is inside folder', () => {
+  const json = JSON.stringify([
+    {
+      pid: 4242,
+      port: 3000,
+      address: '127.0.0.1',
+      name: 'node.exe',
+      command: 'node server.js',
+      cwd: 'C:\\Heavy Workspace Café\\team-a\\app',
+    },
+    {
+      pid: 9999,
+      port: 8080,
+      address: '127.0.0.1',
+      name: 'node.exe',
+      command: 'node server.js',
+      cwd: 'C:\\other\\app',
+    },
+  ]);
+
+  const parsed = parseWindowsListeners(json, [
+    'C:\\Heavy Workspace Café\\team-a\\app',
+  ]);
+
+  assert.equal(parsed.find(p => p.pid === 4242)?.ownedByPlace, true);
+  assert.equal(parsed.find(p => p.pid === 9999)?.ownedByPlace, false);
+});

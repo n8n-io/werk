@@ -330,11 +330,17 @@ export class McpManager {
       let client: Client;
 
       if (config.command) {
+        // Windows cmd.exe / .cmd shims (e.g. npx) reject UNC cwds like \\wsl.localhost\...
+        const safeCwd =
+          process.platform === 'win32' && cwd?.startsWith('\\\\')
+            ? undefined
+            : cwd;
+
         const transport = new StdioClientTransport({
           command: config.command,
           args: config.args,
           env: config.env,
-          cwd,
+          cwd: safeCwd,
           stderr: 'pipe',
         });
 

@@ -169,7 +169,11 @@ export function parseWindowsListeners(
     const command =
       typeof r.command === 'string' && r.command ? r.command : null;
 
-    const ownedByPlace = isCommandOwnedByPlace(command, folders);
+    const cwd = typeof r.cwd === 'string' && r.cwd ? r.cwd : null;
+
+    const ownedByPlace =
+      isOwnedByPlace(cwd, folders, true) ||
+      isCommandOwnedByPlace(command, folders);
 
     out.push({
       port,
@@ -448,19 +452,59 @@ async function run(cmd: string, args: string[]): Promise<string> {
   }
 }
 
-const WIN_PORTS_PS =
-  '$procs = @{}; Get-CimInstance Win32_Process | ForEach-Object { $procs[$_.ProcessId] = $_ }; ' +
-  'Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object { ' +
-  '$p = $procs[$_.OwningProcess]; ' +
-  '[PSCustomObject]@{ pid = $_.OwningProcess; port = $_.LocalPort; address = $_.LocalAddress; name = if ($p) { $p.Name } else { $null }; command = if ($p) { $p.CommandLine } else { $null } } ' +
-  '} | ConvertTo-Json -Compress';
+const WIN_PORTS_PS = `
+Add-Type -ErrorAction SilentlyContinue -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class WerkProcCwd {
+  [StructLayout(LayoutKind.Sequential)]
+  struct PBI { public IntPtr R1; public IntPtr Peb; public IntPtr R2; public IntPtr R3; public IntPtr Pid; public IntPtr R4; }
+  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint a, bool i, int pid);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, int size, out IntPtr read);
+  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr h, int cls, ref PBI pbi, int len, out int ret);
+  public static string Get(int pid) {
+    if (IntPtr.Size != 8) return null;
+    IntPtr h = OpenProcess(0x0410, false, pid);
+    if (h == IntPtr.Zero) return null;
+    try {
+      PBI pbi = new PBI(); int ret;
+      if (NtQueryInformationProcess(h, 0, ref pbi, Marshal.SizeOf(pbi), out ret) != 0 || pbi.Peb == IntPtr.Zero) return null;
+      byte[] ptrBuf = new byte[8]; IntPtr r;
+      if (!ReadProcessMemory(h, new IntPtr(pbi.Peb.ToInt64() + 0x20), ptrBuf, 8, out r)) return null;
+      IntPtr pp = new IntPtr(BitConverter.ToInt64(ptrBuf, 0));
+      if (pp == IntPtr.Zero) return null;
+      byte[] us = new byte[16];
+      if (!ReadProcessMemory(h, new IntPtr(pp.ToInt64() + 0x38), us, 16, out r)) return null;
+      ushort len = BitConverter.ToUInt16(us, 0);
+      IntPtr strPtr = new IntPtr(BitConverter.ToInt64(us, 8));
+      if (len == 0 || len > 4096 || strPtr == IntPtr.Zero) return null;
+      byte[] strBuf = new byte[len];
+      if (!ReadProcessMemory(h, strPtr, strBuf, len, out r)) return null;
+      return Encoding.Unicode.GetString(strBuf).TrimEnd('\\\\');
+    } catch { return null; } finally { CloseHandle(h); }
+  }
+}
+"@
+$procs = @{}; Get-CimInstance Win32_Process | ForEach-Object { $procs[$_.ProcessId] = $_ }
+Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
+  $p = $procs[$_.OwningProcess]
+  $cwd = try { [WerkProcCwd]::Get([int]$_.OwningProcess) } catch { $null }
+  [PSCustomObject]@{ pid = $_.OwningProcess; port = $_.LocalPort; address = $_.LocalAddress; name = if ($p) { $p.Name } else { $null }; command = if ($p) { $p.CommandLine } else { $null }; cwd = $cwd }
+} | ConvertTo-Json -Compress
+`.trim();
+
+const WIN_PORTS_PS_B64 = Buffer.from(WIN_PORTS_PS, 'utf16le').toString(
+  'base64',
+);
 
 async function scanWindows(roots: readonly string[]): Promise<ListeningPort[]> {
   const out = await run('powershell.exe', [
     '-NoProfile',
     '-NonInteractive',
-    '-Command',
-    WIN_PORTS_PS,
+    '-EncodedCommand',
+    WIN_PORTS_PS_B64,
   ]);
 
   return parseWindowsListeners(out, roots);

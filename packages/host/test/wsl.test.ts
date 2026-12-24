@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {localGit} from '../src/git/git-host.ts';
+import {locateFile} from '../src/locate-file.ts';
 import {wslGitHost, type WslRunner} from '../src/wsl/wsl-git-host.ts';
 import {
   decodeWslOutput,
@@ -216,4 +217,39 @@ test('wslGitHost translates worktree porcelain output, env UNC paths, and read t
   await host.git(uncDir, ['commit', '-m', 'msg'], {GIT_INDEX_FILE: tmp});
   assert.match(calls[1]?.env?.GIT_INDEX_FILE ?? '', /^\/tmp\/n8n-werk-/);
   assert.equal(calls[1]?.timeout, undefined);
+});
+
+test('wslGitHost.writeFile streams large payloads via stdin without CLI length limit', async () => {
+  let capturedArgs: readonly string[] = [];
+  let capturedInput: string | Buffer | undefined;
+
+  const host = wslGitHost('Ubuntu', async (_distro, args, opts) => {
+    capturedArgs = args;
+    capturedInput = opts?.input;
+
+    return {stdout: '', stderr: ''};
+  });
+
+  const big = 'A'.repeat(64 * 1024);
+  await host.writeFile(
+    '\\\\wsl.localhost\\Ubuntu\\home\\dev\\app\\big.txt',
+    big,
+  );
+
+  assert.equal(capturedInput, big);
+  assert.ok(capturedArgs.join(' ').includes('cat > "$1"'));
+  assert.ok(capturedArgs.includes('/home/dev/app/big.txt'));
+});
+
+test('locateFile maps WSL Linux absolute paths into WSL UNC folders', () => {
+  const uncRoot = '\\\\wsl.localhost\\Ubuntu\\home\\dev\\app';
+  const found = locateFile(
+    [{name: 'app', path: uncRoot}],
+    '/home/dev/app/src/index.ts',
+  );
+
+  assert.deepEqual(found, {
+    root: uncRoot,
+    absolute: '\\\\wsl.localhost\\Ubuntu\\home\\dev\\app\\src\\index.ts',
+  });
 });

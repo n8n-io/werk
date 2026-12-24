@@ -12,11 +12,13 @@ import {test} from 'node:test';
 
 import {machineEnv} from '../src/env.ts';
 import {inside, LocalSandbox} from '../src/local-sandbox.ts';
+import {WINDOWS_SANDBOX_CS} from '../src/windows-sandbox.ts';
 import {
   spawnWindowsSandbox,
   windowsSandboxArgs,
   windowsSandboxAvailable,
 } from '../src/windows-sandbox.ts';
+import {prepareWindowsShellCommand} from '../src/windows-shell.ts';
 
 test('machineEnv preserves Windows essential env vars regardless of casing and strips secrets', () => {
   const env = machineEnv({
@@ -132,5 +134,37 @@ test('inside compares WSL Linux paths case-sensitively while matching distro cas
       '\\\\wsl.localhost\\Ubuntu\\home\\dev\\app\\secret.txt',
     ),
     false,
+  );
+});
+
+test('prepareWindowsShellCommand preserves single-line cmd and writes temp .cmd for multi-line', () => {
+  const single = prepareWindowsShellCommand('echo hello', 'cmd.exe');
+  assert.equal(single.command, 'cmd.exe');
+  assert.deepEqual(single.args, ['/d', '/s', '/c', '"echo hello"']);
+  single.cleanup();
+
+  const multi = prepareWindowsShellCommand(
+    'echo LINE_ONE\necho LINE_TWO',
+    'cmd.exe',
+  );
+  assert.equal(multi.command, 'cmd.exe');
+  assert.equal(multi.args[0], '/d');
+  assert.equal(multi.args[1], '/c');
+  const scriptPath = multi.args[2]!.replace(/^"|"$/g, '');
+  assert.ok(scriptPath.endsWith('.cmd'));
+  assert.equal(existsSync(scriptPath), true);
+  assert.equal(
+    readFileSync(scriptPath, 'utf8'),
+    '@echo off\r\necho LINE_ONE\r\necho LINE_TWO\r\n',
+  );
+
+  multi.cleanup();
+  assert.equal(existsSync(scriptPath), false);
+
+  assert.ok(
+    WINDOWS_SANDBOX_CS.includes('int totalSize = labelSize + (int)sidLen;'),
+  );
+  assert.ok(
+    WINDOWS_SANDBOX_CS.includes('pLabel = Marshal.AllocHGlobal(totalSize);'),
   );
 });

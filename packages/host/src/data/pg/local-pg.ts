@@ -206,9 +206,15 @@ export function classifyPostgresDataDir(
     .map(norm)
     .filter(Boolean);
 
-  // 1. NUL-delimited argv (Linux /proc/<pid>/cmdline) or quoted command line (Windows Win32_Process):
+  // 1. NUL-delimited argv (Linux /proc/<pid>/cmdline), quoted command line, or unquoted
+  // Windows drive/UNC Win32_Process.CommandLine (which always quotes paths containing spaces):
   // exact argument boundaries are preserved.
-  if (cmd.includes('\0') || cmd.includes('"') || cmd.includes("'")) {
+  if (
+    cmd.includes('\0') ||
+    cmd.includes('"') ||
+    cmd.includes("'") ||
+    /^(?:[A-Za-z]:[\\/]|\\\\)/.test(cmd.trim())
+  ) {
     const argv = cmd.includes('\0')
       ? cmd.split('\0').filter(Boolean)
       : splitCommandArgs(cmd);

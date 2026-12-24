@@ -125,7 +125,10 @@ function WorkspacePanel({
   onOpenFolder: (defaultPath?: string) => void;
   wslDistros: readonly WslDistroOption[];
 }) {
-  const defaultWsl = wslDistros.find(d => d.default) ?? wslDistros[0];
+  const sortedWsl = [...wslDistros]
+    .sort((a, b) => Number(b.default) - Number(a.default))
+    .slice(0, 3);
+
   let ctaLabel = isLocal ? 'Choose folder…' : 'New workspace';
   if (busy) ctaLabel = 'Opening workspace…';
 
@@ -156,17 +159,19 @@ function WorkspacePanel({
           )}
           {ctaLabel}
         </button>
-        {isLocal && defaultWsl && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onOpenFolder(defaultWsl.rootPath)}
-            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-hairline bg-surface px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-floor-hover disabled:opacity-50"
-          >
-            <FolderOpenIcon className="size-3.5 text-muted-soft" />
-            WSL: {defaultWsl.name}…
-          </button>
-        )}
+        {isLocal &&
+          sortedWsl.map(distro => (
+            <button
+              key={distro.name}
+              type="button"
+              disabled={busy}
+              onClick={() => onOpenFolder(distro.rootPath)}
+              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-hairline bg-surface px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-floor-hover disabled:opacity-50"
+            >
+              <FolderOpenIcon className="size-3.5 text-muted-soft" />
+              WSL: {distro.name}…
+            </button>
+          ))}
       </div>
     </div>
   );

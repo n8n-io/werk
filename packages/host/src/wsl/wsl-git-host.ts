@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process';
+import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {posix} from 'node:path';
 import {promisify} from 'node:util';
@@ -16,7 +16,12 @@ export interface WslExecResult {
 export type WslRunner = (
   distro: string,
   args: readonly string[],
-  opts?: {timeout?: number; maxBuffer?: number; env?: Record<string, string>},
+  opts?: {
+    timeout?: number;
+    maxBuffer?: number;
+    env?: Record<string, string>;
+    input?: string | Buffer;
+  },
 ) => Promise<WslExecResult>;
 
 const defaultWslRunner: WslRunner = async (distro, args, opts = {}) => {
@@ -25,16 +30,59 @@ const defaultWslRunner: WslRunner = async (distro, args, opts = {}) => {
       ? ['env', ...Object.entries(opts.env).map(([k, v]) => `${k}=${v}`)]
       : [];
 
-  const {stdout, stderr} = await execFileAsync(
-    'wsl.exe',
-    ['-d', distro, '--', ...envPrefix, ...args],
-    {
-      encoding: 'utf8',
-      timeout: opts.timeout,
-      maxBuffer: opts.maxBuffer ?? 20 * 1024 * 1024,
-      windowsHide: true,
-    },
-  );
+  const fullArgs = ['-d', distro, '--exec', ...envPrefix, ...args];
+
+  if (opts.input !== undefined) {
+    return new Promise<WslExecResult>((resolve, reject) => {
+      const child = spawn('wsl.exe', fullArgs, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+      const timer = opts.timeout
+        ? setTimeout(() => {
+            timedOut = true;
+            child.kill();
+          }, opts.timeout)
+        : undefined;
+
+      child.stdout.setEncoding('utf8').on('data', (c: string) => (stdout += c));
+      child.stderr.setEncoding('utf8').on('data', (c: string) => (stderr += c));
+      child.stdin.on('error', () => {});
+      child.on('error', err => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      });
+
+      child.on('close', code => {
+        if (timer) clearTimeout(timer);
+
+        if (code === 0 && !timedOut) resolve({stdout, stderr});
+        else {
+          const err = new Error(
+            stderr.trim() || `wsl(${distro}) exited with ${code ?? 'timeout'}`,
+          ) as Error & {code?: number | null; stdout?: string; stderr?: string};
+
+          err.code = code;
+          err.stdout = stdout;
+          err.stderr = stderr;
+          reject(err);
+        }
+      });
+
+      child.stdin.end(opts.input);
+    });
+  }
+
+  const {stdout, stderr} = await execFileAsync('wsl.exe', fullArgs, {
+    encoding: 'utf8',
+    timeout: opts.timeout,
+    maxBuffer: opts.maxBuffer ?? 20 * 1024 * 1024,
+    windowsHide: true,
+  });
 
   return {stdout, stderr};
 };
@@ -225,22 +273,24 @@ export function wslGitHost(
     tempPath: () => posix.join('/tmp', `n8n-werk-${randomUUID()}`),
 
     async writeFile(abs, data) {
-      const b64 = Buffer.from(data, 'utf8').toString('base64');
-      await run(distro, [
-        'sh',
-        '-c',
-        'mkdir -p "$(dirname "$1")" && printf %s "$2" | base64 -d > "$1"',
-        '--',
-        toLinux(abs),
-        b64,
-      ]);
+      await run(
+        distro,
+        [
+          'sh',
+          '-c',
+          'mkdir -p "$(dirname "$1")" && cat > "$1"',
+          '--',
+          toLinux(abs),
+        ],
+        {input: data},
+      );
     },
 
     async copyFile(from, to) {
       await run(distro, [
         'sh',
         '-c',
-        'mkdir -p "$(dirname "$2")" && [ -e "$2" ] || cp -- "$1" "$2"',
+        'mkdir -p "$(dirname "$2")" && if [ ! -e "$2" ]; then cp -- "$1" "$2"; fi',
         '--',
         toLinux(from),
         toLinux(to),

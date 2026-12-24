@@ -245,3 +245,23 @@ test('startEmbeddedPostgres stops an orphaned postgres holding the same database
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('classifyPostgresDataDir matches unquoted Windows drive command lines', () => {
+  assert.equal(
+    classifyPostgresDataDir(
+      'C:\\data\\pg\\bin\\postgres.exe -D C:\\data\\pg\\db',
+      'C:\\data\\pg\\db',
+      'C:\\data\\pg\\db',
+    ),
+    'match',
+  );
+
+  assert.equal(
+    classifyPostgresDataDir(
+      'C:\\data\\pg\\bin\\postgres.exe -D C:\\other\\db',
+      'C:\\data\\pg\\db',
+      'C:\\data\\pg\\db',
+    ),
+    'other',
+  );
+});

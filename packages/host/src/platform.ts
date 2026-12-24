@@ -15,7 +15,10 @@ import {
 } from 'node:fs';
 import {delimiter, dirname, join, normalize, resolve} from 'node:path';
 
+import {prepareWindowsShellCommand} from '@n8n-werk/sandbox';
 import {rgPath} from '@vscode/ripgrep';
+
+import {parseWslUncPath} from './wsl/wsl';
 
 const PATH_COMMAND = ['-ilc', 'printf "<PATH>%s</PATH>" "$PATH"'];
 const SHELL_TIMEOUT_MS = 5_000;
@@ -232,18 +235,77 @@ const win32Adapter: PlatformAdapter = {
     }
   },
   spawnShell(command, {cwd, env}) {
-    return spawn(
+    const wsl = parseWslUncPath(cwd);
+
+    if (wsl) {
+      const wslEnv: NodeJS.ProcessEnv = {...env};
+      const forwardKeys = new Set<string>();
+
+      for (const [k, v] of Object.entries(wslEnv)) {
+        if (v === undefined) continue;
+
+        if (k.startsWith('WERK_') || k.startsWith('LOOP_')) {
+          const parsed = parseWslUncPath(v);
+          wslEnv[k] =
+            parsed && parsed.distro.toLowerCase() === wsl.distro.toLowerCase()
+              ? parsed.linuxPath
+              : v;
+
+          forwardKeys.add(k);
+        }
+      }
+
+      if (forwardKeys.size > 0) {
+        const existing = (wslEnv.WSLENV ?? '').split(':').filter(Boolean);
+        const merged = [
+          ...existing,
+          ...[...forwardKeys].filter(
+            k => !existing.some(e => e === k || e.startsWith(`${k}/`)),
+          ),
+        ];
+
+        wslEnv.WSLENV = merged.join(':');
+      }
+
+      return spawn(
+        'wsl.exe',
+        [
+          '-d',
+          wsl.distro,
+          '--cd',
+          wsl.linuxPath,
+          '--exec',
+          'sh',
+          '-c',
+          command,
+        ],
+        {
+          detached: false,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          env: wslEnv,
+        },
+      );
+    }
+
+    const prepared = prepareWindowsShellCommand(
+      command,
       env.ComSpec || env.COMSPEC || 'cmd.exe',
-      ['/d', '/s', '/c', `"${command}"`],
-      {
-        cwd,
-        detached: false,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-        windowsVerbatimArguments: true,
-        env,
-      },
     );
+
+    const child = spawn(prepared.command, prepared.args, {
+      cwd,
+      detached: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+      env,
+    });
+
+    child.once('close', prepared.cleanup);
+    child.once('error', prepared.cleanup);
+
+    return child;
   },
   rmSync(target, options = {recursive: true, force: true}) {
     for (let i = 0; i < 5; i++) {

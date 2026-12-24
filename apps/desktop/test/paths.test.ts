@@ -14,6 +14,7 @@ import {
 } from '../src/renderer/src/features/terminal/terminal-osc.ts';
 import {
   fileUrlToPath,
+  parseWslUncDisplay,
   isAbsoluteLocalPath,
   isWindowsDrivePath,
   pathBaseName,
@@ -90,4 +91,18 @@ test('terminal OSC 7 and session shortCwd handle Windows paths', () => {
   assert.equal(formatCwdHint('C:\\Users\\me\\project\\'), 'project');
   assert.equal(formatCwdHint('C:\\'), 'C:');
   assert.equal(shortCwd('C:\\Users\\me\\code\\werk'), 'code/werk');
+});
+
+test('fileUrlToPath preserves WSL UNC hosts and parseWslUncDisplay extracts distro', () => {
+  assert.equal(
+    fileUrlToPath('file://wsl.localhost/Ubuntu/home/dev/app/src/index.ts'),
+    '\\\\wsl.localhost\\Ubuntu\\home\\dev\\app\\src\\index.ts',
+  );
+
+  assert.deepEqual(
+    parseWslUncDisplay('\\\\wsl.localhost\\Ubuntu\\home\\dev\\app'),
+    {distro: 'Ubuntu', linuxPath: '/home/dev/app'},
+  );
+
+  assert.equal(parseWslUncDisplay('C:\\Users\\dev\\app'), null);
 });

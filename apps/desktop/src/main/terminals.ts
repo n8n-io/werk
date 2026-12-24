@@ -105,7 +105,7 @@ export class Terminals {
         cols,
         rows,
         cwd: useWsl ? undefined : shell.path,
-        env: shellEnv(config?.env),
+        env: shellEnv(config?.env, useWsl),
       });
     } catch (err) {
       this.output(
@@ -291,7 +291,10 @@ function shellCommand(): string {
 }
 
 /** The app's environment, minus what only makes sense to Electron itself, plus any user-configured variables. */
-function shellEnv(extra?: TerminalShellEnvVar[]): Record<string, string> {
+function shellEnv(
+  extra?: TerminalShellEnvVar[],
+  forWsl = false,
+): Record<string, string> {
   const env = Object.create(null) as Record<string, string>;
   const isWin = process.platform === 'win32';
   const keyIndex = isWin ? new Map<string, string>() : undefined;
@@ -321,6 +324,28 @@ function shellEnv(extra?: TerminalShellEnvVar[]): Record<string, string> {
   }
 
   setKey('TERM_PROGRAM', 'n8n Werk');
+
+  if (forWsl) {
+    const keysToForward = ['TERM_PROGRAM', 'COLORTERM'];
+
+    if (extra) {
+      for (const entry of extra) {
+        const key = entry.key.trim();
+        if (isValidEnvVarKey(key)) keysToForward.push(key);
+      }
+    }
+
+    const existingKey = keyIndex?.get('wslenv') ?? 'WSLENV';
+    const existing = (env[existingKey] ?? '').split(':').filter(Boolean);
+    const merged = [
+      ...existing,
+      ...keysToForward.filter(
+        k => !existing.some(e => e === k || e.startsWith(`${k}/`)),
+      ),
+    ];
+
+    setKey('WSLENV', merged.join(':'));
+  }
 
   return env;
 }

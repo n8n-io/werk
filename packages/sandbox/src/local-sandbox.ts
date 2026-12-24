@@ -30,6 +30,7 @@ import {
   spawnWindowsSandbox,
   windowsSandboxAvailable,
 } from './windows-sandbox.ts';
+import {prepareWindowsShellCommand} from './windows-shell.ts';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT = 64 * 1024;
@@ -118,7 +119,7 @@ export class LocalSandbox implements Sandbox {
       this.description = `macOS seatbelt: writes limited to workspace and temp dirs, network ${{off: 'blocked', git: 'limited to SSH, HTTP(S) and git ports', full: 'allowed'}[this.network]}`;
     } else if (this.backend === 'windows') {
       this.description =
-        'Windows restricted sandbox: privileges dropped, job-object process containment';
+        'Windows restricted sandbox: privileges dropped, job-object process containment, low-integrity read-only mode (writable mode does not isolate filesystem or network)';
     } else {
       this.description =
         "no OS isolation: commands run with your user's full permissions";
@@ -373,7 +374,7 @@ export class LocalSandbox implements Sandbox {
               wsl.distro,
               '--cd',
               wsl.linuxPath,
-              '--',
+              '--exec',
               'sh',
               '-lc',
               command,
@@ -391,20 +392,34 @@ export class LocalSandbox implements Sandbox {
               readOnlyMounts: false,
             })
           : (() => {
+              if (process.platform === 'win32') {
+                const prepared = prepareWindowsShellCommand(command);
+                const proc = spawn(prepared.command, prepared.args, {
+                  cwd,
+                  env: commandEnv(process.env),
+                  stdio: ['ignore', 'pipe', 'pipe'],
+                  detached: false,
+                  windowsHide: true,
+                  windowsVerbatimArguments: true,
+                });
+
+                proc.once('close', prepared.cleanup);
+                proc.once('error', prepared.cleanup);
+
+                return proc;
+              }
+
               const [file, args] = this.buildCommand(
                 command,
                 sandboxed && this.backend === 'seatbelt',
               );
 
-              const isWin = process.platform === 'win32';
-
               return spawn(file, args, {
                 cwd,
                 env: commandEnv(process.env),
                 stdio: ['ignore', 'pipe', 'pipe'],
-                detached: !isWin,
+                detached: true,
                 windowsHide: true,
-                ...(isWin && {windowsVerbatimArguments: true}),
               });
             })();
 
