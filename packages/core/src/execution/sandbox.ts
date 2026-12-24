@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import type {Sandbox as ProtocolSandbox} from '@n8n-werk/protocol';
 
 /**
@@ -14,3 +16,29 @@ export interface Sandbox extends ProtocolSandbox {
  * status, rg), but it can't write files or run commands. Acting on the workspace is the control plane's job, through tools.
  */
 export type WorkspaceView = Omit<ProtocolSandbox, 'writeFile' | 'exec'>;
+
+/**
+ * ripgrep arguments that skip the sandbox's hidden paths (the app's secrets) under `cwd`, where rg runs: each path,
+ * and its siblings sharing its name up to `.` or `-` such as temp files of an atomic save. Globs starting with `/` are
+ * anchored at `cwd`. Put them after any glob of the caller's: rg lets the last matching glob win.
+ */
+export function hiddenGlobs(
+  sandbox: Pick<ProtocolSandbox, 'hidden'>,
+  cwd: string,
+): string[] {
+  const args: string[] = [];
+
+  for (const hidden of sandbox.hidden ?? []) {
+    const rel = path.relative(cwd, hidden);
+    if (!rel || rel === '..' || rel.startsWith('..' + path.sep)) continue;
+    if (path.isAbsolute(rel)) continue;
+    const glob = `/${rel
+      .split(path.sep)
+      .join('/')
+      .replace(/[\\*?[\]{}]/g, '\\$&')}`;
+
+    args.push('-g', `!${glob}`, '-g', `!${glob}.*`, '-g', `!${glob}-*`);
+  }
+
+  return args;
+}

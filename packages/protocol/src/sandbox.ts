@@ -116,6 +116,11 @@ export interface Sandbox {
    * never reach outside their mounts.
    */
   outsideFolder?(workspacePath: string): string | undefined;
+  /**
+   * Absolute, symlink-resolved paths that hold the app's own secrets. File tools refuse them and searches skip them,
+   * even inside a mount; isolated shell commands can't read or write them either.
+   */
+  readonly hidden?: readonly string[];
   /** Lets file tools reach, and shell commands write, an absolute folder outside the mounts. */
   allowFolder?(dir: string): void;
   /**

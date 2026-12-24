@@ -10,7 +10,14 @@ export {
   WERK_ORIGIN,
   mcpClientMetadataForOrigin,
 } from './mcp-oauth.ts';
-export {APP_DATA_DIR, APP_STATE_MARKERS, LEGACY_APP_DATA_DIR} from './paths.ts';
+export {
+  APP_DATA_DIR,
+  APP_STATE_MARKERS,
+  LEGACY_APP_DATA_DIR,
+  ROKURA_APP_DATA_DIR,
+  SECRET_DATA_ENTRIES,
+  SECRET_HOME_ENTRIES,
+} from './paths.ts';
 export {
   LOOP_SCHEME_PREFIX,
   LOOP_THREAD_PREFIX,

@@ -32,4 +32,6 @@ export interface LocalSandboxOptions {
   readOnlyMounts?: boolean;
   /** Saved outputs and job logs belonging to this thread, shared across its Bubblewrap sessions. */
   toolOutputFiles?: Set<string>;
+  /** The app's own secret files and folders: file tools refuse them, and Seatbelt commands can't read or write them. */
+  hidden?: readonly string[];
 }

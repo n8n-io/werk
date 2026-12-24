@@ -99,6 +99,7 @@ import type {ModManager} from './mods/mod-manager';
 import {resolveRuntime} from './runtime';
 import {threadEffort} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
+import {secretPaths} from './secret-paths';
 import {applySettings} from './settings-apply';
 import {SkillSourcesService} from './skills/skill-sources';
 import {sandboxMounts, type StoredWorktree} from './sources';
@@ -1588,7 +1589,12 @@ export class AppContext {
       this.settings,
       this.store,
       this.catalog,
-      request => this.env.sandboxes({...request, toolOutputFiles}),
+      request =>
+        this.env.sandboxes({
+          ...request,
+          toolOutputFiles,
+          hidden: secretPaths(this.env),
+        }),
       projectId,
       threadId,
       this.cloud,

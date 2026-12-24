@@ -14,6 +14,7 @@ export interface SandboxRequest {
   readOnly?: readonly string[];
   readOnlyMounts?: boolean;
   toolOutputFiles?: Set<string>;
+  hidden?: readonly string[];
 }
 
 /**
@@ -32,6 +33,7 @@ export function localSandboxes(
     readOnly,
     readOnlyMounts,
     toolOutputFiles,
+    hidden,
   }) =>
     new LocalSandbox({
       mounts: mounts.map(m => ({name: m.name, path: m.path})),
@@ -45,5 +47,6 @@ export function localSandboxes(
       readOnly,
       readOnlyMounts,
       toolOutputFiles,
+      hidden,
     });
 }

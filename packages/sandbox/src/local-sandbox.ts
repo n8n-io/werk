@@ -52,6 +52,7 @@ export class LocalSandbox implements Sandbox {
   private readonly readOnlyMounts: boolean;
   /** Host-created outputs for this sandbox only, never the shared temp directory. */
   readonly toolOutputFiles?: Set<string>;
+  readonly hidden: readonly string[];
   /** Folders a retarget moved away from, each with the folder that took its place. */
   private moved: {from: string; to: string}[] = [];
 
@@ -83,6 +84,13 @@ export class LocalSandbox implements Sandbox {
     // A read-only sandbox has no way out: an unsandboxed command could write anywhere.
     this.canEscalate = this.backend !== 'none' && !this.readOnlyMounts;
     this.readOnly = (opts.readOnly ?? []).map(resolveRealPath);
+    // Both spellings: a legacy folder can be a symlink to the current one, and the real path is what Seatbelt checks.
+    this.hidden = [
+      ...new Set(
+        (opts.hidden ?? []).flatMap(p => [path.resolve(p), resolveRealPath(p)]),
+      ),
+    ];
+
     this.platform = {
       os: process.platform,
       release: os.release(),
@@ -146,8 +154,16 @@ export class LocalSandbox implements Sandbox {
   }
 
   locate(workspacePath: string): Location[] {
-    if (this.mounts.length > 1 && isRootPath(workspacePath))
-      return this.mounts.map(mount => ({mount, abs: mount.path}));
+    if (this.mounts.length > 1 && isRootPath(workspacePath)) {
+      // Each folder gets the check a path into it would: a folder that is, or sits inside, a hidden path is left out.
+      const open = this.mounts.filter(
+        m => !this.isHidden(resolveRealPath(m.path)),
+      );
+
+      if (!open.length) throw secretsError(workspacePath);
+
+      return open.map(mount => ({mount, abs: mount.path}));
+    }
 
     return [this.locateOne(workspacePath)];
   }
@@ -250,6 +266,10 @@ export class LocalSandbox implements Sandbox {
     this.allowed.add(resolveRealPath(dir));
   }
 
+  private isHidden(real: string): boolean {
+    return this.hidden.some(h => hides(h, real));
+  }
+
   private allowedMount(real: string): Mount | undefined {
     for (const dir of this.allowed)
       if (inside(dir, real)) return {name: dir, path: dir};
@@ -305,6 +325,8 @@ export class LocalSandbox implements Sandbox {
       realpathSync(existing),
       path.relative(existing, abs),
     );
+
+    if (this.isHidden(real)) throw secretsError(workspacePath);
 
     const left = this.moved.find(
       m => inside(m.from, real) && !this.mounts.some(n => inside(n.path, real)),
@@ -464,7 +486,7 @@ export class LocalSandbox implements Sandbox {
         command,
         [...this.mounts, ...[...this.allowed].map(d => ({name: d, path: d}))],
         this.network,
-        this.readOnlyMounts,
+        {readOnlyMounts: this.readOnlyMounts, hidden: this.hidden},
       ),
     ];
   }
@@ -512,6 +534,27 @@ function resolveRealPath(p: string): string {
 
 const inside = (dir: string, p: string) =>
   p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+
+const secretsError = (workspacePath: string) =>
+  new Error(
+    `This path holds n8n Werk's own secrets and can't be opened: ${workspacePath}`,
+  );
+
+/** Folders on macOS and Windows ignore case by default, so another spelling of a hidden path is still that path. */
+const foldCase = process.platform === 'darwin' || process.platform === 'win32';
+
+/** Whether `real` is a hidden path, inside one, or a sibling sharing its name up to `.` or `-` (as the Seatbelt rule). */
+function hides(hidden: string, real: string): boolean {
+  const [h, p] = foldCase
+    ? [hidden.toLowerCase(), real.toLowerCase()]
+    : [hidden, real];
+
+  return (
+    inside(h, p) ||
+    (path.dirname(p) === path.dirname(h) &&
+      (p.startsWith(h + '.') || p.startsWith(h + '-')))
+  );
+}
 
 function expandHome(p: string): string {
   const home = os.homedir();

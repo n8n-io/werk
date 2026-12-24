@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import {z} from 'zod';
 
-import type {Sandbox} from '../../../execution/sandbox.ts';
+import {type Sandbox, hiddenGlobs} from '../../../execution/sandbox.ts';
 import {toolFromDef, ok} from './define-tool.ts';
 
 const DEFAULT_LIST_LIMIT = 500;
@@ -99,6 +99,7 @@ async function filesIn(
     '-g',
     '!.git',
     ...(glob ? ['-g', glob] : []),
+    ...hiddenGlobs(sandbox, dir),
   ];
 
   let r: Awaited<ReturnType<Sandbox['run']>>;

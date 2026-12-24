@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import {z} from 'zod';
 
+import {hiddenGlobs} from '../../../execution/sandbox.ts';
 import {isToolOutput} from '../../../execution/tool-output.ts';
 import {toolFromDef, fail, ok} from './define-tool.ts';
 
@@ -109,10 +110,14 @@ export const search = toolFromDef({
       let r: Awaited<ReturnType<typeof sandbox.run>>;
 
       try {
-        r = await sandbox.run('rg', [...args, '-e', pattern, target], {
-          cwd,
-          signal,
-        });
+        r = await sandbox.run(
+          'rg',
+          [...args, ...hiddenGlobs(sandbox, cwd), '-e', pattern, target],
+          {
+            cwd,
+            signal,
+          },
+        );
       } catch (err) {
         const e = err as {code?: unknown; stderr?: string};
         if (e.code === 'ENOENT') return fail('ripgrep (rg) is not installed');

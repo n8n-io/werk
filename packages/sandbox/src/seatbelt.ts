@@ -12,18 +12,22 @@ export function seatbeltAvailable(): boolean {
 
 /**
  * Arguments for `sandbox-exec` that run `shell -c command` under a write-limited profile. With `readOnlyMounts`
- * the mounts and their git dirs are closed to writes too, leaving the temp and cache folders.
+ * the mounts and their git dirs are closed to writes too, leaving the temp and cache folders. `hidden` paths can't be
+ * read or written at all, even inside a mount.
  */
 export function seatbeltArgs(
   shell: string,
   command: string,
   mounts: readonly Mount[],
   network: NetworkMode,
-  readOnlyMounts = false,
+  {
+    readOnlyMounts = false,
+    hidden = [],
+  }: {readOnlyMounts?: boolean; hidden?: readonly string[]} = {},
 ): string[] {
   return [
     '-p',
-    seatbeltProfile(mounts, network, readOnlyMounts),
+    seatbeltProfile(mounts, network, readOnlyMounts, hidden),
     shell,
     '-c',
     command,
@@ -99,10 +103,35 @@ export function resolveRealPath(p: string): string {
   }
 }
 
+const quote = (s: string) =>
+  `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+/**
+ * Denies reading and writing each path, what's under it, and its siblings that share its name up to a `.` or `-`: the
+ * temp files an atomic save writes next to it (`auth.json.123.1.tmp`) and a database's `-wal` and `-journal` files.
+ * Seatbelt matches the resolved, case-folded path, so symlinks, hard links and other spellings are refused too. Its
+ * regex engine misreads `[.-]`, hence the alternation.
+ */
+export function hiddenRules(hidden: readonly string[]): string[] {
+  if (hidden.length === 0) return [];
+  const filters = hidden.flatMap(p => [
+    `(subpath ${quote(p)})`,
+    // A raw regex string can't hold a double quote; such a path keeps only its subpath rule.
+    ...(p.includes('"')
+      ? []
+      : [
+          `(regex #"^${p.replace(/[\\^$.|?*+()[\]{}]/g, '\\$&')}(\\.|-)[^/]*$")`,
+        ]),
+  ]);
+
+  return [`(deny file-read* file-write* ${filters.join(' ')})`];
+}
+
 function seatbeltProfile(
   mounts: readonly Mount[],
   network: NetworkMode,
   readOnlyMounts: boolean,
+  hidden: readonly string[],
 ): string {
   const checkouts = mounts.flatMap(m => [m.path, ...externalGitDirs(m.path)]);
   const writable = new Set<string>([
@@ -138,9 +167,6 @@ function seatbeltProfile(
     for (const dir of dirs) writable.add(resolveRealPath(path.join(home, dir)));
   }
 
-  const quote = (s: string) =>
-    `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-
   const subpaths = (paths: Iterable<string>) =>
     [...paths].map(p => `(subpath ${quote(p)})`).join(' ');
 
@@ -155,5 +181,7 @@ function seatbeltProfile(
       : []),
     '(allow file-write* (regex #"^/dev/"))',
     ...networkRules(network),
+    // Last, so no writable mount or allowed folder above opens them again.
+    ...hiddenRules(hidden),
   ].join('\n');
 }

@@ -8,6 +8,7 @@ import type {ScriptStep, ToolFileEdit} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {Job} from '../../../execution/jobs.ts';
+import {hiddenGlobs} from '../../../execution/sandbox.ts';
 import {TOOL_OUTPUT_DIR, isToolOutput} from '../../../execution/tool-output.ts';
 import {imageType, looksBinaryText} from '../../../shared/file-kind.ts';
 import type {
@@ -779,7 +780,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 for (const {cwd, target, name} of targets) {
                   const r = await scriptCtx.sandbox.run(
                     'rg',
-                    [...args, '-e', pattern, target],
+                    [
+                      ...args,
+                      ...hiddenGlobs(scriptCtx.sandbox, cwd),
+                      '-e',
+                      pattern,
+                      target,
+                    ],
                     {cwd, signal: scriptSignal},
                   );
 
@@ -814,7 +821,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               for (const {cwd, target, name} of targets) {
                 const r = await scriptCtx.sandbox.run(
                   'rg',
-                  [...args, '-e', pattern, target],
+                  [
+                    ...args,
+                    ...hiddenGlobs(scriptCtx.sandbox, cwd),
+                    '-e',
+                    pattern,
+                    target,
+                  ],
                   {cwd, signal: scriptSignal},
                 );
 
