@@ -1431,9 +1431,11 @@ export function serializeBlock(node: JSONContent): string {
         : (text.match(/`+/g) ?? []);
 
       const maxRun = runs.reduce((m, r) => Math.max(m, r.length), 0);
-      const fence = (useTilde ? '~' : '`').repeat(Math.max(3, maxRun + 1));
+      const fenceChar = useTilde ? '~' : '`';
+      const fence = fenceChar.repeat(Math.max(3, maxRun + 1));
+      const sep = lang.startsWith(fenceChar) ? ' ' : '';
 
-      return `${fence}${lang}\n${text}\n${fence}`;
+      return `${fence}${sep}${lang}\n${text}\n${fence}`;
     }
 
     case 'blockquote': {

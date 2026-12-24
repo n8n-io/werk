@@ -495,3 +495,14 @@ test('serializes code blocks whose info string contains backticks using a tilde 
   assert.equal(reparsed.content?.[0]?.type, 'codeBlock');
   assert.equal(reparsed.content?.[1]?.type, 'heading');
 });
+
+test('separates tilde fence from info strings starting with ~', () => {
+  const md = ['~~~ ~`demo`', 'echo hi', '~~~', '', '# Next', ''].join('\n');
+  const doc = parseMarkdownToDoc(md);
+  const out = serializeDocToMarkdown(doc);
+  assert.equal(out, md);
+  const reparsed = parseMarkdownToDoc(out);
+  assert.equal(reparsed.content?.length, 2);
+  assert.equal(reparsed.content?.[0]?.type, 'codeBlock');
+  assert.equal(reparsed.content?.[1]?.type, 'heading');
+});
