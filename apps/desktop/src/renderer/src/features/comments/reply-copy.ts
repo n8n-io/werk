@@ -57,7 +57,10 @@ export function copyReplySelection(event: ClipboardEvent): void {
     if (!text) return;
     event.preventDefault();
     event.clipboardData.setData('text/plain', text);
-    event.clipboardData.setData('text/html', code.outerHTML);
+    event.clipboardData.setData(
+      'text/html',
+      inReply ? box.innerHTML : code.outerHTML,
+    );
 
     return;
   }
@@ -103,6 +106,12 @@ function singleCode(box: Element): Element | null {
     if (!host) return null;
     if (!target) target = host;
     else if (target !== host) return null;
+  }
+
+  if (!target) return null;
+
+  for (const el of box.querySelectorAll('input, hr, br')) {
+    if (!target.contains(el)) return null;
   }
 
   return target;
