@@ -346,7 +346,7 @@ import {
 import {useThreadTabs} from './use-thread-tabs';
 import {useUpdateNotice} from './use-update-notice';
 import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
-import {Navigation, WindowBar} from './window-bar';
+import {DesktopDragBar, Navigation, WindowBar} from './window-bar';
 
 function paletteNames(projects: Project[]) {
   const byId = new Map(projects.map(p => [p.id, p]));
@@ -6252,99 +6252,104 @@ export function App() {
               <AppContextMenu />
             </ThreadCommentsContext.Provider>
             {isMobile ? (
-              <MobileShell
-                workspace={workspace}
-                listedWorkspace={listedWorkspace}
-                threadsByProject={threadsByProject}
-                project={project}
-                thread={thread}
-                place={place}
-                placeLabel={placeStep?.label ?? null}
-                botsView={botsView}
-                botThreads={botThreads}
-                openBotOf={openBotOf}
-                memoryPendingCount={memory.pending.length}
-                usageTotalLabel={usageTotalLabel}
-                showSettings={showSettings && !railNav}
-                settingsTab={settingsTab}
-                onSettingsTab={t => {
-                  setSettingsProvider(null);
-                  setSettingsTab(t);
-                }}
-                railNav={rail ? railNav : null}
-                showingUsage={showingUsage}
-                editingProject={editingProject}
-                projectTab={projectTab}
-                onProjectTab={selectProjectTab}
-                hubTitle={hubTitle}
-                showingChanges={showingChanges}
-                showingConflicts={showingConflicts}
-                showingContext={showingContextPage}
-                showingNewArtifact={showingNewArtifact}
-                onNewThread={newThread}
-                onOpenThread={() => dispatch({type: 'to-thread'})}
-                readOnly={readOnlyLocal}
-                hasGit={workspaceHasGit}
-                onNewProject={() => openProject(null)}
-                onEditProject={openProject}
-                onOpenBot={openBot}
-                onNewBot={() => openHub({page: 'bot', id: null})}
-                onBotSettings={bot => openHub({page: 'bot', id: bot.id})}
-                onOpenMemory={openMemory}
-                onOpenScratchpad={openScratchpad}
-                onOpenSettings={openSettings}
-                onOpenUsage={() =>
-                  dispatch({type: 'cover', cover: {kind: 'usage'}})
-                }
-                onOpenPalette={() => palette.current?.open()}
-                onLeaveCovers={() => {
-                  dispatch({type: 'leave'});
-                  if (showingChanges) closePage('changes');
-                  if (showingConflicts) closePage('conflicts');
-                  if (showingContextPage) closePage('context');
-                  if (showingNewArtifact) closePage('new-artifact');
-                }}
-                onOpenConflicts={openConflicts}
-                onOpenTerminal={target => void openArtifactsAt(target)}
-                onReviewAll={() => openPage({kind: 'changes', all: true})}
-                onOpenContext={() => openPage({kind: 'context'})}
-                artifacts={artifacts}
-                onOpenArtifact={at => setActiveTabId(openArtifactTab(at))}
-                changesCount={readOnlyLocal ? 0 : changes.length}
-                conflictsCount={
-                  readOnlyLocal ? 0 : conflicts.active ? conflicts.count : 0
-                }
-                panelAllowed={panelAllowed && !readOnlyLocal}
-                shownPanelTabs={shownPanelTabs}
-                activePanelTab={activePanelTab}
-                onPanelTab={setPanelTab}
-                panels={panelContents}
-                sourceControl={panelContents.changes}
-                toolsSheetOpen={mobileToolsOpen}
-                onToolsSheetOpenChange={setMobileToolsOpen}
-                botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
-                botPanelHeader={
-                  <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />
-                }
-                botPanelBody={
-                  openBotOf &&
-                  (botPanelTab === 'folders' ? (
-                    <FoldersPanel
-                      bot={openBotOf}
-                      sources={project?.sources ?? []}
-                    />
-                  ) : (
-                    <BotRequestsScope
-                      bot={openBotOf}
-                      view={botsView}
-                      threads={workspace.threads}
-                    >
-                      <RequestsPanel requests={botRequests} />
-                    </BotRequestsScope>
-                  ))
-                }
-                mainContent={mainColumn}
-              />
+              <div className="flex h-full flex-col overflow-hidden">
+                <DesktopDragBar />
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <MobileShell
+                    workspace={workspace}
+                    listedWorkspace={listedWorkspace}
+                    threadsByProject={threadsByProject}
+                    project={project}
+                    thread={thread}
+                    place={place}
+                    placeLabel={placeStep?.label ?? null}
+                    botsView={botsView}
+                    botThreads={botThreads}
+                    openBotOf={openBotOf}
+                    memoryPendingCount={memory.pending.length}
+                    usageTotalLabel={usageTotalLabel}
+                    showSettings={showSettings && !railNav}
+                    settingsTab={settingsTab}
+                    onSettingsTab={t => {
+                      setSettingsProvider(null);
+                      setSettingsTab(t);
+                    }}
+                    railNav={rail ? railNav : null}
+                    showingUsage={showingUsage}
+                    editingProject={editingProject}
+                    projectTab={projectTab}
+                    onProjectTab={selectProjectTab}
+                    hubTitle={hubTitle}
+                    showingChanges={showingChanges}
+                    showingConflicts={showingConflicts}
+                    showingContext={showingContextPage}
+                    showingNewArtifact={showingNewArtifact}
+                    onNewThread={newThread}
+                    onOpenThread={() => dispatch({type: 'to-thread'})}
+                    readOnly={readOnlyLocal}
+                    hasGit={workspaceHasGit}
+                    onNewProject={() => openProject(null)}
+                    onEditProject={openProject}
+                    onOpenBot={openBot}
+                    onNewBot={() => openHub({page: 'bot', id: null})}
+                    onBotSettings={bot => openHub({page: 'bot', id: bot.id})}
+                    onOpenMemory={openMemory}
+                    onOpenScratchpad={openScratchpad}
+                    onOpenSettings={openSettings}
+                    onOpenUsage={() =>
+                      dispatch({type: 'cover', cover: {kind: 'usage'}})
+                    }
+                    onOpenPalette={() => palette.current?.open()}
+                    onLeaveCovers={() => {
+                      dispatch({type: 'leave'});
+                      if (showingChanges) closePage('changes');
+                      if (showingConflicts) closePage('conflicts');
+                      if (showingContextPage) closePage('context');
+                      if (showingNewArtifact) closePage('new-artifact');
+                    }}
+                    onOpenConflicts={openConflicts}
+                    onOpenTerminal={target => void openArtifactsAt(target)}
+                    onReviewAll={() => openPage({kind: 'changes', all: true})}
+                    onOpenContext={() => openPage({kind: 'context'})}
+                    artifacts={artifacts}
+                    onOpenArtifact={at => setActiveTabId(openArtifactTab(at))}
+                    changesCount={readOnlyLocal ? 0 : changes.length}
+                    conflictsCount={
+                      readOnlyLocal ? 0 : conflicts.active ? conflicts.count : 0
+                    }
+                    panelAllowed={panelAllowed && !readOnlyLocal}
+                    shownPanelTabs={shownPanelTabs}
+                    activePanelTab={activePanelTab}
+                    onPanelTab={setPanelTab}
+                    panels={panelContents}
+                    sourceControl={panelContents.changes}
+                    toolsSheetOpen={mobileToolsOpen}
+                    onToolsSheetOpenChange={setMobileToolsOpen}
+                    botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
+                    botPanelHeader={
+                      <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />
+                    }
+                    botPanelBody={
+                      openBotOf &&
+                      (botPanelTab === 'folders' ? (
+                        <FoldersPanel
+                          bot={openBotOf}
+                          sources={project?.sources ?? []}
+                        />
+                      ) : (
+                        <BotRequestsScope
+                          bot={openBotOf}
+                          view={botsView}
+                          threads={workspace.threads}
+                        >
+                          <RequestsPanel requests={botRequests} />
+                        </BotRequestsScope>
+                      ))
+                    }
+                    mainContent={mainColumn}
+                  />
+                </div>
+              </div>
             ) : (
               <div
                 data-sidebar={columnShown ? 'open' : 'hidden'}

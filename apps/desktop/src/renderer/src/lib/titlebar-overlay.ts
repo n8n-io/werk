@@ -1,4 +1,6 @@
+import {subscribeAccessibility} from './accessibility';
 import {host, local} from './host';
+import {getColorMode, subscribeTheme} from './theme';
 
 let canvasCtx: CanvasRenderingContext2D | null | undefined;
 
@@ -46,7 +48,9 @@ export function resolveCssColorToHex(cssColor: string): string | undefined {
  * Pushes the resolved top-bar floor and symbol colours to Electron main so the native
  * Windows/Linux Window Controls Overlay stays in sync with light, dark, and custom themes.
  */
-export function syncNativeTitleBarOverlay(dark: boolean): void {
+export function syncNativeTitleBarOverlay(
+  dark = getColorMode() === 'dark',
+): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   if (!(window.n8nWerk ?? window.n8nLoop)) return;
   if (host.platform === 'darwin' || host.platform === 'web') return;
@@ -70,4 +74,41 @@ export function syncNativeTitleBarOverlay(dark: boolean): void {
 
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(read);
   else read();
+}
+
+/**
+ * Keeps the native Windows/Linux Window Controls Overlay in sync with theme, Increase Contrast,
+ * and keyboard/menu zoom changes (Electron's `zoom-changed` only fires for pinch-zoom).
+ * Call only from the main window's entry point — secondary views such as the Find bar must not call it.
+ */
+export function installTitleBarOverlaySync(): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return () => {};
+  }
+
+  if (!(window.n8nWerk ?? window.n8nLoop)) return () => {};
+
+  if (host.platform === 'darwin' || host.platform === 'web') return () => {};
+
+  if (!local()?.setTitleBarOverlay) return () => {};
+
+  const sync = () => syncNativeTitleBarOverlay(getColorMode() === 'dark');
+  let lastDpr = window.devicePixelRatio;
+
+  const onResize = () => {
+    if (window.devicePixelRatio === lastDpr) return;
+    lastDpr = window.devicePixelRatio;
+    sync();
+  };
+
+  sync();
+  const offTheme = subscribeTheme(sync);
+  const offA11y = subscribeAccessibility(sync);
+  window.addEventListener('resize', onResize);
+
+  return () => {
+    offTheme();
+    offA11y();
+    window.removeEventListener('resize', onResize);
+  };
 }

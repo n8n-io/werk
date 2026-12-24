@@ -238,6 +238,21 @@ export function WindowBar({
   );
 }
 
+/**
+ * Minimal draggable 40px top bar shown on desktop when the full `WindowBar` isn't mounted
+ * (narrow/mobile layout in a zoomed desktop window, startup errors, or crash fallback), so
+ * users can still drag the window and native window controls never cover content below it.
+ */
+export function DesktopDragBar() {
+  return (
+    <header
+      data-chrome="bar"
+      aria-hidden="true"
+      className="hidden h-10 shrink-0 select-none [background:var(--color-floor)] [-webkit-app-region:drag] darwin:block wco:block"
+    />
+  );
+}
+
 /** Opens the Send feedback modal directly to report a bug or suggest an idea. */
 function FeedbackButton() {
   return (
