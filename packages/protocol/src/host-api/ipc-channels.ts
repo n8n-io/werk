@@ -28,6 +28,7 @@ export const invokeChannels = {
   listGitHubRepos: 'project:github-repos',
   cloneGitHubRepo: 'project:clone-github-repo',
   createWorkspaceFolder: 'project:create-folder',
+  wslDistros: 'wsl:distros',
   createProject: 'project:create',
   createPersonalProject: 'project:create-personal',
   updateProject: 'project:update',

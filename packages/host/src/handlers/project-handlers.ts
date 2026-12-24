@@ -35,6 +35,7 @@ import type {WorkspaceStore} from '../stores/workspace-store';
 import {destroyThread, pruneThreadDrafts} from '../threads/archive-purge';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import {listProjectThreadsView} from '../views/workspace';
+import {listWslDistros, toWslUncPath} from '../wsl/wsl';
 
 type ProjectHandlers = Pick<
   Handlers,
@@ -45,6 +46,7 @@ type ProjectHandlers = Pick<
   | 'listGitHubRepos'
   | 'cloneGitHubRepo'
   | 'createWorkspaceFolder'
+  | 'wslDistros'
   | 'createProject'
   | 'createPersonalProject'
   | 'updateProject'
@@ -227,8 +229,24 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       return listProjectThreadsView(ctx, projectId, opts);
     },
 
-    async pickFolders() {
-      return (await ctx.env.desktop?.pickFolders(ctx.env.homeDir)) ?? [];
+    async pickFolders(defaultPath) {
+      return (
+        (await ctx.env.desktop?.pickFolders(defaultPath || ctx.env.homeDir)) ??
+        []
+      );
+    },
+
+    async wslDistros() {
+      if (process.platform !== 'win32') return [];
+      const distros = await listWslDistros();
+
+      return distros
+        .filter(d => d.version === 2)
+        .map(d => ({
+          name: d.name,
+          default: d.isDefault,
+          rootPath: toWslUncPath(d.name, '/home'),
+        }));
     },
 
     listGitHubRepos() {

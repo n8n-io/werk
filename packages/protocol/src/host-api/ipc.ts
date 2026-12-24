@@ -456,7 +456,7 @@ export const invokes = {
         .nullable(),
     ]),
   ),
-  pickFolders: returns<string[]>()(none),
+  pickFolders: returns<string[]>()(z.tuple([z.string().max(1024).optional()])),
   /** Lists recent GitHub repositories via the local `gh` CLI and returns default App data paths. */
   listGitHubRepos: returns<GitHubReposResult>()(none),
   /** Clones a git repository into App data (or a chosen parent folder) and returns its local path. */
@@ -484,6 +484,8 @@ export const invokes = {
       }),
     ]),
   ),
+  wslDistros:
+    returns<{name: string; default: boolean; rootPath: string}[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
   /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),

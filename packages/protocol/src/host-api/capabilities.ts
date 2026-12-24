@@ -16,6 +16,7 @@ const LOCAL_ONLY_INVOKES = [
   'listGitHubRepos',
   'cloneGitHubRepo',
   'createWorkspaceFolder',
+  'wslDistros',
   'saveThreadExport',
   'openThreadImport',
   'openAttachment',
