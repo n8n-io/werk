@@ -456,3 +456,28 @@ test('preserves untouched middle blocks on distant edits in large files (>500 bl
   assert.ok(out.includes('Item _250_'));
   assert.ok(!out.includes('Item *250*'));
 });
+
+test('self-closing child tag inside opening line does not split raw HTML block', () => {
+  const md = [
+    '<details><summary>Title<br /></summary>',
+    '',
+    'Hidden content.',
+    '</details>',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(doc.content?.length, 1);
+  assert.equal(doc.content?.[0]?.type, 'rawHtml');
+  assert.equal(serializeDocToMarkdown(doc), md);
+});
+
+test('inline code with triple-backtick fence at start of paragraph is not parsed as code block', () => {
+  const md = '``` ``x`` ```\n\nNext paragraph.\n';
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(doc.content?.length, 2);
+  assert.equal(doc.content?.[0]?.type, 'paragraph');
+  assert.equal(doc.content?.[0]?.content?.[0]?.text, '``x``');
+  assert.equal(doc.content?.[1]?.type, 'paragraph');
+  assert.equal(doc.content?.[1]?.content?.[0]?.text, 'Next paragraph.');
+});

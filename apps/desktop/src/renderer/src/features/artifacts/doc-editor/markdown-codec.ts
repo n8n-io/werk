@@ -517,7 +517,7 @@ function isBlockStart(line: string, nextLine?: string): boolean {
   const t = line.trim();
   if (!t) return true;
   if (/^#{1,6}\s/.test(t)) return true;
-  if (/^`{3,}|^~{3,}/.test(t)) return true;
+  if (/^(?:`{3,}[^`]*|~{3,}.*)$/.test(t)) return true;
   if (/^>\s?/.test(t)) return true;
   if (/^[-*+]\s+/.test(t)) return true;
   if (/^\d+\.\s+/.test(t)) return true;
@@ -615,10 +615,11 @@ function parseListBlock(
     // code block are always kept as part of the item.
     let openFence: {marker: string; len: number} | null = null;
     const firstTrim = marker.text.trim();
-    const firstFence = /^(`{3,}|~{3,})/.exec(firstTrim);
+    const firstFence = /^(`{3,})(?=[^`]*$)|^(~{3,})/.exec(firstTrim);
 
     if (firstFence) {
-      openFence = {marker: firstFence[1]![0]!, len: firstFence[1]!.length};
+      const run = firstFence[1] ?? firstFence[2]!;
+      openFence = {marker: run[0]!, len: run.length};
     }
 
     while (i < lines.length) {
@@ -666,12 +667,13 @@ function parseListBlock(
 
       if (curIndent >= minContIndent) {
         const stripped = stripIndent(curLine, marker.contentIndent);
-        const fenceMatch = /^(`{3,}|~{3,})/.exec(stripped.trim());
+        const fenceMatch = /^(`{3,})(?=[^`]*$)|^(~{3,})/.exec(stripped.trim());
 
         if (fenceMatch) {
+          const run = fenceMatch[1] ?? fenceMatch[2]!;
           openFence = {
-            marker: fenceMatch[1]![0]!,
-            len: fenceMatch[1]!.length,
+            marker: run[0]!,
+            len: run.length,
           };
         }
 
@@ -787,14 +789,16 @@ function parseBlocks(
 
     const startLine = i;
 
-    // Fenced code block
-    const fence = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    // Fenced code block (CommonMark: backtick fence info strings cannot contain backticks)
+    const fence = /^(`{3,})([^`]*)$|^(~{3,})(.*)$/.exec(trimmed);
 
     if (fence) {
+      const fenceRun = fence[1] ?? fence[3]!;
+      const fenceInfo = fence[2] ?? fence[4] ?? '';
       const fenceIndent = lineIndent(line);
-      const marker = fence[1]![0]!;
-      const len = fence[1]!.length;
-      const lang = (fence[2] ?? '').trim();
+      const marker = fenceRun[0]!;
+      const len = fenceRun.length;
+      const lang = fenceInfo.trim();
       const codeLines: string[] = [];
       i++;
 
@@ -874,9 +878,9 @@ function parseBlocks(
       }
 
       if (tag !== 'img') {
-        const openRe = new RegExp(`<${tag}\\b[\\s\\S]*?>`, 'gi');
+        const openRe = new RegExp(`<${tag}\\b[^>]*>`, 'gi');
         const closeRe = new RegExp(`</${tag}\\s*>`, 'gi');
-        const selfCloseRe = new RegExp(`<${tag}\\b[\\s\\S]*?/>`, 'gi');
+        const selfCloseRe = new RegExp(`<${tag}\\b[^>]*/>`, 'gi');
 
         const countDelta = (s: string) => {
           const opens = (s.match(openRe) ?? []).length;
