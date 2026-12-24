@@ -18,7 +18,7 @@ import type {
   ProposalChange,
 } from '@n8n-werk/protocol';
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
-import {PROJECT_GLYPHS} from '@n8n-werk/protocol/host-api/project-icons';
+import {isProjectGlyph} from '@n8n-werk/protocol/host-api/project-icons';
 import {
   MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
@@ -602,15 +602,22 @@ export function threadProjectHost(
                   input.icon.color !== undefined ||
                   input.icon.background !== undefined));
 
-            const glyph = (
-              input.icon.glyph?.trim() ||
-              target.icon?.glyph ||
-              'stack'
-            ).toLowerCase();
+            // A saved glyph Lucide no longer has is drawn as the stack, so a color-only change keeps that.
+            const savedGlyph =
+              target.icon?.glyph && isProjectGlyph(target.icon.glyph)
+                ? target.icon.glyph
+                : undefined;
 
-            if (!(PROJECT_GLYPHS as readonly string[]).includes(glyph))
+            const rawGlyph = input.icon.glyph?.trim() || savedGlyph || 'stack';
+
+            // Emoji are kept as typed; icon names are matched case-insensitively.
+            const glyph = isProjectGlyph(rawGlyph)
+              ? rawGlyph
+              : rawGlyph.toLowerCase();
+
+            if (!isProjectGlyph(glyph))
               throw new Error(
-                `Unknown icon glyph "${glyph}". Pick one of: ${PROJECT_GLYPHS.join(', ')}.`,
+                `Unknown icon glyph "${glyph}". Use a Lucide icon name in kebab-case (e.g. rocket, git-branch, chart-line; see lucide.dev/icons) or a single emoji.`,
               );
             const color = (
               input.icon.color?.trim() ||

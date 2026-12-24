@@ -45,7 +45,7 @@ const ProjectUpdatePatch = z.object({
   name: z.string().max(200).optional(),
   icon: z
     .object({
-      glyph: z.string().max(40),
+      glyph: z.string().max(64),
       color: z.enum(PROJECT_COLORS),
       image: z
         .string()

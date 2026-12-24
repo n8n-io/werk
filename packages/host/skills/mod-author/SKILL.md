@@ -38,6 +38,7 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 ```
 
 - `id`: lowercase kebab-case (`/^[a-z0-9][a-z0-9-]{0,63}$/`).
+- `icon`, here and on every panel, rail page, command, menu item, badge, pill and banner: any Lucide icon's kebab-case name from lucide.dev/icons (e.g. `git-branch`, `chart-line`, `tree-palm`). A name Lucide doesn't have shows a generic blocks icon.
 - `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `browser.open`, `workspace.read`, `threads.events`, `threads.deliver`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `network`.
 - `secrets`: keys must match `/^[A-Z][A-Z0-9_]{0,63}$/`. **Never** ask the user to paste secrets into chat or hardcode them in files. Declare them in `mod.json`, read them via `ctx.secrets.get('KEY')`, and tell the user to enter them in **Settings → Mods** (where they are stored encrypted).
 

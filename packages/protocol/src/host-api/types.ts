@@ -170,7 +170,7 @@ export function worktreeCopyPatterns(
 
 /** How a project is shown in the sidebar and title bar. */
 export interface ProjectIcon {
-  /** An id from the renderer's icon set, or an emoji. */
+  /** One of `PROJECT_GLYPHS`, any Lucide icon name in kebab-case, or an emoji; see `isProjectGlyph`. */
   glyph: string;
   color: ProjectColor;
   /** An uploaded image as a data URL (PNG, JPEG, WebP, GIF or SVG); shown instead of the glyph when set. */

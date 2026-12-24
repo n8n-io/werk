@@ -223,7 +223,7 @@ export const QueueMessageInput = z
 export type QueueMessageInput = z.infer<typeof QueueMessageInput>;
 
 export const ProjectIconInput = z.strictObject({
-  glyph: z.string().trim().min(1).max(32),
+  glyph: z.string().trim().min(1).max(64),
   color: z.enum(PROJECT_COLORS),
   image: z
     .string()
