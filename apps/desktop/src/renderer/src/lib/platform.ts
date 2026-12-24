@@ -17,10 +17,6 @@ export interface ShellPreset {
 export interface PlatformUiCopy {
   /** Short name of the OS file manager (e.g. Finder, Explorer, file manager). */
   fileManager: string;
-  /** Right padding on the custom title bar to clear native window controls. */
-  barRightPadding: string;
-  /** Fixed viewport offset for the toast stack so it clears native window controls. */
-  toasterOffset: string;
   /** Description of the local OS sandbox toggle in Settings. */
   localSandboxDescription: string;
   /** Shell executable dropdown presets in Settings › Terminal. */
@@ -41,8 +37,6 @@ const DEFAULT_SANDBOX_DESC =
 const PLATFORM_UI: Record<string, PlatformUiCopy> = {
   darwin: {
     fileManager: 'Finder',
-    barRightPadding: 'pr-2',
-    toasterOffset: 'top-4 right-4',
     localSandboxDescription: DEFAULT_SANDBOX_DESC,
     terminalShellPresets: [
       {value: '', label: 'System default ($SHELL)'},
@@ -60,8 +54,6 @@ const PLATFORM_UI: Record<string, PlatformUiCopy> = {
   },
   win32: {
     fileManager: 'Explorer',
-    barRightPadding: 'pr-[140px]',
-    toasterOffset: 'top-12 right-4',
     localSandboxDescription:
       'Runs native Windows commands with dropped privileges, job-object process containment, and low-integrity read-only mode (writable mode does not isolate filesystem or network). Full access bypasses isolation.',
     terminalShellPresets: [
@@ -85,8 +77,6 @@ const PLATFORM_UI: Record<string, PlatformUiCopy> = {
   },
   linux: {
     fileManager: 'file manager',
-    barRightPadding: 'pr-2',
-    toasterOffset: 'top-4 right-4',
     localSandboxDescription:
       'Requires Bubblewrap and user namespaces. Commands use workspace and approved folders, with private home and temp folders. Full access bypasses isolation.',
     terminalShellPresets: [
