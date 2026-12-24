@@ -2,6 +2,7 @@ import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 import {
   BotIcon,
   BugIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   DownloadIcon,
   FolderOpenIcon,
@@ -10,13 +11,21 @@ import {
   InboxIcon,
   Loader2Icon,
   SparklesIcon,
+  TerminalIcon,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {ImportPanel} from '@/features/onboarding/import-panel';
 import type {FinishedImport} from '@/features/onboarding/import-step';
 import {useWslDistros, type WslDistroOption} from '@/features/projects/sources';
+import {sortWslDistros} from '@/features/projects/wsl-picker-pure';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {moveTabFocus} from '@/lib/tab-keys';
@@ -125,9 +134,7 @@ function WorkspacePanel({
   onOpenFolder: (defaultPath?: string) => void;
   wslDistros: readonly WslDistroOption[];
 }) {
-  const sortedWsl = [...wslDistros]
-    .sort((a, b) => Number(b.default) - Number(a.default))
-    .slice(0, 3);
+  const sortedWsl = sortWslDistros(wslDistros);
 
   let ctaLabel = isLocal ? 'Choose folder…' : 'New workspace';
   if (busy) ctaLabel = 'Opening workspace…';
@@ -145,12 +152,56 @@ function WorkspacePanel({
           ? 'n8n Werk reads and edits only inside the folders you add. Pick a folder to start your first thread right away.'
           : 'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.'}
       </p>
-      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+      {isLocal && sortedWsl.length > 0 ? (
+        <div className="mt-5 inline-flex items-stretch overflow-hidden rounded-lg bg-ink text-canvas">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onOpenFolder()}
+            className="inline-flex h-9 cursor-pointer items-center gap-2 px-4 text-[13px] font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            {busy ? (
+              <Loader2Icon className="size-3.5 animate-spin" />
+            ) : (
+              <FolderOpenIcon className="size-3.5" />
+            )}
+            {ctaLabel}
+          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Open a WSL 2 folder"
+                  className="inline-flex h-9 cursor-pointer items-center border-l border-canvas/20 px-2.5 transition-opacity hover:opacity-85 disabled:opacity-50"
+                />
+              }
+            >
+              <ChevronDownIcon className="size-3.5" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-[180px]">
+              {sortedWsl.map(distro => (
+                <DropdownMenuItem
+                  key={distro.name}
+                  onClick={() => onOpenFolder(distro.rootPath)}
+                >
+                  <TerminalIcon className="size-3.5 text-muted-soft" />
+                  <span className="flex-1">WSL: {distro.name}…</span>
+                  {distro.default && (
+                    <span className="text-[11px] text-muted-soft">Default</span>
+                  )}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      ) : (
         <button
           type="button"
           disabled={busy}
           onClick={() => onOpenFolder()}
-          className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-ink px-4 text-[13px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="mt-5 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-ink px-4 text-[13px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {busy ? (
             <Loader2Icon className="size-3.5 animate-spin" />
@@ -159,20 +210,7 @@ function WorkspacePanel({
           )}
           {ctaLabel}
         </button>
-        {isLocal &&
-          sortedWsl.map(distro => (
-            <button
-              key={distro.name}
-              type="button"
-              disabled={busy}
-              onClick={() => onOpenFolder(distro.rootPath)}
-              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-hairline bg-surface px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-floor-hover disabled:opacity-50"
-            >
-              <FolderOpenIcon className="size-3.5 text-muted-soft" />
-              WSL: {distro.name}…
-            </button>
-          ))}
-      </div>
+      )}
     </div>
   );
 }

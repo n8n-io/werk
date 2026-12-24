@@ -7,6 +7,7 @@ import type {
 import {
   ArrowLeftIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   FolderIcon,
@@ -16,6 +17,7 @@ import {
   Loader2Icon,
   LockIcon,
   SearchIcon,
+  TerminalIcon,
   XIcon,
 } from 'lucide-react';
 import {
@@ -47,15 +49,23 @@ import {
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {WorkspaceMcpSection} from '@/features/mcp';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {platformUi} from '@/lib/platform';
 import {blockLeave} from '@/lib/unsaved-changes';
 import {cn} from '@/lib/utils';
 
 import {ProjectIconPicker} from './project-icon';
-import {draftName} from './sources';
+import {draftName, useWslDistros} from './sources';
+import {sortWslDistros, wslPickerMode} from './wsl-picker-pure';
 
 type WorkspaceItem =
   | {
@@ -153,6 +163,9 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
   // New folder sub-view state
   const [customBlankName, setCustomBlankName] = useState<string | null>(null);
   const [blankParentDir, setBlankParentDir] = useState<string | null>(null);
+  const wslDistros = useWslDistros();
+  const sortedWsl = useMemo(() => sortWslDistros(wslDistros), [wslDistros]);
+  const wslMode = wslPickerMode(sortedWsl);
   const mountedRef = useRef(true);
   const allowLeave = useRef(false);
 
@@ -203,13 +216,15 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
     return repos.filter(r => r.fullName.toLowerCase().includes(q));
   }, [ghState, query, parsedUrl]);
 
+  const ui = platformUi(host.platform);
+
   const defaultClonePath = ghState?.defaultCloneDir
     ? tildify(ghState.defaultCloneDir)
-    : '~/Library/Application Support/n8n Werk/repos';
+    : `${ui.appDataDir}${ui.pathSep}repos`;
 
   const defaultWorkspacePath = ghState?.defaultWorkspaceDir
     ? tildify(ghState.defaultWorkspaceDir)
-    : '~/Library/Application Support/n8n Werk/workspaces';
+    : `${ui.appDataDir}${ui.pathSep}workspaces`;
 
   const derivedBlankSlug = slugifyFolder(name);
   const blankFolderInput = customBlankName ?? derivedBlankSlug;
@@ -234,8 +249,8 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
     });
   };
 
-  const openLocalFolders = async () => {
-    const picked = (await local()?.pickFolders()) ?? [];
+  const openLocalFolders = async (defaultPath?: string) => {
+    const picked = (await local()?.pickFolders(defaultPath)) ?? [];
     if (!picked.length) return;
     setError(null);
     setItems(prev => {
@@ -565,9 +580,9 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                       label="How new folders work"
                       contentClassName="max-w-64"
                     >
-                      Creates an empty folder on your Mac when you create this
-                      workspace. Renaming the workspace later won&apos;t move or
-                      rename it on disk.
+                      Creates an empty folder on this computer when you create
+                      this workspace. Renaming the workspace later won&apos;t
+                      move or rename it on disk.
                     </InfoHint>
                   </div>
                 </div>
@@ -920,9 +935,63 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                 <ChoiceRow
                   icon={<FolderOpenIcon size={15} />}
                   title="Open folder"
-                  subtitle="Use an existing folder on this Mac"
+                  subtitle="Use an existing folder on this computer"
                   onClick={() => void openLocalFolders()}
                 />
+                {wslMode === 'single' && (
+                  <ChoiceRow
+                    icon={<TerminalIcon size={15} />}
+                    title={`Open WSL folder (${sortedWsl[0]!.name})`}
+                    subtitle="Browse a folder inside your WSL 2 Linux distro"
+                    onClick={() =>
+                      void openLocalFolders(sortedWsl[0]!.rootPath)
+                    }
+                  />
+                )}
+                {wslMode === 'menu' && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <button
+                          type="button"
+                          className="group flex w-full cursor-pointer items-center gap-3.5 border-y border-hairline-soft px-4 py-3.5 text-left transition-colors hover:bg-floor-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                        />
+                      }
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-(--radius-sm) border border-hairline bg-canvas text-muted-ink transition-colors group-hover:text-ink">
+                        <TerminalIcon size={15} />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="type-small font-medium text-ink">
+                          Open WSL folder
+                        </span>
+                        <span className="type-caption text-muted-ink">
+                          Browse a folder inside a WSL 2 Linux distro
+                        </span>
+                      </span>
+                      <ChevronDownIcon
+                        size={14}
+                        className="shrink-0 text-muted-ink"
+                      />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-[200px]">
+                      {sortedWsl.map(distro => (
+                        <DropdownMenuItem
+                          key={distro.name}
+                          onClick={() => void openLocalFolders(distro.rootPath)}
+                        >
+                          <TerminalIcon className="size-3.5 text-muted-soft" />
+                          <span className="flex-1">WSL: {distro.name}…</span>
+                          {distro.default && (
+                            <span className="text-[11px] text-muted-soft">
+                              Default
+                            </span>
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 <ChoiceRow
                   icon={<GitBranchIcon size={15} />}
                   title="Clone from GitHub"
@@ -941,7 +1010,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                   icon={<FolderPlusIcon size={15} />}
                   title="Create new folder"
                   subtitle="Make an empty folder to start fresh"
-                  hint="Creates a fresh folder on your Mac so you don't have to make one in Finder first."
+                  hint={`Creates a fresh folder on this computer so you don't have to make one in ${ui.fileManager} first.`}
                   onClick={() => setPicker('blank')}
                 />
               </SettingsCard>
@@ -1014,16 +1083,69 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1 border-t border-hairline-soft bg-surface/40 px-3 py-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 type-caption text-muted-ink hover:text-ink"
-                    onClick={() => void openLocalFolders()}
-                  >
-                    <FolderOpenIcon size={13} />
-                    Add folder
-                  </Button>
+                  {sortedWsl.length > 0 ? (
+                    <span className="inline-flex items-center">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 rounded-r-none px-2 type-caption text-muted-ink hover:text-ink"
+                        onClick={() => void openLocalFolders()}
+                      >
+                        <FolderOpenIcon size={13} />
+                        Add folder
+                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label="Add a WSL 2 folder"
+                              className="h-7 rounded-l-none px-1.5 text-muted-ink hover:text-ink"
+                            />
+                          }
+                        >
+                          <ChevronDownIcon size={12} />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="start"
+                          className="min-w-[180px]"
+                        >
+                          {sortedWsl.map(distro => (
+                            <DropdownMenuItem
+                              key={distro.name}
+                              onClick={() =>
+                                void openLocalFolders(distro.rootPath)
+                              }
+                            >
+                              <TerminalIcon className="size-3.5 text-muted-soft" />
+                              <span className="flex-1">
+                                WSL: {distro.name}…
+                              </span>
+                              {distro.default && (
+                                <span className="text-[11px] text-muted-soft">
+                                  Default
+                                </span>
+                              )}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </span>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 type-caption text-muted-ink hover:text-ink"
+                      onClick={() => void openLocalFolders()}
+                    >
+                      <FolderOpenIcon size={13} />
+                      Add folder
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"

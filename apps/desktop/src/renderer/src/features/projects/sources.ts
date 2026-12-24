@@ -4,11 +4,9 @@ import {useEffect, useState} from 'react';
 
 import {local} from '@/lib/host';
 
-export interface WslDistroOption {
-  name: string;
-  default: boolean;
-  rootPath: string;
-}
+import type {WslDistroOption} from './wsl-picker-pure';
+
+export type {WslDistroOption};
 
 interface AddableKind {
   key?: string;
