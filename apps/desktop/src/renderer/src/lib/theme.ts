@@ -101,8 +101,9 @@ function updateTheme(): void {
   root.classList.toggle('dark', mode === 'dark');
 
   try {
+    const source = themeMode(themeCss) ?? preference;
     void local()
-      ?.devAppearance(mode)
+      ?.devAppearance(source)
       .catch(() => {});
   } catch {}
 

@@ -252,4 +252,35 @@ test('locateFile maps WSL Linux absolute paths into WSL UNC folders', () => {
     root: uncRoot,
     absolute: '\\\\wsl.localhost\\Ubuntu\\home\\dev\\app\\src\\index.ts',
   });
+
+  // Path traversal via .. must not escape the WSL project root.
+  assert.equal(
+    locateFile(
+      [{name: 'app', path: uncRoot}],
+      '/home/dev/app/../private/secret.txt',
+    ),
+    null,
+  );
+});
+
+test('wslGitHost converts each absolute line in multi-line rev-parse output to UNC', async () => {
+  const host = wslGitHost('Ubuntu', async () => ({
+    stdout:
+      '/home/dev/app/.git/worktrees/wt/rebase-apply\n/home/dev/app/.git/worktrees/wt/MERGE_HEAD\nrelative/path\n',
+    stderr: '',
+  }));
+
+  const out = await host.git('\\\\wsl.localhost\\Ubuntu\\home\\dev\\app', [
+    'rev-parse',
+    '--git-path',
+    'rebase-apply',
+    '--git-path',
+    'MERGE_HEAD',
+  ]);
+
+  assert.deepEqual(out.split('\n'), [
+    '\\\\wsl.localhost\\Ubuntu\\home\\dev\\app\\.git\\worktrees\\wt\\rebase-apply',
+    '\\\\wsl.localhost\\Ubuntu\\home\\dev\\app\\.git\\worktrees\\wt\\MERGE_HEAD',
+    'relative/path',
+  ]);
 });

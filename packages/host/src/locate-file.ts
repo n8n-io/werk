@@ -1,5 +1,5 @@
 import {existsSync} from 'node:fs';
-import {isAbsolute, relative, resolve} from 'node:path';
+import {isAbsolute, posix, relative, resolve} from 'node:path';
 
 import {parseWslUncPath, toWslUncPath} from './wsl/wsl';
 
@@ -17,7 +17,7 @@ export function locateFile(
       if (wslFolder && path.startsWith('/') && !path.startsWith('//')) {
         candidates.push({
           root: f.path,
-          absolute: toWslUncPath(wslFolder.distro, path),
+          absolute: toWslUncPath(wslFolder.distro, posix.resolve(path)),
         });
       } else {
         candidates.push({root: f.path, absolute: resolve(path)});
@@ -39,12 +39,11 @@ export function locateFile(
     if (wslRoot && wslAbs) {
       if (wslRoot.distro.toLowerCase() !== wslAbs.distro.toLowerCase())
         return false;
-      const base = wslRoot.linuxPath === '/' ? '' : wslRoot.linuxPath;
+      const normRoot = posix.resolve(wslRoot.linuxPath);
+      const normAbs = posix.resolve(wslAbs.linuxPath);
+      const base = normRoot === '/' ? '' : normRoot;
 
-      return (
-        wslAbs.linuxPath !== wslRoot.linuxPath &&
-        wslAbs.linuxPath.startsWith(`${base}/`)
-      );
+      return normAbs !== normRoot && normAbs.startsWith(`${base}/`);
     }
 
     const rel = relative(root, absolute);

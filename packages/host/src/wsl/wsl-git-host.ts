@@ -128,9 +128,15 @@ export function wslGitHost(
 
   const maybeToUnc = (calledWithUnc: boolean, out: string): string => {
     if (!calledWithUnc) return out;
-    const trimmed = out.trim();
 
-    return trimmed.startsWith('/') ? toWslUncPath(distro, trimmed) : out;
+    return out
+      .split('\n')
+      .map(line => {
+        const trimmed = line.replace(/\r$/, '');
+
+        return trimmed.startsWith('/') ? toWslUncPath(distro, trimmed) : line;
+      })
+      .join('\n');
   };
 
   const isPathRevParse = (args: readonly string[]): boolean =>
@@ -208,7 +214,7 @@ export function wslGitHost(
           }
 
           return isPathRevParse(args) && unc
-            ? `${maybeToUnc(true, stdout)}\n`
+            ? maybeToUnc(true, stdout)
             : stdout;
         } catch (err) {
           const e = err as {

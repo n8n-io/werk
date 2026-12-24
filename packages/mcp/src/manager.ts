@@ -330,9 +330,19 @@ export class McpManager {
       let client: Client;
 
       if (config.command) {
-        // Windows cmd.exe / .cmd shims (e.g. npx) reject UNC cwds like \\wsl.localhost\...
+        // Windows cmd.exe / .cmd / .bat shims (e.g. npx, npm, pnpm) reject UNC cwds like \\wsl.localhost\...
+        // Keep the project cwd for native executables such as node or python.
+        const cmdLower = config.command.trim().toLowerCase();
+        const needsCmdShim =
+          /\.(?:cmd|bat)$/.test(cmdLower) ||
+          /^(?:cmd(?:\.exe)?|npx|npm|pnpm|yarn|corepack)$/.test(
+            cmdLower.split(/[\\/]/).pop() ?? '',
+          );
+
         const safeCwd =
-          process.platform === 'win32' && cwd?.startsWith('\\\\')
+          process.platform === 'win32' &&
+          cwd?.startsWith('\\\\') &&
+          needsCmdShim
             ? undefined
             : cwd;
 

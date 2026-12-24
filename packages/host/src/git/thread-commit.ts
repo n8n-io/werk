@@ -536,8 +536,8 @@ export async function stage(
 
   for (const f of files) {
     if (f.content === null) continue;
-    const blob = join(tmpdir(), `n8n-werk-blob-${randomUUID()}`);
-    writeFileSync(blob, f.content);
+    const blob = localGit.tempPath(root);
+    await localGit.writeFile(blob, f.content);
 
     try {
       const sha = (
@@ -558,7 +558,7 @@ export async function stage(
         env,
       );
     } finally {
-      rmSync(blob, {force: true});
+      await localGit.remove(blob).catch(() => {});
     }
   }
 }
