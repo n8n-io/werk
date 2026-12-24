@@ -464,11 +464,42 @@ test('jobNotes and buildContext use script-mode tool names when scriptMode / has
     assert.ok(jobs.stop(id, 'agent'));
     await jobs.get(id)!.done;
 
-    const note = await jobNotes(jobs, true).check({moment: 'step'});
+    let loaded = false;
+    const noteSource = jobNotes(jobs, () => loaded);
+    loaded = true;
+    const note = await noteSource.check({moment: 'step'});
     assert.ok(note);
     assert.ok(note.text.includes(`bg.status("${id}")`));
     assert.ok(note.text.includes('fs.read('));
     assert.doesNotMatch(note.text, /command_output/);
+  } finally {
+    jobs.stopAll();
+  }
+});
+
+test('user steer does not kill a foreground command when the background job cap is already full', async () => {
+  const {jobs, ctx} = setup();
+
+  try {
+    for (let i = 0; i < 4; i++) {
+      const started = await run({command: 'sleep 30', background: true}, ctx());
+
+      assert.equal(started.ok, true, started.output);
+    }
+
+    assert.equal(jobs.runningBackground().length, 4);
+
+    // A user message arrives while a foreground build is running at the cap: it should keep running and finish
+    // instead of waking early and being killed at the background limit.
+    setTimeout(() => jobs.wake(), 150);
+    const fg = await run(
+      {command: 'sleep 0.5 && echo finished-at-cap', timeout_ms: 5000},
+      ctx(),
+    );
+
+    assert.equal(fg.ok, true, fg.output);
+    assert.match(fg.output, /finished-at-cap/);
+    assert.equal(jobs.runningBackground().length, 4);
   } finally {
     jobs.stopAll();
   }

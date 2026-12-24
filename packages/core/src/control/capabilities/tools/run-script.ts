@@ -445,14 +445,30 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           steered: undefined,
         };
 
+        const isBackground = deadline === undefined;
+        // Scale the deadline reserve for short scripts (timeout_ms down to 1s) so they can still start a command,
+        // while normal scripts keep the full DEADLINE_MARGIN_MS buffer.
+        const deadlineMargin = Math.min(
+          DEADLINE_MARGIN_MS,
+          Math.max(0, Math.floor((timeout_ms - 1000) / 2)),
+        );
+
+        const minShRemaining = Math.min(1000, Math.floor(timeout_ms / 2));
+
         /** Raw time left before the script's timeout, less a margin; Infinity for background scripts. */
         const rawTimeLeft = () =>
           deadline === undefined
             ? Infinity
-            : deadline - Date.now() - DEADLINE_MARGIN_MS;
+            : deadline - Date.now() - deadlineMargin;
 
         /** Time left before the script's timeout, less a margin, clamped to 1s for waits; Infinity for background scripts. */
         const timeLeft = () => Math.max(1000, rawTimeLeft());
+
+        // Return early at most once per script for a pending user steer so a tight retry loop
+        // (e.g. while ((await bg.wait(id)).status === 'running') {}) cannot spin-block the host event loop.
+        let steerNotified = false;
+        const yieldMacrotask = () =>
+          new Promise<void>(resolve => setTimeout(resolve, 0));
 
         const checkAborted = () => {
           if (scriptSignal.aborted) {
@@ -1128,17 +1144,20 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           if (ctx.jobs) {
             const remaining = rawTimeLeft();
 
-            if (remaining < 1000) {
+            if (remaining < minShRemaining) {
               throw new Error(
                 'Not enough time left before run_script timeout_ms to start another command; return what you have and continue in the next step.',
               );
             }
 
             const defaultTimeout = Number.isFinite(remaining)
-              ? remaining
+              ? Math.max(1000, remaining)
               : DEFAULT_TIMEOUT_MS;
 
-            timeoutMs = Math.min(opts?.timeoutMs ?? defaultTimeout, remaining);
+            timeoutMs = Math.max(
+              1000,
+              Math.min(opts?.timeoutMs ?? defaultTimeout, defaultTimeout),
+            );
           }
 
           const res = await track(label, () =>
@@ -1245,14 +1264,18 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           let note: string | undefined;
 
           if (job.running) {
-            if (ctx.steered?.()) {
+            if (!isBackground && !steerNotified && ctx.steered?.()) {
+              steerNotified = true;
+              await yieldMacrotask();
               note =
                 'Stopped waiting because the user sent a message: return and reply to it before waiting again.';
             } else {
               const limit = Math.min(waitMs, MAX_TIMEOUT_MS, timeLeft());
+              const allowWake = !isBackground && !steerNotified;
               ctx.jobs!.update(job, {waiting: true});
-              const r = await job.wait(limit, scriptSignal);
+              const r = await job.wait(limit, scriptSignal, {wake: allowWake});
               if (job.running) ctx.jobs!.update(job, {waiting: false});
+              if (r === 'woken') steerNotified = true;
               note =
                 r === 'woken'
                   ? 'Stopped waiting because the user sent a message: return and reply to it before waiting again.'
@@ -1384,11 +1407,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 let note: string | undefined;
 
                 if (s.status === 'running') {
-                  if (ctx.steered?.()) {
+                  if (!isBackground && !steerNotified && ctx.steered?.()) {
+                    steerNotified = true;
+                    await yieldMacrotask();
                     note =
                       'Stopped waiting because the user sent a message: return and reply to it before waiting again.';
                   } else {
                     const limit = Math.min(waitMs, MAX_TIMEOUT_MS, timeLeft());
+                    const allowWake = !isBackground && !steerNotified;
                     let t: ReturnType<typeof setTimeout> | undefined;
                     let offWake: (() => void) | undefined;
                     let onAbort: (() => void) | undefined;
@@ -1398,7 +1424,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                       new Promise<'timeout' | 'woken' | 'aborted'>(resolve => {
                         t = setTimeout(() => resolve('timeout'), limit);
                         t.unref();
-                        offWake = ctx.jobs?.onWake(() => resolve('woken'));
+
+                        if (allowWake) {
+                          offWake = ctx.jobs?.onWake(() => resolve('woken'));
+                        }
+
                         onAbort = () => resolve('aborted');
                         scriptSignal.addEventListener('abort', onAbort, {
                           once: true,
@@ -1414,6 +1444,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                     }
 
                     if (reason === 'woken') {
+                      steerNotified = true;
                       note =
                         'Stopped waiting because the user sent a message: return and reply to it before waiting again.';
                     }

@@ -2404,27 +2404,46 @@ test('run_script always surfaces detached backgroundJobs on return, timeout, and
   }
 });
 
-test('run_script refuses to start a new sh() in the final 3s before timeout_ms instead of spawning a zombie job', async () => {
+test('short run_script timeouts can start sh(), while scripts near their deadline refuse to spawn zombie jobs', async () => {
   const {dir, sandbox} = tempSandbox();
   const jobs = new Jobs();
 
   try {
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    };
+
+    // Short scripts (timeout_ms < 4s) still have room to start a shell command.
+    const shortOk = await runScriptTool().run(
+      {
+        title: 'short script runs sh',
+        timeout_ms: 3500,
+        code: `return (await sh('echo short-ok')).output.trim();`,
+      },
+      ctx,
+    );
+
+    assert.equal(shortOk.ok, true, shortOk.output);
+    assert.equal(
+      (JSON.parse(shortOk.output) as {result: string}).result,
+      'short-ok',
+    );
+
+    // Near the end of its timeout_ms budget, sh() is refused instead of spawning a zombie job.
     const res = await runScriptTool().run(
       {
         title: 'deadline cliff',
         timeout_ms: 3500,
         code: `
-          await new Promise(r => setTimeout(r, 700));
+          await new Promise(r => setTimeout(r, 1500));
           await sh('sleep 30');
         `,
       },
-      {
-        sandbox,
-        jobs,
-        signal: new AbortController().signal,
-        onOutput: () => {},
-        authorizeTool: async () => ({}),
-      },
+      ctx,
     );
 
     assert.equal(res.ok, false);
@@ -2674,6 +2693,128 @@ test('bg.wait(jobId) returns immediately when already steered, and bg.wait(unkno
 
     assert.equal(missing.ok, false);
     assert.match(missing.output, /app restart or settings change/);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('repeated bg.wait() loop after a user steer does not starve the event loop, and background scripts ignore user steers', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+
+  try {
+    let steered = true;
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+      steered: () => steered,
+    };
+
+    // 1. A tight while loop calling bg.wait(jobId) while steered stays true yields and lets the job finish.
+    const started = await tool.run(
+      {
+        title: 'start brief job',
+        code: `return await sh('sleep 1.4 && echo done-loop', {timeoutMs: 1000});`,
+      },
+      ctx,
+    );
+
+    const {result} = JSON.parse(started.output) as {result: {job: string}};
+
+    const looped = await tool.run(
+      {
+        title: 'loop bg.wait while steered',
+        timeout_ms: 5000,
+        code: `
+          let iterations = 0;
+          let last;
+          while (iterations < 10) {
+            iterations++;
+            last = await bg.wait(${JSON.stringify(result.job)}, 3000);
+            if (last.status !== 'running') break;
+          }
+          return {iterations, status: last.status, out: last.output.trim()};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(looped.ok, true, looped.output);
+    const loopParsed = JSON.parse(looped.output) as {
+      result: {iterations: number; status: string; out: string};
+    };
+
+    assert.equal(loopParsed.result.status, 'exited');
+    assert.ok(loopParsed.result.iterations <= 3);
+    assert.match(loopParsed.result.out, /done-loop/);
+
+    // 2. A background script waiting on another background script is NOT interrupted by user steers / jobs.wake().
+    steered = false;
+    const worker = await tool.run(
+      {
+        title: 'worker bg script',
+        background: true,
+        code: `
+          await new Promise(r => setTimeout(r, 600));
+          return 'worker-finished';
+        `,
+      },
+      ctx,
+    );
+
+    const {scriptId: workerId} = JSON.parse(worker.output) as {
+      scriptId: string;
+    };
+
+    const watcher = await tool.run(
+      {
+        title: 'watcher bg script',
+        background: true,
+        code: `
+          const w = await bg.wait(${JSON.stringify(workerId)}, 5000);
+          return {status: w.status, result: w.result, note: w.note};
+        `,
+      },
+      ctx,
+    );
+
+    const {scriptId: watcherId} = JSON.parse(watcher.output) as {
+      scriptId: string;
+    };
+
+    // Simulate a user sending a steer mid-wait in a foreground turn.
+    setTimeout(() => {
+      steered = true;
+      jobs.wake();
+    }, 150);
+
+    // Wait for watcher to finish (with steered = false for our foreground waiter so it doesn't wake early).
+    await new Promise(r => setTimeout(r, 900));
+    const statusRes = await tool.run(
+      {
+        title: 'check watcher status',
+        code: `return bg.status(${JSON.stringify(watcherId)});`,
+      },
+      ctx,
+    );
+
+    assert.equal(statusRes.ok, true, statusRes.output);
+    const watcherStatus = JSON.parse(statusRes.output) as {
+      result: {
+        status: string;
+        result?: {status: string; result?: string; note?: string};
+      };
+    };
+
+    assert.equal(watcherStatus.result.status, 'completed');
+    assert.equal(watcherStatus.result.result?.status, 'completed');
+    assert.equal(watcherStatus.result.result?.result, 'worker-finished');
+    assert.equal(watcherStatus.result.result?.note, undefined);
   } finally {
     jobs.stopAll();
     rmSync(dir, {recursive: true, force: true});

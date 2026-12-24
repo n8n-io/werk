@@ -298,7 +298,7 @@ export class Session {
         compactions: this.memory.compactions(),
       })),
       ...(this.jobs
-        ? [jobNotes(this.jobs, Boolean(this.tools.run_script))]
+        ? [jobNotes(this.jobs, () => Boolean(this.tools.run_script))]
         : []),
       ...(this.opts.notes ?? []),
     ];

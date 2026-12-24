@@ -199,19 +199,34 @@ export function runCommandTool({
         });
 
         // A message the agent hasn't read yet shouldn't wait behind a long command: one that doesn't end at once moves
-        // to the background, like at its timeout, so the agent reads the message now.
-        const unread = !runInBackground && Boolean(steered?.());
-        const limit =
-          runInBackground || unread
-            ? START_GRACE_MS
-            : (timeout_ms ?? DEFAULT_TIMEOUT_MS);
+        // to the background, like at its timeout, so the agent reads the message now — unless no background slot is
+        // free, in which case we keep waiting until it finishes or hits its real timeout instead of killing it early.
+        const baseLimit = timeout_ms ?? DEFAULT_TIMEOUT_MS;
+        const canDetachOnWake = !runInBackground && !jobs.atBackgroundLimit();
+        const unread = canDetachOnWake && Boolean(steered?.());
+        const startedAt = Date.now();
+        let limit = runInBackground || unread ? START_GRACE_MS : baseLimit;
 
         // The user steering while it runs wakes classic run_command, as it does command_output; run_script's sh()
         // opts out so a mid-turn message doesn't detach a command mid-script while the script carries on without it.
-        const ended = await job.wait(limit, signal, {
+        let ended = await job.wait(limit, signal, {
           quiet: false,
-          wake: !scriptMode,
+          wake: !scriptMode && canDetachOnWake,
         });
+
+        // If a user message woke the wait after background slots filled up, continue waiting for the remaining
+        // budget without further wakes instead of stopping the foreground command at the limit.
+        if (ended === 'woken' && !runInBackground && jobs.atBackgroundLimit()) {
+          const remaining = baseLimit - (Date.now() - startedAt);
+
+          if (remaining > 0) {
+            limit = baseLimit;
+            ended = await job.wait(remaining, signal, {
+              quiet: false,
+              wake: false,
+            });
+          }
+        }
 
         const woken = !runInBackground && (unread || ended === 'woken');
 
