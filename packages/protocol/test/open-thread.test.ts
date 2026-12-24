@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import {
   actsOnOpenThread,
   parseViewing,
+  readsOpenThread,
   ViewingTracker,
 } from '../src/host-api/open-thread.ts';
 
@@ -14,6 +15,23 @@ test('only calls that rely on the open thread carry what the client shows', () =
   assert.equal(actsOnOpenThread('queueMessage', [{text: 'hi'}]), true);
   assert.equal(actsOnOpenThread('queueMessage', [{threadId: 'a'}]), false);
   assert.equal(actsOnOpenThread('getWorkspace', []), false);
+});
+
+test('file reads are answered for what the client shows, without opening it', () => {
+  for (const name of [
+    'findFile',
+    'readFile',
+    'listDir',
+    'searchCode',
+    'searchFiles',
+    'warmFileSearch',
+  ]) {
+    assert.equal(readsOpenThread(name), true, name);
+    assert.equal(actsOnOpenThread(name, []), false, name);
+  }
+
+  assert.equal(readsOpenThread('saveFile'), false);
+  assert.equal(readsOpenThread('getWorkspace'), false);
 });
 
 test('a thread just asked for counts as shown, whatever is still pushed about the last one', () => {

@@ -23,6 +23,7 @@ import {hostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import {
   actsOnOpenThread,
   parseViewing,
+  readsOpenThread,
   type Viewing,
 } from '@n8n-werk/protocol/host-api/open-thread';
 import {
@@ -68,6 +69,8 @@ export interface Reached {
    * thread. Synchronous, so nothing can change the open thread between the two; throws when it can't.
    */
   show?: (viewing: Viewing) => void;
+  /** Serves reads of the open thread's files for what a client shows instead, leaving the open thread as it is. */
+  reading?: (viewing: Viewing) => Dispatcher;
 }
 
 /** A stateless OAuth token-exchange proxy, answering `/oauth/mcp/<provider>/token` and `/revoke`. */
@@ -292,7 +295,7 @@ export function createHttpServer({
 
     if (method === 'POST' && path === API_ROUTES.call) {
       const token = requestToken(req);
-      const {dispatcher, show} = await authed(req);
+      const {dispatcher, show, reading} = await authed(req);
       if (token && cookieValue(req, SESSION_COOKIE) !== token)
         res.setHeader('set-cookie', sessionCookieHeader(req, token));
       const body = (await readJson(req)) as {
@@ -308,7 +311,11 @@ export function createHttpServer({
         const args = decodeWire(body.args) as unknown[];
         const viewing = parseViewing(body.viewing);
         if (viewing && actsOnOpenThread(body.name, args)) show?.(viewing);
-        const value = await dispatcher.call(body.name, args, {remote: true});
+        const serving =
+          (viewing && readsOpenThread(body.name) && reading?.(viewing)) ||
+          dispatcher;
+
+        const value = await serving.call(body.name, args, {remote: true});
 
         return send(
           res,

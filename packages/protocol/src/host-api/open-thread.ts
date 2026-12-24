@@ -26,6 +26,22 @@ const OPEN_THREAD_CALLS: ReadonlySet<string> = new Set([
   'deletePath',
 ]);
 
+/**
+ * Calls that only read files of the open thread's project. They're answered for the thread the client shows without
+ * opening it, so a phone reading in the background never switches the thread on the computer.
+ */
+const OPEN_THREAD_READS: ReadonlySet<string> = new Set([
+  'findFile',
+  'readFile',
+  'listDir',
+  'searchCode',
+  'searchFiles',
+  'warmFileSearch',
+]);
+
+export const readsOpenThread = (name: string): boolean =>
+  OPEN_THREAD_READS.has(name);
+
 export function actsOnOpenThread(
   name: string,
   args: readonly unknown[],

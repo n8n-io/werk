@@ -50,6 +50,89 @@ function realPath(p: string): string {
   return parent === p ? p : join(realPath(parent), basename(p));
 }
 
+/** Whose files a call is about: a thread's, or (without one) the project's new thread's. */
+export interface OpenPlace {
+  projectId: string | null;
+  threadId: string | null;
+}
+
+/** The placement's WorkspaceFS, or null without a project. */
+function workspaceFS(
+  ctx: FileReadContext,
+  {projectId, threadId}: OpenPlace,
+): WorkspaceFS | null {
+  const {store} = ctx;
+  if (!projectId || !store.project(projectId)) return null;
+
+  if (
+    !ctx.bots?.ofProject(projectId) &&
+    (ctx.env.cloudOnly || store.placement(threadId) === 'cloud')
+  )
+    return new CloudWorkspaceFS(
+      ctx.cloud.sandbox(projectId, threadId),
+      ctx.previewStage,
+      ctx.fileIndex,
+      `cloud:${projectId}:${threadId ?? 'main'}`,
+    );
+
+  return new LocalWorkspaceFS(
+    store.mounts(projectId, threadId),
+    ctx.previewStage,
+    ctx.fileIndex,
+  );
+}
+
+type FileReadContext = Pick<
+  AppContext,
+  'store' | 'cloud' | 'env' | 'previewStage'
+> &
+  Partial<Pick<AppContext, 'bots' | 'fileIndex'>>;
+
+/** Reads of a place's files: the open thread's, or those of the thread a client on another device shows. */
+export function fileReadHandlers(
+  ctx: FileReadContext,
+  place: () => OpenPlace,
+): Pick<
+  Handlers,
+  | 'findFile'
+  | 'readFile'
+  | 'listDir'
+  | 'searchCode'
+  | 'searchFiles'
+  | 'warmFileSearch'
+> {
+  const files = () => workspaceFS(ctx, place());
+
+  return {
+    async findFile(path) {
+      return files()?.findFile(path) ?? null;
+    },
+
+    async readFile(path, mode): Promise<FileArtifact> {
+      const fs = files();
+      if (!fs) throw new Error(`${path} isn't in this project.`);
+
+      return fs.readFile(path, mode);
+    },
+
+    async listDir(path, options?: ListDirOptions): Promise<DirEntry[]> {
+      return files()?.listDir(path, options) ?? [];
+    },
+
+    async searchCode(path, query, options): Promise<CodeMatch[]> {
+      return files()?.searchCode(path, query, options) ?? [];
+    },
+
+    async searchFiles(path, query): Promise<string[]> {
+      return files()?.searchFiles(path, query) ?? [];
+    },
+
+    warmFileSearch(path = ''): void {
+      files()?.warmFiles?.(path);
+    },
+  };
+}
+
 /**
  * Files the agent mentions in its replies, opened from the transcript, plus workspace browsing and editing.
  * Placement-agnostic operations delegate to {@link WorkspaceFS} ({@link LocalWorkspaceFS} or {@link CloudWorkspaceFS}).
@@ -89,27 +172,13 @@ export function fileHandlers(
   const isCloud = (threadId: string | null) =>
     Boolean(ctx.env.cloudOnly) || store.placement(threadId) === 'cloud';
 
+  const open = (): OpenPlace => ({
+    projectId: store.activeProjectId,
+    threadId: store.activeThreadId,
+  });
+
   /** Resolves the active placement's WorkspaceFS, or null when no project is open. */
-  function activeWorkspaceFS(): WorkspaceFS | null {
-    const projectId = store.activeProjectId;
-    if (!projectId || !store.project(projectId)) return null;
-    const threadId = store.activeThreadId;
-
-    if (!ctx.bots?.ofProject(projectId) && isCloud(threadId)) {
-      return new CloudWorkspaceFS(
-        ctx.cloud.sandbox(projectId, threadId),
-        ctx.previewStage,
-        ctx.fileIndex,
-        `cloud:${projectId}:${threadId ?? 'main'}`,
-      );
-    }
-
-    return new LocalWorkspaceFS(
-      store.mounts(projectId, threadId),
-      ctx.previewStage,
-      ctx.fileIndex,
-    );
-  }
+  const activeWorkspaceFS = () => workspaceFS(ctx, open());
 
   /** A folder of the open local project, given as "folder-name/rest" ("" for none): its absolute path. */
   function folderPath(path: string) {
@@ -220,18 +289,7 @@ export function fileHandlers(
   }
 
   return {
-    async findFile(path) {
-      const fs = activeWorkspaceFS();
-
-      return fs ? fs.findFile(path) : null;
-    },
-
-    async readFile(path, mode): Promise<FileArtifact> {
-      const fs = activeWorkspaceFS();
-      if (!fs) throw new Error(`${path} isn't in this project.`);
-
-      return fs.readFile(path, mode);
-    },
+    ...fileReadHandlers(ctx, open),
 
     async saveFile(path, text, expected) {
       const fs = activeWorkspaceFS();
@@ -267,18 +325,6 @@ export function fileHandlers(
       return {path: savedPath, relative: where.relative};
     },
 
-    async listDir(path, options?: ListDirOptions): Promise<DirEntry[]> {
-      const fs = activeWorkspaceFS();
-
-      return fs ? fs.listDir(path, options) : [];
-    },
-
-    async searchCode(path, query, options): Promise<CodeMatch[]> {
-      const fs = activeWorkspaceFS();
-
-      return fs ? fs.searchCode(path, query, options) : [];
-    },
-
     async watchFiles(path) {
       if (isCloud(store.activeThreadId))
         throw new Error(
@@ -293,16 +339,6 @@ export function fileHandlers(
 
     unwatchFiles() {
       ctx.fileWatch.stop();
-    },
-
-    async searchFiles(path, query): Promise<string[]> {
-      const fs = activeWorkspaceFS();
-
-      return fs ? fs.searchFiles(path, query) : [];
-    },
-
-    warmFileSearch(path = ''): void {
-      activeWorkspaceFS()?.warmFiles?.(path);
     },
 
     filePath(path) {

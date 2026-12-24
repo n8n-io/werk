@@ -1,6 +1,10 @@
 import {API_ROUTES} from '../constants/index.ts';
 import {type HostErrorInfo, rebuildHostError} from './errors.ts';
-import {actsOnOpenThread, type Viewing} from './open-thread.ts';
+import {
+  actsOnOpenThread,
+  readsOpenThread,
+  type Viewing,
+} from './open-thread.ts';
 import {
   API_VERSION_HEADER,
   decodeWire,
@@ -38,7 +42,7 @@ export interface HttpHostTransportOptions extends HttpHostEndpoint {
    * (useful in browser UI where `onUnauthorized` immediately switches to the sign-in screen).
    */
   hangOnUnauthorized?: boolean;
-  /** What this client shows, sent with calls that act on the open thread (see open-thread.ts). */
+  /** What this client shows, sent with calls that act on or read the open thread (see open-thread.ts). */
   viewing?: () => Viewing | undefined;
   /** Override SSE stall timeout (ms) for tests. */
   stallMs?: number;
@@ -161,7 +165,9 @@ export class HttpHostTransport {
       onUnauthorized: this.opts.onUnauthorized,
       onOutdated: this.opts.onOutdated,
       hangOnUnauthorized: this.opts.hangOnUnauthorized,
-      ...(actsOnOpenThread(name, args) && {viewing: this.opts.viewing?.()}),
+      ...((actsOnOpenThread(name, args) || readsOpenThread(name)) && {
+        viewing: this.opts.viewing?.(),
+      }),
     });
   }
 

@@ -368,3 +368,62 @@ test("a new thread's message never starts it in the worktree another device has 
     ['a'],
   );
 });
+
+/** Turns mobile access on and pairs a phone; the result makes its calls over HTTP. */
+async function pairedPhone(mobile: MobileAccess) {
+  const port = await freePort();
+  await mobile.set({port, enabled: true});
+  const {code} = mobile.pair();
+  const {token} = (await (
+    await post(port, '/api/pair', {code, name: 'iPhone'})
+  ).json()) as {token: string};
+
+  return <T>(name: string, args: unknown[], viewing?: Viewing) =>
+    callRemoteHost<T>({base: `http://127.0.0.1:${port}`, token}, name, args, {
+      viewing,
+    });
+}
+
+test('a phone reads the files of the thread it shows, leaving the computer on its own', async () => {
+  const host = await createHost({
+    env: {...testEnv(join(dir, 'data')), webClientDir: join(dir, 'web')},
+    loadCatalog: false,
+  });
+
+  const {handlers, context: ctx} = host;
+  open.push({close: () => host.dispose()});
+
+  const make = async (name: string) => {
+    const path = join(dir, name);
+    mkdirSync(path);
+    writeFileSync(join(path, 'notes.txt'), `about ${name}`);
+    await handlers.createProject({name, sources: [{kind: 'folder', path}]});
+    const projectId = ctx.store.activeProjectId!;
+
+    return {projectId, threadId: ctx.store.createThread(projectId, name).id};
+  };
+
+  const one = await make('one');
+  const two = await make('two');
+  await handlers.openThread(two.threadId);
+  const phone = await pairedPhone(ctx.mobile!);
+  const read = (path: string, viewing: Viewing) =>
+    phone('readFile', [path], viewing);
+
+  assert.match(JSON.stringify(await read('notes.txt', one)), /about one/);
+  assert.match(JSON.stringify(await read('notes.txt', two)), /about two/);
+  // The thread says which project it's in, whatever the phone claims.
+  const claimed = {...one, projectId: two.projectId};
+  assert.match(JSON.stringify(await read('notes.txt', claimed)), /about one/);
+  assert.match(JSON.stringify(await phone('listDir', ['one'], one)), /notes/);
+  assert.equal(ctx.store.activeThreadId, two.threadId);
+
+  await assert.rejects(read(join(dir, 'two', 'notes.txt'), one));
+  await assert.rejects(read('notes.txt', {...one, threadId: 'gone'}), /gone/);
+  await assert.rejects(
+    read('notes.txt', {projectId: one.projectId, threadId: null}),
+    /different thread/,
+  );
+
+  assert.equal(ctx.store.activeThreadId, two.threadId);
+});
