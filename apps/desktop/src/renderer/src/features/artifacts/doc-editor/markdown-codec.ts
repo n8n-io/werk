@@ -1425,9 +1425,13 @@ export function serializeBlock(node: JSONContent): string {
     case 'codeBlock': {
       const lang = String(node.attrs?.language ?? '');
       const text = (node.content ?? []).map(c => c.text ?? '').join('');
-      const backtickRuns = text.match(/`+/g) ?? [];
-      const maxTicks = backtickRuns.reduce((m, r) => Math.max(m, r.length), 0);
-      const fence = '`'.repeat(Math.max(3, maxTicks + 1));
+      const useTilde = lang.includes('`');
+      const runs = useTilde
+        ? (text.match(/~+/g) ?? [])
+        : (text.match(/`+/g) ?? []);
+
+      const maxRun = runs.reduce((m, r) => Math.max(m, r.length), 0);
+      const fence = (useTilde ? '~' : '`').repeat(Math.max(3, maxRun + 1));
 
       return `${fence}${lang}\n${text}\n${fence}`;
     }

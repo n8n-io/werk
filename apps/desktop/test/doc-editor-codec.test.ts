@@ -481,3 +481,17 @@ test('inline code with triple-backtick fence at start of paragraph is not parsed
   assert.equal(doc.content?.[1]?.type, 'paragraph');
   assert.equal(doc.content?.[1]?.content?.[0]?.text, 'Next paragraph.');
 });
+
+test('serializes code blocks whose info string contains backticks using a tilde fence', () => {
+  const md = ['~~~sh title=`demo`', 'echo hi', '~~~', '', '# Next', ''].join(
+    '\n',
+  );
+
+  const doc = parseMarkdownToDoc(md);
+  const out = serializeDocToMarkdown(doc);
+  assert.equal(out, md);
+  const reparsed = parseMarkdownToDoc(out);
+  assert.equal(reparsed.content?.length, 2);
+  assert.equal(reparsed.content?.[0]?.type, 'codeBlock');
+  assert.equal(reparsed.content?.[1]?.type, 'heading');
+});
