@@ -51,6 +51,7 @@ function clip(value: string, limit: number): string {
 /** `sh()`: no `background` parameter, but a command still running at its timeout keeps running as a job. */
 const runCommandInScript = runCommandTool({
   background: false,
+  scriptMode: true,
   waitHint: id =>
     ` The user watches its output live. Wait for it with bg.wait("${id}", ms) in this or a later run_script; stop it with bg.stop("${id}") when you're done with it.`,
 });
@@ -259,7 +260,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       '`fs.batchEdit([{path, edits: [{old_string, new_string, replace_all?}]}])` -> Promise<{ok, applied, failed}> (preferred for multi-file edits), ' +
       '`fs.write(path, content)` -> Promise<string>, ' +
       "`sh(command | argv[], {cwd?, timeoutMs?}?)` -> Promise<{ok, exitCode, output, running?, job?}> (pass a string for shell syntax like pipes/redirects/`&&`, or a `string[]` argv like `sh(['gh', 'pr', 'create', '--body', body])` to pass variables/multi-line text safely without shell escaping — never `JSON.stringify` into a shell string; clean stdout/stderr; `ok` is `exitCode === 0`; " +
-      "a command still running at timeoutMs (default 120000) or near the script's own timeout keeps running as a background job and returns `{running: true, job}` instead of being killed: " +
+      "a command still running at timeoutMs (default: the script's remaining timeout_ms) or near the script's own timeout keeps running as a background job and returns `{running: true, job}` instead of being killed (check r.running before running dependent commands; any jobs left running are also listed in backgroundJobs): " +
       'for long test runs, builds and installs, wait on it with `bg.wait(job, ms)` in this or a later run_script rather than detaching with nohup or &), ' +
       '`call(namespace, tool, args)` (and shorthand `ns.tool(args)` for any catalog/MCP namespace), ' +
       'persistent `state` object (kept in memory across `run_script` calls in this session), ' +
@@ -408,6 +409,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         failedEdits: Array<{path: string; error: string}> = [],
         /** When the script's timeout ends it; background scripts have none. */
         deadline?: number,
+        /** Jobs detached by `sh()` during this script, so timeouts/returns/errors never hide them. */
+        detachedJobs: Job[] = [],
       ): Promise<unknown> => {
         const track = async <T>(
           label: string,
@@ -441,11 +444,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           steered: undefined,
         };
 
-        /** Time left before the script's timeout, less a margin; Infinity for background scripts. */
-        const timeLeft = () =>
+        /** Raw time left before the script's timeout, less a margin; Infinity for background scripts. */
+        const rawTimeLeft = () =>
           deadline === undefined
             ? Infinity
-            : Math.max(1000, deadline - Date.now() - DEADLINE_MARGIN_MS);
+            : deadline - Date.now() - DEADLINE_MARGIN_MS;
+
+        /** Time left before the script's timeout, less a margin, clamped to 1s for waits; Infinity for background scripts. */
+        const timeLeft = () => Math.max(1000, rawTimeLeft());
 
         const checkAborted = () => {
           if (scriptSignal.aborted) {
@@ -1113,10 +1119,26 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           bumpCalls();
           const cmd = normalizeShellCommand(command);
           const label = `sh(${cmd.length > 48 ? `${cmd.slice(0, 48)}…` : cmd})`;
-          // With jobs, a command moves to the background before the script's own timeout would kill it.
-          const timeoutMs = ctx.jobs
-            ? Math.min(opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS, timeLeft())
-            : opts?.timeoutMs;
+          // With jobs, refuse to start a new command in the last few seconds before the script's timeout (which
+          // would immediately detach as an accidental background job), and honor the script's remaining budget when
+          // the caller didn't pass a shorter per-command timeoutMs.
+          let timeoutMs = opts?.timeoutMs;
+
+          if (ctx.jobs) {
+            const remaining = rawTimeLeft();
+
+            if (remaining < 1000) {
+              throw new Error(
+                'Not enough time left before run_script timeout_ms to start another command; return what you have and continue in the next step.',
+              );
+            }
+
+            const defaultTimeout = Number.isFinite(remaining)
+              ? remaining
+              : DEFAULT_TIMEOUT_MS;
+
+            timeoutMs = Math.min(opts?.timeoutMs ?? defaultTimeout, remaining);
+          }
 
           const res = await track(label, () =>
             authorizeAndRun(
@@ -1132,7 +1154,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             ),
           );
 
-          if (res.meta?.job)
+          if (res.meta?.job) {
+            const job = ctx.jobs?.get(res.meta.job);
+            if (job && !detachedJobs.includes(job)) detachedJobs.push(job);
+
             return {
               ok: false,
               exitCode: null,
@@ -1140,6 +1165,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               running: true,
               job: res.meta.job,
             };
+          }
 
           const exitCode = res.meta?.exitCode ?? null;
 
@@ -1635,6 +1661,17 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       };
 
       const inFlight = new Set<string>();
+      const detachedJobs: Job[] = [];
+      const runningDetachedJobs = () =>
+        detachedJobs
+          .filter(j => j.running)
+          .map(j => ({
+            id: j.id,
+            command: j.command,
+            elapsedMs: Date.now() - j.startedAt,
+            logFile: j.logFile,
+          }));
+
       const runAbort = new AbortController();
       const onParentAbort = () => runAbort.abort();
       ctx.signal.addEventListener('abort', onParentAbort, {once: true});
@@ -1671,6 +1708,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           forwardOutput,
           failedEdits,
           startedAt + timeout_ms,
+          detachedJobs,
         );
 
         const value = await Promise.race([
@@ -1696,11 +1734,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         const durationMs = Date.now() - startedAt;
 
+        const backgroundJobs = runningDetachedJobs();
+
         if (timedOut) {
           const payload = {
             timedOut: true,
             timeoutMs: timeout_ms,
             ...(inFlight.size > 0 ? {inFlight: [...inFlight]} : {}),
+            ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
             logs,
             meta: {calls: callCount, durationMs},
           };
@@ -1719,6 +1760,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         const payload = {
           result: value,
+          ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
           ...(failedEdits.length > 0 ? {failedEdits} : {}),
           ...(logs.length > 0 ? {logs} : {}),
           meta: {calls: callCount, durationMs},
@@ -1742,12 +1784,17 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           ? `\nEdits already applied to disk before error (${appliedPaths.length} ${appliedPaths.length === 1 ? 'file' : 'files'}): ${appliedPaths.join(', ')}`
           : '';
 
+        const backgroundJobs = runningDetachedJobs();
+        const jobsTail = backgroundJobs.length
+          ? `\nBackground commands still running from this script (${backgroundJobs.length}) — wait with bg.wait(id) or stop with bg.stop(id):\n${backgroundJobs.map(j => `- ${j.id}: \`${j.command}\``).join('\n')}`
+          : '';
+
         const logTail = logs.length
           ? `\nLogs before error:\n${logs.join('\n')}`
           : '';
 
         const res = fail(
-          `run_script failed (${title}): ${msg}${loc}${appliedTail}${logTail}`,
+          `run_script failed (${title}): ${msg}${loc}${appliedTail}${jobsTail}${logTail}`,
         );
 
         return {...res, ...metadata()};

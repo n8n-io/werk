@@ -54,6 +54,10 @@ export interface StartJob {
   command: string;
   cwd?: string;
   unsandboxed?: boolean;
+  /** True when the caller is explicitly starting a background job (checked against MAX_RUNNING_JOBS). */
+  background?: boolean;
+  /** Formats cap errors with script-mode tool names (`bg.stop` / `bg.wait`) when true. */
+  scriptMode?: boolean;
   /** Gets its output while its call is still running; after that it goes to the thread as `tool.output`. */
   onOutput?: (chunk: string) => void;
 }
@@ -87,7 +91,10 @@ export class Job {
   private readonly log: WriteStream | undefined;
   private readonly toolOutputFiles?: Set<string>;
   private readonly abort = new AbortController();
-  private readonly waiters = new Set<(r: WaitResult) => void>();
+  private readonly waiters = new Set<{
+    resolve: (r: WaitResult) => void;
+    wake: boolean;
+  }>();
 
   constructor(
     private readonly owner: Jobs,
@@ -224,37 +231,43 @@ export class Job {
 
   /**
    * Waits for it to end, at most `ms`; returns early when it's been quiet for `QUIET_MS` (unless `quiet` is false), when
-   * the user sends a message (`Jobs.wake`) or when `signal` aborts.
+   * the user sends a message (`Jobs.wake`, unless `wake` is false) or when `signal` aborts.
    */
   wait(
     ms: number,
     signal?: AbortSignal,
-    {quiet: watchQuiet = true}: {quiet?: boolean} = {},
+    {
+      quiet: watchQuiet = true,
+      wake = true,
+    }: {quiet?: boolean; wake?: boolean} = {},
   ): Promise<WaitResult> {
     if (!this.running) return Promise.resolve('ended');
     if (signal?.aborted) return Promise.resolve('aborted');
 
     return new Promise(resolve => {
-      const finish = (r: WaitResult) => {
-        clearTimeout(timer);
-        clearInterval(quiet);
-        signal?.removeEventListener('abort', onAbort);
-        this.waiters.delete(finish);
-        resolve(r);
+      const waiter = {
+        wake,
+        resolve: (r: WaitResult) => {
+          clearTimeout(timer);
+          clearInterval(quiet);
+          signal?.removeEventListener('abort', onAbort);
+          this.waiters.delete(waiter);
+          resolve(r);
+        },
       };
 
-      const onAbort = () => finish('aborted');
-      const timer = setTimeout(() => finish('timeout'), ms);
+      const onAbort = () => waiter.resolve('aborted');
+      const timer = setTimeout(() => waiter.resolve('timeout'), ms);
       const since = Date.now();
       const quiet = setInterval(() => {
         if (!watchQuiet) return;
         // Quiet only counts from when the wait began, so a wait right after a long silence still gets its time.
         if (Date.now() - Math.max(this.lastOutputAt, since) >= QUIET_MS)
-          finish('quiet');
+          waiter.resolve('quiet');
       }, 1000);
 
       signal?.addEventListener('abort', onAbort, {once: true});
-      this.waiters.add(finish);
+      this.waiters.add(waiter);
     });
   }
 
@@ -268,7 +281,10 @@ export class Job {
   /** @internal */
   notify(r: WaitResult): void {
     // Each waiter removes itself; deleting the current entry doesn't disturb a Set's iteration.
-    for (const resolve of this.waiters) resolve(r);
+    for (const waiter of this.waiters) {
+      if (r === 'woken' && !waiter.wake) continue;
+      waiter.resolve(r);
+    }
   }
 }
 
@@ -286,14 +302,33 @@ export class Jobs {
   private readonly jobs = new Map<string, Job>();
   private readonly lostJobs = new Map<string, LostJob & {reported: boolean}>();
 
-  /** Starts a command as a job. Throws when the thread already has `MAX_RUNNING_JOBS` running in the background. */
-  start(sandbox: Sandbox, opts: StartJob): Job {
-    const running = this.running().filter(j => j.background);
+  /** Running jobs currently detached in the background. */
+  runningBackground(): Job[] {
+    return this.running().filter(j => j.background);
+  }
 
-    if (running.length >= MAX_RUNNING_JOBS) {
-      throw new Error(
-        `${running.length} commands are already running in the background:\n${describeJobs(running)}\nStop one with command_stop, or wait for one to end, before starting another.`,
-      );
+  /** Whether the thread has reached the `MAX_RUNNING_JOBS` background cap. */
+  atBackgroundLimit(): boolean {
+    return this.runningBackground().length >= MAX_RUNNING_JOBS;
+  }
+
+  /** Explains why another background job cannot be kept running. */
+  backgroundLimitMessage(scriptMode = false): string {
+    const running = this.runningBackground();
+    const stopHint = scriptMode
+      ? 'Stop one with bg.stop(id), or wait for one to end with bg.wait(id),'
+      : 'Stop one with command_stop, or wait for one to end,';
+
+    return `${running.length} commands are already running in the background:\n${describeJobs(running)}\n${stopHint} before starting another.`;
+  }
+
+  /**
+   * Starts a command as a job. Foreground commands are always allowed so short checks aren't blocked by background
+   * jobs; explicit background starts throw when `MAX_RUNNING_JOBS` are already running in the background.
+   */
+  start(sandbox: Sandbox, opts: StartJob): Job {
+    if (opts.background && this.atBackgroundLimit()) {
+      throw new Error(this.backgroundLimitMessage(opts.scriptMode));
     }
 
     const job = new Job(this, sandbox, opts);

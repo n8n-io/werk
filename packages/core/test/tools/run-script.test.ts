@@ -2317,3 +2317,163 @@ test('run_script binds namespace aliases as shorthand globals (e.g. loop.loop_mc
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('run_script always surfaces detached backgroundJobs on return, timeout, and error', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+
+  try {
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    };
+
+    // 1. Normal return when the script ignores sh()'s {running: true, job} result
+    const returned = await runScriptTool().run(
+      {
+        title: 'ignored detached sh',
+        code: `
+          await sh('sleep 30', {timeoutMs: 1000});
+          return {done: true};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(returned.ok, true, returned.output);
+    const retParsed = JSON.parse(returned.output) as {
+      result: {done: boolean};
+      backgroundJobs?: Array<{id: string; command: string}>;
+    };
+
+    assert.equal(retParsed.result.done, true);
+    assert.equal(retParsed.backgroundJobs?.length, 1);
+    assert.match(retParsed.backgroundJobs![0]!.id, /^job_/);
+    jobs.stopAll();
+
+    // 2. Script timeout after a sh() detached
+    const timed = await runScriptTool().run(
+      {
+        title: 'timed out after detached sh',
+        timeout_ms: 4500,
+        code: `
+          await sh('sleep 30', {timeoutMs: 1000});
+          await new Promise(r => setTimeout(r, 10_000));
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(timed.ok, true, timed.output);
+    const timedParsed = JSON.parse(timed.output) as {
+      timedOut: boolean;
+      backgroundJobs?: Array<{id: string; command: string}>;
+    };
+
+    assert.equal(timedParsed.timedOut, true);
+    assert.equal(timedParsed.backgroundJobs?.length, 1);
+    assert.match(timedParsed.backgroundJobs![0]!.id, /^job_/);
+    jobs.stopAll();
+
+    // 3. Script error after a sh() detached
+    const errored = await runScriptTool().run(
+      {
+        title: 'threw after detached sh',
+        code: `
+          await sh('sleep 30', {timeoutMs: 1000});
+          throw new Error('boom after detach');
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(errored.ok, false);
+    assert.match(errored.output, /boom after detach/);
+    assert.match(
+      errored.output,
+      /Background commands still running from this script/,
+    );
+
+    assert.ok(errored.output.includes('bg.wait(id)'));
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script refuses to start a new sh() in the final 3s before timeout_ms instead of spawning a zombie job', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'deadline cliff',
+        timeout_ms: 3500,
+        code: `
+          await new Promise(r => setTimeout(r, 700));
+          await sh('sleep 30');
+        `,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({}),
+      },
+    );
+
+    assert.equal(res.ok, false);
+    assert.match(
+      res.output,
+      /Not enough time left before run_script timeout_ms/,
+    );
+
+    assert.equal(jobs.runningBackground().length, 0);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('jobs.wake() does not prematurely detach a foreground sh() inside run_script', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+
+  try {
+    setTimeout(() => jobs.wake(), 200);
+    const res = await runScriptTool().run(
+      {
+        title: 'sh ignores wake',
+        code: `
+          const r = await sh('sleep 0.5 && echo completed');
+          return {ok: r.ok, running: r.running, out: r.output.trim()};
+        `,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({}),
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const {result} = JSON.parse(res.output) as {
+      result: {ok: boolean; running?: boolean; out: string};
+    };
+
+    assert.equal(result.ok, true);
+    assert.equal(result.running, undefined);
+    assert.equal(result.out, 'completed');
+    assert.equal(jobs.runningBackground().length, 0);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

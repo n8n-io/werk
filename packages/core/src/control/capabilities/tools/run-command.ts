@@ -38,6 +38,10 @@ const DETACH_HINT =
   '[Next time, run long commands with background: true instead of nohup or &: the app keeps them, streams their ' +
   'output to the user and can stop them, and command_output waits for them without sleep.]';
 
+const SCRIPT_DETACH_HINT =
+  '[Next time, avoid detaching with nohup or &: sh() automatically keeps long commands running as background jobs, ' +
+  'streams their output to the user, and bg.wait(job) / bg.stop(job) manage them without sleep.]';
+
 const DETACHES = /\bnohup\b|&\s*(?:$|;|disown)|\bsetsid\b/m;
 
 /** Told to the model when a sandboxed command failed and its output looks like the sandbox refused it. */
@@ -104,10 +108,13 @@ const commonFields = (background: boolean) => ({
  */
 export function runCommandTool({
   background,
+  scriptMode = false,
   waitHint = id =>
     ` The user watches its output live. Wait for it once with command_output (job: "${id}"); stop it with command_stop when you're done with it.`,
 }: {
   background: boolean;
+  /** True when invoked via `run_script`'s `sh()`, so hints and cap errors reference `bg.*` instead of `command_*`. */
+  scriptMode?: boolean;
   /** Told to the model when a command keeps running as a job: how to wait for it and stop it where this tool runs. */
   waitHint?: (jobId: string) => string;
 }) {
@@ -175,7 +182,10 @@ export function runCommandTool({
         (outside_sandbox || promoted) && sandbox.canEscalate,
       );
 
-      const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
+      const hint =
+        DETACHES.test(command) && jobs
+          ? `\n${scriptMode ? SCRIPT_DETACH_HINT : DETACH_HINT}`
+          : '';
 
       if (jobs) {
         const job = jobs.start(sandbox, {
@@ -183,6 +193,8 @@ export function runCommandTool({
           command,
           cwd,
           unsandboxed,
+          background: Boolean(runInBackground),
+          scriptMode,
           onOutput,
         });
 
@@ -194,8 +206,13 @@ export function runCommandTool({
             ? START_GRACE_MS
             : (timeout_ms ?? DEFAULT_TIMEOUT_MS);
 
-        // The user steering while it runs wakes the wait, as it does command_output's.
-        const ended = await job.wait(limit, signal, {quiet: false});
+        // The user steering while it runs wakes classic run_command, as it does command_output; run_script's sh()
+        // opts out so a mid-turn message doesn't detach a command mid-script while the script carries on without it.
+        const ended = await job.wait(limit, signal, {
+          quiet: false,
+          wake: !scriptMode,
+        });
+
         const woken = !runInBackground && (unread || ended === 'woken');
 
         if (ended === 'aborted') {
@@ -212,6 +229,22 @@ export function runCommandTool({
         }
 
         if (job.running) {
+          // Don't exceed the thread's background-job cap when a foreground command times out: stop it cleanly and
+          // tell the model which background jobs are holding the slots.
+          if (!runInBackground && jobs.atBackgroundLimit()) {
+            job.stop();
+            await settleStopped(job);
+            const so = job.read();
+
+            return {
+              ok: false,
+              output: `Timed out after ${clock(limit)} and could not move to the background because ${jobs.backgroundLimitMessage(scriptMode)}${
+                so.trim() ? `\n\nOutput so far:\n${so}` : ''
+              }`,
+              summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → timed out`,
+            };
+          }
+
           job.detach();
           const so = job.read();
           const why = runInBackground
