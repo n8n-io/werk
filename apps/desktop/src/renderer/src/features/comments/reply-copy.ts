@@ -48,6 +48,27 @@ export function copyReplySelection(event: ClipboardEvent): void {
   for (const button of box.querySelectorAll('button')) button.remove();
   if (!box.childElementCount) return;
 
+  if (inReply) {
+    // A selection can clip several nested lists. Walk up its left edge, then match
+    // each starting number to the cloned lists in document order (outermost first).
+    const starts: number[] = [];
+
+    for (
+      let n: Node | null = range.startContainer;
+      n && n !== el;
+      n = n.parentNode
+    ) {
+      const list = n.parentElement;
+      if (n instanceof HTMLLIElement && list instanceof HTMLOListElement)
+        starts.unshift(list.start + Array.from(list.children).indexOf(n));
+    }
+
+    const lists = box.querySelectorAll('ol');
+    starts.forEach((start, i) => {
+      if (lists[i]) lists[i].start = start;
+    });
+  }
+
   // Triple-clicking or dragging past a code block's edge can land the range boundary on an
   // adjacent empty element, lifting commonAncestorContainer out of <pre>/<code>. Keep plain code.
   const code = singleCode(box);
@@ -66,25 +87,6 @@ export function copyReplySelection(event: ClipboardEvent): void {
   }
 
   if (!inReply) return;
-
-  // A selection can clip several nested lists. Walk up its left edge, then match
-  // each starting number to the cloned lists in document order (outermost first).
-  const starts: number[] = [];
-
-  for (
-    let n: Node | null = range.startContainer;
-    n && n !== el;
-    n = n.parentNode
-  ) {
-    const list = n.parentElement;
-    if (n instanceof HTMLLIElement && list instanceof HTMLOListElement)
-      starts.unshift(list.start + Array.from(list.children).indexOf(n));
-  }
-
-  const lists = box.querySelectorAll('ol');
-  starts.forEach((start, i) => {
-    if (lists[i]) lists[i].start = start;
-  });
 
   const text = markdown(box).replace(/^\n+|\n+$/g, '');
   if (!text) return;
