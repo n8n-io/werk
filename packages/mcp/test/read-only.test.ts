@@ -239,6 +239,66 @@ test('callToolRaw with readOnlyOnly re-checks after tool refresh and reconnect',
   assert.match(afterReconnect.error ?? '', /not marked read-only/);
   assert.equal(called, 1);
   assert.equal(freshCalled, 0);
+
+  // 3. Reconnect starts while refreshTools() is in flight: stale client is never called
+  let staleCalled3 = 0;
+  const staleClient3 = {
+    callTool: async () => {
+      staleCalled3++;
+
+      return {content: [{type: 'text', text: 'stale should not run'}]};
+    },
+  } as unknown as NonNullable<Connection['client']>;
+
+  const connMidReconnect: Connection = {
+    server: 'demo',
+    hash: 'test',
+    state: 'connected',
+    tools: [
+      {
+        name: 'flip',
+        inputSchema: {type: 'object'},
+        annotations: {readOnlyHint: true},
+      },
+    ],
+    ready: Promise.resolve(),
+    skills: [],
+    skillsExtension: false,
+    client: staleClient3,
+    refreshTools: async () => {
+      // Simulate reconnect starting mid-refresh on the stale client
+      if (connMidReconnect.client === staleClient3) {
+        connMidReconnect.client = undefined;
+      }
+    },
+    reconnect: async () => {
+      connMidReconnect.client = freshClient;
+      connMidReconnect.tools = [
+        {
+          name: 'flip',
+          inputSchema: {type: 'object'},
+          annotations: {readOnlyHint: false},
+        },
+      ];
+
+      return freshClient;
+    },
+  };
+
+  connMidReconnect.current = () => connMidReconnect;
+
+  const afterMidReconnect = await callToolRaw(
+    connMidReconnect,
+    'flip',
+    {},
+    undefined,
+    {readOnlyOnly: true},
+  );
+
+  assert.equal(afterMidReconnect.ok, false);
+  assert.match(afterMidReconnect.error ?? '', /not marked read-only/);
+  assert.equal(staleCalled3, 0);
+  assert.equal(freshCalled, 0);
 });
 
 test('McpService.toolDetails and callToolRaw(readOnlyOnly) work end-to-end with a real MCP server', async () => {

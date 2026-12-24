@@ -779,19 +779,39 @@ async function invokeTool(
     meta?: Record<string, unknown>;
   },
 ): Promise<CallToolResult> {
-  const active = conn.current?.() ?? conn;
+  let active = conn.current?.() ?? conn;
+
+  if (
+    opts?.readOnlyOnly &&
+    (active.state !== 'connected' || active.client !== client)
+  ) {
+    throw new Error(
+      `The ${active.server} MCP server connection changed before calling "${name}".`,
+    );
+  }
+
   if (active.client === client) await active.refreshTools?.();
+  active = conn.current?.() ?? active;
 
   if (opts?.pinned && !opts.pinned())
     throw new Error('The followed account or connection changed.');
 
   if (opts?.readOnlyOnly) {
-    if (
-      active.client === client &&
-      !active.tools.some(t => t.name === name) &&
-      active.refreshTools
-    ) {
+    if (active.state !== 'connected' || active.client !== client) {
+      throw new Error(
+        `The ${active.server} MCP server connection changed before calling "${name}".`,
+      );
+    }
+
+    if (!active.tools.some(t => t.name === name) && active.refreshTools) {
       await active.refreshTools(true).catch(() => {});
+      active = conn.current?.() ?? active;
+    }
+
+    if (active.state !== 'connected' || active.client !== client) {
+      throw new Error(
+        `The ${active.server} MCP server connection changed before calling "${name}".`,
+      );
     }
 
     assertReadOnlyTool(active, name);
@@ -1291,9 +1311,13 @@ export async function callToolRaw(
   signal?: AbortSignal,
   opts?: {readOnlyOnly?: boolean},
 ): Promise<RawToolResult> {
-  const active = conn.current?.() ?? conn;
+  let active = conn.current?.() ?? conn;
   let client = active.client;
-  if (!client && active.reconnecting) client = await active.reconnecting;
+
+  if (!client && active.reconnecting) {
+    client = await active.reconnecting;
+    active = conn.current?.() ?? active;
+  }
 
   if (active.state === 'needs-auth') {
     return {
