@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/artifacts/use-file-tabs.ts
+  h_8fb27e0cdf6d1e 92-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c701be8d448816b384e6e620006fc011bcc25694",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}

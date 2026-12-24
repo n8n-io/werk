@@ -1,0 +1,28 @@
+apps/desktop/src/renderer/src/features/artifacts/file-view.tsx
+  h_8fb27e0cdf6d1e 175-184,198,253-254,259-264,300,324,350,352-361,738,748
+packages/host/src/handlers/checks-gh.ts
+  h_8fb27e0cdf6d1e 183,185,206-210
+packages/host/src/handlers/checks-handlers.ts
+  h_8fb27e0cdf6d1e 68,70
+packages/host/src/handlers/file-handlers.ts
+  h_8fb27e0cdf6d1e 225,229
+packages/host/src/workspace/workspace-fs.ts
+  h_8fb27e0cdf6d1e 69,120,194,434,445,691,696
+packages/host/test/checks-gh.test.ts
+  h_8fb27e0cdf6d1e 183,220-222,224-228,239
+packages/host/test/file-handlers.test.ts
+  h_8fb27e0cdf6d1e 67,76,94-113
+packages/protocol/src/host-api/ipc.ts
+  h_8fb27e0cdf6d1e 1265-1268
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "24316466644d0a3a7f680e9902790e82772fe812",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}
