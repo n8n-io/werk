@@ -17,6 +17,24 @@ export interface ShellPreset {
 export interface PlatformUiCopy {
   /** Short name of the OS file manager (e.g. Finder, Explorer, file manager). */
   fileManager: string;
+  /** Menu/tooltip label for revealing a file or folder in the OS file manager. */
+  revealInFileManager: string;
+  /** Name of the OS credential store (e.g. macOS Keychain, Windows Credential Manager, your system keyring). */
+  credentialStore: string;
+  /** Primary command modifier key label (Cmd on macOS, Ctrl on Windows/Linux). */
+  primaryMod: 'Cmd' | 'Ctrl';
+  /** Default application data folder display path (used as fallback/hint before the host reports it). */
+  appDataDir: string;
+  /** Default user config folder display path. */
+  userDataDir: string;
+  /** Fallback display path for the Vim keymap file. */
+  keymapPathFallback: string;
+  /** Example local folder path for input placeholders. */
+  exampleFolderPath: string;
+  /** Display path separator for OS path hints. */
+  pathSep: '/' | '\\';
+  /** Shell command to install Claude Code on this OS. */
+  claudeInstallCommand: string;
   /** Description of the local OS sandbox toggle in Settings. */
   localSandboxDescription: string;
   /** Shell executable dropdown presets in Settings › Terminal. */
@@ -37,6 +55,15 @@ const DEFAULT_SANDBOX_DESC =
 const PLATFORM_UI: Record<string, PlatformUiCopy> = {
   darwin: {
     fileManager: 'Finder',
+    revealInFileManager: 'Reveal in Finder',
+    credentialStore: 'macOS Keychain',
+    primaryMod: 'Cmd',
+    appDataDir: '~/Library/Application Support/n8n Werk',
+    userDataDir: '~/.n8n-werk',
+    keymapPathFallback: '~/.config/n8n-werk/keymap.json',
+    exampleFolderPath: '~/dev/team-skills',
+    pathSep: '/',
+    claudeInstallCommand: 'curl -fsSL https://claude.ai/install.sh | bash',
     localSandboxDescription: DEFAULT_SANDBOX_DESC,
     terminalShellPresets: [
       {value: '', label: 'System default ($SHELL)'},
@@ -54,6 +81,15 @@ const PLATFORM_UI: Record<string, PlatformUiCopy> = {
   },
   win32: {
     fileManager: 'Explorer',
+    revealInFileManager: 'Show in Explorer',
+    credentialStore: 'Windows Credential Manager',
+    primaryMod: 'Ctrl',
+    appDataDir: '%APPDATA%\\n8n Werk',
+    userDataDir: '%USERPROFILE%\\.n8n-werk',
+    keymapPathFallback: '%APPDATA%\\n8n Werk\\keymap.json',
+    exampleFolderPath: 'C:\\dev\\team-skills',
+    pathSep: '\\',
+    claudeInstallCommand: 'irm https://claude.ai/install.ps1 | iex',
     localSandboxDescription:
       'Runs native Windows commands with dropped privileges, job-object process containment, and low-integrity read-only mode (writable mode does not isolate filesystem or network). Full access bypasses isolation.',
     terminalShellPresets: [
@@ -77,6 +113,15 @@ const PLATFORM_UI: Record<string, PlatformUiCopy> = {
   },
   linux: {
     fileManager: 'file manager',
+    revealInFileManager: 'Show in folder',
+    credentialStore: 'your system keyring',
+    primaryMod: 'Ctrl',
+    appDataDir: '~/.config/n8n Werk',
+    userDataDir: '~/.n8n-werk',
+    keymapPathFallback: '~/.config/n8n-werk/keymap.json',
+    exampleFolderPath: '~/dev/team-skills',
+    pathSep: '/',
+    claudeInstallCommand: 'curl -fsSL https://claude.ai/install.sh | bash',
     localSandboxDescription:
       'Requires Bubblewrap and user namespaces. Commands use workspace and approved folders, with private home and temp folders. Full access bypasses isolation.',
     terminalShellPresets: [
