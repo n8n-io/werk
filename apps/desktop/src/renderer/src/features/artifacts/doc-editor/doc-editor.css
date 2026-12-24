@@ -80,6 +80,7 @@
 }
 
 .loop-doc-editor .ProseMirror pre {
+  position: relative;
   margin: 0.9em 0;
   padding: 0.75rem 0.95rem;
   border-radius: 8px;
@@ -89,6 +90,23 @@
   font-size: 12.5px;
   line-height: 1.6;
   overflow-x: auto;
+}
+
+.loop-doc-editor .ProseMirror pre[data-lang] {
+  padding-top: 1.85rem;
+}
+
+.loop-doc-editor .ProseMirror pre[data-lang]::before {
+  content: attr(data-lang);
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 20px;
+  color: var(--color-muted-soft);
+  text-transform: lowercase;
+  pointer-events: none;
 }
 
 .loop-doc-editor .ProseMirror pre code {

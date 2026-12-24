@@ -23,6 +23,7 @@ import {isShortcut} from '@/lib/shortcuts';
 
 import {BlockGutter} from './block-gutter';
 import {BubbleBar} from './bubble-bar';
+import {CodeBlockHighlight} from './code-highlight';
 import {
   AlignedTableCell,
   AlignedTableHeader,
@@ -206,6 +207,7 @@ export function DocEditor({
         showOnlyCurrent: true,
       }),
       MarkdownKeymap,
+      CodeBlockHighlight,
     ],
     content: initial.doc,
     autofocus: autoFocus ? 'end' : false,

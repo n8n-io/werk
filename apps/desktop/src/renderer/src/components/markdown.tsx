@@ -170,7 +170,16 @@ function renderCode(
         language={highlight ? languageFor(tag) : undefined}
         // Wrapped, not scrolled: a long command cut off at the edge looks truncated, since macOS hides the scrollbar.
         wrap
+        className={tag ? 'pt-7' : undefined}
       />
+      {tag && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1.5 right-2.5 select-none font-mono text-[11px] leading-5 text-muted-soft lowercase transition-opacity duration-(--duration-fast) group-hover/code:opacity-0"
+        >
+          {tag}
+        </span>
+      )}
       <CopyButton
         text={block}
         label="Copy"
