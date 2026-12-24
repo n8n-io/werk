@@ -28,7 +28,7 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-import {WINDOWS_SANDBOX_CS} from '../../../packages/sandbox/src/windows-sandbox-source.mjs';
+import {WINDOWS_SANDBOX_CS} from '@n8n-werk/sandbox/windows-sandbox-source';
 
 /**
  * electron-builder Arch enum values (from builder-util): ia32=0, x64=1, armv7l=2, arm64=3, universal=4.
