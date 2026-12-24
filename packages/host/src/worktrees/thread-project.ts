@@ -602,18 +602,18 @@ export function threadProjectHost(
                   input.icon.color !== undefined ||
                   input.icon.background !== undefined));
 
-            // A saved glyph Lucide no longer has is drawn as the stack, so a color-only change keeps that.
-            const savedGlyph =
-              target.icon?.glyph && isProjectGlyph(target.icon.glyph)
-                ? target.icon.glyph
-                : undefined;
-
-            const rawGlyph = input.icon.glyph?.trim() || savedGlyph || 'stack';
-
             // Emoji are kept as typed; icon names are matched case-insensitively.
-            const glyph = isProjectGlyph(rawGlyph)
-              ? rawGlyph
-              : rawGlyph.toLowerCase();
+            const normalGlyph = (g: string) =>
+              isProjectGlyph(g) ? g : g.toLowerCase();
+
+            // A saved glyph Lucide no longer has is drawn as the stack, so a color-only change keeps that.
+            const saved = target.icon?.glyph && normalGlyph(target.icon.glyph);
+            const savedGlyph =
+              saved && isProjectGlyph(saved) ? saved : undefined;
+
+            const glyph = normalGlyph(
+              input.icon.glyph?.trim() || savedGlyph || 'stack',
+            );
 
             if (!isProjectGlyph(glyph))
               throw new Error(

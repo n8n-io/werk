@@ -47,7 +47,15 @@ test('any Lucide name finds its icon, in any case; other names find none', () =>
   // Older names still draw the icon they were renamed to.
   assert.equal(lucideIcon('home'), HouseIcon);
   assert.equal(lucideIcon('Code-2'), Code2Icon);
-  for (const name of [undefined, '', 'not-an-icon', 'GitBranch', 'constructor'])
+  for (const name of [
+    undefined,
+    null,
+    123,
+    '',
+    'not-an-icon',
+    'GitBranch',
+    'constructor',
+  ])
     assert.equal(lucideIcon(name), undefined, String(name));
 });
 

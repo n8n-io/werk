@@ -400,6 +400,16 @@ test('show includes current workspace settings and update applies changes', asyn
 
   assert.equal(droppedPlan.update?.icon?.glyph, 'stack');
 
+  // A saved name in another case is the same icon, so a color-only change keeps it.
+  store.updateProject(data.id, {
+    name: current.name,
+    sources: current.sources,
+    icon: {glyph: 'Rocket', color: 'blue'},
+  });
+
+  const casedPlan = await host.plan({action: 'update', icon: {color: 'red'}});
+  assert.equal(casedPlan.update?.icon?.glyph, 'rocket');
+
   await assert.rejects(
     async () => host.plan({action: 'update', icon: {color: 'not-a-color'}}),
     /Unknown icon color/,

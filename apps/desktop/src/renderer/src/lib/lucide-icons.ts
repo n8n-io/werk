@@ -22,9 +22,12 @@ const BY_NAME: Partial<Record<string, LucideIcon>> = Object.fromEntries([
   ]),
 ]);
 
-/** The Lucide icon with this kebab-case name, today's or an older one (any case, trimmed), or undefined when there is none. */
-export function lucideIcon(name: string | undefined): LucideIcon | undefined {
-  if (!name) return undefined;
+/**
+ * The Lucide icon with this kebab-case name, today's or an older one (any case, trimmed), or undefined when there is
+ * none. Takes anything, since a view or mod can send a number or null where a name belongs.
+ */
+export function lucideIcon(name: unknown): LucideIcon | undefined {
+  if (typeof name !== 'string' || !name) return undefined;
   const key = name.trim().toLowerCase();
 
   return Object.hasOwn(BY_NAME, key) ? BY_NAME[key] : undefined;

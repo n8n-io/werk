@@ -198,6 +198,8 @@ const glyphComponent = (id: string): GlyphComponent | undefined =>
 
 interface GlyphOption {
   id: string;
+  /** For one of the first set, the Lucide name it draws (`flask` is `flask-conical`), so that name finds it too. */
+  lucideName?: string;
   Icon: GlyphComponent;
   /** The name as words, then its keywords and Lucide's search words, lowercased for search. */
   words: string;
@@ -223,6 +225,7 @@ const GLYPH_OPTIONS: GlyphOption[] = (() => {
 
     return {
       id,
+      lucideName,
       Icon,
       words: `${id} ${GLYPH_KEYWORDS[id]} ${tags}`.toLowerCase(),
     };
@@ -247,10 +250,13 @@ const GLYPH_OPTIONS: GlyphOption[] = (() => {
  * else -1. Keywords match only at a word's start, so "cat" finds cat icons and not "communication".
  */
 function matchRank(option: GlyphOption, q: string): number {
-  const name = option.id.replaceAll('-', ' ');
-  if (name === q) return 0;
-  if (name.startsWith(q)) return 1;
-  if (name.includes(q)) return 2;
+  const names = [option.id, option.lucideName ?? ''].map(n =>
+    n.replaceAll('-', ' '),
+  );
+
+  if (names.includes(q)) return 0;
+  if (names.some(n => n && n.startsWith(q))) return 1;
+  if (names.some(n => n.includes(q))) return 2;
 
   return ` ${option.words}`.includes(` ${q}`) ? 3 : -1;
 }
@@ -562,6 +568,9 @@ export function ProjectIconPicker({
   const [page, setPage] = useState({needle, shown: GLYPH_PAGE});
   const shown = page.needle === needle ? page.shown : GLYPH_PAGE;
   const grid = useRef<HTMLDivElement>(null);
+  const selectedGlyph =
+    !value?.image && value?.glyph ? glyphComponent(value.glyph) : undefined;
+
   useEffect(() => {
     grid.current?.scrollTo({top: 0});
   }, [needle]);
@@ -738,6 +747,8 @@ export function ProjectIconPicker({
                       }
 
                       setQuery(e.target.value);
+                      // Back to the first page, or clearing a search would draw every icon scrolled to before.
+                      setPage({needle: e.target.value, shown: GLYPH_PAGE});
                     }}
                   />
                 </div>
@@ -799,7 +810,8 @@ export function ProjectIconPicker({
                   </p>
                 )}
                 {glyphs.slice(0, shown).map(({id, Icon: Glyph}) => {
-                  const selected = !value?.image && value?.glyph === id;
+                  // By drawing, so a saved `flask-conical` or `home` marks the `flask` or `house` button.
+                  const selected = Glyph === selectedGlyph;
 
                   return (
                     <button
