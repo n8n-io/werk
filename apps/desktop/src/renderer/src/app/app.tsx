@@ -171,6 +171,7 @@ import {
   ModUiContext,
   openModTab,
   runModCommand,
+  slotHeading,
   useModNotices,
   useMods,
   useModUi,
@@ -1659,13 +1660,26 @@ export function App() {
     ],
   );
 
+  const selectMod = mods.selectMod;
   const modUiValue = useMemo(
     () => ({
       ...modUi,
       activeWorkspaceId,
       openBrowserTab: openModBrowserTab,
+      openModOverview: (modId: string) => {
+        selectMod(modId);
+        setSettingsTab('mods');
+        dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
+      },
     }),
-    [modUi, activeWorkspaceId, openModBrowserTab],
+    [
+      modUi,
+      activeWorkspaceId,
+      openModBrowserTab,
+      selectMod,
+      setSettingsTab,
+      dispatch,
+    ],
   );
 
   // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
@@ -7968,6 +7982,7 @@ export function App() {
                           modId: activeModRailPage.modId,
                           pageId: activeModRailPage.id,
                           title: activeModRailPage.title,
+                          heading: slotHeading(activeModRailPage),
                         }
                       : null
                   }
@@ -8833,6 +8848,10 @@ export function App() {
                           onChangeGroup={groupId =>
                             mods.setGroup(selectedMod.id, groupId)
                           }
+                          onChangeIcon={icon =>
+                            mods.setIcon(selectedMod.id, icon)
+                          }
+                          onRename={name => mods.setName(selectedMod.id, name)}
                           onSaveSecrets={secrets =>
                             mods.setSecrets(selectedMod.id, secrets)
                           }

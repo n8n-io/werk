@@ -54,6 +54,8 @@ export interface ModUiContextValue {
   ) => Promise<void>;
   /** Currently active workspace ID in the desktop shell, used to filter workspace-scoped mods. */
   activeWorkspaceId?: string | null;
+  /** Opens the mod's overview in Settings → Mods. */
+  openModOverview?: (modId: string) => void;
   snapshot: ModUiSnapshot;
   /** True once the initial modsUiList() call has resolved. */
   loaded: boolean;

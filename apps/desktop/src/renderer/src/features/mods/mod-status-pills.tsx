@@ -143,6 +143,7 @@ export function ModStatusPills({
   const pills = snapshot.statusPills.filter(
     p =>
       p.slot === slot &&
+      !p.hidden &&
       isModEnabledForWorkspace(snapshot, p.modId, resolvedWorkspaceId) &&
       (p.workspaceId === undefined || p.workspaceId === resolvedWorkspaceId),
   );
