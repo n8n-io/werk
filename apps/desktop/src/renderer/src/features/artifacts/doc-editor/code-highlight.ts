@@ -6,6 +6,7 @@ import {Extension} from '@tiptap/react';
 import {
   highlightTokensAsync,
   highlightTokensSync,
+  isSafeToHighlight,
   languageFor,
 } from '@/lib/syntax';
 
@@ -25,8 +26,10 @@ function buildDecorations(doc: PmNode): {
 
   doc.descendants((node, pos) => {
     if (node.type.name !== 'codeBlock') return;
-    const rawLang =
+    const rawAttr =
       typeof node.attrs.language === 'string' ? node.attrs.language.trim() : '';
+
+    const rawLang = rawAttr.split(/\s+/)[0] ?? '';
 
     const lang = languageFor(rawLang);
     decos.push(
@@ -39,7 +42,7 @@ function buildDecorations(doc: PmNode): {
     if (!lang) return;
 
     const code = node.textContent;
-    if (!code) return;
+    if (!code || !isSafeToHighlight(code)) return;
 
     const tokenLines = highlightTokensSync(code, lang);
 

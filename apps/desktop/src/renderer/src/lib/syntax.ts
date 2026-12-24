@@ -160,7 +160,7 @@ const FILENAME_ALIASES: Record<string, BundledLanguage> = {
   dockerfile: 'docker',
   makefile: 'make',
   gnumakefile: 'make',
-  cmakelists: 'cmake',
+  'cmakelists.txt': 'cmake',
   gemfile: 'ruby',
   rakefile: 'ruby',
   podfile: 'ruby',
@@ -176,23 +176,31 @@ export function languageFor(tagOrPath: string | undefined): string | undefined {
   const trimmed = tagOrPath.trim();
   if (!trimmed) return undefined;
 
+  const base = trimmed.includes('/')
+    ? (trimmed.split('/').pop() ?? trimmed)
+    : trimmed;
+
+  const baseLower = base.toLowerCase();
+
+  if (Object.hasOwn(FILENAME_ALIASES, baseLower)) {
+    return FILENAME_ALIASES[baseLower];
+  }
+
+  if (baseLower.startsWith('.env')) return 'dotenv';
+
   let key: string;
 
   if (trimmed.includes('/') || trimmed.includes('.')) {
-    const base = trimmed.split('/').pop() ?? trimmed;
-    const baseLower = base.toLowerCase();
-    if (baseLower in FILENAME_ALIASES) return FILENAME_ALIASES[baseLower];
-    if (baseLower.startsWith('.env')) return 'dotenv';
     const dot = baseLower.lastIndexOf('.');
     if (dot < 0) return undefined;
     key = baseLower.slice(dot + 1);
   } else {
-    key = trimmed.toLowerCase();
+    key = baseLower;
   }
 
   if (!key) return undefined;
-  if (key in EXTRA_ALIASES) return EXTRA_ALIASES[key];
-  if (key in KNOWN_LANGS) return key;
+  if (Object.hasOwn(EXTRA_ALIASES, key)) return EXTRA_ALIASES[key];
+  if (Object.hasOwn(KNOWN_LANGS, key)) return key;
 
   return undefined;
 }
@@ -224,7 +232,12 @@ function tokenClassFor(
   color: string | undefined,
   fontStyle: number | undefined,
 ): string | undefined {
-  const base = color ? COLOR_TO_CLASS[color.toLowerCase()] : undefined;
+  const lower = color?.toLowerCase();
+  const base =
+    lower && Object.hasOwn(COLOR_TO_CLASS, lower)
+      ? COLOR_TO_CLASS[lower]
+      : undefined;
+
   const italic = fontStyle !== undefined && (fontStyle & 1) !== 0;
   const bold = fontStyle !== undefined && (fontStyle & 2) !== 0;
 
@@ -309,8 +322,8 @@ function ensureHighlighter(): Promise<HighlighterCore> {
 
 async function ensureLanguage(lang: string): Promise<boolean> {
   if (loadedLangs.has(lang) && highlighter) return true;
-  const loader = KNOWN_LANGS[lang];
-  if (!loader) return false;
+  if (!Object.hasOwn(KNOWN_LANGS, lang)) return false;
+  const loader = KNOWN_LANGS[lang]!;
 
   const inflight = loadingLangs.get(lang);
   if (inflight) return inflight;
@@ -389,7 +402,9 @@ function tokenizeLoaded(
 function resolveLang(language: string | undefined): string | undefined {
   if (!language) return undefined;
 
-  return language in KNOWN_LANGS ? language : languageFor(language);
+  return Object.hasOwn(KNOWN_LANGS, language)
+    ? language
+    : languageFor(language);
 }
 
 /** Synchronously returns highlighted HTML lines when cached or when the grammar is already loaded. */

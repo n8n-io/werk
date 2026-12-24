@@ -29,6 +29,7 @@ export const CodeBlock = memo(function CodeBlock({
   startingLineNumber,
   wrap = false,
   className,
+  preProps,
 }: {
   code: string;
   language?: string;
@@ -37,6 +38,8 @@ export const CodeBlock = memo(function CodeBlock({
   startingLineNumber?: number;
   /** Wraps long lines instead of scrolling; each line keeps its number on its first row. */
   wrap?: boolean;
+  /** Extra attributes forwarded to the scrolling <pre> element (e.g. role, tabIndex, aria-label). */
+  preProps?: Omit<ComponentProps<'pre'>, 'className' | 'children'>;
 }) {
   const syncLines = highlightLinesSync(code, language);
   const [asyncResult, setAsyncResult] = useState<{
@@ -81,7 +84,7 @@ export const CodeBlock = memo(function CodeBlock({
     const count = lines ? lines.length : rawLines!.length;
 
     return (
-      <CodePre className={preClass}>
+      <CodePre {...preProps} className={preClass}>
         <code className={cn(langClass, 'block')}>
           {Array.from({length: count}, (_, i) => (
             <span key={i} className="flex items-baseline">
@@ -112,7 +115,7 @@ export const CodeBlock = memo(function CodeBlock({
   }
 
   return (
-    <CodePre className={preClass}>
+    <CodePre {...preProps} className={preClass}>
       {lines ? (
         <code
           className={langClass}

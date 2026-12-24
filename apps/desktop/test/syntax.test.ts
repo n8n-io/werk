@@ -19,9 +19,16 @@ test('resolves fence tags, file extensions, and filenames across 375+ grammars',
   assert.equal(languageFor('Dockerfile'), 'docker');
   assert.equal(languageFor('apps/api/Dockerfile'), 'docker');
   assert.equal(languageFor('Makefile'), 'make');
+  assert.equal(languageFor('Gemfile'), 'ruby');
+  assert.equal(languageFor('Justfile'), 'just');
+  assert.equal(languageFor('CMakeLists.txt'), 'cmake');
+  assert.equal(languageFor('src/CMakeLists.txt'), 'cmake');
   assert.equal(languageFor('.env.local'), 'dotenv');
   assert.equal(languageFor('src/main.cpp'), 'cpp');
   assert.equal(languageFor('sh'), 'shellscript');
+  assert.equal(languageFor('constructor'), undefined);
+  assert.equal(languageFor('__proto__'), undefined);
+  assert.equal(languageFor('toString'), undefined);
   assert.equal(languageFor('unknown-lang-xyz'), undefined);
   assert.equal(languageFor(undefined), undefined);
 });
