@@ -646,6 +646,26 @@ export function ModsTab({
   };
 
   const activeSearchValue = section === 'installed' ? query : slotQuery;
+  // Only once the list has loaded, so the map doesn't start at the top and then jump down.
+  const mapFirst = view !== null && allMods.length === 0;
+  const slotMap = (
+    <ModSlotMap
+      surface={surface}
+      onSurfaceChange={setSurface}
+      activeSlotId={activeSlotId}
+      selectedSlotId={selectedSlotId}
+      visibleSlotIds={visibleSlotIds}
+      occupancy={occupancy}
+      hint={
+        section === 'installed'
+          ? `Click any slot to filter installed mods ${mapFirst ? 'below' : 'above'}, or switch to All slots & APIs.`
+          : `Click any slot on the map or ${mapFirst ? 'below' : 'above'} to focus its surface and filter.`
+      }
+      onHoverSlot={setHoveredSlotId}
+      onSelectSlot={toggleSlot}
+      onClearSlot={() => setSelectedSlotId(null)}
+    />
+  );
 
   return (
     <>
@@ -729,25 +749,10 @@ export function ModsTab({
         </div>
       )}
 
-      {/* Interactive surface map at the top, mirroring Settings → Keyboard shortcuts */}
-      <div className="border-t border-hairline-soft pt-5">
-        <ModSlotMap
-          surface={surface}
-          onSurfaceChange={setSurface}
-          activeSlotId={activeSlotId}
-          selectedSlotId={selectedSlotId}
-          visibleSlotIds={visibleSlotIds}
-          occupancy={occupancy}
-          hint={
-            section === 'installed'
-              ? 'Click any slot to filter installed mods below, or switch to All slots & APIs.'
-              : 'Click any slot on the map or below to focus its surface and filter.'
-          }
-          onHoverSlot={setHoveredSlotId}
-          onSelectSlot={toggleSlot}
-          onClearSlot={() => setSelectedSlotId(null)}
-        />
-      </div>
+      {/* The map of where mods can go: at the top to explain mods until there are some, then below them. */}
+      {mapFirst && (
+        <div className="border-t border-hairline-soft pt-5">{slotMap}</div>
+      )}
 
       {/* Section switcher: Installed | All slots & APIs + search */}
       <Tabs
@@ -1028,6 +1033,10 @@ export function ModsTab({
           />
         </TabsContent>
       </Tabs>
+
+      {!mapFirst && (
+        <div className="mt-8 border-t border-hairline-soft pt-5">{slotMap}</div>
+      )}
 
       <Dialog
         open={newModOpen}

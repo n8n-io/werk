@@ -33,7 +33,7 @@ import {
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import {modIcon} from '@/features/mods';
+import {ModSlotContextMenu, modIcon} from '@/features/mods';
 import {SidebarResizeHandle} from '@/features/sidebar';
 import {panelTarget} from '@/features/vim/nav-targets';
 import {IS_MAC} from '@/lib/platform';
@@ -144,7 +144,7 @@ export function PanelTabs({
             const badge =
               id === tab ? undefined : (modPanel?.badge ?? badges[id]);
 
-            return (
+            const tabButton = (
               <Tooltip key={id}>
                 <TooltipTrigger
                   render={
@@ -170,6 +170,18 @@ export function PanelTabs({
                   {shortcut && <TooltipShortcut>{shortcut}</TooltipShortcut>}
                 </TooltipContent>
               </Tooltip>
+            );
+
+            return modPanel ? (
+              <ModSlotContextMenu
+                key={id}
+                slot={{kind: 'panel', ...modPanel}}
+                render={<span className="contents" />}
+              >
+                {tabButton}
+              </ModSlotContextMenu>
+            ) : (
+              tabButton
             );
           })}
         </TabsList>

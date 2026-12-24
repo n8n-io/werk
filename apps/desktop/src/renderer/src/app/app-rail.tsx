@@ -57,7 +57,12 @@ import {VirtualRows} from '@/components/virtual-rows';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
-import {ModBoundary, modIcon, useModUiContext} from '@/features/mods';
+import {
+  ModBoundary,
+  ModSlotContextMenu,
+  modIcon,
+  useModUiContext,
+} from '@/features/mods';
 import {ProjectTile} from '@/features/projects';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
@@ -597,21 +602,29 @@ const Rail = memo(function Rail({
                 name={page.modId}
                 resetKey={page}
               >
-                <RailButton
-                  label={page.title}
-                  showLabel={showNames}
-                  active={isActive}
-                  dot={
-                    page.badge !== undefined &&
-                    page.badge !== '' &&
-                    page.badge !== 0
-                      ? NEED_DOT.waiting
-                      : null
+                <ModSlotContextMenu
+                  slot={{kind: 'rail', ...page}}
+                  render={
+                    <RailButton
+                      label={page.title}
+                      subtitle={
+                        page.modName !== page.title ? page.modName : undefined
+                      }
+                      showLabel={showNames}
+                      active={isActive}
+                      dot={
+                        page.badge !== undefined &&
+                        page.badge !== '' &&
+                        page.badge !== 0
+                          ? NEED_DOT.waiting
+                          : null
+                      }
+                      onClick={() => onOpenModRail?.(page.modId, page.id)}
+                    >
+                      <Icon size={iconSize} />
+                    </RailButton>
                   }
-                  onClick={() => onOpenModRail?.(page.modId, page.id)}
-                >
-                  <Icon size={iconSize} />
-                </RailButton>
+                />
               </ModBoundary>
             );
           })}
@@ -782,6 +795,7 @@ function RailButton({
   label,
   caption,
   showLabel = false,
+  subtitle,
   status,
   shortcut,
   dot,
@@ -798,6 +812,8 @@ function RailButton({
   caption?: string;
   /** Draws the name under the icon, up to two lines. */
   showLabel?: boolean;
+  /** A second name, like the mod a page comes from: under the label in the tooltip, or in its place when names are on. */
+  subtitle?: string;
   /** Optional secondary status line shown under the label in the tooltip. */
   status?: string;
   shortcut?: string;
@@ -807,7 +823,10 @@ function RailButton({
   cutout?: boolean;
   children: ReactNode;
 }) {
-  const ariaLabel = status ? `${label} · ${status}` : label;
+  const ariaLabel = [label, subtitle, status].filter(Boolean).join(' · ');
+  // A caption can be cut off or shortened, so the tooltip keeps the full name then.
+  const labelShown = showLabel && !tile && !caption;
+  const tipLabel = labelShown ? subtitle : label;
 
   // With a caption the whole item is the target, so the icon's square reacts to hovering either part.
   const hover = showLabel
@@ -895,10 +914,9 @@ function RailButton({
         )}
       </TooltipTrigger>
       <RailTooltip
-        // A caption can be cut off or shortened, so the tooltip keeps the full name then.
-        label={showLabel && !tile && !caption ? undefined : label}
+        label={tipLabel}
         shortcut={shortcut}
-        status={status}
+        status={labelShown ? status : (status ?? subtitle)}
         dot={dot}
       />
     </Tooltip>

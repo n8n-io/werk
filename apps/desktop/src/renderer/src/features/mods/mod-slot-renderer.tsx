@@ -252,6 +252,7 @@ export function ModSlotRenderer({
   kind,
   slotId,
   title,
+  heading,
   context,
   className,
 }: {
@@ -259,6 +260,8 @@ export function ModSlotRenderer({
   kind: 'panel' | 'rail';
   slotId: string;
   title: string;
+  /** What the user renamed the panel or page to, drawn over the heading the mod's view gives itself. */
+  heading?: {title?: string; icon?: string};
   context?: ModRenderContext;
   className?: string;
 }) {
@@ -302,6 +305,7 @@ export function ModSlotRenderer({
 
     return () => {
       if (request !== requestRef.current) return;
+
       if (outcome.next) {
         setRendered({result: outcome.next, threadId: stableContext.threadId});
       }
@@ -449,7 +453,15 @@ export function ModSlotRenderer({
             <div className="min-h-0 flex-1 overflow-y-auto">
               <ViewCard
                 callId={`mod:${modId}:${slotId}`}
-                input={result.view}
+                input={
+                  heading
+                    ? {
+                        ...result.view,
+                        ...(heading.title ? {title: heading.title} : {}),
+                        ...(heading.icon ? {icon: heading.icon} : {}),
+                      }
+                    : result.view
+                }
                 onRpc={handleRpc}
               />
             </div>

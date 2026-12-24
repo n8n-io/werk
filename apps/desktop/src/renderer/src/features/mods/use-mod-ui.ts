@@ -48,6 +48,8 @@ export interface ModUiContextValue {
     threadId: string | undefined,
     url: unknown,
   ) => Promise<void>;
+  /** Opens the mod's overview in Settings → Mods. */
+  openModOverview?: (modId: string) => void;
   snapshot: ModUiSnapshot;
   /** True once the initial modsUiList() call has resolved. */
   loaded: boolean;

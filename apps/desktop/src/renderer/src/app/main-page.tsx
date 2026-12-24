@@ -148,7 +148,12 @@ interface Props {
   todoProjects: Project[];
   mods: ModsState;
   onAskLoopMod(prompt: string): void;
-  modPage?: {modId: string; pageId: string; title: string} | null;
+  modPage?: {
+    modId: string;
+    pageId: string;
+    title: string;
+    heading?: {title?: string; icon?: string};
+  } | null;
   /** The mod panels that can be opened now. */
   modPanels: readonly ModPanelContribution[];
   modContext?: {
@@ -345,6 +350,7 @@ export function MainPage(props: Props): ReactNode {
           kind="rail"
           slotId={props.modPage.pageId}
           title={props.modPage.title}
+          heading={props.modPage.heading}
           context={props.modContext}
         />
       ) : null;

@@ -137,7 +137,7 @@ export function ModStatusPills({
   className?: string;
 }) {
   const {snapshot} = useModUiContext();
-  const pills = snapshot.statusPills.filter(p => p.slot === slot);
+  const pills = snapshot.statusPills.filter(p => p.slot === slot && !p.hidden);
   if (pills.length === 0) return null;
 
   const compact = slot === 'windowbar' || slot === 'composer';

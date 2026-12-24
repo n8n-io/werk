@@ -8,10 +8,12 @@ import {
   ChevronRightIcon,
   FolderOpenIcon,
   MoreHorizontalIcon,
+  PencilIcon,
+  RotateCcwIcon,
   SparklesIcon,
   Trash2Icon,
 } from 'lucide-react';
-import {useRef, useState} from 'react';
+import {createElement, useRef, useState} from 'react';
 
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
@@ -34,6 +36,9 @@ import {Switch} from '@/components/ui/switch';
 import {cn} from '@/lib/utils';
 
 import {ModCodeViewer} from './mod-code-viewer';
+import {ModContributions} from './mod-contributions';
+import {NameAndIconDialog} from './mod-slot-label';
+import {modIcon} from './use-mod-ui';
 
 const PERMISSION_LABELS: Record<ModPermission, string> = {
   'threads.events': 'Watch thread activity',
@@ -59,6 +64,8 @@ export function ModRightSidebar({
   onRetry,
   onApprove,
   onChangeGroup,
+  onChangeIcon,
+  onRename,
   onSaveSecrets,
   onOpenFolder,
   onRemove,
@@ -72,6 +79,10 @@ export function ModRightSidebar({
   onRetry: () => Promise<boolean>;
   onApprove: () => Promise<void>;
   onChangeGroup: (groupId: string) => Promise<void>;
+  /** Null goes back to the manifest's icon. */
+  onChangeIcon: (icon: string | null) => Promise<void>;
+  /** Null goes back to the manifest's name. */
+  onRename: (name: string | null) => Promise<void>;
   onSaveSecrets: (secrets: Record<string, string>) => Promise<void>;
   onOpenFolder: () => Promise<void>;
   onRemove: () => Promise<void>;
@@ -92,6 +103,7 @@ export function ModRightSidebar({
   } | null>(null);
 
   const retry = retryState?.modId === mod.id ? retryState.state : null;
+  const [renaming, setRenaming] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draftState, setDraftState] = useState<{
@@ -146,11 +158,50 @@ export function ModRightSidebar({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-canvas">
-      <div className="flex items-center justify-between gap-2 pt-2.5 pr-2.5 pl-4">
-        <h3 className="min-w-0 flex-1 truncate type-small font-semibold text-ink">
-          {mod.name}
-        </h3>
+      <div className="group/header flex items-center justify-between gap-2.5 pt-2.5 pr-2.5 pl-4">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-hairline-soft bg-surface text-ink shadow-(--shadow-sm)">
+          {createElement(modIcon(mod.icon), {size: 16, 'aria-hidden': true})}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate type-small font-semibold text-ink">
+            {mod.name}
+          </h3>
+          {/* Said the same way as on a renamed page or panel. */}
+          {mod.officialName && (
+            <p className="truncate type-caption text-muted-ink">
+              was “{mod.officialName}”
+            </p>
+          )}
+        </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {/* Shown on hover, like the rename buttons on what the mod adds. */}
+          <div className="flex items-center opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100">
+            {(mod.officialName || mod.customIcon) && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`Reset ${mod.name}`}
+                title="Reset"
+                className="text-muted-ink hover:text-ink"
+                onClick={() => {
+                  if (mod.officialName) void onRename(null);
+                  if (mod.customIcon) void onChangeIcon(null);
+                }}
+              >
+                <RotateCcwIcon className="size-3.5" />
+              </Button>
+            )}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Change name and icon of ${mod.name}`}
+              title="Change name and icon"
+              className="text-muted-ink hover:text-ink"
+              onClick={() => setRenaming(true)}
+            >
+              <PencilIcon className="size-3.5" />
+            </Button>
+          </div>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -183,7 +234,7 @@ export function ModRightSidebar({
 
       {/* One scroll area, so a long error can't squeeze the tabs out when docked at the bottom. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <p className="px-4 pt-0.5 pb-2.5 type-caption text-pretty break-words text-muted-ink">
+        <p className="px-4 pt-2 pb-2.5 type-caption text-pretty break-words text-muted-ink">
           {mod.description}
         </p>
 
@@ -343,21 +394,15 @@ export function ModRightSidebar({
                 />
               </div>
 
-              {/* Permissions */}
-              {mod.permissions.length > 0 && (
-                <div className="border-t border-hairline-soft pt-3.5">
-                  <p className="mb-2 type-caption font-semibold text-ink">
-                    What it can do
-                  </p>
-                  <ul className="flex flex-col gap-1.5">
-                    {mod.permissions.map(perm => (
-                      <li key={perm} className="type-caption text-muted-ink">
-                        {PERMISSION_LABELS[perm] ?? perm}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <ModContributions
+                modId={mod.id}
+                active={mod.status === 'active'}
+                canAdd={mod.permissions.includes('ui.slots')}
+                // Adding to the app is shown by the list itself, item by item.
+                access={mod.permissions
+                  .filter(perm => perm !== 'ui.slots')
+                  .map(perm => PERMISSION_LABELS[perm] ?? perm)}
+              />
 
               {/* Encrypted secrets */}
               {mod.secrets.length > 0 && (
@@ -509,6 +554,24 @@ export function ModRightSidebar({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {renaming && (
+        <NameAndIconDialog
+          name={mod.name}
+          officialName={mod.officialName ?? mod.name}
+          customIcon={mod.customIcon}
+          officialIcon={mod.customIcon ? mod.officialIcon : mod.icon}
+          description="Only on this computer. The mod and its folder keep their own name."
+          resetLabel="Use the mod’s own"
+          maxLength={60}
+          onSave={change => {
+            if (change.name !== (mod.officialName ? mod.name : null))
+              void onRename(change.name);
+            if (change.icon !== (mod.customIcon ?? null))
+              void onChangeIcon(change.icon);
+          }}
+          onClose={() => setRenaming(false)}
+        />
+      )}
     </div>
   );
 }
