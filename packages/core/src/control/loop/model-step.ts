@@ -217,6 +217,7 @@ export async function runModelStep(
   tries = 1,
   firstStart?: number,
   priorWritten = '',
+  maxAttempts = MAX_MODEL_TRIES,
 ): Promise<ModelStepResult> {
   const {params, names} = await ctx.request(
     step,
@@ -261,7 +262,7 @@ export async function runModelStep(
               type: 'model.status',
               phase: 'waiting',
               attempt: 1,
-              maxAttempts: MAX_MODEL_TRIES,
+              maxAttempts,
               at: callStart,
             });
           }
@@ -572,7 +573,10 @@ export async function runModelStep(
     interruptedTool: boolean;
   }): Promise<ModelStepResult> => {
     const nextAttempt = tries + 1;
-    const maxAttempts = opts.maxAttempts ?? MAX_MODEL_TRIES;
+    const nextMaxAttempts = Math.min(
+      maxAttempts,
+      opts.maxAttempts ?? maxAttempts,
+    );
 
     if (opts.interruptedTool) {
       finishDangling(
@@ -589,7 +593,7 @@ export async function runModelStep(
         type: 'model.status',
         phase: 'retrying',
         attempt: nextAttempt,
-        maxAttempts,
+        maxAttempts: nextMaxAttempts,
         ...(opts.reason && {reason: opts.reason}),
         delayMs: opts.delayMs,
         at: Date.now(),
@@ -618,7 +622,7 @@ export async function runModelStep(
       type: 'model.status',
       phase: 'waiting',
       attempt: nextAttempt,
-      maxAttempts,
+      maxAttempts: nextMaxAttempts,
       ...(opts.reason && {reason: opts.reason}),
       at: Date.now(),
     });
@@ -643,6 +647,7 @@ export async function runModelStep(
       nextAttempt,
       overallStart,
       accumulated,
+      nextMaxAttempts,
     );
   };
 
@@ -702,6 +707,7 @@ export async function runModelStep(
       received,
       timedOut: timedOutOnFirstResponse && lastPartAt === undefined,
       stalled: timedOutOnStall,
+      maxAttempts,
       backoffMs: ctx.opts.retryBackoffMs,
     });
 
@@ -740,7 +746,7 @@ export async function runModelStep(
     calls.length === 0 &&
     finishReason?.toLowerCase() === 'error' &&
     accumulated.trim() &&
-    tries < MAX_MODEL_TRIES
+    tries < maxAttempts
   ) {
     const schedule = ctx.opts.retryBackoffMs ?? [2_000, 4_000];
     const delayMs = schedule[tries - 1] ?? schedule.at(-1) ?? 0;

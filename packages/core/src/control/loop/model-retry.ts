@@ -75,6 +75,7 @@ export function decideModelRetry(
     received = false,
     timedOut = false,
     stalled = false,
+    maxAttempts = MAX_MODEL_TRIES,
     backoffMs,
   }: {
     tries: number;
@@ -86,13 +87,15 @@ export function decideModelRetry(
     timedOut?: boolean;
     /** True when our mid-stream stall timer aborted the attempt. */
     stalled?: boolean;
+    /** Effective attempt cap carried from an earlier bounded retry. */
+    maxAttempts?: number;
     /** Optional backoff schedule override (mainly for tests). */
     backoffMs?: readonly number[];
   },
 ): ModelRetryDecision {
   const no: ModelRetryDecision = {retry: false, delayMs: 0};
 
-  if (tries >= MAX_MODEL_TRIES) return no;
+  if (tries >= maxAttempts) return no;
 
   if (safetyPolicyError(err) || contextOverflow(err) || staleThinking(err)) {
     return no;
@@ -102,47 +105,53 @@ export function decideModelRetry(
   const fallbackDelay = schedule[tries - 1] ?? schedule.at(-1) ?? 0;
 
   if (timedOut) {
-    if (tries > MAX_TIMEOUT_RETRIES) return no;
+    const cap = Math.min(maxAttempts, MAX_TIMEOUT_RETRIES + 1);
+    if (tries >= cap) return no;
 
     return {
       retry: true,
       delayMs: fallbackDelay,
       reason: 'Response timed out',
-      maxAttempts: MAX_TIMEOUT_RETRIES + 1,
+      maxAttempts: cap,
     };
   }
 
   if (stalled) {
-    if (tries > MAX_STALL_RETRIES) return no;
+    const cap = Math.min(maxAttempts, MAX_STALL_RETRIES + 1);
+    if (tries >= cap) return no;
 
     return {
       retry: true,
       delayMs: fallbackDelay,
       reason: 'Stream stalled',
-      maxAttempts: MAX_STALL_RETRIES + 1,
+      maxAttempts: cap,
     };
   }
 
   const transientStream = isTransientStreamError(err);
+  const noHttpErrorStatus =
+    !APICallError.isInstance(err) ||
+    err.statusCode === undefined ||
+    err.statusCode < 300;
+
   const retryable = APICallError.isInstance(err)
-    ? err.isRetryable ||
-      err.statusCode === undefined ||
-      err.statusCode < 300 ||
-      transientStream
+    ? err.isRetryable || noHttpErrorStatus || transientStream
     : transientStream;
 
   if (!retryable) return no;
 
   // Before any output arrives, keep the fast-failure and total-window caps so a provider holding requests for >30s
-  // before returning 503 isn't retried three times. A dead/timed-out socket (e.g. `read ETIMEDOUT` at ~70s) still
-  // gets one bounded retry on a fresh connection. Once output has started, always allow bounded mid-stream recovery.
+  // before returning 503 isn't retried three times. A dead/timed-out socket (no HTTP error status, e.g. `read ETIMEDOUT`
+  // at ~70s) still gets one bounded retry on a fresh connection. Once output has started, always allow bounded recovery.
   if (!received && attemptMs > FAST_FAILURE_MS) {
-    if (transientStream && tries <= MAX_TIMEOUT_RETRIES) {
+    const cap = Math.min(maxAttempts, MAX_TIMEOUT_RETRIES + 1);
+
+    if (transientStream && noHttpErrorStatus && tries < cap) {
       return {
         retry: true,
         delayMs: fallbackDelay,
         reason: shortRetryReason(err),
-        maxAttempts: MAX_TIMEOUT_RETRIES + 1,
+        maxAttempts: cap,
       };
     }
 

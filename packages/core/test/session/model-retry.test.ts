@@ -456,6 +456,31 @@ test('decideModelRetry handles mid-stream socket errors, bypasses fast-failure c
     {retry: false, delayMs: 0},
   );
 
+  // Slow HTTP 503 whose message happens to mention a closed stream must NOT bypass FAST_FAILURE_MS or Retry-After.
+  const slowHttpStreamErr = apiError(503, 'upstream stream closed', {
+    'retry-after': '30',
+  });
+
+  assert.deepEqual(
+    decideModelRetry(slowHttpStreamErr, {
+      tries: 1,
+      attemptMs: 70_000,
+      elapsedMs: 70_000,
+    }),
+    {retry: false, delayMs: 0},
+  );
+
+  // Once a timeout/socket retry lowers maxAttempts to 2, a subsequent fast 503 on attempt 2 must not advance to 3/3.
+  assert.deepEqual(
+    decideModelRetry(apiError(503, 'Service Unavailable'), {
+      tries: 2,
+      attemptMs: 500,
+      elapsedMs: 36_000,
+      maxAttempts: 2,
+    }),
+    {retry: false, delayMs: 0},
+  );
+
   // Mid-stream stall retries once (MAX_STALL_RETRIES) and stops after.
   assert.deepEqual(
     decideModelRetry(new Error('Stream stalled mid-response'), {
