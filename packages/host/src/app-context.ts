@@ -642,6 +642,7 @@ export class AppContext {
           push('mcpChanged', null);
           this.follows?.sync();
           this.botEvents?.sync();
+          this.mods?.onMcpChanged();
         },
       });
 

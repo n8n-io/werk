@@ -3,6 +3,7 @@ import type {
   ClientMsg,
   CoreEvent,
   ExternalOrigin,
+  McpServerState,
 } from '@n8n-werk/protocol';
 import type {
   ModManifest,
@@ -82,6 +83,33 @@ export interface ModThreadInfo {
   branch?: string;
   running: boolean;
   updatedAt: number;
+}
+
+export interface ModMcpToolInfo {
+  name: string;
+  description?: string;
+  readOnly: boolean;
+}
+
+export interface ModMcpServerStatus {
+  name: string;
+  state: McpServerState | 'not-configured';
+  signedIn: boolean;
+  error?: string;
+  tools: ModMcpToolInfo[];
+}
+
+export interface ModMcpCallResult {
+  ok: boolean;
+  text: string;
+  structuredContent?: unknown;
+  needsAuth?: boolean;
+  error?: string;
+}
+
+export interface ModMcpCallOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface ModPanelDef {
@@ -234,6 +262,18 @@ export interface HostModContext {
   readonly workspace: {
     projects(): ModProjectInfo[];
     threads(projectId?: string): ModThreadInfo[];
+  };
+  /** Direct read-only access to connected MCP servers declared in `mod.json`. Needs `mcp.read`. */
+  readonly mcp: {
+    servers(): ModMcpServerStatus[];
+    status(server: string): ModMcpServerStatus;
+    call(
+      server: string,
+      tool: string,
+      args?: Record<string, unknown>,
+      options?: ModMcpCallOptions,
+    ): Promise<ModMcpCallResult>;
+    onChange(fn: () => void | Promise<void>): () => void;
   };
   readonly log: {
     info(...args: unknown[]): void;

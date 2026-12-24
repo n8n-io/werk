@@ -849,7 +849,7 @@ const notionReads = new Set([
   'notion-get-comments',
 ]);
 
-function readable(conn: Connection, info: McpToolInfo): boolean {
+export function isReadableTool(conn: Connection, info: McpToolInfo): boolean {
   const hints = info.annotations;
   if (hints?.destructiveHint) return false;
   if (hints?.readOnlyHint !== undefined) return hints.readOnlyHint === true;
@@ -879,7 +879,7 @@ export function readOnlyMcpTool(
     conn.current?.() === conn &&
     conn.tools.includes(info) &&
     !conn.tools.some(other => other !== info && other.name === info.name) &&
-    readable(conn, info) &&
+    isReadableTool(conn, info) &&
     allowed(conn.server);
 
   if (!current()) return;
@@ -1252,6 +1252,7 @@ export async function callToolRaw(
   tool: string,
   input: Record<string, unknown>,
   signal?: AbortSignal,
+  opts?: {readOnlyOnly?: boolean},
 ): Promise<RawToolResult> {
   const active = conn.current?.() ?? conn;
   let client = active.client;
@@ -1272,6 +1273,39 @@ export async function callToolRaw(
       text: '',
       error: `The ${active.server} MCP server isn't connected.`,
     };
+  }
+
+  if (opts?.readOnlyOnly) {
+    let matches = active.tools.filter(t => t.name === tool);
+
+    if (matches.length === 0 && active.refreshTools) {
+      await active.refreshTools(true).catch(() => {});
+      matches = active.tools.filter(t => t.name === tool);
+    }
+
+    if (matches.length === 0) {
+      return {
+        ok: false,
+        text: '',
+        error: `Tool "${tool}" was not found on MCP server "${active.server}".`,
+      };
+    }
+
+    if (matches.length > 1) {
+      return {
+        ok: false,
+        text: '',
+        error: `Tool "${tool}" on MCP server "${active.server}" is ambiguous.`,
+      };
+    }
+
+    if (!isReadableTool(active, matches[0]!)) {
+      return {
+        ok: false,
+        text: '',
+        error: `Tool "${tool}" on MCP server "${active.server}" is not marked read-only and cannot be called by mods.`,
+      };
+    }
   }
 
   const invoke = (c: Client) => invokeTool(active, c, tool, input, signal);

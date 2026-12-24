@@ -48,6 +48,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'browser.open':
     'Open local URLs in your signed-in Werk browser without another prompt',
   'workspace.read': 'Read workspace and thread metadata',
+  'mcp.read': 'Read data from connected MCP apps',
   network: 'Connect to the internet',
 };
 
@@ -344,7 +345,8 @@ export function ModRightSidebar({
               </div>
 
               {/* Permissions */}
-              {mod.permissions.length > 0 && (
+              {(mod.permissions.length > 0 ||
+                (mod.mcp && Object.keys(mod.mcp).length > 0)) && (
                 <div className="border-t border-hairline-soft pt-3.5">
                   <p className="mb-2 type-caption font-semibold text-ink">
                     What it can do
@@ -356,6 +358,27 @@ export function ModRightSidebar({
                       </li>
                     ))}
                   </ul>
+                  {mod.mcp && Object.keys(mod.mcp).length > 0 && (
+                    <div className="mt-2.5 flex flex-col gap-1">
+                      <p className="type-caption font-medium text-ink">
+                        Connected MCP tools (read-only)
+                      </p>
+                      <ul className="flex flex-col gap-1">
+                        {Object.entries(mod.mcp).map(([server, tools]) => (
+                          <li
+                            key={server}
+                            className="type-caption text-muted-ink"
+                          >
+                            <span className="font-mono text-ink">{server}</span>
+                            {': '}
+                            {tools.includes('*')
+                              ? 'all read-only tools'
+                              : tools.join(', ')}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
 

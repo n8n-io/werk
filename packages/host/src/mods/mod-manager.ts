@@ -69,6 +69,9 @@ import type {
   ModStatusPillInput,
   ModThreadBadgeInput,
   ModThreadInfo,
+  ModMcpCallOptions,
+  ModMcpCallResult,
+  ModMcpServerStatus,
   ModMenuDef,
   ModThreadOwner,
   ModWorkspaceDir,
@@ -136,6 +139,15 @@ export interface ModManagerDeps {
   ): Promise<Attachment>;
   workspaceDirs(threadId: string): ModWorkspaceDir[];
   draftThread(input: ModDraftThreadInput, modName: string): void;
+  mcp?: {
+    server(name: string): ModMcpServerStatus;
+    call(
+      server: string,
+      tool: string,
+      args: Record<string, unknown>,
+      signal?: AbortSignal,
+    ): Promise<ModMcpCallResult>;
+  };
   /** Shorter waits for tests. */
   timeouts?: {renderMs?: number; actionMs?: number};
 }
@@ -160,6 +172,7 @@ interface ActiveMod {
   >;
   turnFinishedHandlers: Set<(threadId: string) => void | Promise<void>>;
   botEventHandlers: Set<(event: BotModEvent) => void | Promise<void>>;
+  mcpChangeHandlers: Set<() => void | Promise<void>>;
   botPromptExtenders: Set<
     (bot: ModBotInfo) => string | BotPromptAddition | void
   >;
@@ -561,6 +574,7 @@ export class ModManager {
         ...(error ? {error} : {}),
         errorCount,
         permissions: item.manifest.permissions ?? [],
+        ...(item.manifest.mcp ? {mcp: item.manifest.mcp} : {}),
         secrets: (item.manifest.secrets ?? []).map(s => ({
           key: s.key,
           label: s.label,
@@ -1195,6 +1209,17 @@ export class ModManager {
     for (const [modId, active] of this.active) {
       for (const fn of active.botEventHandlers) {
         this.runSafe(modId, active, fn, () => fn(event));
+      }
+    }
+  }
+
+  /** Notifies active mods when any MCP server's connection or sign-in status changes. */
+  onMcpChanged(): void {
+    if (this.store.paused) return;
+
+    for (const [modId, active] of this.active) {
+      for (const fn of active.mcpChangeHandlers) {
+        this.runSafe(modId, active, fn, () => fn());
       }
     }
   }
@@ -2010,6 +2035,160 @@ export class ModManager {
           return this.deps.threads?.(projectId) ?? [];
         },
       },
+      mcp: (() => {
+        const declared = item.manifest.mcp ?? {};
+
+        const isToolAllowed = (allowed: readonly string[], tool: string) =>
+          allowed.includes('*') || allowed.includes(tool);
+
+        const serverStatus = (server: string): ModMcpServerStatus => {
+          const allowed = declared[server];
+
+          if (!allowed) {
+            throw new Error(
+              `Mod "${modId}" must declare "${server}" in mod.json "mcp" to access it.`,
+            );
+          }
+
+          const raw: ModMcpServerStatus = this.deps.mcp
+            ? this.deps.mcp.server(server)
+            : {
+                name: server,
+                state: 'not-configured',
+                signedIn: false,
+                tools: [],
+              };
+
+          return {
+            ...raw,
+            tools: raw.tools.filter(
+              t => t.readOnly && isToolAllowed(allowed, t.name),
+            ),
+          };
+        };
+
+        return {
+          servers: () => {
+            requirePerm('mcp.read');
+
+            return Object.keys(declared).map(server => serverStatus(server));
+          },
+          status: (server: string) => {
+            requirePerm('mcp.read');
+
+            if (typeof server !== 'string' || !server) {
+              throw new Error('mcp.status: server name is required.');
+            }
+
+            return serverStatus(server);
+          },
+          call: async (
+            server: string,
+            tool: string,
+            args?: Record<string, unknown>,
+            options?: ModMcpCallOptions,
+          ): Promise<ModMcpCallResult> => {
+            requirePerm('mcp.read');
+
+            if (typeof server !== 'string' || !server) {
+              throw new Error('mcp.call: server name is required.');
+            }
+
+            if (typeof tool !== 'string' || !tool) {
+              throw new Error('mcp.call: tool name is required.');
+            }
+
+            if (
+              args !== undefined &&
+              (typeof args !== 'object' || args === null || Array.isArray(args))
+            ) {
+              throw new Error('mcp.call: args must be an object.');
+            }
+
+            const allowed = declared[server];
+
+            if (!allowed) {
+              throw new Error(
+                `Mod "${modId}" must declare "${server}" in mod.json "mcp" to call it.`,
+              );
+            }
+
+            if (!isToolAllowed(allowed, tool)) {
+              throw new Error(
+                `Mod "${modId}" must declare "${server}/${tool}" in mod.json "mcp" to call it.`,
+              );
+            }
+
+            if (!this.deps.mcp) {
+              return {
+                ok: false,
+                text: '',
+                error: 'MCP is not available in this host.',
+              };
+            }
+
+            const controller = new AbortController();
+            const rawTimeout = options?.timeoutMs;
+            const timeoutMs =
+              typeof rawTimeout === 'number' &&
+              Number.isFinite(rawTimeout) &&
+              rawTimeout > 0
+                ? Math.min(rawTimeout, 120_000)
+                : ACTION_TIMEOUT_MS;
+
+            const timer = setTimeout(
+              () =>
+                controller.abort(
+                  new Error(
+                    `MCP call ${server}/${tool} timed out after ${timeoutMs}ms.`,
+                  ),
+                ),
+              timeoutMs,
+            );
+
+            timer.unref?.();
+
+            const onCallerAbort = () =>
+              controller.abort(options?.signal?.reason);
+
+            const callerSignal = options?.signal;
+
+            if (callerSignal) {
+              if (callerSignal.aborted) {
+                controller.abort(callerSignal.reason);
+              } else {
+                callerSignal.addEventListener('abort', onCallerAbort, {
+                  once: true,
+                });
+              }
+            }
+
+            const onStop = () =>
+              controller.abort(new Error(`Mod "${modId}" stopped.`));
+
+            active.running.add(onStop);
+
+            try {
+              return await this.deps.mcp.call(
+                server,
+                tool,
+                args ?? {},
+                controller.signal,
+              );
+            } finally {
+              clearTimeout(timer);
+              active.running.delete(onStop);
+              callerSignal?.removeEventListener('abort', onCallerAbort);
+            }
+          },
+          onChange: (fn: () => void | Promise<void>) => {
+            requirePerm('mcp.read');
+            active.mcpChangeHandlers.add(fn);
+
+            return () => active.mcpChangeHandlers.delete(fn);
+          },
+        };
+      })(),
       log: {
         info: (...args) => console.info(`[mod:${modId}]`, ...args),
         warn: (...args) => console.warn(`[mod:${modId}]`, ...args),
@@ -2036,6 +2215,7 @@ export class ModManager {
         threadEventHandlers: new Set(),
         turnFinishedHandlers: new Set(),
         botEventHandlers: new Set(),
+        mcpChangeHandlers: new Set(),
         botPromptExtenders: new Set(),
         rpcHandlers: new Map(),
         panels: new Map(),
@@ -2105,6 +2285,7 @@ export class ModManager {
     active.threadEventHandlers.clear();
     active.turnFinishedHandlers.clear();
     active.botEventHandlers.clear();
+    active.mcpChangeHandlers.clear();
     active.botPromptExtenders.clear();
     const hadUi =
       active.panels.size > 0 ||

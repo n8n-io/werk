@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
 
 import {
+  callToolRaw,
   type Connection,
   connectionTools,
   readOnlyMcpTool,
 } from '../src/manager.ts';
+import {McpService} from '../src/service.ts';
 
 const linear = 'https://mcp.linear.app/mcp';
 const notion = 'https://mcp.notion.com/mcp';
@@ -68,4 +74,118 @@ test('a stale read cannot follow the server name to a replacement connection', a
     async () => read.run({}, {} as Parameters<typeof read.run>[1]),
     /no longer available/,
   );
+});
+
+test('callToolRaw with readOnlyOnly blocks write, destructive, unknown, and ambiguous tools', async () => {
+  const conn: Connection = {
+    server: 'demo',
+    hash: 'test',
+    state: 'connected',
+    tools: [
+      {
+        name: 'write_item',
+        inputSchema: {type: 'object'},
+        annotations: {readOnlyHint: false},
+      },
+      {
+        name: 'nuke',
+        inputSchema: {type: 'object'},
+        annotations: {readOnlyHint: true, destructiveHint: true},
+      },
+      {name: 'unannotated', inputSchema: {type: 'object'}},
+      {
+        name: 'dup',
+        inputSchema: {type: 'object'},
+        annotations: {readOnlyHint: true},
+      },
+      {
+        name: 'dup',
+        inputSchema: {type: 'object'},
+        annotations: {readOnlyHint: true},
+      },
+    ],
+    ready: Promise.resolve(),
+    skills: [],
+    skillsExtension: false,
+    current: () => conn,
+    client: {} as Connection['client'],
+  };
+
+  for (const tool of ['write_item', 'nuke', 'unannotated']) {
+    const r = await callToolRaw(conn, tool, {}, undefined, {
+      readOnlyOnly: true,
+    });
+
+    assert.equal(r.ok, false);
+    assert.match(r.error ?? '', /not marked read-only/);
+  }
+
+  const missing = await callToolRaw(conn, 'missing', {}, undefined, {
+    readOnlyOnly: true,
+  });
+
+  assert.equal(missing.ok, false);
+  assert.match(missing.error ?? '', /not found/);
+
+  const dup = await callToolRaw(conn, 'dup', {}, undefined, {
+    readOnlyOnly: true,
+  });
+
+  assert.equal(dup.ok, false);
+  assert.match(dup.error ?? '', /ambiguous/);
+});
+
+test('McpService.toolDetails and callToolRaw(readOnlyOnly) work end-to-end with a real MCP server', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-mod-ro-'));
+  const globalFile = join(dir, 'mcp.json');
+  const fixturePath = fileURLToPath(
+    new URL('./fixture-server.mjs', import.meta.url),
+  );
+
+  writeFileSync(
+    globalFile,
+    JSON.stringify({
+      mcpServers: {
+        fixture: {command: process.execPath, args: [fixturePath]},
+      },
+    }),
+  );
+
+  const service = new McpService({globalFile});
+
+  try {
+    const okRes = await service.callToolRaw(
+      'fixture',
+      'echo',
+      {text: 'hello'},
+      undefined,
+      {readOnlyOnly: true},
+    );
+
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.text, 'hello');
+
+    const details = service.toolDetails('fixture');
+    assert.deepEqual(
+      details.map(t => ({name: t.name, readOnly: t.readOnly})),
+      [
+        {name: 'echo', readOnly: true},
+        {name: 'shout', readOnly: false},
+      ],
+    );
+
+    const blocked = await service.callToolRaw(
+      'fixture',
+      'shout',
+      {text: 'hello'},
+      undefined,
+      {readOnlyOnly: true},
+    );
+
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.error ?? '', /not marked read-only/);
+  } finally {
+    await service.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
 });

@@ -2541,3 +2541,305 @@ test('keeps the order of what mods show when one restarts', async () => {
   assert.deepEqual(labels(), ['Another', 'Probe']);
   await h.manager.stop();
 });
+
+test('ctx.mcp enforces mcp.read, server/tool allowlists, filters read-only tools, notifies onChange, and aborts on stop', async () => {
+  const calls: Array<{
+    server: string;
+    tool: string;
+    args: Record<string, unknown>;
+  }> = [];
+
+  let abortedInFlight = false;
+  let releaseSlow: (() => void) | undefined;
+
+  const h = await createHarness([], {
+    mcp: {
+      server: name => {
+        if (name === 'google-calendar') {
+          return {
+            name,
+            state: 'connected',
+            signedIn: true,
+            tools: [
+              {name: 'list_events', description: 'List events', readOnly: true},
+              {name: 'get_event', description: 'Get event', readOnly: true},
+              {
+                name: 'create_event',
+                description: 'Create event',
+                readOnly: false,
+              },
+            ],
+          };
+        }
+
+        if (name === 'hibob') {
+          return {
+            name,
+            state: 'needs-auth',
+            signedIn: false,
+            tools: [],
+          };
+        }
+
+        return {
+          name,
+          state: 'not-configured',
+          signedIn: false,
+          tools: [],
+        };
+      },
+      call: async (server, tool, args, signal) => {
+        calls.push({server, tool, args});
+
+        if (tool === 'slow_read') {
+          return await new Promise(resolve => {
+            signal?.addEventListener('abort', () => {
+              abortedInFlight = true;
+              resolve({ok: false, text: '', error: 'aborted'});
+            });
+
+            releaseSlow = () => resolve({ok: true, text: 'done'});
+          });
+        }
+
+        if (server === 'hibob') {
+          return {ok: false, text: '', needsAuth: true, error: 'Needs sign-in'};
+        }
+
+        return {
+          ok: true,
+          text: JSON.stringify({events: ['Standup']}),
+          structuredContent: {events: ['Standup']},
+        };
+      },
+    },
+  });
+
+  // Mod without mcp.read permission
+  const noPermDir = join(h.userDir, 'no-mcp');
+  mkdirSync(noPermDir, {recursive: true});
+  writeFileSync(
+    join(noPermDir, 'mod.json'),
+    JSON.stringify({
+      id: 'no-mcp',
+      name: 'No MCP',
+      description: 'Missing mcp.read',
+      host: 'host.mjs',
+      permissions: [],
+      mcp: {'google-calendar': ['list_events']},
+    }),
+  );
+
+  writeFileSync(
+    join(noPermDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('servers', () => ctx.mcp.servers());
+        ctx.rpc.handle('call', () => ctx.mcp.call('google-calendar', 'list_events'));
+      },
+    };`,
+  );
+
+  // Mod with granular mcp.read permissions
+  const dashDir = join(h.userDir, 'dashboard');
+  mkdirSync(dashDir, {recursive: true});
+  writeFileSync(
+    join(dashDir, 'mod.json'),
+    JSON.stringify({
+      id: 'dashboard',
+      name: 'Personal Dashboard',
+      description: 'Reads calendar and leave.',
+      host: 'host.mjs',
+      permissions: ['mcp.read'],
+      mcp: {
+        'google-calendar': ['list_events', 'slow_read'],
+        hibob: ['*'],
+        todoist: ['list_tasks'],
+      },
+    }),
+  );
+
+  writeFileSync(
+    join(dashDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        let changeCount = 0;
+        const off = ctx.mcp.onChange(() => { changeCount++; });
+        ctx.rpc.handle('servers', () => ctx.mcp.servers());
+        ctx.rpc.handle('status', s => ctx.mcp.status(s));
+        ctx.rpc.handle('call', p => ctx.mcp.call(p.server, p.tool, p.args));
+        ctx.rpc.handle('changes', () => changeCount);
+        ctx.rpc.handle('unsub', () => { off(); return true; });
+      },
+    };`,
+  );
+
+  await h.manager.start();
+
+  // Permission enforcement
+  await assert.rejects(
+    () => h.manager.callRpc('no-mcp', 'servers', undefined),
+    /requires the "mcp.read" permission/,
+  );
+
+  await assert.rejects(
+    () => h.manager.callRpc('no-mcp', 'call', undefined),
+    /requires the "mcp.read" permission/,
+  );
+
+  // ModView exposes declared mcp map
+  const dashView = h.manager.view().mods.find(m => m.id === 'dashboard');
+  assert.deepEqual(dashView?.mcp, {
+    'google-calendar': ['list_events', 'slow_read'],
+    hibob: ['*'],
+    todoist: ['list_tasks'],
+  });
+
+  // servers() only returns declared servers and filters tools to allowed + readOnly
+  const servers = (await h.manager.callRpc(
+    'dashboard',
+    'servers',
+    undefined,
+  )) as Array<{
+    name: string;
+    state: string;
+    signedIn: boolean;
+    tools: Array<{name: string; readOnly: boolean}>;
+  }>;
+
+  assert.deepEqual(
+    servers.map(s => ({
+      name: s.name,
+      state: s.state,
+      signedIn: s.signedIn,
+      tools: s.tools.map(t => t.name),
+    })),
+    [
+      {
+        name: 'google-calendar',
+        state: 'connected',
+        signedIn: true,
+        tools: ['list_events'],
+      },
+      {name: 'hibob', state: 'needs-auth', signedIn: false, tools: []},
+      {name: 'todoist', state: 'not-configured', signedIn: false, tools: []},
+    ],
+  );
+
+  // Undeclared server or tool is rejected
+  await assert.rejects(
+    () => h.manager.callRpc('dashboard', 'status', 'slack'),
+    /must declare "slack" in mod.json "mcp"/,
+  );
+
+  await assert.rejects(
+    () =>
+      h.manager.callRpc('dashboard', 'call', {
+        server: 'google-calendar',
+        tool: 'get_event',
+      }),
+    /must declare "google-calendar\/get_event" in mod\.json "mcp"/,
+  );
+
+  await assert.rejects(
+    () =>
+      h.manager.callRpc('dashboard', 'call', {
+        server: 'google-calendar',
+        tool: 'create_event',
+      }),
+    /must declare "google-calendar\/create_event" in mod\.json "mcp"/,
+  );
+
+  // Allowed call succeeds and forwards args
+  const res = await h.manager.callRpc('dashboard', 'call', {
+    server: 'google-calendar',
+    tool: 'list_events',
+    args: {calendarId: 'primary'},
+  });
+
+  assert.deepEqual(res, {
+    ok: true,
+    text: JSON.stringify({events: ['Standup']}),
+    structuredContent: {events: ['Standup']},
+  });
+
+  assert.deepEqual(calls[0], {
+    server: 'google-calendar',
+    tool: 'list_events',
+    args: {calendarId: 'primary'},
+  });
+
+  // Wildcard server passes through and returns needsAuth cleanly
+  const hibobRes = await h.manager.callRpc('dashboard', 'call', {
+    server: 'hibob',
+    tool: 'timeoff_getOutOfOffice',
+  });
+
+  assert.deepEqual(hibobRes, {
+    ok: false,
+    text: '',
+    needsAuth: true,
+    error: 'Needs sign-in',
+  });
+
+  // onChange fires on manager.onMcpChanged() and respects unsubscribe
+  h.manager.onMcpChanged();
+  assert.equal(await h.manager.callRpc('dashboard', 'changes', undefined), 1);
+  await h.manager.callRpc('dashboard', 'unsub', undefined);
+  h.manager.onMcpChanged();
+  assert.equal(await h.manager.callRpc('dashboard', 'changes', undefined), 1);
+
+  // Stopping the mod aborts in-flight MCP calls
+  const slowPromise = h.manager
+    .callRpc('dashboard', 'call', {
+      server: 'google-calendar',
+      tool: 'slow_read',
+    })
+    .catch(() => 'stopped');
+
+  await new Promise(r => setTimeout(r, 10));
+  await h.manager.stop();
+  await slowPromise;
+  releaseSlow?.();
+  assert.equal(abortedInFlight, true);
+});
+
+test('workspace mod declaring mcp requires approval and re-review when mcp tools change', async () => {
+  const wsRoot = makeTempDir();
+  const h = await createHarness([
+    {workspaceId: 'ws-1', workspaceName: 'Demo', dir: wsRoot},
+  ]);
+
+  const modDir = join(wsRoot, '.n8n-werk', 'mods', 'ws-dash');
+  mkdirSync(modDir, {recursive: true});
+  const writeManifest = (tools: string[]) =>
+    writeFileSync(
+      join(modDir, 'mod.json'),
+      JSON.stringify({
+        id: 'ws-dash',
+        name: 'Workspace Dashboard',
+        description: 'Reads MCP',
+        host: 'host.mjs',
+        permissions: ['mcp.read'],
+        mcp: {'google-calendar': tools},
+      }),
+    );
+
+  writeManifest(['list_events']);
+  writeFileSync(join(modDir, 'host.mjs'), 'export default {onStart() {}};');
+
+  await h.manager.start();
+  const get = () => h.manager.view().mods.find(m => m.id === 'ws-dash')!;
+  assert.equal(get().status, 'needs-review');
+  assert.deepEqual(get().mcp, {'google-calendar': ['list_events']});
+
+  await h.manager.approve('ws-dash');
+  assert.equal(get().status, 'active');
+
+  // Adding a new MCP tool in mod.json invalidates approval and requires re-review
+  writeManifest(['list_events', 'list_calendars']);
+  await h.manager.refresh();
+  assert.equal(get().status, 'needs-review');
+
+  await h.manager.stop();
+});

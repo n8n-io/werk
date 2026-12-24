@@ -173,6 +173,50 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
         ctx.env.images,
       ),
     draftThread: (input, modName) => draftModThread(ctx, input, modName),
+    mcp: {
+      server: name => {
+        if (!ctx.mcpService) {
+          return {
+            name,
+            state: 'not-configured',
+            signedIn: false,
+            tools: [],
+          };
+        }
+
+        const status = ctx.mcpService.server(name);
+
+        if (!status) {
+          return {
+            name,
+            state: 'not-configured',
+            signedIn: false,
+            tools: [],
+          };
+        }
+
+        return {
+          name: status.name,
+          state: status.state,
+          signedIn: status.signedIn,
+          ...(status.error ? {error: status.error} : {}),
+          tools: ctx.mcpService.toolDetails(name),
+        };
+      },
+      call: (server, tool, args, signal) => {
+        if (!ctx.mcpService) {
+          return Promise.resolve({
+            ok: false,
+            text: '',
+            error: 'MCP is not available in this host.',
+          });
+        }
+
+        return ctx.mcpService.callToolRaw(server, tool, args, signal, {
+          readOnlyOnly: true,
+        });
+      },
+    },
     workspaceDirs: threadId => {
       const bot = ctx.bots.ofThread(threadId);
       if (!bot) return [];

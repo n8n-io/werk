@@ -1,5 +1,6 @@
 import {z} from 'zod';
 
+import {McpServerName} from '../mcp.ts';
 import type {ShowViewInput} from './views.ts';
 
 /** Where a mod lives: user-wide in the Loop data folder, or shared inside a workspace's `.n8n-loop/mods/`. */
@@ -37,9 +38,19 @@ export const ModPermission = z.enum([
   'ui.slots',
   'browser.open',
   'workspace.read',
+  'mcp.read',
   'network',
 ]);
 export type ModPermission = z.infer<typeof ModPermission>;
+
+/** Per-server allowlist of read-only MCP tool names a mod may call (or `["*"]` for all read-only tools on that server). */
+export const ModMcpPermissions = z
+  .record(McpServerName, z.array(z.string().min(1).max(120)).min(1).max(50))
+  .refine(
+    record => Object.keys(record).length <= 20,
+    'At most 20 MCP servers may be declared.',
+  );
+export type ModMcpPermissions = z.infer<typeof ModMcpPermissions>;
 
 /** Shape of a mod's `mod.json` manifest on disk. */
 export const ModManifest = z.object({
@@ -51,6 +62,7 @@ export const ModManifest = z.object({
   host: z.string().min(1).max(120).optional(),
   secrets: z.array(ModSecretSpec).max(20).optional(),
   permissions: z.array(ModPermission).max(20).optional(),
+  mcp: ModMcpPermissions.optional(),
 });
 export type ModManifest = z.infer<typeof ModManifest>;
 
@@ -92,6 +104,7 @@ export interface ModView {
   error?: string;
   errorCount: number;
   permissions: ModPermission[];
+  mcp?: Record<string, string[]>;
   secrets: ModSecretView[];
   hasHost: boolean;
   rpcMethods: string[];

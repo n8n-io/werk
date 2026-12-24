@@ -39,7 +39,8 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 
 - `id`: lowercase kebab-case (`/^[a-z0-9][a-z0-9-]{0,63}$/`).
 - `icon`, here and on every panel, rail page, command, menu item, badge, pill and banner: any Lucide icon's kebab-case name from lucide.dev/icons (e.g. `git-branch`, `chart-line`, `tree-palm`). A name Lucide doesn't have shows a generic blocks icon.
-- `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `browser.open`, `workspace.read`, `threads.events`, `threads.deliver`, `threads.draft`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `network`.
+- `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `browser.open`, `workspace.read`, `mcp.read`, `threads.events`, `threads.deliver`, `threads.draft`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `network`.
+- `mcp` (optional, used with `mcp.read`): object mapping connected MCP server names to arrays of allowed read-only tool names (or `["*"]` for all read-only tools on that server), e.g. `{"google-calendar": ["list_events", "list_calendars"]}`. Non-read-only tools are always blocked at runtime.
 - `secrets`: keys must match `/^[A-Z][A-Z0-9_]{0,63}$/`. **Never** ask the user to paste secrets into chat or hardcode them in files. Declare them in `mod.json`, read them via `ctx.secrets.get('KEY')`, and tell the user to enter them in **Settings → Mods** (where they are stored encrypted).
 
 ## Host entrypoint (`host.ts`)
@@ -134,6 +135,7 @@ export default {
   - `setStatusPill(id, {slot, label, detail?, icon?, tone?, rpcMethod?, rpcPayload?} | null)`
   - `setComposerBanner(id, {text, detail?, icon?, tone?, threadId?, action?: {label, rpcMethod, rpcPayload?}} | null)`: a message above the message box, for something that needs the user now. Clear it with `null` once it's dealt with; the button doesn't clear it. The method receives `rpcPayload` with `threadId` and `projectId` added.
 - `ctx.workspace`: `projects()` (id, name, dirs), `threads(projectId?)` (id, title, projectId, branch, running, updatedAt)
+- `ctx.mcp` (needs `mcp.read` + `mcp` map in `mod.json`): `servers()` (status + allowed read-only tools for declared servers), `status(server)` (`{name, state, signedIn, error?, tools}` — `state` is `'not-configured'` if the server isn't set up in Werk), `call(server, tool, args?, {timeoutMs?, signal?})` (direct read-only tool call reusing Werk's OAuth session, returns `{ok, text, structuredContent?, needsAuth?, error?}`), `onChange(fn)` (fires when MCP connection/auth status changes)
 - `ctx.onThreadEvent(fn)`, `ctx.onTurnFinished(fn)`, `ctx.onBotEvent(fn)`, `ctx.extendBotPrompt(fn)`
 - `ctx.bots`: `all()`, `get(id)`, `ofThread(threadId)`, `deliver(threadId, {text, attachments?, external?})`
 - `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`, `draft({prompt, projectId?, threadId?})` (needs `threads.draft`: opens a new thread's page with `prompt` in its box; the user reads, edits and sends it, so it runs with their usual model and access. Pass the command/menu `context.threadId` to open it where that thread works, or a `projectId` for that workspace's main checkout. Only works while handling a command, menu item or RPC call. It returns nothing, as no thread exists until the user sends. Does nothing in the CLI)
