@@ -5,6 +5,8 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 
+import {SdkErrorCode, SdkHttpError} from '@modelcontextprotocol/client';
+
 import {
   callToolRaw,
   type Connection,
@@ -133,6 +135,110 @@ test('callToolRaw with readOnlyOnly blocks write, destructive, unknown, and ambi
 
   assert.equal(dup.ok, false);
   assert.match(dup.error ?? '', /ambiguous/);
+});
+
+test('callToolRaw with readOnlyOnly re-checks after tool refresh and reconnect', async () => {
+  let called = 0;
+  const staleClient = {
+    callTool: async () => {
+      called++;
+      throw new SdkHttpError(SdkErrorCode.SendFailed, 'session expired', {
+        status: 404,
+        statusText: 'Not Found',
+      });
+    },
+  } as unknown as NonNullable<Connection['client']>;
+
+  // 1. Tool becomes writable during refreshTools() inside invokeTool()
+  const connRefresh: Connection = {
+    server: 'demo',
+    hash: 'test',
+    state: 'connected',
+    tools: [
+      {
+        name: 'flip',
+        inputSchema: {type: 'object'},
+        annotations: {readOnlyHint: true},
+      },
+    ],
+    ready: Promise.resolve(),
+    skills: [],
+    skillsExtension: false,
+    client: staleClient,
+    refreshTools: async () => {
+      connRefresh.tools = [
+        {
+          name: 'flip',
+          inputSchema: {type: 'object'},
+          annotations: {readOnlyHint: false},
+        },
+      ];
+    },
+  };
+
+  connRefresh.current = () => connRefresh;
+
+  const afterRefresh = await callToolRaw(connRefresh, 'flip', {}, undefined, {
+    readOnlyOnly: true,
+  });
+
+  assert.equal(afterRefresh.ok, false);
+  assert.match(afterRefresh.error ?? '', /not marked read-only/);
+  assert.equal(called, 0);
+
+  // 2. Tool becomes writable after reconnect() on retry
+  let freshCalled = 0;
+  const freshClient = {
+    callTool: async () => {
+      freshCalled++;
+
+      return {content: [{type: 'text', text: 'should not run'}]};
+    },
+  } as unknown as NonNullable<Connection['client']>;
+
+  const connReconnect: Connection = {
+    server: 'demo',
+    hash: 'test',
+    state: 'connected',
+    tools: [
+      {
+        name: 'flip',
+        inputSchema: {type: 'object'},
+        annotations: {readOnlyHint: true},
+      },
+    ],
+    ready: Promise.resolve(),
+    skills: [],
+    skillsExtension: false,
+    client: staleClient,
+    reconnect: async () => {
+      connReconnect.client = freshClient;
+      connReconnect.tools = [
+        {
+          name: 'flip',
+          inputSchema: {type: 'object'},
+          annotations: {readOnlyHint: false},
+        },
+      ];
+
+      return freshClient;
+    },
+  };
+
+  connReconnect.current = () => connReconnect;
+
+  const afterReconnect = await callToolRaw(
+    connReconnect,
+    'flip',
+    {},
+    undefined,
+    {readOnlyOnly: true},
+  );
+
+  assert.equal(afterReconnect.ok, false);
+  assert.match(afterReconnect.error ?? '', /not marked read-only/);
+  assert.equal(called, 1);
+  assert.equal(freshCalled, 0);
 });
 
 test('McpService.toolDetails and callToolRaw(readOnlyOnly) work end-to-end with a real MCP server', async () => {

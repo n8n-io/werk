@@ -740,6 +740,30 @@ function schemaError(err: unknown): boolean {
   );
 }
 
+class ReadOnlyToolError extends Error {}
+
+function assertReadOnlyTool(active: Connection, name: string): void {
+  const matches = active.tools.filter(t => t.name === name);
+
+  if (matches.length === 0) {
+    throw new ReadOnlyToolError(
+      `Tool "${name}" was not found on MCP server "${active.server}".`,
+    );
+  }
+
+  if (matches.length > 1) {
+    throw new ReadOnlyToolError(
+      `Tool "${name}" on MCP server "${active.server}" is ambiguous.`,
+    );
+  }
+
+  if (!isReadableTool(active, matches[0]!)) {
+    throw new ReadOnlyToolError(
+      `Tool "${name}" on MCP server "${active.server}" is not marked read-only and cannot be called by mods.`,
+    );
+  }
+}
+
 async function invokeTool(
   conn: Connection,
   client: Client,
@@ -748,6 +772,7 @@ async function invokeTool(
   signal?: AbortSignal,
   opts?: {
     approvedAsRead?: boolean;
+    readOnlyOnly?: boolean;
     pinned?: () => boolean;
     label?: string;
     askApproval?: AskApprovalFn;
@@ -759,6 +784,18 @@ async function invokeTool(
 
   if (opts?.pinned && !opts.pinned())
     throw new Error('The followed account or connection changed.');
+
+  if (opts?.readOnlyOnly) {
+    if (
+      active.client === client &&
+      !active.tools.some(t => t.name === name) &&
+      active.refreshTools
+    ) {
+      await active.refreshTools(true).catch(() => {});
+    }
+
+    assertReadOnlyTool(active, name);
+  }
 
   // A pinned wrapper may have passed approval as a read before discovery changed.
   if (
@@ -1275,40 +1312,15 @@ export async function callToolRaw(
     };
   }
 
-  if (opts?.readOnlyOnly) {
-    let matches = active.tools.filter(t => t.name === tool);
-
-    if (matches.length === 0 && active.refreshTools) {
-      await active.refreshTools(true).catch(() => {});
-      matches = active.tools.filter(t => t.name === tool);
-    }
-
-    if (matches.length === 0) {
-      return {
-        ok: false,
-        text: '',
-        error: `Tool "${tool}" was not found on MCP server "${active.server}".`,
-      };
-    }
-
-    if (matches.length > 1) {
-      return {
-        ok: false,
-        text: '',
-        error: `Tool "${tool}" on MCP server "${active.server}" is ambiguous.`,
-      };
-    }
-
-    if (!isReadableTool(active, matches[0]!)) {
-      return {
-        ok: false,
-        text: '',
-        error: `Tool "${tool}" on MCP server "${active.server}" is not marked read-only and cannot be called by mods.`,
-      };
-    }
-  }
-
-  const invoke = (c: Client) => invokeTool(active, c, tool, input, signal);
+  const invoke = (c: Client) =>
+    invokeTool(
+      active,
+      c,
+      tool,
+      input,
+      signal,
+      opts?.readOnlyOnly ? {readOnlyOnly: true} : undefined,
+    );
 
   let result: CallToolResult;
 
@@ -1316,6 +1328,7 @@ export async function callToolRaw(
     result = await withReadRetries(active, client, tool, signal, invoke);
   } catch (err) {
     if (
+      err instanceof ReadOnlyToolError ||
       err instanceof TemporaryToolError ||
       schemaError(err) ||
       signal?.aborted
