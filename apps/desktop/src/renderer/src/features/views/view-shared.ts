@@ -100,10 +100,14 @@ export const ICONS: Record<(typeof VIEW_ICONS)[number], LucideIcon> = {
 };
 
 /** A view's icon: one of the short names, else any Lucide icon by its kebab-case name. */
-export const iconOf = (name?: string): LucideIcon | undefined =>
-  name && Object.hasOwn(ICONS, name)
-    ? ICONS[name as keyof typeof ICONS]
-    : lucideIcon(name);
+export const iconOf = (name?: string): LucideIcon | undefined => {
+  if (typeof name !== 'string' || !name) return undefined;
+  const key = name.trim().toLowerCase();
+
+  return Object.hasOwn(ICONS, key)
+    ? ICONS[key as keyof typeof ICONS]
+    : lucideIcon(key);
+};
 
 /** Coloured words: good news, attention, bad news. Readable in both light and dark themes. */
 export const TONE_TEXT: Record<Tone, string> = {

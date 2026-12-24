@@ -193,8 +193,13 @@ const GLYPH_KEYWORDS: Record<ProjectGlyphId, string> = {
 };
 
 /** The drawing for a stored glyph id: the first set's, else the Lucide icon of that name (an emoji has none). */
-const glyphComponent = (id: string): GlyphComponent | undefined =>
-  Object.hasOwn(GLYPHS, id) ? GLYPHS[id as ProjectGlyphId] : lucideIcon(id);
+const glyphComponent = (id: string): GlyphComponent | undefined => {
+  const key = id.trim().toLowerCase();
+
+  return Object.hasOwn(GLYPHS, key)
+    ? GLYPHS[key as ProjectGlyphId]
+    : lucideIcon(key);
+};
 
 interface GlyphOption {
   id: string;
@@ -233,7 +238,7 @@ const GLYPH_OPTIONS: GlyphOption[] = (() => {
 
   for (const name of LUCIDE_ICON_NAMES) {
     const Icon = lucideIcon(name);
-    if (!Icon || name in GLYPHS || drawn.has(Icon)) continue;
+    if (!Icon || Object.hasOwn(GLYPHS, name) || drawn.has(Icon)) continue;
     drawn.add(Icon);
     options.push({
       id: name,
@@ -644,6 +649,8 @@ export function ProjectIconPicker({
 
         if (nextOpen) {
           setUploadError(null);
+          setQuery('');
+          setPage({needle: '', shown: GLYPH_PAGE});
           setTab(value?.image ? 'image' : 'icon');
         }
       }}
