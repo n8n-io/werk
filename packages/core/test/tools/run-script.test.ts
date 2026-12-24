@@ -2477,3 +2477,205 @@ test('jobs.wake() does not prematurely detach a foreground sh() inside run_scrip
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('bg.wait(scriptId) clamps to run_script timeout_ms, wakes on jobs.wake(), and bg.stop(scriptId) settles and reports detached jobs', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+
+  try {
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    };
+
+    // Start a background script that detaches a job and then runs a long sleep.
+    const started = await tool.run(
+      {
+        title: 'bg script with detached job',
+        background: true,
+        code: `
+          await sh('sleep 30', {timeoutMs: 1000});
+          await sh('sleep 30');
+        `,
+      },
+      ctx,
+    );
+
+    const {scriptId} = JSON.parse(started.output) as {scriptId: string};
+
+    // 1. bg.wait(scriptId, 60000) inside a timeout_ms: 4500 script returns cleanly before script timeout.
+    const capped = await tool.run(
+      {
+        title: 'capped wait',
+        timeout_ms: 4500,
+        code: `return await bg.wait(${JSON.stringify(scriptId)}, 60000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(capped.ok, true, capped.output);
+    const cappedParsed = JSON.parse(capped.output) as {
+      timedOut?: boolean;
+      result: {status: string; backgroundJobs?: Array<{id: string}>};
+    };
+
+    assert.equal(cappedParsed.timedOut, undefined);
+    assert.equal(cappedParsed.result.status, 'running');
+    assert.equal(cappedParsed.result.backgroundJobs?.length, 1);
+
+    // 2. bg.wait(scriptId, 30000) wakes immediately when jobs.wake() fires (mid-turn steer).
+    const t0 = Date.now();
+    setTimeout(() => jobs.wake(), 250);
+    const woken = await tool.run(
+      {
+        title: 'woken wait',
+        code: `return await bg.wait(${JSON.stringify(scriptId)}, 30000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(woken.ok, true, woken.output);
+    assert.ok(Date.now() - t0 < 5000);
+    const wokenParsed = JSON.parse(woken.output) as {
+      result: {status: string; note?: string};
+    };
+
+    assert.equal(wokenParsed.result.status, 'running');
+    assert.match(wokenParsed.result.note ?? '', /user sent a message/);
+
+    // 3. bg.stop(scriptId) settles the script's in-flight sh() and reports its detached backgroundJobs.
+    const stopped = await tool.run(
+      {
+        title: 'stop bg script',
+        code: `return await bg.stop(${JSON.stringify(scriptId)});`,
+      },
+      ctx,
+    );
+
+    assert.equal(stopped.ok, true, stopped.output);
+    const stoppedParsed = JSON.parse(stopped.output) as {
+      result: {status: string; backgroundJobs?: Array<{id: string}>};
+    };
+
+    assert.equal(stoppedParsed.result.status, 'stopped');
+    assert.equal(stoppedParsed.result.backgroundJobs?.length, 1);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('bg.wait(jobId) reports stoppedBy: user and warns not to restart when the user stops the job', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+
+  try {
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+    };
+
+    const started = await tool.run(
+      {
+        title: 'start slow job',
+        code: `return await sh('sleep 30', {timeoutMs: 1000});`,
+      },
+      ctx,
+    );
+
+    const {result} = JSON.parse(started.output) as {result: {job: string}};
+    setTimeout(() => jobs.stop(result.job, 'user'), 250);
+
+    const waited = await tool.run(
+      {
+        title: 'wait on user-stopped job',
+        code: `return await bg.wait(${JSON.stringify(result.job)}, 10000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(waited.ok, true, waited.output);
+    const parsed = JSON.parse(waited.output) as {
+      result: {status: string; stoppedBy?: string; note?: string};
+    };
+
+    assert.equal(parsed.result.status, 'stopped');
+    assert.equal(parsed.result.stoppedBy, 'user');
+    assert.match(
+      parsed.result.note ?? '',
+      /The user stopped it: don't restart/,
+    );
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('bg.wait(jobId) returns immediately when already steered, and bg.wait(unknownScript) explains restart loss', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const tool = runScriptTool();
+
+  try {
+    let steered = false;
+    const ctx = {
+      sandbox,
+      jobs,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+      steered: () => steered,
+    };
+
+    const started = await tool.run(
+      {
+        title: 'start slow job',
+        code: `return await sh('sleep 30', {timeoutMs: 1000});`,
+      },
+      ctx,
+    );
+
+    const {result} = JSON.parse(started.output) as {result: {job: string}};
+
+    steered = true;
+    const t0 = Date.now();
+    const waited = await tool.run(
+      {
+        title: 'wait while already steered',
+        code: `return await bg.wait(${JSON.stringify(result.job)}, 30000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(waited.ok, true, waited.output);
+    assert.ok(Date.now() - t0 < 2000);
+    const parsed = JSON.parse(waited.output) as {
+      result: {status: string; note?: string};
+    };
+
+    assert.equal(parsed.result.status, 'running');
+    assert.match(parsed.result.note ?? '', /user sent a message/);
+
+    const missing = await tool.run(
+      {
+        title: 'wait unknown bg script',
+        code: `return await bg.wait('scr_missing', 1000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(missing.ok, false);
+    assert.match(missing.output, /app restart or settings change/);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

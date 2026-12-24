@@ -1079,8 +1079,20 @@ export class ThreadRegistry {
   private endLostJobs(threadId: string, events: CoreEvent[]): boolean {
     const open = new Map<string, Extract<CoreEvent, {type: 'job.updated'}>>();
 
+    let files = this.outputFiles.get(threadId);
+
     for (const e of events) {
       if (e.type !== 'job.updated') continue;
+
+      if (e.logFile) {
+        if (!files) {
+          files = new Set<string>();
+          this.outputFiles.set(threadId, files);
+        }
+
+        files.add(e.logFile);
+      }
+
       if (e.state === 'running') open.set(e.jobId, e);
       else open.delete(e.jobId);
     }

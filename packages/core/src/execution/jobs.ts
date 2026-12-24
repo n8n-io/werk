@@ -301,6 +301,7 @@ export class Jobs {
   onEvent: (event: CoreEventInput) => void = () => {};
   private readonly jobs = new Map<string, Job>();
   private readonly lostJobs = new Map<string, LostJob & {reported: boolean}>();
+  private readonly wakeListeners = new Set<() => void>();
 
   /** Running jobs currently detached in the background. */
   runningBackground(): Job[] {
@@ -369,9 +370,19 @@ export class Jobs {
     for (const job of this.running()) job.stop();
   }
 
-  /** Ends the waits on every job early, because the user sent a message the agent should see. */
+  /** Subscribes to user-steer wake signals (used by `bg.wait` on background scripts). Returns an unsubscribe fn. */
+  onWake(fn: () => void): () => void {
+    this.wakeListeners.add(fn);
+
+    return () => {
+      this.wakeListeners.delete(fn);
+    };
+  }
+
+  /** Ends the waits on every job and background-script waiter early, because the user sent a message. */
   wake(): void {
     for (const job of this.running()) job.notify('woken');
+    for (const fn of this.wakeListeners) fn();
   }
 
   /** Records a job of an earlier run that ended when the app closed, so the agent is told at its next turn. */

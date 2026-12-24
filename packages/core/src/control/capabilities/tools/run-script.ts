@@ -79,6 +79,7 @@ interface BgScriptRecord {
   logs: string[];
   fileEdits: ToolFileEdit[];
   images: ToolImage[];
+  detachedJobs: Job[];
   result?: unknown;
   error?: string;
   logFile: string;
@@ -1218,14 +1219,23 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           // Once its ending has been read here, the next turn doesn't announce it again.
           if (!job.running) job.reported = true;
 
+          const stoppedNote =
+            job.stoppedBy === 'user'
+              ? "The user stopped it: don't restart it unless they ask."
+              : undefined;
+
+          const mergedNote =
+            [note, stoppedNote].filter(Boolean).join(' ') || undefined;
+
           return {
             id: job.id,
             command: job.command,
             status: job.running ? 'running' : job.state,
+            ...(job.stoppedBy ? {stoppedBy: job.stoppedBy} : {}),
             exitCode: job.exitCode,
             elapsedMs: (job.endedAt ?? Date.now()) - job.startedAt,
             output,
-            ...(note ? {note} : {}),
+            ...(mergedNote ? {note: mergedNote} : {}),
             logFile: job.logFile,
           };
         };
@@ -1235,16 +1245,21 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           let note: string | undefined;
 
           if (job.running) {
-            const limit = Math.min(waitMs, MAX_TIMEOUT_MS, timeLeft());
-            ctx.jobs!.update(job, {waiting: true});
-            const r = await job.wait(limit, scriptSignal);
-            if (job.running) ctx.jobs!.update(job, {waiting: false});
-            note =
-              r === 'woken'
-                ? 'Stopped waiting because the user sent a message: return and reply to it before waiting again.'
-                : r === 'quiet'
-                  ? "It has printed nothing for 2 minutes; it may be waiting for input it can't get."
-                  : undefined;
+            if (ctx.steered?.()) {
+              note =
+                'Stopped waiting because the user sent a message: return and reply to it before waiting again.';
+            } else {
+              const limit = Math.min(waitMs, MAX_TIMEOUT_MS, timeLeft());
+              ctx.jobs!.update(job, {waiting: true});
+              const r = await job.wait(limit, scriptSignal);
+              if (job.running) ctx.jobs!.update(job, {waiting: false});
+              note =
+                r === 'woken'
+                  ? 'Stopped waiting because the user sent a message: return and reply to it before waiting again.'
+                  : r === 'quiet'
+                    ? "It has printed nothing for 2 minutes; it may be waiting for input it can't get."
+                    : undefined;
+            }
           }
 
           return jobView(job, job.read(), note);
@@ -1259,6 +1274,43 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }
 
           return jobView(job, job.read());
+        };
+
+        const scriptDetachedJobs = (s: BgScriptRecord) =>
+          s.detachedJobs
+            .filter(j => j.running)
+            .map(j => ({
+              id: j.id,
+              command: j.command,
+              elapsedMs: Date.now() - j.startedAt,
+              logFile: j.logFile,
+            }));
+
+        const stopBgScript = async (s: BgScriptRecord) => {
+          if (s.status === 'running') {
+            s.status = 'stopped';
+            s.endedAt = Date.now();
+            s.abort.abort();
+
+            let grace: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+              s.done,
+              new Promise<void>(resolve => {
+                grace = setTimeout(resolve, 3_000);
+                grace.unref();
+              }),
+            ]);
+
+            if (grace) clearTimeout(grace);
+          }
+
+          const backgroundJobs = scriptDetachedJobs(s);
+
+          return {
+            id: s.id,
+            status: s.status,
+            ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
+          };
         };
 
         const bgApi = Object.freeze(
@@ -1296,9 +1348,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               }
 
               const s = bgScripts.get(id);
-              if (!s) throw new Error(`Unknown background script "${id}"`);
+              if (!s)
+                throw new Error(
+                  `Unknown background script "${id}" (if it was started before an app restart or settings change, it is no longer running).`,
+                );
               if (s.fileEdits.length) fileEdits.push(...s.fileEdits.splice(0));
               if (s.images.length) images.push(...s.images.splice(0));
+
+              const backgroundJobs = scriptDetachedJobs(s);
 
               return {
                 id: s.id,
@@ -1307,6 +1364,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 calls: s.calls,
                 elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
                 logs: s.logs.slice(-50),
+                ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
                 ...(s.status === 'completed' ? {result: s.result} : {}),
                 ...(s.error ? {error: s.error} : {}),
                 logFile: s.logFile,
@@ -1318,24 +1376,55 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 usedJobs = true;
                 if (isJobId(id)) return waitJob(id, waitMs);
                 const s = bgScripts.get(id);
-                if (!s) throw new Error(`Unknown background script "${id}"`);
+                if (!s)
+                  throw new Error(
+                    `Unknown background script "${id}" (if it was started before an app restart or settings change, it is no longer running).`,
+                  );
+
+                let note: string | undefined;
 
                 if (s.status === 'running') {
-                  let t: ReturnType<typeof setTimeout> | undefined;
-                  await Promise.race([
-                    s.done,
-                    new Promise<void>(resolve => {
-                      t = setTimeout(resolve, Math.min(waitMs, MAX_TIMEOUT_MS));
-                      t.unref();
-                    }),
-                  ]);
+                  if (ctx.steered?.()) {
+                    note =
+                      'Stopped waiting because the user sent a message: return and reply to it before waiting again.';
+                  } else {
+                    const limit = Math.min(waitMs, MAX_TIMEOUT_MS, timeLeft());
+                    let t: ReturnType<typeof setTimeout> | undefined;
+                    let offWake: (() => void) | undefined;
+                    let onAbort: (() => void) | undefined;
 
-                  if (t) clearTimeout(t);
+                    const reason = await Promise.race([
+                      s.done.then(() => 'done' as const),
+                      new Promise<'timeout' | 'woken' | 'aborted'>(resolve => {
+                        t = setTimeout(() => resolve('timeout'), limit);
+                        t.unref();
+                        offWake = ctx.jobs?.onWake(() => resolve('woken'));
+                        onAbort = () => resolve('aborted');
+                        scriptSignal.addEventListener('abort', onAbort, {
+                          once: true,
+                        });
+                      }),
+                    ]);
+
+                    if (t) clearTimeout(t);
+                    offWake?.();
+
+                    if (onAbort) {
+                      scriptSignal.removeEventListener('abort', onAbort);
+                    }
+
+                    if (reason === 'woken') {
+                      note =
+                        'Stopped waiting because the user sent a message: return and reply to it before waiting again.';
+                    }
+                  }
                 }
 
                 if (s.fileEdits.length)
                   fileEdits.push(...s.fileEdits.splice(0));
                 if (s.images.length) images.push(...s.images.splice(0));
+
+                const backgroundJobs = scriptDetachedJobs(s);
 
                 return {
                   id: s.id,
@@ -1344,6 +1433,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   calls: s.calls,
                   elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
                   logs: s.logs.slice(-50),
+                  ...(note ? {note} : {}),
+                  ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
                   ...(s.status === 'completed' ? {result: s.result} : {}),
                   ...(s.error ? {error: s.error} : {}),
                   logFile: s.logFile,
@@ -1364,15 +1455,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               if (isJobId(id)) return guarded(stopJob)(id);
               const s = bgScripts.get(id);
-              if (!s) throw new Error(`Unknown background script "${id}"`);
+              if (!s)
+                throw new Error(
+                  `Unknown background script "${id}" (if it was started before an app restart or settings change, it is no longer running).`,
+                );
 
-              if (s.status === 'running') {
-                s.status = 'stopped';
-                s.endedAt = Date.now();
-                s.abort.abort();
-              }
-
-              return {id: s.id, status: s.status};
+              return guarded(stopBgScript)(s);
             },
           }),
         );
@@ -1540,6 +1628,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           logs: [],
           fileEdits: [],
           images: [],
+          detachedJobs: [],
           logFile,
           abort,
           done: Promise.resolve(),
@@ -1587,6 +1676,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           record.logs,
           record.fileEdits,
           record.images,
+          undefined,
+          undefined,
+          [],
+          undefined,
+          record.detachedJobs,
         ).then(
           async value => {
             if (record.status === 'running') {
