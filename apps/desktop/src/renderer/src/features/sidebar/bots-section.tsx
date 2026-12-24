@@ -653,6 +653,11 @@ export function BotTreeList({
           const active = activeBotId === bot.id;
           const routines = bot.routines.filter(r => r.prompt.trim());
           const busyReason = routineBusyReason(bot, thread);
+          const foldLabel = collapsed
+            ? descendantCount > 0
+              ? `Expand ${bot.name} (${descendantCount} hidden ${descendantCount === 1 ? 'report' : 'reports'})`
+              : `Expand ${bot.name} reports`
+            : `Collapse ${bot.name} reports`;
 
           return (
             <Fragment key={bot.id}>
@@ -744,13 +749,13 @@ export function BotTreeList({
                             <button
                               type="button"
                               data-bot-fold
-                              aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${bot.name} reports`}
+                              aria-label={foldLabel}
                               aria-expanded={!collapsed}
                               onClick={() => toggleFold(bot.id)}
                               className="relative inline-flex h-4 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 text-[10.5px] font-normal text-muted-soft transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-hairline-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
                             >
                               {collapsed && descendantCount > 0 && (
-                                <span className="tabular-nums">
+                                <span aria-hidden className="tabular-nums">
                                   {descendantCount}
                                 </span>
                               )}
@@ -786,14 +791,10 @@ export function BotTreeList({
                             )}
                           />
                         ) : (
-                          thread && (
-                            <span className="pointer-events-none flex shrink-0 items-center">
-                              <ThreadStatusMark thread={thread} />
-                            </span>
-                          )
+                          thread && <ThreadStatusMark thread={thread} />
                         )}
                       </div>
-                      <SidebarRowActions>
+                      <SidebarRowActions inline>
                         <SidebarAction
                           title="Bot settings"
                           aria-label={`Settings for ${bot.name}`}
