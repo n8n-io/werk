@@ -11,6 +11,7 @@ import {APICallError} from 'ai';
 
 import {
   contextOverflow,
+  isConnectionTimeoutError,
   isTransientStreamError,
   staleThinking,
 } from './errors.ts';
@@ -37,6 +38,12 @@ export const STREAM_STALL_TIMEOUT_MS = 120_000;
 /** At most one automatic retry when a stream stalls silently mid-reply, so a wedged provider doesn't loop for minutes. */
 export const MAX_STALL_RETRIES = 1;
 
+/**
+ * At most one automatic retry when the provider doesn't start answering in time or a socket times out after waiting
+ * past `FAST_FAILURE_MS`, so a wedged request gets a fresh connection without looping for minutes.
+ */
+export const MAX_TIMEOUT_RETRIES = 1;
+
 /** A try that took longer than this to fail (before any output arrived) isn't made again. */
 export const FAST_FAILURE_MS = 30_000;
 
@@ -51,6 +58,8 @@ export interface ModelRetryDecision {
   delayMs: number;
   /** Short label for the UI loading row, e.g. "503 overloaded". */
   reason?: string;
+  /** Cap shown in the UI's `attempt/maxAttempts` counter when lower than `MAX_MODEL_TRIES`. */
+  maxAttempts?: number;
 }
 
 /**
@@ -64,6 +73,7 @@ export function decideModelRetry(
     attemptMs,
     elapsedMs,
     received = false,
+    timedOut = false,
     stalled = false,
     backoffMs,
   }: {
@@ -72,6 +82,8 @@ export function decideModelRetry(
     elapsedMs: number;
     /** True once any non-silent stream part arrived on this or an earlier attempt of the step. */
     received?: boolean;
+    /** True when our first-response timer aborted the attempt before any part arrived. */
+    timedOut?: boolean;
     /** True when our mid-stream stall timer aborted the attempt. */
     stalled?: boolean;
     /** Optional backoff schedule override (mainly for tests). */
@@ -89,24 +101,53 @@ export function decideModelRetry(
   const schedule = backoffMs ?? BACKOFF_MS;
   const fallbackDelay = schedule[tries - 1] ?? schedule.at(-1) ?? 0;
 
+  if (timedOut) {
+    if (tries > MAX_TIMEOUT_RETRIES) return no;
+
+    return {
+      retry: true,
+      delayMs: fallbackDelay,
+      reason: 'Response timed out',
+      maxAttempts: MAX_TIMEOUT_RETRIES + 1,
+    };
+  }
+
   if (stalled) {
     if (tries > MAX_STALL_RETRIES) return no;
 
-    return {retry: true, delayMs: fallbackDelay, reason: 'Stream stalled'};
+    return {
+      retry: true,
+      delayMs: fallbackDelay,
+      reason: 'Stream stalled',
+      maxAttempts: MAX_STALL_RETRIES + 1,
+    };
   }
 
+  const transientStream = isTransientStreamError(err);
   const retryable = APICallError.isInstance(err)
     ? err.isRetryable ||
       err.statusCode === undefined ||
       err.statusCode < 300 ||
-      isTransientStreamError(err)
-    : isTransientStreamError(err);
+      transientStream
+    : transientStream;
 
   if (!retryable) return no;
 
   // Before any output arrives, keep the fast-failure and total-window caps so a provider holding requests for >30s
-  // before returning 503 isn't retried three times. Once output has started, always allow bounded mid-stream recovery.
-  if (!received && attemptMs > FAST_FAILURE_MS) return no;
+  // before returning 503 isn't retried three times. A dead/timed-out socket (e.g. `read ETIMEDOUT` at ~70s) still
+  // gets one bounded retry on a fresh connection. Once output has started, always allow bounded mid-stream recovery.
+  if (!received && attemptMs > FAST_FAILURE_MS) {
+    if (transientStream && tries <= MAX_TIMEOUT_RETRIES) {
+      return {
+        retry: true,
+        delayMs: fallbackDelay,
+        reason: shortRetryReason(err),
+        maxAttempts: MAX_TIMEOUT_RETRIES + 1,
+      };
+    }
+
+    return no;
+  }
 
   const delayMs = APICallError.isInstance(err)
     ? retryDelay(err, fallbackDelay)
@@ -130,6 +171,7 @@ export function shortRetryReason(err: unknown): string {
     if (status !== undefined && status < 300) return 'Connection reset';
   }
 
+  if (isConnectionTimeoutError(err)) return 'Connection timed out';
   if (isTransientStreamError(err)) return 'Connection reset';
 
   return 'Connection error';

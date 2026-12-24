@@ -568,9 +568,11 @@ export async function runModelStep(
   const retryStep = async (opts: {
     delayMs: number;
     reason?: string;
+    maxAttempts?: number;
     interruptedTool: boolean;
   }): Promise<ModelStepResult> => {
     const nextAttempt = tries + 1;
+    const maxAttempts = opts.maxAttempts ?? MAX_MODEL_TRIES;
 
     if (opts.interruptedTool) {
       finishDangling(
@@ -587,7 +589,7 @@ export async function runModelStep(
         type: 'model.status',
         phase: 'retrying',
         attempt: nextAttempt,
-        maxAttempts: MAX_MODEL_TRIES,
+        maxAttempts,
         ...(opts.reason && {reason: opts.reason}),
         delayMs: opts.delayMs,
         at: Date.now(),
@@ -616,7 +618,7 @@ export async function runModelStep(
       type: 'model.status',
       phase: 'waiting',
       attempt: nextAttempt,
-      maxAttempts: MAX_MODEL_TRIES,
+      maxAttempts,
       ...(opts.reason && {reason: opts.reason}),
       at: Date.now(),
     });
@@ -693,21 +695,21 @@ export async function runModelStep(
     // Transient provider failure (before output or mid-stream) or mid-stream stall: retry with backoff and tell the UI.
     const now = Date.now();
     const received = lastPartAt !== undefined || Boolean(priorWritten);
-    const decision = !timedOutOnFirstResponse
-      ? decideModelRetry(streamError, {
-          tries,
-          attemptMs: now - callStart,
-          elapsedMs: now - overallStart,
-          received,
-          stalled: timedOutOnStall,
-          backoffMs: ctx.opts.retryBackoffMs,
-        })
-      : undefined;
+    const decision = decideModelRetry(streamError, {
+      tries,
+      attemptMs: now - callStart,
+      elapsedMs: now - overallStart,
+      received,
+      timedOut: timedOutOnFirstResponse && lastPartAt === undefined,
+      stalled: timedOutOnStall,
+      backoffMs: ctx.opts.retryBackoffMs,
+    });
 
-    if (decision?.retry) {
+    if (decision.retry) {
       return retryStep({
         delayMs: decision.delayMs,
         reason: decision.reason,
+        maxAttempts: decision.maxAttempts,
         interruptedTool: startedIds.size > 0,
       });
     }
