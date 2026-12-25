@@ -833,12 +833,14 @@ export class SettingsStore {
   }
 
   private catalogModelIdForCredential(
-    c: Pick<StoredCredential, 'providerId' | 'authKind'>,
+    c: Pick<StoredCredential, 'id' | 'providerId' | 'authKind'>,
     modelId: string,
   ): string {
-    return this.isSubscriptionCredential(c)
-      ? `${c.authKind}/${modelId}`
-      : `${c.providerId}/${modelId}`;
+    if (this.isSubscriptionCredential(c)) return `${c.authKind}/${modelId}`;
+    if (c.providerId === 'custom')
+      return `custom/${c.id}/${c.providerId}/${modelId}`;
+
+    return `${c.providerId}/${modelId}`;
   }
 
   private providerModelIds(c: StoredCredential): Set<string> {

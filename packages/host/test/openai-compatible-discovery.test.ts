@@ -195,8 +195,11 @@ test('OpenAI-compatible credential discovers live /models, enables non-catalog s
     assert.equal(discovered[0]!.id, 'live-model-v2');
     assert.equal(discovered[0]!.contextWindow, 8192);
 
-    // Settings' model index must include the discovered model so the UI renders enable controls.
-    const indexed = settings.models.find(m => m.modelId === 'live-model-v2');
+    // Settings' model index must include the discovered model scoped by credential ID so custom endpoints never collide.
+    const indexed = settings.models.find(
+      m => m.id === `custom/${cred.id}/custom/live-model-v2`,
+    );
+
     assert.ok(indexed);
     assert.equal(indexed.contextWindow, 8192);
 

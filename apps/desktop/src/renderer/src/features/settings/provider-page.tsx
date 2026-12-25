@@ -204,7 +204,9 @@ export function ProviderPage({
   const catalogModelId = (id: string) =>
     isSubscriptionCredential(c)
       ? `${c.authKind}/${id}`
-      : `${c.providerId}/${id}`;
+      : c.providerId === 'custom'
+        ? `custom/${c.id}/${c.providerId}/${id}`
+        : `${c.providerId}/${id}`;
 
   // Show the credential picker when more than one saved credential in the same billing family can serve this model.
   const hasCredentialChoice = (m: ModelSummary) => {
