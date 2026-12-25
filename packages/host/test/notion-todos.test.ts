@@ -435,6 +435,116 @@ describe('notion todo sync', () => {
     );
 
     assert.equal(res.connectionState, 'connected');
+    assert.match(res.error ?? '', /may be missing/);
+    assert.match(res.error ?? '', /only 3 of the 5 task data sources/);
+  });
+
+  it('says which limit left assigned tasks out, and nothing at the limits', async () => {
+    const hex = (n: number, len: number) => n.toString(16).padStart(len, '0');
+    const source = (db: number, s: number) =>
+      `collection://${hex(db, 8)}-0000-4000-8000-${hex(s, 12)}`;
+
+    const taskSchema = {
+      Name: {type: 'title'},
+      Assignee: {type: 'person'},
+      Status: {type: 'status'},
+    };
+
+    /** Search finds `databases`; those in `tasks` hold `sources` sources of `rows` rows for the user. */
+    const run = ({databases = 1, tasks = [1], sources = 1, rows = 1}) => {
+      const {mcp} = fakeMcp({
+        ...workspace,
+        'notion-search': () =>
+          json({
+            results: Array.from({length: databases}, (_, i) => ({
+              id: hex(i + 1, 32),
+              title: `Tasks ${i + 1}`,
+              url: `https://www.notion.so/${hex(i + 1, 32)}`,
+              type: 'database',
+            })),
+          }),
+        'notion-fetch': args => {
+          const db = parseInt(String(args.id).slice(-32), 16);
+          const schema = tasks.includes(db)
+            ? taskSchema
+            : {Name: {type: 'title'}, Notes: {type: 'text'}};
+
+          const text = Array.from({length: sources}, (_, s) =>
+            [
+              `<data-source url="${source(db, s + 1)}">`,
+              '<data-source-state>',
+              JSON.stringify({name: 'Tasks', schema}),
+              '</data-source-state>',
+              '</data-source>',
+            ].join('\n'),
+          ).join('\n');
+
+          return json({...DATABASE_FETCH, text});
+        },
+        'notion-query-data-sources': args => {
+          const url = String(args.data_source_url);
+          const key = url.slice(13, 21) + url.slice(-12);
+
+          return json({
+            has_more: false,
+            results: Array.from({length: rows}, (_, i) => ({
+              url: `https://www.notion.so/${key}${hex(i, 12)}`,
+              Name: `Task ${key} ${i}`,
+              Assignee: `["user://${ME}"]`,
+              Status: 'Not started',
+            })),
+          });
+        },
+      });
+
+      return TODO_ADAPTERS.notion.sync(mcp, config);
+    };
+
+    // Each limit reached but not passed leaves nothing out.
+    for (const res of [
+      await run({databases: 5, tasks: [1, 2, 3]}),
+      await run({sources: 3}),
+      await run({rows: 50}),
+    ]) {
+      assert.equal(res.connectionState, 'connected');
+      assert.equal(res.error, undefined);
+    }
+
+    const fourDatabases = await run({databases: 4, tasks: [1, 2, 3, 4]});
+    assert.equal(fourDatabases.items.length, 3);
+    assert.match(fourDatabases.error ?? '', /may be missing/);
+    assert.match(
+      fourDatabases.error ?? '',
+      /only 3 of the 4 task data sources were read/,
+    );
+
+    const fourSources = await run({sources: 4});
+    assert.match(
+      fourSources.error ?? '',
+      /only 3 of the 4 task data sources were read/,
+    );
+
+    const sixDatabases = await run({databases: 6, tasks: [1]});
+    assert.equal(sixDatabases.items.length, 1);
+    assert.match(
+      sixDatabases.error ?? '',
+      /only the first 5 databases the search found were read/,
+    );
+    assert.doesNotMatch(sixDatabases.error ?? '', /data sources|rows|shown/);
+
+    // The sixth database, unread, may hold the tasks the first five don't.
+    const sixthOnly = await run({databases: 6, tasks: [6]});
+    assert.deepEqual(sixthOnly.items, []);
+    assert.match(sixthOnly.error ?? '', /first 5 databases/);
+    assert.match(sixthOnly.error ?? '', /may be missing/);
+
+    const sixtyRows = await run({rows: 60});
+    assert.equal(sixtyRows.items.length, 50);
+    assert.match(
+      sixtyRows.error ?? '',
+      /only 50 of your 60 assigned tasks are shown/,
+    );
+    assert.doesNotMatch(sixtyRows.error ?? '', /data sources|rows|databases/);
   });
 
   it('keeps open rows ahead of done ones when the list is capped', async () => {
@@ -793,6 +903,49 @@ describe('notion todo sync', () => {
         ['Mine blocked', 'Blocked'],
         ['Mine done', 'Done'],
       ],
+    );
+  });
+
+  it('without a schema, lets an exact assignee name win only where it holds a person', async () => {
+    const mine = `["user://${ME}"]`;
+    const other = `["user://${OTHER}"]`;
+    const row = (n: number, name: string, props: Record<string, string>) => ({
+      url: pageUrl(n),
+      Name: name,
+      Status: 'Not started',
+      ...props,
+    });
+
+    const {mcp} = fakeMcp({
+      ...workspace,
+      'notion-fetch': () =>
+        json({...DATABASE_FETCH, text: `<data-source url="${SOURCE}">`}),
+      'notion-query-data-sources': () =>
+        json({
+          has_more: false,
+          results: [
+            // Owner holds text, so Task assignee says who the task is for.
+            row(1, 'Mine', {Owner: 'Platform team', 'Task assignee': mine}),
+            row(2, 'Handed out', {
+              Owner: 'Platform team',
+              'Task assignee': other,
+              'Assigned by': mine,
+            }),
+            // An Owner that holds a person still wins over a name like it.
+            row(3, 'Theirs', {Owner: other, 'Task assignee': mine}),
+            row(4, 'Also mine', {
+              Owner: `[{"object":"user","id":"${ME}"}]`,
+              'Task assignee': other,
+            }),
+          ],
+        }),
+    });
+
+    const res = await TODO_ADAPTERS.notion.sync(mcp, config);
+
+    assert.deepEqual(
+      res.items.map(i => i.title),
+      ['Mine', 'Also mine'],
     );
   });
 
@@ -1448,6 +1601,79 @@ describe('notion todo status options', () => {
         d => d.properties,
       ),
       [{Status: 'Released'}],
+    );
+  });
+
+  it('reads underscores in a status as spaces, so CANCELED_BY_USER is canceled', async () => {
+    const labels = [
+      'CANCELED_BY_USER',
+      'TO_DO',
+      'CANCELLATION_REQUESTED',
+      'SHIPPED_TO_PROD',
+    ];
+
+    const select = await syncSource(
+      {Status: {type: 'select', options: labels}},
+      labels.map((label, i) => ({
+        url: pageUrl(i + 1),
+        Name: label,
+        Assignee: mine,
+        Status: label,
+      })),
+    );
+
+    assert.deepEqual(
+      select.res.items.map(i => [i.title, i.remoteStatus!.type, i.completed]),
+      [
+        ['TO_DO', 'unstarted', false],
+        ['CANCELLATION_REQUESTED', 'unstarted', false],
+        ['CANCELED_BY_USER', 'canceled', true],
+        ['SHIPPED_TO_PROD', 'completed', true],
+      ],
+    );
+
+    const item = (title: string) =>
+      select.res.items.find(i => i.title === title)!;
+
+    // Reopening writes the open status, never the canceled one listed ahead of it.
+    await TODO_ADAPTERS.notion.update!(
+      select.mcp,
+      config,
+      item('SHIPPED_TO_PROD'),
+      {completed: false},
+    );
+
+    await TODO_ADAPTERS.notion.update!(select.mcp, config, item('TO_DO'), {
+      completed: true,
+    });
+
+    // A Complete group can list ARCHIVED ahead of the label that says done.
+    const status = await syncSource(
+      {
+        Status: {
+          type: 'status',
+          options: ['TO_DO', 'ARCHIVED', 'DONE_BY_QA'],
+          groups: [
+            {name: 'To-do', optionNames: ['TO_DO']},
+            {name: 'Complete', optionNames: ['ARCHIVED', 'DONE_BY_QA']},
+          ],
+        },
+      },
+      [{url: pageUrl(1), Name: 'Open', Assignee: mine, Status: 'TO_DO'}],
+    );
+
+    await TODO_ADAPTERS.notion.update!(
+      status.mcp,
+      config,
+      status.res.items[0]!,
+      {completed: true},
+    );
+
+    assert.deepEqual(
+      [...updates(select.calls), ...updates(status.calls)].map(
+        d => d.properties,
+      ),
+      [{Status: 'TO_DO'}, {Status: 'SHIPPED_TO_PROD'}, {Status: 'DONE_BY_QA'}],
     );
   });
 });
