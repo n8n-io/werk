@@ -26,6 +26,30 @@ export function canListEndpointModels(endpoint: {
   );
 }
 
+/** Why an endpoint's models couldn't be listed. `keyRejected` when it refused the key, which adding a model can't fix. */
+export class EndpointListError extends Error {
+  readonly keyRejected: boolean;
+
+  constructor(message: string, keyRejected = false) {
+    super(message);
+    this.name = 'EndpointListError';
+    this.keyRejected = keyRejected;
+  }
+}
+
+/** Image and video models, such as `gpt-image-1`, `sora-2`, `veo-3` or `flux.1-dev`. */
+const MEDIA_MODEL =
+  /(?:^|[/._:-])(?:images?|video|sora|veo|flux|stable-diffusion|sdxl|seedream|seedance|kling|t2i|t2v|i2v)(?=$|[/._:-]|\d)/i;
+
+/** Whether a model an endpoint lists can answer a chat: not an embedding, audio, image or video model. */
+export function isEndpointChatModel(modelId: string): boolean {
+  return (
+    isBifrostChatModel(modelId) &&
+    !/embed/i.test(modelId) &&
+    !MEDIA_MODEL.test(modelId)
+  );
+}
+
 /** What an endpoint model gets when the catalog doesn't know it. */
 const DEFAULT_ENDPOINT_CONTEXT = 128_000;
 const DEFAULT_CONTEXT_LIMIT = 200_000;
@@ -36,8 +60,8 @@ function leafName(modelId: string): string {
 
 /**
  * Asks a custom OpenAI-compatible endpoint, such as a LiteLLM proxy, for the chat models it serves at
- * `GET {baseURL}/models`, enriched with catalog metadata where the catalog knows a model. Error messages never
- * include the key or the response body.
+ * `GET {baseURL}/models`, enriched with catalog metadata where the catalog knows a model. Throws an
+ * `EndpointListError` whose message never includes the key or the response body.
  */
 export async function discoverEndpointModels(
   baseURL: string,
@@ -47,7 +71,7 @@ export async function discoverEndpointModels(
 ): Promise<CatalogModel[]> {
   const root = baseURL.trim().replace(/\/+$/, '');
   const problem = baseURLProblem(root);
-  if (problem) throw new Error(problem);
+  if (problem) throw new EndpointListError(problem);
 
   const doFetch = opts.fetch ?? fetch;
   let res: Response;
@@ -62,17 +86,22 @@ export async function discoverEndpointModels(
       signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
     });
   } catch (err) {
-    throw new Error(`Could not reach the endpoint: ${fetchFailure(err)}`);
+    throw new EndpointListError(
+      `Could not reach the endpoint: ${fetchFailure(err)}`,
+    );
   }
 
   if (res.status === 401 || res.status === 403)
-    throw new Error("The endpoint didn't accept this API key.");
+    throw new EndpointListError(
+      "The endpoint didn't accept this API key.",
+      true,
+    );
   if (res.status === 404 || res.status === 405 || res.status === 501)
-    throw new Error(
+    throw new EndpointListError(
       "This endpoint doesn't list its models. Add a model by its ID.",
     );
   if (!res.ok)
-    throw new Error(
+    throw new EndpointListError(
       `The endpoint returned HTTP ${res.status} when listing models.`,
     );
 
@@ -92,7 +121,7 @@ export async function discoverEndpointModels(
       : undefined;
 
   if (!rawList)
-    throw new Error(
+    throw new EndpointListError(
       "The endpoint's model list isn't in the OpenAI format. Add a model by its ID.",
     );
 
@@ -105,9 +134,7 @@ export async function discoverEndpointModels(
         ? (item as {id: string}).id.trim()
         : '';
 
-    // Embedding models, such as `mxbai-embed-large`, can't answer a chat.
-    if (!id || seen.has(id) || !isBifrostChatModel(id) || /embed/i.test(id))
-      continue;
+    if (!id || seen.has(id) || !isEndpointChatModel(id)) continue;
     seen.add(id);
 
     const {model: match, lab} = bifrostModelLookup(catalog, id);

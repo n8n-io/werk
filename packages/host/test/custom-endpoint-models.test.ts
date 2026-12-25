@@ -457,8 +457,12 @@ test('a listing that later finds models clears an earlier "add a model" result',
 });
 
 test('a listing that fails for a reason other than the key still asks for a model', async () => {
-  const {settings, credentialId, status, test: pressTest} =
-    await setup('shifty');
+  const {
+    settings,
+    credentialId,
+    status,
+    test: pressTest,
+  } = await setup('shifty');
   shifty = 500;
 
   const result = await pressTest();

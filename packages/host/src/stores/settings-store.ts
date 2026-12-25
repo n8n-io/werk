@@ -22,6 +22,7 @@ import {
   findApiKey,
   HARNESS_DEFAULTS,
   isBifrostAdapterSupported,
+  isEndpointChatModel,
   listProviders,
   type ModelConfig,
   type ModelKeys,
@@ -147,6 +148,8 @@ interface StoredCredential {
   subscriptionModelIds?: string[];
   /** Models a custom OpenAI-compatible endpoint listed at `GET {baseURL}/models` the last time it was asked. */
   endpointModelIds?: string[];
+  /** Set when the key changed since the endpoint listed `endpointModelIds`: they stay offered, but no check uses one. */
+  endpointModelsFromOldKey?: true;
   /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
   adoptedModelBindings?: Record<string, string | null>;
   /** The last connection check of this key and endpoint; dropped when either changes. */
@@ -793,7 +796,7 @@ export class SettingsStore {
       );
 
       return (c.endpointModelIds ?? []).filter(
-        id => isBifrostChatModel(id) && !added.has(id),
+        id => isEndpointChatModel(id) && !added.has(id),
       );
     }
 
@@ -1689,6 +1692,7 @@ export class SettingsStore {
       delete credential.check;
       // Another server may serve other models.
       delete credential.endpointModelIds;
+      delete credential.endpointModelsFromOldKey;
     }
 
     if (credential.adapter === 'google-vertex') {
@@ -1715,6 +1719,8 @@ export class SettingsStore {
       if (trimmedApiKey) {
         this.setCredentialKey(id, this.encrypt(trimmedApiKey));
         delete credential.check;
+        if (credential.endpointModelIds)
+          credential.endpointModelsFromOldKey = true;
       } else if (
         credential.adapter === 'google-vertex' &&
         credential.project &&
@@ -2275,17 +2281,23 @@ export class SettingsStore {
     if (!subscription && !apiKey && !hasAdc) return undefined;
     const provider = catalog[credential.providerId];
 
+    // A custom endpoint is tested on a model added by hand, or one it lists now for this key.
+    const custom = credential.providerId === 'custom';
+    const oldKeyList = custom && credential.endpointModelsFromOldKey === true;
+    const listed = (m: ModelConfig) =>
+      m.providerId === 'custom' && m.source === 'catalog';
+
     const model =
       this.data.models.find(
         m =>
           m.credentialId === id &&
-          // A model the endpoint stopped listing can't answer the test.
           !(
-            credential.providerId === 'custom' &&
-            this.isExcludedCatalogModel(m, credential)
+            custom &&
+            (this.isExcludedCatalogModel(m, credential) ||
+              (oldKeyList && listed(m)))
           ),
       ) ??
-      (credential.providerId === 'custom'
+      (custom && !oldKeyList
         ? this.models.find(m => m.credentialId === id)
         : undefined) ??
       [
@@ -2468,6 +2480,10 @@ export class SettingsStore {
     if (!credential || this.credentialFingerprint(credential) !== fingerprint)
       return;
     credential.endpointModelIds = models.map(m => m.id);
+    delete credential.endpointModelsFromOldKey;
+    // That check failed only for want of a model; the endpoint now lists one.
+    if (models.length > 0 && credential.check?.needsModel)
+      delete credential.check;
     this.save();
   }
 

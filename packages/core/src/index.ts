@@ -77,6 +77,8 @@ export {
   canListEndpointModels,
   configFromEndpointModel,
   discoverEndpointModels,
+  EndpointListError,
+  isEndpointChatModel,
 } from './intelligence/models/endpoint-models.ts';
 export {modelHarnessFor} from './intelligence/models/harness/registry.ts';
 export {

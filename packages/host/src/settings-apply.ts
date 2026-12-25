@@ -8,6 +8,7 @@ import {
   discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
   discoverEndpointModels,
+  EndpointListError,
   listProviders,
   type ModelConfig,
   minimalReasoning,
@@ -498,7 +499,8 @@ export function startCredentialCheck(
 
 /**
  * Lists a custom endpoint's models and saves them, then tests the connection on a model added by hand or else the
- * first one listed. With neither, the listing's error, or that a model is needed, is the result.
+ * first one listed for this key. With neither, the result says why and, unless the endpoint refused the key, asks for
+ * a model.
  */
 function checkEndpoint(
   ctx: Pick<SettingsDeps, 'settings' | 'catalog' | 'broadcastSettings'>,
@@ -510,6 +512,7 @@ function checkEndpoint(
 
   void (async () => {
     let listError: string | undefined;
+    let keyRejected = false;
 
     try {
       const models = await discoverEndpointModels(
@@ -523,22 +526,24 @@ function checkEndpoint(
     } catch (err: unknown) {
       listError =
         err instanceof Error ? err.message : "Couldn't list the models.";
+      keyRejected = err instanceof EndpointListError && err.keyRejected;
     }
 
     const probe = settings.credentialProbe(id, ctx.catalog);
     let result: {ok: boolean; message?: string; needsModel?: boolean};
 
-    if (!probe && listError && !listError.endsWith('by its ID.')) {
-      // A rejected key or a broken endpoint isn't fixed by adding a model.
+    if (!probe && keyRejected) {
+      // Adding a model won't fix a rejected key.
       result = {ok: false, message: listError};
     } else if (!probe) {
-      result = {
-        ok: false,
-        message:
-          listError ??
-          'The endpoint listed no chat models. Add a model by its ID to test this connection.',
-        needsModel: true,
-      };
+      const addModel = 'Add a model by its ID to test this connection.';
+      let message = `The endpoint listed no chat models. ${addModel}`;
+      if (listError)
+        message = listError.endsWith('by its ID.')
+          ? listError
+          : `${listError} ${addModel}`;
+
+      result = {ok: false, message, needsModel: true};
     } else {
       try {
         await testModelConnection(

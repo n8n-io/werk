@@ -8,6 +8,8 @@ import {
   configFromEndpointModel,
   discoverBifrostModels,
   discoverEndpointModels,
+  EndpointListError,
+  isEndpointChatModel,
   snapshotCatalog,
 } from '../../src/index.js';
 
@@ -106,6 +108,7 @@ describe('discoverEndpointModels', () => {
       {
         message:
           "This endpoint doesn't list its models. Add a model by its ID.",
+        keyRejected: false,
       },
     );
   });
@@ -115,6 +118,7 @@ describe('discoverEndpointModels', () => {
       discoverEndpointModels(`${base}/rejects/v1`, KEY, catalog),
       (err: Error) => {
         assert.equal(err.message, "The endpoint didn't accept this API key.");
+        assert.ok(err instanceof EndpointListError && err.keyRejected);
         assert.ok(!err.message.includes(KEY));
 
         return true;
@@ -164,6 +168,41 @@ describe('discoverEndpointModels', () => {
         return true;
       });
     }
+  });
+});
+
+describe('isEndpointChatModel', () => {
+  it('drops embedding, audio, image and video models', () => {
+    for (const id of [
+      'text-embedding-3-small',
+      'mxbai-embed-large',
+      'whisper-1',
+      'dall-e-3',
+      'gpt-image-1',
+      'openai/gpt-image-1-mini',
+      'gemini-2.5-flash-image',
+      'imagen-4.0-generate-001',
+      'sora-2',
+      'veo-3.0-generate-001',
+      'FLUX.1-dev',
+      'stable-diffusion-xl',
+      'seedance-1-0-pro',
+      'wan2.2-t2v-plus',
+      'minimax/video-01',
+    ])
+      assert.ok(!isEndpointChatModel(id), id);
+  });
+
+  it('keeps chat models, including ones that read images', () => {
+    for (const id of [
+      'gpt-6.3-astra',
+      'proxy/local-llama',
+      'llama-3.2-11b-vision-instruct',
+      'qwen2.5-vl-72b',
+      'claude-sonnet-4-5',
+      'deepseek-v3',
+    ])
+      assert.ok(isEndpointChatModel(id), id);
   });
 });
 
