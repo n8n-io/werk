@@ -105,7 +105,9 @@ mark('main-loaded');
 /** The old folder, when it's still there next to the new one: it was never moved, so the host takes in its memory. */
 let leftBehind: string | undefined;
 
-const explicitUserData = app.commandLine.hasSwitch('user-data-dir');
+const explicitUserData = Boolean(
+  app.commandLine.getSwitchValue('user-data-dir').trim(),
+);
 
 if (!DevData.enabled && !explicitUserData) {
   const resolved = resolveAndMigrateUserData(app.getPath('appData'));

@@ -178,6 +178,13 @@ test('explicit --user-data-dir is pinned and ignores active dev profiles in appD
     assert.equal(mockedUserData, explicitDir);
     assert.equal(dev.state().path, explicitDir);
     assert.deepEqual(dev.state().profiles, []);
+    assert.equal(dev.isPinned, true);
+    assert.throws(() => dev.createFresh(), /--user-data-dir/);
+    assert.throws(() => dev.cloneFromStable(), /--user-data-dir/);
+    assert.throws(() => dev.select(null), /--user-data-dir/);
+    assert.throws(() => dev.useStable(true), /--user-data-dir/);
+    assert.throws(() => dev.remove('fresh-2026-01-01'), /--user-data-dir/);
+    assert.equal(existsSync(dirs.root), false);
   } finally {
     rmSync(root, {recursive: true, force: true});
   }

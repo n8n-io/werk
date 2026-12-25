@@ -191,6 +191,11 @@ export class DevData {
     this.pinned = options?.pinned ?? false;
   }
 
+  /** Whether this session is pinned to an explicit --user-data-dir. */
+  get isPinned(): boolean {
+    return this.pinned;
+  }
+
   /** The profile picked last time, if its folder still exists. */
   get active(): string | null {
     if (this.pinned) return null;
@@ -226,6 +231,7 @@ export class DevData {
    * copy of the app runs: versions from before the data folder's lock write none, so the lock alone can't tell.
    */
   useStable(on: boolean): void {
+    this.assertNotPinned();
     if (on && stableAppRunning()) throw new DataInUseError();
     this.onStable = on;
   }
@@ -258,6 +264,7 @@ export class DevData {
 
   /** Makes an empty profile and selects it. */
   createFresh(): string {
+    this.assertNotPinned();
     const createdAt = Date.now();
     const id = `fresh-${new Date(createdAt).toISOString().replace(/[:.]/g, '-')}`;
     mkdirSync(this.dir(id), {recursive: true});
@@ -274,6 +281,7 @@ export class DevData {
 
   /** Clones the stable app's data into a new profile and selects it. Safe while the stable app is running. */
   cloneFromStable(): string {
+    this.assertNotPinned();
     const createdAt = Date.now();
     const id = `stable-${new Date(createdAt).toISOString().replace(/[:.]/g, '-')}`;
     const dest = this.dir(id);
@@ -297,6 +305,7 @@ export class DevData {
 
   /** Selects a profile, or dev's own folder with null, and gives the stable app's folder back. */
   select(id: string | null): void {
+    this.assertNotPinned();
     this.onStable = false;
     if (id !== null && !existsSync(this.dir(id)))
       throw new Error('That database no longer exists.');
@@ -305,9 +314,15 @@ export class DevData {
   }
 
   remove(id: string): void {
+    this.assertNotPinned();
     if (id === this.active && !this.onStable)
       throw new Error('Switch to another database before deleting this one.');
     rmSync(this.dir(id), {recursive: true, force: true});
+  }
+
+  private assertNotPinned(): void {
+    if (this.pinned)
+      throw new Error('Cannot switch databases when --user-data-dir is set.');
   }
 
   private dir(id: string): string {

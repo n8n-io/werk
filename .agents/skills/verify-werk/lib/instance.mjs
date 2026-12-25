@@ -219,11 +219,23 @@ export async function reload(state = requireState()) {
 
 function killGroup(pid, signal) {
   if (process.platform === 'win32') {
-    try {
+    const treeKill = force => {
       const args = ['/pid', String(pid), '/T'];
-      if (signal === 'SIGKILL') args.push('/F');
+      if (force) args.push('/F');
       execFileSync('taskkill', args, {stdio: 'ignore'});
+    };
+
+    try {
+      treeKill(signal === 'SIGKILL');
     } catch {
+      if (signal !== 'SIGKILL') {
+        try {
+          treeKill(true);
+
+          return;
+        } catch {}
+      }
+
       try {
         process.kill(pid, signal);
       } catch {}

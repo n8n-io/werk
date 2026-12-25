@@ -1,5 +1,6 @@
 // Unit tests for werkctl's pure helpers: argument parsing, accessibility lookups, key parsing, script format.
 import assert from 'node:assert/strict';
+import {join} from 'node:path';
 import {test} from 'node:test';
 
 import {
@@ -248,7 +249,7 @@ test('realDataDir resolves macOS, Linux, and Windows user data folders', async (
       env: {},
       exists: p => p.endsWith('n8n Werk'),
     }),
-    '/Users/dev/Library/Application Support/n8n Werk',
+    join('/Users/dev', 'Library', 'Application Support', 'n8n Werk'),
   );
 
   assert.equal(
@@ -258,7 +259,7 @@ test('realDataDir resolves macOS, Linux, and Windows user data folders', async (
       env: {XDG_CONFIG_HOME: '/home/dev/.xdg'},
       exists: () => false,
     }),
-    '/home/dev/.xdg/n8n Loop',
+    join('/home/dev/.xdg', 'n8n Loop'),
   );
 
   assert.equal(
@@ -268,7 +269,7 @@ test('realDataDir resolves macOS, Linux, and Windows user data folders', async (
       env: {},
       exists: p => p.endsWith('n8n Werk'),
     }),
-    '/home/dev/.config/n8n Werk',
+    join('/home/dev', '.config', 'n8n Werk'),
   );
 
   assert.equal(
@@ -278,7 +279,7 @@ test('realDataDir resolves macOS, Linux, and Windows user data folders', async (
       env: {APPDATA: '/Users/dev/AppData/Roaming'},
       exists: p => p.endsWith('n8n Werk'),
     }),
-    '/Users/dev/AppData/Roaming/n8n Werk',
+    join('/Users/dev/AppData/Roaming', 'n8n Werk'),
   );
 });
 
