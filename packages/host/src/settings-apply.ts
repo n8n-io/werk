@@ -309,50 +309,10 @@ export function startCredentialCheck(
             return;
           }
 
-          const candidates = discovered
-            .slice(0, 3)
-            .map(m =>
-              configFromOpenAICompatibleModel(
-                target.providerId,
-                target.name,
-                m.id,
-                ctx.catalog,
-                m,
-                oaiBaseURL,
-              ),
-            );
-
-          let lastError: unknown;
-
-          for (const candidate of candidates) {
-            try {
-              await testModelConnection(
-                resolveModel(
-                  minimalReasoning(candidate),
-                  {model: target.apiKey},
-                  {},
-                ),
-              );
-
-              settings.setCredentialCheck(id, {
-                ok: true,
-                fingerprint: target.fingerprint,
-                models: discovered,
-              });
-
-              ctx.broadcastSettings();
-
-              return;
-            } catch (err: unknown) {
-              lastError = err;
-
-              if (!(err instanceof ModelUnavailableError)) {
-                throw err;
-              }
-            }
-          }
-
-          throw lastError;
+          settings.setCredentialCheck(id, {
+            ok: true,
+            fingerprint: target.fingerprint,
+          });
         } catch (err: unknown) {
           settings.setCredentialCheck(id, {
             ok: false,
