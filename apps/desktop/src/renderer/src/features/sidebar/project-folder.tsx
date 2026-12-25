@@ -87,13 +87,13 @@ export function ProjectFolders({
     s.group.id === 'default' ? [] : [s.group.id],
   );
 
-  const sort = useProjectSort(named, (id, index) => {
-    const ids = named.filter(g => g !== id);
-    ids.splice(index, 0, id);
-    void host
-      .reorderWorkspaceGroups(project.id, ids)
-      .catch(err => showNotice({tone: 'error', title: ipcErrorMessage(err)}));
-  });
+  // The order saved is the one shown: a second move may come before the first one's answer.
+  const sort = useProjectSort(named, (_id, _index, next) =>
+    host.reorderWorkspaceGroups(project.id, next).catch(err => {
+      showNotice({tone: 'error', title: ipcErrorMessage(err)});
+      throw err;
+    }),
+  );
 
   const byId = new Map(sections.map(s => [s.group.id, s]));
   const ordered = [
@@ -382,6 +382,8 @@ function ProjectFolder({
             )}
             // The row is the handle; its + and menu keep their own presses.
             onPointerDown={e => {
+              // A press in its menu bubbles here through React, though the menu is drawn elsewhere.
+              if (!e.currentTarget.contains(e.target as Node)) return;
               const control = (e.target as Element).closest(
                 '[aria-haspopup], [data-slot=button]',
               );
