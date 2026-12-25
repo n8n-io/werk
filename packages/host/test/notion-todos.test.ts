@@ -861,6 +861,8 @@ describe('notion todo sync', () => {
     const {res} = await syncSource({Status: 'status'}, [
       {url: pageUrl(1), Name: 'Half', Assignee: mine, Status: 'Incomplete'},
       {url: pageUrl(2), Name: 'Later', Assignee: mine, Status: 'Not done'},
+      {url: pageUrl(3), Name: 'Held', Assignee: mine, Status: 'Not shipped'},
+      {url: pageUrl(4), Name: 'Soon', Assignee: mine, Status: 'Not yet done'},
     ]);
 
     assert.deepEqual(
@@ -868,6 +870,8 @@ describe('notion todo sync', () => {
       [
         ['Half', 'unstarted', false],
         ['Later', 'unstarted', false],
+        ['Held', 'unstarted', false],
+        ['Soon', 'unstarted', false],
       ],
     );
 
@@ -1123,5 +1127,169 @@ describe('notion todo sync', () => {
     const mention = await syncSource({'Status update sent': 'checkbox'}, [row]);
     assert.deepEqual(mention.res.items, []);
     assert.match(mention.res.error ?? '', /tasks database/i);
+  });
+});
+
+describe('notion todo status options', () => {
+  const mine = `["user://${ME}"]`;
+
+  it('never completes a task by writing Canceled or Not shipped', async () => {
+    const status = await syncSource(
+      {
+        Status: {
+          type: 'status',
+          options: ['Not started', 'Canceled', 'Archived', 'Done'],
+          // Notion's Complete group often holds Canceled beside Done.
+          groups: [
+            {name: 'To-do', optionNames: ['Not started']},
+            {name: 'Complete', optionNames: ['Canceled', 'Archived', 'Done']},
+          ],
+        },
+      },
+      [
+        {url: pageUrl(1), Name: 'Open', Assignee: mine, Status: 'Not started'},
+        {url: pageUrl(2), Name: 'Dropped', Assignee: mine, Status: 'Canceled'},
+      ],
+    );
+
+    const [open, dropped] = status.res.items;
+    assert.equal(dropped!.remoteStatus!.type, 'canceled');
+    assert.deepEqual(
+      open!.statusOptions!.map(s => [s.label, s.type]),
+      [
+        ['Not started', 'unstarted'],
+        ['Canceled', 'canceled'],
+        ['Archived', 'completed'],
+        ['Done', 'completed'],
+      ],
+    );
+
+    const done = await TODO_ADAPTERS.notion.update!(
+      status.mcp,
+      config,
+      open!,
+      {completed: true},
+    );
+
+    assert.equal(done?.remoteStatus?.label, 'Done');
+
+    const select = await syncSource(
+      {Status: {type: 'select', options: ['Not shipped', 'Shipped', 'Done']}},
+      [{url: pageUrl(1), Name: 'Held', Assignee: mine, Status: 'Not shipped'}],
+    );
+
+    const held = select.res.items[0]!;
+    assert.deepEqual(
+      [held.remoteStatus!.type, held.completed],
+      ['unstarted', false],
+    );
+
+    await TODO_ADAPTERS.notion.update!(select.mcp, config, held, {
+      completed: true,
+    });
+
+    assert.deepEqual(
+      [...updates(status.calls), ...updates(select.calls)].map(
+        d => d.properties,
+      ),
+      [{Status: 'Done'}, {Status: 'Shipped'}],
+    );
+  });
+
+  it('keeps status options apart when their names collide', async () => {
+    const {mcp, calls, res} = await syncSource(
+      {
+        Status: {
+          type: 'select',
+          options: [
+            // Notion's own ids are kept where the schema gives them.
+            {id: 'a1', name: 'In-progress'},
+            {id: 'b2', name: 'In progress'},
+            // Without ids, these would share one.
+            'To do',
+            'To-do',
+            'Done',
+            'DONE',
+          ],
+        },
+      },
+      [{url: pageUrl(1), Name: 'Loud', Assignee: mine, Status: 'DONE'}],
+    );
+
+    const item = res.items[0]!;
+    assert.deepEqual(
+      item.statusOptions!.map(s => s.id),
+      ['a1', 'b2', 'to-do', 'to-do-2', 'done', 'done-2'],
+    );
+
+    assert.deepEqual(item.remoteStatus, {
+      id: 'done-2',
+      label: 'DONE',
+      type: 'completed',
+    });
+
+    for (const label of ['In progress', 'To-do', 'Done']) {
+      const opt = item.statusOptions!.find(s => s.label === label)!;
+      await TODO_ADAPTERS.notion.update!(mcp, config, item, {statusId: opt.id});
+    }
+
+    assert.deepEqual(
+      updates(calls).map(d => d.properties),
+      [{Status: 'In progress'}, {Status: 'To-do'}, {Status: 'Done'}],
+    );
+  });
+
+  it('reads a data source’s own schema, not one nested under it', async () => {
+    const other = 'collection://ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const {mcp, calls} = fakeMcp({
+      ...workspace,
+      'notion-fetch': () =>
+        json({
+          metadata: {type: 'database'},
+          url: DB,
+          data_sources: [
+            {
+              url: SOURCE,
+              schema: {
+                Name: {type: 'title'},
+                Assignee: {type: 'person'},
+                Status: {type: 'select', options: ['Todo', 'Done']},
+                Project: {
+                  type: 'relation',
+                  // A relation can carry its target's data source and schema.
+                  data_source: {
+                    url: other,
+                    schema: {
+                      Owner: {type: 'person'},
+                      Status: {type: 'select', options: ['Active', 'Archived']},
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        }),
+      'notion-query-data-sources': () =>
+        json({
+          has_more: false,
+          results: [
+            {url: pageUrl(1), Name: 'Mine', Assignee: mine, Status: 'Todo'},
+          ],
+        }),
+    });
+
+    const res = await TODO_ADAPTERS.notion.sync(mcp, config);
+
+    assert.deepEqual(
+      calls
+        .filter(c => c.tool === 'notion-query-data-sources')
+        .map(c => c.args.data_source_url),
+      [SOURCE],
+    );
+
+    assert.deepEqual(
+      res.items[0]!.statusOptions!.map(s => s.label),
+      ['Todo', 'Done'],
+    );
   });
 });
