@@ -350,6 +350,13 @@ export class McpService {
     };
   }
 
+  /** Names of all enabled MCP servers. */
+  listServerNames(project: McpProject | null = null): string[] {
+    return this.view(project)
+      .servers.filter(s => s.config.disabled !== true && s.state !== 'disabled')
+      .map(s => s.name);
+  }
+
   /** One server as `view` shows it, or undefined when there's none of that name. */
   server(
     name: string,
@@ -728,6 +735,142 @@ export class McpService {
     await conn.ready;
 
     return callToolRaw(conn, toolName, args, signal, opts);
+  }
+
+  /** Lists MCP resources exposed by a connected server. */
+  async listResourcesRaw(
+    serverName: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    ok: boolean;
+    resources: Array<{
+      uri: string;
+      name: string;
+      description?: string;
+      mimeType?: string;
+    }>;
+    error?: string;
+  }> {
+    const started = await this.started([serverName]);
+    const conn = started[0];
+
+    if (!conn) {
+      return {
+        ok: false,
+        resources: [],
+        error: `The ${serverName} MCP server isn't configured or enabled.`,
+      };
+    }
+
+    await conn.ready;
+
+    if (!conn.client) {
+      return {
+        ok: false,
+        resources: [],
+        error: conn.error ?? `The ${serverName} MCP server is not connected.`,
+      };
+    }
+
+    try {
+      const resources: Array<{
+        uri: string;
+        name: string;
+        description?: string;
+        mimeType?: string;
+      }> = [];
+
+      let cursor: string | undefined;
+
+      for (let page = 0; page < 20; page++) {
+        const res = await conn.client.listResources(
+          cursor ? {cursor} : undefined,
+          {signal},
+        );
+
+        for (const r of res.resources ?? []) {
+          resources.push({
+            uri: r.uri,
+            name: r.name,
+            ...(r.description ? {description: r.description} : {}),
+            ...(r.mimeType ? {mimeType: r.mimeType} : {}),
+          });
+        }
+
+        if (!res.nextCursor) break;
+        cursor = res.nextCursor;
+      }
+
+      return {ok: true, resources};
+    } catch (err) {
+      return {
+        ok: false,
+        resources: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /** Reads a single MCP resource by URI from a connected server. */
+  async readResourceRaw(
+    serverName: string,
+    uri: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    ok: boolean;
+    uri: string;
+    mimeType?: string;
+    text?: string;
+    blob?: string;
+    error?: string;
+  }> {
+    const started = await this.started([serverName]);
+    const conn = started[0];
+
+    if (!conn) {
+      return {
+        ok: false,
+        uri,
+        error: `The ${serverName} MCP server isn't configured or enabled.`,
+      };
+    }
+
+    await conn.ready;
+
+    if (!conn.client) {
+      return {
+        ok: false,
+        uri,
+        error: conn.error ?? `The ${serverName} MCP server is not connected.`,
+      };
+    }
+
+    try {
+      const res = await conn.client.readResource({uri}, {signal});
+      const first = res.contents?.[0];
+
+      if (!first) {
+        return {ok: true, uri, text: ''};
+      }
+
+      return {
+        ok: true,
+        uri: first.uri ?? uri,
+        ...(first.mimeType ? {mimeType: first.mimeType} : {}),
+        ...('text' in first && typeof first.text === 'string'
+          ? {text: first.text}
+          : {}),
+        ...('blob' in first && typeof first.blob === 'string'
+          ? {blob: first.blob}
+          : {}),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        uri,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 
   /** Starts the enabled servers (with `only`, just those), retrying failed ones, and returns their connections. */

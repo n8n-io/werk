@@ -160,6 +160,7 @@ import {
   useModUi,
 } from '@/features/mods';
 import {ModPromptDialog} from '@/features/mods/mod-prompt-dialog';
+import {ModRailSidebar} from '@/features/mods/mod-rail-sidebar';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
@@ -1075,6 +1076,18 @@ export function App() {
   // The open thread again, for the Issue tab, while it's linked to an issue.
   const issueThread = scheduleThread?.issue?.id ? scheduleThread : null;
 
+  const currentFrontCover = frontCover(view);
+  const railCoverForPanels =
+    currentFrontCover?.kind === 'mod' ? currentFrontCover : null;
+
+  const activeModRailForPanels = railCoverForPanels
+    ? (modUi.snapshot.railPages.find(
+        p =>
+          p.modId === railCoverForPanels.modId &&
+          p.id === railCoverForPanels.pageId,
+      ) ?? null)
+    : null;
+
   const shownPanelTabs = visiblePanelTabs(
     workspaceHasGit,
     scheduleThread !== undefined,
@@ -1086,6 +1099,9 @@ export function App() {
       workspaceHasGit &&
       !usesProjectThreads(currentProject),
     ),
+    activeModRailForPanels
+      ? {modId: activeModRailForPanels.modId, id: activeModRailForPanels.id}
+      : null,
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -1113,6 +1129,7 @@ export function App() {
     projectId,
     worktreeId: placeWorktreeId,
     artifacts,
+    modArtifacts: modUi.snapshot.artifacts ?? [],
     items: transcript.items,
     running: transcript.running,
     setActiveTabId,
@@ -1997,12 +2014,84 @@ export function App() {
         if (line !== undefined) revealFileLine(id, line);
       },
       openModPanel: (modId, panelId) => {
-        dispatch({type: 'leave'});
+        const panel = modUi.snapshot.panels.find(
+          p => p.modId === modId && p.id === panelId,
+        );
+
+        if (panel?.railPage) {
+          dispatch({
+            type: 'cover',
+            cover: {kind: 'mod', modId, pageId: panel.railPage},
+          });
+        } else {
+          dispatch({type: 'leave'});
+        }
+
         setPanelTab(modPanelTabId(modId, panelId));
         setPanelOpen(true);
       },
+      closePanel: () => {
+        setPanelOpen(false);
+      },
       openModRail: (modId, pageId) => {
+        const seq = ++modRailOpenSeqRef.current;
+        const page = modUi.snapshot.railPages.find(
+          p => p.modId === modId && p.id === pageId,
+        );
+
+        setPinnedModRail(null);
         dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+
+        const tid = page?.activeThread?.threadId;
+
+        if (tid) {
+          void host
+            .openThread(tid)
+            .then(() => {
+              const cur = frontCover(modRailNavRef.current.view);
+
+              if (
+                modRailOpenSeqRef.current !== seq ||
+                (cur != null &&
+                  (cur.kind !== 'mod' ||
+                    cur.modId !== modId ||
+                    cur.pageId !== pageId))
+              ) {
+                return;
+              }
+
+              setPinnedModRail({modId, pageId, threadId: tid});
+              dispatch({type: 'leave'});
+            })
+            .catch(() => {});
+        }
+      },
+      openModRailThread: ({modId, pageId, threadId: targetThreadId}) => {
+        const seq = ++modRailOpenSeqRef.current;
+
+        if (targetThreadId === null) {
+          setPinnedModRail(null);
+          dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+        } else {
+          void host
+            .openThread(targetThreadId)
+            .then(() => {
+              if (modRailOpenSeqRef.current !== seq) return;
+              setPinnedModRail({modId, pageId, threadId: targetThreadId});
+              dispatch({type: 'leave'});
+            })
+            .catch(() => {});
+        }
+      },
+      openModArtifact: input => {
+        dispatch({type: 'leave'});
+        const id = tabs.modArtifactTabs.open(input);
+
+        if (input.split && !split) {
+          panes.splitOff(id, panes.chatPane, 'right');
+        } else {
+          setActiveTabId(id);
+        }
       },
     });
 
@@ -2318,6 +2407,16 @@ export function App() {
     [openInBrowserTab],
   );
 
+  const [pinnedModRail, setPinnedModRail] = useState<{
+    modId: string;
+    pageId: string;
+    threadId: string;
+  } | null>(null);
+
+  const modRailOpenSeqRef = useRef(0);
+  const modRailNavRef = useRef({view, threadId});
+  modRailNavRef.current = {view, threadId};
+
   const activeModCover = front?.kind === 'mod' ? front : null;
   const activeModRailPage = activeModCover
     ? (modUi.snapshot.railPages.find(
@@ -2618,9 +2717,14 @@ export function App() {
       : undefined;
 
   // A bot's conversation is a chat, not a project: no file tree of its hidden folder, no changes, no panel to open.
+  // A full-page mod rail view gets a right sidebar whenever it registers panels scoped to that rail page.
+  const modRailHasRightPanels =
+    showingModPage && Boolean(activeModRailPage) && shownPanelTabs.length > 0;
+
   const panelAllowed =
-    (showingThreadArea || (mainKind === 'overview' && Boolean(details))) &&
-    !openBotOf;
+    ((showingThreadArea || (mainKind === 'overview' && Boolean(details))) &&
+      !openBotOf) ||
+    modRailHasRightPanels;
 
   // Its panel lists the requests it handed other bots instead.
   const requestsAllowed = showingThreadArea && Boolean(openBotOf);
@@ -2706,7 +2810,37 @@ export function App() {
           : openBotOf;
 
   const openModRail = (modId: string, pageId: string) => {
+    const seq = ++modRailOpenSeqRef.current;
+    const page = modUi.snapshot.railPages.find(
+      p => p.modId === modId && p.id === pageId,
+    );
+
+    setPinnedModRail(null);
     dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+
+    const tid = page?.activeThread?.threadId;
+
+    if (tid) {
+      void host
+        .openThread(tid)
+        .then(() => {
+          const cur = frontCover(modRailNavRef.current.view);
+
+          if (
+            modRailOpenSeqRef.current !== seq ||
+            (cur != null &&
+              (cur.kind !== 'mod' ||
+                cur.modId !== modId ||
+                cur.pageId !== pageId))
+          ) {
+            return;
+          }
+
+          setPinnedModRail({modId, pageId, threadId: tid});
+          dispatch({type: 'leave'});
+        })
+        .catch(() => {});
+    }
   };
 
   const openModPanel = (modId: string, panelId: string) => {
@@ -2962,7 +3096,39 @@ export function App() {
               />
             ),
           }
-        : null;
+        : (() => {
+            const sidebarPage =
+              (showingModPage ? activeModRailPage : null) ??
+              (pinnedModRail &&
+              showingThreadArea &&
+              threadId === pinnedModRail.threadId
+                ? (modUi.snapshot.railPages.find(
+                    p =>
+                      p.modId === pinnedModRail.modId &&
+                      p.id === pinnedModRail.pageId,
+                  ) ?? null)
+                : null);
+
+            if (!sidebarPage?.leftSidebar) return null;
+
+            return {
+              title:
+                sidebarPage.leftSidebar.mode === 'nav'
+                  ? (sidebarPage.leftSidebar.nav.title ?? sidebarPage.title)
+                  : (sidebarPage.leftSidebar.title ?? sidebarPage.title),
+              label: sidebarPage.title,
+              back: false,
+              content: (
+                <ModRailSidebar
+                  page={sidebarPage}
+                  context={{
+                    threadId: threadId ?? undefined,
+                    projectId: projectId ?? undefined,
+                  }}
+                />
+              ),
+            };
+          })();
 
   // Tests and saves a replacement key in place; only once it works is the user's last message sent again.
   const threadModel = settings?.models.find(m => m.id === session.modelId);
@@ -6200,6 +6366,13 @@ export function App() {
                   fork={fork}
                   rewind={rewind}
                   modPanels={openableModPanels}
+                  modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+                    if (a.when === 'git') return workspaceHasGit;
+                    if (a.when === 'thread')
+                      return scheduleThread !== undefined;
+
+                    return true;
+                  })}
                   nav={mainNav}
                 />
               </div>
@@ -6286,6 +6459,7 @@ export function App() {
           place={place}
           tabs={tabs}
           artifacts={artifacts}
+          modContext={modContext}
           slotOf={slotOf}
           onFocusTab={panes.focusOn}
           // An artifact's panel takes the app's sidebar while its tab is the only thing in view; with the area split
@@ -6333,6 +6507,12 @@ export function App() {
               place={where}
               local={Boolean(local)}
               modPanels={openableModPanels}
+              modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+                if (a.when === 'git') return workspaceHasGit;
+                if (a.when === 'thread') return scheduleThread !== undefined;
+
+                return true;
+              })}
               nav={mainNav}
             />
           </div>
@@ -6538,8 +6718,11 @@ export function App() {
                     modPage={
                       activeModRailPage
                         ? {
+                            modId: activeModRailPage.modId,
+                            modName: activeModRailPage.modName,
                             title: activeModRailPage.title,
                             icon: activeModRailPage.icon,
+                            headerActions: activeModRailPage.headerActions,
                           }
                         : null
                     }

@@ -9,6 +9,13 @@ import {checkView} from '@n8n-werk/protocol/host-api/views';
 import {z} from 'zod';
 
 import {PAGE_CHECK_SCRIPT, type PageInspector} from '../canvas/canvas-check';
+import {
+  buildModCheckScript,
+  injectModCheckPreamble,
+  ModCheckStepSchema,
+  type ModCheckTheme,
+  startModCheckRpcBridge,
+} from './mod-check-harness';
 import type {ModManager} from './mod-manager';
 
 export const MODS_TOOL = 'werk_mods';
@@ -46,10 +53,10 @@ const ModToolInput = z.object({
     .describe('rpc: registered RPC method name on the mod.'),
   payload: z.unknown().optional().describe('rpc: optional JSON payload.'),
   kind: z
-    .enum(['panel', 'rail'])
+    .enum(['panel', 'rail', 'artifact'])
     .optional()
     .describe(
-      'check/open: slot kind (defaults to rail if registered, else panel).',
+      'check/open: slot kind (defaults to rail if registered, else artifact, else panel).',
     ),
   slotId: z
     .string()
@@ -65,6 +72,19 @@ const ModToolInput = z.object({
     .boolean()
     .optional()
     .describe('check: capture a PNG screenshot for HTML slots (default true).'),
+  theme: z
+    .enum(['dark', 'light', 'both'])
+    .optional()
+    .describe(
+      'check: color theme(s) to render HTML slots in (default "dark"; "both" captures dark and light).',
+    ),
+  steps: z
+    .array(ModCheckStepSchema)
+    .max(20)
+    .optional()
+    .describe(
+      'check: optional interactive steps (click, fill, waitFor, eval) run after live RPCs settle.',
+    ),
   limit: z
     .number()
     .int()
@@ -182,10 +202,13 @@ function formatList(
 function resolveCheckSlot(
   ui: ModUiSnapshot,
   modId: string,
-  kind?: 'panel' | 'rail',
+  kind?: 'panel' | 'rail' | 'artifact',
   slotId?: string,
-): {kind: 'panel' | 'rail'; slotId: string; title: string} | {error: string} {
+):
+  | {kind: 'panel' | 'rail' | 'artifact'; slotId: string; title: string}
+  | {error: string} {
   const rails = ui.railPages.filter(p => p.modId === modId);
+  const artifacts = (ui.artifacts ?? []).filter(a => a.modId === modId);
   const panels = ui.panels.filter(p => p.modId === modId);
 
   if (kind === 'rail') {
@@ -200,6 +223,20 @@ function resolveCheckSlot(
     }
 
     return {kind: 'rail', slotId: match.id, title: match.title};
+  }
+
+  if (kind === 'artifact') {
+    const match = slotId ? artifacts.find(a => a.id === slotId) : artifacts[0];
+
+    if (!match) {
+      return {
+        error: slotId
+          ? `Mod "${modId}" has no artifact "${slotId}".`
+          : `Mod "${modId}" registers no artifacts.`,
+      };
+    }
+
+    return {kind: 'artifact', slotId: match.id, title: match.title};
   }
 
   if (kind === 'panel') {
@@ -219,18 +256,30 @@ function resolveCheckSlot(
   if (slotId) {
     const r = rails.find(x => x.id === slotId);
     if (r) return {kind: 'rail', slotId: r.id, title: r.title};
+    const a = artifacts.find(x => x.id === slotId);
+    if (a) return {kind: 'artifact', slotId: a.id, title: a.title};
     const p = panels.find(x => x.id === slotId);
     if (p) return {kind: 'panel', slotId: p.id, title: p.title};
 
-    return {error: `Mod "${modId}" has no panel or rail page "${slotId}".`};
+    return {
+      error: `Mod "${modId}" has no panel, artifact, or rail page "${slotId}".`,
+    };
   }
 
   if (rails[0])
     return {kind: 'rail', slotId: rails[0].id, title: rails[0].title};
+  if (artifacts[0])
+    return {
+      kind: 'artifact',
+      slotId: artifacts[0].id,
+      title: artifacts[0].title,
+    };
   if (panels[0])
     return {kind: 'panel', slotId: panels[0].id, title: panels[0].title};
 
-  return {error: `Mod "${modId}" registers no panels or rail pages.`};
+  return {
+    error: `Mod "${modId}" registers no panels, artifacts, or rail pages.`,
+  };
 }
 
 /**
@@ -425,18 +474,30 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
           const slot = resolveCheckSlot(ui, input.id, input.kind, input.slotId);
           if ('error' in slot) return fail(slot.error);
 
-          const rendered = await mods.renderUi(
+          const themes: ModCheckTheme[] =
+            input.theme === 'both'
+              ? ['dark', 'light']
+              : [input.theme ?? 'dark'];
+
+          const firstTheme: ModCheckTheme = themes[0] ?? 'dark';
+
+          const firstRender = await mods.renderUi(
             {
               modId: input.id,
               kind: slot.kind,
               slotId: slot.slotId,
               context: input.context,
             },
-            {diagnostic: true},
+            {
+              diagnostic: true,
+              htmlTransform: opts?.inspect
+                ? html => injectModCheckPreamble(html, firstTheme)
+                : undefined,
+            },
           );
 
-          if (rendered.kind === 'view') {
-            const check = checkView(rendered.view.spec);
+          if (firstRender.kind === 'view') {
+            const check = checkView(firstRender.view.spec);
             const lines = [
               `Checked ${slot.kind} "${slot.title}" (${slot.slotId}) [ViewSpec]`,
               `Status: ${check.ok ? 'OK' : 'Problems found'}`,
@@ -454,55 +515,103 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
           }
 
           const lines = [
-            `Checked ${slot.kind} "${slot.title}" (${slot.slotId}) [HTML, ${rendered.html.length} bytes]`,
+            `Checked ${slot.kind} "${slot.title}" (${slot.slotId}) [HTML, ${firstRender.html.length} bytes]`,
           ];
 
           const images: ToolImage[] = [];
 
-          if (opts?.inspect && rendered.url) {
-            const inspection = await opts
-              .inspect({
-                url: rendered.url,
-                width: slot.kind === 'panel' ? 420 : 1200,
-                script: PAGE_CHECK_SCRIPT,
-                capture: input.capture ?? true,
-              })
-              .catch(() => null);
+          if (opts?.inspect && firstRender.url) {
+            const bridge = await startModCheckRpcBridge((method, payload) =>
+              mods.callRpc(input.id!, method, payload),
+            );
 
-            if (inspection) {
-              const hasProblems =
-                inspection.errors.length > 0 || inspection.issues.length > 0;
-
-              lines.push(`Status: ${hasProblems ? 'Problems found' : 'OK'}`);
-
-              if (inspection.errors.length) {
-                lines.push('JS errors:');
-                for (const err of inspection.errors) lines.push(`- ${err}`);
-              }
-
-              if (inspection.issues.length) {
-                lines.push('Issues:');
-                for (const issue of inspection.issues) lines.push(`- ${issue}`);
-              }
-
-              const text = inspection.text?.trim();
-
-              if (text) {
-                lines.push(
-                  `Rendered text:\n${text.length > MAX_CHECK_TEXT_CHARS ? `${text.slice(0, MAX_CHECK_TEXT_CHARS)}…` : text}`,
-                );
-              }
-
-              if (inspection.screenshot) {
-                images.push({
-                  data: inspection.screenshot,
-                  mediaType: 'image/png',
-                });
-              }
-            } else {
-              lines.push(
-                'Status: HTML rendered (visual inspection unavailable in this environment).',
+            try {
+              const checkScript = buildModCheckScript(
+                PAGE_CHECK_SCRIPT,
+                input.steps ?? [],
               );
+
+              for (let idx = 0; idx < themes.length; idx++) {
+                const mode: ModCheckTheme = themes[idx] ?? 'dark';
+                const rendered =
+                  idx === 0
+                    ? firstRender
+                    : await mods.renderUi(
+                        {
+                          modId: input.id,
+                          kind: slot.kind,
+                          slotId: slot.slotId,
+                          context: input.context,
+                        },
+                        {
+                          diagnostic: true,
+                          htmlTransform: html =>
+                            injectModCheckPreamble(html, mode),
+                        },
+                      );
+
+                if (rendered.kind !== 'html' || !rendered.url) continue;
+
+                const inspection = await opts
+                  .inspect({
+                    url: rendered.url,
+                    width: slot.kind === 'panel' ? 420 : 1200,
+                    script: checkScript,
+                    capture: input.capture ?? true,
+                    modRpcBridge: {url: bridge.url, token: bridge.token},
+                  })
+                  .catch(() => null);
+
+                const prefix = themes.length > 1 ? `[${mode}] ` : '';
+
+                if (inspection) {
+                  const hasProblems =
+                    inspection.errors.length > 0 ||
+                    inspection.issues.length > 0;
+
+                  lines.push(
+                    `${prefix}Status: ${hasProblems ? 'Problems found' : 'OK'} (live RPC calls: ${bridge.rpcCount()})`,
+                  );
+
+                  if (inspection.stepResults?.length) {
+                    lines.push(`${prefix}Steps:`);
+                    for (const sr of inspection.stepResults)
+                      lines.push(`- ${sr}`);
+                  }
+
+                  if (inspection.errors.length) {
+                    lines.push(`${prefix}JS errors:`);
+                    for (const err of inspection.errors) lines.push(`- ${err}`);
+                  }
+
+                  if (inspection.issues.length) {
+                    lines.push(`${prefix}Issues:`);
+                    for (const issue of inspection.issues)
+                      lines.push(`- ${issue}`);
+                  }
+
+                  const text = inspection.text?.trim();
+
+                  if (text && idx === 0) {
+                    lines.push(
+                      `Rendered text:\n${text.length > MAX_CHECK_TEXT_CHARS ? `${text.slice(0, MAX_CHECK_TEXT_CHARS)}…` : text}`,
+                    );
+                  }
+
+                  if (inspection.screenshot) {
+                    images.push({
+                      data: inspection.screenshot,
+                      mediaType: 'image/png',
+                    });
+                  }
+                } else {
+                  lines.push(
+                    `${prefix}Status: HTML rendered (visual inspection unavailable in this environment).`,
+                  );
+                }
+              }
+            } finally {
+              await bridge.close();
             }
           } else {
             lines.push(

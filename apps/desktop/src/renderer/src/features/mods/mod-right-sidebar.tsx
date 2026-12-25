@@ -42,6 +42,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'threads.events': 'Watch thread activity',
   'threads.deliver': 'Send messages into bot threads',
   'threads.draft': 'Open a new thread with a prompt filled in',
+  'threads.create': 'Create and embed native Werk threads owned by this mod',
   'threads.prompt': 'Add dynamic context to threads',
   'threads.approvals': 'Answer approval prompts',
   'threads.attachments': 'Save and read thread attachments',
@@ -54,6 +55,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
     'Open local URLs in your signed-in Werk browser without another prompt',
   'workspace.read': 'Read workspace and thread metadata',
   'mcp.read': 'Read data from connected MCP apps',
+  'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
   network: 'Connect to the internet',
 };
 
@@ -314,6 +316,16 @@ export function ModRightSidebar({
               <MoreHorizontalIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onClick={() =>
+                  onAskLoop(
+                    `Customize the installed mod "${mod.id}" (${mod.name}) in ${mod.folderPath}. First inspect its files and ask me what I'd like to change.`,
+                  )
+                }
+              >
+                <SparklesIcon className="size-3.5" />
+                Customize with Werk
+              </DropdownMenuItem>
               {onExport && mod.status !== 'error' && (
                 <DropdownMenuItem
                   onClick={async () => {

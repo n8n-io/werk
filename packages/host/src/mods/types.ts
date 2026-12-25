@@ -10,6 +10,8 @@ import type {
   ModNotifyTone,
   ModPanelWhen,
   ModPickOptionView,
+  ModRailHeaderAction,
+  ModRailNav,
   ModRenderContext,
   ModSettingValue,
   ModStatusPillSlot,
@@ -123,10 +125,33 @@ export interface ModDeliverMessage {
 }
 
 /** What a mod asks to have written in a new thread's box; the host checks every field. */
+export interface ModCreateThreadInput {
+  /** Initial title for the thread. */
+  title?: string;
+  /** Workspace to create the thread in; defaults to the most recently active non-bot workspace. */
+  projectId?: string;
+  /** Optional grouping key used by the mod to organize its threads (e.g. an agent or MCP slug). */
+  groupKey?: string;
+  /** Optional preferred model id. */
+  modelId?: string;
+  /** Optional MCP server names relevant to this thread. */
+  mcpServers?: string[];
+  /** Optional system prompt instructions injected into this thread while the mod is active. */
+  systemPrompt?: string;
+}
+
+export interface ModCreatedThreadInfo {
+  id: string;
+  title: string;
+  projectId: string;
+  groupKey?: string;
+  updatedAt: number;
+}
+
 export interface ModDraftThreadInput {
   /** The text put in the box, for the user to edit and send. */
   prompt: string;
-  /** Workspace to open it in; its main checkout unless `threadId` is in it. */
+  /** Workspace to open it in; defaults to the most recently active non-bot workspace when omitted. */
   projectId?: string;
   /** A command or menu context's threadId: the new thread opens where that one works. */
   threadId?: string;
@@ -190,6 +215,48 @@ export interface ModMcpCallOptions {
   signal?: AbortSignal;
 }
 
+export interface ModMcpResourceInfo {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface ModMcpResourceListResult {
+  ok: boolean;
+  resources: ModMcpResourceInfo[];
+  error?: string;
+}
+
+export interface ModMcpResourceResult {
+  ok: boolean;
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+  error?: string;
+}
+
+export interface ModRailSidebarSlotDef {
+  title?: string;
+  render?: (
+    context: ModRenderContext,
+  ) => ShowViewInput | Promise<ShowViewInput>;
+  htmlFile?: string;
+  renderHtml?: (context: ModRenderContext) => string | Promise<string>;
+}
+
+export type ModRailSidebarDef =
+  | {mode: 'nav'; nav: ModRailNav}
+  | ({mode?: 'slot'} & ModRailSidebarSlotDef);
+
+export interface ModOpenArtifactOptions {
+  title?: string;
+  instanceKey?: string;
+  params?: Record<string, unknown>;
+  split?: boolean;
+}
+
 export interface ModPanelDef {
   id: string;
   title: string;
@@ -197,6 +264,8 @@ export interface ModPanelDef {
   badge?: string | number;
   order?: number;
   when?: ModPanelWhen;
+  /** When set, scopes this right-sidebar panel to one of this mod's registered rail pages. */
+  railPage?: string;
   /** Declarative ViewSpec renderer (returns a native ShowViewInput). */
   render?: (
     context: ModRenderContext,
@@ -204,6 +273,20 @@ export interface ModPanelDef {
   /** Relative path to a sandboxed HTML file inside the mod folder (alternative to render). */
   htmlFile?: string;
   /** Inline HTML renderer (alternative to htmlFile / render). */
+  renderHtml?: (context: ModRenderContext) => string | Promise<string>;
+}
+
+export interface ModArtifactDef {
+  id: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  order?: number;
+  when?: ModPanelWhen;
+  render?: (
+    context: ModRenderContext,
+  ) => ShowViewInput | Promise<ShowViewInput>;
+  htmlFile?: string;
   renderHtml?: (context: ModRenderContext) => string | Promise<string>;
 }
 
@@ -218,6 +301,10 @@ export interface ModRailPageDef {
   ) => ShowViewInput | Promise<ShowViewInput>;
   htmlFile?: string;
   renderHtml?: (context: ModRenderContext) => string | Promise<string>;
+  /** Optional left sidebar shown in Werk's native sidebar column while this rail page is active. */
+  leftSidebar?: ModRailSidebarDef;
+  /** Optional compact actions rendered in the top windowbar beside this rail page's title. */
+  headerActions?: ModRailHeaderAction[];
 }
 
 export interface ModCommandDef {
@@ -336,6 +423,10 @@ export interface HostModContext {
       input: ModSaveAttachmentInput,
     ): Promise<Attachment>;
     workspaceDirs(threadId: string): ModWorkspaceDir[];
+    /** Creates a native Werk thread owned by this mod (persisted and retrievable via `listMine`). Needs `threads.create`. */
+    create(input?: ModCreateThreadInput): Promise<ModCreatedThreadInfo>;
+    /** Lists native Werk threads created by this mod, optionally filtered by `groupKey`. */
+    listMine(groupKey?: string): ModCreatedThreadInfo[];
     /**
      * Opens a new thread's page with `prompt` in its box; nothing runs until the user sends it. Only while the mod
      * is handling a command, menu item or RPC call. Needs `threads.draft`.
@@ -348,6 +439,7 @@ export interface HostModContext {
   readonly ui: {
     registerPanel(def: ModPanelDef): () => void;
     registerRailPage(def: ModRailPageDef): () => void;
+    registerArtifact(def: ModArtifactDef): () => void;
     registerCommand(def: ModCommandDef): () => void;
     registerThreadMenu(def: ModMenuDef): () => void;
     registerWorkspaceMenu(def: ModMenuDef): () => void;
@@ -361,10 +453,25 @@ export interface HostModContext {
     openThread(threadId: string): Promise<void>;
     /** Opens a file tab in the active thread (optionally jumping to a 1-based line). Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     openFile(path: string, options?: ModOpenFileOptions): Promise<void>;
+    /** Updates the declarative left sidebar for a registered rail page (pass null to clear). Needs `ui.slots`. */
+    setRailSidebar(pageId: string, nav: ModRailNav | null): void;
+    /** Updates the compact windowbar header actions for a registered rail page. Needs `ui.slots`. */
+    setRailHeaderActions(pageId: string, actions: ModRailHeaderAction[]): void;
+    /** Binds or clears a native Werk thread to a rail page (keeping the mod's left sidebar active while chatting). Needs `ui.slots`. */
+    setRailThread(pageId: string, threadId: string | null): void;
     /** Opens one of this mod's registered right/bottom panels. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     openPanel(panelId: string): Promise<void>;
+    /** Closes the right/bottom panel. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
+    closePanel(): Promise<void>;
     /** Opens one of this mod's registered left rail pages. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     openRailPage(pageId: string): Promise<void>;
+    /** Opens one of this mod's registered thread artefact tabs (splittable side-by-side with chat). Needs `ui.slots`. */
+    openArtifact(
+      artifactId: string,
+      options?: ModOpenArtifactOptions,
+    ): Promise<void>;
+    /** Opens an external http(s) URL in the user's default browser (cross-platform). Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
+    openExternal(url: string): Promise<void>;
     /** Shows a native confirm dialog and resolves to true/false. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     confirm(input: ModConfirmInput): Promise<boolean>;
     /** Shows a native option picker dialog and resolves to the chosen value or null if cancelled. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
@@ -377,9 +484,11 @@ export interface HostModContext {
     projects(): ModProjectInfo[];
     threads(projectId?: string): ModThreadInfo[];
   };
-  /** Direct read-only access to connected MCP servers declared in `mod.json`. Needs `mcp.read`. */
+  /** Direct access to connected MCP servers declared in `mod.json` (`mcp` / `mcpSlots`). Read needs `mcp.read`; writes need `mcp.write` and user confirmation. */
   readonly mcp: {
     servers(): ModMcpServerStatus[];
+    /** Resolves connected server name(s) bound to a portable `mcpSlots` entry in `mod.json`. */
+    slot(slotId: string): string[];
     status(server: string): ModMcpServerStatus;
     call(
       server: string,
@@ -387,6 +496,15 @@ export interface HostModContext {
       args?: Record<string, unknown>,
       options?: ModMcpCallOptions,
     ): Promise<ModMcpCallResult>;
+    listResources(
+      server: string,
+      options?: ModMcpCallOptions,
+    ): Promise<ModMcpResourceListResult>;
+    readResource(
+      server: string,
+      uri: string,
+      options?: ModMcpCallOptions,
+    ): Promise<ModMcpResourceResult>;
     onChange(fn: () => void | Promise<void>): () => void;
   };
   readonly log: {

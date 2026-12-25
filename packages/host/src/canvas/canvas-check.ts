@@ -9,6 +9,8 @@ export interface PageInspection {
   errors: string[];
   issues: string[];
   text?: string;
+  /** Results of optional interactive check steps. */
+  stepResults?: string[];
   /** Screenshot of the settled page, when the inspector captured one (PNG bytes). */
   screenshot?: Uint8Array;
 }
@@ -20,6 +22,8 @@ export type PageInspector = (opts: {
   script: string;
   /** Also capture a PNG of the settled page so the agent can visually inspect what it rendered. */
   capture?: boolean;
+  /** Optional loopback RPC bridge for live `werk_mods check` of RPC-driven HTML slots. */
+  modRpcBridge?: {url: string; token: string};
 }) => Promise<PageInspection | null>;
 
 /** Most boxes one picture can hold and still be read at the chat's width. */

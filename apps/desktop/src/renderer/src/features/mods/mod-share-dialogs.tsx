@@ -73,6 +73,12 @@ const PERMISSION_META: Record<
     detail: 'Open a new thread with a prefilled prompt',
     shortLabel: 'open draft threads',
   },
+  'threads.create': {
+    icon: MessageSquareIcon,
+    title: 'Embedded threads',
+    detail: 'Create and embed native Werk threads owned by this mod',
+    shortLabel: 'create mod threads',
+  },
   'threads.prompt': {
     icon: SparklesIcon,
     title: 'Thread context',
@@ -138,6 +144,12 @@ const PERMISSION_META: Record<
     title: 'Connected apps',
     detail: 'Read data from connected MCP apps',
     shortLabel: 'read connected MCP apps',
+  },
+  'mcp.write': {
+    icon: PlugIcon,
+    title: 'Connected app actions',
+    detail: 'Run write actions on connected MCP apps with your approval',
+    shortLabel: 'run approved MCP actions',
   },
   network: {
     icon: GlobeIcon,
