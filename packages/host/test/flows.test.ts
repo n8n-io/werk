@@ -903,3 +903,71 @@ test('a move that finishes the work says so, the first time and on a retry', asy
   assert.equal(rig.board(id).status, 'done');
   assert.deepEqual(await rig.ctx.flows.move(input), first);
 });
+
+test('a reviewer at work during a pause is still accounted for after a stop', async t => {
+  const rig = await open(t);
+  const [a, b] = [
+    rig.addReviewer('First', 'prepare'),
+    rig.addReviewer('Second', 'prepare'),
+  ];
+
+  // The second bot is busy with something else, so its question waits in its queue.
+  rig.say(b.threadId, 'Something else.');
+  const id = await rig.card();
+  await rig.finish(id);
+  await rig.ctx.flows.pause({itemId: rig.item(id).id, paused: true});
+  await rig.finish(b.threadId);
+  assert.equal(rig.turnsOf(b.threadId).length, 1);
+  await rig.ctx.flows.pause({itemId: rig.item(id).id, paused: false});
+  await settle();
+  assert.equal(rig.turnsOf(b.threadId).length, 2);
+  assert.equal(rig.turnsOf(a.threadId).length, 1);
+
+  // The first one finishes, and the app stops before its answer is saved.
+  rig.finishAndDie(a.threadId);
+  await rig.restart();
+  assert.equal(rig.turnsOf(a.threadId).length, 2);
+  await rig.finish(a.threadId);
+  assert.deepEqual(rig.board(id).botReview.pendingBotIds, [b.id]);
+});
+
+test('one turn about two attempts at a card gives its feedback to the one under way', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Build Reviewer', 'build');
+  rig.say(bot.threadId, 'Something else.');
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.finish(id);
+  const first = rig.item(id).attempt.id;
+  await rig.move(id, 'prepare');
+  await rig.finish(id);
+  await rig.move(id, 'build');
+  await rig.finish(id);
+  const second = rig.item(id).attempt.id;
+
+  // As a trigger that gathers sends them: both questions in one message.
+  for (const m of rig.ctx.queue.list(bot.threadId))
+    rig.ctx.queue.remove(bot.threadId, m.id);
+  rig.ctx.queue.add(bot.threadId, {
+    text: 'Review these.',
+    attachments: [],
+    intent: {
+      kind: 'trigger',
+      triggerId: 't',
+      event: 'board.stage.finished',
+      summary: 'Two',
+      attemptIds: [first, second],
+    },
+  });
+
+  await rig.finish(bot.threadId);
+  rig.feedback(bot, id, 'Handle the empty list.');
+  await rig.finish(bot.threadId);
+  assert.equal(
+    rig.item(id).attempt.review!.reviewers[0]!.feedback,
+    'Handle the empty list.',
+  );
+
+  assert.match(rig.turnsOf(id).at(-1)!.text, /Handle the empty list/);
+});

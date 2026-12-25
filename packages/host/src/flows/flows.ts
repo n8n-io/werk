@@ -133,6 +133,21 @@ function cardState(
   };
 }
 
+/**
+ * A review request, with the bots that have to be asked again in a request of their own: the others were asked by this
+ * one, and are still waited for on it.
+ */
+function askAgain(action: FlowAction, botIds: string[]): FlowAction[] {
+  if (botIds.length === 0) return [action];
+  const asked = (action.botIds ?? []).filter(id => !botIds.includes(id));
+  if (asked.length === 0) return [{...action, state: 'pending'}];
+
+  return [
+    {...action, botIds: asked},
+    {...action, id: clock.id(), state: 'pending', tries: 0, botIds},
+  ];
+}
+
 const resultOf = (itemId: string, d: FlowDecision): FlowDecisionResult => ({
   itemId,
   revision: d.revision + 1,
@@ -346,7 +361,7 @@ export class Flows {
       return false;
     };
 
-    const actions = item.actions.map((a): FlowAction => {
+    const actions = item.actions.flatMap((a): FlowAction | FlowAction[] => {
       if (a.state !== 'sent') return a;
 
       if (a.kind !== 'request-review')
@@ -370,7 +385,7 @@ export class Flows {
         );
       });
 
-      return botIds.length ? {...a, state: 'pending', botIds} : a;
+      return askAgain(a, botIds);
     });
 
     return {...item, actions};
@@ -577,9 +592,11 @@ export class Flows {
     const record = itemId ? this.store.get(itemId) : undefined;
     if (!record) return {};
     const events = this.ctx.threads.cachedEvents(botThreadId);
-    const attemptId = attemptsReviewed(events).find(id =>
-      [record.item.attempt, ...record.attempts].some(a => a.id === id),
-    );
+    const asked = attemptsReviewed(events);
+    // Asked about more than one attempt at once, what it says is for the one under way.
+    const attemptId = [record.item.attempt, ...record.attempts].find(a =>
+      asked.includes(a.id),
+    )?.id;
 
     return attemptId ? {attemptId} : {};
   }
@@ -666,9 +683,9 @@ export class Flows {
       let actions: FlowAction[];
 
       try {
-        actions = await Promise.all(
-          item.actions.map(a => this.arrived(item, a)),
-        );
+        actions = (
+          await Promise.all(item.actions.map(a => this.arrived(item, a)))
+        ).flat();
       } catch (err) {
         console.error('[flows] could not read what arrived:', err);
         this.show(
@@ -691,10 +708,7 @@ export class Flows {
         r => r.status === 'failed',
       );
 
-      if (
-        actions.some((a, i) => a.state !== item.actions[i]!.state) ||
-        (problem && !failed)
-      )
+      if (actions.some((a, i) => a !== item.actions[i]) || (problem && !failed))
         this.show(
           (
             await this.store.commit({
@@ -716,7 +730,7 @@ export class Flows {
   private async arrived(
     item: FlowItem,
     action: FlowAction,
-  ): Promise<FlowAction> {
+  ): Promise<FlowAction | FlowAction[]> {
     if (action.state === 'pending') return action;
     const {threads, queue} = this.ctx;
 
@@ -747,9 +761,7 @@ export class Flows {
       if (!(await this.asked(r.botId, action))) waiting.push(r.botId);
     }
 
-    return waiting.length
-      ? {...action, state: 'pending', botIds: waiting}
-      : action;
+    return askAgain(action, waiting);
   }
 
   /** Whether a reviewer still has the question: waiting in its queue, gathered by its trigger, or in a turn cut short. */
