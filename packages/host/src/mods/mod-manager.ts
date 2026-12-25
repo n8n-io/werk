@@ -12,7 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import {registerHooks, stripTypeScriptTypes} from 'node:module';
+import {stripTypeScriptTypes} from 'node:module';
 import {dirname, extname, isAbsolute, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -618,43 +618,104 @@ function readModFiles(folderPath: string): ModFile[] {
 const MOD_CACHE_PREFIX = '.n8n-werk-mod-cache-';
 const LEGACY_MOD_CACHE_PREFIX = '.n8n-loop-mod-cache-';
 const MOD_START_TIMEOUT_MS = 15_000;
-const MOD_RELOAD_PARAM = 'werkModV';
-let modResolveHookInstalled = false;
+const LOCAL_IMPORT_RE =
+  /((?:import|export)\s+(?:[^'"]*?\s+from\s+)?|import\s*\(\s*)(['"])(\.\.?\/[^'"\n]+?)\2/g;
+
+const RELOADABLE_MODULE_EXTS = new Set(['.ts', '.mts', '.js', '.mjs']);
 
 /**
- * Propagates `?werkModV=<n>` from a mod entrypoint to every local `file://` dependency it imports
- * (excluding `node_modules`), so hot-reloading a mod also reloads edited helper modules.
+ * Stages a mod entrypoint and any local relative module dependencies inside the mod folder
+ * with fresh cache-busted filenames/query params so reloading a mod picks up edited helpers
+ * without installing global Node module hooks.
  */
-function ensureModResolveHook(): void {
-  if (modResolveHookInstalled || typeof registerHooks !== 'function') return;
-  modResolveHookInstalled = true;
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const res = nextResolve(specifier, context);
-      if (!context.parentURL || !res.url.startsWith('file:')) return res;
+function stageModModuleGraph(
+  entryPath: string,
+  modRoot: string,
+  modId: string,
+  version: number,
+  tempFiles: string[],
+): string {
+  const realRoot = existsSync(modRoot)
+    ? realpathSync(modRoot)
+    : resolve(modRoot);
+  const staged = new Map<string, string>();
+  let seq = 0;
 
-      try {
-        const parent = new URL(context.parentURL);
-        const version = parent.searchParams.get(MOD_RELOAD_PARAM);
-        if (!version) return res;
+  const visit = (filePath: string, isEntry: boolean): string => {
+    const existing = staged.get(filePath);
+    if (existing) return existing;
 
-        const target = new URL(res.url);
+    const ext = extname(filePath).toLowerCase();
+    const needsStrip = ext === '.ts' || ext === '.mts';
+    const raw = readFileSync(filePath, 'utf8');
+    const code = needsStrip ? stripTypeScriptTypes(raw, {mode: 'strip'}) : raw;
 
-        if (
-          target.searchParams.has(MOD_RELOAD_PARAM) ||
-          target.pathname.toLowerCase().includes('/node_modules/')
-        ) {
-          return res;
+    const fileDir = dirname(filePath);
+    let rewritten = false;
+
+    const nextCode = code.replace(
+      LOCAL_IMPORT_RE,
+      (full, prefix: string, quote: string, spec: string) => {
+        const cleanSpec = spec.split(/[?#]/, 1)[0]!;
+        const target = resolve(fileDir, cleanSpec);
+        if (!existsSync(target)) return full;
+
+        let realTarget: string;
+
+        try {
+          realTarget = realpathSync(target);
+        } catch {
+          return full;
         }
 
-        target.searchParams.set(MOD_RELOAD_PARAM, version);
+        if (
+          !isInsideDir(realRoot, realTarget) ||
+          realTarget.toLowerCase().includes('node_modules')
+        ) {
+          return full;
+        }
 
-        return {...res, url: target.href};
-      } catch {
-        return res;
+        const targetExt = extname(realTarget).toLowerCase();
+        if (!RELOADABLE_MODULE_EXTS.has(targetExt)) return full;
+
+        const stagedTarget = visit(realTarget, false);
+        rewritten = true;
+        const targetUrl = `${pathToFileURL(stagedTarget).href}?v=${version}`;
+
+        return `${prefix}${quote}${targetUrl}${quote}`;
+      },
+    );
+
+    if (!needsStrip && !rewritten) {
+      staged.set(filePath, filePath);
+
+      return filePath;
+    }
+
+    const tempPath = join(
+      fileDir,
+      `${MOD_CACHE_PREFIX}${modId}-${version}${isEntry ? '' : `-${++seq}`}.mjs`,
+    );
+
+    try {
+      writeFileSync(tempPath, nextCode, 'utf8');
+      tempFiles.push(tempPath);
+      staged.set(filePath, tempPath);
+
+      return tempPath;
+    } catch (err) {
+      // Read-only mod folder with a .mjs entrypoint: fall back to direct import if no TS strip needed.
+      if (!needsStrip) {
+        staged.set(filePath, filePath);
+
+        return filePath;
       }
-    },
-  });
+
+      throw err;
+    }
+  };
+
+  return visit(entryPath, true);
 }
 
 const MAX_MOD_LOGS = 100;
@@ -2571,7 +2632,7 @@ export class ModManager {
 
     const legacyPattern = new RegExp(`^${escaped}-\\d+\\.mjs$`);
     const localPattern = new RegExp(
-      `^(?:${escapedPrefixes})${escaped}-\\d+\\.mjs$`,
+      `^(?:${escapedPrefixes})${escaped}-\\d+(?:-\\d+)?\\.mjs$`,
     );
 
     const targets: Array<{dir: string; pattern: RegExp}> = [
@@ -2695,29 +2756,18 @@ export class ModManager {
       throw new Error(`Host entrypoint "${entryRel}" was not found.`);
     }
 
-    const ext = extname(entryPath).toLowerCase();
     const version = ++this.loadSeq;
-    let importPath = entryPath;
+    this.pruneCacheForMod(item.id);
+    const tempFiles: string[] = [];
+    const importPath = stageModModuleGraph(
+      entryPath,
+      item.folderPath,
+      item.id,
+      version,
+      tempFiles,
+    );
 
-    let tempCacheFile: string | undefined;
-
-    if (ext === '.ts' || ext === '.mts') {
-      // Write next to the original entrypoint so relative imports (./lib.ts) resolve against the mod folder.
-      const entryDir = dirname(entryPath);
-      const source = readFileSync(entryPath, 'utf8');
-      const stripped = stripTypeScriptTypes(source, {mode: 'strip'});
-      importPath = join(
-        entryDir,
-        `${MOD_CACHE_PREFIX}${item.id}-${version}.mjs`,
-      );
-
-      writeFileSync(importPath, stripped, 'utf8');
-      tempCacheFile = importPath;
-      this.pruneCacheForMod(item.id, importPath);
-    }
-
-    ensureModResolveHook();
-    const url = `${pathToFileURL(importPath).href}?${MOD_RELOAD_PARAM}=${version}`;
+    const url = `${pathToFileURL(importPath).href}?v=${version}`;
     let mod: {
       default?: HostModDefinition;
     } & HostModDefinition;
@@ -2731,9 +2781,9 @@ export class ModManager {
         default?: HostModDefinition;
       } & HostModDefinition;
     } finally {
-      if (tempCacheFile) {
+      for (const tempFile of tempFiles) {
         try {
-          rmSync(tempCacheFile, {force: true});
+          rmSync(tempFile, {force: true});
         } catch {
           // Best-effort cleanup.
         }
