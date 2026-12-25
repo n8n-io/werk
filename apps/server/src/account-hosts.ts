@@ -3,6 +3,8 @@ import {rm} from 'node:fs/promises';
 import {join} from 'node:path';
 
 import {
+  accountsWithWork,
+  CLOUD_PICKUP_MS,
   BindingBackend,
   type BlobStore,
   bootHost,
@@ -67,6 +69,9 @@ import {noAppHandlers} from './no-app';
 const DEFAULT_IDLE_MS = 30 * 60 * 1000;
 /** How often the sweeper checks for idle hosts (clamped to `idleMs / 2` in tests). */
 const DEFAULT_SWEEP_MS = 60 * 1000;
+const WAKE_EVERY_MS = 30_000;
+/** Accounts woken in one go, so a restart with many cut-off threads doesn't open them all at once. */
+const WAKE_AT_ONCE = 5;
 
 /** One account's host, running while anyone on it is connected. */
 export interface AccountHost {
@@ -134,6 +139,7 @@ export class AccountHosts {
   private readonly ptys = new RemotePtyRegistry();
   private readonly cipher: KeyCipher;
   private sweepTimer?: ReturnType<typeof setInterval>;
+  private wakeTimer?: ReturnType<typeof setInterval>;
   private readonly idleMs: number;
   private readonly now: () => number;
   private readonly pool: SharedPgPool;
@@ -164,6 +170,8 @@ export class AccountHosts {
       blobs?: BlobStore;
       pool?: SharedPgPool;
       now?: () => number;
+      /** Go on with threads that were cut off, in accounts nobody is using. */
+      wake?: boolean;
       telemetry?: TelemetryClient;
     } = {},
   ) {
@@ -181,6 +189,16 @@ export class AccountHosts {
       });
 
       this.ownsPool = true;
+    }
+
+    if (options.wake) {
+      this.wakeTimer = setInterval(() => {
+        void this.wakeCutOff().catch(err =>
+          console.error("Couldn't look for cut-off threads:", err),
+        );
+      }, WAKE_EVERY_MS);
+
+      this.wakeTimer.unref();
     }
 
     if (this.idleMs > 0) {
@@ -219,6 +237,31 @@ export class AccountHosts {
     }
 
     await this.schemaMigrated;
+  }
+
+  /** Starts the hosts of accounts whose cloud threads were cut off, or have messages nobody took in; they go on by themselves. */
+  async wakeCutOff(): Promise<string[]> {
+    await this.prepare();
+    const schema = this.dataSchema === 'public' ? undefined : this.dataSchema;
+    const waiting = await accountsWithWork(
+      this.pool.forSchema(schema),
+      'cloud',
+      CLOUD_PICKUP_MS,
+    );
+
+    const cold = waiting
+      .filter(id => !this.hosts.has(id))
+      .slice(0, WAKE_AT_ONCE);
+
+    await Promise.all(
+      cold.map(id =>
+        this.get(id).catch(err =>
+          console.error(`Couldn't wake account ${id}:`, err),
+        ),
+      ),
+    );
+
+    return cold;
   }
 
   /** Number of account hosts currently warm in memory. */
@@ -390,7 +433,11 @@ export class AccountHosts {
     for (const [accountId, entry] of this.hosts.entries()) {
       if (entry.lastUsedAt > cutoff) continue;
 
-      if (entry.account.host.events.listenerCount > entry.internalListeners) {
+      // Nobody may be watching a turn that goes on by itself.
+      if (
+        entry.account.host.context.threads.working() ||
+        entry.account.host.events.listenerCount > entry.internalListeners
+      ) {
         entry.lastUsedAt = this.now();
         continue;
       }
@@ -782,6 +829,7 @@ export class AccountHosts {
       (op === 'workspace.write' ||
         op === 'documents.write' ||
         op === 'documents.setAside' ||
+        op === 'runs.put' ||
         op === 'threadLog.write' ||
         op === 'threadLog.writePatch' ||
         op === 'threadLog.recover' ||
@@ -806,6 +854,7 @@ export class AccountHosts {
           await ctx.syncFromDisk().catch(() => {});
           ctx.broadcastWorkspace();
         } else if (
+          op === 'runs.put' ||
           op === 'threadLog.write' ||
           op === 'threadLog.writePatch' ||
           op === 'threadLog.recover' ||
@@ -813,9 +862,13 @@ export class AccountHosts {
         ) {
           const threadId = typeof args[0] === 'string' ? args[0] : undefined;
 
-          if (threadId && !ctx.threads.running(threadId)) {
-            ctx.threads.discard(threadId);
-            if (ctx.store.activeThreadId === threadId) ctx.broadcastSession();
+          if (threadId) {
+            ctx.threads.savedElsewhere(threadId);
+            if (
+              !ctx.threads.running(threadId) &&
+              ctx.store.activeThreadId === threadId
+            )
+              ctx.broadcastSession();
           }
 
           ctx.broadcastWorkspace();
@@ -830,6 +883,7 @@ export class AccountHosts {
       } else if (op === 'documents.write' || op === 'documents.setAside') {
         this.publishChange(accountId, {scope: 'documents', origin});
       } else if (
+        op === 'runs.put' ||
         op === 'threadLog.write' ||
         op === 'threadLog.writePatch' ||
         op === 'threadLog.recover' ||
@@ -1021,6 +1075,8 @@ export class AccountHosts {
   }
 
   async close(): Promise<void> {
+    clearInterval(this.wakeTimer);
+
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
       this.sweepTimer = undefined;

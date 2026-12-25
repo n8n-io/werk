@@ -190,7 +190,7 @@ async function accountsServer(
   const directory = await AccountDirectory.open(directorySql);
   const hosts = new AccountHosts(
     {...config, databaseUrl: config.databaseUrl},
-    {...options, mcpOAuthCallback: mcpOAuth, blobs, pool},
+    {...options, mcpOAuthCallback: mcpOAuth, blobs, pool, wake: true},
   );
 
   await hosts.prepare();
