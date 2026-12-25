@@ -3,7 +3,9 @@ import {useSyncExternalStore} from 'react';
 import {markFreshlyOpened} from '@/lib/archive';
 import {viewState} from '@/lib/view-state';
 
-import type {Segment} from './segments';
+import {appendText, hasDraftContent, type Segment} from './segments';
+
+export {hasDraftContent};
 
 /** Where unsent text is kept between runs of the app, in the host's view state. */
 const KEY = 'drafts';
@@ -28,10 +30,6 @@ const isKept = (s: unknown): s is Segment =>
 
 /** A new thread's page, keyed per place, listed only while it has text or attachments. */
 const isNewThread = (key: string) => key.startsWith('new:');
-
-/** True when segments hold non-whitespace text or any chip. */
-export const hasDraftContent = (segments: readonly Segment[]): boolean =>
-  segments.some(s => (typeof s === 'string' ? s.trim() !== '' : true));
 
 function read(): Map<string, Segment[]> {
   const parsed = viewState.get(KEY);
@@ -213,6 +211,26 @@ export function onResetDraft(fn: (key: string) => void): () => void {
   window.addEventListener(RESET_DRAFT_EVENT, listener);
 
   return () => window.removeEventListener(RESET_DRAFT_EVENT, listener);
+}
+
+/** Fired when text is put in a page's box from outside it; `detail` is its key. The box reads it again. */
+const FILL_DRAFT_EVENT = 'n8n-werk:fill-draft';
+
+/** Puts `text` in a new thread's box, after anything already typed there, and only once. */
+export function fillDraft(key: string, text: string): void {
+  const had = keptDrafts.get(key) ?? [];
+  const next = appendText(had, text);
+  if (next !== had) keptDrafts.set(key, next);
+
+  window.dispatchEvent(new CustomEvent(FILL_DRAFT_EVENT, {detail: key}));
+}
+
+/** Runs `fn` with the key of each box filled from outside. */
+export function onFillDraft(fn: (key: string) => void): () => void {
+  const listener = (e: Event) => fn((e as CustomEvent<string>).detail);
+  window.addEventListener(FILL_DRAFT_EVENT, listener);
+
+  return () => window.removeEventListener(FILL_DRAFT_EVENT, listener);
 }
 
 /** The last list of new threads' keys handed out, so a read with nothing changed returns the same array. */

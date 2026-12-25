@@ -193,6 +193,8 @@ export async function deployCloudRun({
         'build',
         '--platform',
         'linux/amd64',
+        '--provenance=false',
+        '--sbom=false',
         '-f',
         'apps/server/Dockerfile',
         '-t',

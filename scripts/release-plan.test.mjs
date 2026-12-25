@@ -525,7 +525,9 @@ test('only the schedule and an explicit dispatch can run the release workflow', 
   );
 
   assert.match(workflow.jobs.publish.if, /autopublish == 'true'/);
-  assert(!workflow.jobs.cloud.if.includes('autopublish'));
+  assert.match(workflow.jobs.cloud.if, /target == 'all'/);
+  assert.match(workflow.jobs.cloud.if, /autopublish == 'true'/);
+  assert.match(workflow.jobs.publish.if, /needs\.cloud\.result == 'success'/);
 });
 
 test('a skipped drafts job does not skip the rest of the release workflow', () => {
@@ -776,6 +778,37 @@ test('no duplicate release or nightly for changes limited to docs, server, CI an
     (await planRelease(current, dispatch(cwd, sha), cwd)).operation,
     'build',
   );
+});
+
+test('combined opt-in ships cloud on automatic release and nightly runs including server-only changes', async t => {
+  const {cwd, base, commit} = nativeRepo(t);
+  mkdirSync(join(cwd, 'apps/server'), {recursive: true});
+  writeFileSync(join(cwd, 'apps/server/server.ts'), 'cloud change');
+  const sha = commit('feat(server): expose health metrics');
+  const {api} = githubFixture(sha, cwd, base);
+
+  const nightlyEnv = {...nightly(cwd, sha), COMBINED_ENABLED: 'true'};
+  const nightlyPlan = await planRelease(api, nightlyEnv, cwd);
+  assert.equal(nightlyPlan.operation, 'build');
+  assert.equal(nightlyPlan.target, 'all');
+  assert.equal(nightlyPlan.autopublish, true);
+  const nightlyRelease = readPlan(artifact(nightlyEnv, nightlyPlan));
+  assert.match(nightlyRelease.notes, /expose health metrics/);
+
+  const dispatchEnv = {...dispatch(cwd, sha), COMBINED_ENABLED: 'true'};
+  const dispatchPlan = await planRelease(api, dispatchEnv, cwd);
+  assert.equal(dispatchPlan.operation, 'build');
+  assert.equal(dispatchPlan.target, 'all');
+  assert.equal(dispatchPlan.autopublish, true);
+
+  await assert.rejects(
+    planRelease(api, resume({...dispatchEnv, COMBINED_ENABLED: ''}), cwd),
+    /WERK_COMBINED_RELEASES/,
+  );
+
+  const promoted = await planRelease(api, resume(dispatchEnv), cwd);
+  assert.equal(promoted.operation, 'publish');
+  assert.equal(promoted.target, 'all');
 });
 
 test('a nightly can ship a bundled skill at the latest green main ancestor and resume that exact build', async t => {

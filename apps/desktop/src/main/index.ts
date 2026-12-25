@@ -26,12 +26,16 @@ import {
   APP_DATA_DIR,
   LEGACY_APP_DATA_DIR,
 } from '@n8n-werk/protocol/constants';
+import {detectNodeOsInfo} from '@n8n-werk/telemetry/os-info';
 import {app, BrowserWindow, dialog, ipcMain, powerMonitor} from 'electron';
 
 import {
+  DISTRIBUTION_ARG_PREFIX,
   HOST_PORT_REQUEST,
   type MainCall,
   MOVING_DATA_ARG,
+  OS_DISTRO_ARG_PREFIX,
+  OS_VERSION_ARG_PREFIX,
   PACKAGED_ARG,
   SERVER_ARG,
   TELEMETRY_DISABLED_ARG,
@@ -39,7 +43,7 @@ import {
 import {AccountManager, type StoredAccountSession} from './account';
 import {AppBrowser} from './browser';
 import {cliInstallHandlers} from './cli-install';
-import {DataInUseError, DevData} from './dev-data';
+import {DataInUseError, DevData, resolveDevDataDirs} from './dev-data';
 import {registerDevHubImports} from './devhub-import';
 import {
   desktopShell,
@@ -101,7 +105,11 @@ mark('main-loaded');
 /** The old folder, when it's still there next to the new one: it was never moved, so the host takes in its memory. */
 let leftBehind: string | undefined;
 
-if (!DevData.enabled && !app.commandLine.hasSwitch('user-data-dir')) {
+const explicitUserData = Boolean(
+  app.commandLine.getSwitchValue('user-data-dir').trim(),
+);
+
+if (!DevData.enabled && !explicitUserData) {
   const resolved = resolveAndMigrateUserData(app.getPath('appData'));
   app.setPath('userData', resolved.dir);
   leftBehind = resolved.leftBehind;
@@ -111,36 +119,33 @@ if (!DevData.enabled && !app.commandLine.hasSwitch('user-data-dir')) {
 // saved dev profiles stay reachable), or the saved or fresh one last picked from the DEV pill; the stable app's folder
 // only after a manual takeover from there. A test's --user-data-dir is used as given.
 const appDataDir = app.getPath('appData');
-const werkDevDir = `${app.getPath('userData')} Dev`;
-const legacyDevDir = join(appDataDir, 'n8n Loop Dev');
-const useLegacyDevDir = !existsSync(werkDevDir) && existsSync(legacyDevDir);
-const werkDevProfilesDir = `${app.getPath('userData')} Dev Profiles`;
-const legacyDevProfilesDir = join(appDataDir, 'n8n Loop Dev Profiles');
-const devProfilesDir =
-  useLegacyDevDir ||
-  (!existsSync(werkDevProfilesDir) && existsSync(legacyDevProfilesDir))
-    ? legacyDevProfilesDir
-    : werkDevProfilesDir;
+const devDataDirs = resolveDevDataDirs({
+  appDataDir,
+  userDataDir: app.getPath('userData'),
+  explicitUserData,
+});
 
 const devData = new DevData(
-  app.commandLine.hasSwitch('user-data-dir')
-    ? app.getPath('userData')
-    : useLegacyDevDir
-      ? legacyDevDir
-      : werkDevDir,
-  app.getPath('userData'),
-  devProfilesDir,
+  devDataDirs.own,
+  devDataDirs.stable,
+  devDataDirs.root,
+  {pinned: devDataDirs.pinned},
 );
 
-if (DevData.enabled) devData.apply();
+if (DevData.enabled && !explicitUserData) devData.apply();
 
 // Forward protocol launches before a second packaged copy tries to open the same data folder.
 if (
   app.isPackaged &&
   process.platform !== 'darwin' &&
   !app.requestSingleInstanceLock()
-)
+) {
+  console.error(
+    `n8n Werk: another instance holds the single-instance lock for ${app.getPath('userData')}; exiting.`,
+  );
+
   app.exit(0);
+}
 
 // The dev build keeps its own user-wide folder (`~/.n8n-werk-dev`: mcp.json, the sign-in file, themes), so adding or
 // changing MCP servers in dev never touches the stable app's `~/.n8n-werk/mcp.json`. It starts with no servers; the
@@ -226,9 +231,18 @@ function movingData(): boolean {
   );
 }
 
+const osInfo = detectNodeOsInfo({isPackaged: app.isPackaged});
+
 const window = new MainWindow([
   ...(app.isPackaged ? [PACKAGED_ARG] : []),
   ...(isTelemetryDisabledByEnv() ? [TELEMETRY_DISABLED_ARG] : []),
+  ...(osInfo.os_version
+    ? [`${OS_VERSION_ARG_PREFIX}${osInfo.os_version}`]
+    : []),
+  ...(osInfo.os_distro ? [`${OS_DISTRO_ARG_PREFIX}${osInfo.os_distro}`] : []),
+  ...(osInfo.distribution
+    ? [`${DISTRIBUTION_ARG_PREFIX}${osInfo.distribution}`]
+    : []),
   ...(useServer
     ? [SERVER_ARG, ...(movingData() ? [MOVING_DATA_ARG] : [])]
     : []),
@@ -439,6 +453,9 @@ function bootApp(): void {
     contextMenuAction: action => {
       window.runContextMenuAction(action);
     },
+    setTitleBarOverlay: appearance => {
+      window.setTitleBarOverlay(appearance);
+    },
     takePendingMcpInstall: () => takePendingMcpInstall(),
     ...accountHandlers(account, {
       beforeExportLocal: async () => {
@@ -577,7 +594,13 @@ async function restart(): Promise<void> {
  */
 async function holdDataFolder(): Promise<boolean> {
   const dir = app.getPath('userData');
-  const got = await lockDataDir(dir, DevData.enabled ? 10_000 : 2_000);
+  const waitMs = DevData.enabled
+    ? 10_000
+    : process.platform === 'win32'
+      ? 5_000
+      : 2_000;
+
+  const got = await lockDataDir(dir, waitMs);
 
   if ('release' in got) {
     dataLock = got;
@@ -749,9 +772,27 @@ app.whenReady().then(async () => {
   );
 
   window.onClosed = () => runtime.stopFileWatch();
-  // Read on every call: the dev build rebuilds the host when it switches data folder.
+  // Cache the merged handler table per (runtime.handlers(), appHandlers) pair so sign-in/out or profile
+  // switches that replace appHandlers in server mode always invalidate the cached table.
+  let cachedRuntimeHandlers: ReturnType<typeof runtime.handlers> | undefined;
+  let cachedAppHandlers: typeof appHandlers | undefined;
+  let cachedMergedHandlers: Handlers | undefined;
   const dispatcher = new Dispatcher(
-    () => ({...runtime.handlers(), ...appHandlers}) as Handlers,
+    () => {
+      const current = runtime.handlers();
+
+      if (
+        current !== cachedRuntimeHandlers ||
+        appHandlers !== cachedAppHandlers ||
+        !cachedMergedHandlers
+      ) {
+        cachedRuntimeHandlers = current;
+        cachedAppHandlers = appHandlers;
+        cachedMergedHandlers = {...current, ...appHandlers} as Handlers;
+      }
+
+      return cachedMergedHandlers;
+    },
     (name, err) => {
       getMainTelemetry().captureError(err, {
         error_source: 'host_rpc',
@@ -876,8 +917,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => (app.isReady() ? app.quit() : app.exit(0)));
 }
 
-// A dev instance whose dev server died is reparented to launchd; nothing would ever stop it.
-if (process.env.ELECTRON_RENDERER_URL) {
+// A dev instance whose dev server died is reparented to launchd/init on POSIX; nothing would ever stop it.
+if (process.env.ELECTRON_RENDERER_URL && process.platform !== 'win32') {
   const parent = process.ppid;
   setInterval(() => {
     if (process.ppid !== parent) app.quit();

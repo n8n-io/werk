@@ -36,6 +36,7 @@ import {
 import {subscriptionCostNote} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {parseWslUncDisplay} from '@/lib/paths';
 import {shortcutHint} from '@/lib/shortcuts';
 
 import {pickFreshWorktree, useFreshWorktree} from './fresh-worktree';
@@ -49,6 +50,7 @@ export function WorkspaceLine({
   worktreeId,
   placement = 'local',
   placements,
+  inProject = false,
   onPlacement,
   onPlace,
   onNewWorktree,
@@ -68,6 +70,8 @@ export function WorkspaceLine({
   placement?: Placement;
   /** Where the thread could run instead; given only while it can still change, i.e. before it starts. */
   placements?: Placement[];
+  /** The blank thread was started in a project with no worktree: it stays in the main checkout, so none is made for it. */
+  inProject?: boolean;
   onPlacement?: (placement: Placement) => void;
   /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. */
   onPlace?: (worktreeId: string | null) => void;
@@ -330,7 +334,7 @@ export function WorkspaceLine({
       : null;
 
   // A blank thread can start in a new worktree of its own in any git workspace, even when the sidebar is collapsed.
-  const freshOffered = !!onPlace && isGit;
+  const freshOffered = !!onPlace && isGit && !inProject;
   const fresh = freshOffered
     ? {
         on: freshPicked.on,
@@ -412,8 +416,29 @@ export function WorkspaceLine({
               <span className="min-w-0 max-w-[96px] truncate">{base}</span>
             </span>
           )
-        : // The machine says itself beside the branch on Cloud.
-          !cloud && <span className="shrink-0 text-muted-soft">(Local)</span>}
+        : null}
+      {!cloud &&
+        (() => {
+          const wslDistro = project.sources
+            .map(s =>
+              s.kind === 'folder'
+                ? parseWslUncDisplay(s.path)?.distro
+                : undefined,
+            )
+            .find(Boolean);
+
+          if (wslDistro) {
+            return (
+              <span className="shrink-0 text-muted-soft">
+                (WSL · {wslDistro})
+              </span>
+            );
+          }
+
+          return !worktree ? (
+            <span className="shrink-0 text-muted-soft">(Local)</span>
+          ) : null;
+        })()}
     </>
   );
 

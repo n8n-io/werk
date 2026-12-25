@@ -297,7 +297,9 @@ export class Session {
         compactAt: this.memory.compactsAt(),
         compactions: this.memory.compactions(),
       })),
-      ...(this.jobs ? [jobNotes(this.jobs)] : []),
+      ...(this.jobs
+        ? [jobNotes(this.jobs, () => Boolean(this.tools.run_script))]
+        : []),
       ...(this.opts.notes ?? []),
     ];
 
@@ -370,6 +372,7 @@ export class Session {
           msg.edited,
           options,
           msg.external,
+          msg.typed,
         );
 
         return;
@@ -686,6 +689,7 @@ export class Session {
     edited?: true,
     options?: TurnOptions,
     external?: ExternalOrigin,
+    typed?: true,
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -788,6 +792,7 @@ export class Session {
       ...(intent ? {intent} : {}),
       ...(external ? {external} : {}),
       ...(edited ? {edited: true} : {}),
+      ...(typed ? {typed: true} : {}),
       ...(runtime ? {runtime} : {}),
     });
 

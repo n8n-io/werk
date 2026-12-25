@@ -6,6 +6,7 @@ import {
   generateThreadNames,
   generateThreadTitle,
   minimalReasoning,
+  modelInputs,
   resolveModel,
   streamBtwAnswer,
 } from '@n8n-werk/core';
@@ -25,15 +26,16 @@ import type {OtherThread} from '../git/thread-commit';
 import {CloudThreadGit} from '../git/thread-git/cloud';
 import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
-import {isPastOrchestrator} from '../issues/project-members';
 import {requireProjects} from '../issues/projects-flag';
 import type {ThreadMeta} from '../stores/workspace-store';
+import {NEW_THREAD_TITLE, titleFrom} from '../stores/workspace/thread-index';
 import {smallThreadModel} from '../thread-model';
 import {destroyThread} from '../threads/archive-purge';
 import {artifactsIn, RECENT_THREADS} from '../threads/artifacts';
 import {
   attachmentImage,
   attachmentPreview,
+  attachmentReader,
   attachmentText,
   openAttachment,
   type PreparedAttachment,
@@ -71,6 +73,7 @@ type ThreadHandlers = Pick<
   | 'prefetchThread'
   | 'coverThread'
   | 'renameThread'
+  | 'pinThread'
   | 'deleteThread'
   | 'forkThread'
   | 'rewindThread'
@@ -169,10 +172,9 @@ export function threadHandlers(
       changed = true;
     }
 
-    requireOrchestratorProject(thread);
     if (store.claimThreadOwnership(threadId)) changed = true;
 
-    if (ctx.env.cloudOnly && !thread.orchestratorGroupId) {
+    if (ctx.env.cloudOnly) {
       const worktree = thread.worktreeId
         ? store.projectRepo.worktree(thread.projectId, thread.worktreeId)
         : undefined;
@@ -255,10 +257,6 @@ export function threadHandlers(
           throw new Error('Thread not found.');
         if (parent.archivedAt)
           throw new Error('Restore the thread to start a sub-thread of it.');
-        if (parent.orchestratorGroupId)
-          throw new Error(
-            'Ask the project orchestrator to start a child thread.',
-          );
         if (
           groupId !== undefined &&
           (parent.worktreeId ||
@@ -358,7 +356,6 @@ export function threadHandlers(
     openThread(id) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
-      requireOrchestratorProject(meta);
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
       scheduleTopicBackfill(id);
@@ -395,6 +392,12 @@ export function threadHandlers(
     renameThread(id, title) {
       const trimmed = title.trim();
       if (trimmed) store.updateThread(id, {title: trimmed});
+      ctx.broadcastWorkspace();
+    },
+
+    pinThread(id, pinned) {
+      if (!store.thread(id)) throw new Error('Thread not found.');
+      store.updateThread(id, {pinned: pinned || undefined});
       ctx.broadcastWorkspace();
     },
 
@@ -462,7 +465,14 @@ export function threadHandlers(
       store.updateThread(id, patch);
       ctx.broadcastWorkspace();
 
-      const message = {text: trimmed, attachments, edited: true as const};
+      // Only the user edits a message of theirs, so the text is their own.
+      const message = {
+        text: trimmed,
+        attachments,
+        edited: true as const,
+        typed: true as const,
+      };
+
       if (ctx.gitQueue.holds(id)) ctx.queue.add(id, message);
       else await ctx.startTurn(id, message);
 
@@ -482,14 +492,8 @@ export function threadHandlers(
       for (const id of targets) {
         const meta = store.thread(id);
         if (!meta) continue;
-        // A bot's conversation and a project's orchestrator stay; ones archived before are let back.
-        if (archived && (ctx.bots.ofThread(id) || meta.orchestratorGroupId))
-          continue;
-        if (!archived) requireOrchestratorProject(meta);
-        if (!archived && isPastOrchestrator(store, meta))
-          throw new Error(
-            'The project’s Orchestrator has a newer conversation. This one stays archived.',
-          );
+        // A bot's conversation stays; one archived before is let back.
+        if (archived && ctx.bots.ofThread(id)) continue;
 
         if (archived) {
           if (ctx.threads.status(id) !== 'idle') {
@@ -591,7 +595,7 @@ export function threadHandlers(
       run(session.handle(msg));
     },
 
-    async sendMessage({text, attachments, intent, freshWorktree}) {
+    async sendMessage({text, attachments, intent, freshWorktree, typed}) {
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
       // The guess at this message is used up (or wasn't it); one still coming back is stale.
@@ -691,8 +695,29 @@ export function threadHandlers(
         await claim(threadId);
       }
 
+      // A thread made empty (a new project's pinned one) is titled by its first message, as one made on send is.
+      const untitled =
+        !created &&
+        !intent &&
+        Boolean(text.trim()) &&
+        store.thread(threadId)?.title === NEW_THREAD_TITLE &&
+        !(await ctx.threads.peekEvents(threadId)).some(
+          e => e.type === 'turn.started',
+        );
+
+      if (untitled) {
+        store.updateThread(threadId, {title: titleFrom(text)});
+        ctx.broadcastWorkspace();
+      }
+
       // A git change waiting to run in the thread's place goes first; the message waits for it.
-      const message = {text, attachments: saved, ...(intent ? {intent} : {})};
+      const message = {
+        text,
+        attachments: saved,
+        ...(intent ? {intent} : {}),
+        ...userTyped(typed, intent),
+      };
+
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
 
@@ -701,7 +726,8 @@ export function threadHandlers(
       }
 
       if (created && modelTitle) topicTracker.onRetitled(threadId, modelTitle);
-      else if (created && text.trim()) void retitle(threadId, text);
+      else if ((created || untitled) && text.trim())
+        void retitle(threadId, text);
       else if (!created && text.trim())
         void topicTracker.onMessageSent(threadId, text, intent);
 
@@ -714,6 +740,7 @@ export function threadHandlers(
       intent,
       mode: requestedMode,
       threadId: targetThreadId,
+      typed,
     }) {
       const threadId = targetThreadId ?? store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
@@ -731,6 +758,7 @@ export function threadHandlers(
         text,
         attachments: saved,
         ...(intent ? {intent} : {}),
+        ...userTyped(typed, intent),
       });
 
       // What a message sent mid-turn does is the user's choice; plain queueing is the add above. A bot's conversation is
@@ -813,6 +841,9 @@ export function threadHandlers(
           cacheKey: threadId,
           history,
           question,
+          readAttachment: attachmentReader(store.attachmentsDir(threadId)),
+          maxImages: settings.maxImages,
+          modelInputs: modelInputs(ctx.catalog, config),
           abortSignal: ac.signal,
           onDelta: text => {
             if (ac.signal.aborted) return;
@@ -871,7 +902,7 @@ export function threadHandlers(
       run(session.handle(msg));
     },
 
-    async messageThread(threadId, {text, attachments, intent}) {
+    async messageThread(threadId, {text, attachments, intent, typed}) {
       const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.running(threadId))
@@ -880,6 +911,7 @@ export function threadHandlers(
         text,
         attachments: saveAttachments(threadId, prepared),
         ...(intent ? {intent} : {}),
+        ...userTyped(typed, intent),
       };
 
       await claim(threadId);
@@ -1211,6 +1243,14 @@ export function threadHandlers(
   };
 
   /**
+   * The mark of a message the user wrote in the composer, which only the composer sets. One sent for an intent (a
+   * commit, a resume) is the app's own prompt whatever the client says.
+   */
+  function userTyped(typed: true | undefined, intent: unknown): {typed?: true} {
+    return typed && !intent ? {typed: true} : {};
+  }
+
+  /**
    * A title and a branch name for a new thread and its worktree, written by the small model in one call.
    * Best effort within a few seconds: both null (so the first words of the message are used) on any failure.
    */
@@ -1292,24 +1332,11 @@ export function threadHandlers(
     return prepared.map(a => writeAttachment(dir, a));
   }
 
-  function requireOrchestratorProject(meta: ThreadMeta) {
-    if (!meta.orchestratorGroupId) return;
-    requireProjects(ctx);
-    if (
-      !store
-        .project(meta.projectId)
-        ?.groups?.some(g => g.id === meta.orchestratorGroupId)
-    )
-      throw new Error('The orchestrator’s project no longer exists.');
-  }
-
   /** The threads working in the checkout, archived ones aside; with a thread, the others there. */
   async function otherThreads(at: Checkout): Promise<OtherThread[]> {
     const here = typeof at === 'string' ? store.thread(at) : at;
     if (!here) throw new Error('Thread not found.');
-    if ('orchestratorGroupId' in here && here.orchestratorGroupId) return [];
     const sameCheckout = (t: ThreadMeta) =>
-      !t.orchestratorGroupId &&
       t.id !== at &&
       !t.archivedAt &&
       t.projectId === here.projectId &&
@@ -1352,8 +1379,6 @@ export function threadHandlers(
     const meta = store.thread(threadId);
     if (!meta || !store.project(meta.projectId))
       throw new Error('Thread not found.');
-    if (meta.orchestratorGroupId)
-      throw new Error('A project orchestrator has no checkout.');
     if (ctx.isCloudThread(threadId))
       return new CloudThreadGit(
         ctx.cloud.sandbox(meta.projectId, threadId),
