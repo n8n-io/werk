@@ -191,6 +191,7 @@ export function useFileDiffs(
         }
 
         if (pruned) setCachedDiffs(cacheKey, next);
+        loaded.current = {cacheKey, version, edits: current};
         setEntry({cacheKey, version, signature, complete: true, diffs: next});
       }, 0);
 
