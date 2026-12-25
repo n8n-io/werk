@@ -37,6 +37,8 @@ import {
 import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import {z} from 'zod';
 
+import {MODEL_SILENCE_TIMEOUT_MS} from '../../../control/loop/model-retry.ts';
+import {modelWait} from '../../../control/loop/model-wait.ts';
 import type {Catalog, CatalogModel} from '../catalog.ts';
 
 /**
@@ -1841,9 +1843,13 @@ function acquireTurn(signal: AbortSignal, limit: number): Promise<() => void> {
     return Promise.resolve(releaseTurn);
   }
 
+  const wait = modelWait.getStore();
+  wait?.queued();
+
   return new Promise<() => void>((resolve, reject) => {
     const entry = {
       admit: () => {
+        wait?.started();
         signal.removeEventListener('abort', abort);
         resolve(releaseTurn);
       },
@@ -2588,7 +2594,7 @@ export function createClaudeCodeFetch(
         finishTimer.unref();
       };
 
-      const startTimeout = options.startTimeoutMs ?? 90_000;
+      const startTimeout = options.startTimeoutMs ?? MODEL_SILENCE_TIMEOUT_MS;
       let headerDeadline = Date.now() + startTimeout;
 
       const extraBetas = extractAllowedAnthropicBetas(init?.headers);

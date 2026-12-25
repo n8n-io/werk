@@ -13,13 +13,12 @@ import {
   toolFromDef,
 } from '../../src/control/capabilities/tools/define-tool.ts';
 import {
-  decideModelRetry,
+  decideModelRetry as decide,
   FAST_FAILURE_MS,
   MAX_MODEL_TRIES,
-  MAX_STALL_RETRIES,
-  MAX_TIMEOUT_RETRIES,
   shortRetryReason,
 } from '../../src/control/loop/model-retry.ts';
+import {modelWait} from '../../src/control/loop/model-wait.ts';
 import {Session} from '../../src/index.ts';
 import {tempSandbox} from '../helpers.ts';
 
@@ -37,6 +36,11 @@ function apiError(
     isRetryable: statusCode === 429 || statusCode >= 500,
   });
 }
+
+const decideModelRetry = (
+  err: unknown,
+  call: Parameters<typeof decide>[1],
+): ReturnType<typeof decide> => decide(err, {random: () => 0.5, ...call});
 
 test('decideModelRetry retries quick 503s with bounded backoff', () => {
   const err = apiError(503, 'Service Unavailable');
@@ -65,7 +69,7 @@ test('decideModelRetry retries quick 503s with bounded backoff', () => {
   assert.deepEqual(d3, {retry: false, delayMs: 0});
 });
 
-test('decideModelRetry does not retry slow failures that already waited > FAST_FAILURE_MS', () => {
+test('decideModelRetry makes a slow failure once more, even after quick ones', () => {
   const err = apiError(
     503,
     'This model is currently experiencing high demand.',
@@ -77,7 +81,32 @@ test('decideModelRetry does not retry slow failures that already waited > FAST_F
     elapsedMs: FAST_FAILURE_MS + 1,
   });
 
-  assert.deepEqual(d, {retry: false, delayMs: 0});
+  assert.deepEqual(d, {
+    retry: true,
+    delayMs: 2_000,
+    reason: '503 overloaded',
+    maxAttempts: 2,
+  });
+
+  const silence = {attemptMs: 240_000, elapsedMs: 243_000, timedOut: true};
+  assert.deepEqual(
+    decideModelRetry(new Error('silent'), {tries: 2, ...silence}),
+    {
+      retry: true,
+      delayMs: 4_000,
+      reason: 'Response timed out',
+      maxAttempts: 3,
+    },
+  );
+
+  assert.equal(
+    decideModelRetry(new Error('silent'), {
+      tries: 3,
+      maxAttempts: 3,
+      ...silence,
+    }).retry,
+    false,
+  );
 });
 
 test('decideModelRetry respects retry-after header when short and falls back when >= 60s', () => {
@@ -233,10 +262,10 @@ test('Session retries a hanging model call once after firstResponseTimeoutMs and
   await session.handle({type: 'session.message', text: 'hello'});
   const done = events.find(e => e.type === 'turn.finished');
   assert.equal(done?.type === 'turn.finished' && done.status, 'failed');
-  assert.equal(calls, MAX_TIMEOUT_RETRIES + 1);
+  assert.equal(calls, 2);
   assert.match(
     done?.type === 'turn.finished' ? (done.error ?? '') : '',
-    /The model provider did not respond within .* \(tried 2 times\)/,
+    /The model provider for \S+ did not respond within .* \(tried 2 times\)/,
   );
 });
 
@@ -289,7 +318,7 @@ test('Session recovers on retry when attempt 1 hits firstResponseTimeoutMs', asy
 
   assert.equal(retrying?.reason, 'Response timed out');
   assert.equal(retrying?.attempt, 2);
-  assert.equal(retrying?.maxAttempts, MAX_TIMEOUT_RETRIES + 1);
+  assert.equal(retrying?.maxAttempts, 2);
 });
 
 test('Session preserves quietMs when SDK flushes reasoning-end right before a stream error', async () => {
@@ -413,13 +442,14 @@ test('decideModelRetry handles mid-stream socket errors, bypasses fast-failure c
       retry: true,
       delayMs: 2_000,
       reason: 'Response timed out',
-      maxAttempts: MAX_TIMEOUT_RETRIES + 1,
+      maxAttempts: 2,
     },
   );
 
   assert.deepEqual(
     decideModelRetry(new Error('First response timed out'), {
-      tries: MAX_TIMEOUT_RETRIES + 1,
+      tries: 2,
+      maxAttempts: 2,
       attemptMs: 90_000,
       elapsedMs: 180_000,
       timedOut: true,
@@ -443,20 +473,21 @@ test('decideModelRetry handles mid-stream socket errors, bypasses fast-failure c
       retry: true,
       delayMs: 2_000,
       reason: 'Connection timed out',
-      maxAttempts: MAX_TIMEOUT_RETRIES + 1,
+      maxAttempts: 2,
     },
   );
 
   assert.deepEqual(
     decideModelRetry(readTimeout, {
-      tries: MAX_TIMEOUT_RETRIES + 1,
+      tries: 2,
+      maxAttempts: 2,
       attemptMs: 70_000,
       elapsedMs: 142_000,
     }),
     {retry: false, delayMs: 0},
   );
 
-  // Slow HTTP 503 whose message happens to mention a closed stream must NOT bypass FAST_FAILURE_MS or Retry-After.
+  // Slow HTTP 503 whose message happens to mention a closed stream gets one more try, when the provider asked for it.
   const slowHttpStreamErr = apiError(503, 'upstream stream closed', {
     'retry-after': '30',
   });
@@ -467,7 +498,12 @@ test('decideModelRetry handles mid-stream socket errors, bypasses fast-failure c
       attemptMs: 70_000,
       elapsedMs: 70_000,
     }),
-    {retry: false, delayMs: 0},
+    {
+      retry: true,
+      delayMs: 30_000,
+      reason: '503 overloaded',
+      maxAttempts: 2,
+    },
   );
 
   // Once a timeout/socket retry lowers maxAttempts to 2, a subsequent fast 503 on attempt 2 must not advance to 3/3.
@@ -494,13 +530,14 @@ test('decideModelRetry handles mid-stream socket errors, bypasses fast-failure c
       retry: true,
       delayMs: 2_000,
       reason: 'Stream stalled',
-      maxAttempts: MAX_STALL_RETRIES + 1,
+      maxAttempts: 2,
     },
   );
 
   assert.deepEqual(
     decideModelRetry(new Error('Stream stalled mid-response'), {
-      tries: MAX_STALL_RETRIES + 1,
+      tries: 2,
+      maxAttempts: 2,
       attemptMs: 120_000,
       elapsedMs: 240_000,
       received: true,
@@ -960,4 +997,48 @@ test('Session bounds repeated mid-stream drops to MAX_MODEL_TRIES and preserves 
   const savedAssistant = session.history.filter(m => m.role === 'assistant');
   assert.equal(savedAssistant.length, 1);
   assert.equal(savedAssistant[0]!.content, 'chunk1 chunk2 chunk3 ');
+});
+
+test('decideModelRetry varies its delay by a quarter either way', () => {
+  const quick = {tries: 1, attemptMs: 500, elapsedMs: 500};
+  const err = apiError(503, 'Service Unavailable');
+  assert.equal(decide(err, {...quick, random: () => 0}).delayMs, 1_500);
+  assert.equal(decide(err, {...quick, random: () => 1}).delayMs, 2_500);
+});
+
+test('Session does not count time queued on this computer as silence', async () => {
+  const {sandbox} = tempSandbox();
+  let calls = 0;
+
+  const model = new MockLanguageModelV4({
+    doStream: async ({abortSignal}) => {
+      calls++;
+      modelWait.getStore()?.queued();
+      await new Promise(resolve => setTimeout(resolve, 200));
+      abortSignal?.throwIfAborted();
+      modelWait.getStore()?.started();
+
+      return {
+        stream: simulateReadableStream<LanguageModelV4StreamPart>({
+          chunks: [
+            {type: 'text-start', id: 't1'},
+            {type: 'text-delta', id: 't1', delta: 'My turn'},
+            {type: 'text-end', id: 't1'},
+            stopFinish(),
+          ],
+        }),
+      };
+    },
+  });
+
+  const session = new Session({
+    model,
+    sandbox,
+    firstResponseTimeoutMs: 100,
+    onEvent: () => {},
+  });
+
+  const result = await session.run('hello');
+  assert.equal(result.text, 'My turn');
+  assert.equal(calls, 1);
 });

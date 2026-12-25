@@ -144,12 +144,12 @@ export interface SessionOptions {
   permissions?: Permissions;
   /**
    * Max ms a single model attempt may sit without emitting any response part before aborting. Defaults to
-   * `FIRST_RESPONSE_TIMEOUT_MS` (90s). Mostly overridden in tests.
+   * `MODEL_SILENCE_TIMEOUT_MS`. Mostly overridden in tests.
    */
   firstResponseTimeoutMs?: number;
   /**
    * Max ms a stream may stay silent after output has started arriving before aborting and recovering. Defaults to
-   * `STREAM_STALL_TIMEOUT_MS` (120s); 0 disables. Mostly overridden in tests.
+   * `MODEL_SILENCE_TIMEOUT_MS`; 0 disables. Mostly overridden in tests.
    */
   streamStallTimeoutMs?: number;
   /**
