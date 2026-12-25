@@ -1165,8 +1165,9 @@ export function TranscriptView({
         return;
       }
 
-      scroller.scrollTop = scroller.scrollHeight;
-      follow.sync();
+      const h = scroller.scrollHeight;
+      scroller.scrollTop = h;
+      follow.sync(h);
 
       return;
     }
@@ -3333,10 +3334,7 @@ function TurnFooter({
       {at !== undefined && (
         <time
           dateTime={new Date(at).toISOString()}
-          title={new Date(at).toLocaleString(undefined, {
-            dateStyle: 'full',
-            timeStyle: 'short',
-          })}
+          title={FULL_DATE_FMT.format(at)}
           className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100"
         >
           {finishedAt(at)}
@@ -3355,18 +3353,29 @@ function TurnFooter({
   );
 }
 
+const FULL_DATE_FMT = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'full',
+  timeStyle: 'short',
+});
+
+const MEDIUM_DATE_FMT = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+const RELATIVE_TIME_FMT = new Intl.RelativeTimeFormat(undefined, {
+  numeric: 'auto',
+});
+
 /** "just now", "5 minutes ago" or "3 hours ago" within the last day; otherwise a plain date and time. */
 function finishedAt(ms: number): string {
   const minutes = Math.floor((Date.now() - ms) / 60_000);
   if (minutes < 1) return 'just now';
-  const rtf = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
-  if (minutes < 60) return rtf.format(-minutes, 'minute');
-  if (minutes < 24 * 60) return rtf.format(-Math.floor(minutes / 60), 'hour');
+  if (minutes < 60) return RELATIVE_TIME_FMT.format(-minutes, 'minute');
+  if (minutes < 24 * 60)
+    return RELATIVE_TIME_FMT.format(-Math.floor(minutes / 60), 'hour');
 
-  return new Date(ms).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+  return MEDIUM_DATE_FMT.format(ms);
 }
 
 /** Faint until hovered, so it doesn't compete with the conversation. */
