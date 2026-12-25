@@ -1074,7 +1074,7 @@ function EntryRow({
 
         {!editing && (
           <span
-            className="shrink-0 pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0 group-has-data-popup-open/entry:opacity-0"
+            className="shrink-0 pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0 group-has-data-popup-open/entry:opacity-0 [@media(hover:none)]:opacity-0"
             title={`${entry.version > 1 ? 'Edited' : 'Added'} ${day(entry.updatedAt)}`}
           >
             {shortDay(entry.updatedAt)}
@@ -1105,7 +1105,7 @@ function EntryRow({
         ) : (
           // Quiet until the row is hovered or focused, so a long list reads as text.
           // Sits over the date, which fades out as these fade in.
-          <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 has-data-popup-open:opacity-100">
+          <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 has-data-popup-open:opacity-100 [@media(hover:none)]:opacity-100">
             <Button
               size="icon-sm"
               variant="ghost"
@@ -1555,14 +1555,14 @@ function PendingRow({
         // truncates before them instead of running under them.
         <div className="grid shrink-0 justify-items-end *:col-start-1 *:row-start-1">
           <span
-            className="pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0"
+            className="pt-0.5 type-caption whitespace-nowrap text-muted-ink tabular-nums transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-0 group-hover/entry:opacity-0 [@media(hover:none)]:opacity-0"
             title={day(proposal.createdAt)}
           >
             {shortDay(proposal.createdAt)}
           </span>
           {/* Quiet until the row is hovered or focused, over the date, like the memory lists. `relative` keeps it above
               the faded date: at opacity 0 the date paints in the positioned layer and would otherwise take the clicks. */}
-          <div className="relative -mt-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
+          <div className="relative -mt-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 [@media(hover:none)]:opacity-100">
             {change.kind !== 'remove' && !unworded && (
               <Button
                 size="icon-sm"

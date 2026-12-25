@@ -16,10 +16,19 @@ function SettingsGroup({className, ...props}: ComponentProps<'section'>) {
   );
 }
 
-/** The title row: the title (and hint), then actions pushed to the right. */
+/**
+ * The title row: the title (and hint), then actions pushed to the right. Actions that don't fit beside the text go
+ * under it: that depends on the room the row has, which a sidebar can take from a wide window.
+ */
 function SettingsGroupHead({className, ...props}: ComponentProps<'div'>) {
   return (
-    <div className={cn('flex items-center gap-2', className)} {...props} />
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-2 [&>.flex-1]:basis-56',
+        className,
+      )}
+      {...props}
+    />
   );
 }
 
@@ -111,7 +120,7 @@ function SettingsCard({className, ...props}: ComponentProps<'div'>) {
   );
 }
 
-/** One setting: what it is on the left, its control on the right. */
+/** One setting: what it is on the left, its control on the right, or under it when the row is too narrow for both. */
 function SettingsRow({
   title,
   description,
@@ -130,13 +139,13 @@ function SettingsRow({
   return (
     <div
       className={cn(
-        'flex min-h-16 items-center gap-6 py-4 max-md:min-h-14 max-md:flex-wrap max-md:gap-x-4 max-md:gap-y-2.5 max-md:py-3.5 [&+&]:border-t [&+&]:border-hairline-soft',
+        'flex min-h-16 flex-wrap items-center gap-x-6 gap-y-2.5 py-4 max-md:min-h-14 max-md:gap-x-4 max-md:py-3.5 [&+&]:border-t [&+&]:border-hairline-soft',
         className,
       )}
       {...props}
     >
       {icon && <div className="-mr-3 flex shrink-0">{icon}</div>}
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
         <div className="type-small font-medium text-ink">{title}</div>
         {description && (
           <div
@@ -148,7 +157,7 @@ function SettingsRow({
         )}
       </div>
       {children && (
-        <div className="flex shrink-0 items-center gap-2 max-md:min-w-0 max-md:max-w-full max-md:flex-wrap">
+        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
           {children}
         </div>
       )}

@@ -196,7 +196,7 @@ function ModSlotsCatalogList({
                     <div className="grid shrink-0 items-center justify-items-end">
                       <span
                         className={cn(
-                          'col-start-1 row-start-1 whitespace-nowrap type-caption text-muted-soft transition-opacity duration-100 group-hover/row:pointer-events-none group-hover/row:opacity-0',
+                          'col-start-1 row-start-1 whitespace-nowrap type-caption text-muted-soft transition-opacity duration-100 group-hover/row:pointer-events-none group-hover/row:opacity-0 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0',
                           isSelected && 'pointer-events-none opacity-0',
                         )}
                       >
@@ -210,7 +210,7 @@ function ModSlotsCatalogList({
                           'col-start-1 row-start-1 whitespace-nowrap transition-opacity duration-100 focus-visible:opacity-100',
                           isSelected
                             ? 'opacity-100'
-                            : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100',
+                            : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
                         )}
                       >
                         <PlusIcon className="size-3.5" />

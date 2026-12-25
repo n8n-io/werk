@@ -147,7 +147,7 @@ export function AskCard({
         )}
         <span aria-hidden>·</span>
         <span>Question</span>
-        <span className="ml-auto flex items-center opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100">
+        <span className="ml-auto flex items-center opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           {onMakeComment && (
             <Button
               variant="ghost"
