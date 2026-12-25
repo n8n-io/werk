@@ -73,6 +73,11 @@ export {
   isBifrostAdapterSupported,
   normalizeBifrostGatewayURL,
 } from './intelligence/models/bifrost.ts';
+export {withOpenAICompatibleDialect} from './intelligence/models/adapters/openai-compatible.ts';
+export {
+  configFromOpenAICompatibleModel,
+  discoverOpenAICompatibleModels,
+} from './intelligence/models/openai-compatible-discovery.ts';
 export {modelHarnessFor} from './intelligence/models/harness/registry.ts';
 export {
   configFromCatalog,
@@ -156,7 +161,10 @@ export {
   generateReviewFindings,
   generateReviewGuideSteps,
 } from './intelligence/models/review-guide.ts';
-export {testModelConnection} from './intelligence/models/test-connection.ts';
+export {
+  ModelUnavailableError,
+  testModelConnection,
+} from './intelligence/models/test-connection.ts';
 export {
   type BotDraft,
   generateBotDraft,

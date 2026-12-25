@@ -81,7 +81,7 @@ export function ModelStep({
         </p>
       </div>
 
-      {provider === LOCAL ? (
+      {provider === LOCAL && catalog.length === 0 ? (
         <div className="mt-7">
           <label
             htmlFor="onboarding-local-model"

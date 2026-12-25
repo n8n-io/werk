@@ -4,6 +4,7 @@ import type {Adapter} from './adapter.ts';
 import {guardedFetch} from './request-guard.ts';
 
 const JSON_WORD = /\bjson\b/i;
+const JSON_INSTRUCTION = 'Respond in valid JSON.';
 
 function messageText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -13,7 +14,6 @@ function messageText(content: unknown): string {
     .map(part =>
       part &&
       typeof part === 'object' &&
-      (part as {type?: unknown}).type === 'text' &&
       typeof (part as {text?: unknown}).text === 'string'
         ? (part as {text: string}).text
         : '',
@@ -46,23 +46,54 @@ function ensureJsonInPrompt(
   const next = [...messages];
   const sysIdx = next.findIndex(
     m =>
-      m && typeof m === 'object' && (m as {role?: unknown}).role === 'system',
+      m &&
+      typeof m === 'object' &&
+      ((m as {role?: unknown}).role === 'system' ||
+        (m as {role?: unknown}).role === 'developer'),
   );
 
   if (sysIdx !== -1) {
     const sys = next[sysIdx] as {role: string; content?: unknown};
     next[sysIdx] = {
       ...sys,
-      content:
-        typeof sys.content === 'string' && sys.content
-          ? `${sys.content}\n\nRespond in JSON.`
-          : 'Respond in JSON.',
+      content: Array.isArray(sys.content)
+        ? [...sys.content, {type: 'text', text: JSON_INSTRUCTION}]
+        : typeof sys.content === 'string' && sys.content
+          ? `${sys.content}\n${JSON_INSTRUCTION}`
+          : JSON_INSTRUCTION,
     };
   } else {
-    next.unshift({role: 'system', content: 'Respond in JSON.'});
+    next.unshift({role: 'system', content: JSON_INSTRUCTION});
   }
 
   return {...args, messages: next};
+}
+
+/**
+ * Wraps a fetch implementation so OpenAI-compatible `response_format: {type: "json_object"}`
+ * requests always include the word "json" in their messages.
+ */
+export function withOpenAICompatibleDialect(
+  fetchFn: typeof fetch,
+): typeof fetch {
+  return (input, init) => {
+    const body = init?.body;
+
+    if (typeof body === 'string' && body.includes('json_object')) {
+      try {
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        const updated = ensureJsonInPrompt(parsed);
+
+        if (updated !== parsed) {
+          return fetchFn(input, {...init, body: JSON.stringify(updated)});
+        }
+      } catch {
+        // Non-JSON or unexpected payload: pass through untouched.
+      }
+    }
+
+    return fetchFn(input, init);
+  };
 }
 
 export const openaiCompatible: Adapter = {
