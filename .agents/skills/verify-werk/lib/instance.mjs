@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {homedir} from 'node:os';
-import {join} from 'node:path';
+import {delimiter, join} from 'node:path';
 
 import {appTarget, Cdp, targets} from './cdp.mjs';
 import {
@@ -67,11 +67,30 @@ export function liveServer(name, config) {
   return local ? null : `${name} runs ${config?.command ?? '?'}`;
 }
 
-const REAL_DATA = existsSync(
-  join(homedir(), 'Library', 'Application Support', 'n8n Werk'),
-)
-  ? join(homedir(), 'Library', 'Application Support', 'n8n Werk')
-  : join(homedir(), 'Library', 'Application Support', 'n8n Loop');
+export function realDataDir({
+  platform = process.platform,
+  home = homedir(),
+  env = process.env,
+  exists = existsSync,
+} = {}) {
+  let appData;
+  if (platform === 'darwin')
+    appData = join(home, 'Library', 'Application Support');
+  else if (platform === 'win32')
+    appData = env.APPDATA || join(home, 'AppData', 'Roaming');
+  else appData = env.XDG_CONFIG_HOME || join(home, '.config');
+
+  const werk = join(appData, 'n8n Werk');
+
+  return exists(werk) ? werk : join(appData, 'n8n Loop');
+}
+
+export function prependPath(env, dirs, sep = delimiter) {
+  const key = Object.keys(env).find(k => k.toLowerCase() === 'path') ?? 'PATH';
+  env[key] = [...dirs, env[key]].filter(Boolean).join(sep);
+}
+
+const REAL_DATA = realDataDir();
 
 // oxlint-disable-next-line no-control-regex
 const stripAnsi = s => s.replace(/\x1b\[[0-9;]*m/g, '');
@@ -79,7 +98,7 @@ const stripAnsi = s => s.replace(/\x1b\[[0-9;]*m/g, '');
 export function logTail(lines = 40, file = paths.appLog) {
   try {
     return stripAnsi(readFileSync(file, 'utf8'))
-      .split('\n')
+      .split(/\r?\n/)
       .filter(l => l.trim())
       .slice(-lines);
   } catch {
@@ -114,7 +133,7 @@ function git(args) {
 function checkoutInfo() {
   return {
     head: git(['rev-parse', '--short', 'HEAD']),
-    dirty: git(['status', '--porcelain']).split('\n').filter(Boolean).length,
+    dirty: git(['status', '--porcelain']).split(/\r?\n/).filter(Boolean).length,
   };
 }
 
@@ -199,6 +218,20 @@ export async function reload(state = requireState()) {
 }
 
 function killGroup(pid, signal) {
+  if (process.platform === 'win32') {
+    try {
+      const args = ['/pid', String(pid), '/T'];
+      if (signal === 'SIGKILL') args.push('/F');
+      execFileSync('taskkill', args, {stdio: 'ignore'});
+    } catch {
+      try {
+        process.kill(pid, signal);
+      } catch {}
+    }
+
+    return;
+  }
+
   try {
     process.kill(-pid, signal);
   } catch {
@@ -225,7 +258,7 @@ export async function stopProcesses(state) {
 
 function wipe() {
   for (const dir of [paths.data, paths.home, paths.repos, paths.fakeDir])
-    rmSync(dir, {recursive: true, force: true});
+    rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
 }
 
 /** Starts the fake model and the dev build, waits for the window. Seeding is done by the caller. */
@@ -265,6 +298,7 @@ export async function launch({fresh = false, show = false} = {}) {
     ],
     {
       detached: true,
+      windowsHide: true,
       stdio: [
         'ignore',
         openSync(paths.fakeLog, 'a'),
@@ -298,13 +332,13 @@ export async function launch({fresh = false, show = false} = {}) {
       key !== 'N8N_LOOP_LOCAL_PG_URL'
     )
       delete env[key];
-  env.PATH = [
+  prependPath(env, [
     join(desktop, 'node_modules', '.bin'),
     join(CHECKOUT, 'node_modules', '.bin'),
-    env.PATH,
-  ].join(':');
+  ]);
 
   env.N8N_WERK_HOME = paths.home;
+  env.N8N_WERK_DEV_PG_DIR = join(paths.data, 'embedded-pg');
   env.ELECTRON_ENABLE_LOGGING = '1';
   env.TELEMETRY_DISABLED = '1';
   env.DO_NOT_TRACK = '1';
@@ -325,7 +359,13 @@ export async function launch({fresh = false, show = false} = {}) {
       `--user-data-dir=${paths.data}`,
       ...ELECTRON_ARGS,
     ],
-    {cwd: desktop, env, detached: true, stdio: ['ignore', log, log]},
+    {
+      cwd: desktop,
+      env,
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', log, log],
+    },
   );
 
   app.unref();
@@ -414,8 +454,10 @@ export async function doctor() {
 
   let realTouched = false;
 
+  const realSettingsPath = join(REAL_DATA, 'settings.json');
+
   try {
-    const realSettings = readFileSync(join(REAL_DATA, 'settings.json'), 'utf8');
+    const realSettings = readFileSync(realSettingsPath, 'utf8');
     realTouched =
       realSettings.includes(`127.0.0.1:${state.fake.port}`) ||
       realSettings.includes('"fake-main"');
@@ -425,8 +467,8 @@ export async function doctor() {
     'your data untouched',
     !realTouched,
     realTouched
-      ? `${REAL_DATA}/settings.json mentions the fake model`
-      : `no fake model in ${REAL_DATA}/settings.json`,
+      ? `${realSettingsPath} mentions the fake model`
+      : `no fake model in ${realSettingsPath}`,
   );
 
   const live = [];

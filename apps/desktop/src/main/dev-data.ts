@@ -113,6 +113,47 @@ export function cloneStableData(stableDir: string, dest: string): void {
 }
 
 /**
+ * Resolves dev data folders for startup. An explicit `--user-data-dir` is pinned as given and never reads the user's
+ * real `Application Support` dev profiles.
+ */
+export function resolveDevDataDirs({
+  appDataDir,
+  userDataDir,
+  explicitUserData,
+}: {
+  appDataDir: string;
+  userDataDir: string;
+  explicitUserData: boolean;
+}): {own: string; stable: string; root: string; pinned: boolean} {
+  if (explicitUserData) {
+    return {
+      own: userDataDir,
+      stable: userDataDir,
+      root: `${userDataDir} Dev Profiles`,
+      pinned: true,
+    };
+  }
+
+  const werkDevDir = `${userDataDir} Dev`;
+  const legacyDevDir = join(appDataDir, 'n8n Loop Dev');
+  const useLegacyDevDir = !existsSync(werkDevDir) && existsSync(legacyDevDir);
+  const werkDevProfilesDir = `${userDataDir} Dev Profiles`;
+  const legacyDevProfilesDir = join(appDataDir, 'n8n Loop Dev Profiles');
+  const devProfilesDir =
+    useLegacyDevDir ||
+    (!existsSync(werkDevProfilesDir) && existsSync(legacyDevProfilesDir))
+      ? legacyDevProfilesDir
+      : werkDevProfilesDir;
+
+  return {
+    own: useLegacyDevDir ? legacyDevDir : werkDevDir,
+    stable: userDataDir,
+    root: devProfilesDir,
+    pinned: false,
+  };
+}
+
+/**
  * Dev-only data folders. The dev build has a data folder of its own, so it never touches the stable app's threads,
  * worktrees or settings by itself; it can also start from factory settings, clone the stable app's data into a profile
  * while stable stays open, and go back to a saved state. Each folder under the profiles folder is a complete userData
@@ -132,6 +173,8 @@ export class DevData {
   private readonly pointer: string;
   /** Dev's own data folder. */
   private readonly own: string;
+  /** When true (explicit --user-data-dir), dev profiles never override `own`. */
+  private readonly pinned: boolean;
   /** Whether this session took over the stable app's folder. */
   private onStable = false;
 
@@ -139,15 +182,19 @@ export class DevData {
     own: string,
     stable = app.getPath('userData'),
     root = `${stable} Dev Profiles`,
+    options?: {pinned?: boolean},
   ) {
     this.own = own;
     this.stable = stable;
     this.root = root;
     this.pointer = join(this.root, 'active.json');
+    this.pinned = options?.pinned ?? false;
   }
 
   /** The profile picked last time, if its folder still exists. */
   get active(): string | null {
+    if (this.pinned) return null;
+
     try {
       const id = (
         JSON.parse(readFileSync(this.pointer, 'utf8')) as {id?: unknown}
@@ -161,6 +208,7 @@ export class DevData {
 
   /** The folder `apply` would point userData at. */
   target(): string {
+    if (this.pinned) return this.own;
     if (this.onStable) return this.stable;
     const id = this.active;
 
@@ -169,6 +217,7 @@ export class DevData {
 
   /** Points userData at the folder in use. Call before the stores are made. */
   apply(): void {
+    if (this.pinned) return;
     app.setPath('userData', this.target());
   }
 

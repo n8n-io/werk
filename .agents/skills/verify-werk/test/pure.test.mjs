@@ -237,3 +237,60 @@ test('liveServer: only local MCP servers are allowed in the app under test', asy
       MODEL_ENV.test('ANTHROPIC_API_KEY'),
   );
 });
+
+test('realDataDir resolves macOS, Linux, and Windows user data folders', async () => {
+  const {realDataDir} = await import('../lib/instance.mjs');
+
+  assert.equal(
+    realDataDir({
+      platform: 'darwin',
+      home: '/Users/dev',
+      env: {},
+      exists: p => p.endsWith('n8n Werk'),
+    }),
+    '/Users/dev/Library/Application Support/n8n Werk',
+  );
+
+  assert.equal(
+    realDataDir({
+      platform: 'linux',
+      home: '/home/dev',
+      env: {XDG_CONFIG_HOME: '/home/dev/.xdg'},
+      exists: () => false,
+    }),
+    '/home/dev/.xdg/n8n Loop',
+  );
+
+  assert.equal(
+    realDataDir({
+      platform: 'linux',
+      home: '/home/dev',
+      env: {},
+      exists: p => p.endsWith('n8n Werk'),
+    }),
+    '/home/dev/.config/n8n Werk',
+  );
+
+  assert.equal(
+    realDataDir({
+      platform: 'win32',
+      home: '/Users/dev',
+      env: {APPDATA: '/Users/dev/AppData/Roaming'},
+      exists: p => p.endsWith('n8n Werk'),
+    }),
+    '/Users/dev/AppData/Roaming/n8n Werk',
+  );
+});
+
+test('prependPath uses the given delimiter and updates case-insensitive Path keys', async () => {
+  const {prependPath} = await import('../lib/instance.mjs');
+
+  const posixEnv = {PATH: '/usr/bin'};
+  prependPath(posixEnv, ['/a/.bin', '/b/.bin'], ':');
+  assert.equal(posixEnv.PATH, '/a/.bin:/b/.bin:/usr/bin');
+
+  const winEnv = {Path: 'C:\\Windows\\System32'};
+  prependPath(winEnv, ['C:\\repo\\.bin'], ';');
+  assert.equal(winEnv.Path, 'C:\\repo\\.bin;C:\\Windows\\System32');
+  assert.equal('PATH' in winEnv, false);
+});

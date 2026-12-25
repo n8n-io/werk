@@ -11,12 +11,18 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {mock, test} from 'node:test';
 
+const setPathCalls: Array<[string, string]> = [];
+let mockedUserData = '';
+
 // DevData imports `app` from electron, which isn't available under plain node.
 mock.module('electron', {
   namedExports: {
     app: {
-      getPath: () => '',
-      setPath: () => {},
+      getPath: () => mockedUserData,
+      setPath: (name: string, value: string) => {
+        setPathCalls.push([name, value]);
+        if (name === 'userData') mockedUserData = value;
+      },
     },
   },
 });
@@ -124,6 +130,99 @@ test('DevData.cloneFromStable creates a selectable profile without touching stab
     assert.equal(state.profiles[0]?.id, id);
     assert.match(state.profiles[0]?.name ?? '', /^Clone of stable · /);
     assert.equal(state.profiles[0]?.threads, 1);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('explicit --user-data-dir is pinned and ignores active dev profiles in appData', async () => {
+  const {DevData, resolveDevDataDirs} = await load();
+  const root = makeDir('loop-explicit-userdata-');
+
+  try {
+    const appDataDir = join(root, 'Application Support');
+    const legacyDevDir = join(appDataDir, 'n8n Loop Dev');
+    const legacyProfilesDir = join(appDataDir, 'n8n Loop Dev Profiles');
+    const activeProfileDir = join(legacyProfilesDir, 'fresh-2026-01-01');
+    const explicitDir = join(root, 'tmp-verify', 'data');
+
+    mkdirSync(legacyDevDir, {recursive: true});
+    mkdirSync(activeProfileDir, {recursive: true});
+    mkdirSync(explicitDir, {recursive: true});
+    writeFileSync(
+      join(legacyProfilesDir, 'active.json'),
+      JSON.stringify({id: 'fresh-2026-01-01'}),
+    );
+
+    setPathCalls.length = 0;
+    mockedUserData = explicitDir;
+
+    const dirs = resolveDevDataDirs({
+      appDataDir,
+      userDataDir: explicitDir,
+      explicitUserData: true,
+    });
+
+    assert.equal(dirs.own, explicitDir);
+    assert.equal(dirs.pinned, true);
+    assert.notEqual(dirs.root, legacyProfilesDir);
+
+    const dev = new DevData(dirs.own, dirs.stable, dirs.root, {
+      pinned: dirs.pinned,
+    });
+
+    assert.equal(dev.active, null);
+    assert.equal(dev.target(), explicitDir);
+    dev.apply();
+    assert.deepEqual(setPathCalls, []);
+    assert.equal(mockedUserData, explicitDir);
+    assert.equal(dev.state().path, explicitDir);
+    assert.deepEqual(dev.state().profiles, []);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('default dev startup resolves legacy dev profiles and applies active profile', async () => {
+  const {DevData, resolveDevDataDirs} = await load();
+  const root = makeDir('loop-default-devdata-');
+
+  try {
+    const appDataDir = join(root, 'Application Support');
+    const userDataDir = join(appDataDir, 'n8n Werk');
+    const legacyDevDir = join(appDataDir, 'n8n Loop Dev');
+    const legacyProfilesDir = join(appDataDir, 'n8n Loop Dev Profiles');
+    const activeProfileDir = join(legacyProfilesDir, 'fresh-2026-01-01');
+
+    mkdirSync(legacyDevDir, {recursive: true});
+    mkdirSync(activeProfileDir, {recursive: true});
+    writeFileSync(
+      join(legacyProfilesDir, 'active.json'),
+      JSON.stringify({id: 'fresh-2026-01-01'}),
+    );
+
+    setPathCalls.length = 0;
+    mockedUserData = userDataDir;
+
+    const dirs = resolveDevDataDirs({
+      appDataDir,
+      userDataDir,
+      explicitUserData: false,
+    });
+
+    assert.equal(dirs.own, legacyDevDir);
+    assert.equal(dirs.root, legacyProfilesDir);
+    assert.equal(dirs.pinned, false);
+
+    const dev = new DevData(dirs.own, dirs.stable, dirs.root, {
+      pinned: dirs.pinned,
+    });
+
+    assert.equal(dev.active, 'fresh-2026-01-01');
+    assert.equal(dev.target(), activeProfileDir);
+    dev.apply();
+    assert.deepEqual(setPathCalls, [['userData', activeProfileDir]]);
+    assert.equal(mockedUserData, activeProfileDir);
   } finally {
     rmSync(root, {recursive: true, force: true});
   }

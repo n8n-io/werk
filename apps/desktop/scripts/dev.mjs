@@ -77,6 +77,34 @@ function defaultDevPgDir() {
   return !existsSync(werkDir) && existsSync(legacyDir) ? legacyDir : werkDir;
 }
 
+function userDataDirArg(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+
+    if (arg.startsWith('--user-data-dir=')) {
+      const value = arg.slice('--user-data-dir='.length).trim();
+      if (value) return value;
+    } else if (arg === '--user-data-dir' && argv[i + 1]) {
+      const value = argv[i + 1].trim();
+      if (value) return value;
+    }
+  }
+
+  return undefined;
+}
+
+function resolveDevPgDir(argv = process.argv.slice(2), env = process.env) {
+  const explicitDir =
+    env.N8N_WERK_DEV_PG_DIR?.trim() || env.N8N_LOOP_DEV_PG_DIR?.trim();
+
+  if (explicitDir) return explicitDir;
+
+  const userDataDir = userDataDirArg(argv);
+  if (userDataDir) return join(userDataDir, 'embedded-pg');
+
+  return defaultDevPgDir();
+}
+
 function clearStalePid(pgDir) {
   const pidFile = join(pgDir, 'postmaster.pid');
   if (!existsSync(pidFile)) return;
@@ -113,7 +141,7 @@ async function startDevPostgres() {
     };
   }
 
-  const databaseDir = defaultDevPgDir();
+  const databaseDir = resolveDevPgDir();
   mkdirSync(databaseDir, {recursive: true, mode: 0o700});
   clearStalePid(databaseDir);
 
