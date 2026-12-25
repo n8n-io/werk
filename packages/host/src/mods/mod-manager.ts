@@ -12,7 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import {stripTypeScriptTypes} from 'node:module';
+import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import {dirname, extname, isAbsolute, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -146,7 +146,12 @@ export interface ModManagerDeps {
   /** Stages rendered mod HTML on disk so the preview protocol serves it across processes. */
   stageHtml?(
     html: string,
-    opts?: {assetsDir?: string; assetsRoot?: string; exclude?: string[]},
+    opts?: {
+      assetsDir?: string;
+      assetsRoot?: string;
+      exclude?: string[];
+      pinKey?: string;
+    },
   ): string;
   projects?(): ModProjectInfo[];
   threads?(projectId?: string): ModThreadInfo[];
@@ -613,6 +618,45 @@ function readModFiles(folderPath: string): ModFile[] {
 const MOD_CACHE_PREFIX = '.n8n-werk-mod-cache-';
 const LEGACY_MOD_CACHE_PREFIX = '.n8n-loop-mod-cache-';
 const MOD_START_TIMEOUT_MS = 15_000;
+const MOD_RELOAD_PARAM = 'werkModV';
+let modResolveHookInstalled = false;
+
+/**
+ * Propagates `?werkModV=<n>` from a mod entrypoint to every local `file://` dependency it imports
+ * (excluding `node_modules`), so hot-reloading a mod also reloads edited helper modules.
+ */
+function ensureModResolveHook(): void {
+  if (modResolveHookInstalled || typeof registerHooks !== 'function') return;
+  modResolveHookInstalled = true;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const res = nextResolve(specifier, context);
+      if (!context.parentURL || !res.url.startsWith('file:')) return res;
+
+      try {
+        const parent = new URL(context.parentURL);
+        const version = parent.searchParams.get(MOD_RELOAD_PARAM);
+        if (!version) return res;
+
+        const target = new URL(res.url);
+
+        if (
+          target.searchParams.has(MOD_RELOAD_PARAM) ||
+          target.pathname.toLowerCase().includes('/node_modules/')
+        ) {
+          return res;
+        }
+
+        target.searchParams.set(MOD_RELOAD_PARAM, version);
+
+        return {...res, url: target.href};
+      } catch {
+        return res;
+      }
+    },
+  });
+}
+
 const MAX_MOD_LOGS = 100;
 const MAX_MOD_LOG_MESSAGE_CHARS = 2_000;
 const FINGERPRINT_EXTS = new Set([
@@ -1815,8 +1859,11 @@ export class ModManager {
     };
   }
 
-  /** Renders a mod's registered panel or rail page. */
-  async renderUi(input: ModUiRenderInput): Promise<ModUiRenderResult> {
+  /** Renders a mod's registered panel or rail page. Pass `diagnostic: true` to skip mutating live failure counters or pinned staging keys. */
+  async renderUi(
+    input: ModUiRenderInput,
+    opts?: {diagnostic?: boolean},
+  ): Promise<ModUiRenderResult> {
     const active = this.active.get(input.modId);
     const item = this.discovered.get(input.modId);
 
@@ -1836,21 +1883,22 @@ export class ModManager {
     }
 
     const key = `${input.kind}:${input.slotId}`;
+    const diagnostic = Boolean(opts?.diagnostic);
 
     try {
       const ms = this.deps.timeouts?.renderMs ?? RENDER_TIMEOUT_MS;
       const result = await withTimeout(
-        this.renderSlot(input, item, def, active.canOpenBrowserTab),
+        this.renderSlot(input, item, def, active.canOpenBrowserTab, diagnostic),
         ms,
         key,
         `${item.manifest.name} didn't answer within ${ms / 1000} seconds.`,
       );
 
-      this.recordSuccess(input.modId, active, key);
+      if (!diagnostic) this.recordSuccess(input.modId, active, key);
 
       return result;
     } catch (err) {
-      this.recordRuntimeError(input.modId, active, err, key);
+      if (!diagnostic) this.recordRuntimeError(input.modId, active, err, key);
       throw err;
     }
   }
@@ -1860,6 +1908,7 @@ export class ModManager {
     item: DiscoveredMod,
     def: ModPanelDef | ModRailPageDef,
     canOpenBrowserTab: boolean,
+    diagnostic = false,
   ): Promise<ModUiRenderResult> {
     const context: ModRenderContext = input.context ?? {};
 
@@ -1889,6 +1938,10 @@ export class ModManager {
 
           const wrapped = wrapModSlotHtml(out.html, context, canOpenBrowserTab);
 
+          const pinKey = diagnostic
+            ? undefined
+            : `mod:${input.modId}:${input.kind}:${input.slotId}`;
+
           return {
             kind: 'html',
             html: wrapped,
@@ -1896,6 +1949,7 @@ export class ModManager {
               assetsDir: item.folderPath,
               assetsRoot: item.folderPath,
               exclude: hostExclude,
+              pinKey,
             }),
           };
         }
@@ -1933,6 +1987,10 @@ export class ModManager {
 
       const wrapped = wrapModSlotHtml(raw, context, canOpenBrowserTab);
 
+      const pinKey = diagnostic
+        ? undefined
+        : `mod:${input.modId}:${input.kind}:${input.slotId}`;
+
       return {
         kind: 'html',
         html: wrapped,
@@ -1940,6 +1998,7 @@ export class ModManager {
           assetsDir: item.folderPath,
           assetsRoot: item.folderPath,
           exclude: hostExclude,
+          pinKey,
         }),
       };
     }
@@ -1954,6 +2013,10 @@ export class ModManager {
       const raw = readFileSync(full, 'utf8');
       const wrapped = wrapModSlotHtml(raw, context, canOpenBrowserTab);
 
+      const pinKey = diagnostic
+        ? undefined
+        : `mod:${input.modId}:${input.kind}:${input.slotId}`;
+
       return {
         kind: 'html',
         html: wrapped,
@@ -1961,6 +2024,7 @@ export class ModManager {
           assetsDir: dirname(full),
           assetsRoot: item.folderPath,
           exclude: hostExclude,
+          pinKey,
         }),
       };
     }
@@ -2652,7 +2716,8 @@ export class ModManager {
       this.pruneCacheForMod(item.id, importPath);
     }
 
-    const url = `${pathToFileURL(importPath).href}?v=${version}`;
+    ensureModResolveHook();
+    const url = `${pathToFileURL(importPath).href}?${MOD_RELOAD_PARAM}=${version}`;
     let mod: {
       default?: HostModDefinition;
     } & HostModDefinition;

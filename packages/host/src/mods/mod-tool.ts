@@ -425,12 +425,15 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
           const slot = resolveCheckSlot(ui, input.id, input.kind, input.slotId);
           if ('error' in slot) return fail(slot.error);
 
-          const rendered = await mods.renderUi({
-            modId: input.id,
-            kind: slot.kind,
-            slotId: slot.slotId,
-            context: input.context,
-          });
+          const rendered = await mods.renderUi(
+            {
+              modId: input.id,
+              kind: slot.kind,
+              slotId: slot.slotId,
+              context: input.context,
+            },
+            {diagnostic: true},
+          );
 
           if (rendered.kind === 'view') {
             const check = checkView(rendered.view.spec);

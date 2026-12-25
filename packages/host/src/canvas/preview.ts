@@ -334,6 +334,11 @@ export interface StagePageOptions {
   assetsRoot?: string;
   /** Absolute file paths inside `assetsRoot` that must never be served (e.g. a mod's host entrypoint). */
   exclude?: string[];
+  /**
+   * Stable slot key (e.g. `mod:<id>:<kind>:<slotId>`) that exempts this staged page from `MAX_STAGED` pruning
+   * so long-lived open mod pages never lose access to sibling assets as other previews are staged.
+   */
+  pinKey?: string;
 }
 
 /**
@@ -363,6 +368,8 @@ export const stagedDir = (dataDir: string): string => join(dataDir, 'staged');
 export class PreviewStage {
   /** Oldest first. Kept here since file times are too coarse to order files staged in quick succession. */
   private readonly keys: string[] = [];
+  /** Pinned keys (e.g. open mod slots) kept outside the `MAX_STAGED` eviction queue, replaced per `pinKey`. */
+  private readonly pinned = new Map<string, string>();
 
   constructor(readonly dir: string) {
     rmSync(dir, {recursive: true, force: true});
@@ -377,7 +384,7 @@ export class PreviewStage {
       ...(opts?.exclude?.length ? {exclude: opts.exclude} : {}),
     };
 
-    const url = this.stage(meta, html);
+    const url = this.stage(meta, html, opts?.pinKey);
 
     return opts?.assetsDir ? `${url}/` : url;
   }
@@ -398,14 +405,29 @@ export class PreviewStage {
     return this.stage({type: view.type, path});
   }
 
-  private stage(meta: StagedMeta, body?: string | Uint8Array): string {
+  private stage(
+    meta: StagedMeta,
+    body?: string | Uint8Array,
+    pinKey?: string,
+  ): string {
     const key = crypto.randomUUID();
     mkdirSync(this.dir, {recursive: true});
     if (body !== undefined) writeFileSync(join(this.dir, key), body);
     // Written last: a request finds the file once its description is there.
     writeFileSync(join(this.dir, `${key}.json`), JSON.stringify(meta));
-    this.keys.push(key);
-    this.prune();
+
+    if (pinKey) {
+      const prev = this.pinned.get(pinKey);
+      this.pinned.set(pinKey, key);
+
+      if (prev) {
+        rmSync(join(this.dir, `${prev}.json`), {force: true});
+        rmSync(join(this.dir, prev), {force: true});
+      }
+    } else {
+      this.keys.push(key);
+      this.prune();
+    }
 
     return `${PREVIEW_SCHEME}://${PENDING_HOST}/${key}`;
   }

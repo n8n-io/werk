@@ -385,3 +385,106 @@ test('werk_mods logs, check, open, rpc truncation, and multi-file/force reload w
 
   await h.manager.stop();
 });
+
+test('reload picks up edited imported helper modules, check never disables a working mod, and open mod assets survive >30 staged previews', async () => {
+  const h = await createDxHarness();
+  const modDir = join(h.userDir, 'hardened-mod');
+  mkdirSync(join(modDir, 'assets'), {recursive: true});
+
+  writeFileSync(join(modDir, 'leaf.mjs'), 'export const leaf = "v1";\n');
+  writeFileSync(
+    join(modDir, 'helper.mjs'),
+    'import {leaf} from "./leaf.mjs"; export const val = () => "helper:" + leaf;\n',
+  );
+
+  writeFileSync(join(modDir, 'assets', 'data.json'), '{"ok":true}');
+  writeFileSync(join(modDir, 'page.html'), '<html><body>Mod</body></html>');
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'hardened-mod',
+      name: 'Hardened Mod',
+      description: 'Regression tests for DevHub findings',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `import {val} from './helper.mjs';
+    export default {
+      onStart(ctx: any) {
+        ctx.rpc.handle('val', () => val());
+        ctx.ui.registerRailPage({id: 'main', title: 'Main', htmlFile: 'page.html'});
+        ctx.ui.registerPanel({
+          id: 'needs-thread',
+          title: 'Needs Thread',
+          render: (context: any) => {
+            if (!context?.threadId) throw new Error('threadId required');
+            return {title: 'OK', spec: {root: 't', elements: {t: {type: 'Text', props: {text: 'ok'}}}}};
+          },
+        });
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  const tool = modAppTool(h.manager);
+  const ctx = {policy: 'yolo' as const};
+
+  // 1. Transitive helper module edit is picked up on reload
+  assert.equal(
+    await h.manager.callRpc('hardened-mod', 'val', undefined),
+    'helper:v1',
+  );
+  writeFileSync(join(modDir, 'leaf.mjs'), 'export const leaf = "v2";\n');
+  await tool.run({action: 'reload', id: 'hardened-mod'}, ctx as never);
+  assert.equal(
+    await h.manager.callRpc('hardened-mod', 'val', undefined),
+    'helper:v2',
+  );
+
+  // 2. Failing diagnostic check 4 times never trips circuit breaker or disables the mod
+  for (let i = 0; i < 4; i++) {
+    const res = await tool.run(
+      {
+        action: 'check',
+        id: 'hardened-mod',
+        kind: 'panel',
+        slotId: 'needs-thread',
+      },
+      ctx as never,
+    );
+
+    assert.equal(res.ok, false);
+    assert.match(res.output, /threadId required/);
+  }
+
+  const modView = h.manager.view().mods.find(m => m.id === 'hardened-mod')!;
+  assert.equal(modView.status, 'active');
+  assert.equal(modView.enabled, true);
+  assert.equal(modView.errorCount, 0);
+
+  // 3. Open mod page assets survive >30 newer staged previews
+  const rendered = await h.manager.renderUi({
+    modId: 'hardened-mod',
+    kind: 'rail',
+    slotId: 'main',
+  });
+
+  assert.equal(rendered.kind, 'html');
+
+  for (let i = 0; i < 35; i++) {
+    h.stage.page(`<html><body>Other preview ${i}</body></html>`);
+  }
+
+  const assetRes = await h.handler(
+    new Request(new URL('assets/data.json', rendered.url!).href),
+  );
+
+  assert.equal(assetRes.status, 200);
+  assert.equal(await assetRes.text(), '{"ok":true}');
+
+  await h.manager.stop();
+});
