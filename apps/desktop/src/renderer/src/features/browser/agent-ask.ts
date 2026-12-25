@@ -1,4 +1,4 @@
-import type {Item} from '@/features/transcript';
+import type {Item} from '../transcript/transcript-reducer';
 
 type ApprovalItem = Extract<Item, {kind: 'approval'}>;
 
@@ -31,6 +31,14 @@ export function agentAsk(
   const end = turn.findLast(i => i.kind === 'turn-end');
 
   return end && turn.some(usedBrowser) ? {kind: 'done', id: end.id} : null;
+}
+
+/**
+ * The agent waits on the user's answer to an approval or a question, asked by cards in the chat. Nothing should sit
+ * over the chat then, or it could hide the buttons that answer them.
+ */
+export function waitsOnUser(ask: AgentAsk | null): boolean {
+  return ask?.kind === 'approval' || ask?.kind === 'question';
 }
 
 /** The agent is working and has used the browser in this turn, so the chat offers a way into its page. */

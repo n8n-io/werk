@@ -11,7 +11,7 @@ import {
   useCommandTabs,
   useFileTabs,
 } from '@/features/artifacts';
-import {agentAsk, browsingNow} from '@/features/browser/agent-ask';
+import {agentAsk, browsingNow, waitsOnUser} from '@/features/browser/agent-ask';
 import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-tabs';
 import {usePlaceTabs} from '@/features/tabs';
 import {commandInput, commandState, type Item} from '@/features/transcript';
@@ -188,6 +188,16 @@ export function useThreadTabs({
     if (peekTab) setPeekClosedId(peekTab.id);
   }, [peekTab]);
 
+  // Whether the user minimized the peek to its title bar. Kept here rather than in the peek, so it comes back the way
+  // it was left after stepping aside, until the agent stops browsing.
+  const [peekMinimized, setPeekMinimized] = useState(false);
+  if (!browsing && peekMinimized) setPeekMinimized(false);
+  const togglePeekMinimized = useCallback(() => setPeekMinimized(m => !m), []);
+
+  // While the agent waits on an approval or a question, the peek steps aside: it sits where the cards that ask for
+  // them put their buttons.
+  const peekAside = waitsOnUser(browserAsk);
+
   // The order the tab strip lists them in: as they were opened, kept per thread like the tabs themselves.
   const [orderBy, setOrderBy] = useKeptByKey('rokura.tabOrder', isString);
   const ids = [
@@ -359,6 +369,9 @@ export function useThreadTabs({
     browserAsk,
     peekBrowser,
     closePeek,
+    peekMinimized,
+    togglePeekMinimized,
+    peekAside,
     reveal,
     revealPath,
     openProjectFile,

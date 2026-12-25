@@ -6171,10 +6171,12 @@ export function App() {
             </BackdropHostContext.Provider>
 
             {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
-              capture the page every second or so, and capturing a page that's on screen makes it blink. */}
+              capture the page every second or so, and capturing a page that's on screen makes it blink. Not while
+              the agent waits on an approval or a question either, whose cards' buttons it would cover. */}
             {tabs.peekBrowser &&
               !chatCovered &&
               !peekInView &&
+              !tabs.peekAside &&
               !showingProjectPage &&
               project &&
               hasItems && (
@@ -6183,6 +6185,8 @@ export function App() {
                   <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
                     <BrowserPeek
                       tab={tabs.peekBrowser}
+                      minimized={tabs.peekMinimized}
+                      onToggleMinimized={tabs.togglePeekMinimized}
                       onOpen={() => selectTab(tabs.peekBrowser!.id)}
                       onClose={tabs.closePeek}
                     />

@@ -17,18 +17,20 @@ const REFRESH_MS = 1500;
  */
 export function BrowserPeek({
   tab,
+  minimized,
+  onToggleMinimized,
   onOpen,
   onClose,
 }: {
   tab: BrowserTab;
+  minimized: boolean;
+  onToggleMinimized: () => void;
   onOpen: () => void;
   onClose: () => void;
 }): React.JSX.Element {
   const title = browserTitle(tab);
-  const [minimized, setMinimized] = useState(false);
   const shot = usePageShot(tab.id, !minimized);
   const ToggleIcon = minimized ? Maximize2Icon : Minimize2Icon;
-  const toggleMinimized = () => setMinimized(m => !m);
 
   return (
     <div
@@ -37,7 +39,7 @@ export function BrowserPeek({
       <div className="flex items-center gap-2 py-1 pr-1 pl-3">
         <button
           type="button"
-          onClick={toggleMinimized}
+          onClick={onToggleMinimized}
           aria-expanded={!minimized}
           aria-label={minimized ? `Maximize ${title}` : `Minimize ${title}`}
           title={minimized ? 'Maximize' : 'Minimize'}
