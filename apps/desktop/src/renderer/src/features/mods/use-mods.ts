@@ -21,7 +21,7 @@ export interface ModsState {
   setSettings: (
     id: string,
     settings: Record<string, ModSettingValue | null>,
-  ) => Promise<void>;
+  ) => Promise<{ok: true} | {ok: false; error: string}>;
   remove: (id: string) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
   createGroup: (name: string) => Promise<void>;
@@ -120,8 +120,20 @@ export function useMods(active: boolean): ModsState {
     approve: (id, enable = true) => run(() => host.modsApprove(id, enable)),
     setGroup: (id, groupId) => run(() => host.modsSetGroup({id, groupId})),
     setSecrets: (id, secrets) => run(() => host.modsSetSecrets({id, secrets})),
-    setSettings: (id, settings) =>
-      run(() => host.modsSetSettings({id, settings})),
+    setSettings: async (id, settings) => {
+      try {
+        const next = await host.modsSetSettings({id, settings});
+        setView(next);
+        setError(null);
+
+        return {ok: true as const};
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+
+        return {ok: false as const, error: message};
+      }
+    },
     remove: id => run(() => host.modsRemove(id)),
     setPaused: paused => run(() => host.modsSetPaused(paused)),
     createGroup: name => run(() => host.modsCreateGroup({name})),

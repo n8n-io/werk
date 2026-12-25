@@ -105,6 +105,14 @@ export function useModUiEffects(handlers: ModUiEffectsHandlers): {
 
       if (effect.kind === 'open-rail') {
         handlersRef.current.openModRail(effect.modId, effect.pageId);
+
+        return;
+      }
+
+      if (effect.kind === 'dismiss-prompt') {
+        setPromptQueue(prev =>
+          prev.filter(item => item.requestId !== effect.requestId),
+        );
       }
     });
 

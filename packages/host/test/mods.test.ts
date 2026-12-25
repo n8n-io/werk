@@ -3153,11 +3153,15 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
     signal: new AbortController().signal,
   };
 
-  // Read-only tool skips approval; mutating tool asks under 'ask', denies under 'read-only', allows under 'yolo'
-  assert.equal(
-    await ns.tools.current_version.policy?.approval?.({}, policyCtx),
-    null,
+  // Read-only and yolo paths return an explicit allow decision with action so saved deny rules still apply
+  const readAllow = await ns.tools.current_version.policy?.approval?.(
+    {},
+    policyCtx,
   );
+
+  assert.equal(readAllow?.decision, 'allow');
+  assert.equal(readAllow?.readOnly, true);
+  assert.equal(readAllow?.action.kind, 'mcp');
 
   const askGate = await ns.tools.bump_version.policy?.approval?.(
     {version: '2.5.0'},
@@ -3171,13 +3175,13 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
   );
 
   assert.equal(roGate?.decision, 'deny');
-  assert.equal(
-    await ns.tools.bump_version.policy?.approval?.(
-      {version: '2.5.0'},
-      {...policyCtx, policy: 'yolo'},
-    ),
-    null,
+  const yoloAllow = await ns.tools.bump_version.policy?.approval?.(
+    {version: '2.5.0'},
+    {...policyCtx, policy: 'yolo'},
   );
+
+  assert.equal(yoloAllow?.decision, 'allow');
+  assert.equal(yoloAllow?.action.kind, 'mcp');
 
   const runCtx = {
     sandbox: {} as never,

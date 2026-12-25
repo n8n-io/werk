@@ -81,7 +81,7 @@ export function ModRightSidebar({
   onSaveSecrets: (secrets: Record<string, string>) => Promise<void>;
   onSaveSettings: (
     settings: Record<string, ModSettingValue | null>,
-  ) => Promise<void>;
+  ) => Promise<{ok: true} | {ok: false; error: string}>;
   onOpenFolder: () => Promise<void>;
   onRemove: () => Promise<void>;
   onAskLoop: (prompt: string) => void;
@@ -214,7 +214,19 @@ export function ModRightSidebar({
 
     if (Object.keys(patch).length === 0) return;
     const targetModId = mod.id;
-    await onSaveSettings(patch);
+    const result = await onSaveSettings(patch);
+
+    if (!result.ok) {
+      setSettingDraftState(prev => ({
+        modId: targetModId,
+        values: prev.modId === targetModId ? prev.values : {},
+        saved: false,
+        error: result.error,
+      }));
+
+      return;
+    }
+
     setSettingDraftState({
       modId: targetModId,
       values: {},
@@ -560,7 +572,21 @@ export function ModRightSidebar({
                               onCheckedChange={(v: boolean) => {
                                 const targetModId = mod.id;
                                 void onSaveSettings({[setting.key]: v}).then(
-                                  () => flashSettingsSaved(targetModId),
+                                  res => {
+                                    if (res.ok) {
+                                      flashSettingsSaved(targetModId);
+                                    } else {
+                                      setSettingDraftState(prev => ({
+                                        modId: targetModId,
+                                        values:
+                                          prev.modId === targetModId
+                                            ? prev.values
+                                            : {},
+                                        saved: false,
+                                        error: res.error,
+                                      }));
+                                    }
+                                  },
                                 );
                               }}
                             />
@@ -594,9 +620,21 @@ export function ModRightSidebar({
                                   const targetModId = mod.id;
                                   void onSaveSettings({
                                     [setting.key]: val,
-                                  }).then(() =>
-                                    flashSettingsSaved(targetModId),
-                                  );
+                                  }).then(res => {
+                                    if (res.ok) {
+                                      flashSettingsSaved(targetModId);
+                                    } else {
+                                      setSettingDraftState(prev => ({
+                                        modId: targetModId,
+                                        values:
+                                          prev.modId === targetModId
+                                            ? prev.values
+                                            : {},
+                                        saved: false,
+                                        error: res.error,
+                                      }));
+                                    }
+                                  });
                                 }}
                               />
                             </div>
@@ -648,9 +686,21 @@ export function ModRightSidebar({
 
                                   void onSaveSettings({
                                     [setting.key]: null,
-                                  }).then(() =>
-                                    flashSettingsSaved(targetModId),
-                                  );
+                                  }).then(res => {
+                                    if (res.ok) {
+                                      flashSettingsSaved(targetModId);
+                                    } else {
+                                      setSettingDraftState(prev => ({
+                                        modId: targetModId,
+                                        values:
+                                          prev.modId === targetModId
+                                            ? prev.values
+                                            : {},
+                                        saved: false,
+                                        error: res.error,
+                                      }));
+                                    }
+                                  });
                                 }}
                                 className="cursor-pointer rounded-(--radius-xs) type-caption text-muted-ink underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                               >

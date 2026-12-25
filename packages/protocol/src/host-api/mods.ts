@@ -445,6 +445,12 @@ export type ModUiEffect =
       modId: string;
       modName: string;
       pageId: string;
+    }
+  | {
+      kind: 'dismiss-prompt';
+      modId: string;
+      modName: string;
+      requestId: string;
     };
 
 export interface ModPickOptionView {

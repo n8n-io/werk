@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash, randomUUID} from 'node:crypto';
 import {
   existsSync,
@@ -774,10 +775,16 @@ export class ModManager {
   private uiPushWaiting = false;
   private started = false;
   private readonly toolChangeListeners = new Set<() => void>();
+  private readonly actionTimerStorage = new AsyncLocalStorage<{
+    pause: () => void;
+    resume: () => void;
+  }>();
+
   private readonly pendingPrompts = new Map<
     string,
     {
       modId: string;
+      modName: string;
       kind: 'confirm' | 'pick' | 'prompt';
       resolve: (res: ModPromptResponseInput) => void;
       reject: (err: Error) => void;
@@ -1186,8 +1193,6 @@ export class ModManager {
             readOnly,
             concurrent: readOnly,
             approval: async (input, {policy, parentPolicy}) => {
-              if (readOnly) return null;
-
               const action = {
                 kind: 'mcp' as const,
                 server: `mod:${modId}`,
@@ -1195,6 +1200,14 @@ export class ModManager {
                 input,
                 summary: `${modName}: ${toolName}`,
               };
+
+              if (readOnly) {
+                return {
+                  decision: 'allow',
+                  readOnly: true,
+                  action,
+                };
+              }
 
               if (parentPolicy === 'read-only' || policy === 'read-only') {
                 return {
@@ -1205,7 +1218,13 @@ export class ModManager {
                 };
               }
 
-              if (policy === 'yolo') return null;
+              if (policy === 'yolo') {
+                return {
+                  decision: 'allow',
+                  readOnly: false,
+                  action,
+                };
+              }
 
               return {
                 decision: 'ask',
@@ -1762,35 +1781,69 @@ export class ModManager {
     active.handling += 1;
 
     try {
-      const work = Promise.race([(async () => run())(), stopped]);
       const result = await new Promise<unknown>(
         (resolvePromise, rejectPromise) => {
           let settled = false;
           let timer: ReturnType<typeof setTimeout> | undefined;
+          let remainingMs = ms;
+          let startedAt = Date.now();
+          let pauseDepth = 0;
 
           const arm = () => {
-            timer = setTimeout(() => {
-              if (settled) return;
-
-              // While an interactive user prompt is open, keep waiting instead of timing out the command.
-              if (active.prompting > 0) {
-                arm();
-
-                return;
-              }
-
-              settled = true;
-              rejectPromise(
-                new ModTimeoutError(
-                  `${name} didn't answer within ${ms / 1000} seconds. It may still be running.`,
-                ),
-              );
-            }, ms);
+            if (settled || pauseDepth > 0) return;
+            startedAt = Date.now();
+            timer = setTimeout(
+              () => {
+                if (settled || pauseDepth > 0) return;
+                settled = true;
+                rejectPromise(
+                  new ModTimeoutError(
+                    `${name} didn't answer within ${ms / 1000} seconds. It may still be running.`,
+                  ),
+                );
+              },
+              Math.max(1, remainingMs),
+            );
 
             timer.unref?.();
           };
 
+          const actionTimer = {
+            pause: () => {
+              if (settled) return;
+
+              if (pauseDepth === 0) {
+                if (timer) {
+                  clearTimeout(timer);
+                  timer = undefined;
+                }
+
+                remainingMs = Math.max(
+                  1,
+                  remainingMs - Math.max(0, Date.now() - startedAt),
+                );
+              }
+
+              pauseDepth += 1;
+            },
+            resume: () => {
+              if (pauseDepth <= 0) return;
+              pauseDepth -= 1;
+
+              if (pauseDepth === 0 && !settled) {
+                arm();
+              }
+            },
+          };
+
           arm();
+
+          const work = Promise.race([
+            this.actionTimerStorage.run(actionTimer, () =>
+              (async () => run())(),
+            ),
+            stopped,
+          ]);
 
           work.then(
             val => {
@@ -3361,6 +3414,13 @@ export class ModManager {
       if (pending.modId !== modId) continue;
       this.pendingPrompts.delete(reqId);
       clearTimeout(pending.timer);
+      this.deps.uiEffect?.({
+        kind: 'dismiss-prompt',
+        modId,
+        modName: pending.modName,
+        requestId: reqId,
+      });
+
       pending.resolve({requestId: reqId, cancelled: true});
     }
 
@@ -3408,13 +3468,31 @@ export class ModManager {
 
     const requestId = randomUUID();
     const request = build(requestId);
+    const actionTimer = this.actionTimerStorage.getStore();
     active.prompting += 1;
+    actionTimer?.pause();
+
+    let finished = false;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      active.prompting = Math.max(0, active.prompting - 1);
+      actionTimer?.resume();
+    };
 
     return new Promise<ModPromptResponseInput>(
       (resolvePromise, rejectPromise) => {
         const timer = setTimeout(() => {
           if (!this.pendingPrompts.delete(requestId)) return;
-          active.prompting = Math.max(0, active.prompting - 1);
+          finish();
+          this.deps.uiEffect?.({
+            kind: 'dismiss-prompt',
+            modId,
+            modName: request.modName,
+            requestId,
+          });
+
           resolvePromise({requestId, cancelled: true});
         }, PROMPT_TIMEOUT_MS);
 
@@ -3422,13 +3500,14 @@ export class ModManager {
 
         this.pendingPrompts.set(requestId, {
           modId,
+          modName: request.modName,
           kind,
           resolve: res => {
-            active.prompting = Math.max(0, active.prompting - 1);
+            finish();
             resolvePromise(res);
           },
           reject: err => {
-            active.prompting = Math.max(0, active.prompting - 1);
+            finish();
             rejectPromise(err);
           },
           timer,
