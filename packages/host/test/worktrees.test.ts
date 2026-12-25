@@ -832,7 +832,7 @@ test('a failed merge from a detached HEAD detaches Local again at the commit it 
   assert.equal(stashList(root), '');
 });
 
-test("a merge refuses to start while Local is in the middle of a rebase, and leaves the rebase as it was", async () => {
+test('a merge refuses to start while Local is in the middle of a rebase, and leaves the rebase as it was', async () => {
   const {root, dir} = repo();
   const [r] = await createWorktrees([root], dir('local-rebase'), 'feat');
   commit(r!.path, 'feat.txt', 'feat\n');
@@ -914,6 +914,32 @@ test("when Local can't be switched back after a failed merge, the work stays in 
   assert.match(message, /n8n-werk: merging feat into main/);
   assert.match(message, /git stash list/);
   assert.ok(!existsSync(path.join(root, 'new.txt')), 'not put back on main');
+});
+
+test('a post-checkout hook that fails on the way back still counts as switched back, and the work is put back', async () => {
+  const {root, r} = await mergeIntoMainFromOtherBranch('post-checkout');
+  rejectMergeCommits(root);
+  // git reports the checkout as failed when this hook fails, though the switch has happened.
+  const hook = path.join(root, '.git', 'hooks', 'post-checkout');
+  writeFileSync(
+    hook,
+    '#!/bin/sh\n[ "$(git branch --show-current)" = other ] && exit 1\nexit 0\n',
+  );
+  chmodSync(hook, 0o755);
+
+  await assert.rejects(
+    mergeWorktrees([r], {commit: false, switchMain: true}),
+    (err: Error) => {
+      assert.match(err.message, /the hook says no/);
+      assert.doesNotMatch(err.message, /switched back|stash list/);
+
+      return true;
+    },
+  );
+
+  assert.equal(await currentBranch(root), 'other');
+  assert.equal(sh(root, 'status', '--porcelain'), 'M a.txt\n?? new.txt');
+  assert.equal(stashList(root), '');
 });
 
 test("when a failed merge can't be undone, Local stays put with the work in the stash, and the error says so", async () => {
