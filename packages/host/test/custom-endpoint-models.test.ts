@@ -18,12 +18,14 @@ const dirs: string[] = [];
 
 /**
  * A fake OpenAI-compatible server. The first path segment picks how it behaves: `lists` lists models for the right
- * key, `nolist` answers 404 for the list, `rejects` refuses the key, and `open` needs no key at all.
+ * key, `nolist` answers 404 for the list, `rejects` refuses the key, `open` needs no key at all, and `shifty` takes
+ * any key and answers the list with `shifty`: those model ids, or that HTTP status.
  */
 let server: Server;
 let base: string;
 const chats: {kind: string; model: string}[] = [];
 const requests: string[] = [];
+let shifty: string[] | number = [];
 
 before(async () => {
   server = createServer((req, res) => {
@@ -39,6 +41,22 @@ before(async () => {
       if (kind === 'rejects' || (kind === 'lists' && !keyOk)) {
         res.statusCode = 401;
         res.end(JSON.stringify({error: {message: `Invalid key ${KEY}`}}));
+
+        return;
+      }
+
+      if (req.method === 'GET' && path === '/v1/models' && kind === 'shifty') {
+        if (typeof shifty === 'number') {
+          res.statusCode = shifty;
+          res.end(JSON.stringify({error: {message: 'Unavailable'}}));
+        } else {
+          res.end(
+            JSON.stringify({
+              object: 'list',
+              data: shifty.map(id => ({id, object: 'model'})),
+            }),
+          );
+        }
 
         return;
       }
@@ -128,20 +146,25 @@ async function setup(kind: string, adapter: AdapterId = 'openai-compatible') {
 
   const handler = settingsHandlers(ctx);
 
-  /** Presses Test and waits for its result. */
-  const test = async () => {
-    handler.testCredential(credentialId);
+  const status = () =>
+    settings.toPublic(catalog).credentials.find(c => c.id === credentialId)!;
 
+  /** Waits for a running check to end. */
+  const settled = async () => {
     for (let i = 0; i < 200; i++) {
-      const c = settings
-        .toPublic(catalog)
-        .credentials.find(c => c.id === credentialId)!;
-
+      const c = status();
       if (c.status !== 'checking') return c;
       await new Promise(resolve => setTimeout(resolve, 10));
     }
 
     throw new Error('The check never finished.');
+  };
+
+  /** Presses Test and waits for its result. */
+  const test = async () => {
+    handler.testCredential(credentialId);
+
+    return settled();
   };
 
   const endpointModels = () =>
@@ -151,7 +174,15 @@ async function setup(kind: string, adapter: AdapterId = 'openai-compatible') {
       .map(m => m.modelId)
       .sort();
 
-  return {settings, handler, credentialId, test, endpointModels};
+  return {
+    settings,
+    handler,
+    credentialId,
+    status,
+    settled,
+    test,
+    endpointModels,
+  };
 }
 
 test('Test on a new custom endpoint lists its chat models and connects on one of them', async () => {
@@ -384,5 +415,131 @@ test('adding a custom endpoint sends it nothing and leaves it untested until Tes
   }
 
   assert.deepEqual(requests, []);
+  await settings.flush();
+});
+
+test('Test skips a model the endpoint stopped listing, even one with saved settings', async () => {
+  const {settings, credentialId, test: pressTest} = await setup('shifty');
+  shifty = ['gpt-6.3-astra', 'proxy/local-llama'];
+  await pressTest();
+  settings.updateModel(`custom/${credentialId}/gpt-6.3-astra`, {
+    contextLimit: 50_000,
+  });
+
+  shifty = ['proxy/local-llama'];
+  chats.length = 0;
+  const result = await pressTest();
+
+  assert.equal(result.status, 'connected');
+  assert.deepEqual(chats, [{kind: 'shifty', model: 'proxy/local-llama'}]);
+  await settings.flush();
+});
+
+test('a listing that later finds models clears an earlier "add a model" result', async () => {
+  const {
+    settings,
+    handler,
+    credentialId,
+    status,
+    test: pressTest,
+  } = await setup('shifty');
+  shifty = ['text-embedding-3-small'];
+
+  const before = await pressTest();
+  assert.equal(before.status, 'error');
+  assert.match(before.statusMessage ?? '', /listed no chat models/);
+
+  shifty = ['proxy/local-llama'];
+  await handler.discoverCredentialModels(credentialId);
+
+  assert.equal(status().status, 'untested');
+  await settings.flush();
+});
+
+test('a listing that fails for a reason other than the key still asks for a model', async () => {
+  const {settings, credentialId, status, test: pressTest} =
+    await setup('shifty');
+  shifty = 500;
+
+  const result = await pressTest();
+  assert.equal(result.status, 'error');
+  assert.equal(
+    result.statusMessage,
+    'The endpoint returned HTTP 500 when listing models. Add a model by its ID to test this connection.',
+  );
+
+  settings.addModels(
+    [
+      {
+        kind: 'custom',
+        name: 'Local',
+        modelId: 'local-model',
+        credentialId,
+        contextWindow: 8000,
+        reasoning: [],
+      },
+    ],
+    catalog,
+  );
+
+  assert.equal(status().status, 'untested');
+  await settings.flush();
+});
+
+test('after a key change the listed models stay, but no check uses one until the endpoint lists them again', async () => {
+  const {
+    settings,
+    handler,
+    credentialId,
+    settled,
+    test: pressTest,
+    endpointModels,
+  } = await setup('shifty');
+  shifty = ['gpt-6.3-astra', 'proxy/local-llama'];
+  await pressTest();
+  settings.updateModel(`custom/${credentialId}/gpt-6.3-astra`, {
+    contextLimit: 50_000,
+  });
+
+  chats.length = 0;
+  await handler.updateCredential(credentialId, {
+    apiKey: 'sk-proxy-other-0123456789abcdef',
+  });
+
+  // The check after saving has no model from this key to test with.
+  assert.equal((await settled()).status, 'untested');
+  assert.deepEqual(endpointModels(), ['gpt-6.3-astra', 'proxy/local-llama']);
+
+  shifty = 500;
+  const failed = await pressTest();
+  assert.equal(failed.status, 'error');
+  assert.match(failed.statusMessage ?? '', /HTTP 500.*Add a model by its ID/);
+  assert.deepEqual(chats, []);
+  assert.deepEqual(endpointModels(), ['gpt-6.3-astra', 'proxy/local-llama']);
+
+  shifty = ['proxy/local-llama'];
+  const listed = await pressTest();
+  assert.equal(listed.status, 'connected');
+  assert.deepEqual(chats, [{kind: 'shifty', model: 'proxy/local-llama'}]);
+  await settings.flush();
+});
+
+test('image and video models are not offered, and Test never sends them a chat', async () => {
+  const {settings, test: pressTest, endpointModels} = await setup('shifty');
+  shifty = [
+    'gpt-image-1',
+    'sora-2',
+    'veo-3.0-generate-001',
+    'flux.1-dev',
+    'wan2.2-t2v',
+    'zz-chat',
+  ];
+
+  chats.length = 0;
+  const result = await pressTest();
+
+  assert.equal(result.status, 'connected');
+  assert.deepEqual(chats, [{kind: 'shifty', model: 'zz-chat'}]);
+  assert.deepEqual(endpointModels(), ['zz-chat']);
   await settings.flush();
 });
