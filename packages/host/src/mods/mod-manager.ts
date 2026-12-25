@@ -12,7 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import {registerHooks, stripTypeScriptTypes} from 'node:module';
+import * as nodeModule from 'node:module';
 import {dirname, extname, isAbsolute, join, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -626,9 +626,10 @@ let modResolveHookInstalled = false;
  * (excluding `node_modules`), so hot-reloading a mod also reloads edited helper modules.
  */
 function ensureModResolveHook(): void {
-  if (modResolveHookInstalled || typeof registerHooks !== 'function') return;
+  if (modResolveHookInstalled || typeof nodeModule.registerHooks !== 'function')
+    return;
   modResolveHookInstalled = true;
-  registerHooks({
+  nodeModule.registerHooks({
     resolve(specifier, context, nextResolve) {
       const res = nextResolve(specifier, context);
       if (!context.parentURL || !res.url.startsWith('file:')) return res;
@@ -2705,7 +2706,7 @@ export class ModManager {
       // Write next to the original entrypoint so relative imports (./lib.ts) resolve against the mod folder.
       const entryDir = dirname(entryPath);
       const source = readFileSync(entryPath, 'utf8');
-      const stripped = stripTypeScriptTypes(source, {mode: 'strip'});
+      const stripped = nodeModule.stripTypeScriptTypes(source, {mode: 'strip'});
       importPath = join(
         entryDir,
         `${MOD_CACHE_PREFIX}${item.id}-${version}.mjs`,
