@@ -729,20 +729,13 @@ export async function mergeWorktrees(
       conflicts = await g.integrate(r.repoRoot, r.branch, 'merge');
     } catch (err) {
       if (!moving) throw err;
-      const problem = await putBackAfterFailedMerge(
+      throw await putBackAfterFailedMerge(
         r.repoRoot,
+        err,
         {branch: here, commit: from},
-        sha,
+        {sha, message: stashed},
         g,
       );
-
-      if (!problem) throw err;
-      const why = err instanceof Error ? err.message : String(err);
-      const kept = sha
-        ? ` Your uncommitted work is kept in the stash list as "${stashed}" (commit ${sha.slice(0, 7)}); find it with git stash list.`
-        : '';
-
-      throw new Error(`${why}\n\n${problem}${kept}`, {cause: err});
     }
 
     if (conflicts.length) {
@@ -763,10 +756,29 @@ export async function mergeWorktrees(
 
 /**
  * Puts the main checkout back as it was after a merge failed without conflicts: undoes a merge left half done, goes
- * back to the branch (or detached commit) it was on, and applies the stashed work. Returns what couldn't be done, or
- * null when everything is back. The stash is only dropped once its work is back on disk.
+ * back to the branch (or detached commit) it was on, and applies the stashed work. The stash is only dropped once its
+ * work is back on disk. Gives the error to throw: the merge's own once everything is back, else one that also says
+ * what wasn't put back and where the stashed work is.
  */
 async function putBackAfterFailedMerge(
+  root: string,
+  err: unknown,
+  was: {branch: string | null; commit: string | null},
+  stash: {sha: string | null; message: string},
+  g: Git,
+): Promise<unknown> {
+  const problem = await putBack(root, was, stash.sha, g);
+  if (!problem) return err;
+  const why = err instanceof Error ? err.message : String(err);
+  const kept = stash.sha
+    ? ` Your uncommitted work is kept in the stash list as "${stash.message}" (commit ${stash.sha.slice(0, 7)}); find it with git stash list.`
+    : '';
+
+  return new Error(`${why}\n\n${problem}${kept}`, {cause: err});
+}
+
+/** The steps of `putBackAfterFailedMerge`; says what couldn't be done, or null when everything is back. */
+async function putBack(
   root: string,
   was: {branch: string | null; commit: string | null},
   sha: string | null,
