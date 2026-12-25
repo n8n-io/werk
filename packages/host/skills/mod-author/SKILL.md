@@ -13,7 +13,10 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
    - **Workspace mod** (shared in a repo): `<workspace>/.n8n-werk/mods/<id>/` (legacy `.n8n-loop/mods/<id>/` is also scanned; stays in `needs-review` until the user approves it in Settings → Mods).
 3. Call `werk_mods` with `action: "reload"` (and optional `id`) right after writing or editing files. n8n Werk rescans disk, hot-reloads changed or previously errored mods, and returns the live status, registered UI slots, and any load/runtime error.
 4. If the mod is `disabled`, call `werk_mods` with `action: "enable"` and `id` (for user mods; workspace mods require user approval in Settings → Mods).
-5. Smoke-test any RPC handler with `werk_mods` `action: "rpc"` (`id`, `method`, `payload`). If reload or RPC reports an error, fix the file and reload again in the same turn.
+5. Smoke-test any RPC handler with `werk_mods` `action: "rpc"` (`id`, `method`, `payload`).
+6. Verify any panel or rail page with `werk_mods` `action: "check"` (`id`, optional `kind`, `slotId`). This validates ViewSpec slots and inspects staged HTML slots for JS errors, 404 assets, CSP violations, and captures a PNG screenshot — no need to spin up a throwaway localhost server.
+7. Read runtime logs and HTML iframe errors with `werk_mods` `action: "logs"` (`id`, optional `limit`, `clear`) instead of adding temporary debug RPC methods.
+8. Once verified, you can open a rail page or panel directly for the user with `werk_mods` `action: "open"` (`id`, optional `kind`, `slotId`). If reload, RPC, check, or logs report an error, fix the file and reload again in the same turn.
 
 ## Manifest (`mod.json`)
 
@@ -151,12 +154,21 @@ export default {
 
 - **Prefer declarative `render(context)` (ViewSpec)** for compact status panels, KPIs, lists, and action buttons — it matches n8n Werk's native chrome automatically. Buttons invoke mod RPC via element-level `on: {press: {action: 'rpc', params: {method: '...', payload: ...}}}`.
 - **Use `htmlFile: 'panel.html'` or `renderHtml(context)`** when you need custom layouts, dense multi-pane dashboards (like a tmux-style sidebar or interactive controls), or live streaming updates without full re-renders.
+  - **Local static assets work out of the box**: relative paths like `<link rel="stylesheet" href="styles.css">`, `<script src="app.js">`, or `<img src="assets/logo.webp">` are served from the mod's folder (relative to `htmlFile`, or the mod root for `renderHtml`). Keep CSS, JS, and images in separate files instead of inlining giant monoliths or base64-encoding images into JSON. (`mod.json`, `.ts`/`.tsx` files, the host entrypoint, dot-files, and `node_modules` are never served to the iframe.)
   - n8n Werk injects `window.n8nWerkMod` (with `window.n8nLoopMod` kept as a legacy alias) with:
     - `window.n8nWerkMod.context` (`{projectId, threadId, workspacePath, branch}`)
     - `await window.n8nWerkMod.rpc(method, payload)`
     - `await window.n8nWerkMod.openBrowserTab(url)` requires `browser.open`. Use it on a user action: it opens or focuses a tab in the current local desktop thread using the signed-in browser session without another prompt. Only HTTP(S) URLs on `localhost`, `127.0.0.1` or `[::1]` without credentials are accepted. Feature-detect the method and handle navigation errors.
     - `window.n8nWerkMod.onEvent((event, data) => { ... })`
   - Style using n8n Werk's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-ink`, `--color-muted`, `--color-muted-ink`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-primary`, `--color-on-primary`, `--color-accent`, `--color-accent-ink`, `--color-success-ink`, `--color-success-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
+
+## Runtime & Sandbox Constraints
+
+- **Iframe sandbox & CSP**: HTML slots run inside `<iframe sandbox="allow-scripts allow-forms">` with CSP `default-src rokura-preview: data: blob: 'unsafe-inline' 'unsafe-eval'`. Direct `fetch()` calls to external URLs from the HTML iframe are blocked — do all network/API calls in `host.ts` and expose them via `ctx.rpc.handle(...)`.
+- **Storage**: Because the iframe has an opaque origin, `localStorage` and `sessionStorage` are in-memory shims that reset on reload. Persist state in `host.ts` with `ctx.storage`.
+- **Keyboard shortcuts**: Keys work inside a focused HTML iframe as normal DOM events. Global app shortcuts require `ctx.ui.registerCommand` (and optional user bindings in `keymap.json`).
+- **Writing files to `userDir`**: The personal mods folder (`<userDir>`, e.g. `~/Library/Application Support/n8n Werk/mods/`) is outside the workspace shell sandbox, so shell commands like `cp` or `mkdir` into it may be blocked or prompt for approval. Prefer `fs.write` / `fs.edit` to create and update files in `<userDir>/<id>/`.
+- **Multi-file reloads**: `werk_mods` `action: "reload"` tracks sibling `.ts`/`.js`/`.json` files in the mod folder and force-restarts the mod when `id` is passed.
 
 ## Good practices
 

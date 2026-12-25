@@ -397,7 +397,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             ...(!isBot && {project: threadProjectHost(ctx, threadId)}),
             threads: threadStarterHost(ctx, threadId),
             ...(settings.featureFlag('mods') && {
-              mods: modAppTool(ctx.mods, {bot: isBot}),
+              mods: modAppTool(ctx.mods, {
+                bot: isBot,
+                inspect: env.desktop?.inspectPage,
+              }),
             }),
             ...(!isBot && {
               bots: botSettings.tools.werk_bots,

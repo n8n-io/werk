@@ -23,6 +23,7 @@ type ModHandlers = Pick<
   | 'modsUiList'
   | 'modsUiRender'
   | 'modsUiAction'
+  | 'modsReportUiError'
 >;
 
 function requireMods(ctx: Pick<AppContext, 'settings'>): void {
@@ -181,6 +182,10 @@ export function modHandlers(
 
         return result;
       });
+    },
+    modsReportUiError: ({id, message}) => {
+      requireMods(ctx);
+      ctx.mods.recordUiError(id, message);
     },
   };
 }

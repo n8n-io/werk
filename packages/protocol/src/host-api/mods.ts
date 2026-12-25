@@ -389,6 +389,12 @@ export const ModUiActionInput = z.object({
 });
 export type ModUiActionInput = z.infer<typeof ModUiActionInput>;
 
+export const ModUiErrorInput = z.object({
+  id: ModId,
+  message: z.string().min(1).max(2000),
+});
+export type ModUiErrorInput = z.infer<typeof ModUiErrorInput>;
+
 /** A new thread a mod asked to have written for the user: the place whose new-thread page opens, and its text. */
 export interface ModThreadDraft {
   modName: string;

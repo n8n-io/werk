@@ -152,6 +152,7 @@ import {
   ModSetSecretsInput,
   ModSetSettingsInput,
   ModUiActionInput,
+  ModUiErrorInput,
   ModUiRenderInput,
   type ModUiRenderResult,
   type ModUiSnapshot,
@@ -1795,6 +1796,8 @@ export const invokes = {
   modsUiRender: returns<ModUiRenderResult>()(z.tuple([ModUiRenderInput])),
   /** Executes a mod-registered command palette or thread context-menu action. */
   modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
+  /** Records a runtime error reported by a mod's sandboxed HTML slot into its log buffer. */
+  modsReportUiError: returns()(z.tuple([ModUiErrorInput])),
   /** Runs an action chosen from the renderer's fallback right-click context menu. */
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
   /** Syncs the Windows/Linux Window Controls Overlay colours with the active renderer theme. */

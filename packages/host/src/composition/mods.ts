@@ -95,7 +95,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
     uiEffect: effect => ctx.events.push('modUiEffect', effect),
     promptRequest: request => ctx.events.push('modPromptRequest', request),
     hasThread: threadId => Boolean(ctx.store.thread(threadId)),
-    stageHtml: html => ctx.previewStage.page(html),
+    stageHtml: (html, opts) => ctx.previewStage.page(html, opts),
     projects: () => {
       const botProjectIds = new Set(ctx.bots.all().map(b => b.projectId));
 
