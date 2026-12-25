@@ -578,6 +578,9 @@ const NOTION_CHECKBOX_STATUSES = NOTION_DEFAULT_STATUSES.filter(
   s => s.type !== 'started',
 );
 
+/** A people value, as ["user://…"] or the API's user objects, rather than a text column's words. */
+const NOTION_PERSON_REF = /user:\/\/|\bobject\W+user\b/i;
+
 const NOTION_DATABASE_TYPE = /database|data_source|data-source/i;
 const NOTION_DATA_SOURCE_TAG =
   /<data-source\s+url="(collection:\/\/[0-9a-z-]+)"/gi;
@@ -611,6 +614,11 @@ function notionFailure(res: {
 /** No items, so stale results leave the cache, and a message saying why. */
 function notionEmpty(error: string): AdapterSyncResult {
   return {items: [], connectionState: 'connected', error};
+}
+
+/** Assigned_by, Assigned-to and CANCELED_BY_USER read as words. */
+function notionWords(name: string): string {
+  return name.trim().replace(/[\s_-]+/g, ' ');
 }
 
 /** Lowercase hex without dashes, so ids match however Notion formats them. */
@@ -819,23 +827,30 @@ function notionPeopleProps(
   row: Record<string, unknown>,
   schema: NotionSchema | null,
 ) {
-  // Assigned_by and Assigned-to read as words.
-  const words = (name: string) => name.trim().replace(/[\s_-]+/g, ' ');
-
   const people = (
     schema
       ? [...schema]
           .filter(([, prop]) => NOTION_PEOPLE_TYPES.has(prop.type))
           .map(([name]) => name)
       : Object.keys(row)
-  ).filter(name => !NOTION_NOT_ASSIGNEE.test(words(name)));
+  ).filter(name => !NOTION_NOT_ASSIGNEE.test(notionWords(name)));
 
   const named = (pattern: RegExp) =>
-    people.filter(name => pattern.test(words(name)));
+    people.filter(name => pattern.test(notionWords(name)));
 
   const exact = named(NOTION_ASSIGNEE_NAME);
-  if (exact.length > 0) return exact;
-  const like = named(NOTION_ASSIGNEE_LIKE);
+  // Without a schema, a text column named Owner mustn't hide the one that holds the person.
+  const sure = schema
+    ? exact
+    : exact.filter(name =>
+        NOTION_PERSON_REF.test(JSON.stringify(row[name] ?? '')),
+      );
+
+  if (sure.length > 0) return sure;
+  const like = people.filter(
+    name =>
+      exact.includes(name) || NOTION_ASSIGNEE_LIKE.test(notionWords(name)),
+  );
 
   return like.length > 0 || !schema ? like : people;
 }
@@ -864,7 +879,8 @@ function notionStatusProp(
 }
 
 /** Notion's status groups (To-do, In progress, Complete) say more than a label's words. */
-function notionStatusType(label: string, group = ''): TodoStatusType {
+function notionStatusType(raw: string, group = ''): TodoStatusType {
+  const label = notionWords(raw);
   if (NOTION_NOT_DONE.test(label)) return 'unstarted';
   // Before the group, as Notion's Complete group often holds Canceled beside Done.
   if (NOTION_CANCELED.test(label)) return 'canceled';
@@ -980,6 +996,29 @@ function notionRowRecord(
   };
 }
 
+/** What each limit a sync hit left out, so a list cut short never reads as whole. */
+function notionMissing(found: {
+  databases: number;
+  sources: number;
+  truncated: boolean;
+  items: number;
+}): string | undefined {
+  const missing = [
+    found.databases > NOTION_MAX_DATABASES &&
+      `only the first ${NOTION_MAX_DATABASES} databases the search found were read`,
+    found.sources > NOTION_MAX_SOURCES &&
+      `only ${NOTION_MAX_SOURCES} of the ${found.sources} task data sources were read`,
+    found.truncated &&
+      `only the first ${NOTION_ROW_LIMIT * NOTION_MAX_ROW_PAGES} rows of each task data source were read`,
+    found.items > NOTION_MAX_ITEMS &&
+      `only ${NOTION_MAX_ITEMS} of your ${found.items} assigned tasks are shown`,
+  ].filter(reason => typeof reason === 'string');
+
+  return missing.length > 0
+    ? `Some assigned Notion tasks may be missing: ${missing.join('; ')}.`
+    : undefined;
+}
+
 /** Rows assigned to the connected user from the task databases the workspace search finds. */
 async function syncNotionAssigned(
   mcp: McpService,
@@ -1011,7 +1050,7 @@ async function syncNotionAssigned(
 
   const me = notionIdKey(self.id);
 
-  const candidates = extractArray(
+  const found = extractArray(
     parseJsonLoose(search.text, search.structuredContent),
     ['results', 'pages', 'items'],
   )
@@ -1021,8 +1060,9 @@ async function syncNotionAssigned(
     .map(r => ({r, type: asString(r.type) ?? asString(r.object) ?? ''}))
     .filter(({type}) => !type || NOTION_DATABASE_TYPE.test(type))
     .sort((a, b) => Number(!a.type) - Number(!b.type))
-    .map(({r}) => r)
-    .slice(0, NOTION_MAX_DATABASES);
+    .map(({r}) => r);
+
+  const candidates = found.slice(0, NOTION_MAX_DATABASES);
 
   const fetched = await Promise.all(
     candidates.map(async r => {
@@ -1038,7 +1078,7 @@ async function syncNotionAssigned(
 
   if (failedFetch) return notionFailure(failedFetch);
 
-  const sources = [
+  const taskSources = [
     ...new Map(
       fetched
         .flatMap(res => notionDataSources(res.text, res.structuredContent))
@@ -1052,14 +1092,17 @@ async function syncNotionAssigned(
           notionStatusProp([...s.schema.keys()], s.schema) !== undefined),
     )
     // Sources whose schema shows they hold tasks go first.
-    .sort((a, b) => Number(!a.schema) - Number(!b.schema))
-    .slice(0, NOTION_MAX_SOURCES);
+    .sort((a, b) => Number(!a.schema) - Number(!b.schema));
 
-  if (sources.length === 0) {
+  if (taskSources.length === 0) {
     return notionEmpty(
-      'No Notion tasks database with a person and a status property was found.',
+      found.length > candidates.length
+        ? `No Notion tasks database with a person and a status property was among the first ${NOTION_MAX_DATABASES} databases the search found, so some assigned tasks may be missing.`
+        : 'No Notion tasks database with a person and a status property was found.',
     );
   }
+
+  const sources = taskSources.slice(0, NOTION_MAX_SOURCES);
 
   const now = Date.now();
   const items = new Map<string, RemoteTodoRecord>();
@@ -1105,9 +1148,12 @@ async function syncNotionAssigned(
       .sort((a, b) => Number(a.completed) - Number(b.completed))
       .slice(0, NOTION_MAX_ITEMS),
     connectionState: 'connected',
-    error: truncated
-      ? `Only the first ${NOTION_ROW_LIMIT * NOTION_MAX_ROW_PAGES} rows of each Notion tasks database were read, so some assigned tasks may be missing.`
-      : undefined,
+    error: notionMissing({
+      databases: found.length,
+      sources: taskSources.length,
+      truncated,
+      items: items.size,
+    }),
   };
 }
 
@@ -1180,7 +1226,9 @@ const notionAdapter: TodoAdapter = {
     // A Complete group can list Approved or Archived ahead of Done.
     const complete = () =>
       options.find(
-        s => s.type === 'completed' && NOTION_DONE_LABEL.test(s.label),
+        s =>
+          s.type === 'completed' &&
+          NOTION_DONE_LABEL.test(notionWords(s.label)),
       ) ?? options.find(s => s.type === 'completed');
 
     const opt = patch.statusId
