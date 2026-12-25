@@ -259,7 +259,12 @@ export function ChangesPage({
   // The guide is the user's call; opening its tab is what makes it, never a turn ending. So is an agent review.
   const openMode = (next: ReviewMode) => {
     onMode(next);
-    if (next === 'guide' && !review.guide && own.length > 0)
+    if (
+      next === 'guide' &&
+      !review.guide &&
+      own.length > 0 &&
+      review.diffsLoaded
+    )
       review.generateGuide();
   };
 
@@ -513,7 +518,7 @@ export function ChangesPage({
             <div className={ACTIONS}>
               <AgentReview
                 review={review}
-                disabled={changes.length === 0}
+                disabled={changes.length === 0 || !review.diffsLoaded}
                 target={
                   isBranchScope
                     ? scope?.pr

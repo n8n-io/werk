@@ -541,6 +541,7 @@ export async function forkAndHeadBatch(
 
         // Scope numstat to the requested paths first so we never read/UTF-8-decode binary blobs via cat-file.
         const numstatOut = await git(root, [
+          LITERAL,
           'diff',
           ...NUMSTAT,
           fork,

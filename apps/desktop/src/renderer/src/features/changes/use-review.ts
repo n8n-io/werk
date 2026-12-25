@@ -74,6 +74,8 @@ export interface ReviewApi {
   viewed: Set<string>;
   setViewed: (viewed: Set<string>) => void;
   toggleViewed: (path: string) => void;
+  /** Every changed file in the current scope has a loaded diff (so fingerprints are complete). */
+  diffsLoaded: boolean;
   guide: ReviewGuide | null;
   /** The diffs differ from the ones the guide was made from. */
   guideStale: boolean;
@@ -219,7 +221,7 @@ export function useReview(
   const loaded = paths.length > 0 && paths.every(p => diffs.has(p));
 
   const generateGuide = () => {
-    if (!threadId || generating || paths.length === 0) return;
+    if (!threadId || generating || !loaded) return;
     patchStatus(threadId, {generating: true, guideError: null});
     host
       .generateReviewGuide(threadId, paths, fingerprint(), scope)
@@ -240,7 +242,7 @@ export function useReview(
   const reviewing = starting || agentReview?.status === 'running';
 
   const runReview = () => {
-    if (!threadId || reviewing || paths.length === 0) return;
+    if (!threadId || reviewing || !loaded) return;
     // Saves decisions made so far first, so the new review's push doesn't race them.
     flush();
     patchStatus(threadId, {starting: true, startError: null});
@@ -467,6 +469,7 @@ export function useReview(
           ? r.viewed.filter(p => p !== path)
           : [...r.viewed, path],
       })),
+    diffsLoaded: loaded,
     guide: review.guide,
     guideStale:
       review.guide !== null &&

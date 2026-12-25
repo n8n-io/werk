@@ -421,7 +421,7 @@ export class Jobs {
     const lost = [...this.lostJobs.values()].filter(j => !j.reported);
     for (const j of jobs) j.reported = true;
     for (const j of lost) j.reported = true;
-    if (jobs.length > 0) this.pruneFinished();
+    if (jobs.length > 0) this.pruneFinished(new Set(jobs.map(j => j.id)));
 
     return {jobs, lost};
   }
@@ -475,7 +475,7 @@ export class Jobs {
     }
   }
 
-  private pruneFinished(): void {
+  private pruneFinished(exclude?: ReadonlySet<string>): void {
     const MAX_FINISHED_JOBS = 32;
     let finished = 0;
 
@@ -487,7 +487,11 @@ export class Jobs {
 
     for (const [id, j] of this.jobs) {
       if (finished <= MAX_FINISHED_JOBS) break;
-      if (j.running || (j.background && !j.reported)) continue;
+
+      if (exclude?.has(id) || j.running || (j.background && !j.reported)) {
+        continue;
+      }
+
       j.releaseBuffers();
       this.jobs.delete(id);
       finished--;

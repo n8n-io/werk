@@ -9,7 +9,14 @@
 //   node scripts/bench-live-e2e.mjs [--dir /tmp/werk-live-bench] [--regen] [--out /tmp/bench-result.json]
 
 import {execFile, execFileSync, spawn} from 'node:child_process';
-import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {createRequire} from 'node:module';
 import {arch, cpus, platform, tmpdir, totalmem} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -172,15 +179,46 @@ function makeRichThreadPayload(turns, {includeCodeBlocks = true} = {}) {
   return JSON.stringify({history: [], events});
 }
 
+function hasValidBenchMarker(markerPath) {
+  if (!existsSync(markerPath)) return false;
+
+  try {
+    const parsed = JSON.parse(readFileSync(markerPath, 'utf8'));
+
+    return (
+      parsed &&
+      typeof parsed === 'object' &&
+      (parsed.benchOwner === 'werk-live-e2e' ||
+        typeof parsed.megaThreadId === 'string')
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function seedDataset() {
-  if (!regen && existsSync(MARKER)) {
+  const validMarker = hasValidBenchMarker(MARKER);
+
+  if (!regen && validMarker) {
     console.log('[seed] Reusing existing benchmark dataset at', BASE_DIR);
 
-    return JSON.parse((await import('node:fs')).readFileSync(MARKER, 'utf8'));
+    return JSON.parse(readFileSync(MARKER, 'utf8'));
   }
 
   const t0 = performance.now();
-  if (existsSync(BASE_DIR)) rmSync(BASE_DIR, {recursive: true, force: true});
+
+  if (existsSync(BASE_DIR)) {
+    const entries = readdirSync(BASE_DIR);
+
+    if (entries.length > 0 && !validMarker) {
+      throw new Error(
+        `Refusing to delete non-empty directory without a valid benchmark marker: ${BASE_DIR}`,
+      );
+    }
+
+    rmSync(BASE_DIR, {recursive: true, force: true});
+  }
+
   mkdirSync(REPOS_DIR, {recursive: true});
   mkdirSync(THREADS_DIR, {recursive: true});
 
@@ -496,6 +534,7 @@ async function seedDataset() {
     ws0ChangedCount: ws0ChangedPaths.length,
     ws0ChangedSample: ws0ChangedPaths.slice(0, 60),
     ws0AllChanged: ws0ChangedPaths,
+    benchOwner: 'werk-live-e2e',
     megaThreadId,
     heavyThreadIds: heavyThreadIds.slice(0, 8),
     projectIds: projects.map(p => p.id),
@@ -597,6 +636,28 @@ function getProcessTreeMetrics(rootPid) {
 
     let rssKB = 0;
     let cpuSec = 0;
+    const cpuByPid = new Map();
+
+    const readLinuxProcCpuSec = pid => {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+        const rparen = stat.lastIndexOf(')');
+        if (rparen === -1) return null;
+        // Fields after ") " start at index 0 = state (field 3); utime is field 14 (idx 11), stime is field 15 (idx 12).
+        const fields = stat
+          .slice(rparen + 2)
+          .trim()
+          .split(/\s+/);
+
+        const utime = Number(fields[11]);
+        const stime = Number(fields[12]);
+        if (!Number.isFinite(utime) || !Number.isFinite(stime)) return null;
+
+        return (utime + stime) / 100;
+      } catch {
+        return null;
+      }
+    };
 
     const parseTime = t => {
       // formats: MM:SS.cc or HH:MM:SS or DD-HH:MM:SS
@@ -620,13 +681,17 @@ function getProcessTreeMetrics(rootPid) {
       const r = byPid.get(pid);
       if (!r) continue;
       rssKB += r.rssKB;
-      cpuSec += parseTime(r.time);
+      const procCpu = IS_LINUX ? readLinuxProcCpuSec(pid) : null;
+      const sec = procCpu ?? parseTime(r.time);
+      cpuSec += sec;
+      cpuByPid.set(pid, sec);
     }
 
     return {
       processCount: seen.size,
       rssMB: Number((rssKB / 1024).toFixed(1)),
       cpuSec: Number(cpuSec.toFixed(3)),
+      cpuByPid,
     };
   } catch (err) {
     return {processCount: 0, rssMB: 0, cpuSec: 0, error: String(err)};
@@ -812,40 +877,44 @@ async function runSuite() {
     console.log('[boot] Initial migration launch (files -> Postgres)...');
     const port0 = await freePort(9400);
     const first = await launchElectron(port0);
-    await first.cdp.evaluate(`(async () => {
-      const api = window.n8nWerk;
-      let s = await api.getSettings();
-      if (!s.models || s.models.length === 0) {
-        s = await api.addCredential({
-          name: 'Bench Fake',
-          providerId: 'custom',
-          adapter: 'openai-compatible',
-          baseURL: 'http://127.0.0.1:1/v1',
-          apiKey: 'fake',
-        });
-        const cred = s.credentials[0];
-        if (cred) {
-          s = await api.addModels([{
-            kind: 'custom',
-            name: 'Bench Model',
-            modelId: 'bench-model',
-            credentialId: cred.id,
-            contextWindow: 200000,
-            reasoning: [],
-          }]);
-          if (s.models[0]) await api.selectModel(s.models[0].id);
+
+    try {
+      await first.cdp.evaluate(`(async () => {
+        const api = window.n8nWerk;
+        let s = await api.getSettings();
+        if (!s.models || s.models.length === 0) {
+          s = await api.addCredential({
+            name: 'Bench Fake',
+            providerId: 'custom',
+            adapter: 'openai-compatible',
+            baseURL: 'http://127.0.0.1:1/v1',
+            apiKey: 'fake',
+          });
+          const cred = s.credentials[0];
+          if (cred) {
+            s = await api.addModels([{
+              kind: 'custom',
+              name: 'Bench Model',
+              modelId: 'bench-model',
+              credentialId: cred.id,
+              contextWindow: 200000,
+              reasoning: [],
+            }]);
+            if (s.models[0]) await api.selectModel(s.models[0].id);
+          }
         }
-      }
-      await api.openThread(${JSON.stringify(meta.megaThreadId)});
-    })()`);
+        await api.openThread(${JSON.stringify(meta.megaThreadId)});
+      })()`);
 
-    await delay(800);
-    console.log(
-      `[boot] Migration launch ready in ${first.bootMs.toFixed(0)} ms; shutting down for clean cold boot...`,
-    );
+      await delay(800);
+      console.log(
+        `[boot] Migration launch ready in ${first.bootMs.toFixed(0)} ms; shutting down for clean cold boot...`,
+      );
+    } finally {
+      first.cdp.close();
+      await killTree(first.child);
+    }
 
-    first.cdp.close();
-    await killTree(first.child);
     await delay(1500);
   }
 
@@ -919,9 +988,21 @@ async function runSuite() {
     await delay(4000);
     const osEnd = getProcessTreeMetrics(child.pid);
     const elapsedSec = (performance.now() - tCpu0) / 1000;
-    const idleCpuPct = Number(
-      (((osEnd.cpuSec - osStart.cpuSec) / elapsedSec) * 100).toFixed(1),
-    );
+    let deltaCpuSec = 0;
+
+    if (osStart.cpuByPid && osEnd.cpuByPid) {
+      for (const [pid, endCpu] of osEnd.cpuByPid) {
+        const startCpu = osStart.cpuByPid.get(pid);
+
+        if (startCpu !== undefined && endCpu >= startCpu) {
+          deltaCpuSec += endCpu - startCpu;
+        }
+      }
+    } else {
+      deltaCpuSec = Math.max(0, osEnd.cpuSec - osStart.cpuSec);
+    }
+
+    const idleCpuPct = Number(((deltaCpuSec / elapsedSec) * 100).toFixed(1));
 
     const renIdle = await getRendererMetrics(cdp);
     report.metrics.idle = {
