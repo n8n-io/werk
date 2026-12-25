@@ -18,7 +18,7 @@ import {checksHandlers} from './handlers/checks-handlers';
 import {cloudHandlers} from './handlers/cloud-handlers';
 import {commitMessageHandlers} from './handlers/commit-message-handlers';
 import {feedbackHandlers} from './handlers/feedback-handlers';
-import {fileHandlers, fileReadHandlers} from './handlers/file-handlers';
+import {fileHandlers} from './handlers/file-handlers';
 import {iconThemeHandlers} from './handlers/icon-theme-handlers';
 import {importHandlers} from './handlers/import-handlers';
 import {issueHandlers} from './handlers/issue-handlers';
@@ -46,7 +46,7 @@ import {worktreeHandlers} from './handlers/worktree-handlers';
 import {hostId} from './host-id';
 import {MobileAccess} from './http/mobile-access';
 import {noAppHandlers} from './http/no-app';
-import {showOnHost, viewedPlace} from './http/show-on-host';
+import {readsForViewing, showOnHost} from './http/show-on-host';
 import {ticketPlan, validateProjectTicket} from './issues/issue-service';
 import {projectLinear} from './issues/linear-cache';
 import {projectCatchUpHandlers} from './issues/project-catch-up';
@@ -416,14 +416,7 @@ export async function createHost({
           () => stagedDir(env.dataDir),
         ),
         show: showOnHost(store, phones),
-        reading: viewing => {
-          const place = viewedPlace(store, viewing);
-
-          return dispatcher(() => ({
-            ...noAppHandlers,
-            ...fileReadHandlers(context, () => place),
-          }));
-        },
+        reading: readsForViewing({context, dispatcher}),
       },
       onChange: state => events.push('mobileAccessChanged', state),
       telemetry: context.telemetry,

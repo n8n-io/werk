@@ -16,6 +16,7 @@ import {
   deviceGate,
   DeviceStore,
   noAppHandlers,
+  readsForViewing,
   showOnHost,
 } from '@n8n-werk/host/http';
 import {
@@ -126,6 +127,7 @@ export async function createCloudServer(
       events: host.events,
       preview,
       show: showOnHost(host.context.store, dispatcher),
+      reading: readsForViewing(host),
     }),
     webDir: config.webDir,
     mcpOAuth,

@@ -151,6 +151,38 @@ test('projects are repositories, never folders on the server', async () => {
   assert.equal(ws.activePlacement, 'cloud');
 });
 
+test('file reads are for the thread a client shows, whichever is open', async t => {
+  const {token} = await pair();
+  const {store, cloud} = server.host!.context;
+
+  const thread = (name: string) => {
+    const {id: projectId} = store.createProject({
+      name,
+      sources: [{kind: 'repo', url: `https://github.com/o/${name}`}],
+    });
+
+    return {projectId, threadId: store.createThread(projectId, name).id};
+  };
+
+  const shown = thread('shown');
+  const open = thread('open');
+  await call(token, 'openThread', [open.threadId]);
+
+  const read: (string | null)[] = [];
+  t.mock.method(cloud, 'sandbox', (_: string, threadId: string | null) => {
+    read.push(threadId);
+    throw new Error('No machine here.');
+  });
+
+  const find = (viewing?: unknown) =>
+    post('/api/call', {name: 'findFile', args: ['a.txt'], viewing}, token);
+
+  await find(shown);
+  await find();
+  assert.deepEqual(read, [shown.threadId, open.threadId]);
+  assert.equal(store.activeThreadId, open.threadId);
+});
+
 test('cloud keys saved through updateSettings are kept, and only reported as set', async () => {
   const {token} = await pair();
   interface View {

@@ -1,9 +1,11 @@
 import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import type {Viewing} from '@n8n-werk/protocol/host-api/open-thread';
 
+import type {Host} from '../create-host';
 import type {Dispatcher} from '../dispatcher';
-import type {OpenPlace} from '../handlers/file-handlers';
+import {fileReadHandlers, type OpenPlace} from '../handlers/file-handlers';
 import type {WorkspaceStore} from '../stores/workspace-store';
+import {noAppHandlers} from './no-app';
 
 const openThreadChanged = () =>
   new HostError(
@@ -26,7 +28,7 @@ const sameDraft = (store: OpenThread, viewing: Viewing): boolean =>
  * Where the files of what a client shows are. A thread says so itself, so the project the client names isn't used. Only
  * the open new thread is known; another one is refused, as in `showOnHost`.
  */
-export function viewedPlace(
+function viewedPlace(
   store: OpenThread & Pick<WorkspaceStore, 'thread'>,
   viewing: Viewing,
 ): OpenPlace {
@@ -41,6 +43,16 @@ export function viewedPlace(
 
   return {projectId: viewing.projectId, threadId: null};
 }
+
+/** Serves reads of files for what a client shows, leaving the host's open thread as it is. */
+export const readsForViewing =
+  ({context, dispatcher}: Pick<Host, 'context' | 'dispatcher'>) =>
+  (viewing: Viewing): Dispatcher => {
+    const place = viewedPlace(context.store, viewing);
+    const reads = {...noAppHandlers, ...fileReadHandlers(context, () => place)};
+
+    return dispatcher(() => reads);
+  };
 
 /**
  * Makes what a client shows the host's open thread again, when another client has since opened something else. A thread

@@ -203,6 +203,26 @@ test(
   },
 );
 
+test(
+  'file reads are for the thread a client shows, not the open one',
+  {skip: !url},
+  async () => {
+    const {token} = await signIn('eve@example.com');
+    const res = await fetch(`${base}/api/call`, {
+      method: 'POST',
+      headers: {...version, authorization: `Bearer ${token}`},
+      body: JSON.stringify({
+        name: 'findFile',
+        args: ['a.txt'],
+        viewing: {projectId: null, threadId: 'gone'},
+      }),
+    });
+
+    const {error} = (await res.json()) as {error?: string};
+    assert.equal(error, 'That thread is gone.');
+  },
+);
+
 test('signing out ends that device only', {skip: !url}, async () => {
   const laptop = await signIn('cy@example.com', 'Laptop');
   const phone = await signIn('cy@example.com', 'Phone');

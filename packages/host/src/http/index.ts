@@ -21,4 +21,4 @@ export {
   sendHtml,
   sessionCookieHeader,
 } from './respond';
-export {showOnHost} from './show-on-host';
+export {readsForViewing, showOnHost} from './show-on-host';

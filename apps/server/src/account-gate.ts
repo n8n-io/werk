@@ -20,6 +20,7 @@ import {
   readForm,
   readJson,
   readRawBody,
+  readsForViewing,
   redirect,
   requestToken,
   send,
@@ -102,7 +103,12 @@ export function accountGate(
       if (!found) return undefined;
       const {host, dispatcher, preview} = await hosts.get(found.accountId);
 
-      return {dispatcher, events: host.events, preview};
+      return {
+        dispatcher,
+        events: host.events,
+        preview,
+        reading: readsForViewing(host),
+      };
     },
     capabilities: () => ({signIn: signIn.provider, storageRpc: true}),
     async routes(req, res, path) {
