@@ -166,27 +166,60 @@ export function useFileDiffs(
     if (stale.length === 0) return;
     let live = true;
 
+    // Fetch in progressive chunks so large PRs/checkouts (100+ files) paint visible diffs immediately
+    // instead of blocking on one huge IPC/git sweep, and cancel cleanly on thread switch.
+    const DIFF_CHUNK_SIZE = 24;
+
+    const loadChunks = async () => {
+      const doneEdits = fresh ? new Map<string, string>() : new Map(prev.edits);
+
+      for (let offset = 0; offset < stale.length; offset += DIFF_CHUNK_SIZE) {
+        if (!live) return;
+        const batch = stale.slice(offset, offset + DIFF_CHUNK_SIZE);
+        const ds: LoadedDiff[] = await host
+          .getFileDiffs(at, batch, scope)
+          .catch(err => batch.map(() => ({error: ipcErrorMessage(err)})));
+
+        if (!live) return;
+        const next =
+          fresh && offset === 0
+            ? new Map<string, LoadedDiff>()
+            : new Map(getCachedDiffs(cacheKey) ?? []);
+
+        batch.forEach((path, i) => {
+          next.set(path, ds[i]!);
+          const sig = current.get(path);
+          if (sig !== undefined) doneEdits.set(path, sig);
+        });
+
+        // Files the thread no longer lists drop out of both the diff map and doneEdits so an
+        // interrupted chunk never leaves a removed file's signature marked as loaded.
+        for (const path of next.keys()) {
+          if (!current.has(path)) next.delete(path);
+        }
+
+        for (const path of doneEdits.keys()) {
+          if (!current.has(path)) doneEdits.delete(path);
+        }
+
+        setCachedDiffs(cacheKey, next);
+        loaded.current = {
+          cacheKey,
+          version,
+          edits:
+            offset + DIFF_CHUNK_SIZE >= stale.length
+              ? current
+              : new Map(doneEdits),
+        };
+
+        setEntry({cacheKey, diffs: next});
+      }
+    };
+
     // A thread opened fresh loads at once; edits arriving during a turn wait for a pause.
     const timer = setTimeout(
       () => {
-        host
-          .getFileDiffs(at, stale, scope)
-          .then(
-            (ds): LoadedDiff[] => ds,
-            (err): LoadedDiff[] =>
-              stale.map(() => ({error: ipcErrorMessage(err)})),
-          )
-          .then(ds => {
-            if (!live) return;
-            const next = new Map(getCachedDiffs(cacheKey) ?? []);
-            stale.forEach((path, i) => next.set(path, ds[i]!));
-            // Files the thread no longer lists drop out.
-            for (const path of next.keys())
-              if (!current.has(path)) next.delete(path);
-            setCachedDiffs(cacheKey, next);
-            loaded.current = {cacheKey, version, edits: current};
-            setEntry({cacheKey, diffs: next});
-          });
+        void loadChunks();
       },
       fresh && prev.cacheKey !== cacheKey ? 0 : RELOAD_DELAY_MS,
     );

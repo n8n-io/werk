@@ -70,6 +70,9 @@ function normalizeLocalPath(p: string): string {
   return process.platform === 'win32' ? real.toLowerCase() : real;
 }
 
+let cachedRendererRoot: string | undefined;
+const rendererUrlCache = new Map<string, boolean>();
+
 /** Whether a URL is one of the renderer's own pages. */
 export function isRendererUrl(url: string): boolean {
   if (process.env.ELECTRON_RENDERER_URL)
@@ -77,14 +80,29 @@ export function isRendererUrl(url: string): boolean {
 
   if (!url.startsWith('file:')) return false;
 
+  const cached = rendererUrlCache.get(url);
+  if (cached !== undefined) return cached;
+
+  let ok = false;
+
   try {
     const target = normalizeLocalPath(fileURLToPath(url));
-    const root = normalizeLocalPath(join(__dirname, '../renderer'));
+    cachedRendererRoot ??= normalizeLocalPath(join(__dirname, '../renderer'));
+    const root = cachedRendererRoot;
 
-    return target === root || target.startsWith(root + sep);
+    ok = target === root || target.startsWith(root + sep);
   } catch {
-    return false;
+    ok = false;
   }
+
+  if (rendererUrlCache.size >= 64) {
+    const oldest = rendererUrlCache.keys().next().value;
+    if (oldest !== undefined) rendererUrlCache.delete(oldest);
+  }
+
+  rendererUrlCache.set(url, ok);
+
+  return ok;
 }
 
 /** Permissions Loop's own renderer pages may request. Everything else (and any other origin) is denied. */

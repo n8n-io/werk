@@ -211,6 +211,14 @@ export class Job {
     return forModel(safeSlice(this.tail, -Math.min(chars, TAIL_CHARS)));
   }
 
+  /** @internal Releases large in-memory output buffers once a job is no longer needed. */
+  releaseBuffers(): void {
+    this.full = '';
+    this.unread = '';
+    this.unreadDropped = 0;
+    this.result = undefined;
+  }
+
   /** Drops the start of the unread output past MAX_UNREAD_CHARS. */
   private trimUnread(): void {
     if (this.unread.length <= MAX_UNREAD_CHARS) return;
@@ -391,6 +399,19 @@ export class Jobs {
       this.lostJobs.set(job.id, {...job, reported: false});
   }
 
+  /** Whether any job is still running or has an unreported ending/loss waiting for the next turn. */
+  hasPending(): boolean {
+    for (const j of this.jobs.values()) {
+      if (j.running || (j.background && !j.reported)) return true;
+    }
+
+    for (const l of this.lostJobs.values()) {
+      if (!l.reported) return true;
+    }
+
+    return false;
+  }
+
   /** Background jobs that ended without the agent being told, which it is then told about once. */
   takeUnreported(): {jobs: Job[]; lost: LostJob[]} {
     const jobs = [...this.jobs.values()].filter(
@@ -400,6 +421,7 @@ export class Jobs {
     const lost = [...this.lostJobs.values()].filter(j => !j.reported);
     for (const j of jobs) j.reported = true;
     for (const j of lost) j.reported = true;
+    if (jobs.length > 0) this.pruneFinished();
 
     return {jobs, lost};
   }
@@ -439,6 +461,37 @@ export class Jobs {
   /** @internal */
   ended(job: Job): void {
     this.update(job);
+
+    // Reclaim finished foreground job buffers shortly after completion so long sessions don't retain 16+ MB per command.
+    if (!job.background) {
+      setTimeout(() => {
+        if (!job.background && !job.running) {
+          job.releaseBuffers();
+          this.jobs.delete(job.id);
+        }
+      }, 5_000).unref();
+    } else {
+      this.pruneFinished();
+    }
+  }
+
+  private pruneFinished(): void {
+    const MAX_FINISHED_JOBS = 32;
+    let finished = 0;
+
+    for (const j of this.jobs.values()) {
+      if (!j.running) finished++;
+    }
+
+    if (finished <= MAX_FINISHED_JOBS) return;
+
+    for (const [id, j] of this.jobs) {
+      if (finished <= MAX_FINISHED_JOBS) break;
+      if (j.running || (j.background && !j.reported)) continue;
+      j.releaseBuffers();
+      this.jobs.delete(id);
+      finished--;
+    }
   }
 }
 

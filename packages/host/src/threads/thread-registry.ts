@@ -533,9 +533,23 @@ export class ThreadRegistry {
       : await this.deps.store.eventsVersion(id);
 
     const hit = this.edits.get(id);
-    if (hit?.key === key) return hit.edits;
+
+    if (hit?.key === key) {
+      this.edits.delete(id);
+      this.edits.set(id, hit);
+
+      return hit.edits;
+    }
+
     const edits = editsIn(running ?? (await this.peekEvents(id)));
+    this.edits.delete(id);
     this.edits.set(id, {key, edits});
+
+    while (this.edits.size > 128) {
+      const oldest = this.edits.keys().next().value;
+      if (oldest === undefined) break;
+      this.edits.delete(oldest);
+    }
 
     return edits;
   }
@@ -1356,6 +1370,8 @@ export class ThreadRegistry {
       if (busy) continue;
       t.session?.dispose();
       this.live.delete(id);
+      const jobs = this.jobs.get(id);
+      if (jobs && !jobs.hasPending()) this.jobs.delete(id);
       excess--;
       bytes -= t.bytes;
     }

@@ -445,13 +445,13 @@ export async function startEmbeddedPostgres(options: {
     ...(persistent && !process.env.NODE_TEST_CONTEXT
       ? [
           '-c',
-          'shared_buffers=256MB',
+          'shared_buffers=64MB',
           '-c',
-          'effective_cache_size=2GB',
+          'effective_cache_size=512MB',
           '-c',
-          'work_mem=16MB',
+          'work_mem=4MB',
           '-c',
-          'maintenance_work_mem=128MB',
+          'maintenance_work_mem=32MB',
         ]
       : []),
   ];
@@ -695,7 +695,7 @@ export async function openLocalPostgres(dir?: string): Promise<Sql> {
   const cluster = await startEmbeddedPostgres({databaseDir, persistent});
 
   try {
-    const inner = new ServerSql(cluster.url);
+    const inner = new ServerSql(cluster.url, undefined, undefined, {max: 4});
 
     return new EmbeddedPostgresSql(inner, async () => {
       await cluster.stop();

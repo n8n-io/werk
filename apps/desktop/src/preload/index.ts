@@ -123,12 +123,36 @@ if (server) {
         {post: message => port.postMessage(message)},
         undefined,
         (name, pushPayload) => {
-          for (const listener of serverListeners.get(name) ?? [])
-            deliver(name, pushPayload, listener);
+          for (const listener of Array.from(serverListeners.get(name) ?? [])) {
+            try {
+              deliver(name, pushPayload, listener);
+            } catch (err) {
+              console.error(err);
+            }
+          }
 
           if (name === 'workspaceChanged') {
-            for (const listener of serverListeners.get('workspaceUpdate') ?? [])
-              listener(pushPayload);
+            for (const listener of Array.from(
+              serverListeners.get('workspaceUpdate') ?? [],
+            )) {
+              try {
+                listener(pushPayload);
+              } catch (err) {
+                console.error(err);
+              }
+            }
+          }
+
+          if (name === 'event') {
+            for (const listener of Array.from(
+              serverListeners.get('eventBatch') ?? [],
+            )) {
+              try {
+                listener(pushPayload);
+              } catch (err) {
+                console.error(err);
+              }
+            }
           }
         },
       );
@@ -211,6 +235,22 @@ api.onWorkspaceUpdate = (listener: Listener) => {
   return () => {
     ipcRenderer.removeListener(channel, handler);
     serverListeners.get('workspaceUpdate')?.delete(listener);
+  };
+};
+
+// Forward raw CoreEvent[] batches across contextBridge once per 16ms frame so the renderer fans out in its own V8
+// world instead of crossing contextBridge N * listeners times.
+api.onEventBatch = (listener: Listener) => {
+  const channel = pushChannels.event;
+  const handler = (_e: IpcRendererEvent, payload: unknown) => listener(payload);
+  ipcRenderer.on(channel, handler);
+  let fromServer = serverListeners.get('eventBatch');
+  if (!fromServer) serverListeners.set('eventBatch', (fromServer = new Set()));
+  fromServer.add(listener);
+
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+    serverListeners.get('eventBatch')?.delete(listener);
   };
 };
 

@@ -776,9 +776,27 @@ app.whenReady().then(async () => {
   );
 
   window.onClosed = () => runtime.stopFileWatch();
-  // Read on every call: the dev build rebuilds the host when it switches data folder.
+  // Cache the merged handler table per (runtime.handlers(), appHandlers) pair so sign-in/out or profile
+  // switches that replace appHandlers in server mode always invalidate the cached table.
+  let cachedRuntimeHandlers: ReturnType<typeof runtime.handlers> | undefined;
+  let cachedAppHandlers: typeof appHandlers | undefined;
+  let cachedMergedHandlers: Handlers | undefined;
   const dispatcher = new Dispatcher(
-    () => ({...runtime.handlers(), ...appHandlers}) as Handlers,
+    () => {
+      const current = runtime.handlers();
+
+      if (
+        current !== cachedRuntimeHandlers ||
+        appHandlers !== cachedAppHandlers ||
+        !cachedMergedHandlers
+      ) {
+        cachedRuntimeHandlers = current;
+        cachedAppHandlers = appHandlers;
+        cachedMergedHandlers = {...current, ...appHandlers} as Handlers;
+      }
+
+      return cachedMergedHandlers;
+    },
     (name, err) => {
       getMainTelemetry().captureError(err, {
         error_source: 'host_rpc',

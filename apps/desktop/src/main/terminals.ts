@@ -277,14 +277,35 @@ function findOnPath(executable: string): string | undefined {
   return undefined;
 }
 
+let cachedWinShell:
+  | {path: string | undefined; comspec: string | undefined; cmd: string}
+  | undefined;
+
 function shellCommand(): string {
   if (process.platform === 'win32') {
-    return (
+    const pathKey =
+      Object.keys(process.env).find(k => k.toLowerCase() === 'path') ?? 'PATH';
+
+    const currentPath = process.env[pathKey];
+    const currentComspec = process.env.COMSPEC;
+
+    if (
+      cachedWinShell &&
+      cachedWinShell.path === currentPath &&
+      cachedWinShell.comspec === currentComspec
+    ) {
+      return cachedWinShell.cmd;
+    }
+
+    const cmd =
       findOnPath('pwsh.exe') ??
       findOnPath('powershell.exe') ??
-      process.env.COMSPEC ??
-      'powershell.exe'
-    );
+      currentComspec ??
+      'powershell.exe';
+
+    cachedWinShell = {path: currentPath, comspec: currentComspec, cmd};
+
+    return cmd;
   }
 
   return process.env.SHELL || '/bin/zsh';
