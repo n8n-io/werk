@@ -528,6 +528,38 @@ test('after a key change the listed models stay, but no check uses one until the
   await settings.flush();
 });
 
+test('after a new base URL and key, no check uses a model the old endpoint listed', async () => {
+  const {
+    settings,
+    handler,
+    credentialId,
+    settled,
+    test: pressTest,
+  } = await setup('shifty');
+  shifty = ['gpt-6.3-astra', 'proxy/local-llama'];
+  await pressTest();
+  settings.updateModel(`custom/${credentialId}/gpt-6.3-astra`, {
+    contextLimit: 50_000,
+  });
+
+  chats.length = 0;
+  await handler.updateCredential(credentialId, {
+    baseURL: `${base}/nolist/v1`,
+    apiKey: 'sk-proxy-other-0123456789abcdef',
+  });
+
+  assert.equal((await settled()).status, 'untested');
+
+  const result = await pressTest();
+  assert.equal(result.status, 'error');
+  assert.equal(
+    result.statusMessage,
+    "This endpoint doesn't list its models. Add a model by its ID.",
+  );
+  assert.deepEqual(chats, []);
+  await settings.flush();
+});
+
 test('image and video models are not offered, and Test never sends them a chat', async () => {
   const {settings, test: pressTest, endpointModels} = await setup('shifty');
   shifty = [
@@ -545,5 +577,30 @@ test('image and video models are not offered, and Test never sends them a chat',
   assert.equal(result.status, 'connected');
   assert.deepEqual(chats, [{kind: 'shifty', model: 'zz-chat'}]);
   assert.deepEqual(endpointModels(), ['zz-chat']);
+  await settings.flush();
+});
+
+test('Test prefers a listed chat model over an image model added by hand', async () => {
+  const {settings, credentialId, test: pressTest} = await setup('shifty');
+  shifty = ['zz-chat'];
+  settings.addModels(
+    [
+      {
+        kind: 'custom',
+        name: 'Image',
+        modelId: 'gpt-image-1',
+        credentialId,
+        contextWindow: 8000,
+        reasoning: [],
+      },
+    ],
+    catalog,
+  );
+
+  chats.length = 0;
+  const result = await pressTest();
+
+  assert.equal(result.status, 'connected');
+  assert.deepEqual(chats, [{kind: 'shifty', model: 'zz-chat'}]);
   await settings.flush();
 });

@@ -148,7 +148,7 @@ interface StoredCredential {
   subscriptionModelIds?: string[];
   /** Models a custom OpenAI-compatible endpoint listed at `GET {baseURL}/models` the last time it was asked. */
   endpointModelIds?: string[];
-  /** Set when the key changed since the endpoint listed `endpointModelIds`: they stay offered, but no check uses one. */
+  /** Set when the key or base URL changed since the endpoint last listed models: listed models stay, but no check uses one. */
   endpointModelsFromOldKey?: true;
   /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
   adoptedModelBindings?: Record<string, string | null>;
@@ -1690,9 +1690,10 @@ export class SettingsStore {
     if (baseURLChanged) {
       credential.baseURL = nextBaseURL;
       delete credential.check;
-      // Another server may serve other models.
+      // Another server may serve other models, so no check uses one the old server listed.
+      if (credential.endpointModelIds)
+        credential.endpointModelsFromOldKey = true;
       delete credential.endpointModelIds;
-      delete credential.endpointModelsFromOldKey;
     }
 
     if (credential.adapter === 'google-vertex') {
@@ -2287,8 +2288,8 @@ export class SettingsStore {
     const listed = (m: ModelConfig) =>
       m.providerId === 'custom' && m.source === 'catalog';
 
-    const model =
-      this.data.models.find(
+    const candidates = [
+      ...this.data.models.filter(
         m =>
           m.credentialId === id &&
           !(
@@ -2296,10 +2297,18 @@ export class SettingsStore {
             (this.isExcludedCatalogModel(m, credential) ||
               (oldKeyList && listed(m)))
           ),
-      ) ??
-      (custom && !oldKeyList
-        ? this.models.find(m => m.credentialId === id)
+      ),
+      ...(custom && !oldKeyList
+        ? this.models.filter(m => m.credentialId === id)
+        : []),
+    ];
+
+    const model =
+      // Prefer a model that can answer the test chat over, say, an image model added by hand.
+      (custom
+        ? candidates.find(m => isEndpointChatModel(m.modelId))
         : undefined) ??
+      candidates[0] ??
       [
         credential.subscriptionModelIds?.[0],
         ...(credential.authKind === 'chatgpt-subscription'
