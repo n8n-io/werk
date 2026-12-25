@@ -1,0 +1,17 @@
+{
+  "name": "@n8n-werk/evals",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "node --import tsx --test 'test/**/*.test.ts'",
+    "eval": "node --import tsx src/cli.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@n8n-werk/config": "workspace:*"
+  }
+}

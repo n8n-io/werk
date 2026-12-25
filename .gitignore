@@ -14,6 +14,8 @@ apps/server/.data/
 .DS_Store
 # Local memory benchmark output (pnpm bench:memory)
 apps/desktop/bench/results/
+# Agent eval runs (pnpm evals)
+.local/evals/
 # Terraform local state, cache, and variable files
 **/.terraform/
 *.tfstate

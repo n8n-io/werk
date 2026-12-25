@@ -41,6 +41,9 @@
         "mermaid"
       ]
     },
+    "evals": {
+      "entry": ["src/relay.mjs"]
+    },
     "apps/cli": {
       "entry": ["src/index.ts", "scripts/*.mjs"],
       "ignoreDependencies": [

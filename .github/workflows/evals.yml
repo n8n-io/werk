@@ -1,0 +1,103 @@
+name: Evals
+
+# Only on the branch the evals are built on, for now. Never on pull requests: those can come from forks.
+on:
+  push:
+    branches: [rokura/i-d-like-to-do-a-bit-of-an-exploration]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Decides what runs on a model. Without the BIFROST_EVALS_API_KEY secret, nothing does, and the workflow still passes.
+  plan:
+    runs-on: blacksmith-2vcpu-bmi-node
+    outputs:
+      cases: ${{ steps.plan.outputs.cases }}
+      models: ${{ steps.plan.outputs.models }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/evals'
+      - run: pnpm --filter @n8n-werk/evals typecheck
+      - run: pnpm --filter @n8n-werk/evals test
+      - name: Choose the model runs
+        id: plan
+        env:
+          HAS_KEY: ${{ secrets.BIFROST_EVALS_API_KEY != '' }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          cases='[]'
+          models=''
+          if [[ "$HAS_KEY" != 'true' ]]; then
+            echo '::notice::No BIFROST_EVALS_API_KEY secret, so no case runs on a model.'
+          elif [[ "$MESSAGE" == *'[evals full]'* ]]; then
+            cases=$(node --import tsx evals/src/cli.ts list --ids)
+          else
+            cases='["n8n-oauth2-content-type"]'
+            models='--model gemini-helium'
+          fi
+          {
+            echo "cases=$cases"
+            echo "models=$models"
+          } >> "$GITHUB_OUTPUT"
+
+  # The harness itself, without a model: the real fix must pass a case and changing nothing must fail it.
+  harness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/evals'
+      - run: pnpm evals run --case loop-model-name-ties --agent oracle --label oracle
+      - run: pnpm evals run --case loop-model-name-ties --agent nop --label nop
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: evals-harness
+          path: .local/evals/
+          include-hidden-files: true
+          retention-days: 14
+
+  # One job per case, because each case's install takes a few GB of disk.
+  models:
+    needs: [plan, harness]
+    if: needs.plan.outputs.cases != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        case: ${{ fromJSON(needs.plan.outputs.cases) }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - run: pnpm cli:package
+      - name: Run the case
+        env:
+          BIFROST_API_KEY: ${{ secrets.BIFROST_EVALS_API_KEY }}
+          CASE: ${{ matrix.case }}
+          MODELS: ${{ needs.plan.outputs.models }}
+        run: |
+          read -ra models <<< "$MODELS"
+          pnpm evals run --case "$CASE" "${models[@]}" --concurrency 1 --budget 5 --label "$CASE"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: evals-${{ matrix.case }}
+          path: .local/evals/
+          include-hidden-files: true
+          retention-days: 14

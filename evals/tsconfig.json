@@ -1,0 +1,4 @@
+{
+  "extends": "@n8n-werk/config/tsconfig.node.json",
+  "include": ["src", "test"]
+}

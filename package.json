@@ -9,6 +9,7 @@
     "desktop:stable": "pnpm --filter @n8n-werk/desktop stable",
     "desktop:build": "turbo run build --filter=@n8n-werk/desktop",
     "cli:package": "pnpm --filter @n8n-werk/cli package",
+    "evals": "pnpm --filter @n8n-werk/evals eval",
     "bench:cli": "pnpm --filter @n8n-werk/cli build && node --import tsx scripts/bench-one-shot.mjs",
     "release": "node scripts/release.mjs",
     "release:now": "node scripts/release.mjs --now",

@@ -289,6 +289,45 @@
      "cache_write": 12.5
     }
    },
+   "claude-opus-5-6": {
+    "id": "claude-opus-5-6",
+    "name": "Claude Opus 5.6",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true,
+    "release_date": "2026-12-21",
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ],
+     "output": [
+      "text"
+     ]
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "cost": {
+     "input": 4,
+     "output": 20,
+     "cache_read": 0.2,
+     "cache_write": 5
+    }
+   },
    "claude-opus-5-5": {
     "id": "claude-opus-5-5",
     "name": "Claude Opus 5.5",
@@ -462,6 +501,45 @@
      "input": 2,
      "output": 10,
      "cache_read": 0.2,
+     "cache_write": 2.5
+    }
+   },
+   "claude-sonnet-5-6": {
+    "id": "claude-sonnet-5-6",
+    "name": "Claude Sonnet 5.6",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true,
+    "release_date": "2026-12-21",
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "pdf"
+     ],
+     "output": [
+      "text"
+     ]
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "cost": {
+     "input": 2,
+     "output": 10,
+     "cache_read": 0.1,
      "cache_write": 2.5
     }
    },
@@ -4409,6 +4487,47 @@
      "output": 15,
      "cache_read": 0.15,
      "input_audio": 3
+    }
+   },
+   "gemini-helium": {
+    "id": "gemini-helium",
+    "name": "Gemini Helium",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "minimal",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "tool_call": true,
+    "release_date": "2026-12-18",
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "video",
+      "audio",
+      "pdf"
+     ],
+     "output": [
+      "text"
+     ]
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 65536
+    },
+    "cost": {
+     "input": 1.5,
+     "output": 7.5,
+     "cache_read": 0.075,
+     "input_audio": 1.5
     }
    },
    "gemini-3.1-flash-tts-preview": {
