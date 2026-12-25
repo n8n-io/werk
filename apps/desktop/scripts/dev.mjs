@@ -77,6 +77,44 @@ function defaultDevPgDir() {
   return !existsSync(werkDir) && existsSync(legacyDir) ? legacyDir : werkDir;
 }
 
+function normalizeDevArgs(argv) {
+  const out = [];
+  let userDataDir;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+
+    if (arg.startsWith('--user-data-dir=')) {
+      const value = arg.slice('--user-data-dir='.length).trim();
+      if (!value) throw new Error('--user-data-dir requires a non-empty path.');
+      userDataDir = value;
+      out.push(`--user-data-dir=${value}`);
+    } else if (arg === '--user-data-dir') {
+      const next = argv[i + 1];
+      const value = next && !next.startsWith('-') ? next.trim() : '';
+      if (!value) throw new Error('--user-data-dir requires a non-empty path.');
+      userDataDir = value;
+      out.push(`--user-data-dir=${value}`);
+      i++;
+    } else {
+      out.push(arg);
+    }
+  }
+
+  return {args: out, userDataDir};
+}
+
+function resolveDevPgDir(userDataDir, env = process.env) {
+  const explicitDir =
+    env.N8N_WERK_DEV_PG_DIR?.trim() || env.N8N_LOOP_DEV_PG_DIR?.trim();
+
+  if (explicitDir) return explicitDir;
+
+  if (userDataDir) return join(userDataDir, 'embedded-pg');
+
+  return defaultDevPgDir();
+}
+
 function clearStalePid(pgDir) {
   const pidFile = join(pgDir, 'postmaster.pid');
   if (!existsSync(pidFile)) return;
@@ -100,7 +138,7 @@ function clearStalePid(pgDir) {
   } catch {}
 }
 
-async function startDevPostgres() {
+async function startDevPostgres(userDataDir) {
   // Respect an explicit external Postgres URL when the developer already runs one.
   const pgUrl =
     process.env.N8N_WERK_LOCAL_PG_URL?.trim() ||
@@ -113,7 +151,7 @@ async function startDevPostgres() {
     };
   }
 
-  const databaseDir = defaultDevPgDir();
+  const databaseDir = resolveDevPgDir(userDataDir);
   mkdirSync(databaseDir, {recursive: true, mode: 0o700});
   clearStalePid(databaseDir);
 
@@ -152,21 +190,21 @@ async function startDevPostgres() {
   };
 }
 
-const pg = await startDevPostgres();
-
-const child = spawn(
-  'electron-vite',
-  ['dev', '--watch', ...process.argv.slice(2)],
-  {
-    stdio: 'inherit',
-    shell: process.platform === 'win32',
-    env: {
-      ...process.env,
-      N8N_WERK_LOCAL_PG_URL: pg.url,
-      N8N_LOOP_LOCAL_PG_URL: pg.url,
-    },
-  },
+const {args: forwardedArgs, userDataDir} = normalizeDevArgs(
+  process.argv.slice(2),
 );
+
+const pg = await startDevPostgres(userDataDir);
+
+const child = spawn('electron-vite', ['dev', '--watch', ...forwardedArgs], {
+  stdio: 'inherit',
+  shell: process.platform === 'win32',
+  env: {
+    ...process.env,
+    N8N_WERK_LOCAL_PG_URL: pg.url,
+    N8N_LOOP_LOCAL_PG_URL: pg.url,
+  },
+});
 
 let stopping = false;
 
