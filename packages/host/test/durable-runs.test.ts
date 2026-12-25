@@ -282,10 +282,11 @@ test('a device that lost the thread stops, and changes nothing any more', async 
 
   const before = await b.store.loadThread(id);
   assert.notEqual((await b.store.runs.run(id))?.owner, asleep);
-  shared.threadLog.runs.renew = renew;
+  // Its next save comes before its next renewal, so only the refused save can tell it.
   gate.open();
   await until(() => !a.context.threads.running(id), 'the first device stopped');
   await a.context.threads.flush();
+  shared.threadLog.runs.renew = renew;
   assert.deepEqual(await b.store.loadThread(id), before);
   assert.deepEqual(texts(before.events), ['first', 'second']);
   // What it shows from then on is what the other device saved.
