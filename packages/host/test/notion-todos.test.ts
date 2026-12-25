@@ -679,7 +679,12 @@ describe('notion todo sync', () => {
     const other = `["user://${OTHER}"]`;
     const rows = (assignee: string) => [
       {url: pageUrl(1), Name: 'Mine', [assignee]: mine, 'Assigned by': other},
-      {url: pageUrl(2), Name: 'Handed out', [assignee]: other, 'Assigned by': mine},
+      {
+        url: pageUrl(2),
+        Name: 'Handed out',
+        [assignee]: other,
+        'Assigned by': mine,
+      },
     ];
 
     const titles = (res: {items: Array<{title: string}>}) =>
@@ -692,7 +697,12 @@ describe('notion todo sync', () => {
 
     // Assignee holds text here, so the other person columns say who a task is for.
     const fallback = await syncSource(
-      {Assignee: 'text', Who: 'person', 'Assigned by': 'person', Done: 'checkbox'},
+      {
+        Assignee: 'text',
+        Who: 'person',
+        'Assigned by': 'person',
+        Done: 'checkbox',
+      },
       rows('Who'),
     );
 
@@ -706,10 +716,11 @@ describe('notion todo sync', () => {
 
     const unknownRes = await TODO_ADAPTERS.notion.sync(unknown.mcp, config);
 
-    assert.deepEqual(
-      [beside.res, fallback.res, unknownRes].map(titles),
-      [['Mine'], ['Mine'], ['Mine']],
-    );
+    assert.deepEqual([beside.res, fallback.res, unknownRes].map(titles), [
+      ['Mine'],
+      ['Mine'],
+      ['Mine'],
+    ]);
 
     // A source whose only person column is Assigned by holds no one's tasks.
     const byOnly = await syncSource(
@@ -1423,16 +1434,14 @@ describe('notion todo status options', () => {
       );
     }
 
-    await TODO_ADAPTERS.notion.update!(status.mcp, config, status.res.items[0]!, {
-      completed: true,
-    });
-
-    // No select option says done, so completing writes nothing rather than Abandoned.
-    await assert.rejects(
-      TODO_ADAPTERS.notion.update!(select.mcp, config, select.res.items[0]!, {
+    const complete = ({mcp, res}: typeof status) =>
+      TODO_ADAPTERS.notion.update!(mcp, config, res.items[0]!, {
         completed: true,
-      }),
-    );
+      });
+
+    await complete(status);
+    // No select option says done, so completing writes nothing rather than Abandoned.
+    await assert.rejects(complete(select));
 
     assert.deepEqual(
       [...updates(status.calls), ...updates(select.calls)].map(

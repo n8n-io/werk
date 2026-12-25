@@ -542,7 +542,13 @@ const NOTION_ROW_LIMIT = 100;
 const NOTION_MAX_ROW_PAGES = 5;
 const NOTION_MAX_ITEMS = 50;
 const NOTION_PEOPLE_TYPES = new Set(['person', 'people']);
-const NOTION_ASSIGNEE_NAME = /assign|owner|responsible|person|people/i;
+/** Columns that name who a task is for outright. */
+const NOTION_ASSIGNEE_NAME =
+  /^(?:assignees?|assigned(?: to)?|owners?|responsible|dri)$/i;
+/** Columns that may name who a task is for, such as Task owner. */
+const NOTION_ASSIGNEE_LIKE = /assign|owner|responsible|person|people/i;
+/** Columns that name someone else, such as Assigned by, Previous owner or Contact person. */
+const NOTION_NOT_ASSIGNEE = /\bby\b|\b(?:previous|former|contact)\b/i;
 const NOTION_STATUS_NAME = /^(?:status|stage|state)$/i;
 /** A checkbox with one of these names, and no other, marks a task done when ticked. */
 const NOTION_DONE_NAME =
@@ -560,9 +566,12 @@ const NOTION_NOT_DONE = new RegExp(
 /** Labels that say a task is done, such as Resolved or Shipped. */
 const NOTION_DONE_LABEL = new RegExp(`\\b(?:${NOTION_DONE_WORDS})\\b`, 'i');
 
-/** Labels that say a task was dropped, such as Canceled or Won't do. */
+/**
+ * Labels that say a task was dropped, such as Canceled, Abandoned or Won't do. Only the final
+ * word counts, so Cancellation requested stays open.
+ */
 const NOTION_CANCELED =
-  /\bcancel|\bwon[’']?t[\s_-]*(?:do|fix)\b|\bwontfix\b|\bduplicate\b/i;
+  /\b(?:cancell?ed|abandoned|duplicate|wontfix)\b|\bwon[’']?t[\s_-]*(?:do|fix)\b/i;
 
 /** A checkbox is ticked or not, so it holds no in-between status. */
 const NOTION_CHECKBOX_STATUSES = NOTION_DEFAULT_STATUSES.filter(
@@ -802,26 +811,33 @@ function notionDataSources(text: string, structured: unknown) {
 }
 
 /**
- * The properties that say who a row is assigned to: person properties named like an assignee,
- * or every person property when none is, so a Reviewer column doesn't count beside an Assignee.
+ * The properties that say who a row is assigned to: those named Assignee or Owner, else those
+ * named like one, else, where the schema shows them, every person property. So a Reviewer column
+ * doesn't count beside an Assignee, and an Assigned by column never does.
  */
 function notionPeopleProps(
   row: Record<string, unknown>,
   schema: NotionSchema | null,
 ) {
-  if (!schema) {
-    return Object.keys(row).filter(
-      name => NOTION_ASSIGNEE_NAME.test(name) && !/created|edited/i.test(name),
-    );
-  }
+  // Assigned_by and Assigned-to read as words.
+  const words = (name: string) => name.trim().replace(/[\s_-]+/g, ' ');
 
-  const people = [...schema]
-    .filter(([, prop]) => NOTION_PEOPLE_TYPES.has(prop.type))
-    .map(([name]) => name);
+  const people = (
+    schema
+      ? [...schema]
+          .filter(([, prop]) => NOTION_PEOPLE_TYPES.has(prop.type))
+          .map(([name]) => name)
+      : Object.keys(row)
+  ).filter(name => !NOTION_NOT_ASSIGNEE.test(words(name)));
 
-  const named = people.filter(name => NOTION_ASSIGNEE_NAME.test(name));
+  const named = (pattern: RegExp) =>
+    people.filter(name => pattern.test(words(name)));
 
-  return named.length > 0 ? named : people;
+  const exact = named(NOTION_ASSIGNEE_NAME);
+  if (exact.length > 0) return exact;
+  const like = named(NOTION_ASSIGNEE_LIKE);
+
+  return like.length > 0 || !schema ? like : people;
 }
 
 /** The property that holds status: a status, a select named like one, or a done checkbox. */
@@ -856,8 +872,11 @@ function notionStatusType(label: string, group = ''): TodoStatusType {
   if (/progress/i.test(group)) return 'started';
   if (/to-?do|not started/i.test(group)) return 'unstarted';
   if (NOTION_DONE_LABEL.test(label)) return 'completed';
+  // Not mapLinearStatusType: its substring checks read Abandoned as done and
+  // Cancellation requested as canceled.
+  if (/backlog|triage/i.test(label)) return 'backlog';
 
-  return mapLinearStatusType(label);
+  return /progress|review|^started$/i.test(label) ? 'started' : 'unstarted';
 }
 
 function notionStatusOption(label: string, group?: string): TodoStatusOption {
@@ -1029,7 +1048,7 @@ async function syncNotionAssigned(
     .filter(
       s =>
         !s.schema ||
-        ([...s.schema.values()].some(p => NOTION_PEOPLE_TYPES.has(p.type)) &&
+        (notionPeopleProps({}, s.schema).length > 0 &&
           notionStatusProp([...s.schema.keys()], s.schema) !== undefined),
     )
     // Sources whose schema shows they hold tasks go first.
