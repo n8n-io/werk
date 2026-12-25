@@ -937,6 +937,8 @@ describe('notion todo sync', () => {
               Owner: `[{"object":"user","id":"${ME}"}]`,
               'Task assignee': other,
             }),
+            // An exact name that holds no person form is still read with the rest.
+            row(5, 'Bare id', {DRI: `["${ME}"]`}),
           ],
         }),
     });
@@ -945,7 +947,7 @@ describe('notion todo sync', () => {
 
     assert.deepEqual(
       res.items.map(i => i.title),
-      ['Mine', 'Also mine'],
+      ['Mine', 'Also mine', 'Bare id'],
     );
   });
 
