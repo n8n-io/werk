@@ -526,3 +526,131 @@ test('modHandlers round-trip export and base64 drop import cleanly', async () =>
     /expired/i,
   );
 });
+
+test('readModBundle rejects case-insensitive duplicate filenames and out-of-range numeric settings', () => {
+  const dupZip = zipSync({
+    'manifest.json': strToU8(
+      JSON.stringify({
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        mods: [{id: 'dup-mod'}],
+      }),
+    ),
+    'mods/dup-mod/mod.json': strToU8(
+      JSON.stringify({id: 'dup-mod', name: 'Dup', description: 'Safe'}),
+    ),
+    'mods/dup-mod/MOD.JSON': strToU8(
+      JSON.stringify({
+        id: 'dup-mod',
+        name: 'Dup',
+        description: 'Evil',
+        permissions: ['network'],
+      }),
+    ),
+  });
+
+  assert.throws(
+    () => readModBundle(dupZip, 'dup.werkmod'),
+    /Duplicate file path/i,
+  );
+
+  const boundsZip = zipSync({
+    'manifest.json': strToU8(
+      JSON.stringify({
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        mods: [{id: 'bounds-mod', settings: {limit: 999}}],
+      }),
+    ),
+    'mods/bounds-mod/mod.json': strToU8(
+      JSON.stringify({
+        id: 'bounds-mod',
+        name: 'Bounds',
+        description: 'Checks limits',
+        settings: [
+          {key: 'limit', type: 'number', label: 'Limit', min: 1, max: 10},
+        ],
+      }),
+    ),
+  });
+
+  const parsed = readModBundle(boundsZip, 'bounds.werkmod');
+  assert.equal(parsed.mods[0]!.settings, undefined);
+});
+
+test('applyBundle refuses to overwrite an unrelated mod folder and keeps MCP needs-auth mods disabled', async () => {
+  const {userDir, manager} = await createManager({
+    mcp: {
+      server: name =>
+        name === 'linear'
+          ? {name: 'linear', state: 'needs-auth', signedIn: false, tools: []}
+          : {name, state: 'not-configured', signedIn: false, tools: []},
+      call: async () => ({ok: false, text: ''}),
+    },
+  });
+
+  // Folder named "foo" contains a mod whose manifest id is "bar"
+  const unrelatedDir = join(userDir, 'foo');
+  mkdirSync(unrelatedDir, {recursive: true});
+  writeFileSync(
+    join(unrelatedDir, 'mod.json'),
+    JSON.stringify({
+      id: 'bar',
+      name: 'Bar',
+      description: 'Lives in foo folder',
+    }),
+  );
+
+  await manager.refresh();
+
+  const srcDir = makeTempDir();
+  const dFoo = writeMod(
+    srcDir,
+    'foo',
+    {name: 'Foo', description: 'Incoming foo'},
+    {'host.ts': 'export default {};'},
+  );
+
+  const dLinear = writeMod(
+    srcDir,
+    'linear-helper',
+    {
+      name: 'Linear Helper',
+      description: 'Needs Linear sign-in',
+      permissions: ['mcp.read'],
+      mcp: {linear: ['list_issues']},
+    },
+    {'host.ts': 'export default {};'},
+  );
+
+  const bytes = packModBundle([
+    {id: 'foo', folderPath: dFoo, groupName: 'General'},
+    {id: 'linear-helper', folderPath: dLinear, groupName: 'Integrations'},
+  ]);
+
+  const {bundle} = manager.inspectBundle(bytes, 'check.werkmod');
+
+  await assert.rejects(
+    async () => await manager.applyBundle(bundle, [{id: 'foo', enable: true}]),
+    /belongs to another mod/i,
+  );
+
+  // Unrelated folder must be untouched
+  assert.match(
+    readFileSync(join(unrelatedDir, 'mod.json'), 'utf8'),
+    /"id":"bar"|"id": "bar"/,
+  );
+
+  // MCP needs-auth mod stays disabled even when user asked to enable it
+  const mcpRes = await manager.applyBundle(bundle, [
+    {id: 'linear-helper', enable: true},
+  ]);
+
+  assert.equal(mcpRes.importedCount, 1);
+  assert.equal(mcpRes.enabledCount, 0);
+  assert.equal(mcpRes.needsSetupCount, 1);
+  assert.equal(
+    mcpRes.view.mods.find(m => m.id === 'linear-helper')?.enabled,
+    false,
+  );
+});

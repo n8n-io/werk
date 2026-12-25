@@ -1828,86 +1828,162 @@ export class ModManager {
     const byId = new Map(bundle.mods.map(m => [m.id, m]));
     mkdirSync(this.deps.userDir, {recursive: true});
 
-    const forceIds: string[] = [];
-    let importedCount = 0;
-    let enabledCount = 0;
-    let needsSetupCount = 0;
+    interface PlannedInstall {
+      pick: {id: string; enable: boolean};
+      entry: ReadModBundle['mods'][number];
+      isReplace: boolean;
+      targetDir: string;
+      stagingDir: string;
+      backupDir: string;
+      movedOld: boolean;
+      swapped: boolean;
+    }
 
-    for (const pick of items) {
-      const entry = byId.get(pick.id);
+    const plan: PlannedInstall[] = [];
+    const seenIds = new Set<string>();
 
-      if (!entry) {
-        throw new Error(`Mod "${pick.id}" is not in this archive.`);
-      }
+    // Phase 1: Validate destinations and stage all selected mods before stopping or replacing anything.
+    try {
+      for (const pick of items) {
+        if (seenIds.has(pick.id)) continue;
+        seenIds.add(pick.id);
 
-      const existing = this.discovered.get(entry.id);
-      const isReplace = Boolean(existing && existing.scope === 'user');
+        const entry = byId.get(pick.id);
 
-      if (existing) {
-        await this.stopMod(entry.id);
-        this.pruneCacheForMod(entry.id);
-      }
+        if (!entry) {
+          throw new Error(`Mod "${pick.id}" is not in this archive.`);
+        }
 
-      const targetDir = join(this.deps.userDir, entry.id);
-      const stagingDir = join(
-        this.deps.userDir,
-        `.import-${entry.id}-${randomUUID().slice(0, 8)}`,
-      );
+        const existing = this.discovered.get(entry.id);
+        const isReplace = Boolean(existing && existing.scope === 'user');
+        const targetDir = isReplace
+          ? existing!.folderPath
+          : join(this.deps.userDir, entry.id);
 
-      const backupDir = join(
-        this.deps.userDir,
-        `.backup-${entry.id}-${randomUUID().slice(0, 8)}`,
-      );
+        if (!isReplace && existsSync(targetDir)) {
+          throw new Error(
+            `Cannot install "${entry.id}" because folder "${entry.id}" already exists and belongs to another mod.`,
+          );
+        }
 
-      let movedOld = false;
+        const stagingDir = join(
+          this.deps.userDir,
+          `.import-${entry.id}-${randomUUID().slice(0, 8)}`,
+        );
 
-      try {
+        const backupDir = join(
+          this.deps.userDir,
+          `.backup-${entry.id}-${randomUUID().slice(0, 8)}`,
+        );
+
         mkdirSync(stagingDir, {recursive: true});
 
         for (const [relPath, fileBytes] of entry.files) {
           const dest = join(stagingDir, ...relPath.split('/'));
           mkdirSync(dirname(dest), {recursive: true});
-          writeFileSync(dest, fileBytes);
+          writeFileSync(dest, fileBytes, {flag: 'wx'});
         }
 
-        if (existsSync(targetDir)) {
-          renameSync(targetDir, backupDir);
-          movedOld = true;
+        plan.push({
+          pick,
+          entry,
+          isReplace,
+          targetDir,
+          stagingDir,
+          backupDir,
+          movedOld: false,
+          swapped: false,
+        });
+      }
+
+      // Phase 2: Stop replaced/shadowed mods and swap all directories, keeping backups until all succeed.
+      for (const step of plan) {
+        if (this.discovered.has(step.entry.id)) {
+          await this.stopMod(step.entry.id);
+          this.pruneCacheForMod(step.entry.id);
+        }
+      }
+
+      for (const step of plan) {
+        if (existsSync(step.targetDir)) {
+          renameSync(step.targetDir, step.backupDir);
+          step.movedOld = true;
         }
 
-        renameSync(stagingDir, targetDir);
-
-        if (movedOld) {
-          rmSync(backupDir, {recursive: true, force: true});
-        }
-      } catch (err) {
-        rmSync(stagingDir, {recursive: true, force: true});
-
-        if (movedOld && existsSync(backupDir) && !existsSync(targetDir)) {
+        renameSync(step.stagingDir, step.targetDir);
+        step.swapped = true;
+      }
+    } catch (err) {
+      // Roll back every swapped directory and restore runtime state.
+      for (const step of [...plan].reverse()) {
+        if (step.swapped && existsSync(step.targetDir)) {
           try {
-            renameSync(backupDir, targetDir);
+            rmSync(step.targetDir, {recursive: true, force: true});
           } catch {
             // Best-effort rollback.
           }
         }
 
-        throw err;
+        if (
+          step.movedOld &&
+          existsSync(step.backupDir) &&
+          !existsSync(step.targetDir)
+        ) {
+          try {
+            renameSync(step.backupDir, step.targetDir);
+          } catch {
+            // Best-effort rollback.
+          }
+        }
+
+        if (existsSync(step.stagingDir)) {
+          try {
+            rmSync(step.stagingDir, {recursive: true, force: true});
+          } catch {
+            // Best-effort cleanup.
+          }
+        }
       }
 
+      await this.refresh().catch(() => {});
+      throw err;
+    }
+
+    // Phase 3: Clean up backups, update store metadata, and refresh runtime.
+    const forceIds: string[] = [];
+    let importedCount = 0;
+    let enabledCount = 0;
+    let needsSetupCount = 0;
+
+    for (const step of plan) {
+      if (step.movedOld && existsSync(step.backupDir)) {
+        rmSync(step.backupDir, {recursive: true, force: true});
+      }
+
+      const {entry, pick, isReplace} = step;
       const existingRec = this.store.record(entry.id);
       const groupId =
         isReplace && existingRec?.groupId
           ? existingRec.groupId
           : this.store.ensureGroup(entry.groupName);
 
-      // Check whether any required secret is missing in encrypted storage.
+      // Keep the mod off if a required secret is missing OR a declared MCP server is not ready/connected.
       const missingRequiredSecret = (entry.manifest.secrets ?? []).some(
         s => s.required && !this.store.hasSecret(entry.id, s.key),
       );
 
-      const shouldEnable = pick.enable && !missingRequiredSecret;
+      const mcpNeedsSetup = Object.keys(entry.manifest.mcp ?? {}).some(
+        server => {
+          const info = this.deps.mcp?.server(server);
 
-      if (pick.enable && missingRequiredSecret) {
+          return !info || (info.state !== 'connected' && info.state !== 'idle');
+        },
+      );
+
+      const needsSetup = missingRequiredSecret || mcpNeedsSetup;
+      const shouldEnable = pick.enable && !needsSetup;
+
+      if (pick.enable && needsSetup) {
         needsSetupCount++;
       }
 

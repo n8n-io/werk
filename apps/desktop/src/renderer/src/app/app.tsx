@@ -6916,7 +6916,14 @@ export function App() {
                           }
                           onOpenFolder={() => mods.openFolder(selectedMod.id)}
                           onExport={async () => {
-                            await mods.exportMods([selectedMod.id], false);
+                            const res = await mods.exportMods(
+                              [selectedMod.id],
+                              false,
+                            );
+
+                            return res.ok
+                              ? {ok: true as const}
+                              : {ok: false as const, error: res.error};
                           }}
                           onRemove={async () => {
                             await mods.remove(selectedMod.id);

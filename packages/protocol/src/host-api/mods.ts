@@ -510,6 +510,9 @@ export type ModPromptResponseInput = z.infer<typeof ModPromptResponseInput>;
 /** File extension for exported mod bundles (ZIP archive with manifest + mod files). */
 export const MOD_BUNDLE_EXTENSION = 'werkmod';
 
+/** Maximum compressed or uncompressed size of a .werkmod bundle (25 MiB). */
+export const MOD_BUNDLE_MAX_BYTES = 25 * 1024 * 1024;
+
 export const ModExportInput = z.object({
   modIds: z.array(ModId).min(1).max(100),
   includeSettings: z.boolean().optional(),

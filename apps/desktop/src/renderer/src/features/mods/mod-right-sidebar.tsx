@@ -85,7 +85,7 @@ export function ModRightSidebar({
     settings: Record<string, ModSettingValue | null>,
   ) => Promise<{ok: true} | {ok: false; error: string}>;
   onOpenFolder: () => Promise<void>;
-  onExport?: () => Promise<void>;
+  onExport?: () => Promise<{ok: true} | {ok: false; error: string}>;
   onRemove: () => Promise<void>;
   onAskLoop: (prompt: string) => void;
 }) {
@@ -105,6 +105,11 @@ export function ModRightSidebar({
 
   const retry = retryState?.modId === mod.id ? retryState.state : null;
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [exportError, setExportError] = useState<{
+    modId: string;
+    message: string;
+  } | null>(null);
+
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draftState, setDraftState] = useState<{
     modId: string;
@@ -310,7 +315,16 @@ export function ModRightSidebar({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {onExport && mod.status !== 'error' && (
-                <DropdownMenuItem onClick={() => void onExport()}>
+                <DropdownMenuItem
+                  onClick={async () => {
+                    setExportError(null);
+                    const res = await onExport();
+
+                    if (!res.ok) {
+                      setExportError({modId: mod.id, message: res.error});
+                    }
+                  }}
+                >
                   <UploadIcon className="size-3.5" />
                   Export…
                 </DropdownMenuItem>
@@ -336,6 +350,12 @@ export function ModRightSidebar({
         <p className="px-4 pt-0.5 pb-2.5 type-caption text-pretty break-words text-muted-ink">
           {mod.description}
         </p>
+
+        {exportError?.modId === mod.id && (
+          <div className="mx-4 mt-1 mb-2 rounded-(--radius-control) border border-error-ink/25 bg-error-soft px-3 py-2 type-caption text-error-ink">
+            {exportError.message}
+          </div>
+        )}
 
         {/* What needs the user: said once, above every tab. */}
         {(broken || needsReview) && (

@@ -1,8 +1,11 @@
 import {randomUUID} from 'node:crypto';
-import {readFile, writeFile} from 'node:fs/promises';
+import {open, writeFile} from 'node:fs/promises';
 import {basename, join} from 'node:path';
 
-import {MOD_BUNDLE_EXTENSION} from '@n8n-werk/protocol/host-api/mods';
+import {
+  MOD_BUNDLE_EXTENSION,
+  MOD_BUNDLE_MAX_BYTES,
+} from '@n8n-werk/protocol/host-api/mods';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -233,7 +236,40 @@ export function modHandlers(
         );
 
         if (!picked) return null;
-        bytes = new Uint8Array(await readFile(picked));
+        const fh = await open(picked, 'r');
+
+        try {
+          const st = await fh.stat();
+
+          if (st.size > MOD_BUNDLE_MAX_BYTES) {
+            throw new Error('This mod file is too large (25 MB maximum).');
+          }
+
+          const limit = MOD_BUNDLE_MAX_BYTES + 1;
+          const buf = Buffer.allocUnsafe(Math.min(st.size + 1, limit));
+          let offset = 0;
+
+          while (offset < buf.byteLength) {
+            const {bytesRead} = await fh.read(
+              buf,
+              offset,
+              buf.byteLength - offset,
+              offset,
+            );
+
+            if (bytesRead === 0) break;
+            offset += bytesRead;
+          }
+
+          if (offset > MOD_BUNDLE_MAX_BYTES) {
+            throw new Error('This mod file is too large (25 MB maximum).');
+          }
+
+          bytes = new Uint8Array(buf.buffer, buf.byteOffset, offset);
+        } finally {
+          await fh.close();
+        }
+
         filename = basename(picked);
       }
 

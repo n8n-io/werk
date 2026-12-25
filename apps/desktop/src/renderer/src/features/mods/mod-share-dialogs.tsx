@@ -438,6 +438,8 @@ export function ExportModsDialog({
                     tabIndex={0}
                     onClick={() => toggle(mod.id)}
                     onKeyDown={e => {
+                      if (e.target !== e.currentTarget) return;
+
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         toggle(mod.id);
@@ -886,6 +888,8 @@ export function ImportModsDialog({
                         tabIndex={0}
                         onClick={() => togglePick(mod.id)}
                         onKeyDown={e => {
+                          if (e.target !== e.currentTarget) return;
+
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             togglePick(mod.id);
@@ -1149,6 +1153,16 @@ function ModDetailView({
               </div>
             )}
 
+            {mod.conflict?.kind === 'workspace-shadow' && (
+              <div className="flex items-start gap-2.5 rounded-[10px] border border-hairline-soft bg-surface-card px-3.5 py-2.5 text-[12.5px] leading-snug text-muted-ink">
+                <RefreshCwIcon className="mt-0.5 size-3.5 shrink-0 text-muted-soft" />
+                <span>
+                  Replaces {mod.conflict.workspaceName}&rsquo;s workspace
+                  version, just for you.
+                </span>
+              </div>
+            )}
+
             {orderedPerms.length > 0 && (
               <div>
                 <div className="mb-2 text-[12px] font-medium text-muted-soft">
@@ -1238,11 +1252,15 @@ function ModDetailView({
                             : 'text-muted-soft',
                         )}
                       >
-                        {conn.state === 'needs-auth'
-                          ? 'Sign in after import'
-                          : conn.state === 'not-configured'
-                            ? 'Not connected'
-                            : 'Connected'}
+                        {conn.state === 'connected' || conn.state === 'idle'
+                          ? 'Connected'
+                          : conn.state === 'needs-auth'
+                            ? 'Sign in after import'
+                            : conn.state === 'not-configured'
+                              ? 'Not connected'
+                              : conn.state === 'disabled'
+                                ? 'Disabled'
+                                : 'Connection error'}
                       </span>
                     </li>
                   ))}

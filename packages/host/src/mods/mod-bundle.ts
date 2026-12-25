@@ -9,6 +9,7 @@ import {
 import {extname, join, posix, relative, sep} from 'node:path';
 
 import {
+  MOD_BUNDLE_MAX_BYTES,
   type ModFile,
   ModId,
   ModManifest,
@@ -21,7 +22,7 @@ const MAX_BUNDLE_MODS = 100;
 const MAX_FILES_PER_MOD = 200;
 const MAX_TOTAL_ENTRIES = 2_500;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_TOTAL_UNCOMPRESSED_BYTES = 25 * 1024 * 1024;
+const MAX_TOTAL_UNCOMPRESSED_BYTES = MOD_BUNDLE_MAX_BYTES;
 
 const MAX_VIEW_FILES = 12;
 const MAX_VIEW_FILE_BYTES = 64 * 1024;
@@ -264,6 +265,7 @@ export function packModBundle(entries: readonly PackModEntry[]): Uint8Array {
   const zipInput: Record<string, Uint8Array> = {};
   const manifestMods: Array<z.infer<typeof BundleManifestModEntry>> = [];
   let totalBytes = 0;
+  let totalEntries = 1; // manifest.json
 
   for (const entry of entries) {
     if (!ModId.safeParse(entry.id).success) {
@@ -276,7 +278,26 @@ export function packModBundle(entries: readonly PackModEntry[]): Uint8Array {
       throw new Error(`Mod "${entry.id}" is missing mod.json.`);
     }
 
+    const seenLower = new Set<string>();
+
     for (const [rel, bytes] of files) {
+      const lower = rel.toLowerCase();
+
+      if (seenLower.has(lower)) {
+        throw new Error(
+          `Mod "${entry.id}" has duplicate file names differing only by case ("${rel}").`,
+        );
+      }
+
+      seenLower.add(lower);
+      totalEntries++;
+
+      if (totalEntries > MAX_TOTAL_ENTRIES) {
+        throw new Error(
+          `Selected mods exceed the ${MAX_TOTAL_ENTRIES} file export limit.`,
+        );
+      }
+
       totalBytes += bytes.byteLength;
 
       if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
@@ -301,9 +322,22 @@ export function packModBundle(entries: readonly PackModEntry[]): Uint8Array {
     mods: manifestMods,
   };
 
-  zipInput['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2));
+  const manifestBytes = strToU8(JSON.stringify(manifest, null, 2));
+  totalBytes += manifestBytes.byteLength;
 
-  return zipSync(zipInput, {level: 6});
+  if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+    throw new Error('Selected mods exceed the 25 MB export size limit.');
+  }
+
+  zipInput['manifest.json'] = manifestBytes;
+
+  const archive = zipSync(zipInput, {level: 6});
+
+  if (archive.byteLength > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+    throw new Error('Selected mods exceed the 25 MB export size limit.');
+  }
+
+  return archive;
 }
 
 /**
@@ -402,6 +436,7 @@ export function readModBundle(
 
   // Group files by mod ID under mods/<id>/<relPath>
   const filesByMod = new Map<string, Map<string, Uint8Array>>();
+  const lowerByMod = new Map<string, Set<string>>();
 
   for (const [entryName, data] of Object.entries(unzipped)) {
     if (entryName === 'manifest.json' || entryName.endsWith('/')) continue;
@@ -440,6 +475,23 @@ export function readModBundle(
       modFiles = new Map();
       filesByMod.set(modId, modFiles);
     }
+
+    let seenLower = lowerByMod.get(modId);
+
+    if (!seenLower) {
+      seenLower = new Set();
+      lowerByMod.set(modId, seenLower);
+    }
+
+    const lower = safeRel.toLowerCase();
+
+    if (seenLower.has(lower)) {
+      throw new Error(
+        `Duplicate file path in archive for mod "${modId}": "${safeRel}".`,
+      );
+    }
+
+    seenLower.add(lower);
 
     if (modFiles.size >= MAX_FILES_PER_MOD) {
       throw new Error(
@@ -497,12 +549,23 @@ export function readModBundle(
         const spec = specByKey.get(k);
         if (!spec) continue;
 
-        if (spec.type === 'string' && typeof v === 'string') filtered[k] = v;
-        else if (spec.type === 'number' && typeof v === 'number')
+        if (
+          spec.type === 'string' &&
+          typeof v === 'string' &&
+          v.length <= 2000
+        ) {
           filtered[k] = v;
-        else if (spec.type === 'boolean' && typeof v === 'boolean')
+        } else if (
+          spec.type === 'number' &&
+          typeof v === 'number' &&
+          Number.isFinite(v) &&
+          (spec.min === undefined || v >= spec.min) &&
+          (spec.max === undefined || v <= spec.max)
+        ) {
           filtered[k] = v;
-        else if (
+        } else if (spec.type === 'boolean' && typeof v === 'boolean') {
+          filtered[k] = v;
+        } else if (
           spec.type === 'select' &&
           typeof v === 'string' &&
           spec.options.some(o => o.value === v)

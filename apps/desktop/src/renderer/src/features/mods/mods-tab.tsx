@@ -1,5 +1,6 @@
 import {
   MOD_BUNDLE_EXTENSION,
+  MOD_BUNDLE_MAX_BYTES,
   type ModImportPreview,
   type ModView,
 } from '@n8n-werk/protocol/host-api/mods';
@@ -534,6 +535,12 @@ export function ModsTab({
 
       if (!file) {
         setShareError(`Drop a .${MOD_BUNDLE_EXTENSION} file to import mods.`);
+
+        return;
+      }
+
+      if (file.size > MOD_BUNDLE_MAX_BYTES) {
+        setShareError('This mod file is too large (25 MB maximum).');
 
         return;
       }
