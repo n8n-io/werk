@@ -163,6 +163,11 @@ export interface SessionOptions {
    * saves it before returning loses at most the step in progress if the app dies.
    */
   onCheckpoint?: (checkpoint: Checkpoint) => void;
+  /**
+   * Resolves once everything reported so far is saved, and rejects when it can't be. The next model call or tool waits
+   * for it, so no step builds on one that a crash could still lose.
+   */
+  saved?: () => Promise<void>;
   /** For a subagent, the policy of the thread that started it; see PolicyContext.parentPolicy. */
   parentPolicy?: ApprovalPolicy;
   /** Top-level thread id that owns the approval UI, inherited by spawned subagents. */

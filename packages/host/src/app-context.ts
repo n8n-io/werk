@@ -1,7 +1,9 @@
+import {randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
 import {join} from 'node:path';
 
+import type {Session} from '@n8n-werk/core';
 import {
   type Catalog,
   CommitAttributionTracker,
@@ -25,7 +27,9 @@ import {
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
+import {RESUME_MESSAGE} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import type {QueuedMessage} from '@n8n-werk/protocol/host-api/types';
 import type {
   ModelPricing,
   Placement,
@@ -63,6 +67,8 @@ import {composeUsage, createTelemetryAiObserver} from './composition/usage';
 import {fileStorage} from './data/file-storage';
 import {PgOrgEventStore} from './data/pg/pg-org-events';
 import {isPgStorage} from './data/pg/pg-storage';
+import {CLOUD_PICKUP_MS, DESKTOP_PICKUP_MS} from './data/runs/run-rules';
+import type {InboxItem} from './data/runs/thread-runs';
 import {DocumentScratchpadStorage} from './data/scratchpad-storage';
 import type {Storage} from './data/storage';
 import {watchThreadAt} from './dir-watch';
@@ -108,6 +114,7 @@ import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
 import type {ThreadFollows} from './threads/thread-follows';
+import {controlOf} from './threads/thread-registry';
 import {ThreadRegistry} from './threads/thread-registry';
 import type {ThreadRoutines} from './threads/thread-routines';
 import {ThreadSnapshots} from './threads/thread-snapshots';
@@ -256,12 +263,6 @@ export class AppContext {
   readonly promptSuggestions: PromptSuggestions;
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
-  /** Includes startup and final lease release, even when the session isn't running yet or anymore. */
-  /** Active turn write-lease heartbeat timers keyed by thread id. */
-  private readonly turnLeases = new Map<
-    string,
-    ReturnType<typeof setInterval>
-  >();
   /** Threads currently in `startTurn` async pre-flight, guarded synchronously against concurrent starts. */
   private readonly startingTurns = new Set<string>();
   /** Monotonic token for active turn cleanup. */
@@ -672,6 +673,14 @@ export class AppContext {
       ephemeral: this.env.ephemeral,
       reviewProfile: this.env.reviewProfile,
       store,
+      place: this.place,
+      ...(this.env.runTiming && {timing: this.env.runTiming}),
+      onWaiting: threadId => {
+        if (this.startingTurns.has(threadId)) return;
+        void this.run(threadId).catch(err =>
+          console.error(`Couldn't go on with thread ${threadId}:`, err),
+        );
+      },
       runtime: (projectId, threadId, skillDirs, toolOutputFiles) =>
         this.runtime(projectId, threadId, skillDirs, toolOutputFiles),
       globalSkillDirs: linuxSkills
@@ -1136,11 +1145,18 @@ export class AppContext {
 
         return !meta || Boolean(meta.archivedAt);
       },
-      start: (threadId, message) => {
-        void this.startTurn(threadId, message).catch(err =>
-          console.error('Session error:', err),
+      start: (threadId, message) => this.startTurn(threadId, message),
+      keep: async (threadId, message) => {
+        await this.store.runs.put(
+          threadId,
+          {messageId: message.id, body: {queued: message}, held: true},
+          this.place,
         );
       },
+      drop: async (threadId, id) => {
+        await this.store.runs.withdraw(threadId, id);
+      },
+      taken: (threadId, id) => this.threads.runs.takeIn(threadId, id),
       steer: (threadId, {text, attachments, intent}) =>
         this.threads.liveSession(threadId)?.steer(text, attachments, intent) ??
         false,
@@ -1293,145 +1309,165 @@ export class AppContext {
     return this.startingTurns.has(threadId);
   }
 
-  /** Starts a turn in the thread with a message whose attachments are already saved with it. */
+  /**
+   * Starts a turn in the thread with a message whose attachments are already saved with it. When another device runs
+   * the thread, the message waits in its inbox for that device to take in.
+   */
   async startTurn(
     threadId: string,
-    {
-      text,
-      attachments,
-      intent,
-      external,
-      edited,
-      typed,
-      firstTurn,
-    }: OutgoingMessage,
+    message: OutgoingMessage,
     canStart?: () => boolean,
   ): Promise<void> {
-    if (this.startingTurns.has(threadId) || this.threads.running(threadId)) {
-      throw new Error('The agent is still working.');
+    const {id, text, attachments, intent, external, edited, typed, firstTurn} =
+      message;
+
+    await this.run(
+      threadId,
+      {
+        messageId: id ?? randomUUID(),
+        body: {
+          message: {
+            text,
+            attachments,
+            ...(intent && {intent}),
+            ...(external && {external}),
+            ...(edited && {edited}),
+            ...(typed && {typed}),
+            ...(firstTurn && {firstTurn}),
+          },
+        },
+      },
+      canStart,
+    );
+  }
+
+  /** Puts back the messages that were queued when the app closed. */
+  async restoreThreads(): Promise<void> {
+    const {runs} = this.store;
+
+    for (const id of await runs.heldIds(this.place)) {
+      if (!this.store.thread(id)) continue;
+      const queued = (await runs.inbox(id)).flatMap(i =>
+        i.held ? [(i.body as {queued: QueuedMessage}).queued] : [],
+      );
+
+      this.queue.restore(id, queued);
     }
+  }
+
+  /** Sends the first of the messages put back in each thread, unless its last turn left them waiting for the user. */
+  async sendRestored(): Promise<void> {
+    for (const id of this.queue.threadIds()) {
+      const last = await this.threads.lastEnded(id);
+      if (!last || last === 'completed') this.queue.resume(id);
+    }
+  }
+
+  /** Goes on with what was cut off, or waits in an inbox, where this host's threads run. */
+  async pickUp(): Promise<void> {
+    if (this.env.ephemeral) return;
+    const maxAge = this.env.cloudOnly ? CLOUD_PICKUP_MS : DESKTOP_PICKUP_MS;
+
+    for (const id of await this.store.runs.work(this.place, maxAge)) {
+      const thread = this.store.thread(id);
+      if (!thread || thread.archivedAt || this.cloudHidden(thread)) continue;
+      if (this.startingTurns.has(id) || this.threads.running(id)) continue;
+      await this.run(id).catch(err =>
+        console.error(`Couldn't pick up thread ${id}:`, err),
+      );
+    }
+  }
+
+  /** Where this host's threads run: any server can go on with a cloud thread, only this computer with its own. */
+  get place(): string {
+    return this.env.cloudOnly ? 'cloud' : this.store.hostId;
+  }
+
+  /**
+   * Runs the first message waiting for the thread, after leaving `item` in its inbox. With none waiting, goes on with
+   * the turn that was cut off.
+   */
+  private async run(
+    threadId: string,
+    item?: InboxItem,
+    canStart?: () => boolean,
+  ): Promise<void> {
+    if (this.startingTurns.has(threadId) || this.threads.running(threadId))
+      throw new Error('The agent is still working.');
 
     this.startingTurns.add(threadId);
 
-    const TURN_LEASE_TTL_MS = 45_000;
-    const TURN_LEASE_RENEW_MS = 15_000;
-    let leaseAcquired = false;
-    let session;
-
     try {
-      const acquired = await this.store.acquireThreadLease(
-        threadId,
-        TURN_LEASE_TTL_MS,
-      );
+      const waiting = await this.threads.begin(threadId, item);
+      if (!waiting) return;
 
-      if (!acquired) {
-        throw new Error('This thread is currently running on another device.');
+      try {
+        const next = waiting.find(i => !i.held && messageOf(i));
+        const message = next
+          ? messageOf(next)!
+          : (await this.threads.lastEnded(threadId)) === 'interrupted'
+            ? RESUME
+            : undefined;
+
+        // Answers and stops for a turn that is over have nothing left to do.
+        for (const i of waiting)
+          if (controlOf(i)) this.threads.runs.takeIn(threadId, i.messageId);
+
+        if (!message) return await this.threads.settle(threadId);
+
+        await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
+        const session = await this.threads.session(threadId);
+        if (canStart && !canStart())
+          throw new Error('This delivery is no longer ready.');
+
+        // Picking an archived thread back up brings it back.
+        const archived = this.store.thread(threadId)?.archivedAt;
+        if (archived)
+          this.store.updateThread(threadId, {archivedAt: undefined});
+        if (this.store.claimThreadOwnership(threadId) || archived)
+          this.broadcastWorkspace();
+
+        if (next) this.threads.runs.takeIn(threadId, next.messageId);
+        this.handle(threadId, session, message);
+      } catch (err) {
+        await this.threads.abandon(threadId, item?.messageId);
+        throw err;
       }
-
-      leaseAcquired = true;
-
-      await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
-      session = await this.threads.session(threadId);
-
-      if (session.running) {
-        leaseAcquired = false;
-        throw new Error('The agent is still working.');
-      }
-
-      const meta = this.store.thread(threadId);
-
-      if (canStart && !canStart())
-        throw new Error('This delivery is no longer ready.');
-
-      // Picking an archived thread back up brings it back.
-      if (meta?.archivedAt) {
-        this.store.updateThread(threadId, {archivedAt: undefined});
-        this.broadcastWorkspace();
-      }
-    } catch (err) {
-      this.startingTurns.delete(threadId);
-
-      if (leaseAcquired) {
-        await this.store.releaseThreadLease(threadId).catch(() => {});
-      }
-
-      throw err;
-    }
-
-    const existingTimer = this.turnLeases.get(threadId);
-    if (existingTimer) clearInterval(existingTimer);
-
-    let renewal: Promise<void> | undefined;
-    const renewTimer = setInterval(() => {
-      if (renewal) return;
-      renewal = this.store
-        .acquireThreadLease(threadId, TURN_LEASE_TTL_MS)
-        .then(stillHeld => {
-          if (!stillHeld) {
-            clearInterval(renewTimer);
-
-            if (this.turnLeases.get(threadId) === renewTimer) {
-              this.turnLeases.delete(threadId);
-            }
-
-            // Lease was lost (e.g. laptop slept and another device took over): cancel local turn to prevent split-brain writes.
-            void this.threads.liveSession(threadId)?.cancel();
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          renewal = undefined;
-        });
-    }, TURN_LEASE_RENEW_MS);
-
-    renewTimer.unref?.();
-    this.turnLeases.set(threadId, renewTimer);
-
-    const turnToken = ++this.nextTurnToken;
-    this.pendingTurnTokens.set(threadId, turnToken);
-
-    try {
-      void withUsage(
-        {
-          threadId,
-          observer: createTelemetryAiObserver(this.telemetry),
-        },
-        () =>
-          session.handle(
-            {
-              type: 'session.message',
-              text,
-              attachments,
-              ...(intent ? {intent} : {}),
-              ...(external ? {external} : {}),
-              ...(edited ? {edited: true} : {}),
-              ...(typed ? {typed: true} : {}),
-            },
-            firstTurn,
-          ),
-      )
-        // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
-        .catch((err: Error) => {
-          console.error('Session error:', err);
-          this.telemetry.captureError(err, {
-            error_source: 'session_turn',
-            handled: true,
-          });
-        })
-        .finally(() => {
-          this.pendingTurnTokens.delete(threadId);
-
-          if (this.activeTurns.get(threadId)?.turnToken === turnToken) {
-            this.activeTurns.delete(threadId);
-          }
-
-          this.cleanupTurnToolCalls(turnToken);
-
-          return this.releaseTurnLease(threadId, renewal);
-        });
     } finally {
       this.startingTurns.delete(threadId);
     }
+  }
+
+  /** Turns can run for minutes, so callers don't wait for them; progress arrives as events. */
+  private handle(
+    threadId: string,
+    session: Session,
+    {firstTurn, ...message}: OutgoingMessage,
+  ): void {
+    const owner = this.threads.runs.owner(threadId);
+    const turnToken = ++this.nextTurnToken;
+    this.pendingTurnTokens.set(threadId, turnToken);
+
+    void withUsage(
+      {threadId, observer: createTelemetryAiObserver(this.telemetry)},
+      () => session.handle({type: 'session.message', ...message}, firstTurn),
+    )
+      .catch((err: Error) => {
+        console.error('Session error:', err);
+        this.telemetry.captureError(err, {
+          error_source: 'session_turn',
+          handled: true,
+        });
+      })
+      .finally(async () => {
+        this.pendingTurnTokens.delete(threadId);
+
+        if (this.activeTurns.get(threadId)?.turnToken === turnToken)
+          this.activeTurns.delete(threadId);
+
+        this.cleanupTurnToolCalls(turnToken);
+        await this.threads.ended(threadId, owner);
+      });
   }
 
   private cleanupTurnToolCalls(turnToken: number): void {
@@ -1440,28 +1476,6 @@ export class AppContext {
         this.activeToolCalls.delete(callId);
       }
     }
-  }
-
-  /** Releases this host's write lease and stops its renewal heartbeat for `threadId`. */
-  private async releaseTurnLease(
-    threadId: string,
-    renewal?: Promise<void>,
-  ): Promise<void> {
-    const timer = this.turnLeases.get(threadId);
-
-    if (timer) {
-      clearInterval(timer);
-      this.turnLeases.delete(threadId);
-    }
-
-    if (renewal) await renewal;
-    await this.store.releaseThreadLease(threadId).catch(() => {});
-  }
-
-  /** Releases all active turn leases held by this host (called during host shutdown). */
-  async releaseAllTurnLeases(): Promise<void> {
-    const ids = [...this.turnLeases.keys()];
-    await Promise.all(ids.map(id => this.releaseTurnLease(id)));
   }
 
   /**
@@ -1574,6 +1588,7 @@ export class AppContext {
   /** Picks up what another running copy of the app saved, e.g. a stable build beside the dev server. */
   async syncFromDisk(): Promise<void> {
     await this.store.refreshAsync();
+    this.threads.runs.checkAll();
     if (await this.settings.refresh()) this.threads.invalidateAll();
     this.follows?.sync();
     this.botEvents?.sync();
@@ -1946,4 +1961,14 @@ async function openMcpConfig(
   };
 
   return new DocumentMcpConfig(doc, name, {allowLocal: !cloudOnly});
+}
+
+const RESUME: OutgoingMessage = {
+  text: RESUME_MESSAGE,
+  attachments: [],
+  intent: {kind: 'resume'},
+};
+
+function messageOf(item: InboxItem): OutgoingMessage | undefined {
+  return (item.body as {message?: OutgoingMessage} | null)?.message;
 }

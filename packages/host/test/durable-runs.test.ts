@@ -1,0 +1,412 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, test} from 'node:test';
+import {setTimeout as wait} from 'node:timers/promises';
+
+import type {ApprovalPolicy, CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
+import {MockLanguageModelV4} from 'ai/test';
+
+import {fileStorage} from '../src/data/file-storage.ts';
+import {memoryStorage} from '../src/data/memory-storage.ts';
+import type {Storage} from '../src/data/storage.ts';
+import {BindingBackend, createHost, type Host, hostId} from '../src/index.ts';
+import {testEnv} from './host-env.ts';
+
+const usage = {
+  inputTokens: {total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0},
+  outputTokens: {total: 1, text: 1, reasoning: 0},
+};
+
+const dirs: string[] = [];
+const hosts: Host[] = [];
+
+after(async () => {
+  await Promise.all(hosts.map(h => h.dispose(200)));
+  for (const dir of dirs) rmSync(dir, {recursive: true, force: true});
+});
+
+const folder = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'werk-runs-'));
+  dirs.push(dir);
+
+  return dir;
+};
+
+async function until(check: () => unknown, what: string) {
+  const deadline = Date.now() + 8_000;
+
+  while (!(await check())) {
+    assert.ok(Date.now() < deadline, `Timed out: ${what}`);
+    await wait(10);
+  }
+}
+
+/** Runs the command in a `run <command>` message, and answers `said` to anything else once `gate` opens. */
+function model(gate: () => Promise<unknown> = async () => {}) {
+  return new MockLanguageModelV4({
+    doStream: async ({prompt, abortSignal}) => {
+      const last = prompt.at(-1)!;
+      const text = JSON.stringify(last.content);
+      const command = last.role === 'user' && /run ([\w ]+)!/.exec(text)?.[1];
+      const stopped = new Promise((_, reject) => {
+        abortSignal?.addEventListener('abort', () =>
+          reject(abortSignal.reason),
+        );
+      });
+
+      stopped.catch(() => {});
+      if (!command) await Promise.race([gate(), stopped]);
+
+      return {
+        stream: new ReadableStream({
+          start(c) {
+            if (command)
+              c.enqueue({
+                type: 'tool-call',
+                toolCallId: 'c1',
+                toolName: 'run_command',
+                input: JSON.stringify({command}),
+              });
+            else {
+              c.enqueue({type: 'text-start', id: 't'});
+              c.enqueue({type: 'text-delta', id: 't', delta: 'said'});
+              c.enqueue({type: 'text-end', id: 't'});
+            }
+
+            c.enqueue({
+              type: 'finish',
+              usage,
+              finishReason: {
+                unified: command ? 'tool-calls' : 'stop',
+                raw: 'x',
+              },
+            });
+
+            c.close();
+          },
+        }),
+      };
+    },
+  });
+}
+
+async function device(
+  shared: Storage,
+  gate?: () => Promise<unknown>,
+  {dir = folder(), own = false} = {},
+) {
+  const host = await createHost({
+    env: {
+      ...testEnv(dir),
+      mcp: 'disabled',
+      globalSkills: false,
+      runTiming: {renewMs: 20, patienceMs: 300},
+    },
+    storage: own
+      ? shared
+      : {
+          ...shared,
+          workspace: new BindingBackend(shared.workspace, hostId(dir)),
+          close: async () => {},
+        },
+    loadCatalog: false,
+  });
+
+  host.context.runtime = () =>
+    ({
+      model: model(gate),
+      sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+      inputs: {image: true, pdf: false},
+      label: 'fake',
+    }) as never;
+
+  hosts.push(host);
+
+  return {host, dir, context: host.context, store: host.context.store};
+}
+
+type Device = Awaited<ReturnType<typeof device>>;
+
+async function twoDevices(
+  gate: () => Promise<unknown>,
+  policy: ApprovalPolicy = 'yolo',
+) {
+  const shared = memoryStorage();
+  const a = await device(shared, gate);
+  const project = a.store.createProject({
+    name: 'p',
+    sources: [{kind: 'folder', path: a.dir}],
+  });
+
+  const {id} = a.store.createThread(
+    project.id,
+    't',
+    undefined,
+    undefined,
+    'local',
+    {policy} as never,
+  );
+
+  await a.store.flush();
+  const b = await device(shared);
+  await b.context.syncFromDisk();
+  b.store.updateProject(project.id, {
+    name: 'p',
+    sources: [{kind: 'folder', path: b.dir}],
+  });
+
+  return {shared, a, b, id};
+}
+
+const say = (d: Device, id: string, text: string, messageId?: string) =>
+  d.context.startTurn(id, {
+    text,
+    attachments: [],
+    ...(messageId && {id: messageId}),
+  });
+
+const texts = (events: CoreEvent[]) =>
+  events.flatMap(e => (e.type === 'turn.started' ? [e.text] : []));
+
+const idle = (d: Device, id: string) =>
+  until(async () => {
+    const run = await d.store.runs.run(id);
+
+    return run?.state === 'idle' && !d.context.threads.running(id);
+  }, 'the thread is idle');
+
+function latch() {
+  let open!: () => void;
+  const opened = new Promise<void>(resolve => {
+    open = resolve;
+  });
+
+  return {open, wait: () => opened};
+}
+
+test('a message sent while another device runs the thread waits there for its turn', async () => {
+  const gate = latch();
+  const {a, b, id} = await twoDevices(gate.wait);
+  await say(a, id, 'first');
+  await until(() => a.context.threads.running(id), 'the first turn runs');
+  await say(b, id, 'second');
+  assert.equal(b.context.threads.running(id), false);
+  gate.open();
+  await until(
+    async () => texts((await a.store.loadThread(id)).events).length === 2,
+    'both messages were answered',
+  );
+
+  await idle(a, id);
+  assert.deepEqual(texts((await a.store.loadThread(id)).events), [
+    'first',
+    'second',
+  ]);
+});
+
+test('a stop from another device reaches the turn', async () => {
+  const {a, b, id} = await twoDevices(async () => {});
+  await say(a, id, 'run sleep 20!');
+  await until(
+    () =>
+      a.context.threads.cachedEvents(id).some(e => e.type === 'tool.started'),
+    'the command runs',
+  );
+
+  await b.host.handlers.sendToThread(id, {type: 'session.cancel'});
+  await idle(a, id);
+  assert.equal(await a.context.threads.lastEnded(id), 'cancelled');
+});
+
+test('an answer from another device lets the call run', async () => {
+  const {a, b, id} = await twoDevices(async () => {}, 'ask');
+  await say(a, id, 'run touch here!');
+  await until(
+    () => a.context.threads.status(id) === 'waiting',
+    'the call waits for approval',
+  );
+
+  await until(
+    async () => (await b.store.runs.run(id))?.state === 'waiting',
+    'the question is saved',
+  );
+
+  const request = a.context.threads
+    .cachedEvents(id)
+    .findLast(e => e.type === 'approval.request');
+
+  await b.host.handlers.sendToThread(id, {
+    type: 'approval.respond',
+    requestId: request!.type === 'approval.request' ? request!.requestId : '',
+    decision: 'approve',
+  });
+
+  await idle(a, id);
+  assert.equal(await a.context.threads.lastEnded(id), 'completed');
+});
+
+test('a device that lost the thread stops, and changes nothing any more', async () => {
+  const gate = latch();
+  const {shared, a, b, id} = await twoDevices(gate.wait);
+  await say(a, id, 'first');
+  await until(
+    async () => ((await a.store.runs.run(id))?.nextSeq ?? 0) > 0,
+    'the first turn saved something',
+  );
+
+  // The first computer sleeps: it renews nothing, and its time runs out.
+  const {renew} = shared.threadLog.runs;
+  const asleep = a.context.threads.runs.owner(id);
+
+  shared.threadLog.runs.renew = async () => {
+    throw new Error('asleep');
+  };
+
+  const now = Date.now;
+  Date.now = () => now() + 60_000;
+
+  try {
+    await say(b, id, 'second');
+    await until(
+      async () => texts((await b.store.loadThread(id)).events).length === 2,
+      'the other device went on',
+    );
+
+    await idle(b, id);
+  } finally {
+    Date.now = now;
+  }
+
+  const before = await b.store.loadThread(id);
+  assert.notEqual((await b.store.runs.run(id))?.owner, asleep);
+  shared.threadLog.runs.renew = renew;
+  gate.open();
+  await until(() => !a.context.threads.running(id), 'the first device stopped');
+  await a.context.threads.flush();
+  assert.deepEqual(await b.store.loadThread(id), before);
+  assert.deepEqual(texts(before.events), ['first', 'second']);
+  // What it shows from then on is what the other device saved.
+  assert.deepEqual(await a.context.threads.events(id), before.events);
+});
+
+test('two devices sending at once: both messages are answered, one turn at a time', async () => {
+  const {a, b, id} = await twoDevices(() => wait(5));
+
+  for (let round = 0; round < 5; round++) {
+    await Promise.all([say(a, id, `a${round}`), say(b, id, `b${round}`)]);
+    await until(async () => {
+      const {events} = await a.store.loadThread(id);
+
+      return texts(events).length === (round + 1) * 2;
+    }, 'both were answered');
+
+    await idle(a, id);
+    await idle(b, id);
+  }
+
+  const {events} = await a.store.loadThread(id);
+  let running = false;
+
+  for (const e of events) {
+    if (e.type === 'turn.started') assert.ok(!running, 'one turn at a time');
+    if (e.type === 'turn.started') running = true;
+    if (e.type === 'turn.finished') running = false;
+  }
+
+  assert.deepEqual(
+    events.map(e => e.seq),
+    events.map((_, i) => events[0]!.seq + i),
+  );
+});
+
+test('the same message sent twice is answered once', async () => {
+  const {a, b, id} = await twoDevices(async () => {});
+  await say(a, id, 'hi', 'one');
+  await idle(a, id);
+  await say(a, id, 'hi', 'one');
+  await say(b, id, 'hi', 'one');
+  await idle(a, id);
+  assert.deepEqual(texts((await a.store.loadThread(id)).events), ['hi']);
+});
+
+test('a second message to a turn that is starting here is refused', async () => {
+  const gate = latch();
+  const {a, id} = await twoDevices(gate.wait);
+  const first = say(a, id, 'first');
+  assert.equal(a.context.isStartingTurn(id), true);
+  await assert.rejects(say(a, id, 'second'), /still working/);
+  await first;
+  assert.equal(a.context.isStartingTurn(id), false);
+  gate.open();
+  await idle(a, id);
+});
+
+test('queued messages are still there after a restart, and go out in order', async () => {
+  const dir = folder();
+  const storage = fileStorage(dir);
+  const first = await device(storage, () => new Promise(() => {}), {
+    dir,
+    own: true,
+  });
+
+  const project = first.store.createProject({
+    name: 'p',
+    sources: [{kind: 'folder', path: dir}],
+  });
+
+  const {id} = first.store.createThread(project.id, 't');
+  await first.store.flush();
+  await say(first, id, 'running');
+  await until(() => first.context.threads.running(id), 'the turn runs');
+  for (const text of ['one', 'two', 'three'])
+    first.context.queue.add(id, {text, attachments: []});
+  first.context.queue.remove(id, first.context.queue.list(id)[1]!.id);
+  await first.host.dispose(500);
+  const again = await device(fileStorage(dir), undefined, {dir, own: true});
+  await until(
+    async () => texts(await again.context.threads.events(id)).length === 4,
+    'the cut-off turn went on, and then the queue',
+  );
+
+  await idle(again, id);
+  const all = texts(await again.context.threads.events(id));
+  assert.equal(all[0], 'running');
+  assert.match(all[1]!, /interrupted/);
+  assert.deepEqual(all.slice(2), ['one', 'three']);
+  assert.deepEqual(await again.store.runs.inbox(id), []);
+});
+
+test('a turn stops when its steps cannot be saved, and goes on once they can', async () => {
+  const {shared, a, id} = await twoDevices(async () => {});
+  const {append} = shared.threadLog.runs;
+
+  shared.threadLog.runs.append = async () => {
+    throw new Error('out of reach');
+  };
+
+  await say(a, id, 'run touch never!');
+  await until(() => !a.context.threads.running(id), 'the turn gave up');
+  await a.context.threads.flush();
+  shared.threadLog.runs.append = append;
+  const now = Date.now;
+  Date.now = () => now() + 60_000;
+
+  try {
+    await a.context.pickUp();
+    await until(
+      async () => texts((await a.store.loadThread(id)).events).length > 0,
+      'the message was picked up',
+    );
+
+    await idle(a, id);
+  } finally {
+    Date.now = now;
+  }
+
+  const {events} = await a.store.loadThread(id);
+  assert.equal(texts(events)[0], 'run touch never!');
+  assert.equal(await a.context.threads.lastEnded(id), 'completed');
+});

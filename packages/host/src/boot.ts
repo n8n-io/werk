@@ -164,13 +164,13 @@ function followAccount(
       remote.invalidateCache(scope);
 
       if (typeof scope === 'object' && 'threadId' in scope) {
-        if (!built.context.threads.running(scope.threadId)) {
-          built.context.threads.discard(scope.threadId);
+        built.context.threads.savedElsewhere(scope.threadId);
 
-          if (built.context.store.activeThreadId === scope.threadId) {
-            built.context.broadcastSession();
-          }
-        }
+        if (
+          !built.context.threads.running(scope.threadId) &&
+          built.context.store.activeThreadId === scope.threadId
+        )
+          built.context.broadcastSession();
 
         built.context.broadcastWorkspace();
 

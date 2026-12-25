@@ -242,6 +242,7 @@ export function isExpectedRpcError(err: unknown): boolean {
 }
 
 const CATALOG_RETRY_MS = 5 * 60 * 1000;
+const PICKUP_EVERY_MS = 30_000;
 
 /**
  * Builds a host on `env`: stores, live threads, and handlers for every portable call of the host API. It needs nothing
@@ -268,6 +269,7 @@ export async function createHost({
       records,
       threadLog: kept.threadLog,
       defaultPlacement: env.cloudOnly ? 'cloud' : 'local',
+      soleHost: env.soleHost,
     },
   );
 
@@ -381,6 +383,27 @@ export async function createHost({
     archivePurger.start();
   }
 
+  let pickupTimer: ReturnType<typeof setInterval> | undefined;
+
+  if (!env.ephemeral) {
+    const pickUp = async () => {
+      if (disposed) return;
+      await context
+        .pickUp()
+        .catch(err => console.error("Couldn't pick up threads:", err));
+    };
+
+    void context
+      .restoreThreads()
+      .catch(err => console.error("Couldn't restore threads:", err))
+      .then(pickUp)
+      .then(() => context.sendRestored())
+      .catch(err => console.error("Couldn't send queued messages:", err));
+
+    pickupTimer = setInterval(() => void pickUp(), PICKUP_EVERY_MS);
+    pickupTimer.unref?.();
+  }
+
   return {
     context,
     events,
@@ -421,6 +444,8 @@ export async function createHost({
           catalogTimer = null;
         }
 
+        if (pickupTimer) clearInterval(pickupTimer);
+
         archivePurger.stop();
         // Threads in the middle of a turn haven't been snapshotted since their files last changed.
         const busy = store.threads
@@ -432,6 +457,7 @@ export async function createHost({
         context.bots.stop();
         context.threadRoutines.stop();
         context.todos.dispose();
+        const queued = context.queue.flush();
         context.queue.dispose();
         context.fileWatch.stop();
         context.fileIndex.dispose();
@@ -444,7 +470,7 @@ export async function createHost({
             context.follows?.close(),
             context.botEvents?.close(),
             context.threads.shutdown(),
-            context.releaseAllTurnLeases(),
+            queued,
           ]),
           Math.min(1_000, snapshotMs),
         );

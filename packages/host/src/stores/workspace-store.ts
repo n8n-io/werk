@@ -22,6 +22,7 @@ import type {
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
+import type {ThreadRuns, ThreadWriter} from '../data/runs/thread-runs';
 import {ProjectNotFoundError} from '../dispatcher';
 import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
@@ -112,6 +113,8 @@ export class WorkspaceStore {
       records?: WorkspaceRecords;
       threadLog?: ThreadLog;
       defaultPlacement?: 'local' | 'cloud';
+      /** No other process uses `dataDir`, so whatever an earlier one was running has stopped. */
+      soleHost?: boolean;
     } = {},
   ): Promise<WorkspaceStore> {
     const file = backends.records ?? (await WorkspaceRecords.inFolder(dataDir));
@@ -123,6 +126,8 @@ export class WorkspaceStore {
       files,
       backends.defaultPlacement,
     );
+
+    if (backends.soleHost) await files.log.runs.disown(file.hostId);
 
     // A turn that finishes folds its journal into the thread's file and removes it; one still there was cut off.
     const interruptedIds = new Set<string>();
@@ -733,15 +738,19 @@ export class WorkspaceStore {
     return true;
   }
 
-  async loadThread(id: string): Promise<ThreadData> {
+  async loadThread(id: string, owner?: string): Promise<ThreadData> {
     return this.files.load(
       id,
-      data => this.saveThread(id, data),
-      () => this.prepareRecover(id),
+      data => this.saveThread(id, data, owner ? {owner} : undefined),
+      () => Boolean(owner) || this.prepareRecover(id),
+      owner,
     );
   }
 
-  async loadThreadEvents(id: string): Promise<{
+  async loadThreadEvents(
+    id: string,
+    owner?: string,
+  ): Promise<{
     events: CoreEvent[];
     history: History | null;
     recovered: boolean;
@@ -750,8 +759,9 @@ export class WorkspaceStore {
   }> {
     return this.files.loadEvents(
       id,
-      data => this.saveThread(id, data),
-      () => this.prepareRecover(id),
+      data => this.saveThread(id, data, owner ? {owner} : undefined),
+      () => Boolean(owner) || this.prepareRecover(id),
+      owner,
     );
   }
 
@@ -819,21 +829,20 @@ export class WorkspaceStore {
     return this.files.eventsVersion(id);
   }
 
-  /** Saves the whole thread, atomically, when it's still listed; a running turn's journal is folded in, so it can be cleared after. */
-  async saveThread(id: string, data: ThreadData): Promise<void> {
+  /**
+   * Saves the whole thread, atomically, when it's still listed; a running turn's journal is folded in. `writer` says
+   * why this process may: its run has the thread, or it saw the latest version.
+   */
+  async saveThread(
+    id: string,
+    data: ThreadData,
+    writer?: ThreadWriter,
+  ): Promise<void> {
     this.file.refresh();
     const thread = this.thread(id);
     if (!thread) return;
-    this.ensureOwner(thread);
-    await this.files.write(id, data);
-  }
-
-  /** Saves a running turn's progress, flushed to disk before it returns, when the thread is still listed. */
-  async appendJournal(id: string, entry: JournalEntry): Promise<void> {
-    const thread = this.thread(id);
-    if (!thread) return;
-    this.ensureOwner(thread);
-    await this.files.appendJournal(id, entry);
+    if (!writer || !('owner' in writer)) this.ensureOwner(thread);
+    await this.files.write(id, data, writer);
   }
 
   /** This host's unique identifier, used for thread ownership and write leases. */
@@ -870,19 +879,21 @@ export class WorkspaceStore {
     await this.files.clearJournal(id);
   }
 
-  /** Acquires or renews an expiring write lease for this host on thread `id`. */
-  async acquireThreadLease(id: string, ttlMs: number): Promise<boolean> {
-    return this.files.acquireLease(id, this.file.hostId, ttlMs);
+  /** Who runs each thread, and what waits for it. */
+  get runs(): ThreadRuns {
+    return this.files.log.runs;
   }
 
-  /** Releases this host's write lease on thread `id`. */
-  async releaseThreadLease(id: string): Promise<void> {
-    await this.files.releaseLease(id, this.file.hostId);
+  /** Whether steps of a turn that never ended are still to be taken into the thread. */
+  async hasJournal(id: string): Promise<boolean> {
+    return (await this.files.journal(id)).length > 0;
   }
 
-  /** Current unexpired lease holder for `id`, or `null`. */
-  async threadLeaseOwner(id: string): Promise<string | null> {
-    return this.files.leaseOwner(id);
+  /** Whether another host runs the thread right now. */
+  async runsElsewhere(id: string): Promise<boolean> {
+    const host = await this.files.runningHost(id);
+
+    return host !== null && host !== this.file.hostId;
   }
 
   agentStore(threadId: string): AgentStore {

@@ -83,6 +83,8 @@ export interface ToolRunnerHost {
   steered(): boolean;
   emit(event: CoreEventInput): void;
   checkpoint(pending: readonly ToolResultPart[]): void;
+  /** Resolves once what was reported so far is saved. */
+  saved(): Promise<void>;
   spawn(opts: ChildOptions): ChildRun;
 }
 
@@ -120,6 +122,7 @@ export class ToolRunner {
     let i = 0;
 
     while (i < calls.length) {
+      await this.host.saved();
       let end = i;
       const batchWrites = new Set<string>();
       const batchPaths = new Set<string>();
@@ -487,6 +490,9 @@ export class ToolRunner {
       }
 
       if (auth.approved) runCtx.approved = auth.approved;
+      // That the user said yes is saved before the tool starts, so a crash can't make it look as if it never ran.
+      await this.host.saved();
+      signal.throwIfAborted();
 
       return finish(
         await chain(

@@ -180,6 +180,8 @@ async function start(config: ServerStart): Promise<void> {
     path: {shellPathCache: config.shellPathCache},
     env: {
       dataDir: config.dataDir,
+      // The app only starts this process once it holds the data folder's lock.
+      soleHost: true,
       homeDir: config.homeDir,
       mcpEvents: true,
       ...(config.legacyDataDirs && {legacyDataDirs: config.legacyDataDirs}),

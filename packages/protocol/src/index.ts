@@ -868,3 +868,5 @@ export function toolCallSubject(input: unknown): string | undefined {
 
   return typeof subject === 'string' ? subject : undefined;
 }
+
+export {RESUME_MESSAGE} from './resume.ts';

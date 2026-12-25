@@ -10,6 +10,7 @@ import {CloudSandbox, localBoxes} from '@n8n-werk/sandbox';
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
+import {runBy} from './run-helper.ts';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
@@ -506,7 +507,7 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
   assert.equal(desktop.context.store.thread(thread.id)?.worktreeId, wtId);
   await desktop.context.store.flush();
 
-  // 2. Cloud-only host shares the same storage (different hostId). If desktop holds an active turn lease, cloud refuses.
+  // 2. Cloud-only host shares the same storage (different hostId). While the desktop runs the thread, a message from the web waits for it.
   const cloud = await createHost({
     env: {
       ...testEnv(join(dir, 'cloud-data')),
@@ -520,25 +521,41 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
   assert.notEqual(cloud.context.store.hostId, desktop.context.store.hostId);
   cloud.context.activate(project.id, thread.id);
 
-  await desktop.context.store.acquireThreadLease(thread.id, 30_000);
-  await assert.rejects(async () => {
-    await cloud.handlers.queueMessage({
-      text: 'hello from web',
-      attachments: [],
-    });
-  }, /currently running on another device/);
+  const {store} = desktop.context;
+  const run = await runBy(store, thread.id);
+  await cloud.handlers.queueMessage({
+    text: 'hello from web',
+    attachments: [],
+  });
 
-  // Thread metadata must be untouched when refused.
+  // With no model set up, a turn ends as soon as it starts.
+  const idle = async () => {
+    while ((await store.runs.run(thread.id))?.owner)
+      await new Promise(resolve => setTimeout(resolve, 5));
+  };
+
+  let [waiting] = await store.runs.inbox(thread.id);
+
+  while (!waiting) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+    [waiting] = await store.runs.inbox(thread.id);
+  }
+
+  assert.match(JSON.stringify(waiting.body), /hello from web/);
+
+  // Thread metadata must be untouched meanwhile.
   assert.equal(cloud.context.store.thread(thread.id)?.placement, 'local');
   assert.equal(cloud.context.store.thread(thread.id)?.worktreeId, wtId);
 
-  // 3. Once desktop releases its lease, cloud-only host claims it: placement -> cloud, local worktreeId -> null.
-  await desktop.context.store.releaseThreadLease(thread.id);
+  // 3. Once the desktop is done, the cloud-only host claims it: placement -> cloud, local worktreeId -> null.
+  await store.runs.withdraw(thread.id, waiting.messageId);
+  await run.finish();
   await cloud.handlers.queueMessage({text: 'hello from web', attachments: []});
   await cloud.context.store.flush();
   const promoted = cloud.context.store.thread(thread.id)!;
   assert.equal(promoted.placement, 'cloud');
   assert.equal(promoted.worktreeId, null);
+  await idle();
   await cloud.context.store.saveThread(thread.id, {history: [], events: []});
 
   // 4. Desktop reloads from storage: without reclaiming, desktop cannot write; messaging reclaims ownership cleanly.
@@ -555,6 +572,7 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
     attachments: [],
   });
 
+  await idle();
   await desktop.context.store.saveThread(thread.id, {history: [], events: []});
 
   cloud.dispose();

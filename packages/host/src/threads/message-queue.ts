@@ -12,6 +12,8 @@ export type OutgoingMessage = Pick<
   QueuedMessage,
   'text' | 'attachments' | 'intent' | 'external' | 'typed'
 > & {
+  /** Set for a message that waited in the queue, which was saved under it. */
+  id?: string;
   /** Set when this message replaced an earlier one via rewind-and-resend. */
   edited?: true;
   /** Carried with the start message even when queued behind a git operation. */
@@ -33,8 +35,14 @@ export interface MessageQueueDeps {
   contextFull?(threadId: string): boolean;
   /** True when the thread is archived (or no longer exists): bot queues never auto-drain into archived threads. */
   archived?(threadId: string): boolean;
-  /** Starts a turn with the message; throws when the thread can't run one. */
-  start(threadId: string, message: OutgoingMessage): void;
+  /** Starts a turn with the message; throws or rejects when the thread can't run one. */
+  start(threadId: string, message: OutgoingMessage): void | Promise<void>;
+  /** Saves a waiting message, again when it changed, so it's still there after a restart. */
+  keep?(threadId: string, message: QueuedMessage): Promise<void>;
+  /** Forgets a saved message the user or a bot took out of the queue. */
+  drop?(threadId: string, id: string): Promise<void>;
+  /** The running turn took the message in. */
+  taken?(threadId: string, id: string): void;
   /** Hands the message to the running turn; false when no turn is running. */
   steer(threadId: string, message: OutgoingMessage): boolean;
   /** Withdraws the nth message handed to the running turn; false when the turn already took it. */
@@ -55,6 +63,9 @@ const BOT_QUEUE_STALL_MS = 45_000;
 
 interface ThreadQueue {
   messages: QueuedMessage[];
+  /** What is saved of each waiting message, by id. */
+  kept: Map<string, string>;
+  saving: Promise<void>;
   /** The message to send once the turn being stopped for it has ended. */
   sendNext?: string;
   /** User explicitly paused or resumed the bot queue. */
@@ -98,6 +109,13 @@ export class MessageQueue {
 
   list(threadId: string): QueuedMessage[] {
     return this.threads.get(threadId)?.messages ?? [];
+  }
+
+  /** The threads with messages waiting. */
+  threadIds(): string[] {
+    return [...this.threads].flatMap(([id, q]) =>
+      q.messages.length ? [id] : [],
+    );
   }
 
   /** All bot-queued messages waiting on `threadId`. */
@@ -164,7 +182,9 @@ export class MessageQueue {
       !regularWaiting
     ) {
       this.noteActivity(threadId);
-      this.deps.start(threadId, message);
+      void this.deps
+        .start(threadId, message)
+        ?.catch(err => console.error("Couldn't send a message:", err));
 
       return null;
     }
@@ -449,8 +469,59 @@ export class MessageQueue {
 
   clear(threadId: string): void {
     const q = this.threads.get(threadId);
-    if (q) this.clearStallTimer(q);
+    if (!q) return;
+    this.clearStallTimer(q);
+    q.messages = [];
+    this.save(threadId, q);
     this.threads.delete(threadId);
+  }
+
+  /** Puts back messages that waited when the app closed. They wait for the user, or for the next turn to end. */
+  restore(threadId: string, messages: QueuedMessage[]): void {
+    const q = this.queue(threadId);
+    const known = new Set(q.messages.map(m => m.id));
+    const back = messages.filter(m => !known.has(m.id));
+    if (back.length === 0) return;
+    for (const m of back) q.kept.set(m.id, savedForm(m));
+    q.messages = [
+      ...back.map(m => ({...m, steering: false, interrupting: false})),
+      ...q.messages,
+    ];
+
+    this.refreshBotPauseState(threadId);
+    this.changed(threadId);
+  }
+
+  /** Saves what changed in the queue since the last time, in order. */
+  private save(threadId: string, q: ThreadQueue): void {
+    const {keep, drop} = this.deps;
+    if (!keep || !drop) return;
+    const work: (() => Promise<void>)[] = [];
+    const now = new Set(q.messages.map(m => m.id));
+
+    for (const m of q.messages) {
+      const form = savedForm(m);
+      if (q.kept.get(m.id) === form) continue;
+      q.kept.set(m.id, form);
+      const copy = JSON.parse(form) as QueuedMessage;
+      work.push(() => keep(threadId, copy));
+    }
+
+    for (const id of q.kept.keys()) {
+      if (now.has(id)) continue;
+      q.kept.delete(id);
+      work.push(() => drop(threadId, id));
+    }
+
+    for (const w of work)
+      q.saving = q.saving
+        .then(w)
+        .catch(err => console.error("Couldn't save the message queue:", err));
+  }
+
+  /** Resolves once the queues are saved as they are now. */
+  async flush(): Promise<void> {
+    await Promise.all([...this.threads.values()].map(q => q.saving));
   }
 
   dispose(): void {
@@ -487,7 +558,13 @@ export class MessageQueue {
     if (event.type === 'turn.steered') {
       // The session takes steered messages in the order they were handed over.
       const at = q.messages.findIndex(m => m.steering);
-      if (at !== -1) q.messages.splice(at, 1);
+
+      if (at !== -1) {
+        const [taken] = q.messages.splice(at, 1);
+        q.kept.delete(taken!.id);
+        this.deps.taken?.(threadId, taken!.id);
+      }
+
       this.changed(threadId);
     }
 
@@ -674,10 +751,10 @@ export class MessageQueue {
       q.botManualPaused = undefined;
     }
 
-    try {
-      q.drainingBot = Boolean(message.botQueue);
-      this.deps.start(threadId, message);
-    } catch (err) {
+    // Sending saves it again under the same id, for real this time.
+    q.kept.delete(id);
+
+    const failed = (err: unknown) => {
       q.drainingBot = false;
       // It stays first in line, for the user to try again.
       q.messages.unshift(message);
@@ -688,6 +765,23 @@ export class MessageQueue {
       }
 
       console.error("Couldn't send a queued message:", err);
+    };
+
+    q.drainingBot = Boolean(message.botQueue);
+
+    try {
+      // Only wait for the save when there is one, so a message goes out at once.
+      const started = this.deps.keep
+        ? q.saving.then(() => this.deps.start(threadId, message))
+        : this.deps.start(threadId, message);
+
+      if (started)
+        void started.catch(err => {
+          failed(err);
+          this.changed(threadId);
+        });
+    } catch (err) {
+      failed(err);
     }
 
     this.changed(threadId);
@@ -697,7 +791,7 @@ export class MessageQueue {
     let q = this.threads.get(threadId);
 
     if (!q) {
-      q = {messages: []};
+      q = {messages: [], kept: new Map(), saving: Promise.resolve()};
       this.threads.set(threadId, q);
     }
 
@@ -705,6 +799,8 @@ export class MessageQueue {
   }
 
   private changed(threadId: string): void {
+    const q = this.threads.get(threadId);
+    if (q) this.save(threadId, q);
     this.deps.onChanged(
       threadId,
       [...this.list(threadId)].map(m => ({...m})),
@@ -712,3 +808,9 @@ export class MessageQueue {
     );
   }
 }
+
+const savedForm = ({
+  steering: _steering,
+  interrupting: _interrupting,
+  ...message
+}: QueuedMessage): string => JSON.stringify({...message, steering: false});

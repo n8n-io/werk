@@ -49,6 +49,7 @@ import {
   threadAfterArchive,
 } from '../threads/sidebar-order';
 import {chooseModel, threadOwnSettings} from '../threads/thread-defaults';
+import type {ControlMessage} from '../threads/thread-registry';
 import {createTopicTracker} from '../threads/thread-topics';
 import {
   EARLIER_EVENT_PAGE,
@@ -144,7 +145,7 @@ export function threadHandlers(
 
   /**
    * Takes ownership of a thread before starting or queueing a turn:
-   * - Refuses if another host currently holds an active turn lease (prevents split-brain writes).
+   * - Changes nothing while another host runs the thread: what's sent waits in its inbox for that host.
    * - Reclaims ownership for this host (both cloud and desktop), so desktop isn't locked out by NotThreadOwner
    *   after web/mobile messaged a thread.
    * - On a cloud-only host, promotes placement to 'cloud' and clears any local-only worktreeId so the turn runs
@@ -154,11 +155,7 @@ export function threadHandlers(
     const thread = store.thread(threadId);
     if (!thread) return;
 
-    const leaseOwner = await store.threadLeaseOwner(threadId).catch(() => null);
-
-    if (leaseOwner && leaseOwner !== store.hostId) {
-      throw new Error('This thread is currently running on another device.');
-    }
+    if (await store.runsElsewhere(threadId)) return;
 
     let changed = false;
 
@@ -194,6 +191,25 @@ export function threadHandlers(
     }
 
     if (changed) ctx.broadcastWorkspace();
+  };
+
+  /** Gives an answer or a stop to the turn it's for, wherever that runs. */
+  const deliver = async (threadId: string, msg: ControlMessage) => {
+    if (
+      !ctx.threads.running(threadId) &&
+      (await store.runsElsewhere(threadId))
+    ) {
+      await ctx.threads.runs.put(threadId, {
+        messageId: randomUUID(),
+        body: {control: msg},
+        stops: true,
+      });
+
+      return;
+    }
+
+    const session = await ctx.threads.session(threadId);
+    run(session.handle(msg));
   };
 
   /**
@@ -589,8 +605,7 @@ export function threadHandlers(
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
-      const session = await ctx.threads.session(threadId);
-      run(session.handle(msg));
+      await deliver(threadId, msg);
     },
 
     async sendMessage({text, attachments, intent, freshWorktree, typed}) {
@@ -896,8 +911,7 @@ export function threadHandlers(
         ctx.telemetry.track('turn_steered', {mode: 'cancel'});
       }
 
-      const session = await ctx.threads.session(threadId);
-      run(session.handle(msg));
+      await deliver(threadId, msg);
     },
 
     async messageThread(threadId, {text, attachments, intent, typed}) {

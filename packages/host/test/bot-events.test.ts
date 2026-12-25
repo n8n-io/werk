@@ -247,10 +247,13 @@ test('approved app trigger survives a full queue, offline replay and a crash aft
   const resumed = await s.boot();
   await until(() => inbox()?.fired === 2);
   assert.equal(fx.cursors.at(-1), cursor);
-  const starts = (await resumed.store.peekEvents(id)).filter(
+  const all = (await resumed.store.peekEvents(id)).filter(
     e => e.type === 'turn.started',
   );
 
+  // What was queued went out after the restart, and then what came in meanwhile.
+  assert.equal(all.filter(e => e.text === 'held').length, 5);
+  const starts = all.filter(e => e.text !== 'held');
   assert.equal(starts.length, 2);
   assert.ok(
     starts.every(e => e.intent?.kind === 'trigger' && e.intent.deliveryId),
@@ -285,7 +288,7 @@ test('approved app trigger survives a full queue, offline replay and a crash aft
   assert.equal(
     (await again.store.peekEvents(id)).filter(e => e.type === 'turn.started')
       .length,
-    2,
+    7,
   );
 });
 

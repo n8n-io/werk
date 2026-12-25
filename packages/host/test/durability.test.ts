@@ -16,6 +16,7 @@ import {LocalSandbox} from '@n8n-werk/sandbox';
 import {z} from 'zod';
 
 import {testEnv} from './host-env.ts';
+import {runBy} from './run-helper.ts';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'loop-durable-'));
 const work = mkdtempSync(path.join(tmpdir(), 'loop-work-'));
@@ -79,7 +80,7 @@ const finish = (unified: string) => ({
 
 test('MCP notices persist before push, retry failures and leave model history alone', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const project = store.createProject({
     name: 'updates',
     sources: [{kind: 'folder', path: work}],
@@ -153,7 +154,7 @@ test('MCP notices persist before push, retry failures and leave model history al
 
 test('a turn that dies mid-step keeps its finished steps and is marked interrupted', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const project = store.createProject({
     name: 'p',
     sources: [{kind: 'folder', path: work}],
@@ -219,7 +220,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   await new Promise(r => setTimeout(r, 50));
 
   // The app "crashes" here: nothing was saved at the end of the turn. A fresh start reads what's on disk.
-  const restarted = await WorkspaceStore.open(null, dir);
+  const restarted = await WorkspaceStore.open(null, dir, {soleHost: true});
   assert.equal(
     restarted.thread(thread.id)?.interrupted,
     true,
@@ -260,7 +261,9 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   );
 
   assert.deepEqual(
-    await (await WorkspaceStore.open(null, dir)).loadThread(thread.id),
+    await (
+      await WorkspaceStore.open(null, dir, {soleHost: true})
+    ).loadThread(thread.id),
     after,
   );
 
@@ -271,7 +274,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 test('a thread stays waiting while its card is open, whatever else the turn emits', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
   const {askUserTools} = await import('@n8n-werk/core');
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const project =
     store.projects[0] ??
     store.createProject({name: 'p', sources: [{kind: 'folder', path: work}]});
@@ -348,13 +351,14 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
 
 test('a call still waiting for approval is recorded as not run, and a torn last line is dropped', async () => {
   const {WorkspaceStore} = await load();
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const project = store.projects[0]!;
   const thread = store.createThread(project.id, 'approval');
   const ev = (seq: number, e: object) =>
     ({sessionId: thread.id, seq, ...e}) as CoreEvent;
 
-  await store.appendJournal(thread.id, {
+  const run = await runBy(store, thread.id);
+  await run.journal({
     checkpoint: {
       at: 0,
       messages: [{role: 'user', content: 'write it'}],
@@ -363,7 +367,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
     events: [ev(0, {type: 'turn.started', text: 'write it'})],
   });
 
-  await store.appendJournal(thread.id, {
+  await run.journal({
     checkpoint: {
       at: 1,
       messages: [
@@ -404,7 +408,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
   );
 
   const data = await (
-    await WorkspaceStore.open(null, dir)
+    await WorkspaceStore.open(null, dir, {soleHost: true})
   ).loadThread(thread.id);
 
   assert.equal(data.history.length, 3);
@@ -421,7 +425,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
 
 test('a leftover journal of a turn that was saved whole changes nothing', async () => {
   const {WorkspaceStore} = await load();
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const thread = store.createThread(store.projects[0]!.id, 'stale');
   const events = [
     {type: 'turn.started', sessionId: thread.id, seq: 0, text: 'hi'},
@@ -443,13 +447,15 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
   ];
 
   await store.saveThread(thread.id, {history, events});
-  await store.appendJournal(thread.id, {
+  await (
+    await runBy(store, thread.id)
+  ).journal({
     checkpoint: {at: 0, messages: [history[0]!], pending: []},
     events: [events[0]!],
   });
 
   await store.flush();
-  const reopened = await WorkspaceStore.open(null, dir);
+  const reopened = await WorkspaceStore.open(null, dir, {soleHost: true});
   assert.equal(
     reopened.thread(thread.id)?.interrupted ?? false,
     false,
@@ -470,7 +476,7 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
 
 test('boot self-heals a stale interrupted flag on a finished turn while keeping genuine ones', async () => {
   const {WorkspaceStore} = await load();
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const project = store.projects[0]!;
   const finished = store.createThread(project.id, 'finished');
   const genuine = store.createThread(project.id, 'genuine');
@@ -507,7 +513,7 @@ test('boot self-heals a stale interrupted flag on a finished turn while keeping 
   store.updateThread(genuine.id, {interrupted: true});
   await store.flush();
 
-  const reopened = await WorkspaceStore.open(null, dir);
+  const reopened = await WorkspaceStore.open(null, dir, {soleHost: true});
   assert.equal(
     reopened.thread(finished.id)?.interrupted,
     false,
@@ -523,7 +529,7 @@ test('boot self-heals a stale interrupted flag on a finished turn while keeping 
 
 test('finishing a turn cleanly clears an interrupted flag set mid-turn', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const project = store.projects[0]!;
   const thread = store.createThread(project.id, 'mid-turn-flag');
 
@@ -579,7 +585,7 @@ test('finishing a turn cleanly clears an interrupted flag set mid-turn', async (
 
 test('a turn another running copy of the app is writing is left alone', async () => {
   const {WorkspaceStore} = await load();
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const thread = store.createThread(store.projects[0]!.id, 'elsewhere');
   const file = path.join(dir, 'threads', `${thread.id}.journal.jsonl`);
   const entry = {
@@ -597,7 +603,7 @@ test('a turn another running copy of the app is writing is left alone', async ()
 
 test("a thread file that can't be read is moved aside rather than overwritten", async () => {
   const {WorkspaceStore} = await load();
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const thread = store.createThread(store.projects[0]!.id, 'corrupt');
   writeFileSync(
     path.join(dir, 'threads', `${thread.id}.json`),
@@ -627,7 +633,7 @@ test("a thread file that can't be read is moved aside rather than overwritten", 
 
 test('subagent records are kept per thread under safe names', async () => {
   const {WorkspaceStore} = await load();
-  const store = await WorkspaceStore.open(null, dir);
+  const store = await WorkspaceStore.open(null, dir, {soleHost: true});
   const thread = store.createThread(store.projects[0]!.id, 'agents');
   const agents = store.agentStore(thread.id);
   const record = {

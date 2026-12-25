@@ -276,6 +276,7 @@ export class Session {
       steered: () => this.steers.length > 0,
       emit,
       checkpoint: pending => this.checkpoint(pending),
+      saved: async () => this.opts.saved?.(),
       spawn: child => this.spawn(child),
     });
 
@@ -909,6 +910,8 @@ export class Session {
         let hadReasoning = false;
         let finishReason: string | undefined;
         let servedModelId: string | undefined;
+
+        await this.opts.saved?.();
 
         try {
           await chain(

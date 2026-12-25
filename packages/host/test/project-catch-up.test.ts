@@ -284,9 +284,13 @@ it('puts the previous outcome back when the turn that replaced it is withdrawn',
   const emit = (event: object) =>
     (
       registry as unknown as {
-        onSessionEvent(id: string, event: CoreEvent): void;
+        live: Map<string, object>;
+        onSessionEvent(id: string, t: object, event: CoreEvent): void;
       }
-    ).onSessionEvent(id, {sessionId: id, ...event} as CoreEvent);
+    ).onSessionEvent(id, registry['live'].get(id)!, {
+      sessionId: id,
+      ...event,
+    } as CoreEvent);
 
   emit({type: 'turn.started', seq: 7, text: 'Too long to fit'});
   assert.deepEqual(store.thread(id)?.catchUp, {turn: 7});
