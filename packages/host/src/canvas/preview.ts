@@ -353,6 +353,7 @@ type StagedMeta =
 const BLOCKED_ASSET_EXTS = new Set(['.ts', '.tsx', '.mts', '.cts']);
 
 const MAX_STAGED = 30;
+const MAX_PINNED_PER_KEY = 4;
 const PENDING_HOST = `pending.${ATTACHMENT_KEY}`;
 const KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -368,8 +369,8 @@ export const stagedDir = (dataDir: string): string => join(dataDir, 'staged');
 export class PreviewStage {
   /** Oldest first. Kept here since file times are too coarse to order files staged in quick succession. */
   private readonly keys: string[] = [];
-  /** Pinned keys (e.g. open mod slots) kept outside the `MAX_STAGED` eviction queue, replaced per `pinKey`. */
-  private readonly pinned = new Map<string, string>();
+  /** Pinned keys (e.g. open mod slots) kept outside the `MAX_STAGED` eviction queue (small ring per `pinKey`). */
+  private readonly pinned = new Map<string, string[]>();
 
   constructor(readonly dir: string) {
     rmSync(dir, {recursive: true, force: true});
@@ -417,12 +418,19 @@ export class PreviewStage {
     writeFileSync(join(this.dir, `${key}.json`), JSON.stringify(meta));
 
     if (pinKey) {
-      const prev = this.pinned.get(pinKey);
-      this.pinned.set(pinKey, key);
+      let ring = this.pinned.get(pinKey);
 
-      if (prev) {
-        rmSync(join(this.dir, `${prev}.json`), {force: true});
-        rmSync(join(this.dir, prev), {force: true});
+      if (!ring) {
+        ring = [];
+        this.pinned.set(pinKey, ring);
+      }
+
+      ring.push(key);
+
+      while (ring.length > MAX_PINNED_PER_KEY) {
+        const old = ring.shift()!;
+        rmSync(join(this.dir, `${old}.json`), {force: true});
+        rmSync(join(this.dir, old), {force: true});
       }
     } else {
       this.keys.push(key);

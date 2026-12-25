@@ -438,6 +438,7 @@ test('reload picks up edited imported helper modules, check never disables a wor
     await h.manager.callRpc('hardened-mod', 'val', undefined),
     'helper:v1',
   );
+
   writeFileSync(join(modDir, 'leaf.mjs'), 'export const leaf = "v2";\n');
   await tool.run({action: 'reload', id: 'hardened-mod'}, ctx as never);
   assert.equal(
@@ -485,6 +486,29 @@ test('reload picks up edited imported helper modules, check never disables a wor
 
   assert.equal(assetRes.status, 200);
   assert.equal(await assetRes.text(), '{"ok":true}');
+
+  // 4. A late render from thread A does not delete assets for thread B's rendered page
+  const renderedB = await h.manager.renderUi({
+    modId: 'hardened-mod',
+    kind: 'rail',
+    slotId: 'main',
+    context: {threadId: 'thread-b'},
+  });
+
+  await h.manager.renderUi({
+    modId: 'hardened-mod',
+    kind: 'rail',
+    slotId: 'main',
+    context: {threadId: 'thread-a'},
+  });
+
+  assert.equal(renderedB.kind, 'html');
+  const assetB = await h.handler(
+    new Request(new URL('assets/data.json', renderedB.url!).href),
+  );
+
+  assert.equal(assetB.status, 200);
+  assert.equal(await assetB.text(), '{"ok":true}');
 
   await h.manager.stop();
 });

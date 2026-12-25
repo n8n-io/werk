@@ -1940,7 +1940,7 @@ export class ModManager {
 
           const pinKey = diagnostic
             ? undefined
-            : `mod:${input.modId}:${input.kind}:${input.slotId}`;
+            : `mod:${input.modId}:${input.kind}:${input.slotId}:${input.context?.threadId ?? ''}`;
 
           return {
             kind: 'html',
@@ -1989,7 +1989,7 @@ export class ModManager {
 
       const pinKey = diagnostic
         ? undefined
-        : `mod:${input.modId}:${input.kind}:${input.slotId}`;
+        : `mod:${input.modId}:${input.kind}:${input.slotId}:${input.context?.threadId ?? ''}`;
 
       return {
         kind: 'html',
@@ -2015,7 +2015,7 @@ export class ModManager {
 
       const pinKey = diagnostic
         ? undefined
-        : `mod:${input.modId}:${input.kind}:${input.slotId}`;
+        : `mod:${input.modId}:${input.kind}:${input.slotId}:${input.context?.threadId ?? ''}`;
 
       return {
         kind: 'html',
