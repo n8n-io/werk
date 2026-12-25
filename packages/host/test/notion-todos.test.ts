@@ -674,6 +674,53 @@ describe('notion todo sync', () => {
     assert.equal(res.items.length, 3);
   });
 
+  it('never counts an Assigned by column as the assignee', async () => {
+    const mine = `["user://${ME}"]`;
+    const other = `["user://${OTHER}"]`;
+    const rows = (assignee: string) => [
+      {url: pageUrl(1), Name: 'Mine', [assignee]: mine, 'Assigned by': other},
+      {url: pageUrl(2), Name: 'Handed out', [assignee]: other, 'Assigned by': mine},
+    ];
+
+    const titles = (res: {items: Array<{title: string}>}) =>
+      res.items.map(i => i.title);
+
+    const beside = await syncSource(
+      {'Assigned by': 'person', Done: 'checkbox'},
+      rows('Assignee'),
+    );
+
+    // Assignee holds text here, so the other person columns say who a task is for.
+    const fallback = await syncSource(
+      {Assignee: 'text', Who: 'person', 'Assigned by': 'person', Done: 'checkbox'},
+      rows('Who'),
+    );
+
+    const unknown = fakeMcp({
+      ...workspace,
+      'notion-fetch': () =>
+        json({...DATABASE_FETCH, text: `<data-source url="${SOURCE}">`}),
+      'notion-query-data-sources': () =>
+        json({has_more: false, results: rows('Assignee')}),
+    });
+
+    const unknownRes = await TODO_ADAPTERS.notion.sync(unknown.mcp, config);
+
+    assert.deepEqual(
+      [beside.res, fallback.res, unknownRes].map(titles),
+      [['Mine'], ['Mine'], ['Mine']],
+    );
+
+    // A source whose only person column is Assigned by holds no one's tasks.
+    const byOnly = await syncSource(
+      {Assignee: 'text', 'Assigned by': 'person', Done: 'checkbox'},
+      rows('Assignee'),
+    );
+
+    assert.deepEqual(byOnly.res.items, []);
+    assert.match(byOnly.res.error ?? '', /tasks database/i);
+  });
+
   it('reads a done checkbox as status, but not any other checkbox', async () => {
     const row = {
       url: pageUrl(1),
@@ -1287,6 +1334,111 @@ describe('notion todo status options', () => {
     assert.deepEqual(
       res.items[0]!.statusOptions!.map(s => s.label),
       ['Todo', 'Done'],
+    );
+  });
+
+  it('reads only a final label such as Canceled as canceled', async () => {
+    const labels = ['Cancellation requested', 'Canceled', 'Cancelled'];
+    const rows = labels.map((label, i) => ({
+      url: pageUrl(i + 1),
+      Name: label,
+      Assignee: mine,
+      Status: label,
+    }));
+
+    const grouped = await syncSource(
+      {
+        Status: {
+          type: 'status',
+          options: labels,
+          groups: [
+            {name: 'In progress', optionNames: ['Cancellation requested']},
+            {name: 'Complete', optionNames: ['Canceled', 'Cancelled']},
+          ],
+        },
+      },
+      rows,
+    );
+
+    const plain = await syncSource(
+      {Status: {type: 'select', options: labels}},
+      rows,
+    );
+
+    for (const {res} of [grouped, plain]) {
+      assert.deepEqual(
+        res.items.map(i => [
+          i.title,
+          i.remoteStatus!.type === 'canceled',
+          i.completed,
+        ]),
+        [
+          ['Cancellation requested', false, false],
+          ['Canceled', true, true],
+          ['Cancelled', true, true],
+        ],
+      );
+    }
+  });
+
+  it('never reads or writes Abandoned as done', async () => {
+    const rows = [
+      {url: pageUrl(1), Name: 'Open', Assignee: mine, Status: 'To do'},
+      {url: pageUrl(2), Name: 'Dropped', Assignee: mine, Status: 'Abandoned'},
+    ];
+
+    // Notion's Complete group can list Abandoned ahead of the done option.
+    const status = await syncSource(
+      {
+        Status: {
+          type: 'status',
+          options: ['To do', 'Doing', 'Abandoned', 'Released'],
+          groups: [
+            {name: 'To-do', optionNames: ['To do']},
+            {name: 'In progress', optionNames: ['Doing']},
+            {name: 'Complete', optionNames: ['Abandoned', 'Released']},
+          ],
+        },
+      },
+      rows,
+    );
+
+    const select = await syncSource(
+      {
+        Status: {
+          type: 'select',
+          options: ['To do', 'Doing', 'Released', 'Abandoned'],
+        },
+      },
+      rows,
+    );
+
+    for (const {res} of [status, select]) {
+      assert.deepEqual(
+        res.items.map(i => [i.title, i.remoteStatus!.type]),
+        [
+          ['Open', 'unstarted'],
+          ['Dropped', 'canceled'],
+        ],
+      );
+    }
+
+    await TODO_ADAPTERS.notion.update!(status.mcp, config, status.res.items[0]!, {
+      completed: true,
+    });
+
+    // No select option says done, so completing writes nothing rather than Abandoned.
+    await assert.rejects(
+      TODO_ADAPTERS.notion.update!(select.mcp, config, select.res.items[0]!, {
+        completed: true,
+      }),
+    );
+
+    assert.deepEqual(
+      [...updates(status.calls), ...updates(select.calls)].map(
+        d => d.properties,
+      ),
+      [{Status: 'Released'}],
     );
   });
 });
