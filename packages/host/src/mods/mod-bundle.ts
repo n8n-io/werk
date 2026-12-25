@@ -423,7 +423,7 @@ export function installModBundle(
     overwrite?: boolean;
     existingMods?: ReadonlyMap<string, ExistingModLocation>;
   },
-): {id: string; folderPath: string; warnings: string[]} {
+): {id: string; folderPath: string; warnings: string[]; replaced: boolean} {
   const rawBytes = new Uint8Array(Buffer.from(dataBase64, 'base64'));
   const unzipped = unzipBounded(rawBytes);
   const entries = normalizeArchiveEntries(unzipped);
@@ -521,5 +521,6 @@ export function installModBundle(
     id: parsed.data.id,
     folderPath: targetDir,
     warnings: lintModPortability(textFiles, parsed.data),
+    replaced: targetExists,
   };
 }

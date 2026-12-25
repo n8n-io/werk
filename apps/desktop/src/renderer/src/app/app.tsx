@@ -2761,6 +2761,22 @@ export function App() {
           : openBotOf;
 
   const openModRail = (modId: string, pageId: string) => {
+    const page = modUi.snapshot.railPages.find(
+      p => p.modId === modId && p.id === pageId,
+    );
+
+    if (page?.activeThread?.threadId) {
+      const tid = page.activeThread.threadId;
+      setPinnedModRail({modId, pageId, threadId: tid});
+      dispatch({type: 'leave'});
+      void host.openThread(tid).catch(() => {
+        setPinnedModRail(null);
+      });
+
+      return;
+    }
+
+    setPinnedModRail(null);
     dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
   };
 

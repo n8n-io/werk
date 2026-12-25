@@ -1305,9 +1305,9 @@ export class ModManager {
       existingMods: this.existingModLocations(),
     });
 
-    // Clear any orphaned secrets/storage if this is a fresh install (not an explicit overwrite)
+    // Clear any orphaned secrets/storage whenever there was no existing mod folder on disk,
     // so an imported mod can never silently inherit secrets from a previously deleted folder.
-    if (!input.overwrite && !this.discovered.has(installed.id)) {
+    if (!installed.replaced) {
       this.store.removeMod(installed.id);
     }
 
