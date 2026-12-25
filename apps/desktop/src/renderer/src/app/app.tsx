@@ -2018,6 +2018,7 @@ export function App() {
           dispatch({type: 'leave'});
           void host.openThread(tid).catch(() => {
             setPinnedModRail(null);
+            dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
           });
 
           return;
@@ -2771,6 +2772,7 @@ export function App() {
       dispatch({type: 'leave'});
       void host.openThread(tid).catch(() => {
         setPinnedModRail(null);
+        dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
       });
 
       return;
