@@ -142,6 +142,8 @@ interface StoredCredential {
   apiKey?: string;
   /** Bifrost routes from the last successful check of this key. Other metadata comes from the current catalog. */
   gatewayModelIds?: string[];
+  /** Live models discovered via GET /models for an OpenAI-compatible credential. */
+  discoveredModelIds?: string[];
   /** Models offered by a Claude subscription from the last successful CLI discovery. */
   subscriptionModelIds?: string[];
   /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
@@ -777,6 +779,7 @@ export class SettingsStore {
 
   private catalog: Catalog = {};
   private available?: Map<string, ModelConfig>;
+  private discoveredByCredential = new Map<string, Map<string, CatalogModel>>();
 
   setCatalog(catalog: Catalog): void {
     this.catalog = catalog;
@@ -795,6 +798,15 @@ export class SettingsStore {
       c.subscriptionModelIds.length > 0
     ) {
       return c.subscriptionModelIds;
+    }
+
+    if (
+      c.adapter === 'openai-compatible' &&
+      !this.isSubscriptionCredential(c) &&
+      c.discoveredModelIds &&
+      c.discoveredModelIds.length > 0
+    ) {
+      return c.discoveredModelIds;
     }
 
     const provider = this.catalog[c.providerId];
@@ -888,7 +900,17 @@ export class SettingsStore {
         const config =
           c.providerId === BIFROST_PROVIDER_ID
             ? configFromBifrostModel(id, this.catalog)
-            : configFromCatalog(this.catalog, c.providerId, id);
+            : (configFromCatalog(this.catalog, c.providerId, id) ??
+              (c.adapter === 'openai-compatible'
+                ? configFromOpenAICompatibleModel(
+                    c.providerId,
+                    c.name,
+                    id,
+                    this.catalog,
+                    this.discoveredByCredential.get(c.id)?.get(id),
+                    c.baseURL,
+                  )
+                : undefined));
 
         if (config)
           models.set(fullId, {...config, id: fullId, credentialId: c.id});
@@ -1838,12 +1860,16 @@ export class SettingsStore {
               );
 
             if (fallbackCred?.adapter === 'openai-compatible') {
+              const discoveredMeta = this.discoveredByCredential
+                .get(fallbackCred.id)
+                ?.get(input.modelId);
+
               config = configFromOpenAICompatibleModel(
                 input.providerId,
                 fallbackCred.name,
                 input.modelId,
                 catalog,
-                undefined,
+                discoveredMeta,
                 fallbackCred.baseURL,
               );
 
@@ -2404,6 +2430,22 @@ export class SettingsStore {
     this.checking.delete(id);
   }
 
+  /** Saves live-discovered models for an OpenAI-compatible credential so Settings can enable them with full metadata. */
+  setDiscoveredModels(
+    id: string,
+    models: CatalogModel[],
+    fingerprint: string,
+  ): void {
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (!credential || this.credentialFingerprint(credential) !== fingerprint)
+      return;
+
+    this.discoveredByCredential.set(id, new Map(models.map(m => [m.id, m])));
+    credential.discoveredModelIds = models.map(m => m.id);
+    this.available = undefined;
+    this.save();
+  }
+
   /** Marks a check as running, or records how it ended unless the key or endpoint changed meanwhile. */
   setCredentialCheck(
     id: string,
@@ -2435,6 +2477,23 @@ export class SettingsStore {
       credential.providerId === BIFROST_PROVIDER_ID
     )
       credential.gatewayModelIds = result.models.map(m => m.id);
+
+    if (
+      result.ok &&
+      result.models &&
+      result.models.length > 0 &&
+      credential.adapter === 'openai-compatible' &&
+      credential.providerId !== BIFROST_PROVIDER_ID &&
+      !this.isSubscriptionCredential(credential)
+    ) {
+      this.discoveredByCredential.set(
+        id,
+        new Map(result.models.map(m => [m.id, m])),
+      );
+
+      credential.discoveredModelIds = result.models.map(m => m.id);
+    }
+
     if (
       result.ok &&
       result.models &&

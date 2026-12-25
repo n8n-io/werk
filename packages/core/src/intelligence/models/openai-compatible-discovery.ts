@@ -56,9 +56,9 @@ function lookupProviderModel(
  * Queries an OpenAI-compatible provider's `GET /models` endpoint and enriches each live model
  * with metadata (context window, pricing, reasoning) from the models.dev catalog.
  *
- * - Throws on HTTP 401/403 so invalid API keys fail fast and clearly.
- * - Returns `null` when the endpoint doesn't expose `/models` (404/405/501, network error,
- *   invalid JSON, or no chat models), letting callers fall back to the static catalog.
+ * - Throws on HTTP 401 so invalid API keys fail fast and clearly.
+ * - Returns `null` when `/models` is unavailable or lacks list-models permission (403/404/405/501,
+ *   network error, invalid JSON, or no chat models), letting callers fall back to the static catalog.
  */
 export async function discoverOpenAICompatibleModels(
   baseURL: string,
@@ -92,7 +92,7 @@ export async function discoverOpenAICompatibleModels(
     return null;
   }
 
-  if (res.status === 401 || res.status === 403) {
+  if (res.status === 401) {
     const label = opts.providerName ?? catalog[providerId]?.name ?? providerId;
     throw new Error(`${label} rejected the API key (HTTP ${res.status}).`);
   }

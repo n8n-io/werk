@@ -10,6 +10,7 @@ import {
   discoverOpenAICompatibleModels,
   listProviders,
   type ModelConfig,
+  ModelUnavailableError,
   minimalReasoning,
   resolveModel,
   testModelConnection,
@@ -344,9 +345,8 @@ export function startCredentialCheck(
               return;
             } catch (err: unknown) {
               lastError = err;
-              const message = err instanceof Error ? err.message : '';
 
-              if (!/not found|not supported|does not exist/i.test(message)) {
+              if (!(err instanceof ModelUnavailableError)) {
                 throw err;
               }
             }
@@ -617,9 +617,8 @@ export function startCredentialCheck(
               return;
             } catch (err: unknown) {
               lastError = err;
-              const message = err instanceof Error ? err.message : '';
 
-              if (!/not found|not supported|does not exist/i.test(message)) {
+              if (!(err instanceof ModelUnavailableError)) {
                 throw err;
               }
             }

@@ -129,7 +129,7 @@ test('discoverOpenAICompatibleModels queries /models, filters non-chat models, a
   assert.equal(models[0]!.contextWindow, 131072);
 });
 
-test('discoverOpenAICompatibleModels throws on 401/403 and returns null on 404', async () => {
+test('discoverOpenAICompatibleModels throws on 401 and returns null on 403/404', async () => {
   const catalog = snapshotCatalog();
 
   await assert.rejects(
@@ -157,6 +157,18 @@ test('discoverOpenAICompatibleModels throws on 401/403 and returns null on 404',
   );
 
   assert.equal(unsupported, null);
+
+  const forbidden = await discoverOpenAICompatibleModels(
+    'https://api.example.com/v1',
+    'sk-chat-only',
+    'cline-pass',
+    catalog,
+    {
+      fetch: async () => new Response('Forbidden', {status: 403}),
+    },
+  );
+
+  assert.equal(forbidden, null);
 });
 
 test('configFromOpenAICompatibleModel builds a ModelConfig for slugs missing from models.dev', () => {

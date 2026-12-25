@@ -161,7 +161,10 @@ export {
   generateReviewFindings,
   generateReviewGuideSteps,
 } from './intelligence/models/review-guide.ts';
-export {testModelConnection} from './intelligence/models/test-connection.ts';
+export {
+  ModelUnavailableError,
+  testModelConnection,
+} from './intelligence/models/test-connection.ts';
 export {
   type BotDraft,
   generateBotDraft,

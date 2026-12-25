@@ -539,7 +539,10 @@ export function ProviderPage({
         title="Models"
         actions={
           <>
-            {(catalog.length > 0 || isBifrost || canDiscoverSubscription) && (
+            {(catalog.length > 0 ||
+              isBifrost ||
+              canDiscoverSubscription ||
+              canDiscoverOpenAICompatible) && (
               <>
                 {catalog.length > 0 && (
                   <div className="relative flex-1">

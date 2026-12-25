@@ -577,6 +577,7 @@ export function settingsHandlers(
         if (!target.apiKey)
           throw new Error('Set a Bifrost virtual key to discover models.');
       } else if (target.adapter === 'openai-compatible') {
+        await ctx.refreshCatalog();
         const baseURL =
           target.baseURL ?? ctx.catalog[target.providerId]?.baseURL;
 
@@ -591,6 +592,16 @@ export function settingsHandlers(
               {providerName: target.name},
             )
           : null;
+
+        if (discovered && discovered.length > 0) {
+          settings.setDiscoveredModels(
+            credentialId,
+            discovered,
+            target.fingerprint,
+          );
+
+          ctx.broadcastSettings();
+        }
 
         const models = discovered ?? catalogModels;
 

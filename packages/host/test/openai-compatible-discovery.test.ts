@@ -171,7 +171,7 @@ async function createTestHandlers() {
 test('OpenAI-compatible credential discovers live /models, enables non-catalog slug, and handles strict json_object dialect', async () => {
   const mock = await startMockOaiServer({
     models: [
-      {id: 'live-model-v2', context_length: 131072},
+      {id: 'live-model-v2', context_length: 8192},
       {id: 'text-embedding-3-small'},
     ],
   });
@@ -193,9 +193,14 @@ test('OpenAI-compatible credential discovers live /models, enables non-catalog s
     const discovered = await handlers.discoverCredentialModels(cred.id);
     assert.equal(discovered.length, 1);
     assert.equal(discovered[0]!.id, 'live-model-v2');
-    assert.equal(discovered[0]!.contextWindow, 131072);
+    assert.equal(discovered[0]!.contextWindow, 8192);
 
-    // Enabling a live-discovered slug that is NOT in models.dev must succeed.
+    // Settings' model index must include the discovered model so the UI renders enable controls.
+    const indexed = settings.models.find(m => m.modelId === 'live-model-v2');
+    assert.ok(indexed);
+    assert.equal(indexed.contextWindow, 8192);
+
+    // Enabling a live-discovered slug that is NOT in models.dev must preserve its reported contextWindow.
     const withModel = await handlers.addModels([
       {
         kind: 'catalog',
@@ -207,6 +212,7 @@ test('OpenAI-compatible credential discovers live /models, enables non-catalog s
 
     const enabled = withModel.models.find(m => m.modelId === 'live-model-v2');
     assert.ok(enabled);
+    assert.equal(enabled.contextWindow, 8192);
 
     // Calling Output.object without the word "json" in the prompt must succeed against a strict server.
     const conn = settings.connection(enabled.id);
