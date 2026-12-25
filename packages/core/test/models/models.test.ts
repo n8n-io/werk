@@ -10,6 +10,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
+import {generateText, Output} from 'ai';
+import {z} from 'zod';
+
 import {
   baseURLProblem,
   configFromCatalog,
@@ -555,5 +558,130 @@ test('google and google-vertex models resolve with API keys or Vertex ADC', () =
   assert.throws(
     () => resolveModel(vertex, {}, {}),
     /No API key or Google Cloud project\/location for Vertex/,
+  );
+});
+
+test('openai-compatible ensures json is in the prompt when sending response_format json_object', async t => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (_input, init) => {
+    if (typeof init?.body === 'string') {
+      bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+    }
+
+    return new Response(
+      JSON.stringify({
+        id: 'chatcmpl-test',
+        object: 'chat.completion',
+        created: 1,
+        model: 'test-model',
+        choices: [
+          {
+            index: 0,
+            message: {role: 'assistant', content: '{"title":"Fix dark mode"}'},
+            finish_reason: 'stop',
+          },
+        ],
+        usage: {prompt_tokens: 10, completion_tokens: 5, total_tokens: 15},
+      }),
+      {status: 200, headers: {'content-type': 'application/json'}},
+    );
+  }) as typeof fetch;
+
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const schema = z.object({title: z.string()});
+  const model = resolveModel(
+    configFromCustom('custom/compat-model', {
+      name: 'Compat Model',
+      modelId: 'compat-model',
+      adapter: 'openai-compatible',
+      baseURL: 'https://api.example.com/v1',
+      contextWindow: 128_000,
+      reasoning: [],
+    }),
+    {model: 'sk-test'},
+    {},
+  );
+
+  await generateText({
+    model: model.model,
+    system: 'Name this task.',
+    prompt: 'Fix dark mode contrast',
+    output: Output.object({name: 'thread_title', schema}),
+  });
+
+  assert.deepEqual(bodies[0]?.response_format, {type: 'json_object'});
+
+  const messages = bodies[0]?.messages as Array<{
+    role: string;
+    content: string;
+  }>;
+
+  const system = messages.find(m => m.role === 'system');
+  assert.ok(system);
+  assert.match(system.content, /\bjson\b/i);
+
+  // Prompts that already mention JSON are left untouched.
+  await generateText({
+    model: model.model,
+    system: 'Name this task in JSON.',
+    prompt: 'Fix dark mode contrast',
+    output: Output.object({name: 'thread_title', schema}),
+  });
+
+  const secondMessages = bodies[1]?.messages as Array<{
+    role: string;
+    content: string;
+  }>;
+
+  assert.equal(
+    secondMessages.find(m => m.role === 'system')?.content,
+    'Name this task in JSON.',
+  );
+
+  // DeepSeek routes through @ai-sdk/deepseek, which injects JSON + schema natively.
+  const deepseekModel = resolveModel(
+    {
+      ...configFromCustom('deepseek/deepseek-flash', {
+        name: 'DeepSeek Flash',
+        modelId: 'deepseek-flash',
+        adapter: 'openai-compatible',
+        baseURL: 'https://api.deepseek.com/v1',
+        contextWindow: 128_000,
+        reasoning: [],
+      }),
+      providerId: 'deepseek',
+      providerName: 'DeepSeek',
+    },
+    {model: 'sk-test'},
+    {},
+  );
+
+  await generateText({
+    model: deepseekModel.model,
+    system: 'Name this task.',
+    prompt: 'Fix dark mode contrast',
+    output: Output.object({name: 'thread_title', schema}),
+  });
+
+  const dsBody = bodies[2];
+  assert.deepEqual(dsBody?.response_format, {type: 'json_object'});
+
+  const dsMessages = dsBody?.messages as Array<{
+    role: string;
+    content: string;
+  }>;
+
+  assert.ok(
+    dsMessages.some(
+      m =>
+        m.role === 'system' &&
+        /\bjson\b/i.test(m.content) &&
+        m.content.includes('"title"'),
+    ),
   );
 });
