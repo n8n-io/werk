@@ -290,7 +290,11 @@ export function ProviderPage({
     isEndpoint ? [...custom, ...attachedCatalog].map(m => m.modelId) : [],
   );
 
-  const listed = catalog.filter(m => !handAdded.has(m.id));
+  // Test can list an endpoint's models again after this page did: one it no longer offers isn't shown.
+  const listed = catalog.filter(
+    m => !handAdded.has(m.id) && (!isEndpoint || catalogModel(m.id)),
+  );
+
   const rows = listed.filter(m => match(m.name, m.id));
   const total = listed.length + custom.length + attachedCatalog.length;
 
