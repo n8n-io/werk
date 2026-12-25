@@ -159,6 +159,7 @@ import {
   useMods,
   useModUi,
 } from '@/features/mods';
+import {ModPromptDialog} from '@/features/mods/mod-prompt-dialog';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
@@ -328,6 +329,7 @@ import {useCheckoutGit} from './use-checkout-git';
 import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
 import {useModThreadDraft} from './use-mod-thread-draft';
+import {useModUiEffects} from './use-mod-ui-effects';
 import {
   isHubPage,
   type NavLocation,
@@ -1955,6 +1957,28 @@ export function App() {
 
   useUpdateNotice(local, () => openSettings('updates'));
   useModThreadDraft();
+  const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
+    useModUiEffects({
+      openThread: id => {
+        dispatch({type: 'leave'});
+        void host.openThread(id);
+      },
+      openFile: (path, line) => {
+        dispatch({type: 'leave'});
+        const id = openFileTab(path);
+        setActiveTabId(id);
+        if (line !== undefined) revealFileLine(id, line);
+      },
+      openModPanel: (modId, panelId) => {
+        dispatch({type: 'leave'});
+        setPanelTab(modPanelTabId(modId, panelId));
+        setPanelOpen(true);
+      },
+      openModRail: (modId, pageId) => {
+        dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+      },
+    });
+
   useInterviewPrompt({
     ready: Boolean(local && settings && workspace && session),
     onboarding,
@@ -6886,6 +6910,9 @@ export function App() {
                           onSaveSecrets={secrets =>
                             mods.setSecrets(selectedMod.id, secrets)
                           }
+                          onSaveSettings={nextSettings =>
+                            mods.setSettings(selectedMod.id, nextSettings)
+                          }
                           onOpenFolder={() => mods.openFolder(selectedMod.id)}
                           onRemove={async () => {
                             await mods.remove(selectedMod.id);
@@ -6937,6 +6964,7 @@ export function App() {
                   : undefined
               }
             />
+            <ModPromptDialog request={modPrompt} onRespond={respondModPrompt} />
             {vimMode && <VimIndicator />}
             {voiceControlOn && (
               <VoiceHud

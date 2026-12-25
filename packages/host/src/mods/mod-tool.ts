@@ -82,6 +82,8 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
 
   if (mod.error) parts.push(`  error: ${mod.error}`);
   if (mod.rpcMethods.length) parts.push(`  rpc: ${mod.rpcMethods.join(', ')}`);
+  if (mod.tools.length)
+    parts.push(`  tools (namespace mod:${mod.id}): ${mod.tools.join(', ')}`);
   const uiParts: string[] = [];
   if (panels.length) uiParts.push(`panels=${panels.join(', ')}`);
   if (railPages.length) uiParts.push(`rail=${railPages.join(', ')}`);

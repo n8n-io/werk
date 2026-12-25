@@ -92,6 +92,9 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
     changed: () => ctx.events.push('modsChanged', null),
     uiChanged: () => ctx.events.push('modsUiChanged', null),
     emitEvent: payload => ctx.events.push('modEvent', payload),
+    uiEffect: effect => ctx.events.push('modUiEffect', effect),
+    promptRequest: request => ctx.events.push('modPromptRequest', request),
+    hasThread: threadId => Boolean(ctx.store.thread(threadId)),
     stageHtml: html => ctx.previewStage.page(html),
     projects: () => {
       const botProjectIds = new Set(ctx.bots.all().map(b => b.projectId));
@@ -219,12 +222,19 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
     },
     workspaceDirs: threadId => {
       const bot = ctx.bots.ofThread(threadId);
-      if (!bot) return [];
-      const project = ctx.store.project(bot.projectId);
-      const own = botFolder(ctx.env.dataDir, bot.id);
-      if (!project) return [{name: bot.id, path: own}];
 
-      return ctx.store.mounts(bot.projectId, threadId);
+      if (bot) {
+        const project = ctx.store.project(bot.projectId);
+        const own = botFolder(ctx.env.dataDir, bot.id);
+        if (!project) return [{name: bot.id, path: own}];
+
+        return ctx.store.mounts(bot.projectId, threadId);
+      }
+
+      const thread = ctx.store.thread(threadId);
+      if (!thread) return [];
+
+      return ctx.store.mounts(thread.projectId, threadId);
     },
   });
 }

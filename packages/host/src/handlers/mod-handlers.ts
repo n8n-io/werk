@@ -10,6 +10,8 @@ type ModHandlers = Pick<
   | 'modsApprove'
   | 'modsSetGroup'
   | 'modsSetSecrets'
+  | 'modsSetSettings'
+  | 'modsPromptRespond'
   | 'modsRemove'
   | 'modsSetPaused'
   | 'modsCreateGroup'
@@ -81,6 +83,15 @@ export function modHandlers(
       requireMods(ctx);
 
       return ctx.mods.setSecrets(id, secrets);
+    },
+    modsSetSettings: ({id, settings}) => {
+      requireMods(ctx);
+
+      return ctx.mods.setSettings(id, settings);
+    },
+    modsPromptRespond: input => {
+      requireMods(ctx);
+      ctx.mods.respondPrompt(input);
     },
     modsRemove: id => {
       requireMods(ctx);

@@ -138,7 +138,10 @@ import {
 import {
   ModCreateGroupInput,
   type ModEventPayload,
+  type ModPromptRequest,
+  ModPromptResponseInput,
   type ModThreadDraft,
+  type ModUiEffect,
   ModGroupId,
   ModId,
   ModRenameGroupInput,
@@ -147,6 +150,7 @@ import {
   ModSetGroupEnabledInput,
   ModSetGroupInput,
   ModSetSecretsInput,
+  ModSetSettingsInput,
   ModUiActionInput,
   ModUiRenderInput,
   type ModUiRenderResult,
@@ -1765,6 +1769,10 @@ export const invokes = {
   modsSetGroup: returns<ModsView>()(z.tuple([ModSetGroupInput])),
   /** Saves encrypted secret values for a mod (empty string clears a key). */
   modsSetSecrets: returns<ModsView>()(z.tuple([ModSetSecretsInput])),
+  /** Saves declarative setting values for a mod (null resets a key to its default). */
+  modsSetSettings: returns<ModsView>()(z.tuple([ModSetSettingsInput])),
+  /** Delivers the user's answer to an interactive mod prompt (confirm, pick, or prompt). */
+  modsPromptRespond: returns()(z.tuple([ModPromptResponseInput])),
   /** Deletes a mod's folder from disk and unloads it. */
   modsRemove: returns<ModsView>()(z.tuple([ModId])),
   /** Pauses or resumes all active mods without changing their individual switches. */
@@ -1858,6 +1866,10 @@ export interface Pushes {
   modEvent: ModEventPayload;
   /** A mod asked for a new thread: open that place's new-thread page with the text in its box, unsent. */
   modThreadDraft: ModThreadDraft;
+  /** A mod requested a one-shot UI effect (toast notification or navigation). */
+  modUiEffect: ModUiEffect;
+  /** A mod asked for an interactive user prompt (confirm, pick, or text input). */
+  modPromptRequest: ModPromptRequest;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
