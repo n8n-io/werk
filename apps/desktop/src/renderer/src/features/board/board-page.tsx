@@ -660,7 +660,10 @@ export function BoardPage({
                       );
 
                       const isBusy = busyIds.has(card.id);
-                      const isSendingBack = sendBackCard?.threadId === card.id;
+                      // A question that came up while the form was open is answered in its own panel.
+                      const isSendingBack =
+                        sendBackCard?.threadId === card.id &&
+                        !(b.flow && b.status === 'waiting');
 
                       return (
                         <div

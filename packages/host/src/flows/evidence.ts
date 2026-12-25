@@ -10,6 +10,7 @@ import type {AppContext} from '../app-context';
 import {threadPagesRoot} from '../canvas/preview-files';
 import {defaultBranch} from '../git/git';
 import {type GitHost, tryGit} from '../git/git-host';
+import {pathspecs, SECRET_EXCLUDES} from '../git/snapshot';
 import {workingTree} from '../threads/turns';
 
 const MAX_FILES = 200;
@@ -95,9 +96,13 @@ async function readRepo({key, dir, host}: Repo, threadId: string) {
     return {proof, missing, files: []};
   }
 
-  const main = await defaultBranch(dir).catch(() => null);
-  const fork = main && (await tryGit(host, dir, ['merge-base', main, 'HEAD']));
-  const base = fork || head;
+  const began = await branchStart(host, dir);
+  if (!began)
+    missing.push(
+      `Git can't tell where this branch began in ${key}, so only changes that aren't committed are shown.`,
+    );
+
+  const base = began ?? head;
   const tree = await workingTree(dir, head, [], host);
   const stats = await host.gitRaw(dir, [
     'diff',
@@ -106,7 +111,27 @@ async function readRepo({key, dir, host}: Repo, threadId: string) {
     '-z',
     base,
     tree,
+    '--',
+    '.',
+    ...pathspecs([]),
   ]);
+
+  // Against the files themselves: the tree leaves out what isn't committed of these.
+  const secret = await host.gitRaw(dir, [
+    'diff',
+    '--name-only',
+    '--no-renames',
+    '-z',
+    base,
+    '--',
+    ...SECRET_EXCLUDES.map(p => `:(glob)**/${p}`),
+  ]);
+
+  const hidden = secret.split('\0').filter(Boolean);
+  if (hidden.length)
+    missing.push(
+      `Changed, but not shown because it may hold secrets: ${hidden.join(', ')}`,
+    );
 
   const count = (n: string | undefined) => (n === '-' ? null : Number(n));
   const files = stats
@@ -123,6 +148,30 @@ async function readRepo({key, dir, host}: Repo, threadId: string) {
     });
 
   return {proof, missing, files, repo: {key, head, base, tree}};
+}
+
+/**
+ * The commit the branch left the main one at. Worktrees start from the remote's, which the local one may be behind, so
+ * it's the later of the two: the work of others in between isn't the card's.
+ */
+async function branchStart(
+  host: GitHost,
+  dir: string,
+): Promise<string | undefined> {
+  const main = await defaultBranch(dir).catch(() => null);
+  let best: {commit: string; ahead: number} | undefined;
+
+  for (const ref of [`origin/${main ?? 'main'}`, ...(main ? [main] : [])]) {
+    const commit = await tryGit(host, dir, ['merge-base', ref, 'HEAD']);
+    if (!commit) continue;
+    const ahead = Number(
+      await host.git(dir, ['rev-list', '--count', `${commit}..HEAD`]),
+    );
+
+    if (!best || ahead < best.ahead) best = {commit, ahead};
+  }
+
+  return best?.commit;
 }
 
 /** The files that differ between two saved trees; undefined when git no longer has one of them. */
@@ -180,6 +229,8 @@ export async function captureEvidence(
   const found: FlowEvidence['repos'] = [];
   const files: FlowEvidence['files'] = [];
   const proof: FlowEvidence['proof'] = [];
+  /** Something about the files is left out, so finding none doesn't mean there are none. */
+  let unsure = false;
 
   if (repos.length === 0)
     missing.push(
@@ -192,6 +243,7 @@ export async function captureEvidence(
       proof.push(...read.proof);
       missing.push(...read.missing);
       if (read.repo) found.push(read.repo);
+      unsure ||= read.missing.length > 0;
       files.push(...read.files);
     } catch (err) {
       // Said rather than thrown: the person can still decide, knowing what they don't see.
@@ -201,7 +253,7 @@ export async function captureEvidence(
     }
   }
 
-  if (found.length > 0 && files.length === 0)
+  if (found.length > 0 && files.length === 0 && !unsure)
     missing.push('No files were changed.');
   if (proof.length === 0)
     missing.push(
@@ -270,6 +322,9 @@ export async function frozenDiff(
         '--no-renames',
         base,
         tree,
+        '--',
+        '.',
+        ...pathspecs([]),
       ]);
     }),
   );
@@ -292,17 +347,22 @@ export async function frozenProof(
     let note = 'not shown: it is not text';
 
     if (TEXT.has(extname(p.path).toLowerCase())) {
-      note = 'not shown: it changed since, or is too long';
+      note = 'not shown: it is too long';
 
-      for (const {dir} of repos) {
-        const data = await readFile(
-          join(proofDir(dir, item.threadId), p.path),
-        ).catch(() => undefined);
+      // By the size it had, before opening it: a log can be bigger than memory.
+      if (p.size <= left) {
+        note = 'not shown: it changed since';
 
-        if (!data || sha(data) !== p.hash || data.length > left) continue;
-        left -= data.length;
-        note = `\n${data.toString('utf8')}`;
-        break;
+        for (const {dir} of repos) {
+          const path = join(proofDir(dir, item.threadId), p.path);
+          const now = await stat(path).catch(() => undefined);
+          if (now?.size !== p.size) continue;
+          const data = await readFile(path);
+          if (sha(data) !== p.hash) continue;
+          left -= data.length;
+          note = `\n${data.toString('utf8')}`;
+          break;
+        }
       }
     }
 

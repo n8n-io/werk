@@ -208,7 +208,7 @@ export function FlowDecision({
               value={reason}
               onChange={e => setReason(e.target.value)}
               rows={2}
-              placeholder="Why, or what's missing (optional). The agent reads it."
+              placeholder="Why, or what's missing (optional). The agent reads it when you send the work back or ask for more."
               className="text-[12.5px]"
             />
             {view.evaluated && (

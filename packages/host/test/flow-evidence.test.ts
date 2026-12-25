@@ -561,3 +561,132 @@ test('comparisons count by flow, model and instructions, and name the risky miss
     ],
   );
 });
+
+test('files that may hold secrets are named, never shown, committed or not', async t => {
+  const ctx = await open(t, {evaluator: true});
+  const {rig, judge, git, write, view} = ctx;
+  write('app/.npmrc', 'token=NPM-MARKER\n');
+  git('add', '-f', 'app/.npmrc');
+  git('commit', '-qm', 'oops');
+  const id = await atGate(ctx);
+  await until(() => judge.asked.length === 1);
+  const {evidence} = await view(id);
+  assert.deepEqual(
+    evidence!.files.map(f => f.path),
+    ['export.ts'],
+  );
+
+  assert.match(evidence!.missing.join(), /may hold secrets[^,]*: app\/\.npmrc/);
+  assert.doesNotMatch(JSON.stringify(judge.asked[0]!.question), /NPM-MARKER/);
+  assert.match(judge.asked[0]!.question.missing.join(), /app\/\.npmrc/);
+  await rig.decide(id, MOVE_ON);
+});
+
+test("another branch's work isn't taken for the card's when the local main is behind", async t => {
+  const ctx = await open(t);
+  const {git, write, view} = ctx;
+  const start = git('rev-parse', 'main');
+  write('theirs.ts', 'theirs\n');
+  git('add', 'theirs.ts');
+  git('commit', '-qm', 'theirs');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  assert.equal(git('rev-parse', 'main'), start);
+  const id = await atGate(ctx);
+  assert.deepEqual(
+    (await view(id)).evidence!.files.map(f => f.path),
+    ['export.ts'],
+  );
+});
+
+test("when git can't tell where the branch began, the evidence says so instead of 'nothing changed'", async t => {
+  const ctx = await open(t);
+  const {rig, git, write, view} = ctx;
+  git('branch', '-q', '-D', 'main');
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  write('export.ts', 'one\nTWO\n');
+  git('commit', '-qam', 'work');
+  await rig.tool(id, {action: 'move'});
+  await present(rig, id);
+  const missing = (await view(id)).evidence!.missing.join();
+  assert.match(missing, /can't tell where this branch began/);
+  assert.doesNotMatch(missing, /No files were changed/);
+});
+
+test('two questions at once cannot both take the last evaluation of the day', async t => {
+  const ctx = await open(t, {evaluator: true, dailyLimit: 1});
+  const {rig, judge, write} = ctx;
+  const ids = [await rig.card('A'), await rig.card('B')];
+
+  for (const id of ids) {
+    await rig.tool(id, {action: 'move'});
+    await rig.finish(id);
+    await rig.tool(id, {action: 'move'});
+    await rig.finish(id);
+    await rig.tool(id, {action: 'move'});
+  }
+
+  // Saving takes a while, so both are counting before either is written down.
+  const {logs} = rig.storage;
+  const append = logs.append.bind(logs);
+
+  logs.append = async (stream, entries) => {
+    if ((entries[0] as any).evaluation)
+      await new Promise(resolve => setTimeout(resolve, 400));
+    await append(stream, entries);
+  };
+
+  write('export.ts', 'one\nTWO\n');
+  await Promise.all(ids.map(id => present(rig, id)));
+  await until(() => ids.every(id => rig.record(id).evaluations.length === 1));
+  assert.deepEqual(
+    ids.map(id => rig.record(id).evaluations[0]!.status).sort(),
+    ['running', 'skipped'],
+  );
+
+  await until(() => judge.asked.length > 0);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(judge.asked.length, 1);
+});
+
+test('turned off while an evaluation is being set up, no model is asked', async t => {
+  const ctx = await open(t, {evaluator: true});
+  const {rig, judge} = ctx;
+  const {logs} = rig.storage;
+  const append = logs.append.bind(logs);
+
+  logs.append = async (stream, entries) => {
+    await append(stream, entries);
+    if ((entries[0] as any).evaluation?.status === 'running')
+      await rig.ctx.flows.configure({
+        projectId: 'p1',
+        evaluator: {enabled: false, dailyLimit: 20},
+      });
+  };
+
+  const id = await atGate(ctx);
+  await until(() => rig.record(id).evaluations[0]?.finishedAt);
+  assert.equal(rig.record(id).evaluations[0]!.status, 'stopped');
+  assert.equal(judge.asked.length, 0);
+});
+
+test('proof too big for the evaluator is named without being read', async t => {
+  const ctx = await open(t, {evaluator: true});
+  const {rig, judge, proof} = ctx;
+  const id = await rig.card();
+  proof(id, 'a-huge.log', 'x'.repeat(40_000));
+  proof(id, 'b-small.log', 'It passes.');
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await present(rig, id);
+  await until(() => judge.asked.length === 1);
+  const text = judge.asked[0]!.question.proof;
+  assert.match(text, /a-huge\.log \(40000 bytes\) not shown: it is too long/);
+  assert.match(text, /It passes\./);
+});

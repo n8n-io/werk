@@ -100,26 +100,47 @@ export class Shadow {
       this.ctx.settings.modelFor(this.ctx.store.thread(item.threadId)?.modelId);
 
     if (!model) return;
-    const now = Date.now();
-    const today = this.store
-      .all()
-      .filter(r => r.item.projectId === item.projectId)
-      .flatMap(r => r.evaluations)
-      .filter(v => v.status !== 'skipped' && v.startedAt > now - DAY).length;
 
-    const evaluation: FlowEvaluation = {
-      id: randomUUID(),
-      evidenceId: about.id,
-      flowVersion: item.flow.version,
-      modelId: model.id,
-      modelName: model.name ?? model.id,
-      promptVersion: FLOW_EVALUATOR_VERSION,
-      status: today >= settings.dailyLimit ? 'skipped' : 'running',
-      startedAt: now,
-    };
+    // Counted and written down as one step for the project, so two cards can't both take the day's last one.
+    const evaluation = await this.store.exclusive(
+      `evaluator:${item.projectId}`,
+      async () => {
+        const now = Date.now();
+        const today = this.store
+          .all()
+          .filter(r => r.item.projectId === item.projectId)
+          .flatMap(r => r.evaluations)
+          .filter(
+            v => v.status !== 'skipped' && v.startedAt > now - DAY,
+          ).length;
 
-    await this.store.addEvaluation(item.id, evaluation);
-    if (evaluation.status === 'running') void this.run(item, about, evaluation);
+        const next: FlowEvaluation = {
+          id: randomUUID(),
+          evidenceId: about.id,
+          flowVersion: item.flow.version,
+          modelId: model.id,
+          modelName: model.name ?? model.id,
+          promptVersion: FLOW_EVALUATOR_VERSION,
+          status: today >= settings.dailyLimit ? 'skipped' : 'running',
+          startedAt: now,
+        };
+
+        await this.store.addEvaluation(item.id, next);
+
+        return next;
+      },
+    );
+
+    if (evaluation.status !== 'running') return;
+
+    // Turned off while that was being saved: nothing is sent.
+    if (!this.settings(item.projectId))
+      await this.store.addEvaluation(item.id, {
+        ...evaluation,
+        status: 'stopped',
+        finishedAt: Date.now(),
+      });
+    else void this.run(item, about, evaluation);
   }
 
   private async run(
@@ -134,6 +155,7 @@ export class Shadow {
 
     try {
       const question = await this.question(item, evidence);
+      abort.signal.throwIfAborted();
       const answer = await this.evaluate(
         {ctx: this.ctx, item, modelId: evaluation.modelId},
         question,

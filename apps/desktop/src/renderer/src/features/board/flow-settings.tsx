@@ -4,7 +4,7 @@ import type {
   FlowEvaluatorSettings,
 } from '@n8n-werk/protocol/host-api/flows';
 import type {Project} from '@n8n-werk/protocol/host-api/types';
-import {useEffect, useId, useState} from 'react';
+import {useEffect, useId, useRef, useState} from 'react';
 
 import {
   Dialog,
@@ -45,7 +45,12 @@ export function FlowSettings({
 }) {
   const id = useId();
   const settings = useSettings();
-  const evaluator = project.board?.flow?.evaluator ?? DEFAULTS;
+  const [evaluator, setEvaluator] = useState(
+    project.board?.flow?.evaluator ?? DEFAULTS,
+  );
+
+  /** The settings with every edit so far, and the save under way: leaving a field and clicking a switch come together. */
+  const edits = useRef({latest: evaluator, saving: Promise.resolve()});
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<FlowComparisons | null>(null);
   const [limit, setLimit] = useState(String(evaluator.dailyLimit));
@@ -67,17 +72,15 @@ export function FlowSettings({
     };
   }, [project.id]);
 
-  async function save(change: Partial<FlowEvaluatorSettings>) {
+  function save(change: Partial<FlowEvaluatorSettings>) {
+    const next = {...edits.current.latest, ...change};
+    edits.current.latest = next;
+    setEvaluator(next);
     setError(null);
 
-    try {
-      await host.configureFlow({
-        projectId: project.id,
-        evaluator: {...evaluator, ...change},
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
+    edits.current.saving = edits.current.saving
+      .then(() => host.configureFlow({projectId: project.id, evaluator: next}))
+      .catch(err => setError(err instanceof Error ? err.message : String(err)));
   }
 
   const models = (settings?.models ?? []).map(m => ({
@@ -113,7 +116,7 @@ export function FlowSettings({
             <Switch
               id={`${id}-on`}
               checked={evaluator.enabled}
-              onCheckedChange={enabled => void save({enabled})}
+              onCheckedChange={enabled => save({enabled})}
             />
           </label>
 
@@ -127,7 +130,7 @@ export function FlowSettings({
                   value={evaluator.modelId ?? OWN}
                   items={items}
                   onValueChange={v =>
-                    void save({modelId: !v || v === OWN ? undefined : v})
+                    save({modelId: !v || v === OWN ? undefined : v})
                   }
                 >
                   <SelectTrigger id={`${id}-model`} className="w-60">
@@ -160,7 +163,7 @@ export function FlowSettings({
                     );
 
                     setLimit(String(n));
-                    if (n !== evaluator.dailyLimit) void save({dailyLimit: n});
+                    if (n !== evaluator.dailyLimit) save({dailyLimit: n});
                   }}
                   className="w-20"
                 />
