@@ -217,6 +217,20 @@ export async function reload(state = requireState()) {
   return waitReady(state, 60_000, before);
 }
 
+function pgPid() {
+  try {
+    const pid = Number(
+      readFileSync(join(paths.data, 'embedded-pg', 'postmaster.pid'), 'utf8')
+        .split(/\r?\n/, 1)[0]
+        ?.trim(),
+    );
+
+    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function killGroup(pid, signal) {
   if (process.platform === 'win32') {
     const treeKill = force => {
@@ -231,14 +245,10 @@ function killGroup(pid, signal) {
       if (signal !== 'SIGKILL') {
         try {
           treeKill(true);
-
-          return;
         } catch {}
       }
-
-      try {
-        process.kill(pid, signal);
-      } catch {}
+      // Do not fall back to killing only the parent PID on Windows: that would hide orphaned
+      // child processes (Electron/PostgreSQL) from the alive check.
     }
 
     return;
@@ -253,19 +263,22 @@ function killGroup(pid, signal) {
   }
 }
 
-/** Stops only the processes recorded in state.json. */
+/** Stops only the processes recorded in state.json (and the sandbox's embedded Postgres if still running). */
 export async function stopProcesses(state) {
+  const collectAlive = () =>
+    [...new Set([state?.app?.pid, state?.fake?.pid, pgPid()])].filter(
+      pid => pid && alive(pid),
+    );
+
   // Dead pids are skipped: the OS may have handed them to someone else's process since.
-  const pids = [state?.app?.pid, state?.fake?.pid].filter(
-    pid => pid && alive(pid),
-  );
+  const pids = collectAlive();
 
   for (const pid of pids) killGroup(pid, 'SIGTERM');
-  for (let i = 0; i < 20 && pids.some(alive); i++) await sleep(250);
-  for (const pid of pids.filter(alive)) killGroup(pid, 'SIGKILL');
+  for (let i = 0; i < 20 && collectAlive().length > 0; i++) await sleep(250);
+  for (const pid of collectAlive()) killGroup(pid, 'SIGKILL');
   await sleep(200);
 
-  return pids.filter(alive);
+  return collectAlive();
 }
 
 function wipe() {
@@ -565,21 +578,30 @@ export function logs({tail = 60, grep, file = 'app'} = {}) {
 export async function cleanup({keepData = false} = {}) {
   const state = readState();
   const left = state ? await stopProcesses(state) : [];
+  const shouldWipe = !keepData && left.length === 0;
 
-  if (!keepData) wipe();
+  if (shouldWipe) wipe();
   if (state)
     writeState({
       ...state,
-      app: {...state.app, pid: null},
-      fake: {...state.fake, pid: null},
+      app: {
+        ...state.app,
+        pid: left.includes(state.app?.pid) ? state.app.pid : null,
+      },
+      fake: {
+        ...state.fake,
+        pid: left.includes(state.fake?.pid) ? state.fake.pid : null,
+      },
       stoppedAt: new Date().toISOString(),
     });
 
   return {
     ok: left.length === 0,
-    stopped: [state?.app?.pid, state?.fake?.pid].filter(Boolean),
+    stopped: [state?.app?.pid, state?.fake?.pid].filter(
+      pid => pid && !left.includes(pid),
+    ),
     stillAlive: left,
-    removed: keepData ? [] : [paths.data, paths.home, paths.repos],
+    removed: shouldWipe ? [paths.data, paths.home, paths.repos] : [],
     ...(existsSync(paths.logs) ? {logs: paths.logs} : {}),
   };
 }
