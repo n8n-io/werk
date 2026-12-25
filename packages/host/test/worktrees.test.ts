@@ -814,9 +814,11 @@ test('a merge that fails without conflicts puts Local back on its branch with it
 });
 
 test('a failed merge from a detached HEAD detaches Local again at the commit it was on', async () => {
-  const {root, r} = await mergeIntoMainFromOtherBranch('detached');
-  sh(root, 'checkout', '-q', '--detach');
+  const {root, r, mainBefore} = await mergeIntoMainFromOtherBranch('detached');
+  // Detached behind main's tip, so going back to the saved commit differs from detaching wherever HEAD ends up.
+  sh(root, 'checkout', '-q', '--detach', 'HEAD~1');
   const head = sh(root, 'rev-parse', 'HEAD');
+  assert.notEqual(head, mainBefore);
   rejectMergeCommits(root);
 
   await assert.rejects(
@@ -828,6 +830,31 @@ test('a failed merge from a detached HEAD detaches Local again at the commit it 
   assert.equal(sh(root, 'rev-parse', 'HEAD'), head);
   assert.equal(sh(root, 'status', '--porcelain'), 'M a.txt\n?? new.txt');
   assert.equal(stashList(root), '');
+});
+
+test("a merge refuses to start while Local is in the middle of a rebase, and leaves the rebase as it was", async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('local-rebase'), 'feat');
+  commit(r!.path, 'feat.txt', 'feat\n');
+  commit(root, 'main.txt', 'main\n');
+  sh(root, 'checkout', '-q', '-b', 'other');
+  commit(root, 'b.txt', 'b\n');
+  commit(root, 'c.txt', 'c\n');
+  // An interactive rebase stopped at an `edit` step: Local is detached with the rest of the todo list waiting.
+  execFileSync('git', ['rebase', '-q', '-i', 'HEAD~2'], {
+    cwd: root,
+    env: {...process.env, GIT_SEQUENCE_EDITOR: "sed -i -e 's/^pick/edit/'"},
+  });
+  rejectMergeCommits(root);
+  assert.equal(await localRepos.integrationInProgress(root), 'rebase');
+
+  await assert.rejects(
+    mergeWorktrees([r!], {commit: false, switchMain: true}),
+    /is in the middle of a rebase. Finish or abort it first./,
+  );
+
+  assert.equal(await localRepos.integrationInProgress(root), 'rebase');
+  assert.match(sh(root, 'status'), /interactive rebase in progress/);
 });
 
 test("when the work can't be put back after a failed merge, the error names the stash, and the stash is kept", async () => {
