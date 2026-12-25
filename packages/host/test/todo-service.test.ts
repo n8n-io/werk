@@ -775,6 +775,43 @@ describe('TodoService', () => {
     assert.deepEqual(mcpCalls, []);
   });
 
+  it('offers no status change for a Notion task cached without its status property', async () => {
+    const {ctx} = makeMockCtx();
+    const notStarted = {id: 'not-started', label: 'Not started'};
+
+    // Older versions cached Notion pages with the default statuses and no property to write.
+    await ctx.storage.documents.write(
+      'todos.json',
+      JSON.stringify({
+        version: 1,
+        localTasks: [],
+        sources: {notion: {id: 'notion', enabled: true}},
+        remoteCache: {
+          notion: [
+            {
+              externalId: 'n1',
+              title: 'Cached page',
+              remoteStatus: {...notStarted, type: 'unstarted'},
+              completed: false,
+              statusOptions: [
+                {...notStarted, type: 'unstarted'},
+                {id: 'done', label: 'Done', type: 'completed'},
+              ],
+              updatedAt: 1,
+            },
+          ],
+        },
+        overlays: {},
+      }),
+    );
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    const task = svc.snapshot().tasks.find(t => t.id === 'notion:n1');
+    assert.deepEqual(task?.capabilities.statusOptions, []);
+  });
+
   it('refuses todo handlers when the todos feature flag is off', async () => {
     const {ctx, setTodosEnabled} = makeMockCtx();
     const svc = new TodoService(ctx);
