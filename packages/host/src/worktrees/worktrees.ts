@@ -716,21 +716,34 @@ export async function mergeWorktrees(
     // Uncommitted work in the main checkout travels with it to the other branch and back.
     const moving = here !== target;
     const mainDirty = moving && (await g.changedFiles(r.repoRoot)).length > 0;
-    const sha = mainDirty
-      ? await g.stash(
-          r.repoRoot,
-          `n8n-werk: merging ${r.branch} into ${target}`,
-        )
-      : null;
+    // A detached HEAD has no branch to go back to, so the commit is kept to detach at again.
+    const from =
+      moving && !here ? await g.headCommit(r.repoRoot).catch(() => null) : null;
+
+    const stashed = `n8n-werk: merging ${r.branch} into ${target}`;
+    const sha = mainDirty ? await g.stash(r.repoRoot, stashed) : null;
+    let conflicts: string[];
 
     try {
       if (moving) await g.checkout(r.repoRoot, target);
+      conflicts = await g.integrate(r.repoRoot, r.branch, 'merge');
     } catch (err) {
-      await restore(r.repoRoot, sha, 'Your uncommitted work', report, g);
-      throw err;
-    }
+      if (!moving) throw err;
+      const problem = await putBackAfterFailedMerge(
+        r.repoRoot,
+        {branch: here, commit: from},
+        sha,
+        g,
+      );
 
-    const conflicts = await g.integrate(r.repoRoot, r.branch, 'merge');
+      if (!problem) throw err;
+      const why = err instanceof Error ? err.message : String(err);
+      const kept = sha
+        ? ` Your uncommitted work is kept in the stash list as "${stashed}" (commit ${sha.slice(0, 7)}); find it with git stash list.`
+        : '';
+
+      throw new Error(`${why}\n\n${problem}${kept}`, {cause: err});
+    }
 
     if (conflicts.length) {
       report.conflicts.push(...conflicts.map(f => `${name(r.repoRoot)}/${f}`));
@@ -746,6 +759,43 @@ export async function mergeWorktrees(
   }
 
   return report;
+}
+
+/**
+ * Puts the main checkout back as it was after a merge failed without conflicts: undoes a merge left half done, goes
+ * back to the branch (or detached commit) it was on, and applies the stashed work. Returns what couldn't be done, or
+ * null when everything is back. The stash is only dropped once its work is back on disk.
+ */
+async function putBackAfterFailedMerge(
+  root: string,
+  was: {branch: string | null; commit: string | null},
+  sha: string | null,
+  g: Git,
+): Promise<string | null> {
+  // A rejected hook stops a merge with its result staged; `integrate` aborts it, but that can fail too.
+  const unfinished = await g.integrationInProgress(root);
+  if (unfinished) await g.abortIntegration(root, unfinished);
+  if (await g.integrationInProgress(root))
+    return `The failed merge couldn't be undone in ${name(root)}; abort it with git merge --abort.`;
+
+  const back = was.branch ?? was.commit;
+  if (!back)
+    return `${name(root)} couldn't be switched back: the commit it was on is unknown.`;
+
+  try {
+    if (was.branch) await g.checkout(root, was.branch);
+    else await g.git(root, ['checkout', '--detach', back]);
+  } catch {
+    return `${name(root)} couldn't be switched back to ${was.branch ?? `commit ${back.slice(0, 7)}`}.`;
+  }
+
+  if (!sha) return null;
+  if (!(await g.stashApply(root, sha)))
+    return `Your uncommitted work in ${name(root)} couldn't be put back.`;
+  // The work is back either way; a stash that wouldn't drop is only clutter.
+  await g.stashDrop(root, sha).catch(() => undefined);
+
+  return null;
 }
 
 /**

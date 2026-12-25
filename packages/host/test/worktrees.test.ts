@@ -889,6 +889,39 @@ test("when Local can't be switched back after a failed merge, the work stays in 
   assert.ok(!existsSync(path.join(root, 'new.txt')), 'not put back on main');
 });
 
+test("when a failed merge can't be undone, Local stays put with the work in the stash, and the error says so", async () => {
+  const {root, r} = await mergeIntoMainFromOtherBranch('abort');
+  rejectMergeCommits(root);
+
+  class AbortFails extends Git {
+    override abortIntegration() {
+      return Promise.resolve();
+    }
+  }
+
+  let message = '';
+  await assert.rejects(
+    mergeWorktrees(
+      [r],
+      {commit: false, switchMain: true},
+      new AbortFails(localGit),
+    ),
+    (err: Error) => ((message = err.message), true),
+  );
+
+  assert.match(message, /the hook says no/);
+  assert.match(message, /git merge --abort/);
+  assert.match(message, /n8n-werk: merging feat into main/);
+  assert.equal(await localRepos.integrationInProgress(root), 'merge');
+  assert.equal(
+    await currentBranch(root),
+    'main',
+    'not switched with a merge half done',
+  );
+
+  assert.notEqual(stashList(root), '', 'the stash entry still exists');
+});
+
 test('a merge that conflicts is left to resolve on the target, with the uncommitted work in the stash list', async () => {
   const {root, dir} = repo();
   const [r] = await createWorktrees([root], dir('conflict'), 'feat');
