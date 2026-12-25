@@ -331,16 +331,21 @@ export const ThreadListRow = memo(function ThreadListRow({
         className="max-w-[45%] shrink"
       />
       {trailing}
-      {thread.pinned && (
-        <span
-          title="Pinned"
-          role="img"
-          aria-label="Pinned"
-          className="flex shrink-0 items-center text-muted-soft group-hover/row:hidden group-has-[[data-row-actions]_:focus-visible]/row:hidden group-has-data-popup-open/row:hidden"
-        >
-          <PinIcon size={11} />
-        </span>
-      )}
+      {/* The pin unpins. In a project's tree it shows on every row under the pointer, to pin one (project-tree.css). */}
+      <button
+        type="button"
+        data-row-pin=""
+        title={thread.pinned ? 'Unpin thread' : 'Pin thread'}
+        aria-label={thread.pinned ? 'Unpin thread' : 'Pin thread'}
+        aria-pressed={Boolean(thread.pinned)}
+        onClick={togglePin}
+        className={cn(
+          'shrink-0 cursor-pointer items-center rounded-(--radius-xs) text-muted-soft group-hover/row:hidden hover:text-ink group-has-[[data-row-actions]_:focus-visible]/row:hidden group-has-data-popup-open/row:hidden',
+          thread.pinned ? 'flex' : 'hidden',
+        )}
+      >
+        <PinIcon size={11} />
+      </button>
       <SidebarRowActions inline>
         <DropdownMenu>
           <DropdownMenuTrigger

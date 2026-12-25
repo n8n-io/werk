@@ -30,17 +30,41 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu';
+import {menuMetaClass} from '@/components/ui/menu-styles';
 import {defaultGroup, assignWorktree} from '@/features/workspace-groups/state';
 import {host, local as localApi} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 
+import type {PlaceAction} from './place-actions';
 import {hasConflicts} from './place-format';
 import type {Run} from './use-git-actions';
 
 /**
+ * A place's git actions as menu items. In a project's tree the row's icon, which opens them, gives way to the fold
+ * chevron under the pointer, so the menu offers them too.
+ */
+function actionItems(actions: PlaceAction[] | undefined): ReactNode {
+  return (
+    actions?.length &&
+    actions.map(a => (
+      <DropdownMenuItem
+        key={a.key}
+        disabled={!!a.blocked}
+        title={a.blocked}
+        onClick={a.act}
+      >
+        <a.icon size={13} />
+        {a.label}
+        {a.hint && <span className={menuMetaClass}>{a.hint}</span>}
+      </DropdownMenuItem>
+    ))
+  );
+}
+
+/**
  * A worktree's menu: new thread, rename, its folder, resolving conflicts, removing it. Its git actions (merge from,
- * rebase, merge into) are in its row's actions picker.
+ * rebase, merge into) are in its row's actions picker, and here when `actions` is given.
  */
 export function worktreeMenu({
   project,
@@ -61,7 +85,9 @@ export function worktreeMenu({
   issueId,
   onLinkIssue,
   onUnlinkIssue,
+  actions,
 }: {
+  actions?: PlaceAction[];
   project: Project;
   worktree: Worktree;
   projectsOn?: boolean;
@@ -243,6 +269,7 @@ export function worktreeMenu({
         </DropdownMenuItem>
       )}
     </>,
+    actionItems(actions),
     placement === 'local' && reveal(project.id, worktree.id),
     move,
     merged && remove,
@@ -281,7 +308,9 @@ export function mainMenu({
   openConflicts,
   onNewThread,
   onNewWorktree,
+  actions,
 }: {
+  actions?: PlaceAction[];
   project: Project;
   placement: Placement;
   status: WorktreeStatus | null;
@@ -320,6 +349,7 @@ export function mainMenu({
             </DropdownMenuItem>
           )}
         </>,
+        actionItems(actions),
         pl === 'local' && folder !== null && reveal(project.id, null),
       )}
       {pl === 'cloud' && cloudItems}
