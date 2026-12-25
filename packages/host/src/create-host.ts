@@ -1,5 +1,6 @@
 import {BIFROST_PROVIDER_ID} from '@n8n-werk/core';
 import {HostError} from '@n8n-werk/protocol/host-api/errors';
+import {checkPhoneCall} from '@n8n-werk/protocol/host-api/phone-calls';
 
 import {AppContext} from './app-context';
 import {previewHandler, stagedDir} from './canvas/preview';
@@ -409,6 +410,8 @@ export async function createHost({
       host: {
         dispatcher: phones,
         events,
+        check: (name, args) =>
+          checkPhoneCall(name, args, id => context.pendingApproval(id)),
         preview: previewHandler(
           id => threadAttachmentsDir(env.dataDir, id),
           undefined,

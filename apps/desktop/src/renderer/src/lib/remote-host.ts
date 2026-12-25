@@ -1,3 +1,4 @@
+import {hostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import {HttpHostTransport} from '@n8n-werk/protocol/host-api/http-transport';
 import type {N8nWerkApi} from '@n8n-werk/protocol/host-api/ipc';
 import {
@@ -5,6 +6,7 @@ import {
   pushChannels,
 } from '@n8n-werk/protocol/host-api/ipc-channels';
 import {ViewingTracker} from '@n8n-werk/protocol/host-api/open-thread';
+import {COMPUTER_ONLY} from '@n8n-werk/protocol/host-api/phone-calls';
 import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
 import {
   type WorkspaceChanges,
@@ -23,6 +25,8 @@ export interface RemoteHostOptions {
   onUnauthorized: () => void;
   /** The host no longer serves this version of the app; it has to be updated (or the page reloaded) first. */
   onOutdated?: (message: string) => void;
+  /** The host refused a call because it's only made on its own computer; the call still fails. */
+  onComputerOnly?: (message: string) => void;
   /** The event stream reconnected after a drop, so callers can resync any active state. */
   onReconnect?: () => void;
   /** Whether the server disabled telemetry via process environment variables. */
@@ -45,6 +49,7 @@ export function remoteHost({
   token,
   onUnauthorized,
   onOutdated,
+  onComputerOnly,
   onReconnect,
   telemetryDisabled,
   desktop,
@@ -129,7 +134,15 @@ export function remoteHost({
   };
 
   for (const name of Object.keys(invokeChannels)) {
-    api[name] = (...args: unknown[]) => transport.call(name, args);
+    api[name] = async (...args: unknown[]) => {
+      try {
+        return await transport.call(name, args);
+      } catch (err) {
+        if (hostErrorInfo(err)?.code === COMPUTER_ONLY)
+          onComputerOnly?.((err as Error).message);
+        throw err;
+      }
+    };
   }
 
   api.getWorkspace = () => workspace.get();

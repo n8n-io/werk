@@ -25,6 +25,7 @@ import {
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
+import type {PendingAction} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   ModelPricing,
@@ -292,7 +293,7 @@ export class AppContext {
   /** Pending approval metadata keyed by `requestId`, for `approval_responded` and denial filtering. */
   private readonly pendingApprovals = new Map<
     string,
-    {toolName: string; callId?: string}
+    {toolName: string; callId?: string; action: PendingAction}
   >();
   /** Tool `callId`s whose approval was rejected, so they aren't counted as `tool_failed`. */
   private readonly deniedToolCalls = new Set<string>();
@@ -320,6 +321,11 @@ export class AppContext {
     }
 
     return tracker;
+  }
+
+  /** What a pending approval request asks for; undefined once it's answered. */
+  pendingApproval(requestId: string): PendingAction | undefined {
+    return this.pendingApprovals.get(requestId)?.action;
   }
 
   /** Resolves the tool or action name for a pending approval request, for telemetry. */
@@ -836,6 +842,7 @@ export class AppContext {
           this.pendingApprovals.set(event.requestId, {
             toolName,
             callId: event.callId,
+            action: event.action,
           });
         }
 

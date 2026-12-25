@@ -16,8 +16,9 @@ export const MobileBotsView = memo(function MobileBotsView({
   bots: Bot[];
   botThreadById: Map<string, ThreadSummary>;
   onOpenBot: (bot: Bot) => void;
-  onBotSettings: (bot: Bot) => void;
-  onNewBot: () => void;
+  /** Absent where bots can't be set up from here. */
+  onBotSettings?: (bot: Bot) => void;
+  onNewBot?: () => void;
 }) {
   const {activeBots, idleBots} = useMemo(() => {
     const active: Bot[] = [];
@@ -51,13 +52,15 @@ export const MobileBotsView = memo(function MobileBotsView({
             Create an automation to handle routines, reviews, and alerts.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onNewBot}
-          className="mt-1 min-h-[38px] rounded-[var(--radius-control)] bg-ink px-4 py-1.5 text-[13px] font-medium text-surface transition-colors hover:bg-ink/85"
-        >
-          New bot
-        </button>
+        {onNewBot && (
+          <button
+            type="button"
+            onClick={onNewBot}
+            className="mt-1 min-h-[38px] rounded-[var(--radius-control)] bg-ink px-4 py-1.5 text-[13px] font-medium text-surface transition-colors hover:bg-ink/85"
+          >
+            New bot
+          </button>
+        )}
       </div>
     );
   }

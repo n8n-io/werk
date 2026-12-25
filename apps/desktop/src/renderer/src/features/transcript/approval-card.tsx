@@ -21,6 +21,7 @@ import {focusAfterAnswer} from '@/features/vim/cards';
 import {CARD_TARGET, cardAnswerTarget} from '@/features/vim/nav-targets';
 import {VimKeyHint} from '@/features/vim/vim-key-hint';
 import {focusArrived} from '@/lib/focus';
+import {onDesktopHost} from '@/lib/host';
 import {cn} from '@/lib/utils';
 import {useVimMode} from '@/lib/vim-mode';
 
@@ -56,7 +57,8 @@ export function ApprovalCard({
 }) {
   const [note, setNote] = useState('');
   // Suggested rules, and which ones Always allow saves: all, unless the user unticks some of several.
-  const rules: PermissionRule[] = item.suggest ?? [];
+  // A phone answers this one request; rules are saved on the computer itself.
+  const rules: PermissionRule[] = onDesktopHost() ? [] : (item.suggest ?? []);
   const [picked, setPicked] = useState<boolean[]>(() => initialPicks(rules));
   // With several rules, Always allow first lists them to choose from, and saves on the second press.
   const [choosing, setChoosing] = useState(false);

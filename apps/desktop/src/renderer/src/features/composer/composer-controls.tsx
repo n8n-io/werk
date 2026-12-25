@@ -8,7 +8,7 @@ import {
 } from '@/components/model-effort-picker';
 import {Button} from '@/components/ui/button';
 import {ModStatusPills} from '@/features/mods';
-import {host} from '@/lib/host';
+import {host, onDesktopHost} from '@/lib/host';
 import {contextLimitOptions, formatTokens} from '@/lib/model-format';
 
 type ModelInfo = AppSettings['models'][number];
@@ -373,7 +373,7 @@ export function ComposerControls({
           );
         }}
       />
-      {!hideNetwork && (
+      {!hideNetwork && !onDesktopHost() && (
         <NetworkPicker
           iconOnly
           value={network}

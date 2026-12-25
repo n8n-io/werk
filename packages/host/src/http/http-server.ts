@@ -62,6 +62,8 @@ import {
 export interface Reached {
   dispatcher: Dispatcher;
   events: HostEvents;
+  /** Throws for calls these clients may not make; without it they may make every portable one. */
+  check?: (name: string, args: readonly unknown[]) => void;
   /** Serves `/_preview/` requests (saved pages, attachments, staged files, canvas kit) for this host. */
   preview?: (req: Request) => Promise<Response>;
   /**
@@ -295,7 +297,7 @@ export function createHttpServer({
 
     if (method === 'POST' && path === API_ROUTES.call) {
       const token = requestToken(req);
-      const {dispatcher, show, reading} = await authed(req);
+      const {dispatcher, check, show, reading} = await authed(req);
       if (token && cookieValue(req, SESSION_COOKIE) !== token)
         res.setHeader('set-cookie', sessionCookieHeader(req, token));
       const body = (await readJson(req)) as {
@@ -309,6 +311,7 @@ export function createHttpServer({
 
       try {
         const args = decodeWire(body.args) as unknown[];
+        check?.(body.name, args);
         const viewing = parseViewing(body.viewing);
         if (viewing && actsOnOpenThread(body.name, args)) show?.(viewing);
         const serving =

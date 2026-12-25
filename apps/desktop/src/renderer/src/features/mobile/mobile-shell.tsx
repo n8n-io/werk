@@ -261,7 +261,8 @@ export function MobileShell({
   // A phone using the desktop app sees that computer's threads, in one list: only a cloud host tells the two apart.
   const isCloudOnly = workspace.local === false;
   // A workspace starts with a folder, which only the computer itself can offer.
-  const canAddWorkspace = !onDesktopHost();
+  // Workspaces, bots and their settings are set up on the computer itself.
+  const canSetUp = !onDesktopHost();
 
   const isThreadSubPage =
     showingChanges || showingConflicts || showingContext || showingNewArtifact;
@@ -734,7 +735,7 @@ export function MobileShell({
                 <ComposeIcon size={15} />
               </button>
             )}
-            {tab === 'workspaces' && canAddWorkspace && (
+            {tab === 'workspaces' && canSetUp && (
               <button
                 type="button"
                 onClick={handleNewProject}
@@ -744,7 +745,7 @@ export function MobileShell({
                 <PlusIcon size={16} strokeWidth={2.2} />
               </button>
             )}
-            {tab === 'bots' && (
+            {tab === 'bots' && canSetUp && (
               <button
                 type="button"
                 onClick={handleNewBot}
@@ -783,7 +784,7 @@ export function MobileShell({
               onThreadActions={t =>
                 setActionsTarget({thread: t, fromThreadView: false})
               }
-              onNewProject={canAddWorkspace ? handleNewProject : undefined}
+              onNewProject={canSetUp ? handleNewProject : undefined}
               onNewThread={() => startNewThread(false)}
             />
           )}
@@ -801,7 +802,7 @@ export function MobileShell({
               onNewThreadInProject={projectId =>
                 startNewThread(false, projectId)
               }
-              onNewProject={canAddWorkspace ? handleNewProject : undefined}
+              onNewProject={canSetUp ? handleNewProject : undefined}
             />
           )}
 
@@ -810,8 +811,8 @@ export function MobileShell({
               bots={botsView?.bots ?? []}
               botThreadById={botThreadById}
               onOpenBot={handleOpenBot}
-              onBotSettings={handleBotSettings}
-              onNewBot={handleNewBot}
+              onBotSettings={canSetUp ? handleBotSettings : undefined}
+              onNewBot={canSetUp ? handleNewBot : undefined}
             />
           )}
 
@@ -893,11 +894,15 @@ export function MobileShell({
           origin={origin}
           onOriginChange={handleOriginChange}
           onBack={() => setScreen('root')}
-          onEditProject={() => {
-            onEditProject(viewedProject);
-            setReturnToProject(true);
-            navigateScreen('content');
-          }}
+          onEditProject={
+            canSetUp
+              ? () => {
+                  onEditProject(viewedProject);
+                  setReturnToProject(true);
+                  navigateScreen('content');
+                }
+              : undefined
+          }
           onNewThread={() => startNewThread(true, viewedProject.id)}
           onOpenThread={id => openThreadItem(id, true)}
           onThreadActions={t =>

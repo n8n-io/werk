@@ -2,14 +2,17 @@ import type {FeatureFlagId} from '@n8n-werk/protocol';
 
 /**
  * The Settings tabs to offer, in the sidebar, the palette and the page itself: one behind a feature flag (or any of
- * `flags`) shows only while a matching flag is on, and a `localOnly` tab shows only on the desktop app.
+ * `flags`) shows only while a matching flag is on, and a `localOnly` tab shows only on the desktop app. A phone using
+ * the desktop app (`onPhone`) gets the `perDevice` ones: the rest is changed on the computer.
  */
 export function shownTabs<T extends {id: string}>(
   tabs: readonly T[],
   on: (flag: FeatureFlagId) => boolean,
   isLocal = true,
+  onPhone = false,
 ): T[] {
   return tabs.filter(t => {
+    if (onPhone && !('perDevice' in t && t.perDevice)) return false;
     if ('localOnly' in t && t.localOnly && !isLocal) return false;
     if ('flag' in t && t.flag) return on(t.flag as FeatureFlagId);
 

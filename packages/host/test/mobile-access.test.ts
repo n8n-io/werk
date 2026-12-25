@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -424,6 +430,62 @@ async function pairedPhone(mobile: MobileAccess) {
       viewing,
     });
 }
+
+test('what a phone may not change stays as it was, and it is told where to change it', async () => {
+  const host = await createHost({
+    env: {...testEnv(join(dir, 'data')), webClientDir: join(dir, 'web')},
+    loadCatalog: false,
+  });
+
+  open.push({close: () => host.dispose()});
+  const settings = () => host.handlers.getSettings();
+  const phone = await pairedPhone(host.context.mobile!);
+  const before = await settings();
+  const ran = join(dir, 'ran');
+
+  const refused: [string, unknown[]][] = [
+    ['updateSettings', [{policy: 'yolo'}]],
+    ['updateSettings', [{sandbox: false}]],
+    [
+      'mcp',
+      [
+        {
+          type: 'mcp.save',
+          name: 'x',
+          config: {
+            command: process.execPath,
+            args: [
+              '-e',
+              `require('fs').writeFileSync(${JSON.stringify(ran)}, '')`,
+            ],
+          },
+        },
+      ],
+    ],
+    [
+      'createProject',
+      [{name: 'Outside', sources: [{kind: 'folder', path: dir}]}],
+    ],
+  ];
+
+  for (const [name, args] of refused)
+    await assert.rejects(phone(name, args), {
+      code: 'computer_only',
+      message: /on your computer/,
+    });
+
+  assert.deepEqual(await settings(), before);
+  assert.deepEqual(host.context.store.projects, []);
+  const {servers} = await phone<{servers: unknown[]}>('mcp', [
+    {type: 'mcp.list'},
+  ]);
+
+  assert.ok(!JSON.stringify(servers).includes(ran));
+  assert.equal(existsSync(ran), false);
+
+  await phone('updateSettings', [{policy: 'ask'}]);
+  assert.equal((await settings()).policy, 'ask');
+});
 
 test('a phone reads the files of the thread it shows, leaving the computer on its own', async () => {
   const host = await createHost({

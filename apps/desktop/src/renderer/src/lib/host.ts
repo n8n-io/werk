@@ -234,12 +234,6 @@ export const local = (): LocalApi | undefined => {
 export const onDesktopHost = (): boolean =>
   Boolean(bridgeApi().capabilities?.desktop);
 
-/** Where keys and secrets typed into a client that isn't on the host's machine end up. */
-export const secretsSavedRemotely = (): string =>
-  onDesktopHost()
-    ? 'Saved on your computer'
-    : 'Saved encrypted in your account';
-
 /**
  * Turns a `rokura-preview://` URL into one this browser can load. The Electron app registers `rokura-preview:`
  * directly; the web client loads the same files through the cloud server's `/_preview/` route.
@@ -267,10 +261,12 @@ export type TerminalApi = Pick<
 
 /**
  * Terminals where a checkout is: any host opens them on a project's cloud machine; only a host on the user's own
- * computer (the desktop app) opens them there. Undefined where there can be none, so the terminal is hidden.
+ * computer (the desktop app) opens them there. Undefined where there can be none, so the terminal is hidden: a phone
+ * using the desktop app gets none at all.
  */
 export const terminals = (placement?: Placement): TerminalApi | undefined => {
   const raw = bridgeApi();
+  if (onDesktopHost()) return undefined;
 
   return placement === 'cloud' || raw.capabilities?.local ? raw : undefined;
 };

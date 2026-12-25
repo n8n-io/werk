@@ -7,6 +7,7 @@ import {PairPage} from '@/app/pair-page';
 import {finishSignIn} from '@/app/sign-in';
 import {SignInPage} from '@/app/sign-in-page';
 import {applyAccessibility} from '@/lib/accessibility';
+import {sayComputerOnly} from '@/lib/computer-only';
 import {HOST_RECONNECTED_EVENT, installHost} from '@/lib/host';
 import {applyIconTheme} from '@/lib/icon-theme';
 import {remoteHost} from '@/lib/remote-host';
@@ -137,6 +138,7 @@ function start(
         sessionStorage.setItem(RELOADED_KEY, '1');
         location.reload();
       },
+      onComputerOnly: sayComputerOnly,
       onReconnect: () => {
         window.dispatchEvent(new Event(HOST_RECONNECTED_EVENT));
       },

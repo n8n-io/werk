@@ -16,7 +16,7 @@ import {
 import {ShieldIcon, SparkIcon} from '@/components/icons';
 import {type FeatureFlagId, useFeatureFlags} from '@/features/feature-flags';
 import {useAccountStatus} from '@/lib/account';
-import {local} from '@/lib/host';
+import {local, onDesktopHost} from '@/lib/host';
 
 import {shownTabs} from './shown-tabs';
 
@@ -32,6 +32,7 @@ export const SETTINGS_TABS = [
     blurb: 'Set how n8n Werk looks and reads on this device.',
     keywords:
       'appearance theme dark mode light workspace names rail sidebar overview composer send enter cmd shortcut transcript web links browser privacy telemetry analytics crash reports',
+    perDevice: true,
   },
   {
     id: 'accessibility',
@@ -41,6 +42,7 @@ export const SETTINGS_TABS = [
       'Choose how n8n Werk shows activity and supports screen readers on this device.',
     keywords:
       'a11y reduced reduce motion animation animations flashing spinner thinking working status words plain off transcript contrast visibility screen reader voiceover terminal announcements progress',
+    perDevice: true,
   },
   {
     id: 'terminal',
@@ -57,6 +59,7 @@ export const SETTINGS_TABS = [
     blurb: 'Press any key or click a keycap to filter shortcuts.',
     keywords:
       'keyboard shortcuts hotkeys keybindings keys cmd ctrl palette panel terminal tabs find composer',
+    perDevice: true,
   },
   {
     id: 'models',
@@ -159,5 +162,6 @@ export function useSettingsTabs(): (typeof SETTINGS_TABS)[number][] {
     SETTINGS_TABS,
     id => flags.enabled(id) || (id === 'cloud' && signedIn),
     Boolean(local()),
+    onDesktopHost(),
   );
 }

@@ -41,7 +41,7 @@ import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
-import {host} from '@/lib/host';
+import {host, onDesktopHost} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
@@ -141,7 +141,8 @@ function StartingPoints({
       </ListSection>
     );
 
-  if (hasThreads) return null;
+  // Tools are connected on the computer itself, not from a phone using it.
+  if (hasThreads || onDesktopHost()) return null;
 
   return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
 }
