@@ -7,7 +7,10 @@ import {join} from 'node:path';
 import {afterEach, beforeEach, test} from 'node:test';
 
 import {callRemoteHost} from '@n8n-werk/protocol/host-api/http-transport';
-import type {MobileAccessState} from '@n8n-werk/protocol/host-api/ipc';
+import type {
+  MobileAccessState,
+  MobileAddress,
+} from '@n8n-werk/protocol/host-api/ipc';
 import type {Viewing} from '@n8n-werk/protocol/host-api/open-thread';
 import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
 import {
@@ -52,15 +55,17 @@ const dispatcher = {
   },
 } as unknown as Dispatcher;
 
-function access(): MobileAccess {
+function access(
+  addresses: () => MobileAddress[] = () => [
+    {address: '100.64.0.7', kind: 'tailscale', name: 'utun4'},
+  ],
+): MobileAccess {
   const mobile = new MobileAccess({
     dataDir: dir,
     webDir: join(dir, 'web'),
     host: {dispatcher, events},
     onChange: state => states.push(state),
-    addresses: () => [
-      {address: '100.64.0.7', kind: 'tailscale', name: 'utun4'},
-    ],
+    addresses,
     retryMs: 20,
   });
 
@@ -245,6 +250,42 @@ test('a port in use is reported, and it starts once the port is free', async () 
   await new Promise(resolve => server.close(resolve));
   await until(() => mobile.state.status === 'on');
   assert.equal(mobile.state.error, undefined);
+});
+
+test('an address this computer lost is reported, and works again once it is back', async () => {
+  // Stands in for a network's address: one the test can listen on.
+  const wifi: MobileAddress = {
+    address: 'localhost',
+    kind: 'network',
+    name: 'en0',
+  };
+
+  let addresses = [wifi];
+  const mobile = access(() => addresses);
+  const port = await freePort();
+  await mobile.set({port, address: wifi.address, enabled: true});
+  assert.equal(mobile.state.status, 'on');
+  const {token} = (await (
+    await fetch(`http://localhost:${port}/api/pair`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({code: mobile.pair().code, name: 'iPhone'}),
+    })
+  ).json()) as {token: string};
+
+  addresses = [];
+  assert.equal(mobile.state.status, 'error');
+  assert.match(mobile.state.error!, /isn't on the network.*localhost/);
+  assert.throws(() => mobile.pair(), /not running/);
+
+  addresses = [wifi];
+  assert.equal(mobile.state.status, 'on');
+  assert.equal(mobile.state.error, undefined);
+  const back = await fetch(`http://localhost:${port}/api/me`, {
+    headers: {authorization: `Bearer ${token}`},
+  });
+
+  assert.equal(back.status, 200);
 });
 
 test('it listens only on this computer or one of its private addresses', async () => {

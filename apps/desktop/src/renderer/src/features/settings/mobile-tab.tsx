@@ -31,6 +31,9 @@ import {PairPhoneDialog} from './pair-phone-dialog';
 
 const LOOPBACK = '127.0.0.1';
 
+/** How often it's read again while shown: networks come and go without the host saying so. */
+const REFRESH_MS = 5000;
+
 /** Mobile access as the host has it, kept current by its pushes; null until read. */
 function useMobileAccess(): [
   MobileAccessState | null,
@@ -46,7 +49,17 @@ function useMobileAccess(): [
       .then(setState)
       .catch(err => notify(ipcErrorMessage(err), 'error'));
 
-    return api.onMobileAccessChanged(setState);
+    const refresh = setInterval(
+      () => void api.mobileAccess().then(setState, () => {}),
+      REFRESH_MS,
+    );
+
+    const unsubscribe = api.onMobileAccessChanged(setState);
+
+    return () => {
+      clearInterval(refresh);
+      unsubscribe();
+    };
   }, []);
 
   return [state, setState];

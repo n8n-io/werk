@@ -74,12 +74,21 @@ export class MobileAccess {
 
   get state(): MobileAccessState {
     const {enabled, port, address, publicUrl} = this.saved;
+    const addresses = this.addresses();
+    // It keeps listening on an address this computer lost, and is reached there again once it's back.
+    const away =
+      this.status === 'on' &&
+      address !== LOOPBACK &&
+      !addresses.some(a => a.address === address);
+
+    const status = away ? 'error' : this.status;
+    const error = away ? whyNot('EADDRNOTAVAIL', port, address) : this.error;
 
     return {
       available: this.available,
       enabled,
-      status: this.status,
-      ...(this.error && {error: this.error}),
+      status,
+      ...(error && {error}),
       port,
       address,
       addressKind: privateKind(address),
@@ -87,7 +96,7 @@ export class MobileAccess {
       url:
         publicUrl ??
         (address === LOOPBACK ? null : `http://${address}:${port}`),
-      addresses: this.addresses(),
+      addresses,
       devices: this.devices.list(),
     };
   }
@@ -137,7 +146,8 @@ export class MobileAccess {
   }
 
   pair(): MobilePairing {
-    if (this.status !== 'on') throw new Error('Mobile access is not running.');
+    if (this.state.status !== 'on')
+      throw new Error('Mobile access is not running.');
     this.devices.cancelPairings();
     const {code, secret, expiresAt} = this.devices.newPairingCode();
     const {url} = this.state;
@@ -256,7 +266,7 @@ function whyNot(
   if (code === 'EADDRINUSE')
     return `Port ${port} is in use by another app. Choose another one.`;
   if (code === 'EADDRNOTAVAIL')
-    return `This computer isn't on the network with address ${address} right now. It starts once it is, or choose another address.`;
+    return `This computer isn't on the network with address ${address} right now. Phones can connect once it is, or choose another address.`;
 
   return undefined;
 }
