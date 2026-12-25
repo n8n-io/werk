@@ -26,6 +26,11 @@ export interface ServerStart {
   remoteStorage?: {serverUrl: string; token: string};
   /** Signed-in account ID so `desktop-server` shares the same telemetry `distinct_id` as `desktop-main`. */
   account?: {id: string};
+  /**
+   * The key for the data folder's secrets (base64), which main unlocked with the OS keychain; it never reaches disk
+   * unencrypted. Absent: secrets are kept as plain text.
+   */
+  secretKey?: string;
 }
 
 /** Calls the server makes to main; each answers with a promise. */

@@ -156,6 +156,11 @@ export const CredentialSummary = z.object({
   /** Connected plan name for subscription credentials (e.g. "pro", "max"), when available. */
   accountPlan: z.string().optional(),
   hasKey: z.boolean(),
+  /**
+   * A key is saved, but encrypted with a key from the system keychain that this copy of the app can't unlock (the
+   * keychain entry was reset, or the data folder comes from another copy of the app). Entering the key again replaces it.
+   */
+  keyLocked: z.boolean().optional(),
   /** The last connection check: "untested" until one has run against the current key and endpoint. */
   status: CredentialStatus,
   /** Why the last check failed, safe to show. */

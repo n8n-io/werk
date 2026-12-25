@@ -212,6 +212,8 @@ export class AppContext {
   readonly skillWatch!: SkillWatch;
   /** The single gate for background memory writes, and the triggers that feed it. */
   readonly memoryWatch!: MemoryWatch;
+  /** Memory moved in at startup (`MemoryParts.startup`). */
+  readonly memoryStartup!: Promise<void>;
   /** Every model call memory makes, for what it costs and how it fails. */
   readonly memoryCalls!: MemoryCallLog;
   /** Shared scratchpad / ledger store backed by `storage.scratchpad`. */
@@ -1210,6 +1212,7 @@ export class AppContext {
     (ctx as {skillWatch: SkillWatch}).skillWatch = mem.skillWatch;
     (ctx as {dreamer: Dreamer}).dreamer = mem.dreamer;
     (ctx as {memoryWatch: MemoryWatch}).memoryWatch = mem.memoryWatch;
+    (ctx as {memoryStartup: Promise<void>}).memoryStartup = mem.startup;
 
     (ctx as {bots: Bots}).bots = await composeBots(ctx);
     (ctx as {mods: ModManager}).mods = await composeMods(ctx);

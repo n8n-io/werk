@@ -6,6 +6,8 @@ export interface KeyFix {
   provider: string;
   /** When the failing model uses a subscription credential, its label (e.g. "Claude subscription"). */
   subscriptionLabel?: string;
+  /** The model's saved key is there but can't be unlocked with the system keychain (`CredentialSummary.keyLocked`). */
+  keyLocked?: boolean;
   /** Reconnects a subscription credential in place; absent on web where local sign-in isn't available. */
   reconnectSubscription?: () => Promise<void>;
   /** Cancels an in-flight subscription reconnection. */

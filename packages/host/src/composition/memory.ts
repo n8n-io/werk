@@ -79,6 +79,8 @@ export interface MemoryParts {
   skillWatch: SkillWatch;
   dreamer: Dreamer;
   memoryWatch: MemoryWatch;
+  /** Memory moved in at startup; storage stays open until it's done (`Host.dispose`). Never rejects. */
+  startup: Promise<void>;
 }
 
 /** Makes memory's parts and starts them: legacy memory migration, Postgres FTS backfill, and learned skills. */
@@ -237,7 +239,7 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
   });
 
   // Memory an older copy kept by repository moves to its project, after anything taken in from a legacy folder.
-  void importLegacy(deps, memory, memoryWatch)
+  const startup = importLegacy(deps, memory, memoryWatch)
     .then(() =>
       moveRepoMemoryToProjects({memory, store, skills: learnedSkills}),
     )
@@ -266,6 +268,7 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     skillWatch,
     dreamer,
     memoryWatch,
+    startup,
   };
 }
 

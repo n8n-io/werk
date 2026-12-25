@@ -6,9 +6,10 @@ import {
   hostId,
   importSyncMeta,
   importSyncThreadBatch,
+  lockedSecretCount,
+  LockedSecretsError,
   openStorage,
   optimizeStorage as optimizeLocalStorage,
-  plainCipher,
   readSyncBlob,
   SYNC_BLOB_BATCH_BYTES,
   SYNC_SMALL_BLOB_BYTES,
@@ -21,6 +22,7 @@ import {
 import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
 
+import {localSecretCipher} from '../secret-key';
 import {serverFlag} from '../server-flag';
 import {gzipAsync, runWithConcurrency, withRetry} from './oauth';
 import type {
@@ -93,6 +95,15 @@ export class AccountSyncTransfer {
 
     try {
       if (signal?.aborted) return false;
+
+      // Before anything is uploaded: secrets the keychain can't unlock now would reach the account as ciphertext and
+      // be kept there over the real key (`exportSyncMeta` checks again).
+      const locked = await lockedSecretCount(
+        opened.storage,
+        localSecretCipher(dir),
+      );
+
+      if (locked > 0) throw new LockedSecretsError(locked);
 
       this.deps.setSyncProgress({
         direction: 'upload',
@@ -234,7 +245,8 @@ export class AccountSyncTransfer {
         alreadySynced: diff.alreadySyncedThreads,
       });
 
-      const meta = await exportSyncMeta(opened.storage, plainCipher);
+      // The account's server gets the secrets as they are, over its authenticated channel, and encrypts them itself.
+      const meta = await exportSyncMeta(opened.storage, localSecretCipher(dir));
       await withRetry(
         () =>
           this.postGzipJson(
@@ -750,7 +762,12 @@ export class AccountSyncTransfer {
 
       if (signal?.aborted) return;
 
-      await importSyncMeta(opened.storage, meta, 'merge', plainCipher);
+      await importSyncMeta(
+        opened.storage,
+        meta,
+        'merge',
+        localSecretCipher(dir),
+      );
     } finally {
       await opened.storage.close?.();
     }

@@ -14,7 +14,10 @@ import {tmpdir, uptime} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {connectHost} from '../src/host/connect.ts';
+import {bootHost, keychainCipher, serveHostSocket} from '@n8n-werk/host';
+import {nodeShell} from '@n8n-werk/host/node';
+
+import {cliEdge, connectHost} from '../src/host/connect.ts';
 import {resolveDataDir, signedInAccount} from '../src/host/data-dir.ts';
 
 // Hosts booted here must not read the user's home: MCP servers, themes, the Personal folder.
@@ -225,5 +228,90 @@ test('attaching to a host of another version says which side to update', async (
 
     await assert.rejects(connectHost({dataDir, env}), side);
     await new Promise(resolve => server.close(resolve));
+  }
+});
+
+/** A data folder the desktop app left with one API key, encrypted with the key it keeps in the OS keychain. */
+function keychainFolder() {
+  const dataDir = tempDir();
+  const cipher = keychainCipher(Buffer.alloc(32, 7));
+  writeFileSync(
+    join(dataDir, 'settings.json'),
+    JSON.stringify({
+      version: 5,
+      policy: 'ask',
+      credentials: [
+        {
+          id: 'c1',
+          name: 'Anthropic',
+          providerId: 'anthropic',
+          adapter: 'anthropic',
+        },
+      ],
+      models: [],
+      defaultModelId: null,
+    }),
+  );
+
+  const auth = JSON.stringify({credentials: {c1: cipher.encrypt('sk-ant')}});
+  writeFileSync(join(dataDir, 'auth.json'), auth);
+
+  return {dataDir, cipher, auth};
+}
+
+test('without the app, keychain-encrypted secrets fail clearly and are left as they were', async () => {
+  const {dataDir, auth} = keychainFolder();
+
+  await assert.rejects(
+    connectHost({dataDir, env, loadCatalog: false}),
+    /a saved secret .* encrypted with the system keychain, which only the app can unlock\. Open n8n Werk .* --ephemeral/,
+  );
+
+  assert.equal(readFileSync(join(dataDir, 'auth.json'), 'utf8'), auth);
+  // The folder is let go, for the app.
+  assert.equal(existsSync(join(dataDir, 'host.lock')), false);
+  assert.equal(existsSync(join(dataDir, 'host.sock')), false);
+});
+
+test('without the app, keychain-encrypted mod secrets fail clearly too and are left as they were', async () => {
+  const dataDir = tempDir();
+  const cipher = keychainCipher(Buffer.alloc(32, 7));
+  // No API keys: only a mod's secret, which its mod would otherwise get as unset.
+  const secrets = JSON.stringify({mod: {TOKEN: cipher.encrypt('t')}});
+  writeFileSync(join(dataDir, 'mod-secrets.json'), secrets);
+
+  await assert.rejects(
+    connectHost({dataDir, env, loadCatalog: false}),
+    /a saved secret \(API keys, sign-ins, mod secrets\) that n8n Werk encrypted with the system keychain/,
+  );
+
+  assert.equal(
+    readFileSync(join(dataDir, 'mod-secrets.json'), 'utf8'),
+    secrets,
+  );
+
+  assert.equal(existsSync(join(dataDir, 'host.lock')), false);
+});
+
+test('with the app running, werk uses its host and so its keychain-encrypted secrets', async () => {
+  const {dataDir, cipher} = keychainFolder();
+  // The app, another process holding the folder: reads secrets with its keychain key and serves host.sock.
+  lockAs(dataDir, process.ppid);
+  const shell = nodeShell({dataDir, env});
+  const edge = cliEdge(dataDir, shell, {local: true, env, loadCatalog: false});
+  edge.env.cipher = cipher;
+  const app = await bootHost(edge);
+  const socket = await serveHostSocket(dataDir, app);
+
+  try {
+    const cli = await connectHost({dataDir, env});
+    assert.equal(cli.mode, 'attached');
+    const settings = await cli.client.invoke('getSettings');
+    assert.equal(settings.credentials.find(c => c.id === 'c1')?.hasKey, true);
+    await cli.close();
+  } finally {
+    await socket.close();
+    await app.dispose(1_000);
+    await shell.dispose();
   }
 });

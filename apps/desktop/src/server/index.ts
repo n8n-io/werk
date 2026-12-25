@@ -19,6 +19,7 @@ import {
   hostTelemetry,
   type HostSocket,
   type ImageCodec,
+  keychainCipher,
   type PageInspector,
   type Place,
   plainCipher,
@@ -183,7 +184,12 @@ async function start(config: ServerStart): Promise<void> {
       homeDir: config.homeDir,
       mcpEvents: true,
       ...(config.legacyDataDirs && {legacyDataDirs: config.legacyDataDirs}),
-      cipher: plainCipher,
+      // With an account, secrets cross to its server as they are, which encrypts them with its own key for the account's
+      // other hosts; else they're encrypted with the key main unlocked from the OS keychain.
+      cipher:
+        config.secretKey && !config.remoteStorage
+          ? keychainCipher(config.secretKey)
+          : plainCipher,
       images,
       sandboxes: localSandboxes(
         process.platform === 'linux' ? 'bubblewrap' : 'auto',

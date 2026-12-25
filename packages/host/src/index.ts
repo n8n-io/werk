@@ -91,7 +91,12 @@ export {
 export {threadAttachmentsDir} from './stores/workspace/thread-files.ts';
 export {hostId} from './host-id.ts';
 export type {PageInspection, PageInspector} from './canvas/canvas-check.ts';
-export {KeyCipher, plainCipher, unwrapPlain} from './key-cipher.ts';
+export {
+  KeyCipher,
+  keychainCipher,
+  plainCipher,
+  unwrapPlain,
+} from './key-cipher.ts';
 export {
   cloudBranch,
   CloudOffError,
@@ -155,6 +160,8 @@ export {
   isSafeSyncBlobKey,
   listBlobManifest,
   listDataDirBlobManifest,
+  lockedSecretCount,
+  LockedSecretsError,
   readSyncBlob,
   SYNC_BLOB_BATCH_BYTES,
   SYNC_MAX_BLOB_BATCH_BYTES,

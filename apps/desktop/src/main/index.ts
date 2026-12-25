@@ -72,6 +72,7 @@ import {terminalHandlers} from './ipc/terminal-handlers';
 import {KeepAwake} from './keep-awake';
 import {registerMcpInstalls, takePendingMcpInstall} from './mcp-install';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
+import {secretKey} from './secret-key';
 import {savedFeatureFlags, serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
 import {elapsedMs, finishAfterLoopProbe, mark} from './startup-trace';
@@ -361,9 +362,11 @@ const runtime = new HostRuntime({
     electronEnv(window, browser.control, onNotificationClick, onAgentsWorking),
   buildServerStartBasics: () => {
     const signedIn = account.current;
+    const basics = hostBasics();
+    const key = secretKey(basics.dataDir);
 
     return {
-      ...hostBasics(),
+      ...basics,
       // Cloud off even with an account, so signing in saves it on in settings, as the server always has.
       featureFlags: HOST_FLAG_DEFAULTS,
       ...(signedIn?.accountId && {
@@ -371,6 +374,7 @@ const runtime = new HostRuntime({
           id: signedIn.accountId,
         },
       }),
+      ...(key && {secretKey: key.toString('base64')}),
     };
   },
   onRuntimeChanged: () => bootApp(),

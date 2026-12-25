@@ -8,6 +8,7 @@ import {
   type HostEvents,
   type HostSocket,
   type Place,
+  plainCipher,
   serveHostSocket,
 } from '@n8n-werk/host/desktop';
 import {invokes, type InvokeName} from '@n8n-werk/protocol/host-api/ipc';
@@ -235,6 +236,8 @@ export class HostRuntime {
         ),
         mcpEvents: true,
         ...(this.deps.leftBehind && {legacyDataDirs: [this.deps.leftBehind]}),
+        // With an account, secrets cross to its server as they are; it encrypts them for the account's other hosts.
+        ...(remoteStorage && {cipher: plainCipher}),
       },
       events: this.deps.events,
       // Connect MCP servers ahead of the first message, once the window has had its first calls answered.

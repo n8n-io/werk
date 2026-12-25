@@ -114,7 +114,9 @@ export function credentialStatus(c: CredentialSummary): {
         ? 'Reconnect required'
         : c.adapter === 'google-vertex'
           ? 'Not configured'
-          : 'No key',
+          : c.keyLocked
+            ? "The saved key can't be unlocked with the system keychain: enter it again"
+            : 'No key',
     };
   }
 

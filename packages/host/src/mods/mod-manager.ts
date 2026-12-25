@@ -1315,6 +1315,11 @@ export class ModManager {
     return this.view();
   }
 
+  /** Saved mod secrets sealed with the desktop app's keychain key that this host can't read (`ModStore`). */
+  keychainLockedSecrets(): number {
+    return this.store.keychainLockedSecrets();
+  }
+
   async setSecrets(
     modId: string,
     secrets: Record<string, string>,

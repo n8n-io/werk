@@ -8,7 +8,6 @@ import {
   type DesktopShell,
   type HostEnv,
   type ImageCodec,
-  plainCipher,
 } from '@n8n-werk/host/desktop';
 import {localSandboxes} from '@n8n-werk/sandbox';
 import {
@@ -22,6 +21,7 @@ import {
 
 import {takeDevHubImport} from './devhub-import';
 import {inspectPage} from './page-inspector';
+import {localSecretCipher} from './secret-key';
 import {getMainTelemetry} from './telemetry';
 import type {MainWindow} from './window';
 
@@ -209,8 +209,8 @@ export function electronEnv(
 ): HostEnv {
   return {
     ...hostBasics(),
-    // Secrets live in auth.json, readable only by the user; the OS keychain is never used.
-    cipher: plainCipher,
+    // Secrets in auth.json are encrypted with a key the OS keychain keeps, where it can be used.
+    cipher: localSecretCipher(app.getPath('userData')),
     images: electronImages,
     sandboxes: localSandboxes(
       process.platform === 'linux' ? 'bubblewrap' : 'auto',

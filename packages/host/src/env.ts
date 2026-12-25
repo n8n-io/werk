@@ -8,14 +8,19 @@ import type {TelemetryClient} from '@n8n-werk/telemetry';
 import type {PageInspector} from './canvas/canvas-check';
 
 /**
- * Encrypts secrets (API keys, MCP secrets and tokens) before they're saved in settings. The desktop app uses the OS
- * keychain; a headless host uses a key it's given (`KeyCipher`).
+ * Encrypts secrets (API keys, MCP secrets and tokens) before they're saved in settings. The desktop app uses a key
+ * that Electron main keeps in the OS keychain (`keychainCipher`); a headless host uses a key it's given (`KeyCipher`).
  */
 export interface SecretCipher {
   /** Throws, saying why, when secrets can't be stored safely here. */
   encrypt(value: string): string;
   /** Undefined when the value can't be decrypted, e.g. it was saved by another machine. */
   decrypt(value: string): string | undefined;
+  /**
+   * Whether `value` is already in the form `encrypt` writes. Absent: always. A store encrypts again the values it can
+   * read that aren't, e.g. ones saved as plain text before the keychain was used.
+   */
+  isCurrent?(value: string): boolean;
 }
 
 /**

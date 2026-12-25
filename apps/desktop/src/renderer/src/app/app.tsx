@@ -641,7 +641,12 @@ export function App() {
     rewind,
   } = useAppState({
     onSettingsLoaded: s => {
-      if (s.models.every(m => m.keySource === 'missing')) setOnboarding(true);
+      // Keys the keychain can't unlock are still the user's: they're asked for again where they're used, not in setup.
+      if (
+        s.models.every(m => m.keySource === 'missing') &&
+        !s.credentials.some(c => c.keyLocked)
+      )
+        setOnboarding(true);
       // After a factory reset, setup shows even when a key in the environment already connects a model.
       void local
         ?.takeFactoryReset()
@@ -2959,6 +2964,7 @@ export function App() {
     ? {
         provider: threadModel.providerName,
         subscriptionLabel: threadSubLabel,
+        keyLocked: threadCredential?.keyLocked,
         reconnectSubscription:
           threadSubProvider && threadCredential && desktopApi
             ? async () => {

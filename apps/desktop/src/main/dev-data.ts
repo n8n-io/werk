@@ -49,6 +49,8 @@ export function stableAppRunning(
  */
 const CLONE_ENTRIES = [
   'auth.json',
+  // Unlocks auth.json where this build can use the same keychain entry; else it's left alone (secret-key.ts).
+  'secret-key',
   'bots',
   'bots.json',
   'thread-routines.json',

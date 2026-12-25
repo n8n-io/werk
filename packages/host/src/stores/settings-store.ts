@@ -70,6 +70,7 @@ import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
 import type {HostEnv} from '../env';
 import {hostId} from '../host-id';
+import {isKeychainSecret} from '../key-cipher';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
 export const PRESET_PROVIDERS = [
@@ -252,7 +253,8 @@ interface StoredSettings {
 
 /**
  * Every secret, in `auth.json` next to the settings, readable only by the user (0600). Values go through the host's
- * cipher: stored as they are on desktop, encrypted with a given key on a headless host.
+ * cipher: encrypted with the key the desktop app keeps in the OS keychain (or as they are where it can't use one), or
+ * with a given key on a headless host.
  */
 interface StoredAuth {
   /** API keys, by credential id. */
@@ -264,6 +266,8 @@ interface StoredAuth {
   /** OAuth registrations and tokens for MCP servers, by server URL. */
   mcpAuth?: Record<string, string>;
 }
+
+type SecretRecord = Record<string, string | undefined>;
 
 /** 4: secrets live in `auth.json`. */
 const VERSION = 5;
@@ -327,9 +331,72 @@ export class SettingsStore {
     const store = new SettingsStore(env, docs);
     await store.loadAuth();
     if ((await store.docs.version(SETTINGS)) !== 0) await store.load();
+    store.encryptStaleSecrets();
     await store.flush();
 
     return store;
+  }
+
+  /** Every saved secret, as the record holding it and its key there. */
+  private secretSlots(): [SecretRecord, string][] {
+    const a = this.auth;
+    const records: (SecretRecord | undefined)[] = [
+      a.credentials,
+      a.daytona,
+      a.mcpSecrets,
+      a.mcpAuth,
+    ];
+
+    return records.flatMap(r =>
+      r ? Object.keys(r).map(k => [r, k] as [SecretRecord, string]) : [],
+    );
+  }
+
+  /**
+   * Encrypts again the secrets this host can read that aren't in the form its cipher writes: on desktop, the `plain:`
+   * values saved before the OS keychain was used. Checked value by value on every start rather than by settings
+   * version, so a start without the keychain, or `werk` running its own host, can't mark them done. Values it can't
+   * read stay as they are, for the copy of the app that can (or to be entered again).
+   */
+  private encryptStaleSecrets(): void {
+    const {cipher} = this;
+    if (!cipher.isCurrent) return;
+    let changed = false;
+
+    for (const [record, key] of this.secretSlots()) {
+      const value = record[key];
+      if (!value || cipher.isCurrent(value)) continue;
+      const plain = this.decrypt(value);
+      if (plain === undefined) continue;
+
+      try {
+        record[key] = cipher.encrypt(plain);
+        changed = true;
+      } catch {
+        // Kept as it is; the next start tries again.
+      }
+    }
+
+    if (changed) this.saveAuth();
+  }
+
+  /**
+   * How many saved secrets the desktop app encrypted with its keychain key that this host can't read: `werk` running
+   * its own host, without the app, can't use them.
+   */
+  keychainLockedSecrets(): number {
+    return this.secretSlots().filter(([record, key]) =>
+      this.keychainLocked(record[key]),
+    ).length;
+  }
+
+  /** Whether a saved value was encrypted with a keychain key this host doesn't have. */
+  private keychainLocked(value: string | undefined): boolean {
+    return (
+      value !== undefined &&
+      isKeychainSecret(value) &&
+      this.decrypt(value) === undefined
+    );
   }
 
   /** Monotonic counter incremented on every local save so an in-flight `refresh()` never clobbers newer local edits. */
@@ -1671,8 +1738,9 @@ export class SettingsStore {
           );
         const problem = normalized ? baseURLProblem(normalized) : null;
         if (problem) throw new Error(problem);
-        // Otherwise the stored key could be pointed at a server it was never meant for.
-        if (this.decrypt(this.auth.credentials?.[id]) && !u.apiKey?.trim())
+        // Otherwise the stored key could be pointed at a server it was never meant for: also one this host can't read
+        // now, e.g. locked while the keychain is unavailable, which would go to the new endpoint once it's back.
+        if (this.auth.credentials?.[id] && !u.apiKey?.trim())
           throw new Error(
             "Enter the key again when changing a credential's endpoint.",
           );
@@ -2167,6 +2235,9 @@ export class SettingsStore {
         c.authKind === 'chatgpt-subscription'
           ? Boolean(this.subscriptionFor(c))
           : Boolean(this.decrypt(this.auth.credentials?.[c.id])),
+      ...(this.keychainLocked(this.auth.credentials?.[c.id]) && {
+        keyLocked: true,
+      }),
       status: this.checking.has(c.id)
         ? 'checking'
         : !c.check
@@ -2709,6 +2780,20 @@ export class SettingsStore {
       this.authVersion = await this.docs.version(AUTH);
       await this.docs.write(SETTINGS, dataJson);
       this.version = await this.docs.version(SETTINGS);
+    });
+
+    this.pendingWrite = next.catch(err => {
+      console.error('SettingsStore write failed:', err);
+    });
+  }
+
+  /** Writes `auth.json` alone, e.g. after encrypting its values again, leaving settings as they are. */
+  private saveAuth(): void {
+    this.mutationEpoch++;
+    const authJson = JSON.stringify(this.auth, null, 2);
+    const next = this.pendingWrite.then(async () => {
+      await this.docs.write(AUTH, authJson);
+      this.authVersion = await this.docs.version(AUTH);
     });
 
     this.pendingWrite = next.catch(err => {

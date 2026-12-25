@@ -38,6 +38,8 @@ export function KeyErrorCard({
   const isSubscription = Boolean(subLabel);
   // No key at all reads differently from one the provider turned down.
   const missing = /no api key/i.test(text);
+  // Saved, but sealed with a keychain key this copy can't unlock: say so, rather than that there's no key.
+  const locked = missing && Boolean(fix?.keyLocked);
 
   const reconnectingRef = useRef(false);
   const canceledRef = useRef(false);
@@ -107,9 +109,11 @@ export function KeyErrorCard({
             : 'Subscription session expired'
           : verified
             ? 'API key verified'
-            : missing
-              ? 'API key missing'
-              : 'API key rejected'
+            : locked
+              ? "Saved API key can't be unlocked"
+              : missing
+                ? 'API key missing'
+                : 'API key rejected'
       }
       pill={verified ? 'Connected' : undefined}
     >
@@ -138,9 +142,11 @@ export function KeyErrorCard({
                 ? `${provider} accepted this API key.${resends ? ' Sending your message again.' : ''}`
                 : `${provider} accepted the new API key.`
               : (error ??
-                (missing
-                  ? `${fix ? `${provider} needs` : 'This model needs'} an API key.${canFix ? ' Paste one to test the connection.' : ''}`
-                  : `${provider} didn't accept this API key.${canFix ? ' Paste a new one to test the connection.' : ''}`))}
+                (locked
+                  ? `The saved ${provider} key was encrypted with a key from the system keychain that this copy of n8n Werk can't unlock. ${canFix ? 'Paste the key again to replace it.' : 'Enter it again in Settings → Models.'}`
+                  : missing
+                    ? `${fix ? `${provider} needs` : 'This model needs'} an API key.${canFix ? ' Paste one to test the connection.' : ''}`
+                    : `${provider} didn't accept this API key.${canFix ? ' Paste a new one to test the connection.' : ''}`))}
         </p>
         {canFix && !verified && isSubscription && (
           <div className="flex items-center gap-2">

@@ -2,6 +2,7 @@ import type {ModGroup, ModSettingValue} from '@n8n-werk/protocol/host-api/mods';
 
 import type {DocumentStore} from '../data/storage';
 import type {SecretCipher} from '../env';
+import {isKeychainSecret} from '../key-cipher';
 
 const MODS_DOC = 'mods.json';
 const SECRETS_DOC = 'mod-secrets.json';
@@ -125,7 +126,31 @@ export class ModStore {
       }
     }
 
-    return new ModStore(documents, cipher, doc, secrets);
+    const store = new ModStore(documents, cipher, doc, secrets);
+    store.encryptStaleSecrets();
+    await store.flush();
+
+    return store;
+  }
+
+  /** Encrypts again the secrets the cipher reads but wouldn't write as they are, e.g. plain ones on desktop. */
+  private encryptStaleSecrets(): void {
+    const {cipher} = this;
+    if (!cipher.isCurrent) return;
+
+    for (const bucket of Object.values(this.secrets))
+      for (const [key, value] of Object.entries(bucket)) {
+        if (!value || cipher.isCurrent(value)) continue;
+        const plain = cipher.decrypt(value);
+        if (plain === undefined) continue;
+
+        try {
+          bucket[key] = cipher.encrypt(plain);
+          this.secretsDirty = true;
+        } catch {
+          // Kept as it is; the next start tries again.
+        }
+      }
   }
 
   get paused(): boolean {
@@ -320,6 +345,14 @@ export class ModStore {
     if (!raw) return undefined;
 
     return this.cipher.decrypt(raw);
+  }
+
+  /** How many saved mod secrets the desktop app encrypted with its keychain key that this host can't read. */
+  keychainLockedSecrets(): number {
+    return Object.values(this.secrets)
+      .flatMap(bucket => Object.values(bucket))
+      .filter(v => isKeychainSecret(v) && this.cipher.decrypt(v) === undefined)
+      .length;
   }
 
   hasSecret(modId: string, key: string): boolean {

@@ -192,7 +192,34 @@ export async function connectHost({
   }
 }
 
-/** `plainCipher` as the app on a laptop; with `LOOP_SECRET_KEY`, new secrets keyed and the app's still read. */
+/**
+ * Fails, saying what to do, when the folder's saved secrets were encrypted by the desktop app with the key it keeps in
+ * the OS keychain: only the app can unlock them, and this host would run as if they were missing.
+ */
+function assertSecretsReadable(
+  dataDir: string,
+  host: {
+    context: {
+      settings: {keychainLockedSecrets(): number};
+      mods: {keychainLockedSecrets(): number};
+    };
+  },
+): void {
+  const locked =
+    host.context.settings.keychainLockedSecrets() +
+    host.context.mods.keychainLockedSecrets();
+
+  if (locked === 0) return;
+
+  throw new Error(
+    `${dataDir} has ${locked === 1 ? 'a saved secret' : `${locked} saved secrets`} (API keys, sign-ins, mod secrets) that n8n Werk encrypted with the system keychain, which only the app can unlock. Open n8n Werk and run werk again to use its host, or run with --ephemeral and pass keys in the environment (see docs/cli-ci-contract.md).`,
+  );
+}
+
+/**
+ * `plainCipher` as the app where it can't use the keychain; with `LOOP_SECRET_KEY`, new secrets keyed and plain ones
+ * still read. Values the app encrypted with its keychain key can't be read here (`assertSecretsReadable`).
+ */
 function cipherFrom(env: NodeJS.ProcessEnv): SecretCipher {
   const secretKey = env.WERK_SECRET_KEY || env.LOOP_SECRET_KEY;
   if (!secretKey) return plainCipher;
@@ -319,6 +346,8 @@ async function boot(
     host = await bootHost(edge);
 
     const built = host;
+    // Before anything can run, or save over them: secrets the app sealed with the keychain need the app's host.
+    if (lock) assertSecretsReadable(dataDir, built);
     const socket = lock && (await serveHostSocket(dataDir, built));
     const client = connectInMemory(
       built.dispatcher(() => ({}) as never),
