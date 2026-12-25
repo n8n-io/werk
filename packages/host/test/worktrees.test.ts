@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,9 +13,11 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
+import {localGit} from '../src/git/git-host.ts';
 import {
   cachesUntracked,
   currentBranch,
+  Git,
   git,
   listWorktrees,
   localRepos,
@@ -753,4 +756,151 @@ test('syncWorktrees and mergeWorktrees fail with a clear message when a rebase i
     mergeWorktrees([r!], {commit: false, switchMain: false}),
     /has 1 conflicted file. Resolve them or abort the rebase first./,
   );
+});
+
+/** A worktree whose merge into main makes a merge commit, with Local on `other` holding a changed and a new file. */
+async function mergeIntoMainFromOtherBranch(task: string) {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir(task), 'feat');
+  commit(r!.path, 'feat.txt', 'feat\n');
+  // main moves on too, so the merge can't fast-forward and git runs the pre-merge-commit hook.
+  commit(root, 'main.txt', 'main\n');
+  const mainBefore = sh(root, 'rev-parse', 'main');
+  sh(root, 'checkout', '-q', '-b', 'other');
+  writeFileSync(path.join(root, 'a.txt'), 'mine\n');
+  writeFileSync(path.join(root, 'new.txt'), 'new\n');
+
+  return {root, r: r!, mainBefore};
+}
+
+function rejectMergeCommits(root: string) {
+  const hook = path.join(root, '.git', 'hooks', 'pre-merge-commit');
+  writeFileSync(hook, '#!/bin/sh\necho "the hook says no" >&2\nexit 1\n');
+  chmodSync(hook, 0o755);
+}
+
+const stashList = (root: string) => sh(root, 'stash', 'list', '--format=%H');
+
+test('a merge that fails without conflicts puts Local back on its branch with its uncommitted work', async () => {
+  const {root, r, mainBefore} = await mergeIntoMainFromOtherBranch('hook');
+  rejectMergeCommits(root);
+
+  await assert.rejects(
+    mergeWorktrees([r], {commit: false, switchMain: true}),
+    (err: Error) => {
+      assert.match(err.message, /the hook says no/);
+      assert.doesNotMatch(err.message, /stash list/, 'nothing was left behind');
+
+      return true;
+    },
+  );
+
+  assert.equal(await currentBranch(root), 'other');
+  assert.equal(readFileSync(path.join(root, 'a.txt'), 'utf8'), 'mine\n');
+  assert.equal(readFileSync(path.join(root, 'new.txt'), 'utf8'), 'new\n');
+  assert.equal(
+    sh(root, 'status', '--porcelain'),
+    'M a.txt\n?? new.txt',
+    'the work is back as it was',
+  );
+
+  assert.equal(await localRepos.integrationInProgress(root), null);
+  assert.equal(sh(root, 'rev-parse', 'main'), mainBefore, 'main is untouched');
+  assert.equal(
+    stashList(root),
+    '',
+    'the stash is dropped once the work is back',
+  );
+});
+
+test('a failed merge from a detached HEAD detaches Local again at the commit it was on', async () => {
+  const {root, r} = await mergeIntoMainFromOtherBranch('detached');
+  sh(root, 'checkout', '-q', '--detach');
+  const head = sh(root, 'rev-parse', 'HEAD');
+  rejectMergeCommits(root);
+
+  await assert.rejects(
+    mergeWorktrees([r], {commit: false, switchMain: true}),
+    /the hook says no/,
+  );
+
+  assert.equal(await currentBranch(root), null);
+  assert.equal(sh(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(sh(root, 'status', '--porcelain'), 'M a.txt\n?? new.txt');
+  assert.equal(stashList(root), '');
+});
+
+test("when the work can't be put back after a failed merge, the error names the stash, and the stash is kept", async () => {
+  const {root, r} = await mergeIntoMainFromOtherBranch('apply');
+  rejectMergeCommits(root);
+
+  class ApplyFails extends Git {
+    override stashApply() {
+      return Promise.resolve(false);
+    }
+  }
+
+  let message = '';
+  await assert.rejects(
+    mergeWorktrees(
+      [r],
+      {commit: false, switchMain: true},
+      new ApplyFails(localGit),
+    ),
+    (err: Error) => ((message = err.message), true),
+  );
+
+  const [sha] = stashList(root).split('\n');
+  assert.ok(sha, 'the stash entry still exists');
+  assert.match(message, /the hook says no/);
+  assert.match(message, /n8n-werk: merging feat into main/);
+  assert.ok(message.includes(sha.slice(0, 7)), message);
+  assert.match(message, /git stash list/);
+  assert.equal(await currentBranch(root), 'other');
+});
+
+test("when Local can't be switched back after a failed merge, the work stays in the stash and the error says where", async () => {
+  const {root, r} = await mergeIntoMainFromOtherBranch('switch');
+  rejectMergeCommits(root);
+
+  class SwitchBackFails extends Git {
+    override async checkout(cwd: string, branch: string | null) {
+      if (branch === 'other') throw new Error('checkout refused');
+      await super.checkout(cwd, branch);
+    }
+  }
+
+  let message = '';
+  await assert.rejects(
+    mergeWorktrees(
+      [r],
+      {commit: false, switchMain: true},
+      new SwitchBackFails(localGit),
+    ),
+    (err: Error) => ((message = err.message), true),
+  );
+
+  const [sha] = stashList(root).split('\n');
+  assert.ok(sha, 'the stash entry still exists');
+  assert.match(message, /the hook says no/);
+  assert.match(message, /other/);
+  assert.match(message, /n8n-werk: merging feat into main/);
+  assert.match(message, /git stash list/);
+  assert.ok(!existsSync(path.join(root, 'new.txt')), 'not put back on main');
+});
+
+test('a merge that conflicts is left to resolve on the target, with the uncommitted work in the stash list', async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('conflict'), 'feat');
+  commit(r!.path, 'a.txt', 'branch\n');
+  commit(root, 'a.txt', 'main\n');
+  sh(root, 'checkout', '-q', '-b', 'other');
+  writeFileSync(path.join(root, 'new.txt'), 'new\n');
+
+  const report = await mergeWorktrees([r!], {commit: false, switchMain: true});
+  assert.deepEqual(report.conflicts, ['app/a.txt']);
+  assert.match(report.warnings.join(' '), /stash list/);
+  assert.equal(await currentBranch(root), 'main');
+  assert.equal(await localRepos.integrationInProgress(root), 'merge');
+  assert.notEqual(stashList(root), '');
 });
