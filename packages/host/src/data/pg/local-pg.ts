@@ -1,6 +1,7 @@
-import {execFileSync, spawn} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {type ChildProcess, execFileSync, spawn} from 'node:child_process';
+import {createHash, randomBytes} from 'node:crypto';
 import {
+  constants as fsConstants,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -8,27 +9,23 @@ import {
   realpathSync,
   unlinkSync,
 } from 'node:fs';
+import {
+  access,
+  chmod,
+  readFile,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
-
-import EmbeddedPostgresImport from 'embedded-postgres';
+import {pathToFileURL} from 'node:url';
 
 import {osPlatform} from '../../platform';
 import {ServerSql} from './server-sql';
 import type {Sql, SqlValue} from './sql';
-
-// Handle both ESM default export and CJS `{__esModule: true, default}` interop when bundled into Electron main/server.
-const EmbeddedPostgres = (
-  typeof EmbeddedPostgresImport === 'function'
-    ? EmbeddedPostgresImport
-    : (
-        EmbeddedPostgresImport as unknown as {
-          default: typeof EmbeddedPostgresImport;
-        }
-      ).default
-) as typeof EmbeddedPostgresImport;
 
 /**
  * Env var pointing at an already-running local Postgres cluster (e.g. started by `apps/desktop/scripts/dev.mjs` so
@@ -250,15 +247,185 @@ export function commandMatchesDataDir(
   return classifyPostgresDataDir(cmd, pgDir, targetDir) === 'match';
 }
 
-function resolveWindowsPgCtl(): string {
+interface PostgresBinaries {
+  postgres: string;
+  initdb: string;
+  pg_ctl: string;
+}
+
+const POSIX_BIN_PERMISSIONS = 0o555;
+
+export function embeddedPostgresPackageName(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string {
+  switch (platform) {
+    case 'darwin':
+      if (arch === 'arm64' || arch === 'x64') {
+        return `@embedded-postgres/darwin-${arch}`;
+      }
+
+      break;
+    case 'linux':
+      if (
+        arch === 'arm64' ||
+        arch === 'arm' ||
+        arch === 'ia32' ||
+        arch === 'ppc64' ||
+        arch === 'x64'
+      ) {
+        return `@embedded-postgres/linux-${arch}`;
+      }
+
+      break;
+    case 'win32':
+      if (arch === 'x64') {
+        return '@embedded-postgres/windows-x64';
+      }
+
+      break;
+  }
+
+  throw new Error(
+    `Unsupported platform/arch for embedded Postgres: ${platform}/${arch}`,
+  );
+}
+
+function unpackAsarPath(filePath: string): string {
+  return filePath.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+}
+
+async function resolvePostgresBinaries(): Promise<PostgresBinaries> {
   const hostRequire = createRequire(import.meta.url);
   const embeddedPgEntry = hostRequire.resolve('embedded-postgres');
   const embeddedPgRequire = createRequire(embeddedPgEntry);
-  const {pg_ctl: pgCtl} = embeddedPgRequire(
-    '@embedded-postgres/windows-x64',
-  ) as {pg_ctl: string};
+  const pkgName = embeddedPostgresPackageName();
+  const pkgEntry = unpackAsarPath(embeddedPgRequire.resolve(pkgName));
+  const mod = (await import(pathToFileURL(pkgEntry).href)) as PostgresBinaries;
 
-  return pgCtl.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+  return {
+    postgres: unpackAsarPath(mod.postgres),
+    initdb: unpackAsarPath(mod.initdb),
+    pg_ctl: unpackAsarPath(mod.pg_ctl),
+  };
+}
+
+/**
+ * Ensures a bundled Postgres binary is executable without mutating read-only install directories:
+ * - On Windows, POSIX mode bits do not govern execution and `chmod` fails with `EPERM` under `Program Files`.
+ * - On POSIX, checks `X_OK` first so already-executable binaries on read-only mounts (AppImage, `/Applications`)
+ *   never trigger `chmod`.
+ */
+export async function ensureBinaryExecutable(
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  if (platform === 'win32') return;
+
+  try {
+    await access(filePath, fsConstants.X_OK);
+
+    return;
+  } catch {
+    // Missing execute bit for the current user; try to add read/execute bits below.
+  }
+
+  const info = await stat(filePath);
+
+  if ((info.mode & POSIX_BIN_PERMISSIONS) !== POSIX_BIN_PERMISSIONS) {
+    await chmod(filePath, info.mode | POSIX_BIN_PERMISSIONS);
+  }
+}
+
+/**
+ * Verifies (and, when writable, rehydrates) POSIX shared-library symlinks bundled by `@embedded-postgres/*`.
+ * Read-only installs (AppImage, `/Applications`) already carry intact symlinks and never write to disk.
+ */
+async function ensurePostgresSymlinks(postgresPath: string): Promise<void> {
+  if (process.platform === 'win32') return;
+
+  const packageRoot = resolve(dirname(postgresPath), '..', '..');
+  const hydrateScript = join(packageRoot, 'scripts', 'hydrate-symlinks.js');
+  if (!existsSync(hydrateScript)) return;
+
+  const {hydrateSymlinks, symlinkFile} = (await import(
+    pathToFileURL(hydrateScript).href
+  )) as {
+    hydrateSymlinks: () => Promise<void>;
+    symlinkFile: string;
+  };
+
+  if (!symlinkFile || !existsSync(symlinkFile)) return;
+
+  const verify = async () => {
+    const entries = JSON.parse(await readFile(symlinkFile, 'utf8')) as Array<{
+      target: string;
+    }>;
+
+    await Promise.all(
+      entries.map(({target}) => access(resolve(packageRoot, target))),
+    );
+  };
+
+  try {
+    await verify();
+  } catch {
+    await hydrateSymlinks();
+    await verify();
+  }
+}
+
+function resolvePosixRootDropIds(): {uid: number; gid: number} | undefined {
+  if (process.platform === 'win32' || process.getuid?.() !== 0) {
+    return undefined;
+  }
+
+  try {
+    const uid = Number.parseInt(
+      execFileSync('id', ['-u', PG_USER], {encoding: 'utf8'}).trim(),
+      10,
+    );
+
+    const gid = Number.parseInt(
+      execFileSync('id', ['-g', PG_USER], {encoding: 'utf8'}).trim(),
+      10,
+    );
+
+    if (Number.isInteger(uid) && Number.isInteger(gid)) {
+      return {uid, gid};
+    }
+  } catch {
+    // Handled below.
+  }
+
+  throw new Error(
+    `Postgres cannot run as root and no "${PG_USER}" user was found to drop privileges to.`,
+  );
+}
+
+const activePosixChildren = new Set<ChildProcess>();
+let exitHookRegistered = false;
+
+function registerPosixExitCleanup(child: ChildProcess): void {
+  activePosixChildren.add(child);
+  child.once('exit', () => activePosixChildren.delete(child));
+
+  if (exitHookRegistered) return;
+  exitHookRegistered = true;
+
+  process.once('exit', () => {
+    for (const proc of activePosixChildren) {
+      if (proc.pid) {
+        try {
+          process.kill(proc.pid, 'SIGINT');
+        } catch {
+          // Process already exited.
+        }
+      }
+    }
+
+    activePosixChildren.clear();
+  });
 }
 
 async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
@@ -389,16 +556,15 @@ export async function startEmbeddedPostgres(options: {
   const {databaseDir, persistent = true} = options;
   mkdirSync(databaseDir, {recursive: true, mode: 0o700});
 
-  const winPgCtl =
-    process.platform === 'win32' ? resolveWindowsPgCtl() : undefined;
-
+  const bins = await resolvePostgresBinaries();
+  const isWin = process.platform === 'win32';
   const pgLogFile = join(dirname(databaseDir), 'postgres.log');
 
   // Use `spawn` with `stdio: 'ignore'` instead of `execFile`: on Windows, `postgres.exe` inherits open
   // stdout/stderr pipes from `pg_ctl.exe`, which would keep `execFile` waiting forever after `pg_ctl` exits.
   const runPgCtl = (args: string[]) =>
     new Promise<void>((resolveCtl, rejectCtl) => {
-      const child = spawn(winPgCtl!, args, {
+      const child = spawn(bins.pg_ctl, args, {
         windowsHide: true,
         stdio: 'ignore',
         env: {...process.env, LC_MESSAGES: 'C'},
@@ -429,14 +595,26 @@ export async function startEmbeddedPostgres(options: {
   await clearStalePid(
     databaseDir,
     options.onLog,
-    winPgCtl
+    isWin
       ? () => runPgCtl(['stop', '-D', databaseDir, '-m', 'fast'])
       : undefined,
   );
 
   const port = await findFreePort();
   const errorLines: string[] = [];
-  const forwardError = options.onError ?? (err => console.error('[pg]', err));
+
+  const recordLog = (line: string) => {
+    for (const entry of line.split(/\r?\n/)) {
+      const trimmed = entry.trim();
+      if (trimmed) errorLines.push(trimmed);
+    }
+
+    if (errorLines.length > 20) errorLines.splice(0, errorLines.length - 20);
+    options.onLog?.(line);
+  };
+
+  // Keep Postgres strictly on loopback and tune planner defaults for local SSD/NVMe.
+  // Only allocate larger buffer pools for persistent non-test clusters so parallel test clusters stay lightweight.
   const postgresFlags = [
     '-c',
     'listen_addresses=127.0.0.1',
@@ -456,50 +634,10 @@ export async function startEmbeddedPostgres(options: {
       : []),
   ];
 
-  const pg = new EmbeddedPostgres({
-    databaseDir,
-    port,
-    user: PG_USER,
-    password: PG_PASSWORD,
-    authMethod: 'password',
-    persistent,
-    // Remakes the binaries' symlinks when their postinstall didn't run (npm skips install scripts it wasn't allowed).
-    autoRehydrateSymlinks: true,
-    // Always initialize clusters with UTF8 so Finder-launched apps (LC_CTYPE=C) never default to SQL_ASCII,
-    // where json ->> rejects any \u escape above \u007f.
-    initdbFlags: ['-E', 'UTF8', '--no-locale'],
-    // Keep Postgres strictly on loopback and tune planner defaults for local SSD/NVMe.
-    // Only allocate larger buffer pools for persistent non-test clusters so parallel test clusters stay lightweight.
-    postgresFlags,
-    onLog: line => {
-      const text = String(line ?? '');
-
-      for (const entry of text.split(/\r?\n/)) {
-        const trimmed = entry.trim();
-        if (trimmed) errorLines.push(trimmed);
-      }
-
-      if (errorLines.length > 20) errorLines.splice(0, errorLines.length - 20);
-      options.onLog?.(text);
-    },
-    onError: err => {
-      const text = err instanceof Error ? err.message : String(err ?? '');
-
-      for (const line of text.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (trimmed) errorLines.push(trimmed);
-      }
-
-      if (errorLines.length > 20) errorLines.splice(0, errorLines.length - 20);
-      forwardError(err);
-    },
-  });
-
   const runPg = async (step: string, fn: () => Promise<void>) => {
     try {
       await fn();
     } catch (err) {
-      // `embedded-postgres` rejects with `undefined` when `pg_ctl` fails after logging to `onError`.
       let detail = errorLines.slice(-3).join(' | ');
 
       if (err instanceof Error && err.message) {
@@ -517,16 +655,82 @@ export async function startEmbeddedPostgres(options: {
     }
   };
 
+  await ensurePostgresSymlinks(bins.postgres);
+  const permissionIds = resolvePosixRootDropIds();
+
   if (!existsSync(join(databaseDir, 'PG_VERSION'))) {
-    await runPg('initialise', () => pg.initialise());
+    await runPg('initialise', async () => {
+      await ensureBinaryExecutable(bins.initdb);
+      await ensureBinaryExecutable(bins.postgres);
+
+      const passwordFile = resolve(
+        tmpdir(),
+        `n8n-werk-pg-pw-${randomBytes(6).toString('hex')}`,
+      );
+
+      await writeFile(passwordFile, `${PG_PASSWORD}\n`, {mode: 0o600});
+
+      try {
+        await new Promise<void>((resolveInit, rejectInit) => {
+          // Always initialize clusters with UTF8 so Finder-launched apps (LC_CTYPE=C) never default to SQL_ASCII,
+          // where json ->> rejects any \u escape above \u007f.
+          const child = spawn(
+            bins.initdb,
+            [
+              `--pgdata=${databaseDir}`,
+              '--auth=password',
+              `--username=${PG_USER}`,
+              `--pwfile=${passwordFile}`,
+              '--lc-messages=C',
+              '-E',
+              'UTF8',
+              '--no-locale',
+            ],
+            {
+              ...permissionIds,
+              windowsHide: true,
+              env: {...process.env, LC_MESSAGES: 'C'},
+            },
+          );
+
+          let stderrOutput = '';
+          child.stdout?.on('data', (chunk: Buffer) => {
+            recordLog(chunk.toString('utf8'));
+          });
+
+          child.stderr?.on('data', (chunk: Buffer) => {
+            const text = chunk.toString('utf8');
+            stderrOutput += text;
+            recordLog(`[STDERR] ${text}`);
+          });
+
+          child.once('error', rejectInit);
+          child.once('close', (code, signal) => {
+            if (code === 0) {
+              resolveInit();
+
+              return;
+            }
+
+            rejectInit(
+              new Error(
+                `initdb failed (code: ${code ?? 'null'}, signal: ${signal ?? 'null'}): ${stderrOutput.trim()}`,
+              ),
+            );
+          });
+        });
+      } finally {
+        await unlink(passwordFile).catch(() => {});
+      }
+    });
   }
 
   const url = `postgres://${PG_USER}:${PG_PASSWORD}@127.0.0.1:${port}/postgres`;
 
-  // On Windows, spawn via `pg_ctl.exe` instead of `embedded-postgres`'s direct `postgres.exe` spawn: `pg_ctl.exe`
-  // automatically drops elevated Administrator tokens via CreateRestrictedToken (just like `initdb.exe`), hides
-  // the console window, waits cleanly with `-w`, and performs a clean fast shutdown instead of `taskkill /F`.
-  if (winPgCtl) {
+  // On Windows, spawn via `pg_ctl.exe` instead of direct `postgres.exe`: `pg_ctl.exe` automatically drops
+  // elevated Administrator tokens via CreateRestrictedToken (just like `initdb.exe`), hides the console window,
+  // waits cleanly with `-w`, and performs a clean fast shutdown instead of `taskkill /F`.
+  if (isWin) {
     // Keep postgres.log outside databaseDir: on Windows, crash-recovery SyncDataDirectory() walks every file
     // inside PGDATA and hits a sharing violation if pg_ctl holds postgres.log open there.
     const pgOpts = ['-p', String(port), ...postgresFlags].join(' ');
@@ -590,17 +794,82 @@ export async function startEmbeddedPostgres(options: {
     };
   }
 
-  await runPg('start', () => pg.start());
+  let child: ChildProcess | undefined;
+
+  await runPg('start', async () => {
+    await ensureBinaryExecutable(bins.postgres);
+
+    await new Promise<void>((resolveStart, rejectStart) => {
+      let settled = false;
+      const proc = spawn(
+        bins.postgres,
+        ['-D', databaseDir, '-p', String(port), ...postgresFlags],
+        {
+          ...permissionIds,
+          env: {...process.env, LC_MESSAGES: 'C'},
+        },
+      );
+
+      child = proc;
+      registerPosixExitCleanup(proc);
+
+      proc.stderr?.on('data', (chunk: Buffer) => {
+        const text = chunk.toString('utf8');
+        recordLog(text);
+
+        if (
+          !settled &&
+          text.includes('database system is ready to accept connections')
+        ) {
+          settled = true;
+          resolveStart();
+        }
+      });
+
+      proc.once('error', err => {
+        if (settled) return;
+        settled = true;
+        rejectStart(err);
+      });
+
+      proc.once('close', (code, signal) => {
+        if (settled) return;
+        settled = true;
+        rejectStart(
+          new Error(
+            `postgres exited before ready (code: ${code ?? 'null'}, signal: ${signal ?? 'null'})`,
+          ),
+        );
+      });
+    });
+  });
 
   let stopped = false;
+  let stopping: Promise<void> | null = null;
 
   return {
     url,
     port,
     stop: async () => {
       if (stopped) return;
-      stopped = true;
-      await pg.stop();
+      if (stopping) return stopping;
+
+      stopping = (async () => {
+        const proc = child;
+
+        if (proc && proc.exitCode === null && proc.signalCode === null) {
+          await new Promise<void>(resolveStop => {
+            proc.once('exit', () => resolveStop());
+            proc.kill('SIGINT');
+          });
+        }
+
+        stopped = true;
+      })().finally(() => {
+        stopping = null;
+      });
+
+      return stopping;
     },
   };
 }
