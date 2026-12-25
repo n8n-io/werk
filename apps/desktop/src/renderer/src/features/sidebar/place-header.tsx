@@ -355,6 +355,14 @@ export function PlaceHeader({
       </span>
     );
 
+  // A main checkout's icon opens its branch picker, so in a project's tree it never gives way to the fold chevron:
+  // that one shows after the name, under the pointer or the keyboard (project-tree.css).
+  const keepsIcon =
+    (kind === 'local' || kind === 'cloud') &&
+    !!iconPicker &&
+    !renaming &&
+    !removing;
+
   const row = (
     <SidebarRow
       active={active}
@@ -408,13 +416,16 @@ export function PlaceHeader({
         }}
       >
         {placeIcon && (
-          <span data-place-icon="" className="contents">
+          <span
+            data-place-icon={keepsIcon ? 'picker' : ''}
+            className="contents"
+          >
             {placeIcon}
           </span>
         )}
         {/* In a project's tree the slot is the fold: a checkout shows its state there and, under the pointer or with
         the keyboard on its name, this chevron; Threads, which has no state, always this (project-tree.css). */}
-        {fold && (
+        {fold && !keepsIcon && (
           <span
             data-place-chevron=""
             className="hidden h-5 w-4 shrink-0 items-center justify-center text-muted-soft"
@@ -500,6 +511,7 @@ export function PlaceHeader({
                   <ChevronDownIcon
                     size={12}
                     aria-hidden
+                    data-place-chevron-after={keepsIcon ? '' : undefined}
                     className={cn(
                       'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none in-[.project-tree]:hidden',
                       fold.folded && '-rotate-90',

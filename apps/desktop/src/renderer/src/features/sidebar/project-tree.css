@@ -71,8 +71,15 @@
   .group\/row:is(:hover, :has([data-place-name]:focus-visible)):not(
     :has([data-place-icon] [data-popup-open])
   )
-  [data-place-icon] {
+  [data-place-icon]:not([data-place-icon='picker']) {
   display: none;
+}
+
+/* A main checkout's icon opens its branch picker and stays; its chevron shows after its name instead. */
+.project-tree
+  .group\/row:is(:hover, :has([data-place-name]:focus-visible))
+  [data-place-chevron-after] {
+  display: block;
 }
 
 /* Threads: titles on the place's label column, sub-threads a step in. */
@@ -157,6 +164,7 @@
   .group\/row:is(
     :hover,
     :has([data-row-actions] :focus-visible),
+    :has(> [data-row-pin]:focus-visible),
     :has([data-row-actions] [data-popup-open])
   )
   > [data-row-end] {
@@ -167,10 +175,23 @@
   .group\/row:is(
     :hover,
     :has([data-row-actions] :focus-visible),
+    :has(> [data-row-pin]:focus-visible),
     :has([data-row-actions] [data-popup-open])
   )
   > [data-row-pin] {
   display: flex;
+  overflow: visible;
+  width: auto;
+  margin-right: 4px;
+}
+
+/* An unpinned row's pin waits with no room rather than no box: focus can't move to what isn't drawn, so Shift+Tab
+   from the menu would skip it. */
+.project-tree .group\/row > [data-row-pin][aria-pressed='false'] {
+  display: flex;
+  overflow: hidden;
+  width: 0;
+  margin-right: 0;
 }
 
 .project-tree [data-row-actions] > span {

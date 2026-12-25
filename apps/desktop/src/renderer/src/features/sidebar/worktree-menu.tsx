@@ -45,21 +45,20 @@ import type {Run} from './use-git-actions';
  * chevron under the pointer, so the menu offers them too.
  */
 function actionItems(actions: PlaceAction[] | undefined): ReactNode {
-  return (
-    actions?.length &&
-    actions.map(a => (
-      <DropdownMenuItem
-        key={a.key}
-        disabled={!!a.blocked}
-        title={a.blocked}
-        onClick={a.act}
-      >
-        <a.icon size={13} />
-        {a.label}
-        {a.hint && <span className={menuMetaClass}>{a.hint}</span>}
-      </DropdownMenuItem>
-    ))
-  );
+  if (!actions?.length) return null;
+
+  return actions.map(a => (
+    <DropdownMenuItem
+      key={a.key}
+      disabled={!!a.blocked}
+      title={a.blocked}
+      onClick={a.act}
+    >
+      <a.icon size={13} />
+      {a.label}
+      {a.hint && <span className={menuMetaClass}>{a.hint}</span>}
+    </DropdownMenuItem>
+  ));
 }
 
 /**
@@ -273,12 +272,16 @@ export function worktreeMenu({
     placement === 'local' && reveal(project.id, worktree.id),
     move,
     merged && remove,
-    openConflicts && ws && hasConflicts(ws) && (
-      <DropdownMenuItem onClick={openConflicts}>
-        <GitMergeIcon size={13} />
-        Resolve conflicts…
-      </DropdownMenuItem>
-    ),
+    // Its git actions, when listed above, already offer it.
+    !actions?.some(a => a.key === 'resolve') &&
+      openConflicts &&
+      ws &&
+      hasConflicts(ws) && (
+        <DropdownMenuItem onClick={openConflicts}>
+          <GitMergeIcon size={13} />
+          Resolve conflicts…
+        </DropdownMenuItem>
+      ),
     !merged && remove,
   );
 }
@@ -353,15 +356,18 @@ export function mainMenu({
         pl === 'local' && folder !== null && reveal(project.id, null),
       )}
       {pl === 'cloud' && cloudItems}
-      {openConflicts && status && hasConflicts(status.current) && (
-        <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={openConflicts}>
-            <GitMergeIcon size={13} />
-            Resolve conflicts…
-          </DropdownMenuItem>
-        </>
-      )}
+      {!actions?.some(a => a.key === 'resolve') &&
+        openConflicts &&
+        status &&
+        hasConflicts(status.current) && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={openConflicts}>
+              <GitMergeIcon size={13} />
+              Resolve conflicts…
+            </DropdownMenuItem>
+          </>
+        )}
     </>
   );
 }
