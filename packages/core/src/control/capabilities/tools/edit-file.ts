@@ -7,6 +7,7 @@ import {
   matchLineNumbers,
   nearestLineHint,
 } from './edit-diagnostics.ts';
+import {inFileTurn} from './file-queue.ts';
 
 export const editFile = toolFromDef({
   description:
@@ -31,42 +32,45 @@ export const editFile = toolFromDef({
     };
   },
   files: ({path}) => [path],
-  async run({path: p, old_string, new_string, replace_all}, {sandbox}) {
+  async run({path: p, old_string, new_string, replace_all}, {sandbox, signal}) {
     if (old_string === new_string) {
       return fail(
         `old_string and new_string are identical; nothing changed in ${p}. Change new_string or move on.`,
       );
     }
 
-    const text = await sandbox.readFile(p);
-    const count = text.split(old_string).length - 1;
+    // Parallel edits to this file wait their turn from read to write, so none overwrites another's change.
+    return inFileTurn(sandbox, p, signal, async () => {
+      const text = await sandbox.readFile(p);
+      const count = text.split(old_string).length - 1;
 
-    if (count === 0) {
-      const hint = nearestLineHint(text, old_string);
+      if (count === 0) {
+        const hint = nearestLineHint(text, old_string);
 
-      return fail(
-        `old_string not found in ${p}.${hint ? ` ${hint}` : ''} Read the file again and match it exactly.`,
+        return fail(
+          `old_string not found in ${p}.${hint ? ` ${hint}` : ''} Read the file again and match it exactly.`,
+        );
+      }
+
+      if (count > 1 && !replace_all) {
+        const where = formatMatchLines(matchLineNumbers(text, old_string));
+
+        return fail(
+          `old_string matches ${count} times in ${p}${where ? ` (${where})` : ''}. Include more context or set replace_all.`,
+        );
+      }
+
+      const updated = replace_all
+        ? text.split(old_string).join(new_string)
+        : text.replace(old_string, () => new_string);
+
+      await sandbox.writeFile(p, updated);
+
+      return ok(
+        `Edited ${p} (${count} replacement${count > 1 ? 's' : ''}).`,
+        `Edited ${p}`,
       );
-    }
-
-    if (count > 1 && !replace_all) {
-      const where = formatMatchLines(matchLineNumbers(text, old_string));
-
-      return fail(
-        `old_string matches ${count} times in ${p}${where ? ` (${where})` : ''}. Include more context or set replace_all.`,
-      );
-    }
-
-    const updated = replace_all
-      ? text.split(old_string).join(new_string)
-      : text.replace(old_string, () => new_string);
-
-    await sandbox.writeFile(p, updated);
-
-    return ok(
-      `Edited ${p} (${count} replacement${count > 1 ? 's' : ''}).`,
-      `Edited ${p}`,
-    );
+    });
   },
 });
 

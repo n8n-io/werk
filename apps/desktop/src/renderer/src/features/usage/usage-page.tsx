@@ -732,34 +732,36 @@ function Explorer({
           </div>
 
           {/* Quiet secondary telemetry strip */}
-          <div className="grid grid-cols-3 divide-x divide-hairline-soft border-t border-hairline-soft bg-surface-soft/35 px-2 py-2.5">
-            <SecondaryStat
-              label="Tokens"
-              value={b.tokens > 0 ? formatTokens(b.tokens) : '0'}
-              detail={
-                b.tokens > 0
-                  ? `${formatTokens(b.inputTokens)} in · ${formatTokens(b.outputTokens)} out`
-                  : 'No priced tokens'
-              }
-            />
-            <SecondaryStat
-              label="Cache hit"
-              value={cacheHitPct}
-              detail={
-                b.cacheReadTokens > 0
-                  ? `${formatTokens(b.cacheReadTokens)} cached`
-                  : 'No cache reads'
-              }
-            />
-            <SecondaryStat
-              label="Model calls"
-              value={b.calls.toLocaleString()}
-              detail={
-                b.calls > 0 && b.total > 0
-                  ? `${usd(b.total / b.calls)} / call`
-                  : 'No priced calls'
-              }
-            />
+          <div className="@container/stats border-t border-hairline-soft bg-surface-soft/35 px-2 py-2.5">
+            <div className="grid gap-1.5 divide-hairline-soft @2xl/stats:grid-cols-3 @2xl/stats:gap-0 @2xl/stats:divide-x">
+              <SecondaryStat
+                label="Tokens"
+                value={b.tokens > 0 ? formatTokens(b.tokens) : '0'}
+                detail={
+                  b.tokens > 0
+                    ? `${formatTokens(b.inputTokens)} in · ${formatTokens(b.outputTokens)} out`
+                    : 'No priced tokens'
+                }
+              />
+              <SecondaryStat
+                label="Cache hit"
+                value={cacheHitPct}
+                detail={
+                  b.cacheReadTokens > 0
+                    ? `${formatTokens(b.cacheReadTokens)} cached`
+                    : 'No cache reads'
+                }
+              />
+              <SecondaryStat
+                label="Model calls"
+                value={b.calls.toLocaleString()}
+                detail={
+                  b.calls > 0 && b.total > 0
+                    ? `${usd(b.total / b.calls)} / call`
+                    : 'No priced calls'
+                }
+              />
+            </div>
           </div>
         </section>
 
@@ -807,7 +809,7 @@ function Explorer({
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-(--radius-card) border border-hairline-soft bg-surface-card">
+            <div className="overflow-x-auto rounded-(--radius-card) border border-hairline-soft bg-surface-card *:min-w-[680px]">
               {/* Column header row */}
               <div className="grid grid-cols-[minmax(0,1fr)_136px_92px_68px_80px_96px] items-center gap-3 border-b border-hairline-soft bg-surface-soft/30 px-4 py-2 type-caption text-muted-soft">
                 <span>
@@ -1051,7 +1053,7 @@ function Explorer({
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-(--radius-card) border border-hairline-soft bg-surface-card">
+          <div className="overflow-x-auto rounded-(--radius-card) border border-hairline-soft bg-surface-card *:min-w-[600px]">
             <div className="grid grid-cols-[minmax(0,1fr)_148px_84px_60px_96px] items-center gap-3 border-b border-hairline-soft bg-surface-soft/30 px-4 py-2 type-caption text-muted-soft">
               <span>Thread</span>
               <span>Model</span>
@@ -1230,7 +1232,7 @@ function SecondaryStat({
 }) {
   return (
     <div className="flex min-w-0 items-baseline justify-between gap-2 px-3">
-      <div className="flex min-w-0 items-baseline gap-2">
+      <div className="flex shrink-0 items-baseline gap-2">
         <span className="shrink-0 type-caption text-muted-soft">{label}</span>
         <span className="type-small font-semibold whitespace-nowrap text-ink tabular-nums">
           {value}

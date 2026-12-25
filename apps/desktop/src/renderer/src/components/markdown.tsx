@@ -169,7 +169,7 @@ function renderCode(
       className={cn(
         'group/code relative',
         tag &&
-          'after:pointer-events-none after:absolute after:top-1.5 after:right-2.5 after:font-mono after:text-[11px] after:leading-5 after:text-muted-soft after:lowercase after:transition-opacity after:duration-(--duration-fast) after:content-[attr(data-lang)] hover:after:opacity-0',
+          'after:pointer-events-none after:absolute after:top-1.5 after:right-2.5 after:font-mono after:text-[11px] after:leading-5 after:text-muted-soft after:lowercase after:transition-opacity after:duration-(--duration-fast) after:content-[attr(data-lang)] hover:after:opacity-0 [@media(hover:none)]:after:right-10',
         BLOCK,
       )}
       data-lang={tag}

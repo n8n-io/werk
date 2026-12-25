@@ -274,7 +274,7 @@ function TaskRow({
               e.stopPropagation();
               onOpenThread(task.thread!.id);
             }}
-            className="h-6 px-2 text-[11px] text-muted-ink opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
+            className="h-6 px-2 text-[11px] text-muted-ink opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
           >
             Open
           </Button>
@@ -292,7 +292,7 @@ function TaskRow({
               'h-6 gap-1 px-2 text-[11px] text-muted-ink transition-opacity hover:text-ink',
               running
                 ? 'opacity-100'
-                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
             )}
           >
             {running ? <SpinnerIcon size={10} /> : <PlayIcon size={10} />}

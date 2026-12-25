@@ -370,7 +370,7 @@ export function VoiceHud({
 
           <div className="flex shrink-0 items-center gap-0.5">
             {/* Secondary controls fade in softly on hover so the card stays serene */}
-            <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/hud:opacity-100 focus-within:opacity-100">
+            <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/hud:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
               <button
                 type="button"
                 onClick={() =>

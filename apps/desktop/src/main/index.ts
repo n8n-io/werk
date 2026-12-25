@@ -43,7 +43,7 @@ import {
 import {AccountManager, type StoredAccountSession} from './account';
 import {AppBrowser} from './browser';
 import {cliInstallHandlers} from './cli-install';
-import {DataInUseError, DevData} from './dev-data';
+import {DataInUseError, DevData, resolveDevDataDirs} from './dev-data';
 import {registerDevHubImports} from './devhub-import';
 import {
   desktopShell,
@@ -105,7 +105,11 @@ mark('main-loaded');
 /** The old folder, when it's still there next to the new one: it was never moved, so the host takes in its memory. */
 let leftBehind: string | undefined;
 
-if (!DevData.enabled && !app.commandLine.hasSwitch('user-data-dir')) {
+const explicitUserData = Boolean(
+  app.commandLine.getSwitchValue('user-data-dir').trim(),
+);
+
+if (!DevData.enabled && !explicitUserData) {
   const resolved = resolveAndMigrateUserData(app.getPath('appData'));
   app.setPath('userData', resolved.dir);
   leftBehind = resolved.leftBehind;
@@ -115,28 +119,20 @@ if (!DevData.enabled && !app.commandLine.hasSwitch('user-data-dir')) {
 // saved dev profiles stay reachable), or the saved or fresh one last picked from the DEV pill; the stable app's folder
 // only after a manual takeover from there. A test's --user-data-dir is used as given.
 const appDataDir = app.getPath('appData');
-const werkDevDir = `${app.getPath('userData')} Dev`;
-const legacyDevDir = join(appDataDir, 'n8n Loop Dev');
-const useLegacyDevDir = !existsSync(werkDevDir) && existsSync(legacyDevDir);
-const werkDevProfilesDir = `${app.getPath('userData')} Dev Profiles`;
-const legacyDevProfilesDir = join(appDataDir, 'n8n Loop Dev Profiles');
-const devProfilesDir =
-  useLegacyDevDir ||
-  (!existsSync(werkDevProfilesDir) && existsSync(legacyDevProfilesDir))
-    ? legacyDevProfilesDir
-    : werkDevProfilesDir;
+const devDataDirs = resolveDevDataDirs({
+  appDataDir,
+  userDataDir: app.getPath('userData'),
+  explicitUserData,
+});
 
 const devData = new DevData(
-  app.commandLine.hasSwitch('user-data-dir')
-    ? app.getPath('userData')
-    : useLegacyDevDir
-      ? legacyDevDir
-      : werkDevDir,
-  app.getPath('userData'),
-  devProfilesDir,
+  devDataDirs.own,
+  devDataDirs.stable,
+  devDataDirs.root,
+  {pinned: devDataDirs.pinned},
 );
 
-if (DevData.enabled) devData.apply();
+if (DevData.enabled && !explicitUserData) devData.apply();
 
 // Forward protocol launches before a second packaged copy tries to open the same data folder.
 if (

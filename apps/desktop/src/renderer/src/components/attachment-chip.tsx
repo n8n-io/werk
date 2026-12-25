@@ -118,7 +118,7 @@ export function AttachmentChip({
           type="button"
           onClick={onRemove}
           title={`Remove ${name}`}
-          className="absolute top-0.5 right-0.5 hidden rounded-full bg-ink/70 p-0.5 text-surface group-hover/chip:block focus-visible:block max-md:block"
+          className="absolute top-0.5 right-0.5 hidden rounded-full bg-ink/70 p-0.5 text-surface group-hover/chip:block focus-visible:block max-md:block [@media(hover:none)]:block"
         >
           <XIcon size={12} />
         </button>

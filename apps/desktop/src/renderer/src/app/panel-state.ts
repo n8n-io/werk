@@ -1,6 +1,10 @@
 import type {ModPanelContribution} from '@n8n-werk/protocol/host-api/mods';
 
-import {useSidebarWidth} from '../features/sidebar/use-sidebar-width';
+import {
+  PAGE_MIN_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  useSidebarWidth,
+} from '../features/sidebar/use-sidebar-width';
 
 export const PANEL_TABS = [
   'changes',
@@ -85,6 +89,45 @@ export type BarPosition = (typeof BAR_POSITIONS)[number];
 /** Where the panel sits: on the page's right, or across its bottom (for tall, narrow windows such as a vertical monitor). */
 export const PANEL_DOCKS = ['right', 'bottom'] as const;
 export type PanelDock = (typeof PANEL_DOCKS)[number];
+
+/**
+ * Where to draw the panel: where the user put it, but across the bottom while the window has no room for it beside the
+ * sidebar and a readable page (a tablet, an unfolded phone). The user's choice is kept for when there's room again.
+ */
+export const fitPanelDock = (
+  dock: PanelDock,
+  windowWidth: number,
+  leftWidth: number,
+): PanelDock =>
+  windowWidth - leftWidth < PAGE_MIN_WIDTH + SIDEBAR_MIN_WIDTH
+    ? 'bottom'
+    : dock;
+
+/** The right panel's width to draw: the stored width, narrowed so the page beside it keeps room. */
+export const fitPanelWidth = (
+  width: number,
+  windowWidth: number,
+  leftWidth: number,
+): number =>
+  Math.max(
+    SIDEBAR_MIN_WIDTH,
+    Math.min(width, windowWidth - leftWidth - PAGE_MIN_WIDTH),
+  );
+
+/**
+ * Raises a right-docked panel's drawn width to `minWidth` (for wider inspectors like todos or mods), capped so the
+ * page beside it still keeps `PAGE_MIN_WIDTH`.
+ */
+export const fitMinPanelWidth = (
+  drawnWidth: number,
+  minWidth: number,
+  windowWidth: number,
+  leftWidth: number,
+): number =>
+  Math.max(
+    drawnWidth,
+    Math.min(minWidth, windowWidth - leftWidth - PAGE_MIN_WIDTH),
+  );
 
 /** The panel's width, kept across launches, with the same limits as the left sidebar. */
 export const usePanelWidth = () => useSidebarWidth({key: 'rokura.panel.width'});
