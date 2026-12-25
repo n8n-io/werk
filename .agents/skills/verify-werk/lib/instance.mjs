@@ -217,18 +217,186 @@ export async function reload(state = requireState()) {
   return waitReady(state, 60_000, before);
 }
 
-function pgPid() {
+function splitCommandArgs(cmd) {
+  const args = [];
+  let current = '';
+  let quote = null;
+
+  for (const ch of cmd) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        args.push(current);
+        current = '';
+      }
+    } else {
+      current += ch;
+    }
+  }
+
+  if (current) args.push(current);
+
+  return args;
+}
+
+function isPostgresExecutable(exe) {
+  const base = exe.replaceAll('\\', '/').split('/').pop()?.toLowerCase() ?? '';
+
+  return (
+    base === 'postgres' ||
+    base === 'postgres.exe' ||
+    base === 'postmaster' ||
+    base === 'postmaster.exe'
+  );
+}
+
+function extractPgDataDir(args) {
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '-D' || arg === '--pgdata') return args[i + 1] ?? null;
+    if (arg.startsWith('-D') && arg.length > 2) return arg.slice(2);
+    if (arg.startsWith('--pgdata=')) return arg.slice('--pgdata='.length);
+  }
+
+  return null;
+}
+
+/**
+ * Classifies whether a process command/cwd belongs to PostgreSQL running on `pgDir`.
+ * Returns `'owned'`, `'other'`, or `'unknown'` when exact ownership cannot be established.
+ */
+export function classifyPgProcess({
+  argv,
+  cmd,
+  liveCwd,
+  pgDir,
+  platform = process.platform,
+}) {
+  const norm = s => {
+    const cleaned = s.replaceAll('\\', '/').replace(/\/+$/, '');
+
+    return platform === 'win32' || platform === 'darwin'
+      ? cleaned.toLowerCase()
+      : cleaned;
+  };
+
+  const candidates = [...new Set([pgDir, real(pgDir)])]
+    .filter(Boolean)
+    .map(norm);
+
+  const parsedArgv =
+    argv ??
+    (cmd && cmd.includes('\0')
+      ? cmd.split('\0').filter(Boolean)
+      : cmd &&
+          (cmd.includes('"') ||
+            cmd.includes("'") ||
+            /^(?:[A-Za-z]:[\\/]|\\\\)/.test(cmd.trim()))
+        ? splitCommandArgs(cmd)
+        : null);
+
+  if (parsedArgv?.length) {
+    if (!isPostgresExecutable(parsedArgv[0])) return 'other';
+    const dataArg = extractPgDataDir(parsedArgv);
+    if (!dataArg) return 'unknown';
+
+    return candidates.includes(norm(dataArg)) ? 'owned' : 'other';
+  }
+
+  if (cmd && liveCwd) {
+    const exe = cmd.trim().split(/\s+/, 1)[0] ?? '';
+    if (!exe) return 'unknown';
+    if (!isPostgresExecutable(exe)) return 'other';
+
+    return candidates.includes(norm(liveCwd)) ||
+      candidates.includes(norm(real(liveCwd)))
+      ? 'owned'
+      : 'other';
+  }
+
+  return 'unknown';
+}
+
+function inspectPgProcess(pid, pgDir) {
+  if (process.platform === 'linux') {
+    try {
+      const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+
+      return classifyPgProcess({cmd, pgDir, platform: 'linux'});
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  if (process.platform === 'win32') {
+    try {
+      const cmd = execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine`,
+        ],
+        {encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore']},
+      ).trim();
+
+      return cmd
+        ? classifyPgProcess({cmd, pgDir, platform: 'win32'})
+        : 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
   try {
-    const pid = Number(
-      readFileSync(join(paths.data, 'embedded-pg', 'postmaster.pid'), 'utf8')
+    const comm = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+
+    if (!comm) return 'unknown';
+    if (!isPostgresExecutable(comm)) return 'other';
+
+    const lsofOut = execFileSync(
+      'lsof',
+      ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'],
+      {encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore']},
+    );
+
+    const cwdLine = lsofOut.split(/\r?\n/).find(l => l.startsWith('n'));
+    const liveCwd = cwdLine ? cwdLine.slice(1) : undefined;
+
+    return classifyPgProcess({cmd: comm, liveCwd, pgDir});
+  } catch {
+    return 'unknown';
+  }
+}
+
+function sandboxPgStatus() {
+  const pgDir = join(paths.data, 'embedded-pg');
+  let pid;
+
+  try {
+    const parsed = Number(
+      readFileSync(join(pgDir, 'postmaster.pid'), 'utf8')
         .split(/\r?\n/, 1)[0]
         ?.trim(),
     );
 
-    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+    if (Number.isInteger(parsed) && parsed > 0) pid = parsed;
   } catch {
-    return undefined;
+    return {status: 'none'};
   }
+
+  if (!pid || !alive(pid)) return {status: 'none'};
+
+  return {status: inspectPgProcess(pid, pgDir), pid};
 }
 
 function killGroup(pid, signal) {
@@ -263,22 +431,37 @@ function killGroup(pid, signal) {
   }
 }
 
-/** Stops only the processes recorded in state.json (and the sandbox's embedded Postgres if still running). */
+/** Stops only the processes recorded in state.json (and the sandbox's verified embedded Postgres if still running). */
 export async function stopProcesses(state) {
-  const collectAlive = () =>
-    [...new Set([state?.app?.pid, state?.fake?.pid, pgPid()])].filter(
-      pid => pid && alive(pid),
-    );
-
   // Dead pids are skipped: the OS may have handed them to someone else's process since.
-  const pids = collectAlive();
+  const pids = [state?.app?.pid, state?.fake?.pid].filter(
+    pid => pid && alive(pid),
+  );
 
   for (const pid of pids) killGroup(pid, 'SIGTERM');
-  for (let i = 0; i < 20 && collectAlive().length > 0; i++) await sleep(250);
-  for (const pid of collectAlive()) killGroup(pid, 'SIGKILL');
+  for (let i = 0; i < 20 && pids.some(alive); i++) await sleep(250);
+  for (const pid of pids.filter(alive)) killGroup(pid, 'SIGKILL');
   await sleep(200);
 
-  return collectAlive();
+  const left = pids.filter(alive);
+  const pg = sandboxPgStatus();
+
+  if (pg.status === 'owned') {
+    killGroup(pg.pid, 'SIGTERM');
+    for (let i = 0; i < 20 && alive(pg.pid); i++) await sleep(250);
+
+    if (alive(pg.pid)) {
+      killGroup(pg.pid, 'SIGKILL');
+      await sleep(200);
+    }
+
+    if (alive(pg.pid) && !left.includes(pg.pid)) left.push(pg.pid);
+  } else if (pg.status === 'unknown' && !left.includes(pg.pid)) {
+    // Ownership cannot be verified: never signal an unverified PID, and keep the sandbox intact.
+    left.push(pg.pid);
+  }
+
+  return left;
 }
 
 function wipe() {

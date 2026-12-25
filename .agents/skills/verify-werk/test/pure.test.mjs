@@ -295,3 +295,63 @@ test('prependPath uses the given delimiter and updates case-insensitive Path key
   assert.equal(winEnv.Path, 'C:\\repo\\.bin;C:\\Windows\\System32');
   assert.equal('PATH' in winEnv, false);
 });
+
+test('classifyPgProcess verifies PostgreSQL executable and sandbox data dir', async () => {
+  const {classifyPgProcess} = await import('../lib/instance.mjs');
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '/opt/pg/bin/postgres\0-D\0/tmp/sandbox/data/embedded-pg\0',
+      pgDir: '/tmp/sandbox/data/embedded-pg',
+      platform: 'linux',
+    }),
+    'owned',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '/usr/bin/node\0-D\0/tmp/sandbox/data/embedded-pg\0',
+      pgDir: '/tmp/sandbox/data/embedded-pg',
+      platform: 'linux',
+    }),
+    'other',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '"C:\\pg\\bin\\postgres.exe" -D "C:\\Temp\\sandbox\\data\\embedded-pg"',
+      pgDir: 'C:\\Temp\\sandbox\\data\\embedded-pg',
+      platform: 'win32',
+    }),
+    'owned',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '"C:\\pg\\bin\\postgres.exe" -D "C:\\Temp\\other\\embedded-pg"',
+      pgDir: 'C:\\Temp\\sandbox\\data\\embedded-pg',
+      platform: 'win32',
+    }),
+    'other',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '/opt/pg/bin/postgres',
+      liveCwd: '/tmp/sandbox/data/embedded-pg',
+      pgDir: '/tmp/sandbox/data/embedded-pg',
+      platform: 'darwin',
+    }),
+    'owned',
+  );
+
+  assert.equal(
+    classifyPgProcess({
+      cmd: '/opt/pg/bin/postgres',
+      liveCwd: undefined,
+      pgDir: '/tmp/sandbox/data/embedded-pg',
+      platform: 'darwin',
+    }),
+    'unknown',
+  );
+});
