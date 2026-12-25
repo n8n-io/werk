@@ -6,6 +6,7 @@ import type {
   FlowChoice,
   FlowDecision,
   FlowDefinition,
+  FlowEvidence,
   FlowItem,
   FlowOutcome,
   FlowReview,
@@ -44,6 +45,7 @@ export interface FlowChange {
   /** The attempt the command ended, as it ended. */
   ended?: FlowAttempt;
   decision?: FlowDecision;
+  evidence?: FlowEvidence;
 }
 
 /** The board's ordered stages as a flow: on to the next, back to any earlier one, and a person's OK at each gate. */
@@ -200,6 +202,7 @@ interface Leave {
   actor: FlowActor;
   reason?: string;
   requestId?: string;
+  evidenceId?: string;
   commandId?: string;
   override?: true;
 }
@@ -207,7 +210,15 @@ interface Leave {
 /** Ends the current attempt with a decision and starts the next one, or finishes the item. */
 function leave(
   item: FlowItem,
-  {transition, actor, reason, requestId, commandId, override}: Leave,
+  {
+    transition,
+    actor,
+    reason,
+    requestId,
+    evidenceId,
+    commandId,
+    override,
+  }: Leave,
   history: readonly FlowAttempt[],
   clock: EngineClock,
 ): FlowChange {
@@ -227,6 +238,7 @@ function leave(
     flowVersion: item.flow.version,
     attemptId: item.attempt.id,
     ...(requestId && {requestId}),
+    ...(evidenceId && {evidenceId}),
     outcome,
     from: item.stageId,
     to,
@@ -334,7 +346,10 @@ function ask(
   };
 }
 
-const choiceOf = ({outcome, to}: FlowTransition): FlowChoice => ({
+export const choiceOf = ({
+  outcome,
+  to,
+}: Pick<FlowTransition, 'outcome' | 'to'>): FlowChoice => ({
   id: `${outcome}:${to ?? 'done'}`,
   outcome,
   to,
@@ -469,6 +484,25 @@ function mustBeCurrent(item: FlowItem, expected: number): void {
     );
 }
 
+/** Puts what there is to decide on in front of the person: when the question is new, and again when the work changed. */
+export function presentEvidence(
+  item: FlowItem,
+  evidence: FlowEvidence,
+  clock: EngineClock,
+): FlowChange {
+  if (!item.request) return {item};
+
+  return {
+    item: {
+      ...item,
+      revision: item.revision + 1,
+      request: {...item.request, evidenceId: evidence.id},
+      updatedAt: clock.now(),
+    },
+    evidence,
+  };
+}
+
 /** A person answers the item's open question. */
 export function decideRequest(
   item: FlowItem,
@@ -495,6 +529,7 @@ export function decideRequest(
       actor: {kind: 'person'},
       reason: input.reason,
       requestId: input.requestId,
+      evidenceId: item.request.evidenceId,
       commandId: input.commandId,
     },
     history,

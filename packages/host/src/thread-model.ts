@@ -126,6 +126,25 @@ export function threadModel(
   );
 }
 
+/** A model by its id, for something done for a thread. */
+export function modelById(
+  ctx: AppContext,
+  modelId: string,
+  threadId: string,
+): ResolvedModel {
+  const connection = ctx.settings.connection(modelId);
+  if (!connection)
+    throw new Error('Its model is not available. Pick another in Settings.');
+
+  return resolveModel(
+    connection.config,
+    connection.keys,
+    connection.env,
+    {},
+    {threadId, projectId: ctx.store.thread(threadId)?.projectId},
+  );
+}
+
 /** The model for a quick task (a title, a commit message, a PR draft): the small model the user picked, else the thread provider's own small one; null when there's none. */
 export function smallThreadModel(
   ctx: AppContext,

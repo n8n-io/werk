@@ -194,6 +194,7 @@ export const UsageFeature = z.enum([
   'skills',
   'title',
   'review-guide',
+  'flow-evaluator',
   'bot-draft',
   'action-summary',
   'auto-approval',
