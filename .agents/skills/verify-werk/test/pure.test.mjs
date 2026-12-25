@@ -337,7 +337,7 @@ test('classifyPgProcess verifies PostgreSQL executable and sandbox data dir', as
 
   assert.equal(
     classifyPgProcess({
-      cmd: '/opt/pg/bin/postgres',
+      exe: '/Users/dev/Application Support/n8n Werk/node_modules/pg/bin/postgres',
       liveCwd: '/tmp/sandbox/data/embedded-pg',
       pgDir: '/tmp/sandbox/data/embedded-pg',
       platform: 'darwin',

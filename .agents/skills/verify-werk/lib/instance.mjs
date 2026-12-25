@@ -272,6 +272,7 @@ function extractPgDataDir(args) {
 export function classifyPgProcess({
   argv,
   cmd,
+  exe,
   liveCwd,
   pgDir,
   platform = process.platform,
@@ -288,16 +289,19 @@ export function classifyPgProcess({
     .filter(Boolean)
     .map(norm);
 
-  const parsedArgv =
-    argv ??
-    (cmd && cmd.includes('\0')
-      ? cmd.split('\0').filter(Boolean)
-      : cmd &&
-          (cmd.includes('"') ||
-            cmd.includes("'") ||
-            /^(?:[A-Za-z]:[\\/]|\\\\)/.test(cmd.trim()))
-        ? splitCommandArgs(cmd)
-        : null);
+  let parsedArgv = argv ?? null;
+
+  if (!parsedArgv && cmd) {
+    if (cmd.includes('\0')) {
+      parsedArgv = cmd.split('\0').filter(Boolean);
+    } else if (
+      cmd.includes('"') ||
+      cmd.includes("'") ||
+      /^(?:[A-Za-z]:[\\/]|\\\\)/.test(cmd.trim())
+    ) {
+      parsedArgv = splitCommandArgs(cmd);
+    }
+  }
 
   if (parsedArgv?.length) {
     if (!isPostgresExecutable(parsedArgv[0])) return 'other';
@@ -307,10 +311,10 @@ export function classifyPgProcess({
     return candidates.includes(norm(dataArg)) ? 'owned' : 'other';
   }
 
-  if (cmd && liveCwd) {
-    const exe = cmd.trim().split(/\s+/, 1)[0] ?? '';
-    if (!exe) return 'unknown';
-    if (!isPostgresExecutable(exe)) return 'other';
+  const executable = exe?.trim() || cmd?.trim();
+
+  if (executable && liveCwd) {
+    if (!isPostgresExecutable(executable)) return 'other';
 
     return candidates.includes(norm(liveCwd)) ||
       candidates.includes(norm(real(liveCwd)))
@@ -372,7 +376,7 @@ function inspectPgProcess(pid, pgDir) {
     const cwdLine = lsofOut.split(/\r?\n/).find(l => l.startsWith('n'));
     const liveCwd = cwdLine ? cwdLine.slice(1) : undefined;
 
-    return classifyPgProcess({cmd: comm, liveCwd, pgDir});
+    return classifyPgProcess({exe: comm, liveCwd, pgDir});
   } catch {
     return 'unknown';
   }
@@ -479,7 +483,15 @@ export async function launch({fresh = false, show = false} = {}) {
       return {ok: true, already: true, state: previous, doctor: report};
   }
 
-  if (previous) await stopProcesses(previous);
+  const left = await stopProcesses(previous ?? {});
+
+  if (left.length > 0) {
+    throw new WerkctlError(
+      `could not stop previous sandbox processes (pids: ${left.join(', ')}); refusing to launch`,
+      {stillAlive: left},
+    );
+  }
+
   if (fresh) wipe();
 
   for (const dir of [
