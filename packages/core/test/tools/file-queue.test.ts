@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {editFile} from '../../src/control/capabilities/tools/edit-file.ts';
+import {overlapKey} from '../../src/control/capabilities/tools/file-queue.ts';
 import {multiEdit} from '../../src/control/capabilities/tools/multi-edit.ts';
 import {runScriptTool} from '../../src/control/capabilities/tools/run-script.ts';
 import {writeFile} from '../../src/control/capabilities/tools/write-file.ts';
@@ -215,5 +216,27 @@ test('run_script: parallel fs.edit calls on one file with Promise.all all land',
   assert.equal(
     readFileSync(path.join(dir, 'a.txt'), 'utf8'),
     'ONE\nTWO\nTHREE\n',
+  );
+});
+
+test('a new file reached through a symlinked folder has the same key as its real path', () => {
+  const real = mkdtempSync(path.join(tmpdir(), 'loop-test-'));
+  const link = path.join(
+    mkdtempSync(path.join(tmpdir(), 'loop-test-')),
+    'link',
+  );
+
+  // A junction needs no special rights on Windows; elsewhere the type is ignored.
+  symlinkSync(real, link, 'junction');
+  writeFileSync(path.join(real, 'old.txt'), '');
+
+  assert.equal(
+    overlapKey(path.join(link, 'old.txt')),
+    overlapKey(path.join(real, 'old.txt')),
+  );
+
+  assert.equal(
+    overlapKey(path.join(link, 'new', 'new.txt')),
+    overlapKey(path.join(real, 'new', 'new.txt')),
   );
 });
