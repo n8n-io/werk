@@ -1,11 +1,14 @@
 import {
   BIFROST_PROVIDER_ID,
+  canListEndpointModels,
   claudeCliAuthSchema,
   claudeCliRefresh,
   configFromCatalog,
   discoverBifrostModels,
   discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
+  discoverEndpointModels,
+  EndpointListError,
   listProviders,
   type ModelConfig,
   minimalReasoning,
@@ -238,17 +241,29 @@ function setThreadAccess(
 
 /**
  * Sends a tiny test call through a credential and records the outcome as its status, broadcasting
- * as it starts and ends. Returns at once; a credential with no model to test with stays untested.
+ * as it starts and ends. Returns at once; a credential with no model to test with stays untested. When the user
+ * pressed Test (`explicit`), a custom OpenAI-compatible endpoint first lists its models and is tested on one of them,
+ * and a credential with no model to test with records why, except a subscription.
  */
 export function startCredentialCheck(
   ctx: Pick<SettingsDeps, 'settings' | 'catalog' | 'broadcastSettings'>,
   id: string,
+  {explicit = false}: {explicit?: boolean} = {},
 ): void {
   const {settings} = ctx;
+  const endpoint = settings.credentialDiscoveryTarget(id);
+
+  // Only on Test: adding an endpoint must not send requests the user didn't ask for, or fail before a model is added.
+  if (explicit && endpoint?.apiKey && canListEndpointModels(endpoint)) {
+    checkEndpoint(ctx, id, {...endpoint, apiKey: endpoint.apiKey});
+
+    return;
+  }
+
   const probe = settings.credentialProbe(id, ctx.catalog);
 
   if (!probe) {
-    const target = settings.credentialDiscoveryTarget(id);
+    const target = endpoint;
 
     if (
       target?.providerId === BIFROST_PROVIDER_ID &&
@@ -272,6 +287,23 @@ export function startCredentialCheck(
 
           ctx.broadcastSettings();
         });
+    } else if (
+      explicit &&
+      target &&
+      target.authKind !== 'claude-subscription' &&
+      target.authKind !== 'chatgpt-subscription'
+    ) {
+      // Otherwise Test would end without a result.
+      settings.setCredentialCheck(id, {
+        ok: false,
+        message: settings.credentialHasAuth(id)
+          ? 'Add a model by its ID to test this connection.'
+          : 'Add an API key to test this connection.',
+        needsModel: true,
+        fingerprint: target.fingerprint,
+      });
+
+      ctx.broadcastSettings();
     }
 
     return;
@@ -468,4 +500,75 @@ export function startCredentialCheck(
 
       ctx.broadcastSettings();
     });
+}
+
+/**
+ * Lists a custom endpoint's models and saves them, then tests the connection on a model added by hand or else the
+ * first one listed for this key. With neither, the result says why and, unless the endpoint refused the key, asks for
+ * a model.
+ */
+function checkEndpoint(
+  ctx: Pick<SettingsDeps, 'settings' | 'catalog' | 'broadcastSettings'>,
+  id: string,
+  target: {baseURL?: string; apiKey: string; fingerprint: string},
+): void {
+  const {settings} = ctx;
+  settings.setCredentialCheck(id, 'checking');
+
+  void (async () => {
+    let listError: string | undefined;
+    let keyRejected = false;
+
+    try {
+      const models = await discoverEndpointModels(
+        target.baseURL!,
+        target.apiKey,
+        ctx.catalog,
+      );
+
+      settings.setEndpointModels(id, models, target.fingerprint);
+      ctx.broadcastSettings();
+    } catch (err: unknown) {
+      listError =
+        err instanceof Error ? err.message : "Couldn't list the models.";
+      keyRejected = err instanceof EndpointListError && err.keyRejected;
+    }
+
+    const probe = settings.credentialProbe(id, ctx.catalog);
+    let result: {ok: boolean; message?: string; needsModel?: boolean};
+
+    if (!probe && keyRejected) {
+      // Adding a model won't fix a rejected key.
+      result = {ok: false, message: listError};
+    } else if (!probe) {
+      const addModel = 'Add a model by its ID to test this connection.';
+      let message = `The endpoint listed no chat models. ${addModel}`;
+      if (listError)
+        message = listError.endsWith('by its ID.')
+          ? listError
+          : `${listError} ${addModel}`;
+
+      result = {ok: false, message, needsModel: true};
+    } else {
+      try {
+        await testModelConnection(
+          resolveModel(minimalReasoning(probe.config), probe.keys, {}),
+        );
+
+        result = {ok: true};
+      } catch (err: unknown) {
+        result = {
+          ok: false,
+          message: err instanceof Error ? err.message : 'The check failed.',
+        };
+      }
+    }
+
+    settings.setCredentialCheck(id, {
+      ...result,
+      fingerprint: target.fingerprint,
+    });
+
+    ctx.broadcastSettings();
+  })();
 }

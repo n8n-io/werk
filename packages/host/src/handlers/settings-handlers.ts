@@ -1,6 +1,7 @@
 import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
+  canListEndpointModels,
   chatGptOAuthSchema,
   chatgptSignIn,
   claudeCliAuthSchema,
@@ -10,6 +11,7 @@ import {
   discoverBifrostModels,
   discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
+  discoverEndpointModels,
   inspectClaudeCliSession,
   listProviders,
   minimalReasoning,
@@ -296,7 +298,7 @@ export function settingsHandlers(
       settings.refresh();
       if (!settings.credentials.some(c => c.id === credentialId))
         throw new Error('Credential not found.');
-      startCredentialCheck(ctx, credentialId);
+      startCredentialCheck(ctx, credentialId, {explicit: true});
 
       return publicSettings();
     },
@@ -556,6 +558,33 @@ export function settingsHandlers(
             : filteredCatalog.length > 0
               ? filteredCatalog
               : catalogModels);
+
+        return models.map(
+          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+          }),
+        );
+      }
+
+      // A custom OpenAI-compatible endpoint lists its own models. Listing alone doesn't mark it connected.
+      if (canListEndpointModels(target)) {
+        if (!target.apiKey)
+          throw new Error("Add an API key to list this endpoint's models.");
+        await ctx.refreshCatalog();
+        const models = await discoverEndpointModels(
+          target.baseURL!,
+          target.apiKey,
+          ctx.catalog,
+        );
+
+        settings.setEndpointModels(credentialId, models, target.fingerprint);
+        ctx.broadcastSettings();
 
         return models.map(
           ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({

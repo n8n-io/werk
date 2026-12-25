@@ -119,8 +119,9 @@ function findInProvider(
 
 function inferLab(parts: string[], leaf: string): string | undefined {
   for (const seg of parts) {
-    const mapped = KNOWN_LAB_PREFIXES[seg.replace(/^~/, '').toLowerCase()];
-    if (mapped) return mapped;
+    const key = seg.replace(/^~/, '').toLowerCase();
+    // A segment such as `constructor` must not resolve through the object's prototype.
+    if (Object.hasOwn(KNOWN_LAB_PREFIXES, key)) return KNOWN_LAB_PREFIXES[key];
   }
 
   const lower = leaf.toLowerCase();
@@ -244,6 +245,19 @@ const DEFAULT_BIFROST_CONTEXT = 200_000;
 const DEFAULT_CONTEXT_LIMIT = 200_000;
 
 /**
+ * Why a fetch failed, without its message: Node's fetch quotes an invalid header value, which can be the key.
+ */
+export function fetchFailure(err: unknown): string {
+  if (err instanceof Error && err.name === 'TimeoutError')
+    return 'it did not answer in time.';
+  const code = (err as {cause?: {code?: unknown}} | undefined)?.cause?.code;
+
+  return typeof code === 'string' && /^[A-Z0-9_]+$/.test(code)
+    ? `network error (${code}).`
+    : 'network error.';
+}
+
+/**
  * Queries a Bifrost gateway's `/openai/v1/models` endpoint using the user's virtual key
  * and enriches each allowed model with metadata from the models.dev catalog.
  */
@@ -274,8 +288,7 @@ export async function discoverBifrostModels(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Network error';
-    throw new Error(`Could not reach Bifrost gateway: ${msg}`);
+    throw new Error(`Could not reach Bifrost gateway: ${fetchFailure(err)}`);
   }
 
   if (res.status === 401 || res.status === 403) {
