@@ -360,7 +360,9 @@ h3 {
       ),
       textarea,
       select,
-      [contenteditable]:not([contenteditable='false'])
+      [contenteditable]:not([contenteditable='false']),
+      /* Laid over the composer's text to place its badge, so it has to match the box's size. */
+      [data-prompt-suggestion]
     ) {
     font-size: 16px !important;
     touch-action: manipulation;

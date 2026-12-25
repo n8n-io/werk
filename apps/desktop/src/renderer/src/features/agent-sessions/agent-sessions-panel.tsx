@@ -223,7 +223,7 @@ function SessionRow({
             'absolute top-1 right-1 flex items-center gap-0.5 rounded-(--radius-xs) pl-1 transition-opacity [background:linear-gradient(var(--color-floor-hover),var(--color-floor-hover)),var(--color-canvas)] [@media(hover:none)]:opacity-100',
             importing
               ? 'opacity-100'
-              : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100',
+              : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto',
           )}
         >
           {canImport && onImport && (

@@ -642,7 +642,7 @@ function TodoRightSidebarBody({
                     <button
                       type="button"
                       onClick={() => void handleRemoveStep(step.id)}
-                      className="rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:text-ink group-hover:opacity-100"
+                      className="rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                       aria-label="Remove step"
                     >
                       <XIcon size={11} />

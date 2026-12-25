@@ -3070,7 +3070,8 @@ function BotWork({
           }}
           className={cn(
             'cursor-pointer type-caption text-muted-soft transition-opacity duration-(--duration-fast) hover:text-ink focus-visible:opacity-100',
-            !open && 'opacity-0 group-hover/turn:opacity-100',
+            !open &&
+              'opacity-0 group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100',
           )}
         >
           {open ? 'Hide work' : 'Show work'}
@@ -3317,7 +3318,7 @@ function TurnFooter({
         <MemoryChip summary={memory} onRetry={onRetryMemory} />
       )}
       {memoryAlwaysVisible && hasMeta && (
-        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100">
+        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100">
           <Dot />
         </span>
       )}
@@ -3336,13 +3337,13 @@ function TurnFooter({
             dateStyle: 'full',
             timeStyle: 'short',
           })}
-          className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100"
+          className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100"
         >
           {finishedAt(at)}
         </time>
       )}
       {!memoryAlwaysVisible && memory && hasMeta && (
-        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100">
+        <span className="opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/turn:opacity-100 [@media(hover:none)]:opacity-100">
           <Dot />
         </span>
       )}
@@ -3377,7 +3378,7 @@ function ForkButton({onClick}: {onClick: () => void}) {
           render={<button type="button" />}
           onClick={onClick}
           aria-label="Start a new thread from this point"
-          className="inline-flex cursor-pointer items-center text-muted-soft opacity-0 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 focus-visible:opacity-100 group-hover/turn:opacity-60"
+          className="inline-flex cursor-pointer items-center text-muted-soft opacity-0 transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:opacity-100 focus-visible:opacity-100 group-hover/turn:opacity-60 [@media(hover:none)]:opacity-60"
         >
           <ForkIcon size={12} />
         </TooltipTrigger>

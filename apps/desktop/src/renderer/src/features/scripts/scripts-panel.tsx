@@ -530,7 +530,7 @@ export function ScriptsPanel({
                     </div>
 
                     {!isEditing && (
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
                         <Tooltip>
                           <TooltipTrigger
                             render={
@@ -706,7 +706,7 @@ export function ScriptsPanel({
                                   setEditingHookId(h.id);
                                   setEditHookCommand(h.command);
                                 }}
-                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-floor-hover hover:text-ink"
+                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-floor-hover hover:text-ink"
                               />
                             }
                           >
@@ -727,7 +727,7 @@ export function ScriptsPanel({
                                   e.stopPropagation();
                                   void deleteHook(h.id);
                                 }}
-                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-floor-hover hover:text-destructive"
+                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-floor-hover hover:text-destructive"
                               />
                             }
                           >
